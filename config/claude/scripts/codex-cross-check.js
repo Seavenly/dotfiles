@@ -30,9 +30,17 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { resolveCodexModel } = require("./codex-model");
-const { deltaScope } = require("./review-flow-prep");
+const { deltaScope, readReviewDefaults } = require("./review-flow-prep");
 
 const TIER_ORDER = ["critical", "important", "recommended", "nit"];
+
+function reviewEffort() {
+  try {
+    return readReviewDefaults(path.join(__dirname, "..", "defaults.yaml")).codex_effort || "high";
+  } catch {
+    return "high";
+  }
+}
 const rank = (t) => TIER_ORDER.indexOf(t); // lower index = more severe
 const MAX_MISSED = 3;
 
@@ -52,7 +60,8 @@ function main() {
   // result records the slug that ran.
   const requestedModel = opt("model", "latest-sol");
   let model = requestedModel;
-  let effort = opt("effort", "medium");
+  // review_flow.codex_effort in defaults.yaml (high), unless --effort says.
+  let effort = opt("effort", reviewEffort());
   let modelSource = null;
   const timeoutSec = Number(opt("timeout-sec", 900));
 

@@ -48,7 +48,8 @@ review_flow:
                               # lens contributes in fast/standard, not hotfix.
   codex_cross_check: true     # cross-model check after the Claude verifier
                               # (scripts/codex-cross-check.js: latest Sol,
-                              # medium, read-only). --no-codex disables.
+                              # read-only). --no-codex disables.
+  codex_effort: high          # the cross-check's reasoning effort
 
 spike_flow:
   depth: deep                 # quick | deep

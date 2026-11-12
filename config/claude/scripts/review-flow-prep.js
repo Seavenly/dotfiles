@@ -623,5 +623,5 @@ function scalar(s) {
 }
 
 // Codex builds its prompt with the same delta scope.
-module.exports = { deltaScope };
+module.exports = { deltaScope, readReviewDefaults };
 if (require.main === module) main();
