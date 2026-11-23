@@ -197,3 +197,110 @@ test("an invalid items file falls back to a page with only the review block", ()
   const html = fs.readFileSync(path.join(out, "overview.html"), "utf8");
   assert.ok(html.includes("The overview isn") && html.includes("Review verdict: merge after fixes"));
 });
+
+const { removedBehaviourCandidates } = require(path.join(scripts, "review-flow-prep.js"));
+
+test("prep pulls removed promises, guards, limits and test titles from the diff", () => {
+  const diff = [
+    "diff --git a/src/client.ts b/src/client.ts",
+    "--- a/src/client.ts",
+    "+++ b/src/client.ts",
+    "@@ -10,6 +10,3 @@ export function refresh() {",
+    "-  // Optional, so a missing title never fails the refresh.",
+    "-  const title = schema.optional().catch(undefined);",
+    "-  if (!url) throw new Error(\"no url\");",
+    "-  const timeout = AbortSignal.timeout(3_000);",
+    "+  const timeout = 5000;",
+    "   return url;",
+    "diff --git a/src/client.test.ts b/src/client.test.ts",
+    "--- a/src/client.test.ts",
+    "+++ b/src/client.test.ts",
+    "@@ -1,2 +1,2 @@",
+    "-it(\"still refreshes when the title is missing\", () => {});",
+    "+it(\"refreshes\", () => {});",
+    "diff --git a/src/generated/api.ts b/src/generated/api.ts",
+    "--- a/src/generated/api.ts",
+    "+++ b/src/generated/api.ts",
+    "@@ -1 +1 @@",
+    "-// generated: do not edit",
+    "+// generated v2",
+  ].join("\n");
+  const r = removedBehaviourCandidates(diff);
+  const kinds = r.candidates.map((c) => [c.kind, c.path, c.lines]);
+  assert.deepStrictEqual(kinds, [
+    ["comment", "src/client.ts", "10"],
+    ["guard", "src/client.ts", "11"],
+    ["guard", "src/client.ts", "12"],
+    ["constant", "src/client.ts", "13"],
+    ["test", "src/client.test.ts", "1"],
+  ]);
+  assert.ok(r.candidates.every((c) => c.side === "old" && /^rc\d+$/.test(c.id)));
+});
+
+function ledgerFixture() {
+  const f = fixture();
+  fs.writeFileSync(path.join(f.out, "removed-candidates.json"), JSON.stringify({ version: 1, candidates: [
+    { id: "rc1", kind: "comment", path: "client.ts", side: "old", lines: "2", text: "// never fails the refresh" },
+    { id: "rc2", kind: "guard", path: "client.ts", side: "old", lines: "3", text: "throw" },
+  ] }));
+  const ledger = { version: 1, entries: [
+    { id: "L1", candidate_ids: ["rc1"], guarantee: "A missing title never fails the refresh.", status: "lost", declared: "undeclared", consequence: "A missing title fails the refresh.", trigger: "a feed without a title", old_ref: { path: "client.ts", side: "old", lines: "2" }, new_ref: { path: "client.ts", side: "new", lines: "6" }, evidence: "read both", confidence: 0.8 },
+  ], noise: ["rc2"] };
+  fs.writeFileSync(path.join(f.out, "ledger.json"), JSON.stringify(ledger));
+  return { ...f, ledger };
+}
+
+test("--check-ledger wants every candidate dispositioned and every ref real", () => {
+  const { runDir, out, ledger } = ledgerFixture();
+  assert.strictEqual(run(renderOverview, runDir, ["--check-ledger"]).status, 0);
+  ledger.noise = [];
+  ledger.entries[0].old_ref.lines = "40";
+  fs.writeFileSync(path.join(out, "ledger.json"), JSON.stringify(ledger));
+  const r = run(renderOverview, runDir, ["--check-ledger"]);
+  assert.strictEqual(r.status, 1);
+  assert.ok(r.json.errors.some((e) => e.includes("rc2 has no disposition")));
+  assert.ok(r.json.errors.some((e) => e.includes("client.ts:40")));
+});
+
+test("the page has to cover every undeclared lost or changed guarantee", () => {
+  const { runDir, out } = ledgerFixture();
+  fs.writeFileSync(path.join(out, "overview.items.json"), JSON.stringify(items()));
+  const r = run(renderOverview, runDir, ["--lint"]);
+  assert.strictEqual(r.status, 1);
+  assert.ok(r.json.errors.some((e) => e.startsWith("ledger L1 (lost, undeclared")));
+  const covered = items();
+  covered.items[1].ledger_ids = ["L1"];
+  fs.writeFileSync(path.join(out, "overview.items.json"), JSON.stringify(covered));
+  assert.strictEqual(run(renderOverview, runDir, ["--lint"]).status, 0);
+  run(renderOverview, runDir);
+  assert.ok(fs.readFileSync(path.join(out, "overview.html"), "utf8").includes("removed guarantee"));
+});
+
+test("the effort level has to follow from the four ratings", () => {
+  const { runDir, out } = fixture();
+  const bad = items();
+  bad.effort.level = "Standard";
+  fs.writeFileSync(path.join(out, "overview.items.json"), JSON.stringify(bad));
+  const r = run(renderOverview, runDir, ["--lint"]);
+  assert.strictEqual(r.status, 1);
+  assert.ok(r.json.errors.some((e) => e.includes("the dimension ratings give Deep")));
+  const { levelFor } = require(renderOverview);
+  const d = (b, u, f, n) => [["Blast radius", b], ["Reversibility", u], ["Architectural fit", f], ["Safety net", n]].map(([name, risk]) => ({ name, risk }));
+  assert.strictEqual(levelFor(d("low", "low", "low", "medium")), "Light");
+  assert.strictEqual(levelFor(d("medium", "low", "low", "medium")), "Standard");
+  assert.strictEqual(levelFor(d("high", "low", "medium", "unknown")), "Standard");
+  assert.strictEqual(levelFor(d("low", "low", "high", "low")), "Deep");
+});
+
+test("undeclared ledger changes reach the first screen, and every promise is listed", () => {
+  const { runDir, out } = ledgerFixture();
+  const covered = items();
+  covered.items[1].ledger_ids = ["L1"];
+  fs.writeFileSync(path.join(out, "overview.items.json"), JSON.stringify(covered));
+  run(renderOverview, runDir);
+  const html = fs.readFileSync(path.join(out, "overview.html"), "utf8");
+  const panel = html.indexOf("Behaviour changes the PR doesn");
+  assert.ok(panel > 0 && panel < html.indexOf('id="review"'), "the panel sits above the review block");
+  assert.ok(html.includes('href="#a2">A missing title fails the refresh.</a>'));
+  assert.ok(html.includes("What the removed code promised, and where it went (1)"));
+});

@@ -54,6 +54,11 @@ review_flow:
                               # items file at prep time and render-overview.js
                               # builds the page with the review block; legacy:
                               # the explainer writes free-form HTML as before.
+  ledger: on                  # on | off (--no-ledger). page v2 only: the
+                              # behaviour-ledger agent records the promises the
+                              # removed code made (out/ledger.json) before the
+                              # explainer starts, and the page has to cover
+                              # every one lost or changed without being declared.
 
 spike_flow:
   depth: deep                 # quick | deep

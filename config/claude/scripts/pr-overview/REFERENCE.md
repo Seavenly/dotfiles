@@ -49,6 +49,7 @@ Text fields are plain text: `code` and **bold** are the only markup. Figure fiel
       "decide": "The choice the reader has to make, with its options (optional).",
       "figure": { "html": "<svg ...>", "caption": "The takeaway, in one sentence." },
       "refs": [ { "path": "src/server/a.ts", "side": "new | old", "lines": "120-137" } ],
+      "ledger_ids": ["L3"],
       "already_raised": { "by": "login", "source": "review comment on the PR" }
     }
   ],
@@ -60,7 +61,7 @@ Text fields are plain text: `code` and **bold** are the only markup. Figure fiel
 }
 ```
 
-Optional fields: `effort.note`, `structure.refs`, an item's `why`, `decide`, `figure` and `already_raised`, `proof[].refs`, `units`, `open_questions` and `terms`. Everything else is required.
+Optional fields: `effort.note`, `structure.refs`, an item's `why`, `decide`, `figure`, `already_raised` and `ledger_ids`, `proof[].refs`, `units`, `open_questions` and `terms`. Everything else is required.
 
 ## The fields' rules
 
@@ -69,6 +70,7 @@ Optional fields: `effort.note`, `structure.refs`, an item's `why`, `decide`, `fi
   - `declared`: judge each item against the PR body. If one item has both a declared part and an undeclared part, mark it `partly` and name the undeclared part in `what`.
   - The first four items are the first-screen cards, so put the ones that change the reader's vote there.
 - **`refs`** cite each item where the decision lives, not every line it touches. `side` is `old` for removed code (the base revision) and `new` for the head. The lint checks every path and line range against the checkout, so a ref that doesn't exist fails.
+- **`ledger_ids`** link an item to entries in `out/ledger.json`, the behaviour ledger: the promises the removed code made, and whether the head keeps them. When a ledger exists, every entry that is `lost` or `changed` and not fully `declared` has to be covered by some item, or the lint fails. Group related entries into one item where they share a decision, and verify an entry before building on it, since the ledger is one agent's reading. An entry you find wrong still needs an item: say what the ledger got wrong.
 - **`already_raised`** is for a point someone already made on the PR, in `prior-review.json`, that you checked and agree with. Leave it out when you disagree, and say so in `what` instead.
 - **`proof`** has one entry per risky behaviour on the page. The evidence values:
   - `test-run`: you or CI ran a test that would fail.

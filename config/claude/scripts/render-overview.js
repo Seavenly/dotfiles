@@ -4,6 +4,7 @@
 //
 //   node render-overview.js <run_dir>          assemble out/overview.html
 //   node render-overview.js <run_dir> --lint   check out/overview.items.json only
+//   node render-overview.js <run_dir> --check-ledger   check out/ledger.json against the candidates
 //
 // Inputs (all under <run_dir>): brief.md, out/pr.diff, the checkout repo/,
 // out/overview.items.json (written by the explainer; schema in
@@ -50,7 +51,7 @@ function main() {
   const runDir = args.find((a) => !a.startsWith("--"));
   const lintOnly = args.includes("--lint");
   if (!runDir) {
-    console.error("usage: render-overview.js <run_dir> [--lint]");
+    console.error("usage: render-overview.js <run_dir> [--lint | --check-ledger]");
     process.exit(2);
   }
   const outDir = path.join(runDir, "out");
@@ -58,6 +59,15 @@ function main() {
   const diff = parseDiff(readText(path.join(outDir, "pr.diff")) || "");
   const repoDir = fs.existsSync(path.join(runDir, "repo", ".git")) ? path.join(runDir, "repo") : null;
   const itemsPath = path.join(outDir, "overview.items.json");
+  const ledgerPath = path.join(outDir, "ledger.json");
+  const ledger = readJson(ledgerPath);
+
+  if (args.includes("--check-ledger")) {
+    const candidates = readJson(path.join(outDir, "removed-candidates.json"));
+    const res = ledger ? checkLedger(ledger, candidates, { diff, repoDir, brief }) : { errors: ["out/ledger.json is missing or not valid JSON"], warnings: [] };
+    process.stdout.write(JSON.stringify({ ok: res.errors.length === 0, ...res }, null, 2) + "\n");
+    process.exit(res.errors.length ? 1 : 0);
+  }
 
   let items = null;
   let errors = [];
@@ -69,7 +79,7 @@ function main() {
     } catch (e) {
       errors.push(`out/overview.items.json is not valid JSON: ${e.message}`);
     }
-    if (items) ({ errors, warnings } = lint(items, { diff, repoDir, brief }));
+    if (items) ({ errors, warnings } = lint(items, { diff, repoDir, brief, ledger }));
   }
 
   if (lintOnly) {
@@ -79,7 +89,7 @@ function main() {
 
   const block = readJson(path.join(outDir, "review-block.json"));
   const ok = items && errors.length === 0;
-  const html = ok ? renderPage(items, block, brief, diff) : renderFallback(brief, diff, block, errors);
+  const html = ok ? renderPage(items, block, brief, diff, ledger) : renderFallback(brief, diff, block, errors);
   const overviewPath = path.join(outDir, "overview.html");
   fs.writeFileSync(overviewPath, html);
   process.stdout.write(
@@ -145,7 +155,7 @@ function parseDiff(text) {
 
 // ---------- lint ----------
 
-function lint(items, { diff, repoDir, brief }) {
+function lint(items, { diff, repoDir, brief, ledger }) {
   const errors = [];
   const warnings = [];
   const need = (cond, msg) => { if (!cond) errors.push(msg); };
@@ -163,6 +173,11 @@ function lint(items, { diff, repoDir, brief }) {
     need(RISKS.includes(d.risk), `effort.dimensions[${name}].risk: one of ${RISKS.join(", ")}`);
     need(str(d.value), `effort.dimensions[${name}].value: a short self-describing value, e.g. "plain revert"`);
     need(str(d.evidence), `effort.dimensions[${name}].evidence: one line naming the file, resource or behavior`);
+  }
+
+  if (LEVELS.includes(ef.level) && DIMENSIONS.every((n) => dims.some((x) => x && x.name === n && RISKS.includes(x.risk)))) {
+    const want = levelFor(dims);
+    if (want !== ef.level) errors.push(`effort.level is ${ef.level}, but the dimension ratings give ${want} (see the review-effort rules); fix the level or the rating that is wrong`);
   }
 
   const sf = items.structure || {};
@@ -219,10 +234,76 @@ function lint(items, { diff, repoDir, brief }) {
     }
   }
 
+  // Every guarantee the ledger found lost or changed, and the PR body doesn't
+  // declare, has to reach the page through some item.
+  if (ledger && Array.isArray(ledger.entries)) {
+    const byId = new Map(ledger.entries.map((e) => [e.id, e]));
+    const covered = new Set();
+    for (const it of list) {
+      for (const id of it.ledger_ids || []) {
+        if (!byId.has(id)) errors.push(`items(${it.id}).ledger_ids: no ledger entry ${id}`);
+        covered.add(id);
+      }
+    }
+    for (const e of ledger.entries) {
+      if ((e.status === "lost" || e.status === "changed") && e.declared !== "declared" && !covered.has(e.id)) {
+        errors.push(`ledger ${e.id} (${e.status}, ${e.declared}: ${String(e.guarantee || "").slice(0, 120)}) is on no item; cover it in an item's ledger_ids`);
+      }
+    }
+  }
+
   const firstScreen = [items.title, items.takeaway, ...dims.map((d) => d && d.value), ...list.slice(0, 4).map((it) => it.title)]
     .join(" ").split(/\s+/).filter(Boolean).length;
   if (firstScreen > 250) warnings.push(`first screen is ${firstScreen} words; aim for about 250`);
   return { errors, warnings };
+}
+
+const LEDGER_STATUS = ["kept", "changed", "lost", "moot"];
+const LEDGER_DECLARED = ["declared", "partly", "undeclared"];
+
+function checkLedger(ledger, candidates, { diff, repoDir, brief }) {
+  const errors = [];
+  const warnings = [];
+  const entries = Array.isArray(ledger.entries) ? ledger.entries : [];
+  const noise = Array.isArray(ledger.noise) ? ledger.noise : [];
+  const known = new Set(((candidates && candidates.candidates) || []).map((c) => c.id));
+  const seen = new Map();
+  const claim = (id, where) => {
+    if (!known.has(id)) errors.push(`${where}: no candidate ${id}`);
+    if (seen.has(id)) errors.push(`${where}: ${id} is also in ${seen.get(id)}`);
+    seen.set(id, where);
+  };
+  const ids = new Set();
+  entries.forEach((e, i) => {
+    const at = `entries[${i}]${e && e.id ? ` (${e.id})` : ""}`;
+    if (!e.id || ids.has(e.id)) errors.push(`${at}.id: required and unique`);
+    ids.add(e.id);
+    if (!Array.isArray(e.candidate_ids) || !e.candidate_ids.length) errors.push(`${at}.candidate_ids: at least one`);
+    for (const c of e.candidate_ids || []) claim(c, at);
+    if (!e.guarantee) errors.push(`${at}.guarantee: required`);
+    if (!LEDGER_STATUS.includes(e.status)) errors.push(`${at}.status: one of ${LEDGER_STATUS.join(", ")}`);
+    if (!LEDGER_DECLARED.includes(e.declared)) errors.push(`${at}.declared: one of ${LEDGER_DECLARED.join(", ")}`);
+    if ((e.status === "lost" || e.status === "changed") && !e.consequence) errors.push(`${at}.consequence: required when ${e.status}`);
+    if (!e.old_ref) errors.push(`${at}.old_ref: required`);
+    for (const r of [e.old_ref, e.new_ref].filter(Boolean)) checkRef(r, { diff, repoDir, brief, errors, warnings });
+  });
+  for (const id of noise) claim(id, "noise");
+  for (const id of known) if (!seen.has(id)) errors.push(`candidate ${id} has no disposition: put it in an entry or in noise`);
+  return { errors, warnings };
+}
+
+// The explainer's level rule, so a level can't drift from its own ratings.
+// Unknown counts as Medium: not enough to make a path High, too much for Light.
+function levelFor(dims) {
+  const r = (n) => {
+    const v = (dims.find((d) => d.name === n) || {}).risk;
+    return v === "unknown" ? "medium" : v;
+  };
+  const blast = r("Blast radius"), undo = r("Reversibility"), fit = r("Architectural fit"), net = r("Safety net");
+  const all = [blast, undo, fit, net];
+  if ((blast === "high" && (undo === "high" || net === "high")) || fit === "high") return "Deep";
+  if (!all.includes("high") && undo === "low" && fit === "low" && all.filter((x) => x === "medium").length <= 1) return "Light";
+  return "Standard";
 }
 
 function checkRef(r, { diff, repoDir, brief, errors, warnings }) {
@@ -269,6 +350,39 @@ function* proseFields(items) {
 
 // ---------- rendering ----------
 
+const undeclaredOf = (ledger) =>
+  ((ledger && ledger.entries) || []).filter((e) => (e.status === "lost" || e.status === "changed") && e.declared !== "declared");
+const itemFor = (list, id) => list.find((it) => (it.ledger_ids || []).includes(id));
+
+// Built from the ledger, not the explainer's ranking, so a promise the PR breaks
+// without saying so is always on the first screen.
+function undeclaredPanel(ledger, list) {
+  const rows = undeclaredOf(ledger).sort((a, b) => (a.declared === "undeclared" ? 0 : 1) - (b.declared === "undeclared" ? 0 : 1));
+  if (!rows.length) return "";
+  const n = rows.filter((e) => e.declared === "undeclared").length;
+  const counts = [n ? `${n} not in the PR body` : "", rows.length - n ? `${rows.length - n} only partly declared` : ""].filter(Boolean).join(", ");
+  return `<section class="panel undecl-panel" id="undeclared"><p class="rowhead"><b>Behaviour changes the PR doesn't fully declare</b> <span>${counts} · from the behaviour ledger</span></p><ul>${rows
+    .map((e) => {
+      const it = itemFor(list, e.id);
+      const text = firstSentence(e.consequence || e.guarantee);
+      return `<li title="${esc(e.trigger ? `When: ${e.trigger}` : "")}"><span class="tag undecl">${e.declared === "partly" ? "partly" : "undeclared"}</span> ${it ? `<a href="#${esc(it.id)}">${fmt(text)}</a>` : fmt(text)}</li>`;
+    })
+    .join("")}</ul></section>`;
+}
+
+function firstSentence(text, max = 200) {
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  const m = t.match(/^(.+?[.?!])(\s|$)/);
+  const one = m ? m[1] : t;
+  return one.length > max ? one.slice(0, max - 1).trimEnd() + "…" : one;
+}
+
+function ledgerTable(ledger, list) {
+  return `<details id="ledger"><summary>What the removed code promised, and where it went (${ledger.entries.length})</summary><table><tr><th>Promise</th><th>Now</th><th>Declared</th><th>Consequence</th><th>Code</th></tr>${ledger.entries
+    .map((e) => `<tr><td>${fmt(e.guarantee)}</td><td>${esc(e.status)}</td><td>${esc(e.declared)}</td><td>${fmt(e.consequence || "")}</td><td>${[e.old_ref, e.new_ref].filter(Boolean).map(refHtml).join(" ")}</td></tr>`)
+    .join("")}</table><p class="sub">One agent's reading of the removed code; the items above verify the entries they build on.</p></details>`;
+}
+
 function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
@@ -293,6 +407,7 @@ function tagsHtml(it) {
   const [dl, dc] = DECLARED[it.declared];
   const tags = [`<span class="tag ${tc}">${esc(tl)}</span>`];
   if (it.declared !== "declared" || it.type !== "decision") tags.push(`<span class="tag ${dc}">${esc(dl)}</span>`);
+  if (it.ledger_ids && it.ledger_ids.length) tags.push(`<span class="tag t-behaviour">removed guarantee</span>`);
   if (it.already_raised) tags.push(`<span class="tag raised" title="${esc(it.already_raised.source)}">already raised by ${esc(it.already_raised.by)}</span>`);
   return `<div class="tags">${tags.join("")}</div>`;
 }
@@ -350,7 +465,7 @@ function reviewBlockHtml(block) {
   return `<section class="panel review p-${esc(v.posture)}" id="review">${parts.join("\n")}</section>`;
 }
 
-function renderPage(items, block, brief, diff) {
+function renderPage(items, block, brief, diff, ledger) {
   const list = items.items;
   const ef = items.effort;
   const dim = (name) => ef.dimensions.find((d) => d.name === name);
@@ -372,6 +487,7 @@ function renderPage(items, block, brief, diff) {
   <ol class="cards">${top.map((it, i) => `<li><a href="#${esc(it.id)}"><span class="num">${i + 1}</span><span class="ttl">${fmt(it.title)}</span></a>${tagsHtml(it)}</li>`).join("")}</ol></div>
 </div>`);
 
+  out.push(undeclaredPanel(ledger, list));
   out.push(reviewBlockHtml(block));
 
   out.push(`<section id="align"><h2>What to align on</h2>
@@ -399,6 +515,7 @@ function renderPage(items, block, brief, diff) {
       .map((u) => `<tr><td>${fmt(u.name)}${u.note ? `<br><span class="sub">${fmt(u.note)}</span>` : ""}</td><td>${(u.files || []).map((f) => `<code>${esc(f)}</code>`).join(" ")}</td><td>${u.serves_purpose === false ? "no" : "yes"}</td></tr>`)
       .join("")}</table></details>`);
   }
+  if (ledger && (ledger.entries || []).length) det.push(ledgerTable(ledger, list));
   if ((items.open_questions || []).length) det.push(`<details><summary>Open questions the sources don't settle</summary><ul>${items.open_questions.map((q) => `<li>${fmt(q)}</li>`).join("")}</ul></details>`);
   if ((items.terms || []).length) det.push(`<details><summary>Terms</summary><dl class="gl">${items.terms.map((t) => `<dt>${fmt(t.term)}</dt><dd>${fmt(t.definition)}</dd>`).join("")}</dl></details>`);
   out.push(`<section id="details">${det.join("\n")}</section>`);
@@ -426,4 +543,4 @@ function stripMarks(s) {
 }
 
 if (require.main === module) main();
-module.exports = { lint, parseDiff, readBrief, fmt, parseLines };
+module.exports = { lint, checkLedger, levelFor, parseDiff, readBrief, fmt, parseLines };
