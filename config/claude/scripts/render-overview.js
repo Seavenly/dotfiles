@@ -88,8 +88,9 @@ function main() {
   }
 
   const block = readJson(path.join(outDir, "review-block.json"));
+  const check = readJson(path.join(outDir, "page-check.json"));
   const ok = items && errors.length === 0;
-  const html = ok ? renderPage(items, block, brief, diff, ledger) : renderFallback(brief, diff, block, errors);
+  const html = ok ? renderPage(items, block, brief, diff, ledger, check) : renderFallback(brief, diff, block, errors);
   const overviewPath = path.join(outDir, "overview.html");
   fs.writeFileSync(overviewPath, html);
   process.stdout.write(
@@ -210,6 +211,19 @@ function lint(items, { diff, repoDir, brief, ledger }) {
     need(p.evidence in EVIDENCE, `proof[${i}].evidence: one of ${Object.keys(EVIDENCE).join(", ")}`);
     need(str(p.detail), `proof[${i}].detail: which test or check, or why there is none`);
   });
+
+  // Safety net follows from the proof rows on the riskiest changed path: if
+  // nothing before production would catch one of them, it is High.
+  const riskiest = proof.filter((p) => p.riskiest === true);
+  need(riskiest.length > 0, "proof: mark the rows on the riskiest changed path with \"riskiest\": true");
+  const net = dims.find((x) => x && x.name === "Safety net");
+  if (net && riskiest.length) {
+    if (riskiest.some((p) => p.evidence === "none") && net.risk !== "high") {
+      errors.push(`effort Safety net is ${net.risk}, but a riskiest-path proof row has no check before production; that makes it high`);
+    } else if (riskiest.every((p) => p.evidence !== "test-run") && net.risk === "low") {
+      errors.push("effort Safety net is low, but no riskiest-path proof row has a test that ran; that makes it at least medium");
+    }
+  }
 
   // Figures are inlined as markup: no script, handlers or anything remote.
   const figures = [sf.html, ...list.map((it) => it.figure && it.figure.html)].filter(Boolean);
@@ -356,7 +370,8 @@ const itemFor = (list, id) => list.find((it) => (it.ledger_ids || []).includes(i
 
 // Built from the ledger, not the explainer's ranking, so a promise the PR breaks
 // without saying so is always on the first screen.
-function undeclaredPanel(ledger, list) {
+function undeclaredPanel(ledger, list, check) {
+  const disputed = new Map(((check && check.ledger) || []).map((x) => [x.id, x]));
   const rows = undeclaredOf(ledger).sort((a, b) => (a.declared === "undeclared" ? 0 : 1) - (b.declared === "undeclared" ? 0 : 1));
   if (!rows.length) return "";
   const n = rows.filter((e) => e.declared === "undeclared").length;
@@ -365,7 +380,8 @@ function undeclaredPanel(ledger, list) {
     .map((e) => {
       const it = itemFor(list, e.id);
       const text = firstSentence(e.consequence || e.guarantee);
-      return `<li title="${esc(e.trigger ? `When: ${e.trigger}` : "")}"><span class="tag undecl">${e.declared === "partly" ? "partly" : "undeclared"}</span> ${it ? `<a href="#${esc(it.id)}">${fmt(text)}</a>` : fmt(text)}</li>`;
+      const d = disputed.get(e.id);
+      return `<li title="${esc(e.trigger ? `When: ${e.trigger}` : "")}"><span class="tag undecl">${e.declared === "partly" ? "partly" : "undeclared"}</span> ${it ? `<a href="#${esc(it.id)}">${fmt(text)}</a>` : fmt(text)}${d ? ` <span class="sub">· page check: ${esc(d.verdict)} - ${fmt(firstSentence(d.reason, 160))}</span>` : ""}</li>`;
     })
     .join("")}</ul></section>`;
 }
@@ -377,9 +393,10 @@ function firstSentence(text, max = 200) {
   return one.length > max ? one.slice(0, max - 1).trimEnd() + "…" : one;
 }
 
-function ledgerTable(ledger, list) {
+function ledgerTable(ledger, list, check) {
+  const disputed = new Map(((check && check.ledger) || []).map((x) => [x.id, x]));
   return `<details id="ledger"><summary>What the removed code promised, and where it went (${ledger.entries.length})</summary><table><tr><th>Promise</th><th>Now</th><th>Declared</th><th>Consequence</th><th>Code</th></tr>${ledger.entries
-    .map((e) => `<tr><td>${fmt(e.guarantee)}</td><td>${esc(e.status)}</td><td>${esc(e.declared)}</td><td>${fmt(e.consequence || "")}</td><td>${[e.old_ref, e.new_ref].filter(Boolean).map(refHtml).join(" ")}</td></tr>`)
+    .map((e) => `<tr><td>${fmt(e.guarantee)}</td><td>${esc(e.status)}</td><td>${esc(e.declared)}</td><td>${fmt(e.consequence || "")}${disputed.has(e.id) ? `<br><span class="sub">Page check: ${esc(disputed.get(e.id).verdict)} - ${fmt(disputed.get(e.id).reason)}</span>` : ""}</td><td>${[e.old_ref, e.new_ref].filter(Boolean).map(refHtml).join(" ")}</td></tr>`)
     .join("")}</table><p class="sub">One agent's reading of the removed code; the items above verify the entries they build on.</p></details>`;
 }
 
@@ -425,7 +442,7 @@ function nav(brief, entries) {
     .join("")}</div></nav>`;
 }
 
-function reviewBlockHtml(block) {
+function reviewBlockHtml(block, check) {
   if (!block) {
     return `<section class="panel review" id="review"><p class="verdict pending">Review still running</p>
   <p class="sub">The verdict and findings are added when the review finishes and this page is re-rendered.</p></section>`;
@@ -433,7 +450,8 @@ function reviewBlockHtml(block) {
   const v = block.verdict || {};
   const c = block.counts || {};
   const parts = [];
-  parts.push(`<p class="verdict">Review verdict: ${esc(v.label || v.posture || "unknown")}</p>`);
+  const unverified = [...(block.codex_raised || []), ...(block.page_raised || [])].filter((f) => f.tier === "critical" || f.tier === "important").length;
+  parts.push(`<p class="verdict">Review verdict: ${esc(v.label || v.posture || "unknown")}${unverified ? ` <span class="pending">· ${unverified} unverified important outcome(s) to confirm first</span>` : ""}</p>`);
   if (v.rationale) parts.push(`<p class="sub${v.rationale_stale ? " stale" : ""}" style="margin:0">${fmt(v.rationale)}${v.rationale_stale ? " (written before the Codex cross-check)" : ""}</p>`);
   for (const cav of v.caveats || []) parts.push(`<p class="warnline">⚠ ${fmt(cav)}</p>`);
   const cc = block.cross_check;
@@ -458,14 +476,31 @@ function reviewBlockHtml(block) {
       .map((f) => `<li>${f.tier ? `<span class="tag">${esc(f.tier)}</span> ` : ""}${fmt(f.summary)} ${f.path ? refHtml({ path: f.path, side: "new", lines: f.line ? String(f.line) : "" }) : ""}</li>`)
       .join("")}</ul>`);
   }
+  if ((block.page_raised || []).length) {
+    parts.push(`<p style="margin:0 0 4px"><b>Raised by the page check, not covered by a review finding</b></p><ul>${block.page_raised
+      .map((f) => `<li><span class="tag">${esc(f.tier)}</span> ${fmt(f.summary)} ${f.item_id ? `<a href="#${esc(f.item_id)}">item</a> ` : ""}${f.path ? refHtml({ path: f.path, side: "new", lines: f.line ? String(f.line) : "" }) : ""}</li>`)
+      .join("")}</ul>`);
+  }
   if ((block.decisions || []).length) {
-    parts.push(`<p style="margin:0 0 4px"><b>Decisions the review left to you</b></p><ul>${block.decisions.map((d) => `<li>${fmt(d)}</li>`).join("")}</ul>`);
+    const linkOf = new Map(((check && check.decision_links) || []).filter((l) => l.item_id).map((l) => [l.decision, l.item_id]));
+    parts.push(`<p style="margin:0 0 4px"><b>Decisions the review left to you</b></p><ul>${block.decisions
+      .map((d, i) => `<li>${fmt(d)}${linkOf.has(i) ? ` <a href="#${esc(linkOf.get(i))}">See item</a>` : ""}</li>`)
+      .join("")}</ul>`);
+  }
+  if (check && check.status) {
+    const c = check;
+    parts.push(c.status === "applied"
+      ? `<p class="genby">Page check (Codex): ${c.checked} items checked; ${c.wrong} wrong, ${c.misleading} misleading, ${c.unsupported} unsupported; ${c.absence_wrong} absence claim(s) not confirmed; ${c.ledger_corrections} ledger correction(s).</p>`
+      : `<p class="genby">Page check: ${esc(c.status)}${c.reason ? ` - ${esc(c.reason)}` : ""}.</p>`);
   }
   parts.push(`<p class="genby">Built from the review's comments.json by render-review.js. The effort level above says how hard to look; the verdict says what the review found.</p>`);
-  return `<section class="panel review p-${esc(v.posture)}" id="review">${parts.join("\n")}</section>`;
+  const tone = unverified && v.posture === "merge_ready_with_followups" ? "merge_after_fixes" : v.posture;
+  return `<section class="panel review p-${esc(tone)}" id="review">${parts.join("\n")}</section>`;
 }
 
-function renderPage(items, block, brief, diff, ledger) {
+function renderPage(items, block, brief, diff, ledger, check) {
+  const verdictOf = new Map(((check && check.items) || []).map((v) => [v.id, v]));
+  const flagged = (id) => { const v = verdictOf.get(id); return v && v.verdict !== "supported" ? v : null; };
   const list = items.items;
   const ef = items.effort;
   const dim = (name) => ef.dimensions.find((d) => d.name === name);
@@ -484,15 +519,16 @@ function renderPage(items, block, brief, diff, ledger) {
   <figure class="panel" id="picture">${items.structure.html}
     <figcaption>${fmt(items.structure.caption)} ${refsHtml(items.structure.refs)}</figcaption></figure>
   <div id="align-top"><p class="rowhead"><b>Align on first</b> <span>ranked by what it costs if it's wrong · <a href="#align">all ${list.length}</a></span></p>
-  <ol class="cards">${top.map((it, i) => `<li><a href="#${esc(it.id)}"><span class="num">${i + 1}</span><span class="ttl">${fmt(it.title)}</span></a>${tagsHtml(it)}</li>`).join("")}</ol></div>
+  <ol class="cards">${top.map((it, i) => `<li><a href="#${esc(it.id)}"><span class="num">${i + 1}</span><span class="ttl">${fmt(it.title)}</span></a>${tagsHtml(it)}${flagged(it.id) && flagged(it.id).verdict === "wrong" ? `<p class="warnline">⚠ page check: a claim here is wrong</p>` : ""}</li>`).join("")}</ol></div>
 </div>`);
 
-  out.push(undeclaredPanel(ledger, list));
-  out.push(reviewBlockHtml(block));
+  out.push(undeclaredPanel(ledger, list, check));
+  out.push(reviewBlockHtml(block, check));
 
   out.push(`<section id="align"><h2>What to align on</h2>
   <p class="sub">Decisions, patterns and behaviour changes in one list, most expensive to get wrong first.</p>
   <ol class="align">${list.map((it) => `<li id="${esc(it.id)}"><h3>${fmt(it.title)}</h3>${tagsHtml(it)}
+    ${flagged(it.id) ? (flagged(it.id).verdict === "misleading" ? `<p class="sub">Page check note (Codex): ${fmt(flagged(it.id).reason)}</p>` : `<p class="warnline">⚠ Page check (Codex): ${esc(flagged(it.id).verdict)}. ${fmt(flagged(it.id).reason)}</p>`) : ""}
     <p>${fmt(it.what)}</p>
     ${it.why ? `<p><span class="k">Why it matters:</span> ${fmt(it.why)}</p>` : ""}
     ${it.figure ? `<figure class="fig">${it.figure.html}<figcaption>${fmt(it.figure.caption)}</figcaption></figure>` : ""}
@@ -515,7 +551,7 @@ function renderPage(items, block, brief, diff, ledger) {
       .map((u) => `<tr><td>${fmt(u.name)}${u.note ? `<br><span class="sub">${fmt(u.note)}</span>` : ""}</td><td>${(u.files || []).map((f) => `<code>${esc(f)}</code>`).join(" ")}</td><td>${u.serves_purpose === false ? "no" : "yes"}</td></tr>`)
       .join("")}</table></details>`);
   }
-  if (ledger && (ledger.entries || []).length) det.push(ledgerTable(ledger, list));
+  if (ledger && (ledger.entries || []).length) det.push(ledgerTable(ledger, list, check));
   if ((items.open_questions || []).length) det.push(`<details><summary>Open questions the sources don't settle</summary><ul>${items.open_questions.map((q) => `<li>${fmt(q)}</li>`).join("")}</ul></details>`);
   if ((items.terms || []).length) det.push(`<details><summary>Terms</summary><dl class="gl">${items.terms.map((t) => `<dt>${fmt(t.term)}</dt><dd>${fmt(t.definition)}</dd>`).join("")}</dl></details>`);
   out.push(`<section id="details">${det.join("\n")}</section>`);

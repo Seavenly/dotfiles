@@ -242,7 +242,7 @@ function persist(o) {
 
 // ---------- record ----------
 
-const COPY = ["comments.json", "comments.pre-codex.json", "review.md", "review-block.json", "overview.html", "overview.items.json", "orientation.md", "draft-review.json", "removed-candidates.json", "ledger.json"];
+const COPY = ["comments.json", "comments.pre-codex.json", "review.md", "review-block.json", "overview.html", "overview.items.json", "orientation.md", "draft-review.json", "removed-candidates.json", "ledger.json", "page-check.json"];
 
 function record(o) {
   const [evalDir, key] = o._;
@@ -286,6 +286,7 @@ function record(o) {
     cross_check: cm.cross_check ? cm.cross_check.status : "off",
     page_items: items && Array.isArray(items.items) ? items.items.length : null,
     page_effort: items && items.effort ? items.effort.level : null,
+    page_check: cm.page_check ? { status: cm.page_check.status, wrong: cm.page_check.wrong, misleading: cm.page_check.misleading, unsupported: cm.page_check.unsupported, raised: cm.page_check.raised } : null,
   };
   writeJson(path.join(dir, "metrics.json"), metrics);
   out(metrics);

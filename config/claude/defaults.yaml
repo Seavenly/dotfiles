@@ -59,6 +59,10 @@ review_flow:
                               # removed code made (out/ledger.json) before the
                               # explainer starts, and the page has to cover
                               # every one lost or changed without being declared.
+  page_check: on              # on | off (--no-page-check). page v2 with Codex on:
+                              # once the review and the page are both done,
+                              # Codex checks the page's claims against the code
+                              # (scripts/codex-page-check.js).
 
 spike_flow:
   depth: deep                 # quick | deep

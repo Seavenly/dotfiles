@@ -83,7 +83,7 @@ function items(over = {}) {
       { id: "a1", title: "The helper alone checks the feed format", type: "decision", declared: "declared", what: "The `xml` check goes.", why: "Only real feeds exercise it.", decide: "Ship it behind a config switch.", refs: [{ path: "client.ts", side: "old", lines: "2-4" }, { path: "client.ts", side: "new", lines: "10-14" }] },
       { id: "a2", title: "An unknown element now fails the parse", type: "behaviour-change", declared: "undeclared", what: "It used to be skipped.", refs: [{ path: "client.ts", side: "new", lines: "6" }], already_raised: { by: "reviewer-bot", source: "review on the PR" } },
     ],
-    proof: [{ behaviour: "Feed format", evidence: "assertion-read", detail: "Unit tests pin the parsed fields.", refs: [] }],
+    proof: [{ behaviour: "Feed format", evidence: "none", detail: "Only real feeds exercise it.", riskiest: true, refs: [] }],
     absence_checks: [],
     open_questions: ["Which feeds does it ship to first?"],
     terms: [{ term: "Shared helper", definition: "The one fetch wrapper every reader uses." }],
@@ -303,4 +303,64 @@ test("undeclared ledger changes reach the first screen, and every promise is lis
   assert.ok(panel > 0 && panel < html.indexOf('id="review"'), "the panel sits above the review block");
   assert.ok(html.includes('href="#a2">A missing title fails the refresh.</a>'));
   assert.ok(html.includes("What the removed code promised, and where it went (1)"));
+});
+
+test("Safety net follows from the riskiest-path proof rows", () => {
+  const { runDir, out } = fixture();
+  const bad = items();
+  bad.effort.dimensions[3] = { name: "Safety net", risk: "medium", value: "unit tests", evidence: "mocks" };
+  bad.effort.level = "Standard";
+  fs.writeFileSync(path.join(out, "overview.items.json"), JSON.stringify(bad));
+  const r = run(renderOverview, runDir, ["--lint"]);
+  assert.ok(r.json.errors.some((e) => e.includes("no check before production; that makes it high")));
+  bad.proof = [{ behaviour: "x", evidence: "assertion-read", detail: "a test asserts it", refs: [] }];
+  fs.writeFileSync(path.join(out, "overview.items.json"), JSON.stringify(bad));
+  assert.ok(run(renderOverview, runDir, ["--lint"]).json.errors.some((e) => e.includes('"riskiest": true')));
+});
+
+const { applyVerdict } = require(path.join(scripts, "codex-page-check.js"));
+
+test("page-check verdicts reach the page and its raised outcomes the review block", () => {
+  const { runDir, out } = fixture();
+  const it = items();
+  const c = comments();
+  const verdict = {
+    items: [
+      { id: "a1", verdict: "misleading", reason: "A config switch can turn the path off.", evidence: "reader.ts:40" },
+      { id: "a2", verdict: "supported", reason: "Holds.", evidence: "x" },
+      { id: "zz", verdict: "wrong", reason: "unknown id", evidence: "" },
+    ],
+    absence: [],
+    decision_links: [{ decision: 0, item_id: "a1" }, { decision: 7, item_id: "a2" }],
+    ledger: [],
+    page_raised: [{ item_id: "a2", tier: "important", path: "client.ts", line: 6, body: "An unknown element now fails the parse. Detail.", evidence: "read it" }],
+  };
+  const res = applyVerdict(verdict, { items: it, ledger: null, comments: c });
+  assert.deepStrictEqual(res.items.map((x) => x.id), ["a1", "a2"], "unknown ids are dropped");
+  assert.deepStrictEqual(res.decision_links, [{ decision: 0, item_id: "a1" }]);
+  assert.strictEqual(res.counts.misleading, 1);
+  fs.writeFileSync(path.join(out, "page-check.json"), JSON.stringify({ status: "applied", ...res.counts, ...res }));
+  fs.writeFileSync(path.join(out, "comments.json"), JSON.stringify({ ...c, page_raised: res.page_raised, page_check: { status: "applied" } }));
+  run(renderReview, runDir);
+  const block = JSON.parse(fs.readFileSync(path.join(out, "review-block.json"), "utf8"));
+  assert.strictEqual(block.page_raised[0].summary, "An unknown element now fails the parse.");
+  assert.ok(block.verdict.caveats.some((x) => x.startsWith("the page check raised 1")));
+  assert.ok(fs.readFileSync(path.join(out, "review.md"), "utf8").includes("## Raised by the page check (1"));
+  fs.writeFileSync(path.join(out, "overview.items.json"), JSON.stringify(it));
+  run(renderOverview, runDir);
+  const html = fs.readFileSync(path.join(out, "overview.html"), "utf8");
+  assert.ok(html.includes("Page check note (Codex): A config switch can turn the path off."), "misleading is a soft note");
+  assert.ok(!html.includes("page check: a claim here is wrong"), "cards flag only wrong items");
+  assert.ok(html.includes("2 unverified important outcome(s) to confirm first"));
+  assert.ok(html.includes('<a href="#a1">See item</a>'));
+  assert.ok(html.includes("Raised by the page check, not covered by a review finding"));
+});
+
+test("the page check is fail-soft when there is nothing to check", () => {
+  const { runDir, out } = fixture();
+  fs.writeFileSync(path.join(out, "comments.json"), JSON.stringify(comments()));
+  const r = spawnSync("node", [path.join(scripts, "codex-page-check.js"), runDir], { encoding: "utf8" });
+  assert.strictEqual(r.status, 0);
+  assert.strictEqual(JSON.parse(r.stdout).status, "skipped");
+  assert.strictEqual(JSON.parse(fs.readFileSync(path.join(out, "comments.json"), "utf8")).page_check.status, "skipped");
 });

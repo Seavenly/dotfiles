@@ -7,6 +7,8 @@ node ~/.claude/scripts/render-overview.js <run_dir> --lint   # errors and warnin
 node ~/.claude/scripts/render-overview.js <run_dir>          # writes out/overview.html to look at
 ```
 
+Keep your working files (generator scripts, screenshots, drafts) in `<run_dir>/work/`, not in a shared scratch folder: other explainers may be running at the same time.
+
 ## The page, top to bottom
 
 The shell fixes the order, so every PR page reads the same way.
@@ -53,7 +55,7 @@ Text fields are plain text: `code` and **bold** are the only markup. Figure fiel
       "already_raised": { "by": "login", "source": "review comment on the PR" }
     }
   ],
-  "proof": [ { "behaviour": "the risky behaviour", "evidence": "test-run | assertion-read | none", "detail": "which test or check catches it, or why nothing does", "refs": [] } ],
+  "proof": [ { "behaviour": "the risky behaviour", "evidence": "test-run | assertion-read | none", "detail": "which test or check catches it, or why nothing does", "riskiest": true, "refs": [] } ],
   "absence_checks": [ { "claim": "no flag gates the new export path", "search": "git grep -n -i flag -- src/server", "result": "no matches outside tests" } ],
   "units": [ { "name": "The logging cleanup", "files": ["a.ts"], "serves_purpose": false, "note": "optional" } ],
   "open_questions": ["A question the sources leave open."],
@@ -61,7 +63,7 @@ Text fields are plain text: `code` and **bold** are the only markup. Figure fiel
 }
 ```
 
-Optional fields: `effort.note`, `structure.refs`, an item's `why`, `decide`, `figure`, `already_raised` and `ledger_ids`, `proof[].refs`, `units`, `open_questions` and `terms`. Everything else is required.
+Optional fields: `effort.note`, `structure.refs`, `proof[].riskiest` (at least one row needs it), an item's `why`, `decide`, `figure`, `already_raised` and `ledger_ids`, `proof[].refs`, `units`, `open_questions` and `terms`. Everything else is required.
 
 ## The fields' rules
 
@@ -77,7 +79,7 @@ Optional fields: `effort.note`, `structure.refs`, an item's `why`, `decide`, `fi
   - `assertion-read`: a test asserts it, but nobody ran it here.
   - `none`: nothing would catch it.
 
-  Name the test.
+  Name the test. Mark the rows on the riskiest changed path `"riskiest": true`. The Safety net rating follows from them: a riskiest row with `none` makes it `high`, and with no `test-run` it can't be `low`. The lint enforces both.
 - **`absence_checks`** back up any claim that something is absent, such as "no flag", "no test" or "nothing reads X". Search the checkout first and record what you ran and what it returned. The lint fails on absence wording that no recorded check backs. Absence claims are where these pages have been wrong.
 - **`effort`** rates the riskiest changed path, not an average across paths. `value` describes itself ("plain revert", "one-way", "production only"); the bare word Low or High never goes on a chip.
 - **First screen:** keep it to about 250 words. The lint warns above that.

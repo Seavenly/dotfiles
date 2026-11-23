@@ -22,7 +22,7 @@ For each run key, follow `commands/review-flow.md` steps 1 to 3 with these subst
 2. **Page work:** spawn it where `review-flow.md` says: for page v2, the behaviour-ledger agent right after prep (when `ledger` is true), then the explainer with the step 3.6 prompt. Bracket each one with `node $E mark <evalDir> <key> ledger-start` / `ledger-end` and `explainer-start` / `explainer-end`, and note each one's token count from its completion notification.
 3. **Launch:** first `node $E mark <evalDir> <key> workflow-start`, then the saved workflow `review-flow-run` with `launchArgs`.
 4. **When the workflow notifies:** run `node $E persist <evalDir> <key> <the notification's output-file>`. This replaces `review-flow.md`'s steps 3.1-3.2. Then run Codex (3.3), `render-review.js` (3.4) and, for page v2, `render-overview.js`, as written.
-5. **Once the review and the explainer are both done:** for page v2, run `render-overview.js <runDir>` again. Then run `node $E mark <evalDir> <key> page-done` and `node $E record <evalDir> <key> --explainer-tokens <n> [--ledger-tokens <n>]`.
+5. **Once the review and the explainer are both done:** for page v2, run the page check (`review-flow.md` step 3.7) when `pageCheck` is true, then `render-review.js` and `render-overview.js <runDir>` again. Then run `node $E mark <evalDir> <key> page-done` and `node $E record <evalDir> <key> --explainer-tokens <n> [--ledger-tokens <n>]`.
 
 Start the next run when a slot frees, so that at most `--batch` workflows run at once. Keep the user posted with one line per finished run: the key, the verdict, the counts and the time to the page.
 

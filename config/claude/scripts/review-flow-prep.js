@@ -4,7 +4,7 @@
 //
 //   node review-flow-prep.js <pr> [--repo owner/name] [--urgency hotfix|fast|standard]
 //        [--max-comments N] [--lenses a,b,c] [--prepare-draft] [--no-codex]
-//        [--depth quick|full] [--page v2|legacy] [--no-ledger] [--focus "text"] [--allow-closed]
+//        [--depth quick|full] [--page v2|legacy] [--no-ledger] [--no-page-check] [--focus "text"] [--allow-closed]
 //        [--since-last-review] [--at-base <sha> --at-head <sha>]
 //
 // Pins one snapshot (head SHA, base SHA, diff digest, checkout SHA) so every
@@ -72,6 +72,7 @@ function main() {
     page,
     ledger: page === "v2" && !flag("no-ledger") && String(defaults.ledger) !== "off" && defaults.ledger !== false,
   };
+  config.page_check = page === "v2" && config.codex && !flag("no-page-check") && String(defaults.page_check) !== "off" && defaults.page_check !== false;
   const focus = opt("focus") || null;
   const warnings = [];
   const atBase = opt("at-base"), atHead = opt("at-head");
@@ -297,6 +298,7 @@ ${Object.entries(config.per_tier_caps).map(([k, v]) => `    ${k}: ${v === null ?
   codex: ${config.codex}
   page: ${config.page}
   ledger: ${config.ledger}
+  page_check: ${config.page_check}
 focus: ${focus ? yamlStr(focus) : "null"}
 ---
 
@@ -336,6 +338,7 @@ ${focus ? `Focus: ${focus}` : ""}${replay ? `\nReplay of frozen revisions ${base
       codex: config.codex,
       page: config.page,
       ledger: config.ledger,
+      pageCheck: config.page_check,
       prepareDraft: config.prepare_draft,
       confirm: `${replay ? `REPLAY ${baseSha.slice(0, 10)}..` : ""}${delta ? `RE-REVIEW since your review of ${delta.reviewedAt.slice(0, 10)}: ${delta.sinceSha.slice(0, 10)}..${headSha.slice(0, 10)}, ${delta.commits} new commit(s) touching ${delta.files} of ${census.changed.length} changed files · ` : ""}PR #${pr} "${meta.title}" @ ${headSha.slice(0, 10)} · depth ${depth}${depth === "quick" ? " (one reviewer, Codex audits)" : ""} · urgency ${urgency}: draft carries ${draftScope}; local report shows everything · codex ${config.codex ? "on" : "off"} · page ${config.page}${replay ? " · posting disabled" : ""}`,
       warnings,
