@@ -4,7 +4,7 @@
 //
 //   node review-flow-prep.js <pr> [--repo owner/name] [--urgency hotfix|fast|standard]
 //        [--max-comments N] [--lenses a,b,c] [--prepare-draft] [--no-codex]
-//        [--depth quick|full] [--focus "text"] [--allow-closed]
+//        [--depth quick|full] [--page v2|legacy] [--focus "text"] [--allow-closed]
 //        [--since-last-review] [--at-base <sha> --at-head <sha>]
 //
 // Pins one snapshot (head SHA, base SHA, diff digest, checkout SHA) so every
@@ -59,6 +59,8 @@ function main() {
   if (!["hotfix", "fast", "standard"].includes(urgency)) fail(2, `unknown urgency: ${urgency}`);
   const depth = opt("depth") || defaults.depth || "full";
   if (!["quick", "full"].includes(depth)) fail(2, `unknown depth: ${depth} (quick or full)`);
+  const page = opt("page") || defaults.page || "v2";
+  if (!["v2", "legacy"].includes(page)) fail(2, `unknown page: ${page} (v2 or legacy)`);
   const config = {
     urgency,
     depth,
@@ -67,6 +69,7 @@ function main() {
     reviewer_lenses: opt("lenses") ? opt("lenses").split(",") : defaults.reviewer_lenses,
     prepare_draft: flag("prepare-draft"),
     codex: flag("no-codex") ? false : defaults.codex_cross_check !== false,
+    page,
   };
   const focus = opt("focus") || null;
   const warnings = [];
@@ -287,6 +290,7 @@ ${Object.entries(config.per_tier_caps).map(([k, v]) => `    ${k}: ${v === null ?
   reviewer_lenses: [${config.reviewer_lenses.join(", ")}]
   prepare_draft: ${config.prepare_draft}
   codex: ${config.codex}
+  page: ${config.page}
 focus: ${focus ? yamlStr(focus) : "null"}
 ---
 
@@ -324,8 +328,9 @@ ${focus ? `Focus: ${focus}` : ""}${replay ? `\nReplay of frozen revisions ${base
         focus,
       },
       codex: config.codex,
+      page: config.page,
       prepareDraft: config.prepare_draft,
-      confirm: `${replay ? `REPLAY ${baseSha.slice(0, 10)}..` : ""}${delta ? `RE-REVIEW since your review of ${delta.reviewedAt.slice(0, 10)}: ${delta.sinceSha.slice(0, 10)}..${headSha.slice(0, 10)}, ${delta.commits} new commit(s) touching ${delta.files} of ${census.changed.length} changed files · ` : ""}PR #${pr} "${meta.title}" @ ${headSha.slice(0, 10)} · depth ${depth}${depth === "quick" ? " (one reviewer, Codex audits)" : ""} · urgency ${urgency}: draft carries ${draftScope}; local report shows everything · codex ${config.codex ? "on" : "off"}${replay ? " · posting disabled" : ""}`,
+      confirm: `${replay ? `REPLAY ${baseSha.slice(0, 10)}..` : ""}${delta ? `RE-REVIEW since your review of ${delta.reviewedAt.slice(0, 10)}: ${delta.sinceSha.slice(0, 10)}..${headSha.slice(0, 10)}, ${delta.commits} new commit(s) touching ${delta.files} of ${census.changed.length} changed files · ` : ""}PR #${pr} "${meta.title}" @ ${headSha.slice(0, 10)} · depth ${depth}${depth === "quick" ? " (one reviewer, Codex audits)" : ""} · urgency ${urgency}: draft carries ${draftScope}; local report shows everything · codex ${config.codex ? "on" : "off"} · page ${config.page}${replay ? " · posting disabled" : ""}`,
       warnings,
     }, null, 2) + "\n"
   );

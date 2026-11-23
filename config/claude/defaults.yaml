@@ -50,6 +50,10 @@ review_flow:
                               # (scripts/codex-cross-check.js: latest Sol,
                               # read-only). --no-codex disables.
   codex_effort: high          # the cross-check's reasoning effort
+  page: v2                    # v2 | legacy (--page). v2: the explainer writes an
+                              # items file at prep time and render-overview.js
+                              # builds the page with the review block; legacy:
+                              # the explainer writes free-form HTML as before.
 
 spike_flow:
   depth: deep                 # quick | deep

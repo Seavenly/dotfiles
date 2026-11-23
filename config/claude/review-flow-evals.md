@@ -49,6 +49,12 @@ finding). Each expected defect warrants critical or important. A different
 tier needs an explicit impact argument; the right root cause matters more
 than the label.
 
+Each case also carries a page expectation: what the HTML overview must
+show, separately from what the review must find. The overview is the
+reviewer's main reading surface, so a problem the review found but the page
+buries, or one the page states wrongly, counts against the run. Score the
+final page, after every re-render.
+
 ## Recording a result
 
 One entry per run, newest first:
@@ -61,9 +67,13 @@ One entry per run, newest first:
 - expected problem: found (finding id, tier) | partial (what was missing) | missed
 - false positives: <ids and why, or none>
 - placement and coverage: anchors right? Coverage section honest about what was traced?
+- page expectation: shown (item or review block) | buried (folded, or only in review.md) | missed | wrong
+- page claims: unsupported or false claims on the page, especially absence claims ("no flag", "no test")
+- time to page: wall clock from prep to a usable overview.html; tokens per stage where known
 - notes: duplicates, unsupported claims, run time
 ```
 
 ## Results
 
-None recorded yet.
+Results for the private cases are recorded next to them, in the private file. A
+baseline of every case was recorded on 2026-11-23, before the page work.
