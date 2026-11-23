@@ -356,6 +356,41 @@ test("page-check verdicts reach the page and its raised outcomes the review bloc
   assert.ok(html.includes("Raised by the page check, not covered by a review finding"));
 });
 
+test("a corrected item trades its page-check warning for a note", () => {
+  const { runDir, out } = fixture();
+  const it = items();
+  it.items[0].page_check_corrected = true;
+  fs.writeFileSync(path.join(out, "page-check.json"), JSON.stringify({ status: "applied", items: [
+    { id: "a1", verdict: "wrong", reason: "The helper allows an empty feed.", evidence: "helper.ts:4" },
+    { id: "a2", verdict: "wrong", reason: "The element is still skipped.", evidence: "client.ts:6" },
+  ], absence: [], decision_links: [], ledger: [], page_raised: [] }));
+  fs.writeFileSync(path.join(out, "overview.items.json"), JSON.stringify(it));
+  run(renderOverview, runDir);
+  const html = fs.readFileSync(path.join(out, "overview.html"), "utf8");
+  const a1 = html.slice(html.indexOf('<li id="a1">'), html.indexOf('<li id="a2">'));
+  assert.ok(a1.includes("Corrected after the Codex page check found: The helper allows an empty feed."));
+  assert.ok(!a1.includes("⚠"), "the corrected item carries no warning");
+  assert.ok(html.slice(html.indexOf('<li id="a2">')).includes("⚠ Page check (Codex): wrong."), "an uncorrected item keeps its warning");
+  assert.strictEqual(html.split("page check: a claim here is wrong").length - 1, 1, "only the uncorrected card is flagged");
+});
+
+test("only a lost or changed guarantee earns the removed-guarantee tag", () => {
+  const { runDir, out, ledger } = ledgerFixture();
+  ledger.entries.push({ ...ledger.entries[0], id: "L2", status: "kept", consequence: null, trigger: null });
+  fs.writeFileSync(path.join(out, "ledger.json"), JSON.stringify(ledger));
+  const it = items();
+  it.items[0].ledger_ids = ["L2"];
+  it.items[1].ledger_ids = ["L1"];
+  fs.writeFileSync(path.join(out, "overview.items.json"), JSON.stringify(it));
+  run(renderOverview, runDir);
+  const html = fs.readFileSync(path.join(out, "overview.html"), "utf8");
+  const align = html.slice(html.indexOf('<section id="align">'));
+  const a1 = align.slice(0, align.indexOf('<li id="a2">'));
+  assert.ok(!a1.includes("removed guarantee"), "a kept guarantee earns no tag");
+  assert.ok(align.slice(align.indexOf('<li id="a2">')).includes("removed guarantee"));
+  assert.ok(html.includes('<div class="scroll"><table>'), "the ledger table scrolls on its own at phone width");
+});
+
 test("the page check is fail-soft when there is nothing to check", () => {
   const { runDir, out } = fixture();
   fs.writeFileSync(path.join(out, "comments.json"), JSON.stringify(comments()));

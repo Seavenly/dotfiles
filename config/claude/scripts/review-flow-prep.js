@@ -524,7 +524,7 @@ function diffBlocks(diff) {
 const TEST_PATH = /(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(py|go|rb|sh|js)$|(^|\/)test_[^/]*\.py$/;
 const SKIP_PATH = /(^|\/)generated\/|\.lock$|-lock\.(json|yaml)$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|go\.sum|Cargo\.lock)$|\.(md|mdx|txt|snap|svg|png|jpg)$/;
 const COMMENT_LINE = /^\s*(\/\/|#(?!!)|\/?\*|"""|''')/;
-const GUARD_LINE = /\bthrow\b|\braise\b|\breturn\s+(null|undefined|false|None|\{\s*status)|\bif\s*\(.*\)\s*(return|throw)\b|\.(min|max|length|uuid|base64|regex|email|url|nonempty|int|positive|strict|refine|superRefine)\(|\bassert\b|ValidationError|\.catch\(/;
+const GUARD_LINE = /\bthrow\b|\braise\b|\breturn\s+(null|undefined|false|None|\{\s*status)|\bif\s*\(.*\)\s*(return|throw)\b|\.(min|max|length|uuid|base64|regex|email|url|nonempty|int|positive|strict|refine|superRefine)\(|\bassert\b|ValidationError|\.catch\(|\bexcept\b|\bcatch\s*\(|\bfallback\b/i;
 const CONSTANT_LINE = /\b\w*(timeout|retry|retries|limit|max|min|ttl|budget|window|deadline|interval|backoff)\w*\s*[:=]\s*[\d_.]+|AbortSignal\.timeout\(\s*[\d_]+/i;
 const TEST_TITLE = /\b(?:it|test|describe)(?:\.\w+)?\(\s*(["'`])(.+?)\1|\bdef\s+(test_\w+)/;
 const MAX_CANDIDATES = 150;

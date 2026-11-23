@@ -63,7 +63,7 @@ Text fields are plain text: `code` and **bold** are the only markup. Figure fiel
 }
 ```
 
-Optional fields: `effort.note`, `structure.refs`, `proof[].riskiest` (at least one row needs it), an item's `why`, `decide`, `figure`, `already_raised` and `ledger_ids`, `proof[].refs`, `units`, `open_questions` and `terms`. Everything else is required.
+Optional fields: `effort.note`, `structure.refs`, `proof[].riskiest` (at least one row needs it), an item's `page_check_corrected` (set it to `true` when you correct an item after the page check, so the page notes the correction instead of the warning), an item's `why`, `decide`, `figure`, `already_raised` and `ledger_ids`, `proof[].refs`, `units`, `open_questions` and `terms`. Everything else is required.
 
 ## The fields' rules
 

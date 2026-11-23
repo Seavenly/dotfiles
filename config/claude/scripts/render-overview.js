@@ -397,9 +397,9 @@ function firstSentence(text, max = 200) {
 
 function ledgerTable(ledger, list, check) {
   const disputed = new Map(((check && check.ledger) || []).map((x) => [x.id, x]));
-  return `<details id="ledger"><summary>What the removed code promised, and where it went (${ledger.entries.length})</summary><table><tr><th>Promise</th><th>Now</th><th>Declared</th><th>Consequence</th><th>Code</th></tr>${ledger.entries
+  return `<details id="ledger"><summary>What the removed code promised, and where it went (${ledger.entries.length})</summary><div class="scroll"><table><tr><th>Promise</th><th>Now</th><th>Declared</th><th>Consequence</th><th>Code</th></tr>${ledger.entries
     .map((e) => `<tr><td>${fmt(e.guarantee)}</td><td>${esc(e.status)}</td><td>${esc(e.declared)}</td><td>${fmt(e.consequence || "")}${disputed.has(e.id) ? `<br><span class="sub">Page check: ${esc(disputed.get(e.id).verdict)} - ${fmt(disputed.get(e.id).reason)}</span>` : ""}</td><td>${[e.old_ref, e.new_ref].filter(Boolean).map(refHtml).join(" ")}</td></tr>`)
-    .join("")}</table><p class="sub">One agent's reading of the removed code; the items above verify the entries they build on.</p></details>`;
+    .join("")}</table></div><p class="sub">One agent's reading of the removed code; the items above verify the entries they build on.</p></details>`;
 }
 
 function esc(s) {
@@ -421,12 +421,12 @@ function refsHtml(refs) {
   return refs && refs.length ? `<span class="refs">${refs.map(refHtml).join("")}</span>` : "";
 }
 
-function tagsHtml(it) {
+function tagsHtml(it, broken) {
   const [tl, tc] = TYPES[it.type];
   const [dl, dc] = DECLARED[it.declared];
   const tags = [`<span class="tag ${tc}">${esc(tl)}</span>`];
   if (it.declared !== "declared" || it.type !== "decision") tags.push(`<span class="tag ${dc}">${esc(dl)}</span>`);
-  if (it.ledger_ids && it.ledger_ids.length) tags.push(`<span class="tag t-behaviour">removed guarantee</span>`);
+  if ((it.ledger_ids || []).some((id) => !broken || broken.has(id))) tags.push(`<span class="tag t-behaviour">removed guarantee</span>`);
   if (it.already_raised) tags.push(`<span class="tag raised" title="${esc(it.already_raised.source)}">already raised by ${esc(it.already_raised.by)}</span>`);
   return `<div class="tags">${tags.join("")}</div>`;
 }
@@ -502,7 +502,10 @@ function reviewBlockHtml(block, check) {
 
 function renderPage(items, block, brief, diff, ledger, check) {
   const verdictOf = new Map(((check && check.items) || []).map((v) => [v.id, v]));
-  const flagged = (id) => { const v = verdictOf.get(id); return v && v.verdict !== "supported" ? v : null; };
+  // Only a guarantee the head loses or changes earns the tag.
+  const broken = new Set(((ledger && ledger.entries) || []).filter((e) => e.status === "lost" || e.status === "changed").map((e) => e.id));
+  const corrected = new Set(items.items.filter((it) => it.page_check_corrected === true).map((it) => it.id));
+  const flagged = (id) => { const v = verdictOf.get(id); return v && v.verdict !== "supported" && !corrected.has(id) ? v : null; };
   const list = items.items;
   const ef = items.effort;
   const dim = (name) => ef.dimensions.find((d) => d.name === name);
@@ -521,7 +524,7 @@ function renderPage(items, block, brief, diff, ledger, check) {
   <figure class="panel" id="picture">${items.structure.html}
     <figcaption>${fmt(items.structure.caption)} ${refsHtml(items.structure.refs)}</figcaption></figure>
   <div id="align-top"><p class="rowhead"><b>Align on first</b> <span>ranked by what it costs if it's wrong · <a href="#align">all ${list.length}</a></span></p>
-  <ol class="cards">${top.map((it, i) => `<li><a href="#${esc(it.id)}"><span class="num">${i + 1}</span><span class="ttl">${fmt(it.title)}</span></a>${tagsHtml(it)}${flagged(it.id) && flagged(it.id).verdict === "wrong" ? `<p class="warnline">⚠ page check: a claim here is wrong</p>` : ""}</li>`).join("")}</ol></div>
+  <ol class="cards">${top.map((it, i) => `<li><a href="#${esc(it.id)}"><span class="num">${i + 1}</span><span class="ttl">${fmt(it.title)}</span></a>${tagsHtml(it, broken)}${flagged(it.id) && flagged(it.id).verdict === "wrong" ? `<p class="warnline">⚠ page check: a claim here is wrong</p>` : ""}</li>`).join("")}</ol></div>
 </div>`);
 
   out.push(undeclaredPanel(ledger, list, check));
@@ -529,7 +532,8 @@ function renderPage(items, block, brief, diff, ledger, check) {
 
   out.push(`<section id="align"><h2>What to align on</h2>
   <p class="sub">Decisions, patterns and behaviour changes in one list, most expensive to get wrong first.</p>
-  <ol class="align">${list.map((it) => `<li id="${esc(it.id)}"><h3>${fmt(it.title)}</h3>${tagsHtml(it)}
+  <ol class="align">${list.map((it) => `<li id="${esc(it.id)}"><h3>${fmt(it.title)}</h3>${tagsHtml(it, broken)}
+    ${corrected.has(it.id) && verdictOf.has(it.id) ? `<p class="sub">Corrected after the Codex page check found: ${fmt(verdictOf.get(it.id).reason)}</p>` : ""}
     ${flagged(it.id) ? (flagged(it.id).verdict === "misleading" ? `<p class="sub">Page check note (Codex): ${fmt(flagged(it.id).reason)}</p>` : `<p class="warnline">⚠ Page check (Codex): ${esc(flagged(it.id).verdict)}. ${fmt(flagged(it.id).reason)}</p>`) : ""}
     <p>${fmt(it.what)}</p>
     ${it.why ? `<p><span class="k">Why it matters:</span> ${fmt(it.why)}</p>` : ""}
