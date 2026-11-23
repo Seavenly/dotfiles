@@ -326,6 +326,7 @@ ${focus ? `Focus: ${focus}` : ""}${replay ? `\nReplay of frozen revisions ${base
         ruleFilesChanged: rules ? rules.changed_by_pr : [],
         ciAnnotationsPath: ci && ci.annotations.length ? ciPath : null,
         unreviewablePath: census.files.length ? unreviewablePath : null,
+        removedCandidatesPath: path.join(outDir, "removed-candidates.json"),
         replay,
         delta: delta
           ? { sinceSha: delta.sinceSha, reviewedAt: delta.reviewedAt, path: deltaPath, scope: deltaScope({ ...delta, headSha, deltaPath }) }

@@ -187,6 +187,8 @@ function lint(items, { diff, repoDir, brief, ledger }) {
 
   const list = Array.isArray(items.items) ? items.items : [];
   need(list.length > 0, "items: at least one item");
+  need(list.length <= 10, `items: ${list.length} items; merge related ones (one item per decision a reader makes) to 8 or fewer`);
+  if (list.length > 8 && list.length <= 10) warnings.push(`items: ${list.length} items; aim for 8 or fewer by merging related ones`);
   const ids = new Set();
   list.forEach((it, i) => {
     const at = `items[${i}]${it && it.id ? ` (${it.id})` : ""}`;
