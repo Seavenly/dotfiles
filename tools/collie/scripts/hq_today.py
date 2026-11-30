@@ -137,7 +137,9 @@ def references(raw, agents):
         elif kind in ("jira", "slack", "meeting", "doc", "url"):
             url = normalize_url(ref.get("url"))
             if url:
-                result.append({"label": label, "kind": "url", "value": url})
+                # Apps read kind strictly, so web links stay "url"; source names
+                # what the link points at for the chip's label and colour.
+                result.append({"label": label, "kind": "url", "value": url, "source": kind})
     return result
 
 
@@ -206,7 +208,7 @@ def brief_data(raw, day, agents):
                 "title": f"{label}  {title}", "name": title, "clock": label,
                 "at": int(when.timestamp()) if when else None,
                 "text": line_text(meeting.get("note"), 600),
-                "refs": [{"label": "Calendar event", "kind": "url", "value": url}] if url else [],
+                "refs": [{"label": "event", "kind": "url", "value": url, "source": "meeting"}] if url else [],
             })
     meetings.sort(key=lambda entry: (entry["at"] is None, entry["at"] or 0))
     items = {}

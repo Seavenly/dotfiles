@@ -16,6 +16,9 @@ pub const DONE: &str = "#9ccfd8";
 pub const LINK: &str = "#c6b7ff";
 pub const PANE_FOCUS: &str = "#8776b5";
 pub const INFO: &str = "#b7c9f4";
+// Brief reference kinds, from the same Rose Pine Moon palette.
+pub const PINE: &str = "#3e8fb0";
+pub const IRIS: &str = "#c4a7e7";
 
 pub const DIFF_ADDED: &str = "#203638";
 pub const DIFF_ADDED_FOCUS: &str = "#315758";

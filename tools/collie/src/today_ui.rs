@@ -1062,24 +1062,54 @@ fn refs(s: &State, key: &str, refs: &[Reference]) -> Option<El> {
     for (index, reference) in refs.iter().enumerate() {
         let title: String = reference.label.chars().take(42).collect();
         if can_open(s, reference) {
+            let (kind, tint) = reference_kind(reference);
             let reference = reference.clone();
             let key = format!("{key}/ref/{index}");
             let focus = key.clone();
             links = links.child(
-                button(&key, &title, move |s, tx| {
-                    s.today_ref(&reference, &focus, tx)
-                })
-                .h(23.0)
-                .px(7.0)
-                .radius(4.0)
-                .fill(color(theme::BORDER))
-                .focus_fill(color(theme::SELECTED)),
+                row()
+                    .key(&key)
+                    .role("button")
+                    .label(format!("{kind} {title}"))
+                    .focusable(true)
+                    .h(23.0)
+                    .px(7.0)
+                    .gap(5.0)
+                    .center()
+                    .radius(4.0)
+                    .fill(color(theme::BORDER))
+                    .hover(color(theme::SELECTED))
+                    .focus_fill(color(theme::SELECTED))
+                    .on_press_tx(move |s: &mut State, tx: &mut Tx| {
+                        s.today_ref(&reference, &focus, tx)
+                    })
+                    .child(text(kind).font(font(11.0, 650.0)).color(color(tint)))
+                    .child(
+                        text(&title)
+                            .font(font(12.0, 500.0))
+                            .color(color(theme::MUTED))
+                            .truncate(),
+                    ),
             );
         } else {
             links = links.child(label(format!("{title} · unavailable")).font(font(11.0, 500.0)));
         }
     }
     Some(links)
+}
+
+/// The label and colour that say what a reference points at, as in "PR #42"
+/// or "jira ABC-12".
+fn reference_kind(reference: &Reference) -> (&'static str, &'static str) {
+    match (reference.kind, reference.source.as_deref()) {
+        (ReferenceKind::Pr, _) => ("PR", theme::ACCENT),
+        (ReferenceKind::Session, _) => ("chat", theme::IRIS),
+        (ReferenceKind::Url, Some("jira")) => ("jira", theme::DONE),
+        (ReferenceKind::Url, Some("slack")) => ("slack", theme::PINE),
+        (ReferenceKind::Url, Some("meeting")) => ("cal", theme::WORKING),
+        (ReferenceKind::Url, Some("doc")) => ("doc", theme::LINK),
+        (ReferenceKind::Url, _) => ("web", theme::INFO),
+    }
 }
 
 fn source_panel(s: &State, source: &SourceView) -> El {

@@ -105,11 +105,14 @@ def snapshot_fixture(notes, day, ids):
         ],
         "outlook": {"meetings": [
             {"at": datetime.combine(day + timedelta(days=1), day_time(0, 5)).astimezone().isoformat(),
-             "title": "Upcoming meeting"},
+             "title": "Upcoming meeting", "url": "https://calendar.example.test/event/upcoming"},
             {"at": "invalid", "title": "Calendar time unavailable"},
             {"at": datetime.combine(yday, day_time(23, 55)).astimezone().isoformat(),
              "title": "Earlier meeting"},
-        ], "next": [{"title": "Continue checking", "text": "Run the next test.", "refs": []}]},
+        ], "next": [{"title": "Continue checking", "text": "Run the next test.", "refs": [
+            {"kind": "jira", "label": "FIX-12", "key": "FIX-12", "url": "https://jira.example.test/browse/FIX-12"},
+            {"kind": "slack", "label": "#fixture-room", "url": "https://slack.example.test/archives/C1"},
+        ]}]},
         "items": [{"tag": "mine", "text": "Resolve the brief follow-up", "source": "standup", "refs": []}],
         "sources_note": "Local fixture sources",
     }
@@ -1218,6 +1221,10 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     assert [entry["name"] for entry in first["brief"]["meetings"]] == [
         "Earlier meeting", "Upcoming meeting", "Calendar time unavailable"]
     assert first["brief"]["meetings"][-1]["clock"] == "--:--"
+    # Web links keep kind "url" for older apps and name their source for the chip.
+    assert [(ref["kind"], ref["source"]) for ref in first["brief"]["next"][0]["refs"]] == [("url", "jira"), ("url", "slack")]
+    assert first["brief"]["meetings"][1]["refs"] == [
+        {"label": "event", "kind": "url", "value": "https://calendar.example.test/event/upcoming", "source": "meeting"}]
     assert first["brief"]["window_label"] and first["clock"]["label"]
     assert http("?date=" + yday)["brief"]["issue"] and http("?date=" + before)["brief"]["format"] == "markdown"
     triage = first["triage"]

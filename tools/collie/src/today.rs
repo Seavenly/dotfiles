@@ -109,6 +109,10 @@ pub struct Reference {
     pub value: Option<String>,
     #[serde(default)]
     pub conversation: Option<String>,
+    /// What a web link points at: jira, slack, meeting, doc or url. HQ hosts
+    /// from before this field send none.
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
