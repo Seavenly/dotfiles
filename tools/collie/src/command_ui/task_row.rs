@@ -3,7 +3,7 @@ use std::rc::Rc;
 use super::sidebar::pt;
 use collie::{
     backend::Target,
-    hq::{Provider, Question},
+    hq::{Provider, Question, Wait},
 };
 use rune::{Color, El, Key, col, el, row, text};
 
@@ -119,12 +119,27 @@ fn pull_cue(target: &Target, tab: &Tab<'_>) -> Option<El> {
 }
 
 /// Whether an agent row needs its second line, under the title: a pending approval, why
-/// it's waiting or needs you, or that it's a background view. Most rows are one line.
+/// it's waiting or needs you, what it waits on, or that it's a background view. Most rows
+/// are one line.
 fn second_line(tab: &Tab<'_>) -> bool {
     tab.group.is_some()
         && (tab.questions.latest_approval.is_some()
             || (tab.questions.oldest.is_none() && signal(tab).is_some())
+            || waiting_note(tab).is_some()
             || tab.agent.is_some_and(|agent| agent.background_viewer))
+}
+
+/// A wait's note and, for a timed wait, when it ends.
+fn until_text(note: &str, wait: &Wait) -> String {
+    match wait.until_label.as_deref() {
+        Some(until) => format!("{note} · until {until}"),
+        None => note.to_owned(),
+    }
+}
+
+/// A wait with a note to show, whichever group the task is in.
+fn waiting_note<'a>(tab: &Tab<'a>) -> Option<&'a Wait> {
+    tab.wait.filter(|wait| !wait.note.trim().is_empty())
 }
 
 /// An agent row's height: one line, or two when `second_line` has something to say.
@@ -480,22 +495,33 @@ pub(super) fn view(
         // and its age. The second line, under the title, says what it is doing.
         let mut status = row().w(0.0).grow(1.0).min_w(0.0).gap(6.0).items_center();
         let reason = signal.as_deref().filter(|_| tab.questions.oldest.is_none());
+        let waiting = waiting_note(tab);
         if let Some(question) = approval {
             status = status.child(approval_preview(&target, question, pt(10.5)));
-        } else if let Some(reason) = reason {
-            let tone = if tab.group == Some(Group::NeedsYou) {
+        } else if let Some((line, labelled)) = match (reason, waiting) {
+            // A wait's line ends with when it ends, as Herdr's says it: "· until 9:00".
+            (Some(reason), Some(wait)) if tab.group == Some(Group::Waiting) => {
+                Some((until_text(reason, wait), true))
+            }
+            (Some(reason), _) => Some((reason.to_owned(), false)),
+            // A task that needs you for a question can wait on something too: the question
+            // shows on the title line, so the wait keeps this one, as in Herdr.
+            (None, Some(wait)) => Some((until_text(&wait.note, wait), true)),
+            (None, None) => None,
+        } {
+            let tone = if tab.group == Some(Group::NeedsYou) && !labelled {
                 theme::BLOCKED
             } else {
                 theme::MUTED
             };
             // A wait's note reads as what the task is blocked on, as in Herdr: "waiting on"
-            // in the group's colour, quieter for a wait that ends at a time still ahead.
-            if tab.group == Some(Group::Waiting) && tab.wait.is_some() {
+            // in the Waiting on colour, quieter for a wait that ends at a time still ahead.
+            if labelled {
                 status = status.child(
                     text("waiting on")
                         .key(format!("task-waiting-on/{}", tab.block.block_id))
                         .font(font(pt(10.5), 600.0))
-                        .color(color(if tab.scheduled_hold() {
+                        .color(color(if waiting.is_some_and(|wait| wait.until > 0) {
                             theme::QUIET
                         } else {
                             Group::Waiting.tone()
@@ -503,14 +529,14 @@ pub(super) fn view(
                 );
             }
             status = status.child(
-                text(reason)
+                text(&line)
                     .key(format!("task-attention/{}", tab.block.block_id))
                     .font(font(pt(10.5), 400.0))
                     .color(color(tone))
                     .min_w(0.0)
                     .grow(1.0)
                     .truncate()
-                    .help_when_truncated(reason),
+                    .help_when_truncated(&line),
             );
         } else if let Some(caption) = tab
             .agent

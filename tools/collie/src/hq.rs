@@ -259,6 +259,9 @@ pub struct Wait {
     pub until: u64,
     #[serde(default)]
     pub deadline_label: Option<String>,
+    /// When it ends in a few words, as the sidebar says it: "9:00", "tomorrow 9:00".
+    #[serde(default)]
+    pub until_label: Option<String>,
     #[serde(default)]
     pub calendar_time: Option<String>,
     #[serde(default)]

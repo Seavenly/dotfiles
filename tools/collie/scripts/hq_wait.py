@@ -88,15 +88,29 @@ def default_note(pr, condition):
             "change": f"Activity on #{number}"}[condition]
 
 
+def until_label(deadline, now=None):
+    """When a wait ends, as Herdr's sidebar says it: "9:00" today, "tomorrow 9:00", or
+    "12/02/2026 9:00", on the Rex host's clock."""
+    today = (now or datetime.now().astimezone()).date()
+    clock = f"{deadline.hour}:{deadline.minute:02d}"
+    days = (deadline.date() - today).days
+    if days == 0:
+        return clock
+    if days == 1:
+        return f"tomorrow {clock}"
+    return f"{deadline:%m/%d/%Y} {clock}"
+
+
 def presentation(row):
     if not row["until"]:
-        return {"deadline_label": None, "calendar_time": None, "local_time": None}
+        return {"deadline_label": None, "calendar_time": None, "local_time": None, "until_label": None}
     deadline = datetime.fromtimestamp(row["until"]).astimezone()
     local_time = deadline.strftime("%Y-%m-%d %H:%M")
     return {
         "deadline_label": deadline.strftime("%a %b %d, %H:%M %Z"),
         "calendar_time": local_time if row["calendar"] else None,
         "local_time": local_time,
+        "until_label": until_label(deadline),
     }
 
 

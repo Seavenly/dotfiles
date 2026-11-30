@@ -134,7 +134,7 @@ herdr_wait() {
   [[ -n "$1" && -r "$herdr_state" ]] || return 0
   jq -r --arg tab "$1" '."hq.waiting"[$tab] // empty | select((.note // "") | length > 0)
     | (if .until.kind == "time" then
-         (((.until.at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) - now) | floor | if . < 1 then 1 else . end | tostring)
+         (((.until.at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) - now) | ceil | if . < 1 then 1 else . end | tostring)
        else "cleared" end), .note' "$herdr_state" 2>/dev/null || true
 }
 
