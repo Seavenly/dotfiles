@@ -91,16 +91,28 @@ app reads it there and nothing is copied. Package the app against the local
 socket:
 
 ```sh
-./scripts/package-mac.sh --socket "$REX_SOCKET" \
+COLLIE_APP="$HOME/Applications/Collie.app"
+./scripts/package-mac.sh --socket "$REX_SOCKET" --output "$COLLIE_APP" \
   --hq-token "$HOME/.local/state/collie-hq/token" --rex-cli "$HOME/.local/bin/rex"
-COLLIE_APP="$HOME/Applications/Collie $(awk -F '"' '/^version = "/ { print $2; exit }' Cargo.toml).app"
 "$COLLIE_APP/Contents/MacOS/collie" --check-connection
 open -na "$COLLIE_APP"
 ```
 
+Without `--output`, the bundle is named after its version, such as
+`Collie 0.508.0.app`, so several versions can sit side by side.
+
 After updating this source tree, rerun `./scripts/install-hq-mac.sh` to load
-the new HQ code, and use `./scripts/package-mac.sh --from-app` to build the
-new app version with the same settings. HQ logs to
+the new HQ code. Then quit Collie, rebuild the app with the same settings, and
+remove the old copy. Rex keeps your sessions while Collie is closed.
+
+```sh
+mv "$COLLIE_APP" "$HOME/Applications/Collie previous.app"
+./scripts/package-mac.sh --from-app "$HOME/Applications/Collie previous.app" --output "$COLLIE_APP"
+rm -rf "$HOME/Applications/Collie previous.app"
+open -na "$COLLIE_APP"
+```
+
+HQ logs to
 `~/Library/Logs/collie-hq.log`. To remove the agent, run
 `launchctl bootout "gui/$(id -u)/local.collie.hq"` and delete
 `~/Library/LaunchAgents/local.collie.hq.plist`.
@@ -552,6 +564,23 @@ install -D -m 644 scripts/collie-hq.service "$HOME/.config/systemd/user/collie-h
 systemctl --user daemon-reload
 systemctl --user enable --now collie-hq
 ```
+
+On a host that ran HQ as Rune Rex, stop the old service before installing,
+because it still holds port 8765. After installing, link the old command name
+so agents started before the rename keep reaching HQ from their hooks.
+
+```sh
+systemctl --user disable --now rune-rex-hq
+rm -f "$HOME/.config/systemd/user/rune-rex-hq.service"
+# Install as above, then:
+ln -sfn collie-hq "$HOME/.local/bin/rune-hq"
+```
+
+On first start, HQ moves `~/.local/state/rune-rex-hq` and `~/.config/rune-rex`,
+which holds `today.json` and `review.json`, to their Collie paths and leaves
+links at the old ones. A Mac that reaches this host over SSH keeps its copied
+token where it was, so rebuild its app with
+`./scripts/package-mac.sh --from-app OLD.app --output "$HOME/Applications/Collie.app"`.
 
 After updating an existing installation, run `systemctl --user restart collie-hq`
 to load the new host code.
