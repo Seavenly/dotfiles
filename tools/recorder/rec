@@ -198,11 +198,18 @@ do_clean() {
 }
 
 do_transcribe() {
+    # Optional recording directory, then options for transcribe.py
+    # (for example --speakers 3).
+    local target=""
+    if (($#)) && [[ "$1" != --* ]]; then
+        target="$1"
+        shift
+    fi
     local rec_dir
-    rec_dir="$(resolve_rec_dir "${1:-}")"
+    rec_dir="$(resolve_rec_dir "$target")"
     check_venv
     echo "Transcribing: $rec_dir"
-    "$PYTHON" "$SCRIPT_DIR/transcribe.py" "$rec_dir"
+    "$PYTHON" "$SCRIPT_DIR/transcribe.py" "$rec_dir" "$@"
 }
 
 do_auth() {
@@ -223,7 +230,8 @@ case "${1:-}" in
         do_clean "${2:-}"
         ;;
     transcribe)
-        do_transcribe "${2:-}"
+        shift
+        do_transcribe "$@"
         ;;
     __post)
         do_post "${2:-}"
@@ -243,7 +251,7 @@ case "${1:-}" in
         fi
         ;;
     *)
-        echo "Usage: rec [auth [args...] | clean [path] | transcribe [path] | full]"
+        echo "Usage: rec [auth [args...] | clean [path] | transcribe [path] [--speakers N | --min-speakers N --max-speakers N] | full]"
         exit 1
         ;;
 esac

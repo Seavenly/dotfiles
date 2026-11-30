@@ -24,3 +24,22 @@ Manual setup is still required:
 to `$NOTES_DIR/raw/meetings`; the default
 `NOTES_DIR` is `~/notes` and is persisted in
 `~/.config/dotfiles/paths.env`.
+
+## Transcription
+
+`rec transcribe [path]` (and the end of `rec full`) runs on the Apple GPU:
+
+- Both tracks are transcribed with Parakeet TDT 0.6B v2 through MLX. Set
+  `REC_ASR_MODEL=mlx-community/parakeet-tdt-0.6b-v3` for meetings that are not
+  in English. The first run downloads the model (about 2.3 GB) into the
+  Hugging Face cache.
+- Before the mic track is transcribed, it is silenced wherever someone on the
+  call is talking and the mic carries nothing louder than their echo. Your own
+  voice, including when you talk over someone, is kept.
+- The system track is diarized with pyannote on MPS (CPU when MPS is
+  unavailable). Remote turns are labelled `Speaker 1`, `Speaker 2`, … in order
+  of first speech, and a sentence is split where the speaker changes.
+
+pyannote works out the number of remote speakers itself. When you know it, pass
+`--speakers N`, or a range with `--min-speakers N` and `--max-speakers N`, for
+example `rec transcribe --speakers 3`.
