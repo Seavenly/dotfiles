@@ -1,0 +1,648 @@
+use std::rc::Rc;
+
+use collie::{
+    backend::Target,
+    hq::{Provider, Question},
+};
+use rune::{Color, Cursor, El, Key, col, el, row, text};
+
+use super::{Group, LinkedPulls, Tab, navigation, order, sidebar};
+use crate::{
+    State,
+    review_ui::PullStatus,
+    theme,
+    ui::{color, font, relative_age},
+};
+
+const AGE_WIDTH: f32 = 28.0;
+const REORDER_WIDTH: f32 = 15.0;
+
+fn signal(tab: &Tab<'_>) -> Option<String> {
+    if tab.questions.oldest.is_some() {
+        let tally = |count, singular, plural| {
+            (count > 0).then(|| format!("{count} {}", if count == 1 { singular } else { plural }))
+        };
+        return Some(
+            [
+                tally(tab.questions.questions, "question", "questions"),
+                tally(tab.questions.approvals, "approval", "approvals"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · "),
+        );
+    }
+    if !tab.reason.is_empty() {
+        return Some(tab.reason.to_owned());
+    }
+    None
+}
+
+struct PullRef {
+    summary: String,
+    label: String,
+    tone: &'static str,
+}
+
+fn pull_ref(pulls: &LinkedPulls<'_>) -> Option<PullRef> {
+    let key = pulls.first?;
+    let total = pulls.total;
+    let pull_status = pulls.state.map(PullStatus::new);
+    let (status, mark, tone) = pull_status
+        .as_ref()
+        .map(PullStatus::compact_verdict)
+        .unwrap_or(("Linked pull request", "", theme::LINK));
+    let reference = key.rsplit('/').next().unwrap_or(key);
+    let mut summary = format!("{mark}{reference}");
+    let mut label = format!("{key}, {status}");
+    if let Some((cue, _)) = pull_status.as_ref().and_then(PullStatus::command_attention)
+        && cue != status
+    {
+        label.push_str(&format!(", {cue}"));
+    }
+    if total > 1 {
+        summary.push_str(&format!(" +{}", total - 1));
+        label.push_str(&format!(", {total} linked pull requests"));
+    }
+    Some(PullRef {
+        summary,
+        label,
+        tone,
+    })
+}
+
+fn pull_cue(target: &Target, tab: &Tab<'_>, fallback: PullRef) -> El {
+    let mut marks = row().gap(4.0).items_center().min_w(0.0);
+    let mut description = Vec::new();
+    for mark in tab.pulls.marks.iter().flatten() {
+        let id = format!("task-pull-mark/{}/{}", target.block, mark.key);
+        let status = mark.state.map(PullStatus::new);
+        marks = marks.child(status.as_ref().map_or_else(
+            || PullStatus::quiet_mark(&id),
+            |status| status.mark(&id, false),
+        ));
+        let mut label = mark.key.to_owned();
+        if let Some(status) = status {
+            if let Some(news) = &status.parts()[0] {
+                label.push_str(&format!(", {}", news.text));
+            }
+            label.push_str(&format!(", {}", status.compact_verdict().0));
+        }
+        description.push(label);
+    }
+    if description.is_empty() {
+        marks = marks.child(
+            text(fallback.summary)
+                .font(font(10.0, 500.0).mono())
+                .color(color(fallback.tone))
+                .min_w(0.0)
+                .truncate(),
+        );
+        description.push(fallback.label);
+    } else if tab.pulls.open_count > description.len() {
+        let remaining = tab.pulls.open_count - description.len();
+        marks = marks.child(
+            text(format!("+{remaining}"))
+                .font(font(9.0, 500.0).mono())
+                .color(color(theme::MUTED)),
+        );
+        description.push(format!("{remaining} more open pull requests"));
+    }
+    let target = target.clone();
+    let help = description.join(" · ");
+    row()
+        .key(format!("task-pulls/{}", target.block))
+        .role("button")
+        .label(format!("Preview pull requests for {}. {help}", tab.title()))
+        .help(help)
+        .focusable(true)
+        .focus_ring(1.0, 0.0, color(theme::LINK))
+        .on_press_tx(move |s: &mut State, tx| {
+            super::pulls::preview_task(s, target.clone(), tx);
+        })
+        .max_w(72.0)
+        .h(14.0)
+        .items_center()
+        .radius(3.0)
+        .hover(color(theme::CHROME))
+        .child(marks)
+}
+
+fn preview_line(question: &Question) -> Option<&str> {
+    question
+        .body
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+}
+
+fn approval_line(question: &Question) -> Option<&str> {
+    let line = preview_line(question)?;
+    if let Some((action, _)) = line
+        .strip_suffix(" terminal.")
+        .and_then(|text| text.rsplit_once(" in the "))
+    {
+        return Some(action);
+    }
+    Some(line)
+}
+
+fn request_control(
+    target: &Target,
+    question: &Question,
+    caption: &str,
+    label: &str,
+    size: f32,
+    tone: &str,
+) -> El {
+    let kind = if question.kind == "approval" {
+        "task-attention"
+    } else {
+        "task-questions"
+    };
+    let key = format!("{kind}/{}", target.block);
+    let target = target.clone();
+    let id = question.id.clone();
+    let open = move |s: &mut State, tx: &mut rune::Tx| {
+        super::inspector::show_question(s, tx, &target, &id);
+    };
+    text(caption)
+        .key(key)
+        .font(font(size, 500.0))
+        .color(color(tone))
+        .truncate()
+        .role("button")
+        .label(label)
+        .help(&question.body)
+        .focusable(true)
+        .focus_ring(1.0, 0.0, color(theme::LINK))
+        .radius(3.0)
+        .hover(color(theme::CHROME))
+        .on_press_tx(open.clone())
+        .on_key(move |s: &mut State, event, tx| {
+            if event.key != Key::Enter || event.mods != Default::default() {
+                return false;
+            }
+            if !tx.key_repeat() {
+                open(s, tx);
+            }
+            true
+        })
+}
+
+fn approval_preview(target: &Target, question: &Question, size: f32) -> El {
+    let summary = approval_line(question).unwrap_or("Approval requested");
+    request_control(
+        target,
+        question,
+        summary,
+        &format!("Open pending request: {summary}"),
+        size,
+        theme::WORKING,
+    )
+    .min_w(0.0)
+    .grow(1.0)
+}
+
+fn question_cue(target: &Target, tab: &Tab<'_>, size: f32) -> Option<El> {
+    let first = tab.questions.oldest_question?;
+    let count = tab.questions.questions;
+    let (caption, label) = if count == 1 {
+        ("?".to_owned(), "Open 1 question".to_owned())
+    } else {
+        (format!("? {count}"), format!("Open {count} questions"))
+    };
+    Some(
+        request_control(target, first, &caption, &label, size, theme::BLOCKED)
+            .font(font(size, 650.0).mono()),
+    )
+}
+
+fn description(tab: &Tab<'_>, signal: Option<&str>, pull: Option<&PullRef>) -> String {
+    let status = tab.status_label();
+    let mut detail = format!("{}, {status}", tab.title());
+    if let Some(provider) = tab.provider {
+        detail.push_str(", ");
+        detail.push_str(provider.name());
+    }
+    if tab.agent.is_some_and(|agent| agent.background_viewer) {
+        detail.push_str(", background viewer");
+    }
+    if let Some(deadline) = tab
+        .wait
+        .filter(|_| tab.scheduled_hold())
+        .and_then(|wait| wait.deadline_label.as_deref())
+    {
+        detail.push_str(", returns ");
+        detail.push_str(deadline);
+    }
+    if let Some(signal) = signal.filter(|signal| *signal != status) {
+        detail.push_str(", ");
+        detail.push_str(signal);
+    }
+    if let Some(preview) = tab
+        .questions
+        .latest_approval
+        .or(tab.questions.oldest_question)
+        .and_then(preview_line)
+    {
+        detail.push_str(", ");
+        detail.push_str(preview);
+    }
+    if let Some(pull) = pull {
+        detail.push_str(", ");
+        detail.push_str(&pull.label);
+    }
+    if let Some(key) = tab.review_pr {
+        detail.push_str(&format!(", Review {key}"));
+    }
+    detail
+}
+
+pub(super) fn marker(group: Option<Group>) -> &'static str {
+    match group {
+        Some(Group::Working) => "◉",
+        Some(Group::NeedsYou) => "◆",
+        Some(Group::Done) => "●",
+        Some(Group::Waiting | Group::Settled) => "○",
+        None => "›_",
+    }
+}
+
+fn title_color(tab: &Tab<'_>, current: bool) -> Color {
+    color(if tab.scheduled_hold() && !current {
+        theme::MUTED
+    } else {
+        theme::TEXT
+    })
+}
+
+fn state_color(tab: &Tab<'_>, current: bool, fallback: &'static str) -> Color {
+    let tone = color(tab.group.map_or(fallback, Group::tone));
+    if tab.scheduled_hold() && !current {
+        tone.alpha(0.62)
+    } else {
+        tone
+    }
+}
+
+pub(super) fn compact(
+    s: &State,
+    tab: &Tab<'_>,
+    shortcut: Option<usize>,
+    peers: Option<Rc<[String]>>,
+) -> El {
+    let target = tab.id();
+    let current = tab.is_current(s);
+    let title = description(tab, signal(tab).as_deref(), pull_ref(&tab.pulls).as_ref());
+    let cue = question_cue(&target, tab, 9.5);
+    let request = tab
+        .questions
+        .latest_approval
+        .map(|question| approval_preview(&target, question, 9.5));
+    let show_review_label = request.is_none();
+    let mut card = col()
+        .key(format!("block/{}", target.block))
+        .role("button")
+        .label(&title)
+        .help(title)
+        .focusable(true)
+        .focus_ring(1.0, 0.0, color(theme::LINK))
+        .on_press_tx(move |s: &mut State, tx| sidebar::open_terminal(s, &target, tx))
+        .w_full()
+        .h(sidebar::COMPACT_ROW)
+        .px(6.0)
+        .py(3.0)
+        .gap(1.0)
+        .radius(4.0)
+        .fill(color(if current {
+            theme::SELECTED
+        } else {
+            theme::PANEL
+        }))
+        .hover(color(theme::CHROME))
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(4.0)
+                .child(
+                    text(tab.title())
+                        .key(format!("compact-task-title/{}", tab.block.block_id))
+                        .font(font(10.0, 600.0))
+                        .color(title_color(tab, current))
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .children(cue)
+                .children(shortcut.map(|number| {
+                    text(number.to_string())
+                        .key(format!("compact-task-number/{}", tab.block.block_id))
+                        .font(font(9.0, 550.0).mono())
+                        .color(color(theme::MUTED))
+                })),
+        )
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(4.0)
+                .child(
+                    text(marker(tab.group))
+                        .font(font(10.0, 650.0).mono())
+                        .color(state_color(tab, current, theme::MUTED)),
+                )
+                .children(tab.provider.map(|provider| {
+                    text(match provider {
+                        Provider::Claude => "Cl",
+                        Provider::Codex => "Cx",
+                    })
+                    .font(font(9.0, 600.0).mono())
+                    .color(color(theme::MUTED))
+                }))
+                .children(request)
+                .children(tab.review_pr.filter(|_| show_review_label).map(|key| {
+                    text("Review")
+                        .font(font(9.0, 600.0))
+                        .color(color(theme::BLOCKED))
+                        .help(key)
+                })),
+        );
+    if let Some(number) = shortcut {
+        card = card.shortcut_hint(navigation::agent_chord(number));
+    }
+    if let Some(peers) = peers {
+        let source = tab.block.block_id.clone();
+        card = card.on_key(move |s, key, tx| order::key(s, &source, &peers, key, tx));
+    }
+    card
+}
+
+pub(super) fn view(
+    s: &State,
+    tab: &Tab<'_>,
+    peers: Option<Rc<[String]>>,
+    shortcut: Option<usize>,
+    now: u64,
+    row_title: &str,
+    inline_pulls: bool,
+) -> El {
+    let target = tab.id();
+    let target_id = target.block.clone();
+    let current = tab.is_current(s);
+    let epic = tab.agent.and_then(|agent| s.epic.held_by(&agent.id));
+    let mut link = task_link(
+        &target,
+        epic.map(|entry| (entry.key.as_str(), s.epic.task_progress(entry))),
+        tab.review_pr,
+    );
+    let signal = signal(tab);
+    let approval = tab.questions.latest_approval;
+    let sidebar_width = super::pane_sizes::width(s, super::pane_sizes::Pane::Sidebar);
+    let narrow_approval = approval.is_some() && sidebar_width < 210.0;
+    let indicator = text(marker(tab.group))
+        .w(14.0)
+        .font(font(12.0, 650.0).mono())
+        .color(state_color(tab, current, "#8390a5"));
+    let (indicator, mut grip) = match peers.as_ref() {
+        Some(peers) if narrow_approval => (
+            reorder_handle(target_id.clone(), peers.clone(), indicator).w(14.0),
+            None,
+        ),
+        Some(peers) => (
+            indicator,
+            Some(reorder_handle(
+                target_id.clone(),
+                peers.clone(),
+                text("⠿").font(font(12.0, 500.0)).color(color(theme::QUIET)),
+            )),
+        ),
+        None => (indicator, None),
+    };
+    let age = approval
+        .or(tab.questions.oldest)
+        .map(|question| question.created)
+        .or(tab.phase_changed_at)
+        .and_then(|changed| relative_age(changed, now));
+    let pull = pull_ref(&tab.pulls);
+    let detail = description(tab, signal.as_deref(), pull.as_ref());
+    let title = text(row_title)
+        .key(format!("task-title/{target_id}"))
+        .w_full()
+        .min_w(0.0)
+        .font(font(12.0, if current { 650.0 } else { 550.0 }))
+        .color(title_color(tab, current))
+        .truncate()
+        .help_when_truncated(row_title);
+    let title = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(5.0)
+        .items_center()
+        .child(title.w(0.0).grow(1.0))
+        .children(shortcut.map(|number| {
+            navigation::agent_number(number, row_title).key(format!("task-number/{target_id}"))
+        }));
+    let mut contents = col().grow(1.0).min_w(0.0).gap(2.0).child(title);
+    if tab.group.is_some() {
+        let mut meta = row().w_full().min_w(0.0).gap(6.0).items_center();
+        let reason = signal.as_deref().filter(|_| tab.questions.oldest.is_none());
+        if let Some(question) = approval {
+            meta = meta.child(approval_preview(&target, question, 10.5));
+        } else if let Some(reason) = reason {
+            let tone = if tab.group == Some(Group::NeedsYou) {
+                theme::BLOCKED
+            } else {
+                theme::MUTED
+            };
+            meta = meta.child(
+                text(reason)
+                    .key(format!("task-attention/{}", tab.block.block_id))
+                    .font(font(10.5, 500.0))
+                    .color(color(tone))
+                    .min_w(0.0)
+                    .grow(1.0)
+                    .truncate()
+                    .help_when_truncated(reason),
+            );
+        } else if let Some(caption) = if tab.agent.is_some_and(|agent| agent.background_viewer) {
+            Some("Background view")
+        } else {
+            tab.provider
+                .filter(|provider| !crate::ui::title_names_provider(row_title, provider.name()))
+                .map(|provider| provider.name())
+        } {
+            meta = meta.child(
+                text(caption)
+                    .font(font(10.0, 500.0))
+                    .color(color(theme::MUTED))
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
+            );
+        } else {
+            meta = meta.child(el().grow(1.0));
+        }
+        meta = meta.children(question_cue(&target, tab, 10.5));
+        let direct_review = epic.is_none()
+            && tab.review_pr.is_some()
+            && tab.review_pr == tab.pulls.first
+            && tab.pulls.total == 1;
+        let prioritize_request =
+            narrow_approval || (approval.is_some() && tab.questions.oldest_question.is_some());
+        if !inline_pulls
+            && !direct_review
+            && !prioritize_request
+            && ((reason.is_none() && approval.is_none()) || link.is_none())
+            && let Some(pull) = pull
+        {
+            meta = meta.child(pull_cue(&target, tab, pull));
+        }
+        let age = age.filter(|_| !prioritize_request).map(|age| {
+            let state = tab.group.map_or("Agent", Group::name);
+            text(&age)
+                .key(format!("task-age/{target_id}"))
+                .label(format!("{state} · {age}"))
+                .font(font(10.0, 450.0).mono())
+                .color(color(theme::MUTED))
+        });
+        if sidebar_width >= 230.0 && !prioritize_request {
+            let column = |width, child: Option<El>| {
+                row().w(width).justify_end().items_center().children(child)
+            };
+            meta = meta
+                .children(link.take())
+                .child(column(AGE_WIDTH, age))
+                .child(column(REORDER_WIDTH, grip.take()));
+        } else {
+            meta = meta
+                .children(age)
+                .children(link.take())
+                .children(grip.take());
+        }
+        contents = contents.child(meta);
+    }
+    let mut card = row()
+        .key(format!("block/{}", target.block))
+        .role("button")
+        .label(row_title)
+        .help(if tab.group.is_none() {
+            row_title.to_owned()
+        } else {
+            detail
+        })
+        .focusable(true)
+        .focus_ring(1.0, 0.0, color(theme::LINK))
+        .on_press_tx({
+            let target = target.clone();
+            move |s: &mut State, tx| sidebar::open_terminal(s, &target, tx)
+        })
+        .w_full()
+        .h(if tab.group.is_some() {
+            order::ROW_HEIGHT
+        } else {
+            sidebar::SHELL_ROW
+        })
+        .pl(if tab.group.is_none() { 28.0 } else { 9.0 })
+        .pr(9.0)
+        .gap(6.0)
+        .radius(5.0)
+        .items_center()
+        .fill(color(if current {
+            crate::theme::SELECTED
+        } else {
+            crate::theme::PANEL
+        }))
+        .hover(color(theme::CHROME))
+        .child(
+            el().pin(Some(0.0), Some(6.0), None, Some(6.0))
+                .w(2.0)
+                .radius(1.0)
+                .fill(if current {
+                    color(theme::ACCENT)
+                } else {
+                    rune::Color::TRANSPARENT
+                }),
+        )
+        .child(indicator)
+        .child(contents)
+        .children(link)
+        .children(grip);
+
+    if let Some(number) = shortcut {
+        card = card.shortcut_hint(navigation::agent_chord(number));
+    }
+
+    if let Some(peers) = peers {
+        card = card.on_key(move |s, key, tx| order::key(s, &target_id, &peers, key, tx));
+    }
+    if let Some(after) = order::marker(s, &tab.block.block_id) {
+        card = card.child(
+            el().pin(
+                Some(0.0),
+                if after { None } else { Some(0.0) },
+                Some(0.0),
+                if after { Some(0.0) } else { None },
+            )
+            .h(2.0)
+            .fill(color("#a6c2fc")),
+        );
+    }
+    card
+}
+
+fn task_link(target: &Target, epic: Option<(&str, String)>, review: Option<&str>) -> Option<El> {
+    let chip = row()
+        .role("button")
+        .focusable(true)
+        .px(5.0)
+        .h(18.0)
+        .radius(4.0)
+        .center();
+    if let Some((key, progress)) = epic {
+        let epic = key.to_owned();
+        return Some(
+            chip.key(format!("task-epic/{}", target.block))
+                .label(format!("Open epic {key}"))
+                .help(progress)
+                .hover(color("#3b4966"))
+                .fill(color("#303750"))
+                .child(text("Epic").font(font(9.0, 650.0)).color(color("#c7cfff")))
+                .on_press_tx(move |s: &mut State, tx| s.show_epic_at(&epic, tx)),
+        );
+    }
+    let pr = review?.to_owned();
+    let address = target.clone();
+    Some(
+        chip.key(format!("task-review/{}", target.block))
+            .label(format!("Open review for {pr}"))
+            .help(&pr)
+            .hover(color(theme::SELECTED))
+            .fill(color(theme::CHROME))
+            .child(
+                text("Review")
+                    .font(font(9.0, 650.0))
+                    .color(color(theme::ACCENT)),
+            )
+            .on_press_tx(move |s: &mut State, tx| {
+                s.open_review_for(pr.clone(), address.clone(), tx)
+            }),
+    )
+}
+
+fn reorder_handle(target: String, peers: Rc<[String]>, indicator: El) -> El {
+    row()
+        .key(format!("reorder-task/{target}"))
+        .w(REORDER_WIDTH)
+        .h(18.0)
+        .center()
+        .radius(4.0)
+        .hover(color("#35465b"))
+        .cursor(Cursor::Grab)
+        .label("Drag to reorder task")
+        .help("Drag to reorder task")
+        .child(indicator)
+        .on_drag(move |s, drag, tx| order::drag(s, &target, &peers, drag, tx))
+}

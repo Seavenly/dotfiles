@@ -1,0 +1,186 @@
+use collie::terminal_screen::WebLink;
+use rune::{PointerPress, PopupItem, PopupMenu, Tx};
+
+use super::{
+    ReviewTerminal, TerminalVisit, copy_selection, input_target, jump_live, jump_to_live,
+    paste_clipboard, request_review_clipboard,
+    routes::{ReviewVisit, RoutedTerminal},
+    search, selection,
+};
+use crate::State;
+use crate::command_ui::pane_sizes;
+
+pub(super) fn open(s: &mut State, press: PointerPress, web_link: Option<WebLink>, tx: &mut Tx) {
+    let Some(target) = input_target(s) else {
+        return;
+    };
+    let Some(frame) = &s.snapshot.frame else {
+        return;
+    };
+    let visit = TerminalVisit::capture(s, target);
+    let selected = frame.rows.iter().any(|row| row.selected.is_some());
+    let mut menu = items(
+        selected,
+        frame.reading_history,
+        web_link.as_ref(),
+        cfg!(target_os = "macos"),
+    );
+    if pane_sizes::can_toggle_focus(s) {
+        menu = menu.separator().item(PopupItem::new(
+            "side-panels",
+            if pane_sizes::side_panels_hidden(s) {
+                "Show panels"
+            } else {
+                "Hide side panels"
+            },
+        ));
+    }
+    tx.popup_menu(menu, press, move |s: &mut State, picked, tx| {
+        if !visit.current(s) {
+            return;
+        }
+        match picked {
+            Some("copy") => copy_selection(s, visit),
+            Some("paste") => {
+                tx.focus("terminal", false);
+                paste_clipboard(s, visit, tx);
+            }
+            Some("find") => search::open(s, tx),
+            Some("live") => jump_live(s, tx),
+            Some("side-panels") => pane_sizes::toggle_focus(s, tx),
+            #[cfg(target_os = "macos")]
+            Some("open-collie-link") => {
+                if let Some(link) = web_link {
+                    open_in_collie(s, &RoutedTerminal::Main(visit), &link, tx);
+                }
+            }
+            _ => {
+                if let Err(error) = link_action(picked, web_link, tx) {
+                    crate::command_ui::navigation::set_feedback(s, error, tx);
+                }
+            }
+        }
+    });
+}
+
+fn items(selected: bool, history: bool, web_link: Option<&WebLink>, preview: bool) -> PopupMenu {
+    let mut menu = PopupMenu::new()
+        .item(PopupItem::new("copy", "Copy selection").enabled(selected))
+        .item(PopupItem::new("paste", "Paste"))
+        .item(PopupItem::new("find", "Find output"));
+    if history {
+        menu = menu.item(PopupItem::new("live", "Back to live"));
+    }
+    if let Some(link) = web_link {
+        menu = menu.separator();
+        if preview {
+            menu = menu.item(PopupItem::new("open-collie-link", "Open in Collie"));
+        }
+        if link.report_id().is_none() {
+            menu = menu.item(PopupItem::new(
+                "open-link",
+                format!("Open {} in browser", link.authority),
+            ));
+        }
+        menu = menu.item(PopupItem::new("copy-link", "Copy link address"));
+    }
+    menu
+}
+
+fn link_action(action: Option<&str>, link: Option<WebLink>, tx: &mut Tx) -> Result<(), String> {
+    match (action, link) {
+        (Some("open-link"), Some(link)) if link.report_id().is_none() => {
+            tx.open_url(&link.url).map_err(|error| error.to_string())
+        }
+        (Some("copy-link"), Some(link)) => {
+            tx.copy(link.url);
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn open_in_collie(
+    s: &mut State,
+    terminal: &RoutedTerminal,
+    link: &WebLink,
+    tx: &mut Tx,
+) {
+    if !terminal.current(s) || !can_preview(s, terminal) {
+        return;
+    }
+    let target = terminal.target().clone();
+    if terminal.preview().is_some() {
+        s.show_task(&target, tx);
+    }
+    if s.snapshot.selected.as_ref() != Some(&target) {
+        return;
+    }
+    if let Some(id) = link.report_id() {
+        crate::local_html::show_linked_report(s, &target, id);
+    } else {
+        crate::local_html::show_web(s, link);
+    }
+    tx.focus_when_shown("reload-html", tx.by_keys());
+}
+
+pub(super) fn can_preview(s: &State, terminal: &RoutedTerminal) -> bool {
+    cfg!(target_os = "macos")
+        && terminal.preview().is_none_or(|kind| {
+            kind == ReviewTerminal::Agent && crate::ui::terminal_for(s, terminal.target()).is_some()
+        })
+}
+
+pub(super) fn review(
+    s: &mut State,
+    press: PointerPress,
+    visit: &ReviewVisit,
+    cell: Option<(u16, usize)>,
+    tx: &mut Tx,
+) {
+    let target = RoutedTerminal::Review(visit.clone());
+    let Some(frame) = target.frame(s) else {
+        return;
+    };
+    let selected = frame.rows.iter().any(|row| row.selected.is_some());
+    let link = cell
+        .and_then(|(x, y)| frame.web_link_at(x, y))
+        .map(std::borrow::Cow::into_owned);
+    let menu = items(
+        selected,
+        frame.reading_history,
+        link.as_ref(),
+        can_preview(s, &target),
+    );
+    let visit = visit.clone();
+    tx.focus(visit.focus(), false);
+    tx.popup_menu(menu, press, move |s: &mut State, picked, tx| {
+        if !target.current(s) {
+            return;
+        }
+        match picked {
+            Some("copy") => {
+                tx.focus(visit.focus(), false);
+                selection::copy_review(s, visit.kind());
+            }
+            Some("paste") => {
+                tx.focus(visit.focus(), false);
+                request_review_clipboard(s, visit, tx);
+            }
+            Some("find") => search::open_target(s, tx, target),
+            Some("live") => jump_to_live(s, tx, &target),
+            #[cfg(target_os = "macos")]
+            Some("open-collie-link") => {
+                if let Some(link) = link {
+                    open_in_collie(s, &target, &link, tx);
+                }
+            }
+            _ => {
+                if let Err(error) = link_action(picked, link, tx) {
+                    s.notice = error;
+                }
+            }
+        }
+    });
+}

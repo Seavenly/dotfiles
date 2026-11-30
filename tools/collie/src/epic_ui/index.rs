@@ -1,0 +1,358 @@
+use std::{
+    collections::HashMap,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use collie::{
+    backend::Target,
+    epic::{Entry, Status},
+};
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
+
+use super::{EpicView, FOCUS, count, holder_questions, live_driver, pane_title};
+use crate::{
+    State,
+    command_ui::{AgentBadge, CommandView, match_words},
+    pane_resize::{self, Edge, Limits},
+    theme,
+    ui::{color, divider, font, form_field, label},
+};
+
+const INPUT: &str = "epic-index-search";
+const SCROLL: &str = "epic-index-list";
+
+pub(super) fn owns_focus(key: &str) -> bool {
+    matches!(key, INPUT | SCROLL | "resize-epic-index") || key.starts_with("epic-entry/")
+}
+
+pub(super) fn limits(compact: bool, story_width: u16) -> Limits {
+    Limits {
+        edge: Edge::Right,
+        default: if compact { 148 } else { 212 },
+        min: 120,
+        max: 420,
+        content_min: 360 + story_width,
+    }
+}
+
+pub(super) fn width(s: &State, limits: Limits) -> f32 {
+    let saved = s.command.epic_index_width().unwrap_or(limits.default);
+    s.epic.index_size.size(saved, limits)
+}
+
+pub(super) fn divider_handle(limits: Limits) -> El {
+    pane_resize::gutter("resize-epic-index", "Resize the epic list", limits.edge)
+        .on_drag(move |s: &mut State, gesture, tx| {
+            let saved = s.command.epic_index_width().unwrap_or(limits.default);
+            if let Some(width) = s.epic.index_size.drag(saved, limits, gesture, tx) {
+                CommandView::save_epic_index_width(s, (width != limits.default).then_some(width));
+            }
+        })
+        .on_key(move |s: &mut State, event, tx| {
+            let saved = s.command.epic_index_width().unwrap_or(limits.default);
+            let Some(width) = s.epic.index_size.keyboard(saved, limits, event) else {
+                return false;
+            };
+            CommandView::save_epic_index_width(s, (width != limits.default).then_some(width));
+            tx.instant();
+            true
+        })
+}
+
+#[derive(Default)]
+pub(super) struct Search {
+    text: TextEdit,
+    cursor: Option<(String, String)>,
+}
+
+fn title<'a>(epic: &'a EpicView, entry: &'a Entry) -> &'a str {
+    epic.models
+        .get(&entry.key)
+        .map_or(entry.title.as_str(), |model| model.entry.title.as_str())
+}
+
+pub(super) fn matches(epic: &EpicView) -> Vec<&Entry> {
+    let query = epic.search.text.text.to_lowercase();
+    let words = query.split_whitespace().collect::<Vec<_>>();
+    if words.is_empty() {
+        return epic.entries().iter().collect();
+    }
+    let mut ranked = epic
+        .entries()
+        .iter()
+        .filter_map(|entry| {
+            let key = entry.key.to_lowercase();
+            let name = title(epic, entry).to_lowercase();
+            let driver = entry.holder.as_ref().map_or_else(String::new, |holder| {
+                format!("{} {}", holder.provider.name(), holder.title).to_lowercase()
+            });
+            match_words(
+                &words,
+                &[(&key, 0, true), (&name, 2, true), (&driver, 7, true)],
+            )
+            .map(|score| (score, entry))
+        })
+        .collect::<Vec<_>>();
+    ranked.sort_by_key(|(score, _)| *score);
+    ranked.into_iter().map(|(_, entry)| entry).collect()
+}
+
+fn key_for(entry: &str) -> String {
+    format!("epic-entry/{entry}")
+}
+
+pub(super) fn focus_search(tx: &mut Tx) {
+    tx.focus_when_shown(INPUT, false);
+    tx.select_all_text(INPUT);
+}
+
+fn search_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.mods != Default::default() {
+        return false;
+    }
+    if event.key == Key::Escape {
+        s.epic.search = Search::default();
+        tx.focus(FOCUS, false);
+        return true;
+    }
+    if !matches!(event.key, Key::Down | Key::Up | Key::Enter) {
+        return false;
+    }
+    let entries = matches(&s.epic);
+    if entries.is_empty() {
+        return true;
+    }
+    let cursor = s
+        .epic
+        .search
+        .cursor
+        .as_ref()
+        .filter(|(query, _)| query == &s.epic.search.text.text)
+        .and_then(|(_, key)| entries.iter().position(|entry| &entry.key == key));
+    if event.key == Key::Enter {
+        if !tx.key_repeat() {
+            let key = entries[cursor.unwrap_or(0)].key.clone();
+            s.epic.search.cursor = None;
+            s.choose_epic(&key, tx);
+        }
+    } else {
+        let offset = match (cursor, event.key == Key::Down) {
+            (Some(index), true) => (index + 1).min(entries.len() - 1),
+            (Some(index), false) => index.saturating_sub(1),
+            (None, true) => 0,
+            (None, false) => entries.len() - 1,
+        };
+        let key = entries[offset].key.clone();
+        tx.scroll_into_view_in(SCROLL, key_for(&key));
+        s.epic.search.cursor = Some((s.epic.search.text.text.clone(), key));
+    }
+    true
+}
+
+pub(super) fn view(s: &State, badges: &HashMap<Target, AgentBadge>, narrow: bool) -> El {
+    let mut cards = col().w_full().gap(2.0).px(5.0).py(6.0);
+    let entries = matches(&s.epic);
+    let cursor = s
+        .epic
+        .search
+        .cursor
+        .as_ref()
+        .filter(|(query, _)| query == &s.epic.search.text.text)
+        .map(|(_, key)| key);
+    for entry in &entries {
+        let current = Some(&entry.key) == s.epic.chosen.as_ref();
+        let previewed = cursor == Some(&entry.key);
+        let title = title(&s.epic, entry);
+        let title_text = || {
+            text(title)
+                .font(font(12.0, if current { 600.0 } else { 500.0 }))
+                .color(color(if current { theme::TEXT } else { theme::MUTED }))
+                .min_w(0.0)
+                .truncate()
+                .help_when_truncated(title)
+        };
+        let key_text = text(&entry.key)
+            .key(format!("epic-list-key/{}", entry.key))
+            .font(font(11.0, 650.0).mono())
+            .color(color(theme::LINK))
+            .truncate()
+            .help_when_truncated(&entry.key);
+        let key_text = if narrow {
+            key_text.grow(1.0)
+        } else {
+            key_text.max_w(70.0)
+        };
+        let key = entry.key.clone();
+        let counts = s
+            .epic
+            .models
+            .get(&key)
+            .map(|model| (count(model, Status::Done), model.entry.total));
+        let (done, total) = counts.map_or((None, entry.total), |(done, total)| (Some(done), total));
+        let progress = done.map_or_else(|| total.to_string(), |done| format!("{done}/{total}"));
+        let age = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |now| now.as_secs().saturating_sub(entry.updated));
+        let age = if age < 3600 {
+            format!("{}m", age / 60)
+        } else if age < 86400 {
+            format!("{}h", age / 3600)
+        } else {
+            format!("{}d", age / 86400)
+        };
+        let driver = live_driver(s, entry);
+        let driver_name = driver.map_or("No agent", |agent| agent.title.as_str());
+        let asks = driver.map_or(0, |agent| holder_questions(s, agent).count());
+        cards = cards.child(
+            col()
+                .key(key_for(&key))
+                .w_full()
+                .gap(4.0)
+                .px(7.0)
+                .py(6.0)
+                .role("button")
+                .label(title)
+                .focusable(true)
+                .focus_ring(1.0, 0.0, color(theme::ACCENT))
+                .radius(4.0)
+                .border(
+                    1.0,
+                    if previewed {
+                        color(theme::ACCENT)
+                    } else {
+                        rune::Color::TRANSPARENT
+                    },
+                )
+                .fill(color(if current || previewed {
+                    theme::SELECTED
+                } else {
+                    theme::PANEL
+                }))
+                .hover(color(theme::SELECTED))
+                .on_press_tx(move |s: &mut State, tx| {
+                    s.epic.search.cursor = None;
+                    s.choose_epic(&key, tx);
+                })
+                .child(
+                    row()
+                        .w_full()
+                        .gap(6.0)
+                        .items_center()
+                        .child(key_text)
+                        .children((!narrow).then(|| title_text().grow(1.0)))
+                        .child(label(progress).font(font(10.5, 500.0).mono())),
+                )
+                .children(narrow.then(title_text))
+                .child({
+                    let progress_label = match done {
+                        Some(done) => format!("{done} of {total} stories done"),
+                        None if total == 1 => "Progress pending for 1 story".to_owned(),
+                        None => format!("Progress pending for {total} stories"),
+                    };
+                    let track = el()
+                        .key(format!("epic-run-progress/{}", entry.key))
+                        .w_full()
+                        .h(3.0)
+                        .radius(2.0)
+                        .fill(color(if current { theme::FIELD } else { theme::BORDER }))
+                        .label(progress_label);
+                    track.children(done.filter(|&done| done > 0 && total > 0).map(|done| {
+                        el().w_frac((done as f32 / total as f32).min(1.0))
+                            .h_full()
+                            .radius(2.0)
+                            .fill(color(theme::LINK))
+                    }))
+                })
+                .child(
+                    row()
+                        .w_full()
+                        .gap(5.0)
+                        .items_center()
+                        .children(driver.and_then(|holder| badges.get(&holder.target)).map(
+                            |badge| badge.glyph(&format!("epic-index-driver-status/{}", entry.key)),
+                        ))
+                        .child(
+                            label(driver_name)
+                                .font(font(11.0, 500.0))
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .help(driver.map_or_else(
+                                    || driver_name.to_owned(),
+                                    |holder| format!("{} · {driver_name}", holder.provider.name()),
+                                )),
+                        )
+                        .children((asks > 0).then(|| {
+                            label(if asks == 1 {
+                                "1 ask".to_owned()
+                            } else {
+                                format!("{asks} asks")
+                            })
+                            .font(font(11.0, 550.0))
+                            .color(color(theme::BLOCKED))
+                        }))
+                        .child(
+                            label(&age)
+                                .font(font(10.5, 500.0).mono())
+                                .help(format!("Updated {age} ago")),
+                        ),
+                ),
+        );
+    }
+    if entries.is_empty() && (s.epic.index.is_some() || s.epic.index_error.is_none()) {
+        cards = cards.child(
+            label(if s.epic.index.is_none() {
+                "Reading runs…"
+            } else if s.epic.entries().is_empty() {
+                "No active epic-flow runs"
+            } else {
+                "No matching epics"
+            })
+            .wrap(),
+        );
+    }
+    col()
+        .key("epic-index")
+        .h_full()
+        .min_h(0.0)
+        .fill(color(theme::PANEL))
+        .child(pane_title(
+            s,
+            &format!("Epics · {}", s.epic.entries().len()),
+            crate::journal::Panel::Sidebar,
+        ))
+        .child(
+            col().px(8.0).py(6.0).child(
+                form_field(&s.epic.search.text)
+                    .key(INPUT)
+                    .role("searchbox")
+                    .label("Find an epic")
+                    .placeholder("Find an epic…", color(theme::MUTED))
+                    .h(27.0)
+                    .on_edit(|s: &mut State| &mut s.epic.search.text)
+                    .on_input_key(search_key),
+            ),
+        )
+        .children(s.epic.index_error.as_deref().map(|error| {
+            label("Run list delayed")
+                .key("epic-index-status")
+                .role("status")
+                .label(format!("Run list delayed. {error}"))
+                .color(color(theme::WORKING))
+                .help(error)
+                .px(8.0)
+                .pb(6.0)
+        }))
+        .child(divider())
+        .child(
+            col()
+                .key(SCROLL)
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(cards),
+        )
+}

@@ -1,0 +1,1871 @@
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+    path::Path,
+};
+
+use collie::{
+    backend::{Block, ProgramStatus, Session, Target, Window},
+    hq::{self, Provider},
+    review::Pull,
+};
+use rune::{El, KeyEvent, Tx, col, el, row, text};
+
+use crate::{
+    State,
+    review_ui::PullStatus,
+    theme,
+    ui::{chrome_button, color, divider, dot, font, label},
+};
+
+pub(crate) mod companion;
+pub(crate) mod finder;
+pub(crate) use finder::match_words;
+pub(crate) mod inspector;
+pub(crate) mod launch;
+pub(crate) mod leader;
+pub(crate) mod navigation;
+pub(crate) mod order;
+pub(crate) mod palette;
+pub(crate) mod pane_sizes;
+mod preferences;
+pub(crate) mod pulls;
+pub(crate) mod rename;
+pub(crate) mod repositories;
+pub(crate) mod shortcuts;
+pub(crate) mod sidebar;
+pub(crate) mod split;
+pub(crate) mod tabs;
+mod task_row;
+pub(crate) mod terminal_tools;
+pub(crate) mod ui_scale;
+pub(crate) mod worktrees;
+
+#[derive(Default)]
+pub(crate) struct CommandView {
+    finder: Option<finder::Finder>,
+    finder_waker: Option<rune::Waker>,
+    rename: Option<rename::Editor>,
+    tab_move: Option<tabs::PendingMove>,
+    tab_drag: Option<tabs::DraggingTab>,
+    space_move: Option<sidebar::PendingMove>,
+    tab_wheel: tabs::WheelSwitch,
+    tab_viewport_width: u16,
+    reordering: Option<order::Reordering>,
+    inspector: inspector::Inspector,
+    repositories: repositories::Repositories,
+    palette: Option<palette::Palette>,
+    palette_activation: Option<palette::Activation>,
+    worktree: worktrees::WorktreeView,
+    shortcuts: Option<shortcuts::Dialog>,
+    shortcut_origin: Option<(String, bool)>,
+    prefix: Option<leader::Prefix>,
+    prefix_repeat: Option<leader::RepeatKey>,
+    terminal_tools: Option<Target>,
+    sidebar_menu: Option<sidebar::Menu>,
+    companion: companion::Companion,
+    split: split::SplitView,
+    sizing: pane_sizes::Sizing,
+    sidebar_height: f32,
+    history: navigation::History,
+    feedback: Option<navigation::Feedback>,
+    preferences: preferences::Preferences,
+    path: Option<std::path::PathBuf>,
+    settings: Option<preferences::Writer>,
+    pub last_tab: HashMap<String, String>,
+    pane_history: HashMap<String, Vec<String>>,
+}
+
+impl CommandView {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn desktop_alerts(&self) -> bool {
+        self.preferences.desktop_alerts
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn save_desktop_alerts(s: &mut State, enabled: bool) {
+        Self::change(s, move |prefs| prefs.desktop_alerts = enabled);
+    }
+
+    pub(crate) fn prefix_is_pending(&self) -> bool {
+        self.prefix.is_some()
+    }
+
+    pub(crate) fn start_hq_readers(&mut self, hq: &hq::Worker, wake: rune::Waker) {
+        let repo_wake = wake.clone();
+        self.repositories.worker = hq.repos(move || repo_wake()).ok();
+        self.worktree.set_reader(hq.worktree(move || wake()).ok());
+    }
+
+    pub(crate) fn stop_hq_readers(&mut self) {
+        self.repositories.worker = None;
+        self.worktree.set_reader(None);
+        self.inspector.pulls.interrupted();
+    }
+
+    pub(crate) fn load(&mut self, profile: Option<&str>) {
+        self.path = preferences::path(profile);
+        if let Some(path) = &self.path {
+            self.preferences = preferences::Preferences::read(path).unwrap_or_default();
+        }
+        self.inspector.panel = self.preferences.inspector_panel;
+    }
+
+    pub(crate) fn setup(&mut self, wake: rune::Waker) -> std::io::Result<()> {
+        self.finder_waker = Some(wake.clone());
+        if let Some(path) = self.path.take() {
+            self.settings = Some(preferences::Writer::start(path, wake)?);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn close_settings(&mut self) {
+        drop(self.settings.take());
+    }
+
+    pub(crate) fn poll_settings(s: &mut State) -> bool {
+        if let Some(error) = s
+            .command
+            .settings
+            .as_ref()
+            .and_then(preferences::Writer::take_error)
+        {
+            s.notice = format!("Couldn't save Command settings: {error}");
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn inspecting_pulls(&self) -> bool {
+        self.inspector() && self.inspector.panel == inspector::Panel::Pulls
+    }
+
+    pub(crate) fn last_target(&self) -> Option<Target> {
+        self.preferences.last_target.clone()
+    }
+
+    pub(crate) fn workspace_path(&self, session: &str) -> Option<&str> {
+        self.preferences
+            .repo_sessions
+            .iter()
+            .find(|(_, id)| id.as_str() == session)
+            .map(|(path, _)| path.as_str())
+    }
+
+    pub(crate) fn remember_workspace(s: &mut State, path: String, session: &str) {
+        let session = session.to_owned();
+        Self::change(s, move |prefs| {
+            prefs.record_repository(&path);
+            prefs.repo_sessions.insert(path.clone(), session.clone());
+        });
+    }
+
+    pub(crate) fn remember_repository(s: &mut State, path: &str) {
+        if s.command
+            .preferences
+            .recent_repositories
+            .first()
+            .is_none_or(|saved| saved != path)
+        {
+            let path = path.to_owned();
+            Self::change(s, move |prefs| prefs.record_repository(&path));
+        }
+    }
+
+    pub(crate) fn remember_target(s: &mut State, target: Target) {
+        if let Some(window) =
+            crate::ui::terminal_for(s, &target).and_then(|block| block.window_id.clone())
+            && let Some(space) = s
+                .snapshot
+                .sessions
+                .iter()
+                .find(|space| space.session_id == target.session)
+        {
+            let panes = s.command.pane_history.entry(window.clone()).or_default();
+            if panes.first() != Some(&target.block) {
+                panes.retain(|id| {
+                    *id != target.block
+                        && space.blocks.iter().any(|block| {
+                            block.block_id == *id
+                                && block.terminal()
+                                && block.window_id.as_ref() == Some(&window)
+                        })
+                });
+                panes.insert(0, target.block.clone());
+            }
+        }
+        if s.command.preferences.last_target.as_ref() == Some(&target) {
+            return;
+        }
+        s.command
+            .last_tab
+            .insert(target.session.clone(), target.block.clone());
+        Self::change(s, move |prefs| prefs.last_target = Some(target.clone()));
+    }
+
+    fn pane_history(&self, window: &str) -> &[String] {
+        self.pane_history.get(window).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn last_epic(&self) -> Option<&str> {
+        self.preferences.last_epic.as_deref()
+    }
+
+    pub(crate) fn save_epic(s: &mut State, key: &str) {
+        if s.command.last_epic() != Some(key) {
+            let key = key.to_owned();
+            Self::change(s, move |prefs| prefs.last_epic = Some(key.clone()));
+        }
+    }
+
+    pub(crate) fn last_epic_story(&self, epic: &str) -> Option<&str> {
+        self.preferences.epic_stories.get(epic).map(String::as_str)
+    }
+
+    pub(crate) fn save_epic_story(s: &mut State, epic: String, story: &str) {
+        if s.command.last_epic_story(&epic) != Some(story) {
+            let story = story.to_owned();
+            Self::change(s, move |prefs| {
+                prefs.epic_stories.insert(epic.clone(), story.clone());
+            });
+        }
+    }
+
+    pub(crate) fn epic_hide_done(&self) -> bool {
+        self.preferences.epic_hide_done
+    }
+
+    pub(crate) fn epic_hide_story(&self) -> bool {
+        self.preferences.epic_hide_story
+    }
+
+    pub(crate) fn toggle_epic_story(s: &mut State) {
+        let hidden = !s.command.epic_hide_story();
+        Self::change(s, move |prefs| prefs.epic_hide_story = hidden);
+    }
+
+    pub(crate) fn epic_index_width(&self) -> Option<u16> {
+        self.preferences.epic_index_width
+    }
+
+    pub(crate) fn epic_hide_index(&self) -> bool {
+        self.preferences.epic_hide_index
+    }
+
+    pub(crate) fn set_epic_hide_index(s: &mut State, hidden: bool) {
+        if s.command.epic_hide_index() != hidden {
+            Self::change(s, move |prefs| prefs.epic_hide_index = hidden);
+        }
+    }
+
+    pub(crate) fn save_epic_index_width(s: &mut State, width: Option<u16>) {
+        if s.command.epic_index_width() != width {
+            Self::change(s, move |prefs| prefs.epic_index_width = width);
+        }
+    }
+
+    pub(crate) fn last_review(&self) -> Option<&crate::review_ui::Bookmark> {
+        self.preferences.last_review.as_ref()
+    }
+
+    pub(crate) fn save_review(s: &mut State, bookmark: crate::review_ui::Bookmark) {
+        if s.command.last_review() != Some(&bookmark) {
+            Self::change(s, move |prefs| prefs.last_review = Some(bookmark.clone()));
+        }
+    }
+
+    fn git_patch(
+        &self,
+        target: &Target,
+        root: &str,
+        owner: Option<&str>,
+    ) -> Option<&crate::review_ui::GitBookmark> {
+        self.preferences.git_patch(target, root, owner)
+    }
+
+    pub(crate) fn save_git_patch(s: &mut State, bookmark: crate::review_ui::GitBookmark) {
+        if s.command.preferences.git_patches.first() != Some(&bookmark) {
+            Self::change(s, move |prefs| prefs.remember_git_patch(bookmark.clone()));
+        }
+    }
+
+    pub(crate) fn patch_display(&self) -> crate::review_ui::PatchDisplay {
+        self.preferences.patch_display
+    }
+
+    pub(crate) fn save_patch_display(s: &mut State) {
+        let display = s.review.display;
+        Self::change(s, move |prefs| prefs.patch_display = display);
+    }
+
+    pub(crate) fn review_sort(&self) -> crate::review_ui::Sort {
+        self.preferences.review_sort
+    }
+
+    pub(crate) fn save_review_sort(s: &mut State, sort: crate::review_ui::Sort) {
+        Self::change(s, move |prefs| prefs.review_sort = sort);
+    }
+
+    pub(crate) fn viewed_review_files(
+        &self,
+        key: &str,
+    ) -> Option<&std::collections::BTreeSet<String>> {
+        self.preferences.viewed_review_files.files(key)
+    }
+
+    pub(crate) fn mark_review_file(s: &mut State, key: String, file: String, viewed: bool) {
+        Self::change(s, move |prefs| {
+            prefs.viewed_review_files.set(&key, &file, viewed)
+        });
+    }
+
+    pub(crate) fn review_drafts(&self) -> &crate::review_ui::drafts::Notes {
+        &self.preferences.review_drafts
+    }
+
+    pub(crate) fn write_review_draft(
+        s: &mut State,
+        anchor: crate::review_ui::drafts::Anchor,
+        value: Option<crate::review_ui::drafts::Note>,
+    ) {
+        Self::change(s, move |prefs| {
+            prefs.review_drafts.set(&anchor, value.clone())
+        });
+    }
+
+    pub(crate) fn move_review_draft(
+        s: &mut State,
+        source: crate::review_ui::drafts::Anchor,
+        target: crate::review_ui::drafts::Anchor,
+        fingerprint: Option<[u8; 32]>,
+    ) {
+        Self::change(s, move |prefs| {
+            prefs.review_drafts.relocate(&source, &target, fingerprint)
+        });
+    }
+
+    pub(crate) fn toggle_epic_done(s: &mut State) {
+        let hide = !s.command.epic_hide_done();
+        Self::change(s, move |prefs| prefs.epic_hide_done = hide);
+    }
+
+    pub(crate) fn inspector(&self) -> bool {
+        self.sizing.inspector(self)
+    }
+
+    pub(crate) fn panel_hints(&self) -> bool {
+        self.preferences.panel_hints
+    }
+
+    pub(crate) fn usage_journal(&self) -> bool {
+        self.preferences.usage_journal
+    }
+
+    pub(crate) fn save_usage_journal(s: &mut State, enabled: bool) {
+        Self::change(s, move |prefs| prefs.usage_journal = enabled);
+    }
+
+    pub(crate) fn shortcuts_open(&self) -> bool {
+        self.shortcuts.is_some()
+    }
+
+    pub(crate) fn launch_provider(&self) -> hq::Provider {
+        self.preferences.launch_provider
+    }
+
+    pub(crate) fn remember_launch_provider(s: &mut State, provider: hq::Provider) {
+        if s.command.launch_provider() != provider {
+            Self::change(s, move |prefs| prefs.launch_provider = provider);
+        }
+    }
+
+    pub(crate) fn sidebar_visible(&self) -> bool {
+        self.preferences.sidebar && !self.sizing.side_panels_hidden
+    }
+
+    pub(crate) fn terminal_font_size(&self) -> u8 {
+        self.preferences.terminal_font_size.clamp(
+            crate::terminal::MIN_FONT_SIZE,
+            crate::terminal::MAX_FONT_SIZE,
+        )
+    }
+
+    pub(crate) fn review_queue_width(&self) -> u16 {
+        self.preferences.review_queue_width
+    }
+
+    pub(crate) fn review_show_queue(&self) -> bool {
+        self.preferences.review_show_queue
+    }
+
+    pub(crate) fn save_review_queue_visibility(s: &mut State, visible: bool) {
+        Self::change(s, move |prefs| prefs.review_show_queue = visible);
+    }
+
+    pub(crate) fn review_show_agent(&self) -> bool {
+        self.preferences.review_show_agent
+    }
+
+    pub(crate) fn save_review_agent_visibility(s: &mut State, visible: bool) {
+        Self::change(s, move |prefs| prefs.review_show_agent = visible);
+    }
+
+    pub(crate) fn review_show_questions(&self) -> bool {
+        self.preferences.review_show_questions
+    }
+
+    pub(crate) fn save_review_questions_visibility(s: &mut State, visible: bool) {
+        Self::change(s, move |prefs| prefs.review_show_questions = visible);
+    }
+
+    pub(crate) fn save_review_queue_width(s: &mut State, width: u16) {
+        if width != s.command.review_queue_width() {
+            Self::change(s, move |prefs| prefs.review_queue_width = width);
+        }
+    }
+
+    pub(crate) fn review_companion_height(&self) -> u16 {
+        self.preferences.review_companion_height
+    }
+
+    pub(crate) fn save_review_companion_height(s: &mut State, height: u16) {
+        if height != s.command.review_companion_height() {
+            Self::change(s, move |prefs| prefs.review_companion_height = height);
+        }
+    }
+
+    pub(crate) fn review_tuicr_width(&self) -> u16 {
+        self.preferences.review_tuicr_width
+    }
+
+    pub(crate) fn review_agent_placement(&self) -> crate::review_ui::AgentPlacement {
+        use crate::review_ui::AgentPlacement;
+        self.preferences
+            .review_agent_placement
+            .unwrap_or(if self.preferences.review_agent_side {
+                AgentPlacement::Beside
+            } else {
+                AgentPlacement::Auto
+            })
+    }
+
+    pub(crate) fn set_review_agent_placement(
+        s: &mut State,
+        placement: crate::review_ui::AgentPlacement,
+    ) {
+        Self::change(s, move |prefs| {
+            prefs.review_agent_side = placement == crate::review_ui::AgentPlacement::Beside;
+            prefs.review_agent_placement = Some(placement);
+        });
+    }
+
+    pub(crate) fn review_agent_width(&self) -> u16 {
+        self.preferences.review_agent_width
+    }
+
+    pub(crate) fn save_review_agent_width(s: &mut State, width: u16) {
+        if width != s.command.review_agent_width() {
+            Self::change(s, move |prefs| prefs.review_agent_width = width);
+        }
+    }
+
+    pub(crate) fn save_review_tuicr_width(s: &mut State, width: u16) {
+        if width != s.command.review_tuicr_width() {
+            Self::change(s, move |prefs| prefs.review_tuicr_width = width);
+        }
+    }
+
+    pub(crate) fn today_rail_width(&self) -> u16 {
+        self.preferences.today_rail_width
+    }
+
+    pub(crate) fn save_today_rail_width(s: &mut State, width: u16) {
+        if width != s.command.today_rail_width() {
+            Self::change(s, move |prefs| prefs.today_rail_width = width);
+        }
+    }
+
+    pub(crate) fn today_triage_height(&self) -> Option<u16> {
+        self.preferences.today_triage_height
+    }
+
+    pub(crate) fn save_today_triage_height(s: &mut State, height: Option<u16>) {
+        if height != s.command.today_triage_height() {
+            Self::change(s, move |prefs| prefs.today_triage_height = height);
+        }
+    }
+
+    pub(crate) fn save_terminal_font_size(s: &mut State, size: u8) {
+        Self::change(s, move |prefs| prefs.terminal_font_size = size);
+    }
+
+    fn change(s: &mut State, update: impl Fn(&mut preferences::Preferences) + Send + 'static) {
+        update(&mut s.command.preferences);
+        if let Some(writer) = &s.command.settings
+            && !writer.enqueue(update)
+        {
+            s.notice = "Couldn't save Command settings. The settings writer stopped.".into();
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Done,
+    NeedsYou,
+    Working,
+    Waiting,
+    Settled,
+}
+
+impl Group {
+    const ALL: [Self; 5] = [
+        Self::Done,
+        Self::NeedsYou,
+        Self::Working,
+        Self::Waiting,
+        Self::Settled,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Done => "Done",
+            Self::NeedsYou => "Needs you",
+            Self::Working => "Working",
+            Self::Waiting => "Waiting on",
+            Self::Settled => "Settled",
+        }
+    }
+
+    fn tone(self) -> &'static str {
+        match self {
+            Self::Done => crate::theme::DONE,
+            Self::NeedsYou => crate::theme::BLOCKED,
+            Self::Working => crate::theme::WORKING,
+            Self::Waiting => "#97c5d3",
+            Self::Settled => "#a1a9ba",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct AgentBadge {
+    group: Group,
+    pub(crate) shortcut: Option<usize>,
+}
+
+impl AgentBadge {
+    pub(crate) fn glyph(self, key: &str) -> El {
+        text(task_row::marker(Some(self.group)))
+            .key(key)
+            .w(14.0)
+            .font(font(12.0, 650.0).mono())
+            .color(color(self.group.tone()))
+            .label(self.group.name())
+            .help(self.group.name())
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Questions<'a> {
+    oldest: Option<&'a hq::Question>,
+    oldest_question: Option<&'a hq::Question>,
+    latest_approval: Option<&'a hq::Question>,
+    questions: usize,
+    approvals: usize,
+}
+
+impl<'a> Questions<'a> {
+    fn add(&mut self, question: &'a hq::Question) {
+        if self
+            .oldest
+            .is_none_or(|oldest| question.created < oldest.created)
+        {
+            self.oldest = Some(question);
+        }
+        if question.kind == "approval" {
+            if self
+                .latest_approval
+                .is_none_or(|latest| question.created >= latest.created)
+            {
+                self.latest_approval = Some(question);
+            }
+            self.approvals += 1;
+        } else {
+            if self
+                .oldest_question
+                .is_none_or(|oldest| question.created < oldest.created)
+            {
+                self.oldest_question = Some(question);
+            }
+            self.questions += 1;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct LinkedPulls<'a> {
+    first: Option<&'a str>,
+    total: usize,
+    state: Option<&'a Pull>,
+    open_count: usize,
+    marks: [Option<PullMark<'a>>; 3],
+}
+
+#[derive(Clone, Copy)]
+struct PullMark<'a> {
+    key: &'a str,
+    state: Option<&'a Pull>,
+}
+
+fn pull_rank(state: Option<&Pull>, open: bool) -> (bool, u8) {
+    let priority = state
+        .filter(|_| open)
+        .map_or(0, |pull| PullStatus::new(pull).attention_priority());
+    (open, priority)
+}
+
+impl<'a> LinkedPulls<'a> {
+    fn add(&mut self, key: &'a str, state: Option<&'a Pull>, open: bool) {
+        if self.first.is_none_or(|first| {
+            (pull_rank(state, open), Reverse(key))
+                > (pull_rank(self.state, self.open_count > 0), Reverse(first))
+        }) {
+            self.first = Some(key);
+            self.state = state;
+        }
+        self.total += 1;
+        if open {
+            self.open_count += 1;
+            let rank = (pull_rank(state, true), Reverse(key));
+            if let Some(index) = self.marks.iter().position(|mark| {
+                mark.is_none_or(|mark| rank > (pull_rank(mark.state, true), Reverse(mark.key)))
+            }) {
+                self.marks[index..].rotate_right(1);
+                self.marks[index] = Some(PullMark { key, state });
+            }
+        }
+    }
+}
+
+struct Tab<'a> {
+    space: &'a Session,
+    block: &'a Block,
+    agent: Option<&'a hq::Agent>,
+    provider: Option<Provider>,
+    group: Option<Group>,
+    reason: &'a str,
+    phase_changed_at: Option<u64>,
+    wait: Option<&'a hq::Wait>,
+    questions: Questions<'a>,
+    pulls: LinkedPulls<'a>,
+    review_pr: Option<&'a str>,
+}
+
+impl Tab<'_> {
+    fn order_id(&self) -> &str {
+        self.agent
+            .map_or(self.block.block_id.as_str(), |agent| agent.id.as_str())
+    }
+
+    fn id(&self) -> Target {
+        Target {
+            session: self.space.session_id.clone(),
+            block: self.block.block_id.clone(),
+        }
+    }
+
+    fn is_current(&self, s: &State) -> bool {
+        s.snapshot.selected.as_ref().is_some_and(|target| {
+            target.session == self.space.session_id && target.block == self.block.block_id
+        })
+    }
+
+    fn window(&self) -> Option<&Window> {
+        let id = self.block.window_id.as_deref()?;
+        self.space
+            .windows
+            .iter()
+            .find(|window| window.window_id == id)
+    }
+
+    fn scheduled_hold(&self) -> bool {
+        self.group == Some(Group::Waiting) && self.wait.is_some_and(|wait| wait.until > 0)
+    }
+
+    fn status(&self) -> &str {
+        match self.group {
+            Some(Group::NeedsYou) => "blocked",
+            Some(Group::Done) => "done",
+            Some(Group::Working) => "working",
+            Some(Group::Waiting) => "waiting",
+            Some(Group::Settled) => "idle",
+            None => self.block.activity(),
+        }
+    }
+
+    fn status_label(&self) -> &str {
+        if !self.reason.is_empty() && self.group != Some(Group::Waiting) {
+            return self.reason;
+        }
+        match self.group {
+            Some(Group::Settled) => "Idle",
+            Some(group) => group.name(),
+            None => self.block.activity(),
+        }
+    }
+
+    fn title(&self) -> &str {
+        self.agent
+            .map(|agent| agent.title.as_str())
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| tab_name(self.block))
+    }
+
+    fn folder(&self) -> &str {
+        if !self.block.cwd.is_empty() {
+            &self.block.cwd
+        } else {
+            self.agent.map_or("", |agent| agent.cwd.as_str())
+        }
+    }
+}
+
+pub(crate) struct Catalog<'a> {
+    spaces: Vec<(&'a Session, Vec<Tab<'a>>)>,
+}
+
+struct AgentSection<'a> {
+    title: &'a str,
+    tone: &'static str,
+    needs_attention: usize,
+    foldable: bool,
+    folded: bool,
+    tabs: Vec<&'a Tab<'a>>,
+}
+
+impl<'a> Catalog<'a> {
+    pub(crate) fn new(s: &'a State) -> Self {
+        let key = |target: &'a Target| (target.session.as_str(), target.block.as_str());
+        let agents: HashMap<_, _> = s
+            .attention
+            .agents
+            .iter()
+            .filter(|agent| agent.archived_at.is_none())
+            .map(|agent| (key(&agent.target), agent))
+            .collect();
+        let parked: HashSet<_> = s.review.parked_review_terminals().map(key).collect();
+        let selected = s.snapshot.selected.as_ref().map(key);
+        let waits: HashMap<_, _> = s
+            .attention
+            .waits
+            .iter()
+            .map(|wait| (key(&wait.target), wait))
+            .collect();
+        let review_launches: HashMap<_, _> = s
+            .attention
+            .review_launches
+            .iter()
+            .map(|launch| (key(&launch.target), launch))
+            .collect();
+        let mut questions = HashMap::<_, Questions>::new();
+        for question in &s.attention.questions {
+            questions
+                .entry(key(&question.target))
+                .or_default()
+                .add(question);
+        }
+        let mut pulls = HashMap::<_, LinkedPulls>::new();
+        if !s.attention.review_links.is_empty() {
+            let states: HashMap<_, _> = s
+                .review
+                .feed()
+                .pulls
+                .iter()
+                .map(|pull| (pull.key.as_str(), pull))
+                .collect();
+            for link in &s.attention.review_links {
+                let summary = pulls.entry(link.agent.as_str()).or_default();
+                let state = states.get(link.key.as_str()).copied();
+                let open = s
+                    .command
+                    .inspector
+                    .pulls
+                    .known_open(&link.key)
+                    .unwrap_or(state.is_some());
+                summary.add(&link.key, state, open);
+            }
+        }
+        let mut spaces = Vec::new();
+        for space in s.snapshot.sessions.iter() {
+            let mut tabs = Vec::new();
+            for block in space.blocks.iter().filter(|block| block.terminal()) {
+                let key = (space.session_id.as_str(), block.block_id.as_str());
+                if Some(key) != selected && parked.contains(&key) {
+                    continue;
+                }
+                let agent = agents.get(&key).copied();
+                let pending_review = review_launches.get(&key);
+                let review_pr = agent
+                    .and_then(|agent| agent.review_pr.as_deref())
+                    .or_else(|| pending_review.map(|launch| launch.key.as_str()));
+                let wait = waits.get(&key).copied();
+                let pulls = agent
+                    .and_then(|agent| pulls.get(agent.id.as_str()).copied())
+                    .unwrap_or_default();
+                let questions = questions.get(&key).copied().unwrap_or_default();
+                let provider = agent
+                    .map(|agent| agent.provider)
+                    .or_else(|| pending_review.map(|launch| launch.provider))
+                    .or_else(|| reported_provider(block));
+                let activity = task_activity(block, agent);
+                let phase = agent.map_or(hq::AgentPhase::Idle, |agent| agent.phase);
+                let background = agent.and_then(|agent| agent.background_phase);
+                let (group, reason) = if let Some(question) = questions.oldest {
+                    let reason = if question.kind == "approval" {
+                        "Approval requested"
+                    } else {
+                        "Open question"
+                    };
+                    (Some(Group::NeedsYou), reason)
+                } else if background == Some(hq::BackgroundPhase::Blocked) {
+                    (Some(Group::NeedsYou), "Claude needs input")
+                } else if matches!(activity, "error" | "blocked") {
+                    let reason = if activity == "error" {
+                        "Error reported"
+                    } else {
+                        "Input requested"
+                    };
+                    (Some(Group::NeedsYou), reason)
+                } else if wait.is_some_and(|wait| wait.ready) {
+                    (Some(Group::Done), "Ready to return")
+                } else if agent.is_some_and(|agent| agent.starting) || pending_review.is_some() {
+                    (Some(Group::Working), "Starting")
+                } else if background == Some(hq::BackgroundPhase::Working) {
+                    (Some(Group::Working), "Working in background")
+                } else if background != Some(hq::BackgroundPhase::Idle)
+                    && (phase == hq::AgentPhase::Working
+                        || (activity == "working"
+                            && !block
+                                .statuses
+                                .iter()
+                                .any(|status| status.state == "working" && status.kind == "shell")))
+                {
+                    (Some(Group::Working), "")
+                } else if let Some(wait) = wait {
+                    let reason = if wait.watch_error.is_some() {
+                        "PR check unavailable"
+                    } else {
+                        wait.note.as_str()
+                    };
+                    (Some(Group::Waiting), reason)
+                } else if background == Some(hq::BackgroundPhase::Idle) {
+                    (Some(Group::Waiting), "Background idle")
+                } else if phase == hq::AgentPhase::Done {
+                    (Some(Group::Done), "New reply")
+                } else {
+                    match activity {
+                        "done" => (Some(Group::Done), ""),
+                        "working" => (Some(Group::Working), ""),
+                        _ if pulls.open_count > 0 => (
+                            Some(Group::Waiting),
+                            pulls
+                                .state
+                                .and_then(|pull| PullStatus::new(pull).command_attention())
+                                .map_or("Open PR", |(cause, _)| cause),
+                        ),
+                        _ if agent.is_some() || provider.is_some() => (Some(Group::Settled), ""),
+                        _ => (None, ""),
+                    }
+                };
+                let phase_changed_at = agent.and_then(|agent| match (group, phase) {
+                    (Some(Group::Working), hq::AgentPhase::Working)
+                        if reason.is_empty()
+                            && background.is_none()
+                            && !agent.background_viewer =>
+                    {
+                        agent.phase_changed_at
+                    }
+                    (Some(Group::Done), hq::AgentPhase::Done)
+                        if !wait.is_some_and(|wait| wait.ready) =>
+                    {
+                        agent.phase_changed_at
+                    }
+                    _ => None,
+                });
+                tabs.push(Tab {
+                    space,
+                    block,
+                    agent,
+                    provider,
+                    group,
+                    reason,
+                    phase_changed_at,
+                    wait,
+                    questions,
+                    review_pr,
+                    pulls,
+                });
+            }
+            if !tabs.is_empty() || space.blocks.is_empty() {
+                spaces.push((space, tabs));
+            }
+        }
+        Self { spaces }
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Tab<'_>> {
+        self.spaces.iter().flat_map(|(_, tabs)| tabs)
+    }
+
+    fn tab_for_target(&self, target: &Target) -> Option<&Tab<'_>> {
+        self.spaces
+            .iter()
+            .find(|(space, _)| space.session_id == target.session)?
+            .1
+            .iter()
+            .find(|tab| tab.block.block_id == target.block)
+    }
+
+    pub(crate) fn agent_badges(&self, s: &State) -> HashMap<Target, AgentBadge> {
+        let mut badges = self
+            .all()
+            .filter_map(|tab| {
+                tab.group.map(|group| {
+                    (
+                        tab.id(),
+                        AgentBadge {
+                            group,
+                            shortcut: None,
+                        },
+                    )
+                })
+            })
+            .collect::<HashMap<_, _>>();
+        for (index, tab) in navigation::agents(s, self).take(9).enumerate() {
+            if let Some(badge) = badges.get_mut(&tab.id()) {
+                badge.shortcut = Some(index + 1);
+            }
+        }
+        badges
+    }
+
+    fn agent_sections(&self, s: &State) -> Vec<AgentSection<'_>> {
+        let prefs = &s.command.preferences;
+        let ranks: HashMap<_, _> = prefs
+            .task_order
+            .iter()
+            .enumerate()
+            .map(|(index, id)| (id.as_str(), index + 1))
+            .collect();
+        let rank = |tab: &Tab<'_>| ranks.get(tab.order_id()).copied().unwrap_or_default();
+        if prefs.by_space {
+            self.spaces
+                .iter()
+                .filter_map(|(space, tabs)| {
+                    let mut tabs: Vec<_> = tabs.iter().filter(|tab| tab.group.is_some()).collect();
+                    if tabs.is_empty() {
+                        return None;
+                    }
+                    tabs.sort_by_key(|tab| rank(tab));
+                    let needs_attention = tabs
+                        .iter()
+                        .filter(|tab| tab.group == Some(Group::NeedsYou))
+                        .count();
+                    Some(AgentSection {
+                        title: &space.label,
+                        tone: theme::MUTED,
+                        needs_attention,
+                        foldable: false,
+                        folded: false,
+                        tabs,
+                    })
+                })
+                .collect()
+        } else {
+            Group::ALL
+                .into_iter()
+                .filter_map(|group| {
+                    let mut tabs: Vec<_> =
+                        self.all().filter(|tab| tab.group == Some(group)).collect();
+                    if tabs.is_empty() {
+                        return None;
+                    }
+                    tabs.sort_by_key(|tab| {
+                        (
+                            if group == Group::Waiting {
+                                tab.wait.map_or(0, |wait| wait.until)
+                            } else {
+                                0
+                            },
+                            rank(tab),
+                        )
+                    });
+                    let foldable = group == Group::Settled;
+                    Some(AgentSection {
+                        title: group.name(),
+                        tone: group.tone(),
+                        needs_attention: 0,
+                        foldable,
+                        folded: foldable && prefs.fold_settled,
+                        tabs,
+                    })
+                })
+                .collect()
+        }
+    }
+
+    fn space_target(&self, s: &State, space: &Session, tabs: &[Tab<'_>]) -> Option<Target> {
+        let last_tab = s.command.last_tab.get(&space.session_id);
+        let preferred = tabs.iter().find(|tab| tab.is_current(s)).or_else(|| {
+            tabs.iter()
+                .find(|tab| Some(&tab.block.block_id) == last_tab)
+        });
+        let visible = |tab: &&Tab<'_>| {
+            tab.window()
+                .is_none_or(|window| !window.minimized(&tab.block.block_id))
+        };
+        preferred
+            .filter(visible)
+            .or_else(|| {
+                let window = preferred?.window()?;
+                let members = tabs
+                    .iter()
+                    .filter(|tab| tab.block.window_id.as_ref() == Some(&window.window_id));
+                tabs::preferred_visible_pane(s, window, members)
+            })
+            .or_else(|| tabs.iter().find(visible))
+            .or(preferred)
+            .or_else(|| tabs.first())
+            .map(Tab::id)
+    }
+}
+
+pub(crate) fn tab_name(block: &Block) -> &str {
+    let name = if block.label.is_empty() || block.label == "shell" {
+        block.display_name()
+    } else {
+        &block.label
+    };
+    if name.is_empty() { "Terminal" } else { name }
+}
+
+fn reported_provider(block: &Block) -> Option<Provider> {
+    block
+        .statuses
+        .iter()
+        .find_map(|report| match report.application() {
+            "claude" | "claude-code" => Some(Provider::Claude),
+            "codex" => Some(Provider::Codex),
+            _ => None,
+        })
+}
+
+fn task_activity<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> &'a str {
+    let closed_approval = agent
+        .filter(|agent| agent.provider == Provider::Codex)
+        .into_iter()
+        .flat_map(|agent| &agent.closed_requests)
+        .filter(|request| request.kind == "approval")
+        .map(|request| request.resolved)
+        .max();
+    // HQ can observe a completed approval before the next Rex catalog read.
+    block.activity_matching(|status| !expired_codex_permission(status, closed_approval))
+}
+
+fn expired_codex_permission(status: &ProgramStatus, closed: Option<u64>) -> bool {
+    status.application() == "codex"
+        && status.state == "blocked"
+        && status.kind == "permission"
+        && closed.is_some_and(|closed| {
+            status
+                .updated_at
+                .as_deref()
+                .and_then(|value| {
+                    time::OffsetDateTime::parse(
+                        value,
+                        &time::format_description::well_known::Rfc3339,
+                    )
+                    .ok()
+                    .and_then(|at| u64::try_from(at.unix_timestamp()).ok())
+                })
+                .is_some_and(|reported| reported <= closed)
+        })
+}
+
+pub(crate) fn vertical_rule() -> El {
+    el().w(1.0).h_full().fill(color(crate::theme::BORDER))
+}
+
+pub(crate) fn panel_button(s: &State, pane: pane_sizes::Pane) -> El {
+    use pane_sizes::Pane;
+    let (key, name, shown) = match pane {
+        Pane::Sidebar => (
+            "toggle-sidebar",
+            "Spaces and Agents",
+            s.command.sidebar_visible(),
+        ),
+        Pane::Inspector => ("toggle-inspector", "inspector", s.command.inspector()),
+    };
+    let label = format!("{} {name}", if shown { "Hide" } else { "Show" });
+    let button = chrome_button(key, "", false, move |s, tx| {
+        pane_sizes::toggle(s, pane, tx);
+    })
+    .label(&label)
+    .help(label)
+    .expanded(shown);
+    panel_icon(button, pane == Pane::Sidebar, shown)
+}
+
+pub(crate) fn panel_icon(button: El, left: bool, shown: bool) -> El {
+    let rail = if left { 5.5 } else { 10.5 };
+    let tone = color(if shown { theme::TEXT } else { theme::MUTED });
+    let frame = [
+        [1.5, 2.5],
+        [14.5, 2.5],
+        [14.5, 12.5],
+        [1.5, 12.5],
+        [1.5, 2.5],
+    ];
+    let icon = frame
+        .windows(2)
+        .fold(rune::Shape::new(), |shape, pair| {
+            shape.line(pair[0], pair[1], 1.1, rune::LineCap::Round, tone)
+        })
+        .line([rail, 2.5], [rail, 12.5], 1.1, rune::LineCap::Round, tone);
+    button
+        .w(30.0)
+        .px(4.0)
+        .child(rune::canvas(icon).size(16.0, 15.0))
+}
+
+fn section(title: &str) -> El {
+    text(title)
+        .font(font(12.0, 650.0))
+        .color(color(theme::TEXT))
+}
+
+fn group_text(title: &str, count: Option<usize>, tone: &str) -> El {
+    row()
+        .h(sidebar::GROUP_ROW)
+        .w_full()
+        .px(8.0)
+        .gap(9.0)
+        .items_center()
+        .child(
+            text(title)
+                .font(font(11.0, 650.0))
+                .color(color(tone))
+                .min_w(0.0)
+                .shrink()
+                .truncate()
+                .help_when_truncated(title),
+        )
+        .children(count.map(|count| {
+            text(count.to_string())
+                .font(font(10.0, 550.0))
+                .color(color("#929cb0"))
+        }))
+}
+
+pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
+    if let Some(rail) = sidebar::compact(s, catalog) {
+        return rail;
+    }
+    let now = crate::ui::unix_time();
+    let mut spaces = col().w_full().gap(2.0);
+    let mut space_rows = 0;
+    let mut shell_rows = 0;
+    let spaces_collapsed = s.command.preferences.spaces_collapsed;
+    for (space, tabs) in catalog.spaces.iter().filter(|_| !spaces_collapsed) {
+        let plain = tabs::plain_tabs(s, space, tabs);
+        let folded = s
+            .command
+            .preferences
+            .folded_spaces
+            .contains(&space.session_id);
+        let current = tabs.iter().any(|tab| tab.is_current(s))
+            && (folded || !plain.iter().any(|tab| tab.target.is_current(s)));
+        space_rows += 1;
+        let mut heading = row()
+            .key(format!("space/{}", space.session_id))
+            .help(&space.label)
+            .h(sidebar::SPACE_ROW)
+            .w_full()
+            .min_w(0.0)
+            .gap(2.0)
+            .items_center();
+        if !plain.is_empty() {
+            let id = space.session_id.clone();
+            let fold = if folded { "Expand" } else { "Collapse" };
+            heading = heading.child(
+                row()
+                    .key(format!("fold-space/{id}"))
+                    .role("button")
+                    .label(format!("{fold} {}", space.label))
+                    .expanded(!folded)
+                    .focusable(true)
+                    .w(22.0)
+                    .h(sidebar::SPACE_ROW)
+                    .center()
+                    .child(label(if folded { "▸" } else { "▾" }))
+                    .on_press(move |s: &mut State| sidebar::set_space_folded(s, &id, !folded)),
+            );
+        } else {
+            heading = heading.child(el().w(22.0));
+        }
+        let mut space_row = row()
+            .h_full()
+            .px(6.0)
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(9.0)
+            .radius(5.0)
+            .items_center()
+            .fill(color(if current {
+                crate::theme::SELECTED
+            } else {
+                crate::theme::PANEL
+            }))
+            .child(sidebar::space_avatar(&space.label))
+            .child(
+                text(&space.label)
+                    .color(color(if current { "#f2f5fc" } else { "#c5cedd" }))
+                    .font(font(12.0, if current { 650.0 } else { 500.0 }))
+                    .truncate()
+                    .grow(1.0),
+            );
+        if tabs.iter().any(|tab| tab.group == Some(Group::NeedsYou)) {
+            space_row = space_row.child(dot("blocked"));
+        } else if tabs.iter().any(|tab| tab.group == Some(Group::Done)) {
+            space_row = space_row.child(dot("done"));
+        }
+        if folded {
+            space_row = space_row.child(label(plain.len().to_string()));
+        }
+        if let Some(target) = catalog.space_target(s, space, tabs) {
+            heading = heading
+                .role("button")
+                .label(&space.label)
+                .focusable(true)
+                .on_press_tx(move |s: &mut State, tx| s.open_terminal(&target, tx));
+            heading = sidebar::bind_space(heading, s, &space.session_id);
+        }
+        spaces = spaces.child(heading.child(space_row));
+        if !folded {
+            for tab in plain {
+                shell_rows += 1;
+                let element = task_row::view(s, tab.target, None, None, now, tab.title, false)
+                    .key(format!("block/{}", tab.anchor));
+                spaces = spaces.child(tab.sidebar_actions(element, s, space));
+            }
+        }
+    }
+
+    let mut agents = col().w_full().gap(order::ROW_GAP);
+    let mut ordinal = 0;
+    let sections = catalog.agent_sections(s);
+    let group_rows = sections.len();
+    let task_count: usize = sections.iter().map(|section| section.tabs.len()).sum();
+    let show_agents = sidebar::show_agents(s, group_rows);
+    for (group, section) in sections.into_iter().enumerate() {
+        let heading = if section.foldable {
+            let title = if section.folded {
+                "▸ Settled"
+            } else {
+                "▾ Settled"
+            };
+            group_text(title, Some(section.tabs.len()), section.tone)
+                .key(sidebar::SETTLED)
+                .role("button")
+                .expanded(!section.folded)
+                .label(if section.folded {
+                    "Expand Settled"
+                } else {
+                    "Collapse Settled"
+                })
+                .focusable(true)
+                .on_press_tx(sidebar::toggle_settled)
+        } else {
+            let total = section.tabs.len();
+            let needs = section.needs_attention;
+            group_text(
+                section.title,
+                (total != needs).then_some(total),
+                section.tone,
+            )
+            .key(format!("agent-group/{group}"))
+            .children((needs > 0).then(|| {
+                let verb = if needs == 1 { "needs" } else { "need" };
+                text(format!("{needs} {verb} you"))
+                    .font(font(10.0, 600.0))
+                    .color(color(Group::NeedsYou.tone()))
+            }))
+        };
+        agents = agents.child(heading);
+        if !section.folded {
+            agents = task_rows(s, agents, section.tabs, &mut ordinal, now);
+        }
+    }
+
+    let space_heading = row()
+        .h(sidebar::HEADER)
+        .pl(9.0)
+        .pr(14.0)
+        .fill(color(theme::CHROME))
+        .items_center()
+        .child(sidebar::spaces_disclosure(s, catalog.spaces.len(), false))
+        .child(el().grow(1.0))
+        .children((online || show_agents).then(|| sidebar::options_button(s)));
+    let spaces_pane = col()
+        .key("command-spaces-pane")
+        .w_full()
+        .min_h(sidebar::HEADER)
+        .shrink();
+    let spaces_pane = if spaces_collapsed {
+        spaces_pane.h(sidebar::HEADER)
+    } else if show_agents {
+        spaces_pane.h(sidebar::spaces_height(
+            s.command.sidebar_height,
+            space_rows,
+            shell_rows,
+            group_rows,
+            ordinal,
+            sidebar::wanted_archive_height(s),
+        ))
+    } else {
+        spaces_pane.grow(1.0)
+    };
+    let spaces = spaces_pane
+        .child(space_heading)
+        .children((!spaces_collapsed).then(|| {
+            sidebar::scroll(
+                sidebar::SPACES,
+                if catalog.spaces.is_empty() {
+                    row().px(5.0).child(label("No Rex sessions"))
+                } else {
+                    sidebar::window_rows(
+                        spaces,
+                        "command-space-rows",
+                        space_rows + shell_rows,
+                        sidebar::SPACE_ROW,
+                    )
+                },
+            )
+        }));
+    let heading = row()
+        .h(sidebar::HEADER)
+        .px(14.0)
+        .gap(7.0)
+        .fill(color(theme::CHROME))
+        .items_center()
+        .child(section("Agents"))
+        .child(
+            text(task_count.to_string())
+                .font(font(11.0, 500.0).mono())
+                .color(color(theme::MUTED)),
+        );
+    let agents = col()
+        .key("command-agents-pane")
+        .w_full()
+        .grow(1.0)
+        .min_h(sidebar::MIN_AGENT_PANE_HEIGHT)
+        .child(heading)
+        .child(sidebar::scroll(
+            sidebar::AGENTS,
+            sidebar::with_archive(
+                s,
+                sidebar::window_rows(
+                    agents,
+                    "command-agent-rows",
+                    group_rows + ordinal,
+                    order::ROW_HEIGHT,
+                ),
+            ),
+        ));
+
+    let actions = row().h(sidebar::FOOTER).px(10.0).gap(6.0).items_center();
+    let actions = if online {
+        actions.child(sidebar::new_control(s))
+    } else {
+        actions.child(label("Waiting for Rex"))
+    };
+    col()
+        .key("command-sidebar")
+        .w(pane_sizes::width(s, pane_sizes::Pane::Sidebar))
+        .h_full()
+        .min_h(0.0)
+        .fill(color(crate::theme::PANEL))
+        .padding(1.0)
+        .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS))
+        .on_layout_tx(sidebar::layout)
+        .on_key(sidebar::key)
+        .child(spaces)
+        .children(
+            show_agents
+                .then(|| [divider(), agents])
+                .into_iter()
+                .flatten(),
+        )
+        .children((spaces_collapsed && !show_agents).then(|| el().grow(1.0)))
+        .child(divider())
+        .child(actions)
+}
+
+fn task_rows(s: &State, mut section: El, tabs: Vec<&Tab<'_>>, ordinal: &mut usize, now: u64) -> El {
+    // The status view keeps timed waits in deadline order after manually ordered holds.
+    let ids = order::peers(s, &tabs);
+    for tab in tabs {
+        let reorder = ids.len() > 1 && order::manually_ordered(s, tab);
+        *ordinal += 1;
+        let shortcut = (*ordinal <= 9).then_some(*ordinal);
+        let inline_pulls = if tab.is_current(s) {
+            pulls::sidebar_rows(s, &tab.id())
+        } else {
+            None
+        };
+        section = section
+            .child(task_row::view(
+                s,
+                tab,
+                reorder.then(|| ids.clone()),
+                shortcut,
+                now,
+                tab.title(),
+                inline_pulls.is_some(),
+            ))
+            .children(inline_pulls);
+    }
+    section
+}
+
+pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
+    let mut details = row().grow(1.0).min_w(0.0).gap(8.0).items_center();
+    let Some(tab) = catalog.all().find(|tab| tab.is_current(s)) else {
+        return details.child(label("Select a terminal or create a space"));
+    };
+    let directory = tab.folder();
+    let folder = Path::new(directory)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(directory);
+    let title = match (tab.provider, tab.title()) {
+        (None, "shell") => "Shell",
+        (_, title) => title,
+    };
+    details = details.child(
+        text(title)
+            .key("terminal-task-title")
+            .shrink()
+            .font(font(12.0, 620.0))
+            .color(color(theme::TEXT))
+            .truncate()
+            .help_when_truncated(title),
+    );
+    if let Some(provider) = tab.provider {
+        if !crate::ui::title_names_provider(title, provider.name()) {
+            details = details.child(
+                text(provider.name())
+                    .font(font(10.0, 550.0))
+                    .color(color(theme::MUTED)),
+            );
+        }
+        if terminal_tools::compact_identity(s) {
+            return details;
+        }
+    }
+    let (location, full) = if directory.is_empty() {
+        (tab.space.label.as_str(), tab.space.label.as_str())
+    } else {
+        (folder, directory)
+    };
+    details.child(
+        text(location)
+            .key("terminal-location")
+            .max_w(124.0)
+            .min_w(0.0)
+            .font(font(10.5, 450.0).mono())
+            .color(color(theme::MUTED))
+            .truncate_head()
+            .help(full),
+    )
+}
+
+pub(crate) fn finder_button() -> El {
+    let icon = rune::Shape::new().line(
+        [9.5, 9.5],
+        [13.5, 13.5],
+        1.3,
+        rune::LineCap::Round,
+        color(theme::TEXT),
+    );
+    chrome_button("show-finder", "", false, finder::toggle)
+        .label("Find tasks or terminals")
+        .help("Find tasks or terminals")
+        .shortcut_hint(format!("{}K", navigation::PRIMARY))
+        .w(30.0)
+        .px(4.0)
+        .child(
+            el().size(16.0, 15.0)
+                .child(
+                    el().pin(Some(2.0), Some(2.0), None, None)
+                        .size(9.0, 9.0)
+                        .radius(4.5)
+                        .border(1.3, color(theme::TEXT)),
+                )
+                .child(rune::canvas(icon).size(16.0, 15.0)),
+        )
+}
+
+pub(crate) fn finder_view(s: &State, width: f32) -> Option<El> {
+    finder::view(s, width)
+}
+
+pub(crate) fn showing_shell_workspace(s: &State) -> bool {
+    !s.epic.open && !s.review.open && !workspace_overlay_open(s)
+}
+
+pub(crate) fn workspace_overlay_open(s: &State) -> bool {
+    s.show_notifications
+        || s.connection_details.open
+        || s.launch.open
+        || s.command.palette.is_some()
+        || s.command.shortcuts.is_some()
+        || s.command.rename.is_some()
+        || s.command.finder.is_some()
+        || s.command.repositories.dialog.is_some()
+        || s.wait_target.is_some()
+        || s.confirm_close.is_some()
+        || s.task_cleanup.is_some()
+        || s.archive_retention.is_some()
+        || pulls::link_editor::editing(s)
+}
+
+pub(crate) fn showing_sidebar_archive_ages(s: &State) -> bool {
+    sidebar::showing_archive_ages(s)
+}
+
+pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.connection_details.open
+        || crate::review_ui::drafts::open(s)
+        || s.task_cleanup.is_some()
+        || s.archive_retention.is_some()
+    {
+        return false;
+    }
+    if ui_scale::key(s, event, tx) {
+        return true;
+    }
+    if s.wait_target.is_some() {
+        return false;
+    }
+    let mods = event.mods;
+    if s.launch.open && s.command.repositories.dialog.is_none() {
+        return launch::key(s, event, tx);
+    }
+    if s.command.palette.is_some() {
+        return palette::key(s, event, tx);
+    }
+    #[cfg(target_os = "macos")]
+    if crate::local_html::key(s, event, tx) {
+        return true;
+    }
+    if palette::key(s, event, tx) {
+        return true;
+    }
+    if event.key == rune::Key::Tab
+        && mods.ctrl
+        && !(cfg!(target_os = "macos") && mods.cmd)
+        && !mods.alt
+        && !mods.logo
+        && showing_shell_workspace(s)
+    {
+        if !tx.key_repeat() {
+            tabs::step(s, !mods.shift, tx);
+        }
+        return true;
+    }
+    let shifted_split = cfg!(target_os = "macos")
+        && mods.cmd
+        && mods.shift
+        && !mods.ctrl
+        && !mods.alt
+        && (event.is_command('d') || tx.key_base() == Some('d'));
+    let shifted_font = cfg!(target_os = "macos")
+        && mods.cmd
+        && mods.shift
+        && !mods.ctrl
+        && !mods.alt
+        && crate::terminal::font_delta(event, tx) == Some(1);
+    let bracket = navigation::bracket(event, tx);
+    let shifted_tab = cfg!(target_os = "macos")
+        && mods.cmd
+        && mods.shift
+        && !mods.ctrl
+        && !mods.alt
+        && bracket.is_some();
+    let workspace_cycle = navigation::is_workspace_cycle(event, tx);
+    let swap_pane = if cfg!(target_os = "macos") && mods.cmd && mods.alt && mods.shift && !mods.ctrl
+    {
+        split::Direction::from_arrow(&event.key)
+    } else {
+        None
+    };
+    let accelerator = workspace_cycle
+        || swap_pane.is_some()
+        || shifted_split
+        || shifted_font
+        || shifted_tab
+        || mods.cmd
+            && if cfg!(target_os = "macos") {
+                !mods.ctrl && !mods.shift
+            } else {
+                mods.shift && !mods.logo
+            };
+    if !accelerator {
+        return false;
+    }
+    if crate::review_ui::files::open(s) {
+        return !mods.alt
+            && event.is_command('p')
+            && (tx.key_repeat() || crate::review_ui::files::toggle(s, tx));
+    }
+    if s.command.shortcuts.is_some() {
+        return !mods.alt && shortcuts::key(s, event, tx);
+    }
+    if s.command.rename.is_some() {
+        return false;
+    }
+    if s.command.repositories.dialog.is_some() {
+        if !mods.alt {
+            if event.is_command('p') && !tx.key_repeat() {
+                repositories::toggle(s, tx);
+                return true;
+            }
+            if event.is_command('r') && !tx.key_repeat() {
+                repositories::rescan(s);
+                return true;
+            }
+        }
+        return false;
+    }
+    if !mods.alt && event.is_command('k') {
+        if !tx.key_repeat() {
+            finder::toggle(s, tx);
+        }
+        return true;
+    }
+    if s.command.finder.is_some() || s.confirm_close.is_some() || pulls::link_editor::editing(s) {
+        return false;
+    }
+    if workspace_cycle {
+        return navigation::cycle_workspace(s, tx);
+    }
+    if let Some(direction) = swap_pane {
+        if !showing_shell_workspace(s) {
+            return false;
+        }
+        if !tx.key_repeat() {
+            split::swap(s, direction, tx);
+        }
+        return true;
+    }
+    if shifted_split {
+        return showing_shell_workspace(s) && split::create_key(s, event, tx);
+    }
+    if !mods.alt && showing_shell_workspace(s) && crate::terminal::font_key(s, event, tx) {
+        return true;
+    }
+    if let Some(next) = bracket {
+        if mods.alt {
+            if !tx.key_repeat() {
+                navigation::step_space(s, next, tx);
+            }
+            return true;
+        }
+        if (shifted_tab || !cfg!(target_os = "macos")) && showing_shell_workspace(s) {
+            if !tx.key_repeat() {
+                tabs::step(s, next, tx);
+            }
+            return true;
+        }
+    }
+    if mods.alt {
+        if (event.is_command('\\') || tx.key_base() == Some('\\'))
+            && pane_sizes::can_toggle_focus(s)
+        {
+            if !tx.key_repeat() {
+                pane_sizes::toggle_focus(s, tx);
+            }
+            return true;
+        }
+        if (event.is_command('t') || tx.key_base() == Some('t'))
+            && showing_shell_workspace(s)
+            && !s.snapshot.sessions.is_empty()
+        {
+            if !tx.key_repeat() {
+                tabs::toggle_scope(s, tx);
+            }
+            return true;
+        }
+        if (event.is_command('a') || tx.key_base() == Some('a'))
+            && (s.hq_worker.is_some() || s.show_notifications)
+        {
+            if !tx.key_repeat() {
+                if s.show_notifications {
+                    s.close_notifications(tx);
+                } else {
+                    s.open_notifications(tx);
+                }
+            }
+            return true;
+        }
+        if (event.is_command('s') || tx.key_base() == Some('s'))
+            && !s.today.open
+            && showing_shell_workspace(s)
+        {
+            if !tx.key_repeat() {
+                pane_sizes::toggle(s, pane_sizes::Pane::Sidebar, tx);
+            }
+            return true;
+        }
+        if (event.is_command('j') || tx.key_base() == Some('j'))
+            && !s.today.open
+            && showing_shell_workspace(s)
+            && s.snapshot.selected.is_some()
+            && !split::visible(s)
+        {
+            if !tx.key_repeat() {
+                companion::toggle(s, tx);
+            }
+            return true;
+        }
+        return split::alternate_key(s, event, tx)
+            || (showing_shell_workspace(s) && split::create_key(s, event, tx))
+            || navigation::history_key(s, event, tx)
+            || navigation::cycle_agent(s, event, tx)
+            || navigation::agent_key(s, event, tx);
+    }
+    if shortcuts::key(s, event, tx) || navigation::layout_key(s, event, tx) {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    if bracket == Some(false) && !workspace_overlay_open(s) && s.back_to_task_report(tx) {
+        return true;
+    }
+    if !s.show_notifications && (event.is_command('\\') || tx.key_base() == Some('\\')) {
+        return tx.key_repeat() || navigation::cycle_workspace_focus(s, tx);
+    }
+    if event.is_command('p')
+        && s.review.open
+        && !tx.key_repeat()
+        && crate::review_ui::files::toggle(s, tx)
+    {
+        return true;
+    }
+    if event.is_command('f') {
+        if s.review.open
+            && (crate::terminal::search::open_review(s, tx) || crate::review_ui::focus_find(s, tx))
+        {
+            return true;
+        }
+        if showing_shell_workspace(s) && s.snapshot.frame.is_some() {
+            if !tx.key_repeat() {
+                crate::terminal::search::open(s, tx);
+            }
+            return true;
+        }
+    }
+    if event.is_command('e') && s.epic.worker.is_some() {
+        if !tx.key_repeat() {
+            s.set_notification_center_open(false);
+            if s.epic.open {
+                s.hide_epic(tx);
+            } else {
+                s.show_epic(tx);
+            }
+        }
+        return true;
+    }
+    if s.epic.open || s.review.open || s.show_notifications {
+        return false;
+    }
+    if event.is_command('t') || (!s.today.open && event.is_command('n')) {
+        if !tx.key_repeat()
+            && matches!(s.snapshot.connection, collie::worker::Connection::Online(_))
+        {
+            if event.is_command('n') {
+                s.new_space();
+            } else if let Some(session) = s
+                .snapshot
+                .selected
+                .as_ref()
+                .map(|target| target.session.clone())
+            {
+                s.new_terminal(&session);
+            }
+        }
+        return true;
+    }
+    if let Some(index) = navigation::digit(event, tx) {
+        if let Some(target) = tabs::numbered_target(s, index) {
+            s.open_terminal(&target, tx);
+        }
+        return true;
+    }
+    if split::create_key(s, event, tx) {
+        return true;
+    }
+    if s.today.open {
+        return false;
+    }
+    if event.is_command('p') {
+        if !tx.key_repeat() {
+            repositories::toggle(s, tx);
+        }
+        return true;
+    }
+    if event.is_command('l') && s.hq_worker.is_some() {
+        if !tx.key_repeat() {
+            s.begin_launch(tx);
+        }
+        return true;
+    }
+    if event.is_command('i') {
+        if !tx.key_repeat() {
+            pane_sizes::toggle(s, pane_sizes::Pane::Inspector, tx);
+        }
+        return true;
+    }
+    if event.is_command('d') && s.snapshot.selected.is_some() {
+        if !tx.key_repeat() {
+            companion::toggle(s, tx);
+        }
+        return true;
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_known_older_codex_permission_reports_are_superseded() {
+        let mut report: ProgramStatus = serde_json::from_value(serde_json::json!({
+            "state": "blocked",
+            "kind": "permission",
+            "effective_app": "codex",
+            "updated_at": "1970-01-01T01:00:01.123456789+01:00",
+        }))
+        .unwrap();
+        assert!(expired_codex_permission(&report, Some(1)));
+        assert!(!expired_codex_permission(&report, Some(0)));
+        assert!(!expired_codex_permission(&report, None));
+        report.kind = "ask".into();
+        assert!(!expired_codex_permission(&report, Some(1)));
+        report.kind = "permission".into();
+        report.updated_at = None;
+        assert!(!expired_codex_permission(&report, Some(1)));
+    }
+}

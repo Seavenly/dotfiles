@@ -1,0 +1,803 @@
+use std::{cmp::Reverse, path::Path, rc::Rc, sync::Arc, time::Duration};
+
+use collie::backend::Target;
+use collie::hq::{Agent, Provider, archive::Archive};
+use rune::{
+    Color, El, GrowthSpec, Key, KeyEvent, Latest, ScrollSpec, TextEdit, Tx, col, el, row, text,
+    text_input,
+};
+
+use super::{Catalog, Group, Tab};
+use crate::{
+    State, theme,
+    ui::{button, color, divider, font, label, relative_age, unix_time},
+};
+
+const INPUT: &str = "finder-input";
+const RESULTS: &str = "finder-results";
+const RESULT_HEIGHT: f32 = 37.0;
+const RESULT_GAP: f32 = 2.0;
+const VISIBLE_ROWS: usize = 8;
+const SEARCH_HEIGHT: f32 = 50.0;
+const FOOTER_HEIGHT: f32 = 32.0;
+const SYNCHRONOUS_ARCHIVE_LIMIT: usize = 512;
+
+type Rank = (bool, bool, usize, usize, usize, Reverse<Option<u64>>);
+type ArchivedHits = Vec<(Rank, usize)>;
+
+#[derive(Clone, PartialEq, Eq)]
+enum Choice {
+    Open(Target),
+    Resume(String, u64),
+}
+
+#[derive(Clone, Copy)]
+enum Entry<'a> {
+    Open(&'a Tab<'a>),
+    Archived(usize, &'a Agent, u64),
+}
+
+impl<'a> Entry<'a> {
+    fn title(self) -> &'a str {
+        match self {
+            Self::Open(tab) => tab.title(),
+            Self::Archived(_, agent, _) => &agent.title,
+        }
+    }
+
+    fn context(self, now: u64) -> String {
+        match self {
+            Self::Open(tab) => format!(
+                "{} · {}",
+                tab.provider.map_or("Terminal", Provider::name),
+                tab.space.label,
+            ),
+            Self::Archived(_, agent, at) => {
+                let mut detail = agent.provider_name().to_owned();
+                if let Some(folder) = Path::new(&agent.cwd)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                {
+                    detail.push_str(&format!(" · {folder}"));
+                }
+                detail.push_str(" · Archived");
+                if let Some(age) = relative_age(at, now) {
+                    let when = if age == "now" {
+                        "just now".to_owned()
+                    } else {
+                        format!("{age} ago")
+                    };
+                    detail.push_str(&format!(" {when}"));
+                }
+                detail
+            }
+        }
+    }
+
+    fn note(self, archive: &'a Archive) -> Option<&'a str> {
+        match self {
+            Self::Open(tab) => tab
+                .wait
+                .map(|wait| {
+                    if wait.ready {
+                        wait.result.as_deref().unwrap_or(&wait.note)
+                    } else {
+                        &wait.note
+                    }
+                })
+                .filter(|note| !note.is_empty())
+                .or_else(|| (!tab.reason.is_empty()).then_some(tab.reason)),
+            Self::Archived(_, agent, _) => archive
+                .waits
+                .get(&agent.id)
+                .map(|wait| wait.note.as_str())
+                .filter(|note| !note.is_empty()),
+        }
+    }
+
+    fn id(self) -> &'a str {
+        match self {
+            Self::Open(tab) => &tab.block.block_id,
+            Self::Archived(_, agent, _) => &agent.id,
+        }
+    }
+
+    fn key(self) -> String {
+        match self {
+            Self::Open(tab) => format!("finder-result/{}", tab.block.block_id),
+            Self::Archived(_, agent, _) => format!("finder-archived/{}", agent.id),
+        }
+    }
+
+    fn choice(self) -> Choice {
+        match self {
+            Self::Open(tab) => Choice::Open(tab.id()),
+            Self::Archived(_, agent, at) => Choice::Resume(agent.id.clone(), at),
+        }
+    }
+
+    fn selected(self, selection: &Choice) -> bool {
+        match (self, selection) {
+            (Self::Open(tab), Choice::Open(target)) => {
+                tab.space.session_id == target.session && tab.block.block_id == target.block
+            }
+            (Self::Archived(_, agent, at), Choice::Resume(id, selected)) => {
+                agent.id == *id && at == *selected
+            }
+            _ => false,
+        }
+    }
+
+    fn tone(self) -> &'static str {
+        match self {
+            Self::Open(tab) => tab.group.map_or("#8f9cb2", Group::tone),
+            Self::Archived(..) => "#b1a3cf",
+        }
+    }
+}
+
+pub(super) struct Finder {
+    query: TextEdit,
+    selected: Option<Choice>,
+    menu_trigger: Option<&'static str>,
+    archive_search: ArchiveSearch,
+}
+
+impl Finder {
+    fn new(wake: Option<rune::Waker>, menu_trigger: Option<&'static str>) -> Self {
+        let job = Latest::default().debounce(Duration::from_millis(45));
+        if let Some(wake) = wake {
+            job.set_waker(wake);
+        }
+        Self {
+            query: TextEdit::new(""),
+            selected: None,
+            menu_trigger,
+            archive_search: ArchiveSearch {
+                job,
+                current: None,
+                hits: None,
+                submit_when_ready: false,
+            },
+        }
+    }
+
+    fn active(&self, options: &[Entry<'_>]) -> usize {
+        if let Some(target) = &self.selected
+            && let Some(index) = options.iter().position(|entry| entry.selected(target))
+        {
+            return index;
+        }
+        0
+    }
+}
+
+struct ArchiveSearch {
+    job: Latest<ArchivedHits>,
+    current: Option<(Arc<Archive>, String)>,
+    hits: Option<ArchivedHits>,
+    submit_when_ready: bool,
+}
+
+impl ArchiveSearch {
+    fn pending(&self) -> bool {
+        self.current.is_some() && self.hits.is_none()
+    }
+
+    fn sync(&mut self, archive: &Arc<Archive>, query: &str) -> bool {
+        let query = query.trim();
+        if query.is_empty() || archive.resumable.len() <= SYNCHRONOUS_ARCHIVE_LIMIT {
+            if self.current.take().is_none() {
+                return false;
+            }
+            self.job.cancel();
+            self.hits = None;
+            self.submit_when_ready = false;
+            return true;
+        }
+        let query = query.to_lowercase();
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|(loaded, text)| Arc::ptr_eq(loaded, archive) && text == &query)
+        {
+            return false;
+        }
+        let request = (archive.clone(), query);
+        self.job.request(request.clone(), |(archive, query)| {
+            let words: Vec<_> = query.split_whitespace().collect();
+            let mut hits = rank_archive(&archive, &query, &words);
+            hits.sort_by_key(|(rank, _)| *rank);
+            hits
+        });
+        self.current = Some(request);
+        self.hits = None;
+        self.submit_when_ready = false;
+        true
+    }
+}
+
+pub(super) fn toggle(s: &mut State, tx: &mut Tx) {
+    if s.command.finder.is_some() {
+        cancel(s, tx);
+        return;
+    }
+    let menu_trigger = s.take_active_menu_trigger();
+    crate::journal::open_overlay(
+        s,
+        crate::journal::Overlay::Finder,
+        menu_trigger.or_else(|| tx.focused()),
+    );
+    s.hide_report();
+    s.command.finder = Some(Finder::new(s.command.finder_waker.clone(), menu_trigger));
+    tx.focus(INPUT, false);
+}
+
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(finder) = &mut s.command.finder else {
+        return false;
+    };
+    let changed = finder.archive_search.sync(&s.archive, &finder.query.text);
+    let Some(hits) = finder.archive_search.job.take() else {
+        return changed;
+    };
+    finder.archive_search.hits = Some(hits);
+    if std::mem::take(&mut finder.archive_search.submit_when_ready) && tx.focused() == Some(INPUT) {
+        let catalog = Catalog::new(s);
+        let finder = s.command.finder.as_ref().expect("Finder is still open");
+        let options = matches(s, &catalog, finder);
+        if let Some(entry) = options.get(finder.active(&options)) {
+            choose(s, tx, &entry.choice());
+        }
+    }
+    true
+}
+
+fn cancel(s: &mut State, tx: &mut Tx) {
+    if let Some(finder) = s.command.finder.take()
+        && let Some(trigger) = finder.menu_trigger
+    {
+        tx.focus_when_shown(trigger, tx.by_keys());
+    }
+    crate::journal::close_overlay(s, crate::journal::Overlay::Finder, false);
+}
+
+fn choose(s: &mut State, tx: &mut Tx, choice: &Choice) {
+    s.command.finder = None;
+    crate::journal::close_overlay(s, crate::journal::Overlay::Finder, true);
+    s.show_command(tx);
+    match choice {
+        Choice::Open(target) => s.open_terminal(target, tx),
+        Choice::Resume(id, at) => s.resume_agent(id, *at),
+    }
+}
+
+fn fuzzy_score(word: &str, field: &str, fuzzy: bool) -> Option<usize> {
+    if field == word {
+        return Some(0);
+    }
+    if field.starts_with(word) {
+        return Some(2);
+    }
+    let separator = |letter: char| {
+        letter.is_whitespace() || matches!(letter, '/' | '.' | '_' | '-' | ':' | '#')
+    };
+    let mut literals = field.match_indices(word);
+    let first = literals.next();
+    if first
+        .into_iter()
+        .chain(literals)
+        .any(|(index, _)| field[..index].chars().next_back().is_some_and(separator))
+    {
+        return Some(3);
+    }
+    let length = word.chars().count();
+    let can_abbreviate =
+        fuzzy && length >= 2 && !word.chars().any(|letter| letter.is_ascii_digit());
+    if can_abbreviate
+        && field
+            .split(separator)
+            .filter_map(|part| part.chars().next())
+            .take(length)
+            .eq(word.chars())
+    {
+        return Some(4);
+    }
+    if let Some((index, _)) = first {
+        return Some(5 + index.min(14));
+    }
+    if !can_abbreviate {
+        return None;
+    }
+    let mut chars = word.chars();
+    let mut next = chars.next()?;
+    let mut start = None;
+    for (index, letter) in field.chars().enumerate() {
+        if letter == next {
+            let first = *start.get_or_insert(index);
+            if let Some(letter) = chars.next() {
+                next = letter;
+            } else {
+                let span = index - first + 1;
+                return (span <= length * 3).then_some(24 + span + first.min(15));
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn match_words(words: &[&str], fields: &[(&str, usize, bool)]) -> Option<usize> {
+    words.iter().try_fold(0, |score, word| {
+        fields
+            .iter()
+            .filter_map(|(text, weight, fuzzy)| {
+                fuzzy_score(word, text, *fuzzy).map(|cost| cost + weight)
+            })
+            .min()
+            .map(|cost| score + cost)
+    })
+}
+
+fn archive_entry(archive: &Archive, position: usize) -> Option<Entry<'_>> {
+    let agent = archive.agents.get(position)?;
+    Some(Entry::Archived(position, agent, agent.archived_at?))
+}
+
+fn rank(entry: Entry<'_>, archive: &Archive, query: &str, words: &[&str]) -> Option<Rank> {
+    let (folder, space, provider, subject, note, stage, archived_at) = match entry {
+        Entry::Open(tab) => (
+            tab.folder(),
+            tab.space.label.as_str(),
+            tab.provider.map_or("terminal", Provider::name),
+            tab.group.map_or("", Group::name),
+            tab.wait.map(|wait| wait.note.as_str()),
+            stage(tab),
+            None,
+        ),
+        Entry::Archived(_, agent, at) => (
+            agent.cwd.as_str(),
+            "",
+            agent.provider_name(),
+            "archived",
+            archive.waits.get(&agent.id).map(|wait| wait.note.as_str()),
+            Group::ALL.len() + 1,
+            Some(at),
+        ),
+    };
+    let title = entry.title().to_lowercase();
+    let folder = folder.to_lowercase();
+    let fields = [
+        (title.as_str(), 0, true),
+        (
+            folder
+                .rsplit('/')
+                .find(|part| !part.is_empty())
+                .unwrap_or(""),
+            8,
+            true,
+        ),
+        (&space.to_lowercase(), 4, true),
+        (&provider.to_lowercase(), 4, false),
+        (&subject.to_lowercase(), 6, false),
+        (&note.unwrap_or("").to_lowercase(), 8, false),
+        (folder.as_str(), 10, false),
+    ];
+    let score = match_words(words, &fields)?;
+    Some((
+        title != query,
+        !title.starts_with(query),
+        score / 12,
+        stage,
+        score,
+        Reverse(archived_at),
+    ))
+}
+
+fn stage(tab: &Tab<'_>) -> usize {
+    Group::ALL
+        .iter()
+        .position(|stage| tab.group == Some(*stage))
+        .unwrap_or(Group::ALL.len())
+}
+
+fn rank_archive(archive: &Archive, query: &str, words: &[&str]) -> ArchivedHits {
+    archive
+        .resumable
+        .iter()
+        .filter_map(|&position| {
+            let entry = archive_entry(archive, position)?;
+            Some((rank(entry, archive, query, words)?, position))
+        })
+        .collect()
+}
+
+fn matches<'a>(s: &'a State, catalog: &'a Catalog<'a>, finder: &Finder) -> Vec<Entry<'a>> {
+    let archive = &s.archive;
+    let query = finder.query.text.trim().to_lowercase();
+    if query.is_empty() {
+        let mut open: Vec<_> = catalog.all().collect();
+        open.sort_by_key(|tab| stage(tab));
+        return open
+            .into_iter()
+            .map(Entry::Open)
+            .chain(
+                archive
+                    .resumable
+                    .iter()
+                    .filter_map(|&position| archive_entry(archive, position)),
+            )
+            .collect();
+    }
+
+    let words: Vec<_> = query.split_whitespace().collect();
+    let local_hits;
+    let archive_hits = if archive.resumable.len() <= SYNCHRONOUS_ARCHIVE_LIMIT {
+        local_hits = rank_archive(archive, &query, &words);
+        local_hits.as_slice()
+    } else if finder
+        .archive_search
+        .current
+        .as_ref()
+        .is_some_and(|(loaded, text)| Arc::ptr_eq(loaded, archive) && text == &query)
+    {
+        finder.archive_search.hits.as_deref().unwrap_or_default()
+    } else {
+        &[]
+    };
+    let mut matches: Vec<_> = catalog
+        .all()
+        .filter_map(|tab| {
+            let entry = Entry::Open(tab);
+            Some((rank(entry, archive, &query, &words)?, entry))
+        })
+        .chain(
+            archive_hits
+                .iter()
+                .filter_map(|&(rank, position)| Some((rank, archive_entry(archive, position)?))),
+        )
+        .collect();
+    matches.sort_by_key(|(rank, _)| *rank);
+    matches.into_iter().map(|(_, entry)| entry).collect()
+}
+
+fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let step = if event.mods.ctrl && !event.mods.alt && !event.mods.logo && !event.mods.shift {
+        match event.key {
+            Key::Command('n') => Some(true),
+            Key::Command('p') => Some(false),
+            _ => return false,
+        }
+    } else if event.mods == Default::default() {
+        match event.key {
+            Key::Down => Some(true),
+            Key::Up => Some(false),
+            Key::Enter => None,
+            _ => return false,
+        }
+    } else {
+        return false;
+    };
+    let Some(finder) = &s.command.finder else {
+        return false;
+    };
+    if step.is_none() && finder.archive_search.pending() {
+        if !tx.key_repeat() {
+            s.command
+                .finder
+                .as_mut()
+                .expect("Finder is open")
+                .archive_search
+                .submit_when_ready = true;
+        }
+        tx.live_only();
+        return true;
+    }
+    let catalog = Catalog::new(s);
+    let options = matches(s, &catalog, finder);
+    if options.is_empty() {
+        return true;
+    }
+    let current = finder.active(&options);
+    if let Some(down) = step {
+        let next = if down {
+            (current + 1) % options.len()
+        } else {
+            (current + options.len() - 1) % options.len()
+        };
+        let choice = options[next].choice();
+        tx.scroll_into_view_in(RESULTS, options[next].key());
+        let finder = s.command.finder.as_mut().expect("Finder is open");
+        finder.selected = Some(choice);
+        finder.archive_search.submit_when_ready = false;
+    } else if !tx.key_repeat() {
+        let choice = options[current].choice();
+        choose(s, tx, &choice);
+    }
+    true
+}
+
+struct ResultRow {
+    key: String,
+    id: String,
+    choice: Choice,
+    title: String,
+    context: String,
+    note: Option<String>,
+    tone: &'static str,
+}
+
+impl ResultRow {
+    fn from_entry(archive: &Archive, entry: Entry<'_>, now: u64) -> Self {
+        Self {
+            key: entry.key(),
+            id: entry.id().to_owned(),
+            choice: entry.choice(),
+            title: entry.title().to_owned(),
+            context: entry.context(now),
+            note: entry.note(archive).map(str::to_owned),
+            tone: entry.tone(),
+        }
+    }
+
+    fn view(&self, active: bool) -> El {
+        let choice = self.choice.clone();
+        let mut accessible = format!("{} · {}", self.title, self.context);
+        if let Some(note) = &self.note {
+            accessible.push_str(&format!(" · {note}"));
+        }
+        row()
+            .role("button")
+            .label(&accessible)
+            .help(&accessible)
+            .focusable(true)
+            .focus_selected(active)
+            .h(RESULT_HEIGHT)
+            .w_full()
+            .px(9.0)
+            .gap(10.0)
+            .radius(5.0)
+            .items_center()
+            .fill(color(if active {
+                theme::SELECTED
+            } else {
+                theme::CHROME
+            }))
+            .hover(color(theme::SELECTED))
+            .on_press_tx(move |s: &mut State, tx| choose(s, tx, &choice))
+            .child(el().size(6.0, 6.0).radius(3.0).fill(color(self.tone)))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(1.0)
+                    .child(
+                        text(&self.title)
+                            .font(font(13.0, 550.0))
+                            .color(color(theme::TEXT))
+                            .truncate(),
+                    )
+                    .child(
+                        text(&self.context)
+                            .key(format!("finder-context/{}", self.id))
+                            .font(font(10.0, 450.0))
+                            .color(color(theme::MUTED))
+                            .truncate(),
+                    ),
+            )
+            .children(self.note.as_ref().map(|note| {
+                text(note)
+                    .key(format!("finder-note/{}", self.id))
+                    .font(font(11.0, 450.0))
+                    .color(color(theme::MUTED))
+                    .max_w(200.0)
+                    .min_w(0.0)
+                    .truncate()
+            }))
+    }
+}
+
+enum VisibleRow {
+    Open(Box<ResultRow>),
+    Archived(usize),
+}
+
+pub(super) fn view(s: &State, width: f32) -> Option<El> {
+    let finder = s.command.finder.as_ref()?;
+    let dialog_width = (width - 24.0).clamp(0.0, 610.0);
+    let catalog = Catalog::new(s);
+    let options = matches(s, &catalog, finder);
+    let active = finder.active(&options);
+    let verb = match options.get(active) {
+        Some(Entry::Archived(..)) => "Resume",
+        _ => "Open",
+    };
+    let footer = format!("↑ ↓ Move     Return {verb}     Esc Close");
+    let count = if finder.archive_search.pending() {
+        "Searching archive…".to_owned()
+    } else if finder.query.text.trim().is_empty() {
+        let archived = options
+            .iter()
+            .filter(|entry| matches!(entry, Entry::Archived(..)))
+            .count();
+        format!("{} open · {archived} archived", options.len() - archived)
+    } else {
+        format!("{} matching", options.len())
+    };
+    let viewport_height =
+        |count: usize| 12.0 + count.min(VISIBLE_ROWS) as f32 * (RESULT_HEIGHT + RESULT_GAP);
+    let result_height = if options.is_empty() {
+        60.0
+    } else {
+        viewport_height(options.len())
+    };
+    let mut results = col().w_full().px(7.0).py(6.0);
+    if options.is_empty() {
+        results = results.child(row().h(48.0).px(9.0).items_center().child(label(
+            if finder.archive_search.pending() {
+                ""
+            } else if let Some(error) = s.archive_error.as_deref() {
+                error
+            } else if s.archive_loading() {
+                "Loading archived conversations…"
+            } else if finder.query.text.trim().is_empty() {
+                "No live terminals or archived sessions"
+            } else {
+                "No matching tasks"
+            },
+        )));
+    } else {
+        let now = unix_time();
+        let open_positions: Vec<_> = options
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| match entry {
+                Entry::Open(tab) => Some((index, tab.block.block_id.as_str())),
+                Entry::Archived(..) => None,
+            })
+            .collect();
+        // An immutable archive snapshot and query fix the order of archived matches.
+        // Live terminals can interleave with them as questions and waits change.
+        let row_version = (
+            Arc::as_ptr(&s.archive),
+            finder.query.text.trim().to_lowercase(),
+            finder.archive_search.hits.is_some(),
+            open_positions,
+        );
+        let rows: Rc<[VisibleRow]> = options
+            .iter()
+            .map(|&entry| match entry {
+                Entry::Open(_) => {
+                    VisibleRow::Open(Box::new(ResultRow::from_entry(&s.archive, entry, now)))
+                }
+                Entry::Archived(position, ..) => VisibleRow::Archived(position),
+            })
+            .collect();
+        let keys = Rc::clone(&rows);
+        let archive = Arc::clone(&s.archive);
+        let mounted_archive = Arc::clone(&archive);
+        results = results.child(
+            col()
+                .key("finder-rows")
+                .w_full()
+                .gap(RESULT_GAP)
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    rows.len(),
+                    RESULT_HEIGHT,
+                    move |_: &State, index| match &keys[index] {
+                        VisibleRow::Open(row) => row.key.clone().into(),
+                        VisibleRow::Archived(position) => {
+                            format!("finder-archived/{}", archive.agents[*position].id).into()
+                        }
+                    },
+                    move |_: &State, index| match &rows[index] {
+                        VisibleRow::Open(row) => row.view(index == active),
+                        VisibleRow::Archived(position) => {
+                            let entry = archive_entry(&mounted_archive, *position)
+                                .expect("An archive search row has a saved identity");
+                            ResultRow::from_entry(&mounted_archive, entry, now)
+                                .view(index == active)
+                        }
+                    },
+                )
+                .virtual_rows_version(row_version),
+        );
+    }
+    let dialog = col()
+        .key("terminal-finder")
+        .w(dialog_width)
+        .role("dialog")
+        .label("Find a task")
+        .modal_tx(true, cancel)
+        .radius(10.0)
+        .border(1.0, color(crate::theme::BORDER))
+        .fill(color(crate::theme::CHROME))
+        .child(
+            row()
+                .h(SEARCH_HEIGHT)
+                .px(12.0)
+                .items_center()
+                .gap(8.0)
+                .child(
+                    text_input(&finder.query, font(15.0, 500.0))
+                        .key(INPUT)
+                        .role("searchbox")
+                        .label("Search open tasks and archived sessions")
+                        .single_line()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .color(color("#edf2fa"))
+                        .placeholder("Task, space, folder, or wait note…", color("#a3afc4"))
+                        .on_edit(|s: &mut State| {
+                            &mut s.command.finder.as_mut().expect("finder is open").query
+                        })
+                        .on_input_change(|s: &mut State, tx| {
+                            if let Some(finder) = &mut s.command.finder {
+                                finder.selected = None;
+                                finder.archive_search.submit_when_ready = false;
+                                finder.archive_search.sync(&s.archive, &finder.query.text);
+                            }
+                            tx.scroll_to_instant(RESULTS, 0.0, 0.0);
+                        })
+                        .on_input_key(input_key),
+                )
+                .child(button("finder-close", "Close", cancel)),
+        )
+        .child(divider())
+        .child(
+            col()
+                .key(RESULTS)
+                .w_full()
+                .h(result_height)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(results),
+        )
+        .child(divider())
+        .child(
+            row()
+                .h(FOOTER_HEIGHT)
+                .px(14.0)
+                .items_center()
+                .child(
+                    label(count)
+                        .key("finder-result-count")
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(label(footer)),
+        );
+    // Center the space for a full list. A filtered list can shrink downward
+    // while the search field stays under the same pointer and caret.
+    let content = if s.archive.resumable.len() > SYNCHRONOUS_ARCHIVE_LIMIT {
+        col()
+            .w(dialog_width)
+            .h(SEARCH_HEIGHT + viewport_height(VISIBLE_ROWS) + FOOTER_HEIGHT + 2.0)
+            .child(dialog)
+    } else {
+        dialog
+    };
+    Some(
+        el().key("finder-overlay")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .fill(Color::BLACK.alpha(0.54))
+            .center()
+            .child(content),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::match_words;
+
+    #[test]
+    fn abbreviations_rank_word_initials_above_a_match_inside_a_word() {
+        let score = |field| match_words(&["fl"], &[(field, 0, true)]).unwrap();
+        assert!(score("fix login") < score("conflict"));
+        assert!(score("test flow") < score("fix login"));
+        assert!(score("flow tests") < score("test flow"));
+        assert_eq!(match_words(&["42"], &[("feature-4-fix-2", 0, true)]), None);
+    }
+}

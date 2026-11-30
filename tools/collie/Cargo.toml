@@ -1,0 +1,66 @@
+[package]
+name = "collie"
+version = "0.508.0"
+edition = "2024"
+default-run = "collie"
+
+[features]
+default = ["desktop"]
+desktop = ["dep:pulldown-cmark", "dep:rune", "dep:syntect", "dep:tempfile", "dep:time"]
+
+[dependencies]
+anyhow = "1"
+blake3 = "1.8.7"
+base64 = "0.22"
+futures-util = { version = "0.3", features = ["sink"] }
+ghostty-vt = { version = "=0.8.0", default-features = false }
+percent-encoding = "2.3"
+pulldown-cmark = { version = "=0.13.5", optional = true, default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+syntect = { version = "=5.3.0", optional = true, default-features = false, features = ["default-syntaxes", "regex-fancy"] }
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros", "io-util"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+ureq = { version = "3.5.2", default-features = false, features = ["json"] }
+vt100 = "0.16"
+rune = { path = ".deps/rune/crates/rune", optional = true, default-features = false, features = ["embedded-fonts", "metal-backend", "tooling"] }
+tempfile = { version = "3", optional = true }
+time = { version = "=0.3.55", features = ["formatting", "local-offset", "parsing"], optional = true }
+unicode-segmentation = "1.13.3"
+
+# Rune's documented patches must also be applied by the consuming workspace.
+[patch.crates-io]
+wgpu-hal = { path = ".deps/rune/vendor/wgpu-hal" }
+naga = { path = ".deps/rune/vendor/naga" }
+winit = { path = ".deps/rune/vendor/winit" }
+sctk-adwaita = { path = ".deps/rune/vendor/sctk-adwaita" }
+parley_engine = { path = ".deps/rune/vendor/parley_engine" }
+accesskit_macos = { path = ".deps/rune/vendor/accesskit_macos" }
+accesskit_windows = { path = ".deps/rune/vendor/accesskit_windows" }
+accesskit_atspi_common = { path = ".deps/rune/vendor/accesskit_atspi_common" }
+
+[[bin]]
+name = "collie"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "rex-smoke"
+path = "src/bin/rex-smoke.rs"
+
+[[bin]]
+name = "rex-latency"
+path = "src/bin/rex-latency.rs"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+# Local app bundles use the dev profile. Optimize Rune's layout and drawing
+# while keeping prototype crate rebuilds fast.
+[profile.dev.package.rune]
+opt-level = 1
+
+[profile.release]
+debug = 0
+strip = true

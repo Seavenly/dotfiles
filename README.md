@@ -40,11 +40,11 @@ architectures before changing the machine.
 Linux receives the portable terminal environment and required apt packages;
 macOS-only applications and preferences are kept in the macOS environment.
 
-## Rune Rex
+## Collie
 
-Rune Rex is a macOS client for a Rex server, either remote or on the same Mac.
-Build it from `tools/rune-rex` using its [Mac setup guide](tools/rune-rex/README.md#set-up-a-second-mac),
-or [Run Rex on the same Mac](tools/rune-rex/README.md#run-rex-on-the-same-mac)
+Collie is a macOS client for a Rex server, either remote or on the same Mac.
+Build it from `tools/collie` using its [Mac setup guide](tools/collie/README.md#set-up-a-second-mac),
+or [Run Rex on the same Mac](tools/collie/README.md#run-rex-on-the-same-mac)
 for a local server. The build runs separately from dotfiles convergence. The
 SSH configuration and HQ token live on the Mac.
 

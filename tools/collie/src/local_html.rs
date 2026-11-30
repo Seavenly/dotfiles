@@ -1,0 +1,589 @@
+//! The macOS workspace's browser and task report surface.
+
+use collie::{backend::Target, terminal_screen::WebLink};
+use rune::{El, Key, KeyEvent, Tx, Waker, WindowHandle, col, row, text};
+use std::path::Path;
+
+use crate::{
+    State,
+    reports::{self, Binding, PatchLinkError, Source},
+    theme,
+    ui::{button, color, font, label, with_availability},
+};
+
+mod find;
+mod native;
+use native::{Shortcut, Status};
+
+pub(super) fn setup(wake: Waker) {
+    native::setup(wake);
+}
+
+#[derive(Default)]
+pub(super) struct View {
+    mode: Mode,
+    parked_report: Option<Report>,
+    status: Status,
+    link_error: Option<PatchLinkError>,
+    find: Option<find::Find>,
+    focus_report_on_layout: bool,
+}
+
+#[derive(Default)]
+enum Mode {
+    #[default]
+    Terminal,
+    Local,
+    ConfiguredReport,
+    Web(WebLink),
+    Task(Report),
+}
+
+struct Report {
+    binding: Binding,
+    title: String,
+    source: Source,
+}
+
+fn load(source: &Source) {
+    if let Source::Published { url, .. } = source {
+        native::open_report(url);
+    } else {
+        native::clear();
+    }
+}
+
+impl View {
+    pub(super) fn configured() -> Self {
+        let mode = if collie::legacy::var_os("COLLIE_REPORT_URL").is_some() {
+            Mode::ConfiguredReport
+        } else if collie::legacy::var_os("COLLIE_HTML").is_some() {
+            Mode::Local
+        } else {
+            Mode::Terminal
+        };
+        Self {
+            mode,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn open(&self) -> bool {
+        !matches!(self.mode, Mode::Terminal)
+    }
+
+    pub(super) fn hide(&mut self) {
+        if self.open() {
+            self.mode = Mode::Terminal;
+            self.status = Status::Empty;
+            self.link_error = None;
+            self.find = None;
+            self.focus_report_on_layout = false;
+            native::hide();
+        }
+    }
+
+    pub(super) fn park_report(&mut self, binding: &Binding) {
+        if self.status != Status::Ready {
+            return;
+        }
+        let mode = std::mem::take(&mut self.mode);
+        self.mode = match mode {
+            Mode::Task(report) if &report.binding == binding => {
+                self.parked_report = Some(report);
+                self.link_error = None;
+                self.find = None;
+                self.focus_report_on_layout = false;
+                native::park();
+                Mode::Terminal
+            }
+            other => other,
+        };
+    }
+
+    pub(super) fn discard_parked_report(&mut self) {
+        if self.parked_report.take().is_some() {
+            native::clear();
+        }
+    }
+
+    pub(super) fn show_local(&mut self) {
+        self.discard_parked_report();
+        self.mode = Mode::Local;
+        self.find = None;
+        self.link_error = None;
+        self.focus_report_on_layout = false;
+        native::show_local();
+        self.status = native::status();
+    }
+}
+
+pub(super) fn sync_cover(s: &State) {
+    native::set_covered(crate::command_ui::workspace_overlay_open(s));
+}
+
+pub(super) fn return_to_terminal(s: &mut State, tx: &mut Tx) {
+    s.hide_report();
+    tx.focus_when_shown("terminal", tx.by_keys());
+}
+
+pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if !s.html.open() || crate::command_ui::workspace_overlay_open(s) {
+        return false;
+    }
+    if event.key == Key::Escape && event.mods == Default::default() {
+        if !tx.key_repeat() {
+            find::escape(s, tx);
+        }
+        return true;
+    }
+    let mods = event.mods;
+    if mods.cmd && !mods.alt && !mods.ctrl && !mods.shift {
+        let pressed = |key| event.is_command(key) || tx.key_base() == Some(key);
+        let action: Option<fn(&mut State, &mut Tx)> = if pressed('[') && can_go_back(&s.html) {
+            Some(go_back)
+        } else if pressed('r') {
+            Some(reload)
+        } else if pressed('f') {
+            Some(find::open)
+        } else {
+            None
+        };
+        if let Some(action) = action {
+            if !tx.key_repeat() {
+                action(s, tx);
+            }
+            return true;
+        }
+    }
+    false
+}
+
+fn can_go_back(view: &View) -> bool {
+    matches!(
+        view.mode,
+        Mode::Task(_) | Mode::ConfiguredReport | Mode::Web(_)
+    ) && native::can_go_back()
+}
+
+fn go_back(s: &mut State, _tx: &mut Tx) {
+    if can_go_back(&s.html) {
+        native::go_back();
+        s.html.status = native::status();
+        s.html.link_error = None;
+    }
+}
+
+fn can_reload(s: &State) -> bool {
+    !matches!(s.html.mode, Mode::Task(_)) || s.hq_worker.is_some()
+}
+
+fn reload(s: &mut State, _tx: &mut Tx) {
+    if can_reload(s) {
+        if !refresh_task(s) {
+            native::reload();
+        }
+        s.html.status = native::status();
+        s.html.link_error = None;
+    }
+}
+
+pub(super) fn copy_link_title(s: &State) -> Option<&'static str> {
+    match &s.html.mode {
+        Mode::Task(report) if report.binding.current(s) => Some("Copy report link"),
+        Mode::Web(_) => Some("Copy page address"),
+        _ => None,
+    }
+}
+
+pub(super) fn copy_link(s: &mut State, tx: &mut Tx) {
+    match &s.html.mode {
+        Mode::Task(report) if report.binding.current(s) => {
+            tx.copy(format!("collie://report/{}", report.binding.id));
+        }
+        Mode::Web(link) => {
+            tx.copy(native::page_url().unwrap_or_else(|| link.url.clone()));
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn page_ready(s: &State) -> bool {
+    s.html.open() && s.html.status == Status::Ready
+}
+
+pub(super) fn focus_page(s: &mut State, tx: &mut Tx) {
+    if page_ready(s) && native::focus_page() {
+        tx.blur();
+    }
+}
+
+pub(super) fn focus_returned_report(s: &mut State, tx: &mut Tx) {
+    s.html.focus_report_on_layout = page_ready(s);
+    let fallback = if can_reload(s) {
+        "reload-html"
+    } else {
+        "show-terminal"
+    };
+    tx.focus_when_shown(fallback, tx.by_keys());
+}
+
+pub(super) fn can_open_external(s: &State) -> bool {
+    matches!(s.html.mode, Mode::Web(_))
+}
+
+pub(super) fn open_external(s: &mut State, tx: &mut Tx) {
+    if let Mode::Web(link) = &s.html.mode
+        && let Err(error) = tx.open_url(&native::page_url().unwrap_or_else(|| link.url.clone()))
+    {
+        crate::command_ui::navigation::set_feedback(s, error.to_string(), tx);
+    }
+}
+
+pub(super) fn attach(window: &WindowHandle) {
+    if !native::attach(window) {
+        return;
+    }
+    if let Some(path) = collie::legacy::var_os("COLLIE_HTML") {
+        native::open_local(Path::new(&path));
+    }
+    if let Some(url) = collie::legacy::var("COLLIE_REPORT_URL") {
+        native::open_report(&url);
+    }
+}
+
+pub(super) fn show_task(s: &mut State, target: &Target) {
+    let Some(id) = reports::published(s, target).map(|report| report.id.clone()) else {
+        return;
+    };
+    show_linked_report(s, target, &id);
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct ReviewReport {
+    binding: Binding,
+    owner: String,
+}
+
+pub(crate) fn review_agent_report(s: &State) -> Option<ReviewReport> {
+    s.hq_worker.as_ref()?;
+    let (owner, target) = s.review_report_owner()?;
+    let id = &reports::published(s, target)?.id;
+    Some(ReviewReport {
+        binding: Binding {
+            target: target.clone(),
+            id: id.clone(),
+        },
+        owner: owner.to_owned(),
+    })
+}
+
+pub(super) fn open_review_report(s: &mut State, tx: &mut Tx) {
+    let Some(ReviewReport { binding, .. }) = review_agent_report(s) else {
+        return;
+    };
+    s.show_task(&binding.target, tx);
+    show_linked_report(s, &binding.target, &binding.id);
+    tx.focus_when_shown("reload-html", tx.by_keys());
+}
+
+pub(super) fn show_linked_report(s: &mut State, target: &Target, id: &str) {
+    if s.snapshot.selected.as_ref() != Some(target) {
+        return;
+    }
+    let source = Source::current(s, target, id);
+    let title = s
+        .attention
+        .agents
+        .iter()
+        .find(|agent| &agent.target == target && agent.archived_at.is_none())
+        .map(|agent| agent.title.as_str())
+        .or_else(|| crate::ui::terminal_for(s, target).map(|block| block.display_name()))
+        .unwrap_or("Rex task")
+        .to_owned();
+    let binding = Binding {
+        target: target.clone(),
+        id: id.to_owned(),
+    };
+    let reuse = parked_matches(s, &binding, &source);
+    let parked = s.html.parked_report.take().filter(|_| reuse);
+    let source = if let Some(parked) = parked {
+        parked.source
+    } else {
+        load(&source);
+        source
+    };
+    find::close(s);
+    s.html.mode = Mode::Task(Report {
+        binding,
+        title,
+        source,
+    });
+    s.html.status = native::status();
+    s.html.link_error = None;
+    s.html.focus_report_on_layout = false;
+}
+
+pub(super) fn show_web(s: &mut State, link: &WebLink) {
+    s.html.discard_parked_report();
+    if !native::open_web(&link.url) {
+        return;
+    }
+    find::close(s);
+    s.html.mode = Mode::Web(link.clone());
+    s.html.link_error = None;
+    s.html.status = native::status();
+    s.html.focus_report_on_layout = false;
+}
+
+fn parked_matches(s: &State, binding: &Binding, source: &Source) -> bool {
+    s.html.parked_report.as_ref().is_some_and(|parked| {
+        parked.binding.id == binding.id
+            && binding.keeps_loaded(s, &parked.source, source)
+            && native::status() == Status::Ready
+    })
+}
+
+pub(super) fn can_return(s: &State, binding: &Binding) -> bool {
+    binding.current(s)
+        || parked_matches(
+            s,
+            binding,
+            &Source::current(s, &binding.target, &binding.id),
+        )
+}
+
+fn refresh_task(s: &mut State) -> bool {
+    let Mode::Task(current) = &s.html.mode else {
+        return false;
+    };
+    if s.snapshot.selected.as_ref() != Some(&current.binding.target) {
+        s.html.hide();
+        return true;
+    }
+    let source = Source::current(s, &current.binding.target, &current.binding.id);
+    if source == current.source
+        || (native::status() == Status::Ready
+            && current.binding.keeps_loaded(s, &current.source, &source))
+    {
+        return false;
+    }
+    if let Mode::Task(current) = &mut s.html.mode {
+        load(&source);
+        current.source = source;
+    }
+    s.html.link_error = None;
+    true
+}
+
+pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    if s.html.parked_report.as_ref().is_some_and(|parked| {
+        !parked.binding.matches_preview_owner(s) && !s.retains_parked_report(&parked.binding)
+    }) {
+        s.html.discard_parked_report();
+    }
+    if !s.html.open() {
+        return false;
+    }
+    match native::shortcut() {
+        Some(Shortcut::Close) => {
+            find::escape(s, tx);
+            return true;
+        }
+        Some(Shortcut::Back) => {
+            go_back(s, tx);
+            return true;
+        }
+        Some(Shortcut::Palette) => return crate::command_ui::palette::toggle(s, tx),
+        Some(Shortcut::Reload) => {
+            reload(s, tx);
+            return true;
+        }
+        Some(Shortcut::Find) => {
+            find::open(s, tx);
+            return true;
+        }
+        None => {}
+    }
+    let source_changed = refresh_task(s);
+    let status = native::status();
+    let status_changed = s.html.status != status;
+    s.html.status = status;
+    if status_changed && status == Status::Loading {
+        s.html.link_error = None;
+    }
+    if let Some(link) = native::take_review_link()
+        && let Mode::Task(report) = &s.html.mode
+    {
+        let binding = report.binding.clone();
+        if let Err(error) = reports::open_patch_link(s, &binding, &link, tx) {
+            s.html.link_error = Some(error);
+        }
+        return true;
+    }
+    let link_available = s.html.link_error == Some(PatchLinkError::Disconnected)
+        && matches!(&s.html.mode, Mode::Task(report) if report.binding.can_open_patch(s));
+    if link_available {
+        s.html.link_error = None;
+    }
+    let find_changed = find::poll(s);
+    source_changed || status_changed || find_changed || link_available
+}
+
+pub(super) fn view(s: &State) -> El {
+    let view = &s.html;
+    let (heading, updated) = match &view.mode {
+        Mode::Task(report) => {
+            let modified = match &report.source {
+                Source::Published { modified, .. } => *modified,
+                _ => None,
+            };
+            (
+                format!("Task report · {}", report.title),
+                reports::updated(modified),
+            )
+        }
+        Mode::ConfiguredReport => ("Remote HTML preview".into(), None),
+        Mode::Web(link) => native::page_title().map_or_else(
+            || (format!("Browser · {}", link.authority), None),
+            |title| (title, Some(link.authority.clone())),
+        ),
+        _ => ("Local HTML preview".into(), None),
+    };
+    let issue = match &view.mode {
+        Mode::Task(Report {
+            source: Source::Offline,
+            ..
+        }) => Some("Report connection interrupted. Reconnect, then retry."),
+        Mode::Task(Report {
+            source: Source::Missing,
+            ..
+        }) => Some("This report isn’t available for the current task."),
+        _ => match view.status {
+            Status::Empty if matches!(view.mode, Mode::Local) => {
+                Some("Choose an HTML file from this Mac.")
+            }
+            Status::Loading | Status::Empty => Some("Loading HTML…"),
+            Status::Missing => Some("The HTML document is unavailable."),
+            Status::Failed => Some("Couldn’t load this HTML document."),
+            Status::Ready => None,
+        },
+    };
+    let mut controls = row()
+        .w_full()
+        .min_w(0.0)
+        .h(49.0)
+        .px(14.0)
+        .gap(8.0)
+        .items_center()
+        .fill(color(theme::CHROME))
+        .child(
+            col()
+                .min_w(0.0)
+                .grow(1.0)
+                .gap(3.0)
+                .child(
+                    text(&heading)
+                        .font(font(14.0, 650.0))
+                        .color(color(theme::TEXT))
+                        .truncate()
+                        .help(&heading),
+                )
+                .children(updated.map(label)),
+        );
+    if matches!(view.mode, Mode::Local) {
+        controls = controls
+            .child(
+                button("open-html-file", "Open HTML…", |_, _| {
+                    native::choose_file()
+                })
+                .h(28.0),
+            )
+            .child(button("open-html-example", "Open example", |_, _| open_example()).h(28.0));
+    }
+    if can_go_back(view) {
+        controls = controls.child(
+            button("browser-back", "Back", go_back)
+                .shortcut_hint("Command-[")
+                .h(28.0),
+        );
+    } else if native::showing_subpage() {
+        controls = controls.child(
+            button("report-overview", "Overview", |s, _| {
+                native::show_overview();
+                s.html.status = native::status();
+                s.html.link_error = None;
+            })
+            .h(28.0),
+        );
+    }
+    let load_error = issue.is_some() && !matches!(view.status, Status::Loading | Status::Empty)
+        || matches!(
+            view.mode,
+            Mode::Task(Report {
+                source: Source::Offline | Source::Missing,
+                ..
+            })
+        );
+    if !matches!(view.mode, Mode::Local) || view.status != Status::Empty {
+        controls = controls.child(with_availability(
+            button(
+                "reload-html",
+                if load_error { "Retry" } else { "Reload" },
+                reload,
+            )
+            .shortcut_hint("Command-R")
+            .h(28.0),
+            can_reload(s),
+        ));
+    }
+    col()
+        .grow(1.0)
+        .h_full()
+        .min_h(0.0)
+        .min_w(0.0)
+        .child(
+            controls.child(
+                button("show-terminal", "Terminal", return_to_terminal)
+                    .shortcut_hint("Escape")
+                    .h(28.0),
+            ),
+        )
+        .children(view.find.as_ref().map(find::bar))
+        .children(view.link_error.map(|error| {
+            text(error.message())
+                .font(font(12.0, 500.0))
+                .color(color(theme::WORKING))
+                .px(14.0)
+                .py(7.0)
+                .wrap()
+        }))
+        .child(
+            col()
+                .key("local-html-surface")
+                .grow(1.0)
+                .min_h(0.0)
+                .w_full()
+                .center()
+                .children(issue.map(|issue| label(issue).wrap().padding(18.0)))
+                .on_layout_tx(|s: &mut State, bounds, tx| {
+                    let scale = f64::from(crate::command_ui::ui_scale::factor(s));
+                    native::layout(bounds.map(|value| f64::from(value) * scale));
+                    if std::mem::take(&mut s.html.focus_report_on_layout) {
+                        focus_page(s, tx);
+                    }
+                    tx.live_only();
+                }),
+        )
+}
+
+fn open_example() {
+    let fallback =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/pr-overview.html");
+    let example = std::env::current_exe()
+        .ok()
+        .and_then(|path| Some(path.parent()?.join("examples/pr-overview.html")))
+        .filter(|path| path.is_file())
+        .unwrap_or(fallback);
+    native::open_local(&example);
+}

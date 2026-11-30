@@ -1,0 +1,313 @@
+"""Bounded, background reads of GitHub and Jira evidence for Epic."""
+import base64
+from collections import OrderedDict
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import threading
+import time
+from urllib.error import HTTPError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from hq_review import FEED_LIMIT, REPO, read_command
+
+ISSUE = re.compile(r"[A-Z][A-Z0-9_]{0,31}-[1-9][0-9]{0,11}")
+PR_FIELDS = """
+fragment EpicPull on PullRequest {
+  number title state mergedAt updatedAt isDraft reviewDecision mergeable mergeStateStatus baseRefName
+  additions deletions changedFiles
+  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+  reviewThreads(last: 50) { pageInfo { hasPreviousPage } nodes { isResolved } }
+  files(first: 3) { nodes { path additions deletions } }
+}
+"""
+
+
+def obj(value):
+    return value if isinstance(value, dict) else {}
+
+
+def issue(value):
+    return value if isinstance(value, str) and ISSUE.fullmatch(value) else None
+
+
+@dataclass
+class Entry:
+    evidence: object = None
+    issue: str | None = None
+    at: float = 0
+    signature: object = None
+
+
+class Cache:
+    """One reader per source. Requests return the prior evidence while a read is in flight."""
+
+    def __init__(self, label, reader, ttl):
+        self.label = label
+        self.reader = reader
+        self.ttl = ttl
+        self.lock = threading.Lock()
+        self.records = OrderedDict()
+        self.jobs = OrderedDict()
+        self.running = None
+        self.thread = None
+
+    def current(self, key, signature, force=False):
+        with self.lock:
+            previous = self.records.get(key, Entry())
+            if key in self.records:
+                self.records.move_to_end(key)
+            now = time.monotonic()
+            ttl = min(30, self.ttl) if previous.issue else self.ttl
+            if self.running != key and (force or previous.signature != signature or now - previous.at >= ttl):
+                self.jobs[key] = signature
+                self.jobs.move_to_end(key)
+                while len(self.jobs) > 8:
+                    self.jobs.popitem(last=False)
+                if self.thread is None:
+                    self.thread = threading.Thread(target=self.work, name=f"epic-{self.label.lower()}", daemon=True)
+                    self.thread.start()
+            pending = self.running == key or key in self.jobs
+            return previous.evidence, previous.issue, pending
+
+    def work(self):
+        while True:
+            with self.lock:
+                if not self.jobs:
+                    self.thread = None
+                    return
+                key, signature = self.jobs.popitem(last=True)
+                self.running = key
+                prior = self.records.get(key, Entry()).evidence
+            try:
+                evidence, warning = self.reader(signature, prior)
+            except (OSError, ValueError, RecursionError, TypeError, KeyError, AttributeError,
+                    subprocess.SubprocessError) as error:
+                # Provider output may contain configuration or credentials.
+                explanation = f" (HTTP {error.code})" if isinstance(error, HTTPError) else ""
+                evidence, warning = prior, f"{self.label} evidence is unavailable{explanation}"
+            with self.lock:
+                self.records[key] = Entry(evidence, warning, time.monotonic(), signature)
+                self.records.move_to_end(key)
+                while len(self.records) > 16:
+                    self.records.popitem(last=False)
+                self.running = None
+
+
+def choose_pull(nodes, key, explicit):
+    matches = []
+    for node in map(obj, nodes):
+        number, title = node.get("number"), node.get("title")
+        if (type(number) is not int or number <= 0 or not isinstance(title, str)
+                or node.get("state") not in ("OPEN", "MERGED")):
+            continue
+        if number == explicit or re.match(rf"^{re.escape(key)}\b", title, re.I):
+            matches.append(node)
+    return max(matches, key=lambda node: (
+        node["number"] == explicit, node["state"] == "OPEN",
+        node.get("mergedAt") or node.get("updatedAt") or "", node["number"],
+    ), default=None)
+
+
+def brief_pull(node, repo):
+    number = node["number"]
+    commits = obj(node.get("commits")).get("nodes") or []
+    last = obj(obj(commits[-1]).get("commit")) if isinstance(commits, list) and commits else {}
+    discussion = obj(node.get("reviewThreads"))
+    threads = discussion.get("nodes")
+    resolved = [obj(thread).get("isResolved") for thread in threads] if isinstance(threads, list) else None
+    files = obj(node.get("files")).get("nodes") or []
+    return {
+        "key": f"{repo.lower()}#{number}", "number": number,
+        "title": node["title"][:512], "state": node["state"], "draft": node.get("isDraft") is True,
+        "decision": node.get("reviewDecision") or "", "mergeable": node.get("mergeable"),
+        "merge_state": node.get("mergeStateStatus"),
+        "checks": obj(last.get("statusCheckRollup")).get("state"), "base": node.get("baseRefName"),
+        "added": node.get("additions"), "removed": node.get("deletions"),
+        "file_count": node.get("changedFiles"),
+        "unresolved": sum(item is False for item in resolved) if resolved is not None else None,
+        "unresolved_partial": resolved is None or any(type(item) is not bool for item in resolved)
+        or obj(discussion.get("pageInfo")).get("hasPreviousPage") is not False,
+        "changed": [{
+            "path": item["path"][:512], "added": item["additions"], "removed": item["deletions"],
+        } for item in map(obj, files[:3]) if isinstance(item.get("path"), str)
+            and type(item.get("additions")) is int and type(item.get("deletions")) is int],
+    }
+
+
+@dataclass(frozen=True)
+class PullEvidence:
+    requested: int | None
+    pull: dict | None
+
+
+class GitHub:
+    def __init__(self, executable):
+        self.executable = executable
+
+    def read(self, signature, previous):
+        repo, stories = signature
+        if not re.fullmatch(REPO, repo) or any(not issue(key) for key, _ in stories):
+            raise ValueError("Invalid repository or story key.")
+        owner, name = repo.split("/")
+        wanted = dict(stories)
+        found = {key: value for key, value in (previous or {}).items()
+                 if key in wanted and value.requested == wanted[key]}
+        partial = False
+        deadline = time.monotonic() + 25
+        for start in range(0, len(stories), 20):
+            batch = stories[start:start + 20]
+            try:
+                payload = self.query(repo, owner, name, batch, deadline)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                partial = True
+                continue
+            data = obj(payload.get("data"))
+            failed = [error["path"] for error in map(obj, payload.get("errors") or [])
+                      if isinstance(error.get("path"), list) and error["path"]]
+            partial |= bool(payload.get("errors")) or not data
+            for index, (key, number) in enumerate(batch):
+                search = f"s{index}"
+                direct = f"p{index}"
+                matches = obj(data.get(search)).get("nodes")
+                exact = obj(data.get("exact")).get(direct) if number else None
+                if not isinstance(matches, list) or any(path[0] == search for path in failed):
+                    partial = True
+                    continue
+                node = choose_pull(matches + [exact], key, number)
+                if (number and (node is None or node["number"] != number)
+                        and any(path[0] == "exact" and (len(path) == 1 or path[1] == direct) for path in failed)):
+                    continue
+                # A verified empty result displaces an older open PR in the queue cache.
+                found[key] = PullEvidence(number, brief_pull(node, repo) if node else None)
+        return found, "Some GitHub PR evidence could not be refreshed" if partial else None
+
+    def query(self, repo, owner, name, stories, deadline):
+        fields, exact = [], []
+        for index, (key, number) in enumerate(stories):
+            search = json.dumps(f"repo:{repo} is:pr in:title {key} sort:updated-desc")
+            fields.append(f"s{index}: search(query:{search}, type:ISSUE, first:5) {{ nodes {{ ...EpicPull }} }}")
+            if type(number) is int and 0 < number < 2**31:
+                exact.append(f"p{index}: pullRequest(number:{number}) {{ ...EpicPull }}")
+        if exact:
+            fields.append(f"exact: repository(owner:{json.dumps(owner)}, name:{json.dumps(name)}) {{ " + " ".join(exact) + " }")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError("GitHub background read timed out.")
+        query = "query CollieEpicPulls { " + " ".join(fields) + " } " + PR_FIELDS
+        raw = read_command(
+            [self.executable("gh"), "api", "graphql", "--hostname", "github.com", "-f", f"query={query}"],
+            FEED_LIMIT, timeout=min(8, remaining), accept_partial=True,
+        )
+        return obj(json.loads(raw))
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+class Jira:
+    def __init__(self, origin, email, token_file, opener=None):
+        address = urlsplit(origin)
+        if (address.scheme != "https" or not address.hostname
+                or not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.atlassian\.net", address.hostname)
+                or address.netloc != address.hostname or address.path not in ("", "/")
+                or address.query or address.fragment):
+            raise ValueError("Use the HTTPS URL of the Jira Cloud site.")
+        self.origin = f"https://{address.hostname}"
+        self.email = email
+        self.token_file = Path(token_file).expanduser()
+        self.opener = opener or build_opener(NoRedirect()).open
+
+    @classmethod
+    def configured(cls):
+        settings = [os.environ.get(key) for key in
+                    ("COLLIE_EPIC_JIRA_URL", "COLLIE_EPIC_JIRA_EMAIL", "COLLIE_EPIC_JIRA_TOKEN_FILE")]
+        return cls(*settings) if all(settings) else None
+
+    def get(self, path, params, deadline):
+        with self.token_file.open("rb") as handle:
+            token = handle.read(4097).strip()
+        if not token or len(token) > 4096:
+            raise ValueError("Invalid Jira token file.")
+        basic = base64.b64encode(self.email.encode("utf-8") + b":" + token).decode("ascii")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError("Jira background read timed out.")
+        request = Request(self.origin + path + "?" + urlencode(params),
+                          headers={"Accept": "application/json", "Authorization": f"Basic {basic}"})
+        with self.opener(request, timeout=min(7, remaining)) as response:
+            raw = response.read(FEED_LIMIT + 1)
+        if len(raw) > FEED_LIMIT:
+            raise ValueError("Jira response exceeds the evidence limit.")
+        return obj(json.loads(raw))
+
+    def search(self, jql, deadline):
+        fields = "summary,status,labels,issuelinks"
+        params = {"jql": jql, "fields": fields, "maxResults": 100}
+        cursors = set()
+        rows = {}
+        while True:
+            result = self.get("/rest/api/3/search/jql", params, deadline)
+            issues = result.get("issues")
+            if not isinstance(issues, list):
+                raise ValueError("Jira returned invalid issues.")
+            for row in map(obj, issues):
+                if key := issue(row.get("key")):
+                    rows[key] = row
+            if len(rows) > 500:
+                raise ValueError("Jira returned more than 500 issues.")
+            next_page = result.get("nextPageToken")
+            if not next_page:
+                return rows
+            if not isinstance(next_page, str) or len(next_page) > 2048 or next_page in cursors:
+                raise ValueError("Jira returned an invalid page token.")
+            cursors.add(next_page)
+            params["nextPageToken"] = next_page
+
+    def read(self, signature, _previous):
+        key, recorded = signature
+        if not issue(key) or any(not issue(story) for story in recorded):
+            raise ValueError("Invalid tracker key.")
+        deadline = time.monotonic() + 20
+        children = self.search(f"parent = {key} ORDER BY Rank ASC", deadline)
+        extras = sorted(set(recorded) - children.keys())
+        for start in range(0, len(extras), 45):
+            batch = ", ".join(extras[start:start + 45])
+            children.update(self.search(f"key in ({batch})", deadline))
+        stories, related = {}, {}
+        for child_key, raw in children.items():
+            facts = issue_facts(raw)
+            blockers, dependents = [], []
+            for link in map(obj, obj(raw.get("fields")).get("issuelinks") or []):
+                if obj(link.get("type")).get("name", "").casefold() != "blocks":
+                    continue
+                for mode, target in (("inwardIssue", blockers), ("outwardIssue", dependents)):
+                    linked = obj(link.get(mode))
+                    if linked_key := issue(linked.get("key")):
+                        target.append(linked_key)
+                        related[linked_key] = issue_facts(linked)
+            stories[child_key] = {**facts, "blocked_by": blockers, "blocks": dependents}
+        title = ""
+        try:
+            epic = self.get(f"/rest/api/3/issue/{key}", {"fields": "summary"}, deadline)
+            title = obj(epic.get("fields")).get("summary") or ""
+        except (OSError, ValueError):
+            pass
+        outside = {key: value for key, value in related.items() if key not in stories}
+        return {"stories": stories, "outside": outside, "title": title, "origin": self.origin}, None
+
+
+def issue_facts(item):
+    fields = obj(item.get("fields"))
+    status = obj(fields.get("status"))
+    return {
+        "title": fields.get("summary"), "status": status.get("name"),
+        "category": obj(status.get("statusCategory")).get("key"),
+        "labels": [label for label in fields.get("labels") or [] if isinstance(label, str)],
+    }

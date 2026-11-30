@@ -1,0 +1,180 @@
+use collie::{
+    backend::Target,
+    review::TuicrSource,
+    worker::{Command, Connection, TerminalInput},
+};
+use rune::{El, Tx, col, row};
+
+use super::{Detail, TUICR_INPUT, preview_card, terminal_content};
+use crate::{
+    State, terminal, theme,
+    ui::{chrome_button, label, terminal_for},
+};
+
+impl State {
+    pub(super) fn restore_parked_tuicr(&mut self) {
+        let r = &self.review;
+        if let Some(range) = &r.parked_tuicr_pin {
+            let (Some(entry), Some(expected)) = (r.worktree(), r.parked_tuicr.as_ref()) else {
+                return;
+            };
+            if entry.pinned_range.as_ref() == Some(range) && entry.health == "current" {
+                if !r.pending && r.worker.is_some() {
+                    let range = range.clone();
+                    let expected = expected.clone();
+                    if self.start_tuicr(TuicrSource::RestorePinned {
+                        slug: entry.slug.clone(),
+                        range: range.clone(),
+                        expected: expected.clone(),
+                    }) {
+                        // The exact passive route can be retried when the worker is replaced.
+                        self.review.parked_tuicr = Some(expected);
+                        self.review.parked_tuicr_pin = Some(range);
+                    }
+                }
+            } else {
+                self.review.parked_tuicr = None;
+                self.review.parked_tuicr_pin = None;
+                self.review.message =
+                    Some("The recorded review changed. Open tuicr for the current range.".into());
+            }
+            return;
+        }
+        if let (Some(key), Some(target)) = (r.selection_key(), r.parked_tuicr.as_ref())
+            && r.feed
+                .open_diffs
+                .iter()
+                .any(|diff| diff.key == key && &diff.target == target)
+            && terminal_for(self, target).is_some()
+            && let Some(target) = self.review.parked_tuicr.take()
+        {
+            self.review.detail = Detail::Tuicr(target);
+        }
+    }
+
+    pub(crate) fn review_tuicr_target(&self) -> Option<Target> {
+        if !self.review.open
+            || self.show_notifications
+            || !matches!(self.snapshot.connection, Connection::Online(_))
+        {
+            return None;
+        }
+        let target = self.review.requested_tuicr.as_ref()?;
+        self.snapshot
+            .review
+            .tuicr
+            .as_ref()?
+            .as_ref()
+            .ok()
+            .filter(|frame| &frame.target == target)
+            .map(|_| target.clone())
+    }
+
+    pub(crate) fn review_tuicr_visit(&self) -> Option<(Target, u64)> {
+        Some((self.review_tuicr_target()?, self.review.tuicr_serial))
+    }
+
+    fn request_tuicr_size(&mut self, target: Target, take: bool) -> bool {
+        if self.review.taking_tuicr {
+            return true;
+        }
+        let size = self.review.tuicr_size;
+        if self.send(Command::ReviewTuicrControl { target, size, take }) {
+            self.review.taking_tuicr = true;
+            self.review.sent_tuicr_size = Some(size);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn focus_tuicr(&mut self, tx: &mut Tx) {
+        if let Some(target) = self.review_tuicr_target() {
+            tx.focus(TUICR_INPUT, false);
+            if !self.snapshot.review.tuicr_owns_size {
+                self.request_tuicr_size(target, false);
+            }
+        }
+    }
+
+    pub(crate) fn input_tuicr(&mut self, input: TerminalInput) -> bool {
+        let Some(target) = self.review_tuicr_target() else {
+            return false;
+        };
+        // The worker handles setup and the first key in the order they came in.
+        (self.snapshot.review.tuicr_interactive || self.request_tuicr_size(target.clone(), false))
+            && self.send(Command::ReviewTuicrInput(target, input))
+    }
+
+    fn take_tuicr_size(&mut self, tx: &mut Tx) {
+        if let Some(target) = self.review_tuicr_target() {
+            tx.focus(TUICR_INPUT, false);
+            self.request_tuicr_size(target, true);
+        }
+    }
+
+    fn release_tuicr(&mut self, tx: &mut Tx) {
+        if let Some(target) = self.review_tuicr_target()
+            && self.send(Command::ReviewTuicrRelease(target))
+        {
+            self.snapshot.review.tuicr_interactive = false;
+            self.snapshot.review.tuicr_owns_size = false;
+            self.review.sent_tuicr_size = None;
+            tx.focus(super::detail_tools::BUTTON, false);
+        }
+    }
+
+    pub(crate) fn fit_tuicr(&mut self, cols: u16, rows: u16) {
+        self.review.tuicr_size = (cols, rows);
+        if self.snapshot.review.tuicr_owns_size
+            && self.review.sent_tuicr_size != Some((cols, rows))
+            && let Some(target) = self.review_tuicr_target()
+            && self.send(Command::ReviewTuicrResize(target, cols, rows))
+        {
+            self.review.sent_tuicr_size = Some((cols, rows));
+        }
+    }
+}
+
+pub(super) fn pane(s: &State, target: &Target) -> El {
+    let preview = &s.snapshot.review;
+    let mut bar = row().gap(6.0).items_center();
+    if s.review.taking_tuicr {
+        bar = bar.child(label("Connecting input…"));
+    } else if preview.tuicr_owns_size {
+        bar = bar.child(
+            chrome_button(
+                "review-release-tuicr",
+                "Release size",
+                false,
+                State::release_tuicr,
+            )
+            .h(27.0),
+        );
+    } else if preview.tuicr_interactive {
+        bar = bar.child(label("Shared size")).child(
+            chrome_button(
+                "review-fit-tuicr",
+                "Take size",
+                false,
+                State::take_tuicr_size,
+            )
+            .h(27.0),
+        );
+    }
+    let mut content = col().w_full().grow(1.0).min_h(0.0);
+    if let Some(error) = &preview.tuicr_error {
+        content = content.child(label(error).wrap().padding(8.0));
+    }
+    let terminal = terminal_content(preview.tuicr.as_ref(), target, |frame| {
+        terminal::tuicr(s, frame)
+    });
+    preview_card(
+        "review-tuicr-preview",
+        "tuicr",
+        theme::DONE,
+        bar,
+        content.child(terminal),
+        false,
+    )
+}

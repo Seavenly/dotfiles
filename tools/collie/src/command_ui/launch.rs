@@ -1,0 +1,423 @@
+use collie::{
+    hq::{Provider, ReviewDepth},
+    worker::Connection,
+};
+use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, auto_grow, col, el, row, text, text_input};
+
+use super::repositories;
+use crate::{
+    State,
+    ui::{button, chrome_button, color, divider, font, form_field, label, with_availability},
+};
+
+const HEADER_HEIGHT: f32 = 44.0;
+const ACTIONS_HEIGHT: f32 = 47.0;
+const FIELDS: &str = "launch-fields";
+const PROMPT_REGION: &str = "launch-prompt-region";
+const ERROR_REGION: &str = "launch-error";
+
+pub(crate) fn reveal_error(tx: &mut Tx) {
+    tx.scroll_into_view_in(FIELDS, ERROR_REGION);
+}
+
+pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let mods = event.mods;
+    if s.launch.review.is_none()
+        && mods.ctrl
+        && !mods.shift
+        && !mods.alt
+        && !mods.logo
+        && (!cfg!(target_os = "macos") || !mods.cmd)
+        && (event.is_command('t')
+            || tx.key_base() == Some('t')
+            || matches!(&event.key, Key::Text(text) if matches!(text.as_str(), "t" | "\x14")))
+    {
+        if !tx.key_repeat() {
+            set_shell(s, !s.launch.shell, tx);
+        }
+        return true;
+    }
+    if event.mods.cmd && !event.mods.alt && matches!(event.key, Key::Enter) {
+        if !tx.key_repeat() {
+            s.submit_launch(tx);
+        }
+        return true;
+    }
+    false
+}
+
+fn set_shell(s: &mut State, shell: bool, tx: &mut Tx) {
+    if !s.launch.pending && s.launch.shell != shell {
+        s.launch.shell = shell;
+        s.launch.error = None;
+        s.focus_launch_input(tx);
+    }
+}
+
+fn name_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.launch.split.is_some() && super::leader::consume_text_repeat(s, event, tx, b'A') {
+        return true;
+    }
+    if event.mods == Default::default() {
+        match event.key {
+            Key::Up => tx.focus("launch-cwd", false),
+            Key::Down => tx.focus("launch-prompt", false),
+            Key::Enter => {
+                if !tx.key_repeat() {
+                    s.submit_launch(tx);
+                }
+            }
+            _ => return key(s, event, tx),
+        }
+        return true;
+    }
+    key(s, event, tx)
+}
+
+fn directory_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.mods == Default::default() && matches!(event.key, Key::Enter) {
+        if s.launch.shell {
+            if !tx.key_repeat() {
+                s.submit_launch(tx);
+            }
+        } else {
+            s.focus_launch_input(tx);
+        }
+        return true;
+    }
+    key(s, event, tx)
+}
+
+fn prompt_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.mods == Default::default() && matches!(event.key, Key::Enter) {
+        s.launch.prompt.insert("\n");
+        tx.scroll_into_view_in(FIELDS, PROMPT_REGION);
+        return true;
+    }
+    key(s, event, tx)
+}
+
+pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
+    let draft = &s.launch;
+    if !draft.open {
+        return None;
+    }
+    let heading = if draft.split.is_some() {
+        if draft.shell {
+            "New terminal in split"
+        } else {
+            "New task in split"
+        }
+    } else if draft.review.is_some() {
+        "Review agent"
+    } else if draft.shell {
+        "New terminal"
+    } else {
+        "New task"
+    };
+    let mut choices = row().items_center().gap(7.0);
+    for (provider, key) in [
+        (Provider::Claude, "choose-claude"),
+        (Provider::Codex, "choose-codex"),
+    ] {
+        choices = choices.child(
+            chrome_button(
+                key,
+                provider.name(),
+                !draft.shell && draft.provider == provider,
+                move |s, tx| {
+                    if !s.launch.pending {
+                        s.launch.provider = provider;
+                        set_shell(s, false, tx);
+                    }
+                },
+            )
+            .disabled(draft.pending),
+        );
+    }
+    if draft.review.is_none() {
+        choices = choices.child(
+            chrome_button("choose-shell", "Shell", draft.shell, |s, tx| {
+                set_shell(s, true, tx)
+            })
+            .disabled(draft.pending)
+            .shortcut_hint("Ctrl-T"),
+        );
+    }
+    let new_destination = if draft.reuse_review {
+        "Project space"
+    } else {
+        "New space"
+    };
+    if draft.split.is_some() {
+        choices = choices
+            .child(el().grow(1.0))
+            .child(label("Right split").key("launch-split-destination"));
+    } else if draft.session.is_some() {
+        let existing = s
+            .snapshot
+            .sessions
+            .iter()
+            .find(|session| draft.session.as_ref() == Some(&session.session_id))
+            .filter(|session| !session.label.is_empty())
+            .map(|session| format!("In {}", session.label));
+        let destination = if draft.new_session {
+            new_destination
+        } else {
+            existing.as_deref().unwrap_or("Existing space")
+        };
+        choices = choices.child(el().grow(1.0)).child(
+            button("launch-destination", destination, |s, _| {
+                if !s.launch.pending {
+                    s.launch.new_session = !s.launch.new_session;
+                }
+            })
+            .disabled(draft.pending)
+            .max_w(225.0)
+            .help("Switch between a tab in the existing space and a new space"),
+        );
+    } else {
+        choices = choices.child(el().grow(1.0)).child(label(new_destination));
+    }
+
+    let cwd = form_field(&draft.cwd)
+        .key("launch-cwd")
+        .grow(1.0)
+        .min_w(0.0)
+        .label("Working directory on Rex")
+        .placeholder(
+            if draft.review.is_some() {
+                "Matching project checkout"
+            } else {
+                "Home directory"
+            },
+            color(crate::theme::MUTED),
+        );
+    let cwd = if draft.pending {
+        cwd.disabled(true)
+    } else {
+        cwd.on_edit(|s: &mut State| &mut s.launch.cwd)
+            .on_input_change(|s: &mut State, _| {
+                if s.launch.shell && !s.launch.pending {
+                    s.launch.error = None;
+                }
+            })
+            .on_input_key(directory_key)
+    };
+    let directory = col()
+        .gap(5.0)
+        .child(label("Working directory on Rex"))
+        .child(
+            row().gap(8.0).items_center().child(cwd).child(
+                button(
+                    "launch-choose-repo",
+                    "Choose repo…",
+                    repositories::for_launch,
+                )
+                .disabled(draft.pending),
+            ),
+        );
+    let name = form_field(&draft.title)
+        .key("launch-name")
+        .w_full()
+        .label("Task name")
+        .placeholder("Optional", color("#8d96a7"));
+    let name = if draft.pending {
+        name.disabled(true)
+    } else {
+        name.on_edit(|s: &mut State| &mut s.launch.title)
+            .on_input_key(name_key)
+    };
+    let name = col().gap(5.0).child(label("Task name")).child(name);
+    let prompt = text_input(&draft.prompt, font(13.0, 450.0))
+        .key("launch-prompt")
+        .w_full()
+        .padding(8.0)
+        .label("First message for the agent")
+        .color(color("#edf0f7"))
+        .placeholder("Optional", color("#8d96a7"));
+    let prompt = if draft.pending {
+        prompt.disabled(true)
+    } else {
+        prompt
+            .on_edit(|s: &mut State| &mut s.launch.prompt)
+            .on_input_change(|_: &mut State, tx| {
+                tx.scroll_into_view_in(FIELDS, PROMPT_REGION);
+            })
+            .on_input_key(prompt_key)
+    };
+    let prompt = col()
+        .key(PROMPT_REGION)
+        .gap(5.0)
+        .child(label(if draft.review.is_some() {
+            "Additional instructions"
+        } else {
+            "First message"
+        }))
+        .child(
+            auto_grow(prompt, 4, 12)
+                .fill(color(crate::theme::CANVAS))
+                .radius(4.0),
+        );
+    let mut fields = col()
+        .w_full()
+        .padding(14.0)
+        .gap(12.0)
+        .child(choices)
+        .child(directory);
+    if !draft.shell {
+        fields = fields.child(name);
+    }
+    if let Some(review) = &draft.review {
+        let mut mode = row().items_center().flex_wrap().gap(7.0);
+        for (depth, title, key) in [
+            (
+                ReviewDepth::Walkthrough,
+                "Walkthrough",
+                "review-walkthrough",
+            ),
+            (ReviewDepth::Quick, "Quick review", "review-quick"),
+            (ReviewDepth::Detailed, "Detailed review", "review-detailed"),
+            (ReviewDepth::Feedback, "Draft replies", "review-feedback"),
+        ] {
+            if depth == ReviewDepth::Feedback
+                && draft.review_depth != depth
+                && !s.review.has_new_feedback(review)
+            {
+                continue;
+            }
+            mode = mode.child(
+                chrome_button(key, title, draft.review_depth == depth, move |s, _| {
+                    if !s.launch.pending {
+                        s.launch.review_depth = depth;
+                    }
+                })
+                .disabled(draft.pending),
+            );
+        }
+        fields = fields.child(
+            col()
+                .gap(6.0)
+                .child(label(review).truncate())
+                .child(mode)
+                .child(
+                    row().child(
+                        chrome_button(
+                            "launch-another-review",
+                            "Start a separate agent",
+                            !draft.reuse_review,
+                            |s, _| {
+                                if !s.launch.pending {
+                                    s.launch.reuse_review = !s.launch.reuse_review;
+                                }
+                            },
+                        )
+                        .disabled(draft.pending),
+                    ),
+                ),
+        );
+    }
+    if !draft.shell {
+        fields = fields.child(prompt);
+    }
+    if let Some(error) = &draft.error {
+        let mut problem = col().key(ERROR_REGION).gap(6.0).child(
+            text(error)
+                .role("alert")
+                .font(font(12.0, 450.0))
+                .wrap()
+                .color(color("#f5b497")),
+        );
+        if let Some(url) = draft.review.as_deref().and_then(collie::review::pull_url) {
+            problem = problem.child(row().child(button(
+                "launch-open-review-github",
+                "Open PR on GitHub",
+                move |s, tx| {
+                    if let Err(error) = tx.open_url(&url) {
+                        s.launch.show_error(error.to_string(), tx);
+                    }
+                },
+            )));
+        }
+        fields = fields.child(problem);
+    }
+    let mut actions = row()
+        .w_full()
+        .h(ACTIONS_HEIGHT)
+        .px(14.0)
+        .gap(8.0)
+        .items_center()
+        .child(el().grow(1.0));
+    if draft.pending {
+        actions = actions.child(
+            label(if draft.reuse_review {
+                "Opening…"
+            } else {
+                "Starting…"
+            })
+            .key("launch-pending")
+            .role("status"),
+        );
+    } else {
+        let ready = if draft.shell {
+            matches!(s.snapshot.connection, Connection::Online(_))
+        } else {
+            s.hq_worker.is_some()
+        };
+        actions = actions
+            .child(button("launch-cancel", "Cancel", State::cancel_launch))
+            .child(with_availability(
+                button(
+                    "launch-start",
+                    if draft.reuse_review {
+                        "Open agent"
+                    } else if draft.shell {
+                        "Open terminal"
+                    } else {
+                        "Start"
+                    },
+                    State::submit_launch,
+                )
+                .fill(color("#34507b")),
+                ready,
+            ));
+    }
+
+    Some(
+        el().key("launch-overlay")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .fill(Color::BLACK.alpha(0.54))
+            .center()
+            .child(
+                col()
+                    .key("launch-dialog")
+                    .w(610.0)
+                    .role("dialog")
+                    .label(heading)
+                    .modal_tx(true, State::cancel_launch)
+                    .radius(10.0)
+                    .border(1.0, color(crate::theme::BORDER))
+                    .fill(color(crate::theme::CHROME))
+                    .child(
+                        row().h(HEADER_HEIGHT).px(14.0).items_center().child(
+                            text(heading)
+                                .font(font(16.0, 650.0))
+                                .color(color("#edf2fa")),
+                        ),
+                    )
+                    .child(divider())
+                    .child(
+                        fields
+                            .key(FIELDS)
+                            .max_h(
+                                (window_height - HEADER_HEIGHT - ACTIONS_HEIGHT - 28.0).max(80.0),
+                            )
+                            .scroll(ScrollSpec {
+                                stick_bottom: false,
+                            }),
+                    )
+                    .child(divider())
+                    .child(actions),
+            ),
+    )
+}

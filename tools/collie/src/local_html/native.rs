@@ -1,0 +1,242 @@
+//! The AppKit and WebKit bridge. Callers stay on Rune's window thread.
+#![allow(unsafe_code)]
+
+use rune::{Waker, WindowHandle, raw_window_handle::RawWindowHandle};
+use std::{
+    ffi::{CString, c_char, c_int, c_void},
+    os::unix::ffi::OsStrExt,
+    path::Path,
+    sync::OnceLock,
+};
+
+unsafe extern "C" {
+    fn collie_html_attach(view: *mut c_void);
+    fn collie_html_layout(x: f64, y: f64, width: f64, height: f64);
+    fn collie_html_hide();
+    fn collie_html_set_covered(covered: c_int);
+    fn collie_html_park();
+    fn collie_html_clear();
+    fn collie_html_status() -> c_int;
+    fn collie_html_take_review_link(buffer: *mut u8, capacity: usize) -> usize;
+    fn collie_html_take_shortcut() -> c_int;
+    fn collie_html_focus_page() -> c_int;
+    fn collie_html_page_url(buffer: *mut u8, capacity: usize) -> usize;
+    fn collie_html_page_title(buffer: *mut u8, capacity: usize) -> usize;
+    fn collie_html_set_wake(wake: extern "C" fn());
+    fn collie_html_show_local();
+    fn collie_html_open(path: *const c_char);
+    fn collie_html_open_url(url: *const c_char);
+    fn collie_html_open_web(url: *const c_char);
+    fn collie_html_choose();
+    fn collie_html_reload();
+    fn collie_html_showing_subpage() -> c_int;
+    fn collie_html_show_overview();
+    fn collie_html_can_go_back() -> c_int;
+    fn collie_html_go_back();
+    fn collie_html_find(query: *const c_char, backwards: c_int) -> c_int;
+    fn collie_html_find_status() -> c_int;
+    fn collie_html_cancel_find();
+}
+
+static WAKE: OnceLock<Waker> = OnceLock::new();
+
+extern "C" fn wake_collie() {
+    if let Some(wake) = WAKE.get() {
+        wake();
+    }
+}
+
+pub(super) fn setup(wake: Waker) {
+    let _ = WAKE.set(wake);
+    unsafe { collie_html_set_wake(wake_collie) };
+}
+
+pub(super) fn attach(window: &WindowHandle) -> bool {
+    window
+        .with_raw_handle(|handle| {
+            let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+                return false;
+            };
+            // AppKit keeps only a weak reference to the view Rune lends here.
+            unsafe { collie_html_attach(handle.ns_view.as_ptr()) };
+            true
+        })
+        .unwrap_or(false)
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Status {
+    #[default]
+    Empty,
+    Loading,
+    Ready,
+    Failed,
+    Missing,
+}
+
+pub(super) fn status() -> Status {
+    match unsafe { collie_html_status() } {
+        0 => Status::Empty,
+        1 => Status::Loading,
+        2 => Status::Ready,
+        4 => Status::Missing,
+        _ => Status::Failed,
+    }
+}
+
+pub(super) enum Shortcut {
+    Close,
+    Back,
+    Palette,
+    Reload,
+    Find,
+}
+
+pub(super) fn shortcut() -> Option<Shortcut> {
+    match unsafe { collie_html_take_shortcut() } {
+        1 => Some(Shortcut::Close),
+        2 => Some(Shortcut::Back),
+        3 => Some(Shortcut::Palette),
+        4 => Some(Shortcut::Reload),
+        5 => Some(Shortcut::Find),
+        _ => None,
+    }
+}
+
+fn read_text<const CAPACITY: usize>(
+    read: unsafe extern "C" fn(*mut u8, usize) -> usize,
+) -> Option<String> {
+    let mut buffer = [0; CAPACITY];
+    let length = unsafe { read(buffer.as_mut_ptr(), buffer.len()) };
+    if length == 0 {
+        return None;
+    }
+    std::str::from_utf8(buffer.get(..length)?)
+        .ok()
+        .map(str::to_owned)
+}
+
+pub(super) fn page_url() -> Option<String> {
+    read_text::<4096>(collie_html_page_url)
+}
+
+pub(super) fn page_title() -> Option<String> {
+    read_text::<384>(collie_html_page_title)
+}
+
+pub(super) fn take_review_link() -> Option<String> {
+    read_text::<{ crate::reports::PATCH_LINK_LIMIT }>(collie_html_take_review_link)
+}
+
+fn open_address(bytes: &[u8], open: unsafe extern "C" fn(*const c_char)) -> bool {
+    let Ok(address) = CString::new(bytes) else {
+        return false;
+    };
+    unsafe { open(address.as_ptr()) };
+    true
+}
+
+pub(super) fn open_local(path: &Path) {
+    open_address(path.as_os_str().as_bytes(), collie_html_open);
+}
+
+pub(super) fn open_report(url: &str) {
+    open_address(url.as_bytes(), collie_html_open_url);
+}
+
+pub(super) fn open_web(url: &str) -> bool {
+    open_address(url.as_bytes(), collie_html_open_web)
+}
+
+pub(super) fn layout([x, y, width, height]: [f64; 4]) {
+    unsafe { collie_html_layout(x, y, width, height) };
+}
+
+pub(super) fn set_covered(covered: bool) {
+    unsafe { collie_html_set_covered(c_int::from(covered)) };
+}
+
+pub(super) fn hide() {
+    unsafe { collie_html_hide() };
+}
+
+pub(super) fn park() {
+    unsafe { collie_html_park() };
+}
+
+pub(super) fn clear() {
+    unsafe { collie_html_clear() };
+}
+
+pub(super) fn show_local() {
+    unsafe { collie_html_show_local() };
+}
+
+pub(super) fn choose_file() {
+    unsafe { collie_html_choose() };
+}
+
+pub(super) fn reload() {
+    unsafe { collie_html_reload() };
+}
+
+pub(super) fn showing_subpage() -> bool {
+    unsafe { collie_html_showing_subpage() != 0 }
+}
+
+pub(super) fn show_overview() {
+    unsafe { collie_html_show_overview() };
+}
+
+pub(super) fn focus_page() -> bool {
+    unsafe { collie_html_focus_page() != 0 }
+}
+
+pub(super) fn can_go_back() -> bool {
+    unsafe { collie_html_can_go_back() != 0 }
+}
+
+pub(super) fn go_back() {
+    unsafe { collie_html_go_back() };
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum FindStatus {
+    #[default]
+    Idle,
+    Searching,
+    Found,
+    Missing,
+    Unavailable,
+}
+
+impl FindStatus {
+    fn from_raw(status: c_int) -> Self {
+        match status {
+            0 => Self::Idle,
+            1 => Self::Searching,
+            2 => Self::Found,
+            3 => Self::Missing,
+            _ => Self::Unavailable,
+        }
+    }
+}
+
+pub(super) fn find(query: &str, backwards: bool) -> FindStatus {
+    const MAX_QUERY_BYTES: usize = 4096;
+    let query = (query.len() <= MAX_QUERY_BYTES)
+        .then(|| CString::new(query).ok())
+        .flatten();
+    let ptr = query
+        .as_ref()
+        .map_or(std::ptr::null(), |text| text.as_ptr());
+    FindStatus::from_raw(unsafe { collie_html_find(ptr, c_int::from(backwards)) })
+}
+
+pub(super) fn find_status() -> FindStatus {
+    FindStatus::from_raw(unsafe { collie_html_find_status() })
+}
+
+pub(super) fn cancel_find() {
+    unsafe { collie_html_cancel_find() };
+}

@@ -1,0 +1,922 @@
+use crate::{backend::Target, terminal_stream::InitialSnapshot};
+use anyhow::{Context, Result, ensure};
+use ghostty_vt::{
+    Terminal, TerminalOptions,
+    render::{
+        CellIterator, Colors, CursorVisualStyle, Dirty, RenderState, RowIteration, RowIterator,
+    },
+    screen::{CellWide, Screen},
+    snapshot::Decoder,
+    style::{RgbColor, Underline},
+    terminal::{Mode, Point, PointCoordinate, ScrollViewport},
+};
+use serde::Deserialize;
+use std::{borrow::Cow, ops::Range, sync::Arc};
+
+mod search;
+mod selection;
+use search::TerminalSearch;
+pub use search::{SearchUpdate, ViewportMatch};
+use selection::SelectionGesture;
+pub use selection::{Pointer as SelectionPointer, SelectionEvent};
+
+// Match the desktop's base surfaces when Rex has supplied no default colors.
+const DEFAULT_BACKGROUND: RgbColor = RgbColor {
+    r: 0x23,
+    g: 0x21,
+    b: 0x36,
+};
+const DEFAULT_FOREGROUND: RgbColor = RgbColor {
+    r: 0xe0,
+    g: 0xde,
+    b: 0xf4,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TerminalFrame {
+    pub target: Target,
+    pub columns: u16,
+    pub background: RgbColor,
+    pub rows: Arc<[Arc<FrameRow>]>,
+    pub cursor: Option<FrameCursor>,
+    pub reading_history: bool,
+    pub scrollback: Option<Scrollback>,
+    pub wheel: WheelBehavior,
+    pub search: Option<SearchUpdate>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scrollback {
+    pub rows: usize,
+    pub top: usize,
+    pub visible: usize,
+}
+
+impl Scrollback {
+    pub fn end(self) -> usize {
+        self.rows.saturating_sub(self.visible)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameCursor {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub color: RgbColor,
+    pub style: CursorVisualStyle,
+    pub blinking: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WheelBehavior {
+    History,
+    Mouse,
+    Arrows { application_cursor: bool },
+}
+
+impl TerminalFrame {
+    pub fn height(&self) -> u16 {
+        self.rows.len() as u16
+    }
+
+    pub fn web_link_at(&self, column: u16, row: usize) -> Option<Cow<'_, WebLink>> {
+        let line = self.rows.get(row)?;
+        let local = line.link_span_at(column);
+        if let Some(link) = local
+            && (link.explicit || row == 0 || !self.rows[row - 1].wraps)
+        {
+            return Some(Cow::Borrowed(&link.value));
+        }
+        let width = usize::from(self.columns);
+        if usize::from(column) >= width {
+            return None;
+        }
+        // Reassemble soft-wrapped output during hit testing so the render path
+        // can cache each physical row independently.
+        let limit = 4096 / width;
+        let mut first = row;
+        let mut end = row + 1;
+        while first > 0 && self.rows[first - 1].wraps && end - first < limit {
+            first -= 1;
+        }
+        while end < self.rows.len() && self.rows[end - 1].wraps && end - first < limit {
+            end += 1;
+        }
+        let lines = &self.rows[first..end];
+        let fallback = local.map(|link| Cow::Borrowed(&link.value));
+        if lines.len() == 1 || lines.iter().any(|line| line.cells.len() != width) {
+            return fallback;
+        }
+        let hit = (row - first) * width + usize::from(column);
+        let cell = |index: usize| &lines[index / width].cells[index % width];
+        text_links(lines.len() * width, lines.last()?.wraps, cell)
+            .find(|(span, _)| {
+                let spans_rows = span.start / width != (span.end - 1) / width;
+                span.contains(&hit)
+                    && (local.is_none() || spans_rows)
+                    && !lines.iter().enumerate().any(|(row, line)| {
+                        line.links.iter().any(|link| {
+                            let start = row * width + usize::from(link.columns.start);
+                            let end = row * width + usize::from(link.columns.end);
+                            link.explicit && start < span.end && span.start < end
+                        })
+                    })
+            })
+            .map(|(_, link)| Cow::Owned(link))
+            .or(fallback)
+    }
+
+    pub fn contents(&self) -> String {
+        let mut text = String::new();
+        for row in &*self.rows {
+            let start = text.len();
+            for cell in &row.cells {
+                text.push_str(&cell.text);
+                if cell.text.is_empty() && cell.width != 0 {
+                    text.push(' ');
+                }
+            }
+            text.truncate(start + text[start..].trim_end().len());
+            text.push('\n');
+        }
+        text
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrameRow {
+    pub cells: Vec<Cell>,
+    pub selected: Option<std::ops::RangeInclusive<u16>>,
+    pub wraps: bool,
+    links: Vec<LinkSpan>,
+}
+
+impl FrameRow {
+    pub fn web_link_at(&self, column: u16) -> Option<&WebLink> {
+        self.link_span_at(column).map(|link| &link.value)
+    }
+
+    fn link_span_at(&self, column: u16) -> Option<&LinkSpan> {
+        self.links
+            .iter()
+            .find(|link| link.columns.contains(&column))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LinkSpan {
+    columns: std::ops::Range<u16>,
+    value: WebLink,
+    explicit: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebLink {
+    pub url: String,
+    pub authority: String,
+}
+
+impl WebLink {
+    fn parse(url: &str) -> Option<Self> {
+        if report_link_id(url).is_some() {
+            return Some(Self {
+                url: url.to_owned(),
+                authority: "Task report".into(),
+            });
+        }
+        let uri: ureq::http::Uri = url.parse().ok()?;
+        let authority = uri.authority()?.as_str();
+        (matches!(uri.scheme_str(), Some("http" | "https"))
+            && !uri.host()?.is_empty()
+            && !authority.contains('@'))
+        .then(|| Self {
+            url: url.to_owned(),
+            authority: authority.to_owned(),
+        })
+    }
+
+    pub fn report_id(&self) -> Option<&str> {
+        report_link_id(&self.url)
+    }
+}
+
+fn report_link_id(url: &str) -> Option<&str> {
+    // HQ printed rune-rex:// links before the rename to Collie.
+    let id = url
+        .strip_prefix("collie://report/")
+        .or_else(|| url.strip_prefix("rune-rex://report/"))?;
+    (id.len() == 48
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+    .then_some(id)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cell {
+    pub text: String,
+    pub width: u8,
+    pub foreground: RgbColor,
+    pub background: RgbColor,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+}
+
+pub struct TerminalScreen {
+    terminal: Terminal,
+    render_state: RenderState,
+    rows: RowIterator,
+    cells: CellIterator,
+    stream: StreamParser,
+    selection: Option<SelectionGesture>,
+    search: Option<TerminalSearch>,
+    search_update: Option<SearchUpdate>,
+    last_rows: Arc<[Arc<FrameRow>]>,
+    last_colors: Option<(RgbColor, RgbColor)>,
+}
+
+impl TerminalScreen {
+    pub fn restore(initial: InitialSnapshot, nonce: u64) -> Result<Self> {
+        let mut decoder = Decoder::from_slice(&initial.snapshot);
+        decoder.set_max_continuation_bytes(4 * 1024 * 1024)?;
+        let terminal = decoder.decode().context("Restoring Ghostty snapshot")?;
+        let mut screen = Self::new(terminal, nonce)?;
+        screen.feed(&initial.trailing_output)?;
+        Ok(screen)
+    }
+
+    pub fn from_vt(
+        target: &Target,
+        columns: u16,
+        rows: u16,
+        bytes: &[u8],
+    ) -> Result<TerminalFrame> {
+        let terminal = Terminal::new(TerminalOptions {
+            cols: columns,
+            rows,
+            ..TerminalOptions::default()
+        })?;
+        let mut screen = Self::new(terminal, 0)?;
+        screen.terminal.vt_write(bytes);
+        screen.frame(target)
+    }
+
+    fn new(mut terminal: Terminal, nonce: u64) -> Result<Self> {
+        if terminal.default_bg_color()?.is_none() {
+            terminal.set_default_bg_color(Some(DEFAULT_BACKGROUND))?;
+        }
+        if terminal.default_fg_color()?.is_none() {
+            terminal.set_default_fg_color(Some(DEFAULT_FOREGROUND))?;
+        }
+        Ok(Self {
+            terminal,
+            render_state: RenderState::new()?,
+            rows: RowIterator::new()?,
+            cells: CellIterator::new()?,
+            stream: StreamParser::new(nonce),
+            selection: None,
+            search: None,
+            search_update: None,
+            last_rows: Arc::from([]),
+            last_colors: None,
+        })
+    }
+
+    pub fn feed(&mut self, bytes: &[u8]) -> Result<()> {
+        if let Some(search) = &mut self.search {
+            search.changed();
+        }
+        self.stream.feed(&mut self.terminal, bytes)
+    }
+
+    pub fn scroll(&mut self, delta: isize) {
+        self.set_viewport(ScrollViewport::Delta(delta));
+    }
+
+    pub fn scroll_to_bottom(&mut self) {
+        self.set_viewport(ScrollViewport::Bottom);
+    }
+
+    pub fn scroll_to_row(&mut self, row: usize) {
+        self.set_viewport(ScrollViewport::Row(row));
+    }
+
+    fn set_viewport(&mut self, viewport: ScrollViewport) {
+        self.terminal.scroll_viewport(viewport);
+        if let Some(search) = &mut self.search {
+            search.changed();
+        }
+    }
+
+    pub fn set_search(&mut self, query: Option<(u64, &str)>) {
+        self.search = None;
+        self.search_update = None;
+        if let Some((revision, query)) = query {
+            match TerminalSearch::start(&self.terminal, revision, query) {
+                Ok(search) => self.search = Some(search),
+                Err(error) => {
+                    self.search_update = Some(SearchUpdate {
+                        revision,
+                        result: Err(error.to_string()),
+                    });
+                }
+            }
+        }
+    }
+
+    pub fn navigate_search(&mut self, delta: isize) {
+        if let Some(search) = &mut self.search {
+            search.navigate(delta);
+        }
+    }
+
+    pub fn search_pending(&self) -> bool {
+        self.search_update
+            .as_ref()
+            .is_some_and(|update| update.result.as_ref().is_ok_and(|result| result.pending))
+    }
+
+    pub fn update_search(&mut self) {
+        if let Some(search) = &mut self.search {
+            let result = search
+                .advance(&self.terminal)
+                .map_err(|error| error.to_string());
+            let failed = result.is_err();
+            self.search_update = Some(SearchUpdate {
+                revision: search.revision,
+                result,
+            });
+            if failed {
+                self.search = None;
+            }
+        }
+    }
+
+    pub fn select(&mut self, event: SelectionEvent) -> Result<()> {
+        if self.selection.is_none() {
+            self.selection = Some(SelectionGesture::new()?);
+        }
+        self.selection
+            .as_mut()
+            .expect("selection was initialized")
+            .apply(&self.terminal, event)
+    }
+
+    pub fn cancel_selection(&mut self) {
+        if let Some(selection) = &mut self.selection {
+            let _ = selection.apply(&self.terminal, SelectionEvent::Cancel);
+        }
+    }
+
+    pub fn copy_selection(&self) -> Result<Option<String>> {
+        SelectionGesture::copy(&self.terminal)
+    }
+
+    pub fn frame(&mut self, target: &Target) -> Result<TerminalFrame> {
+        let active = self.terminal.active_screen()?;
+        let wheel = if self.terminal.is_mouse_tracking()? {
+            WheelBehavior::Mouse
+        } else if active == Screen::Alternate && self.terminal.mode(Mode::ALT_SCROLL)? {
+            WheelBehavior::Arrows {
+                application_cursor: self.terminal.mode(Mode::DECCKM)?,
+            }
+        } else {
+            WheelBehavior::History
+        };
+        let snapshot = self.render_state.update(&self.terminal)?;
+        let columns = snapshot.cols()?;
+        let height = snapshot.rows()?;
+        ensure!(
+            columns <= 500 && height <= 250,
+            "Rex terminal exceeds the 500 × 250 cell limit"
+        );
+        let caret = snapshot.cursor()?;
+        let palette = snapshot.colors()?;
+        let defaults = (palette.background, palette.foreground);
+        let rebuild = self.last_rows.len() != usize::from(height)
+            || self
+                .last_rows
+                .first()
+                .is_none_or(|row| row.cells.len() != usize::from(columns))
+            || self.last_colors != Some(defaults)
+            || snapshot.dirty()? == Dirty::Full;
+        let mut iter = self.rows.update(&snapshot)?;
+        if rebuild {
+            let mut rows = Vec::with_capacity(height.into());
+            while let Some(row) = iter.next() {
+                let decoded = decode_row(
+                    &mut self.cells,
+                    row,
+                    columns,
+                    &palette,
+                    (&self.terminal, rows.len() as u32),
+                )?;
+                let shared = self
+                    .last_rows
+                    .get(rows.len())
+                    .filter(|old| ***old == decoded);
+                rows.push(shared.cloned().unwrap_or_else(|| Arc::new(decoded)));
+            }
+            ensure!(
+                rows.len() == usize::from(height),
+                "Ghostty returned incomplete terminal rows"
+            );
+            self.last_rows = rows.into();
+        } else {
+            while let Some((index, row)) = iter.next_dirty() {
+                let decoded = decode_row(
+                    &mut self.cells,
+                    row,
+                    columns,
+                    &palette,
+                    (&self.terminal, u32::from(index)),
+                )?;
+                let index = usize::from(index);
+                if *self.last_rows[index] != decoded {
+                    Arc::make_mut(&mut self.last_rows)[index] = Arc::new(decoded);
+                }
+            }
+        }
+        // Ghostty tracks which rows changed since the last published snapshot.
+        snapshot.clean()?;
+        self.last_colors = Some(defaults);
+        let cursor = caret.viewport.filter(|_| caret.visible).map(|point| {
+            let x = point.x.saturating_sub(u16::from(point.at_wide_tail));
+            let width = self
+                .last_rows
+                .get(usize::from(point.y))
+                .and_then(|row| row.cells.get(usize::from(x)))
+                .map_or(1, |cell| u16::from(cell.width.max(1)));
+            FrameCursor {
+                x,
+                y: point.y,
+                width,
+                color: palette.cursor.unwrap_or(palette.foreground),
+                style: caret.visual_style,
+                blinking: caret.blinking,
+            }
+        });
+        let scrollback = if active == Screen::Primary {
+            self.terminal
+                .scrollbar()
+                .ok()
+                .filter(|bar| bar.len > 0 && bar.total > bar.len)
+                .map(|bar| Scrollback {
+                    rows: bar.total as usize,
+                    visible: bar.len as usize,
+                    top: bar.offset.min(bar.total - bar.len) as usize,
+                })
+        } else {
+            None
+        };
+        Ok(TerminalFrame {
+            wheel,
+            target: target.clone(),
+            columns,
+            background: palette.background,
+            rows: self.last_rows.clone(),
+            cursor,
+            reading_history: !self.terminal.is_viewport_active()?,
+            scrollback,
+            search: self.search_update.clone(),
+        })
+    }
+}
+
+fn decode_row<'s>(
+    cells: &'s mut CellIterator,
+    row: &'s RowIteration<'s>,
+    columns: u16,
+    palette: &Colors,
+    (terminal, y): (&Terminal, u32),
+) -> Result<FrameRow> {
+    let selected = row.selection()?.map(|range| range.start_x..=range.end_x);
+    let flags = row.raw_row()?;
+    let wraps = flags.is_wrapped()?;
+    let mut link_buffer = flags.has_hyperlink()?.then(|| vec![0; 4096]);
+    let mut links = Vec::new();
+    let mut rendered = Vec::with_capacity(columns.into());
+    let mut cells = cells.update(row)?;
+    while let Some(cell) = cells.next() {
+        let style = cell.style()?;
+        let mut foreground = cell.fg_color()?.unwrap_or(palette.foreground);
+        let mut background = cell.bg_color()?.unwrap_or(palette.background);
+        if style.inverse {
+            std::mem::swap(&mut foreground, &mut background);
+        }
+        let raw_cell = cell.raw_cell()?;
+        let width = match raw_cell.wide()? {
+            CellWide::Narrow | CellWide::SpacerHead => 1,
+            CellWide::Wide => 2,
+            CellWide::SpacerTail => 0,
+        };
+        let mut text = String::new();
+        if width != 0 && !style.invisible {
+            cell.graphemes_utf8(&mut text)?;
+        }
+        let linked = if let Some(buffer) = &mut link_buffer
+            && width != 0
+            && !style.invisible
+            && raw_cell.has_hyperlink()?
+        {
+            let x = rendered.len() as u16;
+            record_web_link(
+                terminal,
+                PointCoordinate { x, y },
+                width,
+                buffer,
+                &mut links,
+            )
+            .is_some()
+        } else {
+            false
+        };
+        rendered.push(Cell {
+            text,
+            width,
+            foreground,
+            background,
+            bold: style.bold,
+            italic: style.italic,
+            underline: linked || style.underline != Underline::None,
+        });
+    }
+    record_text_links(&mut rendered, &mut links, wraps);
+    Ok(FrameRow {
+        cells: rendered,
+        selected,
+        wraps,
+        links,
+    })
+}
+
+fn record_text_links(cells: &mut [Cell], links: &mut Vec<LinkSpan>, wraps: bool) {
+    let added = links.len();
+    for (span, value) in text_links(cells.len(), wraps, |index| &cells[index]) {
+        let columns = span.start as u16..span.end as u16;
+        if !links[..added]
+            .iter()
+            .any(|link| link.columns.start < columns.end && columns.start < link.columns.end)
+        {
+            links.push(LinkSpan {
+                columns,
+                value,
+                explicit: false,
+            });
+        }
+    }
+    for link in &links[added..] {
+        for cell in &mut cells[usize::from(link.columns.start)..usize::from(link.columns.end)] {
+            cell.underline = true;
+        }
+    }
+}
+
+fn text_links<'a>(
+    length: usize,
+    wraps: bool,
+    cell: impl Fn(usize) -> &'a Cell,
+) -> impl Iterator<Item = (Range<usize>, WebLink)> {
+    let mut offset = 0;
+    std::iter::from_fn(move || {
+        while offset < length {
+            let start = offset;
+            offset += 1;
+            let prefixes: &[&[u8]] = match cell(start).text.as_str() {
+                "h" => &[b"http://", b"https://"],
+                "c" => &[b"collie://report/"],
+                "r" => &[b"rune-rex://report/"],
+                _ => continue,
+            };
+            let boundary = start == 0
+                || !cell(start - 1)
+                    .text
+                    .ends_with(|ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '-' | '/'));
+            if !boundary
+                || !prefixes.iter().any(|prefix| {
+                    start + prefix.len() <= length
+                        && prefix
+                            .iter()
+                            .enumerate()
+                            .all(|(index, byte)| cell(start + index).text.as_bytes() == [*byte])
+                })
+            {
+                continue;
+            }
+            let mut url = String::new();
+            for index in start..length {
+                match cell(index).text.as_bytes() {
+                    [byte]
+                        if byte.is_ascii_graphic()
+                            && !matches!(byte, b'<' | b'>' | b'"' | b'\'' | b'`' | b'\\') =>
+                    {
+                        url.push(char::from(*byte));
+                    }
+                    _ => break,
+                }
+            }
+            if wraps && start + url.len() == length && report_link_id(&url).is_none() {
+                offset = length;
+                return None;
+            }
+            loop {
+                match url.as_bytes().last() {
+                    Some(b'.' | b',' | b';' | b'!') => {}
+                    Some(b')') if unmatched_closing(&url, b'(', b')') => {}
+                    Some(b']') if unmatched_closing(&url, b'[', b']') => {}
+                    Some(b'}') if unmatched_closing(&url, b'{', b'}') => {}
+                    _ => break,
+                }
+                url.pop();
+            }
+            let end = start + url.len();
+            offset = end.max(offset);
+            if let Some(link) = WebLink::parse(&url) {
+                return Some((start..end, link));
+            }
+        }
+        None
+    })
+}
+
+fn unmatched_closing(url: &str, open: u8, close: u8) -> bool {
+    url.bytes().filter(|&byte| byte == close).count()
+        > url.bytes().filter(|&byte| byte == open).count()
+}
+
+fn record_web_link(
+    terminal: &Terminal,
+    point: PointCoordinate,
+    width: u8,
+    buffer: &mut [u8],
+    spans: &mut Vec<LinkSpan>,
+) -> Option<()> {
+    let cell = terminal.grid_ref(Point::Viewport(point)).ok()?;
+    let length = cell.hyperlink_uri(buffer).ok()?;
+    let url = std::str::from_utf8(&buffer[..length]).ok()?;
+    let end = point.x + u16::from(width);
+    if let Some(last) = spans.last_mut()
+        && last.columns.end == point.x
+        && last.value.url == url
+    {
+        last.columns.end = end;
+    } else {
+        spans.push(LinkSpan {
+            columns: point.x..end,
+            value: WebLink::parse(url)?,
+            explicit: true,
+        });
+    }
+    Some(())
+}
+
+struct StreamParser {
+    marker: Vec<u8>,
+    bytes: Vec<u8>,
+}
+
+impl StreamParser {
+    fn new(nonce: u64) -> Self {
+        Self {
+            marker: format!("\x1b_rex1;{nonce};").into_bytes(),
+            bytes: Vec::new(),
+        }
+    }
+
+    fn feed(&mut self, terminal: &mut Terminal, bytes: &[u8]) -> Result<()> {
+        self.bytes.extend_from_slice(bytes);
+        let mut pos = 0;
+        while let Some(start) = self.bytes[pos..].iter().position(|&byte| byte == 0x1b) {
+            let marker_start = pos + start;
+            terminal.vt_write(&self.bytes[pos..marker_start]);
+            pos = marker_start;
+            let remainder = &self.bytes[pos..];
+            if self.marker.starts_with(remainder) {
+                break;
+            }
+            if let Some(payload) = remainder.strip_prefix(self.marker.as_slice()) {
+                let end = payload.windows(2).position(|pair| pair == b"\x1b\\");
+                ensure!(
+                    end.unwrap_or(payload.len()) <= 1024 * 1024,
+                    "Rex metadata exceeds 1 MiB"
+                );
+                let Some(end) = end else { break };
+                apply_metadata(terminal, &payload[..end])?;
+                pos += self.marker.len() + end + 2;
+            } else {
+                terminal.vt_write(&remainder[..1]);
+                pos += 1;
+            }
+        }
+        if !self.bytes[pos..].contains(&0x1b) {
+            terminal.vt_write(&self.bytes[pos..]);
+            self.bytes.clear();
+        } else {
+            self.bytes.drain(..pos);
+        }
+        Ok(())
+    }
+}
+
+fn apply_metadata(terminal: &mut Terminal, payload: &[u8]) -> Result<()> {
+    #[derive(Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    enum Metadata {
+        Resize {
+            cols: u16,
+            rows: u16,
+            #[serde(default)]
+            cell_width_px: u32,
+            #[serde(default)]
+            cell_height_px: u32,
+        },
+        #[serde(other)]
+        Other,
+    }
+    if let Metadata::Resize {
+        cols,
+        rows,
+        cell_width_px,
+        cell_height_px,
+    } = serde_json::from_slice(payload).context("Parsing Rex terminal metadata")?
+    {
+        ensure!(
+            (1..=500).contains(&cols) && (1..=250).contains(&rows),
+            "Unsupported Rex resize to {cols} × {rows}"
+        );
+        terminal.resize(
+            cols,
+            rows,
+            cell_width_px.min(4096),
+            cell_height_px.min(4096),
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_frames_keep_portable_reports_and_web_links_distinct() -> Result<()> {
+        let target = Target {
+            session: "session:links".into(),
+            block: "block:links".into(),
+        };
+        let terminal = Terminal::new(TerminalOptions {
+            cols: 100,
+            rows: 5,
+            ..TerminalOptions::default()
+        })?;
+        let mut screen = TerminalScreen::new(terminal, 0)?;
+        let id = "a".repeat(48);
+        let report = format!("rune-rex://report/{id}");
+        let url = "http://127.0.0.1:8080/overview?a=1&b=2";
+        let payload = format!(
+            "\x1b]8;;{report}\x1b\\Open report\x1b]8;;\x1b\\\r\n\
+             See ({url}).\r\n\
+             \x1b]8;;https://example.test/elsewhere\x1b\\{url}\x1b]8;;\x1b\\\r\n\
+             {report}"
+        );
+        screen.feed(payload.as_bytes())?;
+        let frame = screen.frame(&target)?;
+        assert_eq!(
+            frame.rows[0].web_link_at(0).unwrap().report_id(),
+            Some(id.as_str())
+        );
+        assert_eq!(frame.rows[1].web_link_at(5).unwrap().url, url);
+        assert!(frame.rows[1].web_link_at(5 + url.len() as u16).is_none());
+        assert_eq!(
+            frame.rows[2].web_link_at(3).unwrap().url,
+            "https://example.test/elsewhere"
+        );
+        assert_eq!(
+            frame.rows[3].web_link_at(0).unwrap().report_id(),
+            Some(id.as_str())
+        );
+        assert!(WebLink::parse(&format!("{report}/index.html")).is_none());
+        assert!(WebLink::parse("collie://report/123").is_none());
+        assert!(WebLink::parse("file:///private/index.html").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn collie_and_rune_rex_report_links_open_the_same_report() -> Result<()> {
+        let target = Target {
+            session: "session:scheme".into(),
+            block: "block:scheme".into(),
+        };
+        let id = "c".repeat(48);
+        let payload =
+            format!("collie://report/{id}\r\nrune-rex://report/{id}\r\nnotcollie://report/{id}");
+        let frame = TerminalScreen::from_vt(&target, 120, 4, payload.as_bytes())?;
+        for row in 0..2 {
+            assert_eq!(
+                frame.rows[row].web_link_at(3).unwrap().report_id(),
+                Some(id.as_str())
+            );
+        }
+        assert!(frame.rows[2].web_link_at(6).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn hit_testing_follows_soft_wraps_for_printed_urls() -> Result<()> {
+        let target = Target {
+            session: "session:wrap".into(),
+            block: "block:wrap".into(),
+        };
+        let id = "b".repeat(48);
+        let report = format!("rune-rex://report/{id}");
+        let address = "http://localhost:8080/project/overview?q=hello";
+        let payload = format!(
+            "Open: {report}\r\n{address}\r\nrune-rex://report/bbbbb\r\n{}",
+            "b".repeat(43)
+        );
+        let frame = TerminalScreen::from_vt(&target, 24, 10, payload.as_bytes())?;
+        assert!(frame.rows[0].wraps && frame.rows[1].wraps);
+        for (column, row) in [(6, 0), (11, 1), (20, 2)] {
+            let link = frame.web_link_at(column, row).unwrap();
+            assert_eq!(link.report_id(), Some(id.as_str()));
+        }
+        assert!(frame.web_link_at(1, 0).is_none());
+        assert_eq!(frame.web_link_at(9, 4).unwrap().url, address);
+        assert!(frame.web_link_at(8, 5).is_none());
+        let boundary = "https://example.test/a12";
+        assert_eq!(boundary.len(), 24);
+        let output = format!("{boundary} next");
+        let frame = TerminalScreen::from_vt(&target, 24, 4, output.as_bytes())?;
+        assert!(frame.rows[0].wraps);
+        assert_eq!(
+            frame.web_link_at(3, 0).map(|link| link.url.clone()),
+            Some(boundary.to_owned()),
+            "A complete URL followed by a delimiter on the next row should stay clickable"
+        );
+        assert!(frame.web_link_at(1, 1).is_none());
+        let address = "https://repo.test/?next=https://fixture.test/a";
+        let frame = TerminalScreen::from_vt(&target, 24, 4, address.as_bytes())?;
+        assert_eq!(frame.web_link_at(2, 1).unwrap().url, address);
+        Ok(())
+    }
+
+    #[test]
+    fn preserves_colors_already_configured_in_a_restored_terminal() -> Result<()> {
+        let color = RgbColor {
+            r: 18,
+            g: 20,
+            b: 32,
+        };
+        let foreground = RgbColor {
+            r: 230,
+            g: 212,
+            b: 211,
+        };
+        let mut terminal = Terminal::new(TerminalOptions::default())?;
+        terminal.set_default_bg_color(Some(color))?;
+        terminal.set_default_fg_color(Some(foreground))?;
+        let screen = TerminalScreen::new(terminal, 0)?;
+        assert_eq!(screen.terminal.bg_color()?, Some(color));
+        assert_eq!(screen.terminal.fg_color()?, Some(foreground));
+        Ok(())
+    }
+
+    #[test]
+    fn an_edit_reuses_other_rows_and_a_palette_change_recolors_them() -> Result<()> {
+        let target = Target {
+            session: "session:cache".into(),
+            block: "block:cache".into(),
+        };
+        let terminal = Terminal::new(TerminalOptions {
+            cols: 16,
+            rows: 4,
+            ..TerminalOptions::default()
+        })?;
+        let mut screen = TerminalScreen::new(terminal, 0)?;
+        screen.feed(b"\x1b[31mFirst\x1b[0m\r\nSecond\r\nThird")?;
+        let before = screen.frame(&target)?;
+        screen.feed(b"\x1b[2;1HChanged")?;
+        let edited = screen.frame(&target)?;
+        assert!(edited.contents().contains("Changed"));
+        assert!(Arc::ptr_eq(&before.rows[0], &edited.rows[0]));
+        assert!(!Arc::ptr_eq(&before.rows[1], &edited.rows[1]));
+        assert!(Arc::ptr_eq(&before.rows[2], &edited.rows[2]));
+
+        screen.feed(b"\x1b]4;1;rgb:40/e0/80\x07")?;
+        let recolored = screen.frame(&target)?;
+        assert_eq!(
+            recolored.rows[0].cells[0].foreground,
+            RgbColor {
+                r: 0x40,
+                g: 0xe0,
+                b: 0x80
+            }
+        );
+        assert!(!Arc::ptr_eq(&edited.rows[0], &recolored.rows[0]));
+        let still = screen.frame(&target)?;
+        assert!(Arc::ptr_eq(&recolored.rows, &still.rows));
+        Ok(())
+    }
+}
