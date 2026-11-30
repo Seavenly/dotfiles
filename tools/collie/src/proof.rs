@@ -8376,18 +8376,25 @@ fn prove_terminal_prefix(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.state.command.prefix_is_pending(),
         "The prefix did not arm after closing keyboard help"
     );
+    // The prefix and its hint wait for a key, however long that takes.
     let deadline = Instant::now() + Duration::from_secs(4);
-    while rt.state.command.prefix_is_pending() && Instant::now() < deadline {
+    while Instant::now() < deadline {
         step(rt);
         std::thread::sleep(Duration::from_millis(20));
     }
     ensure!(
-        !rt.state.command.prefix_is_pending(),
-        "The prefix did not time out"
+        rt.state.command.prefix_is_pending() && rt.find("terminal-prefix-hint").is_some(),
+        "The prefix or its hint closed by itself before a key was pressed"
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        !rt.state.command.prefix_is_pending() && rt.find("terminal-prefix-hint").is_none(),
+        "Escape did not cancel the prefix and close its hint"
     );
     rt.key(Key::Text("z".into()).into());
     wait(rt, |s| output(s).contains("RECEIVED_7a"))
-        .with_context(|| format!("Typing after timeout produced {:?}", output(&rt.state)))?;
+        .with_context(|| format!("Typing after Escape produced {:?}", output(&rt.state)))?;
     println!(
         "PASS the optional Ctrl-A prefix preserves ordinary input and can send a literal Ctrl-A"
     );

@@ -15,8 +15,9 @@ use crate::{
     ui::{button, color, font, label},
 };
 
+// The hint appears after a short pause and stays until a key completes or
+// cancels the prefix (Escape or Ctrl-G), so it can be read at any pace.
 const HINT_DELAY: Duration = Duration::from_millis(400);
-const KEY_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Terminal {
@@ -66,7 +67,6 @@ impl Prefix {
             && target(s, self.terminal).is_some_and(|(target, selection)| {
                 target == self.target && selection == self.selection
             })
-            && self.began.elapsed() < KEY_TIMEOUT
     }
 }
 
@@ -425,14 +425,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.command.prefix = None;
         return true;
     }
-    let elapsed = prefix.began.elapsed();
-    if elapsed >= HINT_DELAY && !prefix.hinted {
+    if prefix.began.elapsed() >= HINT_DELAY && !prefix.hinted {
         s.command
             .prefix
             .as_mut()
             .expect("prefix remained active")
             .hinted = true;
-        tx.wake_after(KEY_TIMEOUT.saturating_sub(elapsed));
         return true;
     }
     false

@@ -317,6 +317,7 @@ the connection indicator. Repeated failures show **HQ recovering**.
    only after you respond.
    Enable **Ctrl-A prefix** there to use two-key shortcuts inside a terminal.
    Pause after **Ctrl-A** to see common shortcuts for the current workspace.
+   They stay up until you press a shortcut, or **Esc** to close them.
    Press **Ctrl-A** then **S** for Finder, **F** for Repos, or **?** for help.
    Press **Ctrl-A** then **N** or **P** to move between agents in sidebar order.
    Press **Ctrl-A** then **O** to focus the Command sidebar, the selected PR in
