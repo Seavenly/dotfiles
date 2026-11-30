@@ -270,6 +270,36 @@ pub(super) fn marker(group: Option<Group>) -> &'static str {
     }
 }
 
+/// A working agent's mark turns, as Herdr's does: a faint ring with a quarter arc
+/// going round it, which reads as busy more clearly than a still glyph. Reduce
+/// Motion holds it still. Other groups keep their glyph, `glyph`.
+// One turn a second at an even speed. `LoopSpec::rotation` turns only icons, so the
+// arc turns on keyframes.
+const TURN: &[rune::Beat] = &[
+    rune::Beat::new(0.0).rotate(0.0),
+    rune::Beat::new(1.0)
+        .rotate(std::f32::consts::TAU)
+        .easing(rune::Easing::LINEAR),
+];
+
+fn status_mark(tab: &Tab<'_>, tone: Color, diameter: f32, glyph: El) -> El {
+    if tab.group != Some(Group::Working) {
+        return glyph.color(tone);
+    }
+    let ring = || el().size(diameter, diameter).radius(diameter / 2.0);
+    row()
+        .key(format!("task-working/{}", tab.block.block_id))
+        .h(diameter + 4.0)
+        .center()
+        .child(
+            ring().border(1.5, tone.alpha(0.3)).child(
+                ring()
+                    .border_sides([1.5, 0.0, 0.0, 0.0], tone)
+                    .sequence(rune::Sequence::new(TURN).repeating()),
+            ),
+        )
+}
+
 fn title_color(tab: &Tab<'_>, current: bool) -> Color {
     color(if tab.scheduled_hold() && !current {
         theme::MUTED
@@ -349,11 +379,12 @@ pub(super) fn compact(
                 .w_full()
                 .items_center()
                 .gap(4.0)
-                .child(
-                    text(marker(tab.group))
-                        .font(font(10.0, 650.0).mono())
-                        .color(state_color(tab, current, theme::MUTED)),
-                )
+                .child(status_mark(
+                    tab,
+                    state_color(tab, current, theme::MUTED),
+                    8.0,
+                    text(marker(tab.group)).font(font(10.0, 650.0).mono()),
+                ))
                 .children(tab.provider.map(|provider| {
                     text(match provider {
                         Provider::Claude => "Cl",
@@ -402,10 +433,13 @@ pub(super) fn view(
     let approval = tab.questions.latest_approval;
     let sidebar_width = super::pane_sizes::width(s, super::pane_sizes::Pane::Sidebar);
     let narrow_approval = approval.is_some() && sidebar_width < 210.0;
-    let indicator = text(marker(tab.group))
-        .w(14.0)
-        .font(font(12.0, 650.0).mono())
-        .color(state_color(tab, current, "#8390a5"));
+    let indicator = status_mark(
+        tab,
+        state_color(tab, current, "#8390a5"),
+        10.0,
+        text(marker(tab.group)).font(font(12.0, 650.0).mono()),
+    )
+    .w(14.0);
     let (indicator, mut grip) = match peers.as_ref() {
         Some(peers) if narrow_approval => (
             reorder_handle(target_id.clone(), peers.clone(), indicator).w(14.0),
