@@ -14,6 +14,7 @@ set -euo pipefail
 
 hc=${HERDR_CORE:-herdr-core}
 sessions_dir=${CLAUDE_SESSIONS_DIR:-"$HOME/.claude/sessions"}
+herdr_state=${HERDR_APP_STATE:-"$HOME/.config/herdr-app/shared.json"}
 log_dir="$HOME/Library/Logs"
 exit_timeout=${COLLIE_ADOPT_EXIT_TIMEOUT:-30}
 
@@ -35,8 +36,9 @@ list() {
                  { printf "%-6s %-8s %-40s %s\n", $1, $2, $3, $4 }'
 }
 
-# Prints: pid, conversation ID, cwd, status, space, title, then carried flags,
-# one per line. Fails unless the terminal runs an interactive Claude whose
+# Prints: pid, conversation ID, cwd, status, space, title, Herdr tab ID, then
+# carried flags, one per line. The title is the Herdr tab's name, the part of
+# "space / tab" after the space, which Herdr lists the agent under. Fails unless the terminal runs an interactive Claude whose
 # session record matches its foreground process.
 inspect() {
   local terminal=$1 info pid record
@@ -53,9 +55,11 @@ inspect() {
     "$record" >/dev/null || fail "$terminal: $record does not describe an interactive Claude session."
   printf '%s\n' "$pid"
   jq -r '.sessionId, .cwd' "$record"
-  jq -r '.status.state // "unknown",
-         ((.labels.where // .where // "") | split(" / ") | first // "Claude"),
-         (.title // .labels.where // .where // "Claude")' <<<"$info"
+  jq -r '(.labels.where // .where // "" | split(" / ")) as $where
+    | .status.state // "unknown",
+      ($where | first // "Claude"),
+      ((($where[1:] | join(" / ")) | select(length > 0)) // .title // "Claude"),
+      (.labels["herdr.tab"] // "")' <<<"$info"
   # Carry the launch flags that shape the session, not ones that pick it.
   jq -r '.foreground.argv[1:] as $a | range(0; $a | length) as $i
     | if ($a[$i] == "--permission-mode" or $a[$i] == "--model") and $i + 1 < ($a | length)
@@ -81,14 +85,45 @@ running_copy() {
   return 1
 }
 
+# The pull requests Herdr shows for a conversation, as owner/repo#number: those
+# linked to its tab and those kept for the conversation itself, less any the
+# user hid. Collie finds an epic the conversation drives on its own, from the
+# epic run's holder, so epics need nothing here.
+herdr_pulls() {
+  [[ -r "$herdr_state" ]] || return 0
+  jq -r --arg tab "$1" --arg id "$2" '
+    def key: .key // "\(.repo)#\(.number)";
+    ((."hq.session.prs.hidden"[$id] // []) | map(if type == "string" then . else key end)) as $hidden
+    | [(."hq.session.prs"[$tab] // [])[], (."hq.session.prs.kept"[$id] // [])[]]
+    | map(key) | unique - $hidden | .[]' "$herdr_state" 2>/dev/null || true
+}
+
+# Once HQ tracks the resumed conversation, give it the Herdr tab's name, which
+# a later Claude title won't replace, and the tab's pull requests. Neither is
+# worth failing the move over: the conversation is already running in Rex.
+carry_over() {
+  local id=$1 title=$2 tab=$3 pr deadline=$((SECONDS + 20))
+  until collie-hq rename --conversation "$id" "$title" >/dev/null 2>&1; do
+    if ((SECONDS >= deadline)); then
+      note "HQ is not tracking conversation $id yet; rename it in Collie and link its PRs there."
+      return 0
+    fi
+    sleep 0.5
+  done
+  while IFS= read -r pr; do
+    [[ -n "$pr" ]] || continue
+    collie-hq link-pr --conversation "$id" "$pr" >/dev/null 2>&1 || note "could not link $pr; link it in Collie."
+  done < <(herdr_pulls "$tab" "$id")
+}
+
 adopt() {
   local terminal=$1 wait=$2 out line fields=() pid id cwd status space title
   # macOS ships Bash 3.2, which has no mapfile.
   out=$(inspect "$terminal") || exit 1
   while IFS= read -r line; do fields+=("$line"); done <<<"$out"
-  ((${#fields[@]} >= 6)) || fail "$terminal: could not read the terminal."
+  ((${#fields[@]} >= 7)) || fail "$terminal: could not read the terminal."
   pid=${fields[0]} id=${fields[1]} cwd=${fields[2]} status=${fields[3]} space=${fields[4]} title=${fields[5]}
-  local carry=("${fields[@]:6}")
+  local tab=${fields[6]} carry=("${fields[@]:7}")
   [[ -d "$cwd" ]] || fail "$terminal: working directory $cwd is missing."
 
   if [[ "$status" == working ]]; then
@@ -144,6 +179,8 @@ adopt() {
     fi
     sleep 0.5
   done
+
+  carry_over "$id" "$title" "$tab"
 
   # The Herdr terminal returns to its shell after Claude exits. End it and
   # remove it so Herdr doesn't restore it later.

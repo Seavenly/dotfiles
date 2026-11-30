@@ -385,6 +385,16 @@ def provider_question(data, field):
     return "\n".join(body for body, _ in prompts)[:8192], {"context": "", "groups": groups} if groups else None
 
 
+def tracked_agent(db, conversation):
+    """The live HQ session that runs a Claude or Codex conversation ID, such as one a tool just resumed."""
+    row = db.execute("""
+        SELECT id FROM agent_sessions WHERE agent_id = ? AND archived_at IS NULL
+    """, (conversation,)).fetchone()
+    if row is None:
+        raise ValueError(f"No live Claude or Codex session runs conversation {conversation}.")
+    return row["id"]
+
+
 def link_review(db, key, *, address=None, agent=None, unlink=False):
     repo, number = hq_review.linked_coordinate(key)
     if type(unlink) is not bool:
@@ -3200,6 +3210,10 @@ def main():
     link = commands.add_parser("link-pr", help="associate this agent session with a pull request")
     link.add_argument("pr")
     link.add_argument("--remove", action="store_true")
+    link.add_argument("--conversation", metavar="ID", help="the tracked conversation, not this terminal's")
+    rename = commands.add_parser("rename", help="name this agent session in Collie")
+    rename.add_argument("name")
+    rename.add_argument("--conversation", metavar="ID", help="the tracked conversation, not this terminal's")
     wait = commands.add_parser("wait", help="park this terminal with a timer or until cleared")
     until = wait.add_mutually_exclusive_group(required=True)
     until.add_argument("--seconds", type=int)
@@ -3365,7 +3379,16 @@ def main():
         elif args.command == "answer":
             print(hq_pins.answer(db, terminal_address(), args.id, args.answer))
         elif args.command == "link-pr":
-            link_review(db, args.pr, address=terminal_address(), unlink=args.remove)
+            if args.conversation:
+                link_review(db, args.pr, agent=tracked_agent(db, args.conversation), unlink=args.remove)
+            else:
+                link_review(db, args.pr, address=terminal_address(), unlink=args.remove)
+        elif args.command == "rename":
+            agent = (tracked_agent(db, args.conversation) if args.conversation
+                     else hq_task_attention.owner_id(db, terminal_address()))
+            if agent is None:
+                raise ValueError("This terminal has no live Claude or Codex session.")
+            rename_agent(db, agent, args.name)
         elif args.command == "wait":
             save_agent_wait(db, terminal_address(), args.note, seconds=args.seconds, when=args.until,
                             manual=args.until_cleared)

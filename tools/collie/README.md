@@ -132,6 +132,11 @@ argument inside a Herdr terminal to move that conversation. Inside Claude,
 conversation is moved only with `--wait`, after its turn ends. If any step
 fails before Claude resumes in Rex, the Herdr terminal stays as it was.
 
+The conversation keeps the name Herdr lists it under, its tab's name, and a
+later Claude title won't replace it. The pull requests Herdr shows for it are
+linked in Collie, less any you hid in Herdr. An epic it drives needs nothing
+copied: Collie reads the same epic run, which names the conversation.
+
 ### Run directly from source
 
 From this directory:
@@ -1228,6 +1233,8 @@ keeps that agent selected.
 
 ```sh
 collie-hq link-pr 'owner/repository#42'
+collie-hq link-pr --conversation CONVERSATION_ID 'owner/repository#42'
+collie-hq rename --conversation CONVERSATION_ID 'Cache expiry'
 collie-hq ask --review 'owner/repository#42' --file 'src/cache.rs' \
   --find 'cache.insert(key, result)' 'Should this entry expire?'
 ```
