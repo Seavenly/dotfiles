@@ -99,6 +99,17 @@ The live-conversation checks in HQ read Linux procfs. On a Mac they are
 skipped: Archive resumes through HQ's registry of tracked sessions, and HQ
 can't detect an untracked conversation that is already running.
 
+To move a Claude conversation that's running in Herdr, use `rune-adopt` from
+the dotfiles `bin/`. `rune-adopt --list` shows Herdr terminals that run Claude.
+`rune-adopt t78` quits that conversation in Herdr, resumes it in a Rex tab with
+HQ's Claude hooks so Rune tracks it, and removes the Herdr terminal once the
+Rex copy is running. The tab opens in the Rex session named after the
+conversation's Herdr space, which is created if it's missing. Run with no
+argument inside a Herdr terminal to move that conversation. Inside Claude,
+`! rune-adopt` moves the current session once its turn ends. A working
+conversation is moved only with `--wait`, after its turn ends. If any step
+fails before Claude resumes in Rex, the Herdr terminal stays as it was.
+
 ### Run directly from source
 
 From this directory:
