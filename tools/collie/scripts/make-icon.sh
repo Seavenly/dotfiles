@@ -26,8 +26,8 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o assets/Collie.icns
 # The logo is the tile alone, without the margin macOS icons leave around it: the
-# SVG draws it from 100 to 924 on its 1024 grid. 80 pixels covers 20 points at 4x.
+# SVG draws it from 100 to 924 on its 1024 grid. 104 pixels covers its 26 points at 4x.
 sips --cropToHeightWidth 824 824 --cropOffset 100 100 "$work/icon.png" --out "$work/tile.png" >/dev/null
-sips -z 80 80 "$work/tile.png" --out assets/logo.png >/dev/null
+sips -z 104 104 "$work/tile.png" --out assets/logo.png >/dev/null
 echo "assets/Collie.icns"
 echo "assets/logo.png"

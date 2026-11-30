@@ -3,7 +3,7 @@ use rune::{El, Image, ImageCache, SurfaceFit, Waker, el};
 
 // Rendered from assets/icon.svg by scripts/make-icon.sh.
 const ICON: &[u8] = include_bytes!("../../assets/logo.png");
-const SIZE: f32 = 20.0;
+const SIZE: f32 = 26.0;
 
 #[derive(Default)]
 pub(crate) struct Logo(Option<(ImageCache, Image)>);
@@ -32,5 +32,5 @@ impl Logo {
 fn the_logo_decodes() {
     let cache = ImageCache::new(std::sync::Arc::new(|| {}));
     let image = cache.load(ICON);
-    assert_eq!(image.wait().ok(), Some([80, 80]), "{:?}", image.error());
+    assert_eq!(image.wait().ok(), Some([104, 104]), "{:?}", image.error());
 }

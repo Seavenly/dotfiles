@@ -932,13 +932,13 @@ fn app(s: &State, width: f32, workspace_inset: f32, titlebar: f32) -> El {
         .fill(color(theme::CHROME))
         .items_center()
         .window_drag()
-        .children((titlebar > 0.0).then(|| el().w(titlebar + 6.0 - padding)))
+        .children((titlebar > 0.0).then(|| el().w(titlebar + 16.0 - padding)))
         .children(s.logo.view())
         .children((!narrow_header).then(|| {
             text("Collie")
                 .font(font(14.0, 650.0))
                 .color(color(theme::TEXT))
-                .pl(3.0)
+                .pl(5.0)
         }));
     if let Some(profile) = s.profile.as_ref().filter(|_| !narrow_header) {
         header = header.child(
@@ -962,7 +962,7 @@ fn app(s: &State, width: f32, workspace_inset: f32, titlebar: f32) -> El {
         );
     }
     let header = header
-        .children((!compact_header).then(|| el().w(5.0)))
+        .child(el().w(if compact_header { 8.0 } else { 16.0 }))
         .child(workspace_tabs(s, compact_header))
         .child(
             row()
