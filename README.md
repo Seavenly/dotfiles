@@ -42,10 +42,11 @@ macOS-only applications and preferences are kept in the macOS environment.
 
 ## Rune Rex
 
-Rune Rex is a macOS client for a remote Rex server. Build it from
-`tools/rune-rex` using its [Mac setup guide](tools/rune-rex/README.md#set-up-a-second-mac).
-The build runs separately from dotfiles convergence. The SSH configuration
-and HQ token live on the Mac.
+Rune Rex is a macOS client for a Rex server, either remote or on the same Mac.
+Build it from `tools/rune-rex` using its [Mac setup guide](tools/rune-rex/README.md#set-up-a-second-mac),
+or [Run Rex on the same Mac](tools/rune-rex/README.md#run-rex-on-the-same-mac)
+for a local server. The build runs separately from dotfiles convergence. The
+SSH configuration and HQ token live on the Mac.
 
 ## Quick start
 

@@ -8,7 +8,8 @@ sessions and processes on the server.
 
 Prerequisites: Apple's Command Line Tools (`xcode-select --install`),
 [Rustup](https://rustup.rs), and an existing SSH connection to the Rex host.
-No Rex installation is needed on the Mac.
+No Rex installation is needed on the Mac. To run the Rex server on the Mac
+itself instead, see [Run Rex on the same Mac](#run-rex-on-the-same-mac).
 
 ### Set up a second Mac
 
@@ -52,6 +53,51 @@ The check reports the Rex version, HQ status, and counts of tracked live Claude
 and Codex conversations. A zero count can mean there are no tracked sessions
 running. Launch an agent from **New agent** in Rune and send its first prompt
 to verify registration. For Codex, review the hooks in `/hooks` first.
+
+### Run Rex on the same Mac
+
+When Rex.app runs its server on the Mac, Rune connects to that server's
+local socket and HQ runs on the Mac as well, with no SSH. Start Rex.app
+first so the server is running, then confirm its socket:
+
+```sh
+REX_SOCKET="$HOME/Library/Application Support/rex/server.sock"
+test -S "$REX_SOCKET" && echo "Rex server is running"
+```
+
+Install HQ from this directory. The script copies the HQ host code to
+`~/.local/bin` as `rune-hq`, links `~/.local/bin/rex` to the Rex CLI inside
+Rex.app, and loads a launchd agent, `local.rune-rex.hq`, that starts HQ at
+login and restarts it if it fails. HQ needs Python 3.10 or newer. The script
+uses mise's `python3` shim when it exists. Otherwise it looks for Homebrew's
+Python. Set `RUNE_HQ_PYTHON` to choose another interpreter.
+
+```sh
+./scripts/install-hq-mac.sh
+```
+
+HQ creates its token in `~/.local/state/rune-rex-hq` on first start, so the
+app reads it there and nothing is copied. Package the app against the local
+socket:
+
+```sh
+./scripts/package-mac.sh --socket "$REX_SOCKET" \
+  --hq-token "$HOME/.local/state/rune-rex-hq/token" --rex-cli "$HOME/.local/bin/rex"
+RUNE_APP="$HOME/Applications/Rune Rex $(awk -F '"' '/^version = "/ { print $2; exit }' Cargo.toml).app"
+"$RUNE_APP/Contents/MacOS/rune-rex" --check-connection
+open -na "$RUNE_APP"
+```
+
+After updating this source tree, rerun `./scripts/install-hq-mac.sh` to load
+the new HQ code, and use `./scripts/package-mac.sh --from-app` to build the
+new app version with the same settings. HQ logs to
+`~/Library/Logs/rune-rex-hq.log`. To remove the agent, run
+`launchctl bootout "gui/$(id -u)/local.rune-rex.hq"` and delete
+`~/Library/LaunchAgents/local.rune-rex.hq.plist`.
+
+The live-conversation checks in HQ read Linux procfs. On a Mac they are
+skipped: Archive resumes through HQ's registry of tracked sessions, and HQ
+can't detect an untracked conversation that is already running.
 
 ### Run directly from source
 
@@ -471,8 +517,10 @@ quit and rerun that launcher to establish a new tunnel.
 
 ## Agent questions, waits, and reports
 
-Run the HQ service under the same account as Rex. On Linux with a systemd user
-manager, install it as follows.
+Run the HQ service under the same account as Rex. On a Mac that runs its own
+Rex server, use `./scripts/install-hq-mac.sh` (see
+[Run Rex on the same Mac](#run-rex-on-the-same-mac)). On Linux with a systemd
+user manager, install it as follows.
 
 ```sh
 for module in scripts/hq_*.py; do
