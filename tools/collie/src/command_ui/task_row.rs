@@ -329,13 +329,22 @@ fn status_mark(tab: &Tab<'_>, tone: Color, diameter: f32, glyph: El) -> El {
                     ),
                 )
         }
-        // A square turned on its corner; its diagonal is about the ring's diameter.
-        Some(Group::NeedsYou) => box_().child(
-            el().size(diameter * 0.62, diameter * 0.62)
-                .radius(1.0)
-                .fill(tone)
-                .rotate(std::f32::consts::FRAC_PI_4),
-        ),
+        // A diamond painted as a polygon: turning a square 45° needs a GPU layer, which
+        // the headless renderer the proofs draw with can't paint.
+        Some(Group::NeedsYou) => {
+            let side = diameter * 0.86;
+            let half = side / 2.0;
+            let diamond = rune::shape::Path::new().polygon(vec![
+                [half, 0.0],
+                [side, half],
+                [half, side],
+                [0.0, half],
+            ]);
+            box_().child(
+                el().size(side, side)
+                    .shape(rune::shape::Shape::new().fill_path(&diamond, tone)),
+            )
+        }
         Some(Group::Done) => box_().child(dot(diameter * 0.62).fill(tone)),
         Some(Group::Waiting | Group::Settled) => {
             box_().child(dot(diameter * 0.72).border(1.5, tone))

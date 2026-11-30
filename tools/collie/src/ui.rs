@@ -310,8 +310,12 @@ pub(super) fn divider() -> El {
     el().h(1.0).w_full().fill(color(theme::BORDER))
 }
 
+const PANE_RADIUS: f32 = 6.0;
+
 pub(super) fn workspace_pane(content: El) -> El {
-    content.radius(6.0).border(1.0, color(theme::BORDER))
+    content
+        .radius(PANE_RADIUS)
+        .border(1.0, color(theme::BORDER))
 }
 
 /// The panels sit `inset` in from every window edge, the same as the gap between two
@@ -738,12 +742,22 @@ fn terminal_workspace(
             .h_full()
             .padding(1.0)
             .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS))
-            .children(shell_tabs)
-            .child(if s.today.open {
-                work
-            } else {
-                crate::command_ui::companion::layout(s, work)
-            }),
+            // The tab strip and terminal are clipped to the pane's rounded corners, a
+            // point inside them, so their square corners don't cover the focus ring there.
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .min_h(0.0)
+                    .w_full()
+                    .clip_rounded(PANE_RADIUS - 1.0)
+                    .children(shell_tabs)
+                    .child(if s.today.open {
+                        work
+                    } else {
+                        crate::command_ui::companion::layout(s, work)
+                    }),
+            ),
     )
 }
 
