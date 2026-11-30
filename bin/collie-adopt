@@ -38,7 +38,8 @@ list() {
 
 # Prints: pid, conversation ID, cwd, status, space, title, Herdr tab ID, then
 # carried flags, one per line. The title is the Herdr tab's name, the part of
-# "space / tab" after the space, which Herdr lists the agent under. Fails unless the terminal runs an interactive Claude whose
+# "space / tab" after the space: adopt prefers the name Herdr lists the agent
+# under (herdr_title) when Herdr still has it. Fails unless the terminal runs an interactive Claude whose
 # session record matches its foreground process.
 inspect() {
   local terminal=$1 info pid record
@@ -85,6 +86,15 @@ running_copy() {
   return 1
 }
 
+# The name Herdr lists a tab's agent under: its session record's title (what
+# the Agents list shows), else the name it was given there. The tab's own name
+# can be a bare number, so it is only the fallback.
+herdr_title() {
+  [[ -n "$1" && -r "$herdr_state" ]] || return 0
+  jq -r --arg tab "$1" '."hq.sessions"[$tab] // {} | (.title // .name // "") | select(length > 0)' \
+    "$herdr_state" 2>/dev/null || true
+}
+
 # The pull requests Herdr shows for a conversation, as owner/repo#number: those
 # linked to its tab and those kept for the conversation itself, less any the
 # user hid. Collie finds an epic the conversation drives on its own, from the
@@ -124,6 +134,9 @@ adopt() {
   ((${#fields[@]} >= 7)) || fail "$terminal: could not read the terminal."
   pid=${fields[0]} id=${fields[1]} cwd=${fields[2]} status=${fields[3]} space=${fields[4]} title=${fields[5]}
   local tab=${fields[6]} carry=("${fields[@]:7}")
+  local listed
+  listed=$(herdr_title "$tab")
+  [[ -n "$listed" ]] && title=$listed
   [[ -d "$cwd" ]] || fail "$terminal: working directory $cwd is missing."
 
   if [[ "$status" == working ]]; then
