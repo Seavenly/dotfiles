@@ -1,0 +1,760 @@
+use rune::{Color, Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
+
+use super::navigation::{ALT, PRIMARY};
+use crate::{
+    State, theme,
+    ui::{button, chrome_button, color, divider, font, label},
+};
+
+const INPUT: &str = "shortcut-filter";
+const RESULTS: &str = "shortcut-results";
+const TRIGGER: &str = "show-shortcuts";
+
+pub(super) struct Dialog {
+    origin: Option<(String, bool)>,
+    query: TextEdit,
+    displayed_query: String,
+}
+
+pub(super) fn toggle(s: &mut State, tx: &mut Tx) {
+    if let Some(dialog) = s.command.shortcuts.take() {
+        crate::journal::close_overlay(s, crate::journal::Overlay::Shortcuts, false);
+        if let Some((origin, ring)) = dialog.origin {
+            tx.focus(origin, ring);
+        }
+    } else {
+        let focused = || tx.focused().map(|key| (key.to_owned(), tx.focus_visible()));
+        let origin = if let Some(trigger) = s.take_active_menu_trigger() {
+            Some((trigger.to_owned(), tx.focus_visible()))
+        } else if tx.focused() == Some(TRIGGER) {
+            s.command.shortcut_origin.clone().or_else(focused)
+        } else {
+            focused()
+        };
+        crate::journal::open_overlay(
+            s,
+            crate::journal::Overlay::Shortcuts,
+            origin.as_ref().map(|(key, _)| key.as_str()),
+        );
+        s.command.shortcuts = Some(Dialog {
+            origin,
+            query: TextEdit::new(""),
+            displayed_query: String::new(),
+        });
+        s.hide_report();
+        tx.focus(INPUT, false);
+        tx.scroll_to_instant(RESULTS, 0.0, 0.0);
+    }
+    tx.instant();
+}
+
+pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if !event.is_command('/') && tx.key_base() != Some('/') {
+        return false;
+    }
+    if !tx.key_repeat() {
+        toggle(s, tx);
+    }
+    true
+}
+
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
+    if let Some(dialog) = &mut s.command.shortcuts {
+        if dialog.displayed_query != dialog.query.text {
+            dialog.displayed_query.clone_from(&dialog.query.text);
+            tx.scroll_to_instant(RESULTS, 0.0, 0.0);
+        }
+        return;
+    }
+    // A toolbar press moves focus before its action runs. Sample the previous owner before input.
+    let focused = tx.focused().map(|key| (key, tx.focus_visible()));
+    if tx.focused() != Some(TRIGGER)
+        && s.command
+            .shortcut_origin
+            .as_ref()
+            .map(|(key, visible)| (key.as_str(), *visible))
+            != focused
+    {
+        s.command.shortcut_origin = focused.map(|(key, visible)| (key.to_owned(), visible));
+    }
+}
+
+pub(crate) fn toolbar_button() -> El {
+    chrome_button(TRIGGER, "?", false, toggle)
+        .label("Keyboard shortcuts")
+        .shortcut_hint(format!("{PRIMARY}/"))
+}
+
+struct Shortcut {
+    action: &'static str,
+    keys: String,
+}
+
+fn shortcut(action: &'static str, keys: impl Into<String>) -> Shortcut {
+    Shortcut {
+        action,
+        keys: keys.into(),
+    }
+}
+
+fn common(s: &State) -> Vec<Shortcut> {
+    let mut rows = vec![
+        shortcut("Open the Command palette", super::palette::KEYS),
+        shortcut(
+            "Find tasks and archived conversations",
+            format!("{PRIMARY}K"),
+        ),
+        shortcut("Go to a numbered agent", format!("{PRIMARY}{ALT}1–9")),
+        shortcut(
+            "Next or previous agent",
+            format!("{PRIMARY}{ALT}N or {PRIMARY}{ALT}B"),
+        ),
+        shortcut("Next agent who needs input", format!("{PRIMARY}{ALT}U")),
+        shortcut("Next new reply or ready wait", format!("{PRIMARY}{ALT}O")),
+        shortcut("Return to the last view", format!("{PRIMARY}{ALT}L")),
+        shortcut("Return to the last space", format!("{PRIMARY}{ALT}P")),
+        shortcut("Previous or next space", format!("{PRIMARY}{ALT}[ or ]")),
+        shortcut(
+            "Adjust or reset the interface size",
+            format!("{PRIMARY}{ALT}−, = or 0"),
+        ),
+    ];
+    if s.today.worker.is_some() || s.review.worker.is_some() || s.epic.worker.is_some() {
+        rows.push(shortcut(
+            "Next workspace",
+            super::navigation::NEXT_WORKSPACE_KEYS,
+        ));
+    }
+    if s.hq_worker.is_some() {
+        rows.push(shortcut(
+            "Open or close notifications",
+            format!("{PRIMARY}{ALT}A"),
+        ));
+    }
+    for (available, title, key) in [
+        (s.today.worker.is_some(), "Open Today", 'Y'),
+        (s.review.worker.is_some(), "Open Review", 'R'),
+        (s.epic.worker.is_some(), "Open Epic", 'E'),
+    ] {
+        if available {
+            rows.push(shortcut(title, format!("{PRIMARY}{key}")));
+        }
+    }
+    rows
+}
+
+fn prefix(s: &State) -> Vec<Shortcut> {
+    if !s.command.preferences.terminal_leader
+        || s.show_notifications
+        || s.epic.open
+        || (s.review.open && s.review_agent_route().is_none() && s.review_tuicr_target().is_none())
+    {
+        return Vec::new();
+    }
+    let binding = |action, keys| shortcut(action, format!("Ctrl-A then {keys}"));
+    let mut rows: Vec<_> = super::leader::navigation_keys(s)
+        .into_iter()
+        .map(|(keys, action)| binding(action, keys))
+        .collect();
+    rows.extend([
+        binding("Next or previous agent", "N or P"),
+        binding("Return to the last view or space", "Ctrl-L or Ctrl-P"),
+        shortcut("Send Ctrl-A to the terminal", "Ctrl-A twice"),
+        binding("Cancel the prefix", "Esc or Ctrl-G"),
+    ]);
+    if !s.review.open || s.review_agent_route().is_some() {
+        rows.push(binding("Rename the current task or tab", ","));
+    }
+    if !s.review.open {
+        rows.extend([
+            binding("Focus another pane", "arrows or H J K L"),
+            binding("Swap with a neighboring pane", "Shift-arrow"),
+            binding("Split right or down", "% or \""),
+            binding("Zoom the active pane", "Z"),
+            binding("Open the new terminal dialog", "Shift-C"),
+            binding("Preview task cleanup", "Shift-X"),
+        ]);
+        if s.hq_worker.is_some() && !s.today.open {
+            rows.push(binding("Review a local branch in tuicr", "B"));
+        }
+        if !s.today.open {
+            rows.push(binding("Toggle Spaces and Agents", "Ctrl-B"));
+        }
+        if s.hq_worker.is_some() && super::split::has_controls(s) {
+            rows.push(binding("Start an agent in a split", "Shift-A"));
+            rows.push(binding("Open lazygit in a split", "G"));
+        }
+    }
+    for (available, action, keys) in [
+        (s.review.worker.is_some(), "Open Review", "R"),
+        (s.today.worker.is_some(), "Open Today", "T"),
+        (s.epic.worker.is_some(), "Open Epic", "E"),
+        (s.hq_worker.is_some(), "Hide on-screen toasts", "D"),
+    ] {
+        if available {
+            rows.push(binding(action, keys));
+        }
+    }
+    rows
+}
+
+fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
+    let origin = origin.unwrap_or_default();
+    let focus = || shortcut("Move focus between panes", format!("{PRIMARY}\\"));
+    if s.show_notifications {
+        return (
+            "Notifications",
+            vec![
+                shortcut("Move through notifications", "↑ ↓ or J K"),
+                shortcut("Open the notification", "Return"),
+                shortcut("Dismiss the notification", "D or Delete"),
+                shortcut("Show or hide dismissed notifications", "U"),
+                shortcut("Switch between all notifications and requests", "A"),
+            ],
+        );
+    }
+    if s.epic.open {
+        return (
+            "Epic",
+            vec![
+                focus(),
+                shortcut("Move across stories", "Arrow keys or H J K L"),
+                shortcut("Previous or next epic", "[ or ]"),
+                shortcut("Show or hide completed stories", "D"),
+                shortcut("Show or hide story details", "I"),
+                shortcut("Show or hide the epic list", "E"),
+                shortcut("Go to the driving agent", "A"),
+                shortcut("Open the story’s pull request or tracker page", "Return"),
+                shortcut("Open the story in the tracker", "O"),
+                shortcut("Open the story’s local tuicr review", "T"),
+                shortcut("Refresh story evidence", "G"),
+                shortcut("Find an epic", "/"),
+            ],
+        );
+    }
+    let find = || shortcut("Find in terminal output", format!("{PRIMARY}F"));
+    let font = || {
+        shortcut(
+            "Adjust or reset terminal text",
+            format!("{PRIMARY}+ / − / 0"),
+        )
+    };
+    let back = || shortcut("Back to Command", format!("{PRIMARY}B"));
+    if s.today.open {
+        if crate::today_ui::history_focus(origin) {
+            return (
+                "Today · Recent actions",
+                vec![
+                    focus(),
+                    shortcut("Open recent actions or undo the focused decision", "Return"),
+                    shortcut("Undo the last triage action", "U"),
+                    shortcut("Show or hide recent actions", "R"),
+                    shortcut("Return to the terminal", "Esc"),
+                    back(),
+                ],
+            );
+        }
+        if crate::today_ui::triage_focus(origin) {
+            return (
+                "Today · Triage",
+                vec![
+                    focus(),
+                    shortcut("Move through inbox items", "↑ ↓ or J K"),
+                    shortcut("Mark the item done today", "D"),
+                    shortcut("Snooze the item until tomorrow", "S"),
+                    shortcut("Snooze the item until next Monday", "Shift-S"),
+                    shortcut("Draft an agent task from the selected item", "A"),
+                    shortcut("Read the selected item in its inbox context", "E"),
+                    shortcut("Undo the last triage action", "U"),
+                    shortcut("Show or hide skim items", "F"),
+                    shortcut("Show or hide recent actions", "R"),
+                    shortcut("Return to the terminal", "Esc"),
+                    back(),
+                ],
+            );
+        }
+        let rows = vec![
+            focus(),
+            shortcut("Previous or next date", "P or N"),
+            shortcut("Refresh the selected brief", "R in Brief"),
+            shortcut("Select a visible terminal tab", format!("{PRIMARY}1–9")),
+            shortcut("New terminal in this space", format!("{PRIMARY}T")),
+            shortcut(
+                "Split terminal right or down",
+                format!("{PRIMARY}D or {PRIMARY}{ALT}D"),
+            ),
+            shortcut(
+                "Focus another terminal pane",
+                format!("{PRIMARY}{ALT}↑ ↓ ← →"),
+            ),
+            find(),
+            font(),
+            back(),
+        ];
+        return ("Today", rows);
+    }
+    if s.review.open {
+        if origin == "review-tuicr-input" || origin.starts_with("review-agent-terminal/") {
+            return (
+                "Review · Terminal",
+                vec![
+                    find(),
+                    shortcut("Copy selected terminal text", format!("{PRIMARY}C")),
+                    shortcut("Paste into the focused terminal", format!("{PRIMARY}V")),
+                    shortcut(
+                        "Cycle focus through visible Review panes",
+                        format!("{PRIMARY}\\"),
+                    ),
+                    back(),
+                ],
+            );
+        }
+        if s.review.is_local_diff() {
+            let mut rows = vec![
+                focus(),
+                shortcut("Find in patch", format!("{PRIMARY}F")),
+                shortcut("Jump to a changed file", format!("{PRIMARY}P")),
+                shortcut("Move between code lines", "↑ ↓ in diff"),
+                shortcut(
+                    "Move between hunks or files",
+                    "J K for hunks · N P for files",
+                ),
+                shortcut("Copy highlighted location or file path", "Y in diff"),
+                shortcut("Copy the line with its Git context", "? in diff"),
+                shortcut("Copy the selected hunk for an agent", "! in diff"),
+                shortcut("Refresh the Git patch", "G in diff"),
+            ];
+            if s.review.worktree_editor_target().is_some() {
+                rows.push(shortcut(
+                    "Open the working-copy line in an editor",
+                    "E in diff",
+                ));
+            }
+            rows.push(back());
+            return ("Git patch", rows);
+        }
+        return (
+            "Review · Queue and patch",
+            vec![
+                shortcut("Move through the Review queue", "↑ ↓ or J K"),
+                shortcut(
+                    "Jump to an adjacent Review lane",
+                    "Tab, Shift-Tab, ← → or H L",
+                ),
+                shortcut("Open the focused Review row", "Return or double-click"),
+                shortcut("Focus the first search result", "Return in the filter"),
+                shortcut("Choose the Review queue scope", "F in the Review queue"),
+                shortcut(
+                    "Clear filters or leave the queue for the review panes",
+                    "Esc",
+                ),
+                shortcut("Open or focus tuicr", "T in the Review queue"),
+                shortcut(
+                    "Focus the selected pull request’s agent",
+                    "A in the Review queue",
+                ),
+                shortcut("Start a review agent", "R for quick · Shift-R for detailed"),
+                shortcut("Open the native patch", "Shift-D in the Review queue"),
+                shortcut("Mark new PR feedback seen", "D in the Review queue"),
+                shortcut(
+                    "Snooze or restore the Team PR",
+                    "S or Shift-S in the Review queue",
+                ),
+                shortcut("Copy the review reference", "C in the Review queue"),
+                shortcut(
+                    "Cycle focus through visible Review panes",
+                    format!("{PRIMARY}\\"),
+                ),
+                shortcut(
+                    "Copy selected text from a Review terminal",
+                    format!("{PRIMARY}C"),
+                ),
+                shortcut(
+                    "Find in the focused terminal or diff",
+                    format!("{PRIMARY}F"),
+                ),
+                shortcut("Jump to a changed file", format!("{PRIMARY}P")),
+                shortcut(
+                    "Move through changed files in the file rail",
+                    "↑ ↓ or Home End",
+                ),
+                shortcut("Open the focused changed file", "Return in the file rail"),
+                shortcut("Move between code lines", "↑ ↓ in diff"),
+                shortcut(
+                    "Jump between hunks or files",
+                    "J K for hunks · N P for files",
+                ),
+                shortcut("Copy highlighted location or file path", "Y in diff"),
+                shortcut("Mark the PR file viewed or unviewed", "V in diff"),
+                shortcut("Move to the next unviewed PR file", "U in diff"),
+                shortcut("Jump between open discussions", "[ and ] in diff"),
+                shortcut("Draft a note for the highlighted line", "C in diff"),
+                shortcut("Open local review drafts", "D in diff"),
+                shortcut("Resume an archived conversation", "R in drafts"),
+                shortcut("Ask about the selected line or hunk", "A in diff"),
+                shortcut("Show or hide agent questions", "Q in diff"),
+                shortcut("Cycle automatic, split, and stacked layouts", "S in diff"),
+                shortcut("Toggle line wrapping", "W in diff"),
+                shortcut(
+                    "Toggle linked changes and the full patch",
+                    "L in a report diff",
+                ),
+                shortcut("Copy linked changes", "Shift-C in a report diff"),
+                shortcut("Copy PR and code context for the agent", "? in diff"),
+                shortcut("Copy the selected hunk for an agent", "! in diff"),
+                shortcut("Refresh the PR patch", "G in diff"),
+                back(),
+            ],
+        );
+    }
+    if origin == "inspector-pulls"
+        || origin.starts_with("inspector-pr/")
+        || origin.starts_with("inspector-pr-")
+    {
+        return (
+            "Command · Pull requests",
+            vec![
+                shortcut("Move between pull requests", "↑ ↓ or J K"),
+                shortcut("Open the focused PR in Review", "Return"),
+                shortcut("Mark new feedback on your PR seen", "D"),
+                shortcut("Open the focused PR on GitHub", "O"),
+                shortcut("Refresh the focused PR’s details", "G"),
+                shortcut("Return to the task sidebar", "Esc, ← or H"),
+            ],
+        );
+    }
+    if origin == "inspector-activity"
+        || origin.starts_with("question-")
+        || origin.starts_with("attention-")
+        || origin.starts_with("standing-agent/")
+        || origin.starts_with("wait-card/")
+        || origin.starts_with("wait-return/")
+        || origin.starts_with("wait-review/")
+    {
+        return (
+            "Command · Attention",
+            vec![
+                shortcut("Move through requests, waits and updates", "↑ ↓ or J K"),
+                shortcut("Show the focused task", "Return"),
+                shortcut("Copy the focused request and its options", "Y"),
+                shortcut("Resolve the focused question or approval", "X or Delete"),
+                shortcut("Switch between this task and all agents", "A"),
+                shortcut("Move focus between panes", format!("{PRIMARY}\\")),
+            ],
+        );
+    }
+    let mut rows = vec![
+        shortcut("Select a visible terminal tab", format!("{PRIMARY}1–9")),
+        shortcut("Toggle shells across spaces", format!("{PRIMARY}{ALT}T")),
+        shortcut(
+            "Previous or next tab",
+            if cfg!(target_os = "macos") {
+                format!("{PRIMARY}⇧[ or ]")
+            } else {
+                format!("{PRIMARY}[ or ]")
+            },
+        ),
+        shortcut("Move focus between panes", format!("{PRIMARY}\\")),
+        shortcut("Move within Spaces and Agents", "↑ ↓ or J K"),
+        shortcut("Preview a task or its pull requests", "→ in Agents"),
+        shortcut("Reorder a space, shell or task", "Shift-↑ ↓"),
+        shortcut("Switch between Spaces and Agents", "Tab"),
+        shortcut("Park or return to the focused task", "W or U in sidebar"),
+        shortcut("Open the focused task’s pending request", "A in sidebar"),
+        shortcut("Preview cleanup for the focused task", "Shift-X in sidebar"),
+        shortcut("Show the focused task’s pull requests", "P in sidebar"),
+        shortcut("Open the focused agent’s epic", "E in Agents"),
+        shortcut("Open the focused agent’s review", "Shift-R in Agents"),
+        shortcut("Toggle Spaces and Agents", format!("{PRIMARY}{ALT}S")),
+        shortcut("Toggle the inspector", format!("{PRIMARY}I")),
+        shortcut(
+            "Hide or restore both side panels",
+            format!("{PRIMARY}{ALT}\\"),
+        ),
+        shortcut("Choose an inspector tab", "← → or Home End"),
+        find(),
+        font(),
+        shortcut("Open a repository", format!("{PRIMARY}P")),
+        shortcut("New space or terminal", format!("{PRIMARY}N or {PRIMARY}T")),
+        shortcut(
+            "Split terminal right or down",
+            format!("{PRIMARY}D or {PRIMARY}{ALT}D"),
+        ),
+        shortcut(
+            "Focus another terminal pane",
+            format!("{PRIMARY}{ALT}↑ ↓ ← →"),
+        ),
+        shortcut(
+            "Zoom or restore a split pane",
+            format!("{PRIMARY}{ALT}Return"),
+        ),
+        shortcut("Pin or unpin a terminal", format!("{PRIMARY}{ALT}J")),
+        shortcut("Reorder a focused task", format!("{ALT}↑ or {ALT}↓")),
+    ];
+    if cfg!(target_os = "macos") {
+        rows.push(shortcut("Swap with a neighboring pane", "⌘⌥⇧↑ ↓ ← →"));
+    }
+    if s.hq_worker.is_some() {
+        rows.push(shortcut(
+            "Start a Claude or Codex task",
+            format!("{PRIMARY}L"),
+        ));
+    }
+    ("Command", rows)
+}
+
+fn normalized(value: &str) -> String {
+    let mut words = String::new();
+    let mut glyphs = value.chars().peekable();
+    while let Some(glyph) = glyphs.next() {
+        match glyph {
+            '⌘' => words.push_str(" command "),
+            '⌃' => words.push_str(" control "),
+            '⌥' => words.push_str(" alt "),
+            '⇧' => words.push_str(" shift "),
+            '←' => words.push_str(" left "),
+            '→' => words.push_str(" right "),
+            '↑' => words.push_str(" up "),
+            '↓' => words.push_str(" down "),
+            '[' => words.push_str(" left bracket "),
+            ']' => words.push_str(" right bracket "),
+            '/' => words.push_str(" slash "),
+            '\\' => words.push_str(" backslash "),
+            '?' => words.push_str(" question mark "),
+            '%' => words.push_str(" percent "),
+            '"' => words.push_str(" quote "),
+            ',' => words.push_str(" comma "),
+            ':' => words.push_str(" colon "),
+            '−' => words.push_str(" minus "),
+            '+' if glyphs.peek().is_none_or(|next| next.is_whitespace()) => {
+                words.push_str(" plus ");
+            }
+            glyph if glyph.is_alphanumeric() => words.extend(glyph.to_lowercase()),
+            _ => words.push(' '),
+        }
+    }
+    words
+        .split_whitespace()
+        .map(|word| match word {
+            "cmd" => "command",
+            "ctrl" => "control",
+            "opt" | "option" => "alt",
+            "esc" => "escape",
+            _ => word,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+impl Shortcut {
+    fn matches(&self, query: &str, chord: bool) -> bool {
+        if query.is_empty() {
+            return true;
+        }
+        let keys = normalized(&self.keys);
+        if chord {
+            return format!(" {keys} ").contains(&format!(" {query} "));
+        }
+        let action = normalized(self.action);
+        query.split_whitespace().all(|word| {
+            if word.len() > 1 && action.contains(word) {
+                return true;
+            }
+            keys.split_whitespace().any(|key| key == word)
+        })
+    }
+
+    fn row(self) -> El {
+        row()
+            .h(27.0)
+            .w_full()
+            .gap(14.0)
+            .items_center()
+            .child(
+                text(self.action)
+                    .font(font(12.0, 500.0))
+                    .color(color(theme::TEXT))
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate()
+                    .help_when_truncated(self.action),
+            )
+            .child(
+                text(self.keys)
+                    .font(font(11.0, 550.0).mono())
+                    .color(color(theme::ACCENT)),
+            )
+    }
+}
+
+fn section(title: &str, shortcuts: Vec<Shortcut>, query: &str, chord: bool) -> Option<(El, usize)> {
+    let rows: Vec<_> = shortcuts
+        .into_iter()
+        .filter(|row| row.matches(query, chord))
+        .collect();
+    (!rows.is_empty()).then(|| {
+        let count = rows.len();
+        let content = col()
+            .w_full()
+            .gap(3.0)
+            .child(label(title).color(color(theme::ACCENT)))
+            .children(rows.into_iter().map(Shortcut::row));
+        (content, count)
+    })
+}
+
+fn page(_: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let amount = match event.key {
+        Key::PageDown => 1,
+        Key::PageUp => -1,
+        _ => return false,
+    };
+    tx.scroll_page(RESULTS, amount);
+    tx.live_only();
+    true
+}
+
+pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
+    let dialog = s.command.shortcuts.as_ref()?;
+    let query = normalized(&dialog.query.text);
+    let chord = dialog.query.text.contains('+')
+        || query
+            .split_whitespace()
+            .any(|word| matches!(word, "control" | "command" | "alt" | "shift"));
+    let (workspace, local) = context(s, dialog.origin.as_ref().map(|(key, _)| key.as_str()));
+    let sections: Vec<_> = [
+        section(workspace, local, &query, chord),
+        section("Ctrl-A prefix", prefix(s), &query, chord),
+        section("Global", common(s), &query, chord),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let matches: usize = sections.iter().map(|(_, count)| count).sum();
+    let (width, height) = cx
+        .layout_with("root", |rect| (rect[2], rect[3]))
+        .unwrap_or((640.0, 640.0));
+    let compact = width < 560.0;
+    let max_results = (height - if compact { 220.0 } else { 184.0 }).clamp(72.0, 464.0);
+    let results_height = (30 * matches + 36 * sections.len() + 24) as f32;
+    let contents = if sections.is_empty() {
+        col()
+            .w_full()
+            .padding(13.0)
+            .child(label("No matching shortcuts"))
+    } else {
+        col()
+            .w_full()
+            .padding(13.0)
+            .gap(14.0)
+            .children(sections.into_iter().map(|(content, _)| content))
+    };
+    let mut filter_row = row()
+        .gap(8.0)
+        .w_full()
+        .px(13.0)
+        .h(46.0)
+        .items_center()
+        .child(
+            text_input(&dialog.query, font(13.0, 500.0))
+                .key(INPUT)
+                .role("searchbox")
+                .label("Find a shortcut")
+                .single_line()
+                .h(32.0)
+                .px(9.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .radius(5.0)
+                .border(1.0, color(theme::BORDER))
+                .fill(color(theme::PANEL))
+                .color(color(theme::TEXT))
+                .placeholder("Find an action or key combination…", color(theme::MUTED))
+                .on_edit(|s: &mut State| {
+                    &mut s
+                        .command
+                        .shortcuts
+                        .as_mut()
+                        .expect("shortcuts are open")
+                        .query
+                })
+                .on_input_key(page),
+        );
+    if !dialog.query.text.is_empty() {
+        filter_row = filter_row.child(button("clear-shortcut-filter", "Clear", |s, tx| {
+            if let Some(dialog) = &mut s.command.shortcuts {
+                dialog.query = TextEdit::new("");
+                tx.focus(INPUT, false);
+            }
+        }));
+    }
+    filter_row = filter_row.child(super::ui_scale::controls(s));
+    let title = text("Keyboard shortcuts")
+        .font(font(15.0, 650.0))
+        .color(color(theme::TEXT))
+        .grow(1.0)
+        .min_w(0.0)
+        .truncate();
+    let close = button("close-shortcuts", "Close", toggle);
+    let settings = row()
+        .gap(8.0)
+        .items_center()
+        .child(super::leader::setting(s))
+        .child(
+            chrome_button(
+                "panel-key-hints",
+                "Panel hints",
+                s.command.panel_hints(),
+                |s, _| {
+                    let visible = !s.command.panel_hints();
+                    super::CommandView::change(s, move |prefs| prefs.panel_hints = visible);
+                },
+            )
+            .checked(s.command.panel_hints())
+            .help("Show shortcut hints at the bottom of workspace panes"),
+        )
+        .children((!s.demo).then(|| crate::journal::setting(s)));
+    let heading = row().h(45.0).px(13.0).gap(10.0).items_center().child(title);
+    let heading = if compact {
+        col()
+            .child(heading.child(close))
+            .child(settings.h(36.0).px(13.0))
+    } else {
+        heading.child(settings).child(close)
+    };
+    Some(
+        col()
+            .key("shortcuts-overlay")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .fill(Color::BLACK.alpha(0.54))
+            .pt(76.0)
+            .px(12.0)
+            .items_center()
+            .child(
+                col()
+                    .key("shortcuts-dialog")
+                    .w_full()
+                    .max_w(568.0)
+                    .role("dialog")
+                    .label("Keyboard shortcuts")
+                    .modal_tx(true, toggle)
+                    .radius(10.0)
+                    .border(1.0, color(theme::BORDER))
+                    .fill(color(theme::CHROME))
+                    .child(heading)
+                    .child(divider())
+                    .child(filter_row)
+                    .child(divider())
+                    .child(
+                        col()
+                            .key(RESULTS)
+                            .w_full()
+                            .h(results_height.clamp(72.0, max_results))
+                            .scroll(ScrollSpec {
+                                stick_bottom: false,
+                            })
+                            .child(contents),
+                    ),
+            ),
+    )
+}

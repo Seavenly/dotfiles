@@ -1,0 +1,225 @@
+#include "local_html.m"
+
+@interface ReportFixtureHost : NSView
+@end
+
+@implementation ReportFixtureHost
+- (BOOL)acceptsFirstResponder { return YES; }
+@end
+
+static NSWindow *testWindow;
+static NSString *resultPath;
+static NSUInteger attempts;
+typedef NS_ENUM(NSUInteger, Stage) {
+    FindingAnchor, FirstReviewLink, RestoredReviewLink, OpenAppendix, RepublishedAppendix,
+    BlockForeignReport, ReboundReport, BackToFinding, OpenBrowserDetails, FindMatch,
+    FindNoMatch, ReloadBrowserDetails, BackToBrowserIndex, BlockForeignSite
+};
+static Stage stage;
+static NSUInteger blockedAt;
+static NSString *const expected = @"rune-review?pr=sample%2Falpha%2342&file=src%2Fpatch%20sample.rs&line=7&side=old";
+
+static void finish(NSString *message, BOOL passed) {
+    [message writeToFile:resultPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    exit(passed ? 0 : 1);
+}
+
+static void clickLink(double y) {
+    NSPoint local = NSMakePoint(70, web.isFlipped ? y : NSHeight(web.bounds) - y);
+    NSPoint point = [web convertPoint:local toView:nil];
+    NSTimeInterval when = NSProcessInfo.processInfo.systemUptime;
+    NSEvent *down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:point
+        modifierFlags:0 timestamp:when windowNumber:testWindow.windowNumber context:nil
+        eventNumber:1 clickCount:1 pressure:1];
+    NSEvent *up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:point
+        modifierFlags:0 timestamp:when + 0.03 windowNumber:testWindow.windowNumber context:nil
+        eventNumber:2 clickCount:1 pressure:0];
+    if (attempts < 24) {
+        [testWindow sendEvent:down];
+        [testWindow sendEvent:up];
+    } else {
+        [web mouseDown:down];
+        [web mouseUp:up];
+    }
+}
+
+int main(void) {
+    @autoreleasepool {
+        NSURL *fixture = NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent;
+        resultPath = [fixture URLByAppendingPathComponent:@"result.txt"].path;
+        NSString *url = [NSString stringWithContentsOfURL:[fixture URLByAppendingPathComponent:@"url.txt"]
+            encoding:NSUTF8StringEncoding error:NULL];
+        NSString *rebound = [NSString stringWithContentsOfURL:[fixture URLByAppendingPathComponent:@"rebound.txt"]
+            encoding:NSUTF8StringEncoding error:NULL];
+        if (!url.length || !rebound.length) return 2;
+        NSNumber *newPort = [NSURL URLWithString:rebound].port;
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        testWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(150, 150, 440, 250)
+            styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+        testWindow.contentView = [[ReportFixtureHost alloc] initWithFrame:NSMakeRect(0, 0, 440, 250)];
+        testWindow.title = @"Rune report bridge smoke check";
+        testWindow.alphaValue = 0.01;
+        testWindow.releasedWhenClosed = NO;
+        [testWindow orderFrontRegardless];
+        rune_html_attach((__bridge void *)testWindow.contentView);
+        rune_html_layout(0, 0, 440, 250);
+        rune_html_open_url(url.UTF8String);
+        [NSTimer scheduledTimerWithTimeInterval:0.15 repeats:YES block:^(NSTimer *timer) {
+            attempts++;
+            if (attempts >= 125 || status == HTMLFailed || status == HTMLMissing) {
+                finish([NSString stringWithFormat:@"Failed during step %lu (HTML status %d)",
+                    (unsigned long)stage, status], NO);
+            }
+            if (status != HTMLReady) return;
+            if (stage == FindingAnchor && [web.URL.fragment isEqualToString:@"finding"]) {
+                stage = FirstReviewLink;
+            }
+            if (stage == OpenAppendix && [web.URL.path hasSuffix:@"/details/build notes.html"]) {
+                if (!rune_html_showing_subpage()) finish(@"The appendix lost its report scope", NO);
+                NSURL *appendix = web.URL;
+                NSUInteger before = generation;
+                rune_html_set_covered(1);
+                rune_html_layout(0, 0, 375, 220);
+                if (!web.hidden || !visible || status != HTMLReady || generation != before) {
+                    finish(@"Opening the notification center showed or discarded the report", NO);
+                }
+                rune_html_set_covered(0);
+                rune_html_layout(0, 0, 440, 250);
+                if (web.hidden || ![web.URL isEqual:appendix] || generation != before) {
+                    finish(@"Closing the notification center lost the appendix or reloaded it", NO);
+                }
+                stage = RepublishedAppendix;
+                rune_html_open_url(url.UTF8String);
+                return;
+            }
+            if (stage == BlockForeignReport && attempts >= blockedAt + 5) {
+                if (![web.URL.path hasSuffix:@"/details/build notes.html"]) {
+                    finish(@"The report navigated outside its own pages", NO);
+                }
+                stage = ReboundReport;
+                rune_html_open_url(rebound.UTF8String);
+                return;
+            }
+            if (stage == ReboundReport) {
+                if (![web.URL.port isEqual:newPort] || !rune_html_showing_subpage() || !rune_html_can_go_back()) {
+                    finish(@"Rebinding the report lost its appendix or Back entry", NO);
+                }
+                stage = BackToFinding;
+                rune_html_go_back();
+                return;
+            }
+            if (stage == BackToFinding && samePage(web.URL, document) && !rune_html_showing_subpage()) {
+                if (![web.URL.port isEqual:newPort] || ![web.URL.fragment isEqualToString:@"finding"] ||
+                    rune_html_can_go_back()) {
+                    finish(@"Back lost the previous report page, anchor, or updated port", NO);
+                }
+                NSURL *browser = [NSURL URLWithString:@"/browser/index.html?from=terminal" relativeToURL:web.URL].absoluteURL;
+                rune_html_hide();
+                if (!web.hidden || document || status != HTMLEmpty) {
+                    finish(@"Leaving the report did not release its document", NO);
+                }
+                stage = OpenBrowserDetails;
+                rune_html_open_web(browser.absoluteString.UTF8String);
+                rune_html_layout(0, 0, 440, 250);
+                return;
+            }
+            if (stage == OpenBrowserDetails && [web.URL.path isEqualToString:@"/browser/detail.html"]) {
+                if (![web.URL.query isEqualToString:@"via=redirect"] || !rune_html_can_go_back()) {
+                    finish(@"Same-origin navigation lost the selected page or its Back entry", NO);
+                }
+                uint8_t bytes[4096];
+                size_t count = rune_html_page_url(bytes, sizeof(bytes));
+                NSString *address = [[NSString alloc] initWithBytes:bytes length:count encoding:NSUTF8StringEncoding];
+                if (![address isEqualToString:web.URL.absoluteString]) {
+                    finish(@"Copying the Browser address lost the current page", NO);
+                }
+                count = rune_html_page_title(bytes, sizeof(bytes));
+                NSString *title = [[NSString alloc] initWithBytes:bytes length:count encoding:NSUTF8StringEncoding];
+                if (![title isEqualToString:@"Build details"]) {
+                    finish(@"The Browser title did not follow the selected page", NO);
+                }
+                if (!rune_html_focus_page()) finish(@"The Browser could not focus the page", NO);
+                NSEvent *findKey = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                    location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand
+                    timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:testWindow.windowNumber
+                    context:nil characters:@"f" charactersIgnoringModifiers:@"f" isARepeat:NO keyCode:3];
+                if (handleBrowserKey(findKey) || rune_html_take_shortcut() != BrowserFind ||
+                    testWindow.firstResponder != testWindow.contentView) {
+                    finish(@"Find did not hand keyboard focus from the page to Rune", NO);
+                }
+                stage = FindMatch;
+                rune_html_find("Build identifier", 0);
+                return;
+            }
+            if (stage == FindMatch && rune_html_find_status() != FindSearching) {
+                if (rune_html_find_status() != FindFound) finish(@"Browser find missed visible text", NO);
+                stage = FindNoMatch;
+                rune_html_find("not present anywhere in this fixture", 1);
+                return;
+            }
+            if (stage == FindNoMatch && rune_html_find_status() != FindSearching) {
+                if (rune_html_find_status() != FindMissing) finish(@"Browser find reported a false match", NO);
+                rune_html_find("Build identifier", 0);
+                rune_html_cancel_find();
+                stage = ReloadBrowserDetails;
+                rune_html_reload();
+                return;
+            }
+            if (stage == ReloadBrowserDetails && [web.URL.path isEqualToString:@"/browser/detail.html"]) {
+                if (rune_html_find_status() != FindIdle) finish(@"A stale find result survived reload", NO);
+                stage = BackToBrowserIndex;
+                rune_html_go_back();
+                return;
+            }
+            if (stage == BackToBrowserIndex && [web.URL.path isEqualToString:@"/browser/index.html"]) {
+                if (![web.URL.query isEqualToString:@"from=terminal"] || rune_html_can_go_back()) {
+                    finish(@"Back did not restore the original terminal URL", NO);
+                }
+                stage = BlockForeignSite;
+                blockedAt = attempts;
+                clickLink(77);
+                return;
+            }
+            if (stage == BlockForeignSite && attempts >= blockedAt + 6) {
+                if (![web.URL.path isEqualToString:@"/browser/index.html"]) {
+                    finish(@"The Browser preview navigated outside its origin", NO);
+                }
+                finish(@"PASS WebKit preserved report links, appendix and anchor across rebinding, and restored the Browser URL after redirect and Find", YES);
+            }
+            uint8_t content[4096];
+            size_t size = rune_html_take_review_link(content, sizeof(content));
+            if (size) {
+                NSString *fragment = [[NSString alloc] initWithBytes:content length:size encoding:NSUTF8StringEncoding];
+                if (stage < FirstReviewLink || ![fragment isEqualToString:expected]) {
+                    finish(@"Unexpected fragment from the report", NO);
+                }
+                if (stage == FirstReviewLink) {
+                    NSUInteger before = generation;
+                    rune_html_park();
+                    if (!web.hidden || visible || status != HTMLReady || before != generation) {
+                        finish(@"Parking discarded the report or did not hide it", NO);
+                    }
+                    if (rune_html_focus_page()) finish(@"A parked report took keyboard focus", NO);
+                    rune_html_layout(0, 0, 440, 250);
+                    if (!rune_html_focus_page()) {
+                        finish(@"The restored report could not take keyboard focus after layout", NO);
+                    }
+                    stage = RestoredReviewLink;
+                } else if (stage == RestoredReviewLink) {
+                    stage = OpenAppendix;
+                    return;
+                } else if (stage == RepublishedAppendix && [web.URL.path hasSuffix:@"/details/build notes.html"]) {
+                    stage = BlockForeignReport;
+                    blockedAt = attempts;
+                    clickLink(80);
+                    return;
+                }
+            }
+            if (attempts % 6 == 0 && stage < BlockForeignReport) clickLink(stage == OpenAppendix ? 80 : 28);
+            if (attempts % 6 == 0 && stage == OpenBrowserDetails) clickLink(28);
+        }];
+        [NSApp run];
+    }
+    return 0;
+}

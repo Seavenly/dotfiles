@@ -1,0 +1,741 @@
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Component, Path},
+    time::{Duration, Instant},
+};
+
+use rune::{Color, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
+use rune_rex_prototype::{
+    backend::Target,
+    repos,
+    worker::{Command, Connection, ShellPlace},
+};
+use tokio::sync::oneshot::{self, error::TryRecvError};
+
+use super::{Catalog, CommandView, finder, inspector};
+use crate::{
+    State,
+    ui::{button, color, divider, font, label},
+};
+
+const INPUT: &str = "repo-picker-input";
+const RESULTS: &str = "repo-picker-results";
+
+#[derive(Default)]
+pub(super) struct Repositories {
+    pub worker: Option<repos::Worker>,
+    pub dialog: Option<Dialog>,
+    paths: Vec<String>,
+    home: Option<String>,
+    next_read: Option<Instant>,
+    loading: bool,
+    warning: Option<String>,
+    pending: Option<Pending>,
+    generation: u64,
+}
+
+struct Pending {
+    path: String,
+    reply: oneshot::Receiver<Result<Target, String>>,
+    from: OpenFrom,
+}
+
+enum OpenFrom {
+    Picker(u64),
+    Git {
+        epoch: u64,
+        target: Target,
+        root: String,
+    },
+}
+
+#[derive(Default)]
+pub(super) struct Dialog {
+    query: TextEdit,
+    selected: Option<(String, String)>,
+    error: Option<String>,
+    for_launch: bool,
+    return_focus: Option<&'static str>,
+}
+
+#[derive(Clone)]
+struct Candidate {
+    path: String,
+    target: Option<Target>,
+    typed: bool,
+}
+
+impl Candidate {
+    fn name(&self) -> &str {
+        Path::new(&self.path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(&self.path)
+    }
+
+    fn key(&self) -> String {
+        format!("repo-picker-result/{}", self.path)
+    }
+}
+
+pub(super) fn toggle(s: &mut State, tx: &mut Tx) {
+    if s.command.repositories.dialog.is_some() {
+        close(s, tx);
+        return;
+    }
+    show(s, tx, None);
+}
+
+pub(super) fn from_sidebar(s: &mut State, tx: &mut Tx, anchor: &'static str) {
+    show(s, tx, Some(anchor));
+}
+
+fn show(s: &mut State, tx: &mut Tx, return_focus: Option<&'static str>) {
+    if matches!(s.snapshot.connection, Connection::Online(_)) {
+        s.hide_report();
+        let return_focus = return_focus.or_else(|| s.take_active_menu_trigger());
+        crate::journal::open_overlay(
+            s,
+            crate::journal::Overlay::Repositories,
+            return_focus.or_else(|| tx.focused()),
+        );
+        s.command.repositories.open(false, return_focus);
+        tx.focus(INPUT, false);
+    }
+}
+
+pub(super) fn for_launch(s: &mut State, tx: &mut Tx) {
+    if !s.launch.pending {
+        crate::journal::open_overlay(s, crate::journal::Overlay::Repositories, tx.focused());
+        s.command.repositories.open(true, None);
+        tx.focus(INPUT, false);
+    }
+}
+
+fn close(s: &mut State, tx: &mut Tx) {
+    if let Some(dialog) = s.command.repositories.dialog.take() {
+        crate::journal::close_overlay(s, crate::journal::Overlay::Repositories, false);
+        if dialog.for_launch {
+            tx.focus("launch-cwd", false);
+        } else if let Some(key) = dialog.return_focus {
+            tx.focus_when_shown(key, tx.by_keys());
+        }
+    }
+}
+
+pub(super) fn rescan(s: &mut State) {
+    s.command.repositories.request(true);
+}
+
+impl Repositories {
+    fn open(&mut self, for_launch: bool, return_focus: Option<&'static str>) {
+        self.generation = self.generation.wrapping_add(1);
+        self.dialog = Some(Dialog {
+            for_launch,
+            return_focus,
+            ..Dialog::default()
+        });
+        self.request(false);
+    }
+
+    fn request(&mut self, force: bool) {
+        if let Some(worker) = &self.worker {
+            match worker.request(force) {
+                Ok(()) => self.loading = true,
+                Err(error) => {
+                    self.loading = false;
+                    self.warning = Some(error.to_string());
+                }
+            }
+            self.next_read = None;
+        }
+    }
+
+    fn poll(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        if let Some(worker) = &self.worker {
+            for listing in worker.drain() {
+                changed = true;
+                match listing {
+                    Ok(listing) => {
+                        self.paths = listing.paths;
+                        self.home = listing.home;
+                        self.warning = listing.warning;
+                        self.loading = listing.scanning;
+                        self.next_read = listing
+                            .scanning
+                            .then(|| Instant::now() + Duration::from_millis(350));
+                    }
+                    Err(error) => {
+                        self.warning = Some(error);
+                        self.loading = false;
+                        self.next_read = None;
+                    }
+                }
+            }
+        }
+        let now = Instant::now();
+        if self.dialog.is_some()
+            && let Some(next) = self.next_read
+        {
+            if next <= now {
+                self.request(false);
+            } else {
+                tx.wake_after(next.saturating_duration_since(now));
+            }
+        }
+        changed
+    }
+}
+
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let changed = s.command.repositories.poll(tx);
+    let Some(pending) = &mut s.command.repositories.pending else {
+        return changed;
+    };
+    let result = match pending.reply.try_recv() {
+        Ok(result) => result,
+        Err(TryRecvError::Empty) => return changed,
+        Err(TryRecvError::Closed) => {
+            Err("The Rex connection closed while opening the project.".into())
+        }
+    };
+    let pending = s
+        .command
+        .repositories
+        .pending
+        .take()
+        .expect("Workspace request completed");
+    let waiting_here = match &pending.from {
+        OpenFrom::Picker(generation) => {
+            s.command.repositories.dialog.is_some()
+                && s.command.repositories.generation == *generation
+        }
+        OpenFrom::Git {
+            epoch,
+            target,
+            root,
+        } => {
+            s.snapshot.connection_epoch == *epoch
+                && s.snapshot.selected.as_ref() == Some(target)
+                && inspector::showing_git(s)
+                && s.command.worktree.listing_root() == Some(root)
+                && super::showing_shell_workspace(s)
+        }
+    };
+    match result {
+        Ok(target) => {
+            CommandView::remember_workspace(s, pending.path, &target.session);
+            if waiting_here {
+                if matches!(pending.from, OpenFrom::Picker(_)) {
+                    s.command.repositories.dialog = None;
+                    crate::journal::close_overlay(s, crate::journal::Overlay::Repositories, true);
+                }
+                s.open_terminal(&target, tx);
+            }
+        }
+        Err(error) => {
+            if waiting_here
+                && matches!(pending.from, OpenFrom::Picker(_))
+                && let Some(dialog) = &mut s.command.repositories.dialog
+            {
+                dialog.error = Some(error);
+            } else {
+                s.notice = error;
+            }
+        }
+    }
+    true
+}
+
+fn absolute(path: &str) -> Option<&str> {
+    let path = path.trim_end_matches('/');
+    let parts = Path::new(path);
+    (parts.is_absolute()
+        && !path.contains('\0')
+        && !parts.components().any(|part| part == Component::ParentDir))
+    .then_some(path)
+}
+
+fn candidates(s: &State, query: &str) -> Vec<Candidate> {
+    let catalog = Catalog::new(s);
+    let prefs = &s.command.preferences;
+    let opened = &prefs.repo_sessions;
+    let pinned: HashMap<_, _> = prefs
+        .pinned_repositories
+        .iter()
+        .enumerate()
+        .filter_map(|(index, path)| absolute(path).map(|path| (path, index)))
+        .collect();
+    let recents: HashMap<_, _> = prefs
+        .recent_repositories
+        .iter()
+        .enumerate()
+        .filter_map(|(index, path)| absolute(path).map(|path| (path, index)))
+        .collect();
+    let mut roots: BTreeMap<_, Option<Target>> = pinned
+        .keys()
+        .chain(recents.keys())
+        .map(|&path| (path, None))
+        .collect();
+    for path in &s.command.repositories.paths {
+        if let Some(path) = absolute(path) {
+            roots.insert(path, None);
+        }
+    }
+    for (path, session) in opened {
+        if let Some(path) = absolute(path)
+            && let Some((space, tabs)) = catalog
+                .spaces
+                .iter()
+                .find(|(space, _)| &space.session_id == session)
+        {
+            roots.insert(path, catalog.space_target(s, space, tabs));
+        }
+    }
+
+    // A terminal several directories below a discovered repo belongs to that repo.
+    let known: Vec<_> = roots.keys().copied().collect();
+    let mut locations = HashMap::new();
+    for (space, tabs) in &catalog.spaces {
+        let mut matches: HashMap<_, (usize, Target)> = HashMap::new();
+        for tab in tabs {
+            let Some(folder) = absolute(tab.folder()) else {
+                continue;
+            };
+            if Some(folder) == s.command.repositories.home.as_deref() {
+                continue;
+            }
+            let repo = known
+                .iter()
+                .copied()
+                .filter(|root| Path::new(folder).starts_with(root))
+                .max_by_key(|root| root.len());
+            let path = repo.unwrap_or(folder);
+            let choice = matches.entry(path).or_insert_with(|| (0, tab.id()));
+            choice.0 += 1;
+            if tab.is_current(s)
+                || s.command.last_tab.get(&space.session_id) == Some(&tab.block.block_id)
+            {
+                choice.1 = tab.id();
+            }
+        }
+        for (path, (count, target)) in matches {
+            let best = locations.entry(path).or_insert((count, target.clone()));
+            if count > best.0 {
+                *best = (count, target);
+            }
+        }
+    }
+    for (path, (_, target)) in locations {
+        roots.entry(path).or_default().get_or_insert(target);
+    }
+
+    let lower = query.trim().to_lowercase();
+    let words: Vec<_> = lower.split_whitespace().collect();
+    let typed_path = absolute(query.trim());
+    let mut ranked = Vec::new();
+    for (path, target) in roots {
+        let candidate = Candidate {
+            path: path.to_owned(),
+            target,
+            typed: false,
+        };
+        let name = candidate.name().to_lowercase();
+        if let Some(score) = finder::match_words(
+            &words,
+            &[(&name, 0, true), (&path.to_lowercase(), 8, false)],
+        ) {
+            ranked.push((
+                (
+                    score,
+                    pinned.get(path).copied().unwrap_or(usize::MAX),
+                    recents.get(path).copied().unwrap_or(usize::MAX),
+                    candidate.target.is_none(),
+                    name,
+                ),
+                candidate,
+            ));
+        }
+    }
+    ranked.sort_by(|(a, _), (b, _)| a.cmp(b));
+    let mut results: Vec<_> = ranked.into_iter().map(|(_, candidate)| candidate).collect();
+    if let Some(path) = typed_path {
+        if let Some(index) = results.iter().position(|item| item.path == path) {
+            results[..=index].rotate_right(1);
+        } else {
+            results.insert(
+                0,
+                Candidate {
+                    path: path.to_owned(),
+                    target: None,
+                    typed: true,
+                },
+            );
+        }
+    }
+    results
+}
+
+fn choose(s: &mut State, candidate: Candidate, tx: &mut Tx) {
+    if s.command
+        .repositories
+        .dialog
+        .as_ref()
+        .is_some_and(|dialog| dialog.for_launch)
+    {
+        let label = candidate.name().to_owned();
+        s.launch.cwd.replace_text(&candidate.path);
+        if s.launch.split.is_none() {
+            s.launch.session = candidate.target.map(|target| target.session);
+            s.launch.new_session = s.launch.session.is_none();
+        }
+        s.launch.repo = Some((candidate.path, label));
+        s.command.repositories.dialog = None;
+        crate::journal::close_overlay(s, crate::journal::Overlay::Repositories, true);
+        s.launch.error = None;
+        s.focus_launch_input(tx);
+        return;
+    }
+    if s.command.repositories.pending.is_some() {
+        return;
+    }
+    if let Some(target) = candidate.target {
+        CommandView::remember_repository(s, &candidate.path);
+        s.command.repositories.dialog = None;
+        crate::journal::close_overlay(s, crate::journal::Overlay::Repositories, true);
+        s.open_terminal(&target, tx);
+    } else {
+        if let Some(dialog) = &mut s.command.repositories.dialog {
+            dialog.error = None;
+        }
+        create_workspace(
+            s,
+            candidate,
+            OpenFrom::Picker(s.command.repositories.generation),
+        );
+    }
+}
+
+fn create_workspace(s: &mut State, candidate: Candidate, from: OpenFrom) {
+    let (reply, response) = oneshot::channel();
+    let label = candidate.name().chars().take(128).collect();
+    s.command.repositories.pending = Some(Pending {
+        path: candidate.path.clone(),
+        reply: response,
+        from,
+    });
+    s.send(Command::CreateShell {
+        place: ShellPlace::NewSpace(Some(label)),
+        directory: s.exact_shell_directory(Some(candidate.path)),
+        epoch: s.snapshot.connection_epoch,
+        reply,
+    });
+}
+
+pub(super) fn opening_workspace(s: &State) -> bool {
+    s.command.repositories.pending.is_some()
+}
+
+pub(super) fn open_checkout(s: &mut State, origin: &Target, root: &str, path: &str, tx: &mut Tx) {
+    if opening_workspace(s)
+        || !matches!(s.snapshot.connection, Connection::Online(_))
+        || s.snapshot.selected.as_ref() != Some(origin)
+        || !s
+            .command
+            .worktree
+            .has_checkout(s.snapshot.connection_epoch, origin, root, path)
+    {
+        return;
+    }
+    let Some(path) = absolute(path) else { return };
+    let catalog = Catalog::new(s);
+    let existing = catalog
+        .all()
+        .find(|tab| absolute(tab.folder()) == Some(path))
+        .map(|tab| tab.id());
+    if let Some(target) = existing {
+        s.open_terminal(&target, tx);
+        return;
+    }
+    let from = OpenFrom::Git {
+        epoch: s.snapshot.connection_epoch,
+        target: origin.clone(),
+        root: root.to_owned(),
+    };
+    create_workspace(
+        s,
+        Candidate {
+            path: path.to_owned(),
+            target: None,
+            typed: false,
+        },
+        from,
+    );
+}
+
+fn toggle_pin(s: &mut State, path: &str, tx: &mut Tx) {
+    let Some(dialog) = s.command.repositories.dialog.as_mut() else {
+        return;
+    };
+    dialog.selected = Some((dialog.query.text.clone(), path.to_owned()));
+    let unpin = s
+        .command
+        .preferences
+        .pinned_repositories
+        .iter()
+        .any(|saved| saved == path);
+    let saved_path = path.to_owned();
+    CommandView::change(s, move |prefs| {
+        let index = prefs
+            .pinned_repositories
+            .iter()
+            .position(|saved| saved == &saved_path);
+        match (unpin, index) {
+            (true, Some(index)) => {
+                prefs.pinned_repositories.remove(index);
+            }
+            (false, None) => prefs.pinned_repositories.push(saved_path.clone()),
+            _ => {}
+        }
+    });
+    tx.focus(INPUT, false);
+    tx.scroll_into_view_in(RESULTS, format!("repo-picker-result/{path}"));
+}
+
+fn active(dialog: &Dialog, results: &[Candidate]) -> usize {
+    dialog
+        .selected
+        .as_ref()
+        .filter(|(query, _)| query == &dialog.query.text)
+        .and_then(|(_, path)| results.iter().position(|candidate| &candidate.path == path))
+        .unwrap_or(0)
+}
+
+fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.mods == Default::default() && matches!(event.key, Key::Up | Key::Down | Key::Enter) {
+        let Some(dialog) = &s.command.repositories.dialog else {
+            return false;
+        };
+        let mut items = candidates(s, &dialog.query.text);
+        if !items.is_empty() {
+            let index = active(dialog, &items);
+            if matches!(event.key, Key::Enter) {
+                if !tx.key_repeat() {
+                    choose(s, items.swap_remove(index), tx);
+                }
+            } else {
+                let next = if matches!(event.key, Key::Down) {
+                    (index + 1) % items.len()
+                } else {
+                    (index + items.len() - 1) % items.len()
+                };
+                let item = &items[next];
+                tx.scroll_into_view_in(RESULTS, item.key());
+                let dialog = s
+                    .command
+                    .repositories
+                    .dialog
+                    .as_mut()
+                    .expect("Repo picker is open");
+                dialog.selected = Some((dialog.query.text.clone(), item.path.clone()));
+            }
+        }
+        return true;
+    }
+    false
+}
+
+pub(crate) fn view(s: &State) -> Option<El> {
+    let repos = &s.command.repositories;
+    let dialog = repos.dialog.as_ref()?;
+    let results = candidates(s, &dialog.query.text);
+    let active = active(dialog, &results);
+    let count = results.len();
+    let mut list = col().w_full().px(8.0).py(6.0).gap(3.0);
+    for (index, item) in results.into_iter().enumerate() {
+        let pinned = s
+            .command
+            .preferences
+            .pinned_repositories
+            .iter()
+            .any(|path| path == &item.path);
+        let pin_path = item.path.clone();
+        let pin = button(
+            &format!("repo-picker-pin/{pin_path}"),
+            if pinned { "Unpin" } else { "Pin" },
+            move |s, tx| toggle_pin(s, &pin_path, tx),
+        )
+        .label(format!(
+            "{} {}",
+            if pinned { "Unpin" } else { "Pin" },
+            item.name()
+        ))
+        .h(25.0)
+        .px(7.0)
+        .fill(color(if pinned {
+            crate::theme::SELECTED
+        } else {
+            crate::theme::FIELD
+        }));
+        let detail = if item.target.is_some() {
+            "Open space"
+        } else if item.typed {
+            "Open folder"
+        } else {
+            "New space"
+        };
+        list = list.child(
+            row()
+                .key(item.key())
+                .role("button")
+                .label(format!("{} · {}", item.name(), detail))
+                .w_full()
+                .h(39.0)
+                .px(9.0)
+                .gap(12.0)
+                .items_center()
+                .radius(5.0)
+                .focusable(true)
+                .fill(color(if active == index {
+                    crate::theme::SELECTED
+                } else {
+                    crate::theme::CHROME
+                }))
+                .hover(color(crate::theme::SELECTED))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(3.0)
+                        .child(
+                            text(item.name())
+                                .font(font(12.0, 650.0))
+                                .color(color("#edf2fa"))
+                                .truncate(),
+                        )
+                        .child(
+                            text(&item.path)
+                                .font(font(10.0, 450.0).mono())
+                                .color(color("#adb9cd"))
+                                .truncate(),
+                        ),
+                )
+                .child(label(detail))
+                .child(pin)
+                .on_press_tx(move |s, tx| choose(s, item.clone(), tx)),
+        );
+    }
+    if count == 0 {
+        list = list.child(
+            row()
+                .h(46.0)
+                .px(8.0)
+                .items_center()
+                .child(label(if repos.loading {
+                    "Looking for repositories on the Rex host…"
+                } else if dialog.query.text.trim().is_empty() {
+                    "Enter a folder on the Rex host"
+                } else {
+                    "No matching repositories"
+                })),
+        );
+    }
+    let mut controls = row()
+        .h(43.0)
+        .px(12.0)
+        .gap(8.0)
+        .items_center()
+        .child(label(
+            if repos.pending.as_ref().is_some_and(
+                |pending| matches!(pending.from, OpenFrom::Picker(id) if id == repos.generation),
+            ) {
+                "Opening workspace…"
+            } else {
+                "↑ ↓ Move     Return Go     Esc Close"
+            },
+        ))
+        .child(el().grow(1.0));
+    if repos.worker.is_some() {
+        controls = controls.child(
+            button("repo-picker-refresh", "Rescan", |s, _| {
+                s.command.repositories.request(true)
+            })
+            .h(27.0),
+        );
+    }
+    let mut modal = col()
+        .key("repo-picker")
+        .w(610.0)
+        .role("dialog")
+        .label(if dialog.for_launch {
+            "Choose the task repository"
+        } else {
+            "Go to a repo"
+        })
+        .modal_tx(true, close)
+        .radius(10.0)
+        .border(1.0, color(crate::theme::BORDER))
+        .fill(color(crate::theme::CHROME))
+        .child(
+            row()
+                .h(47.0)
+                .px(12.0)
+                .gap(8.0)
+                .items_center()
+                .child(
+                    text_input(&dialog.query, font(15.0, 500.0))
+                        .key(INPUT)
+                        .role("searchbox")
+                        .label("Go to a repo")
+                        .single_line()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .color(color("#edf2fa"))
+                        .placeholder("Repository name or absolute path…", color("#a3afc4"))
+                        .on_edit(|s: &mut State| {
+                            &mut s
+                                .command
+                                .repositories
+                                .dialog
+                                .as_mut()
+                                .expect("Repo picker is open")
+                                .query
+                        })
+                        .on_input_key(input_key),
+                )
+                .child(button("repo-picker-close", "Close", close)),
+        )
+        .child(divider())
+        .child(
+            col()
+                .key(RESULTS)
+                .w_full()
+                .h(if count == 0 {
+                    58.0
+                } else {
+                    12.0 + count.min(8) as f32 * 42.0
+                })
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(list),
+        );
+    if let Some(error) = dialog.error.as_ref().or(repos.warning.as_ref()) {
+        modal = modal.child(
+            row().key("repo-picker-error").px(12.0).py(6.0).child(
+                text(error)
+                    .font(font(11.0, 500.0))
+                    .color(color("#f5b497"))
+                    .wrap(),
+            ),
+        );
+    }
+    Some(
+        el().key("repo-picker-overlay")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .fill(Color::BLACK.alpha(0.54))
+            .center()
+            .child(modal.child(divider()).child(controls)),
+    )
+}

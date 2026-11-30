@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Isolate Rex catalog failures and ambiguous control replies with a real terminal."""
+
+import contextlib
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+
+def forward_output(upstream, client, allow):
+    with contextlib.suppress(OSError):
+        if allow is None:
+            while data := upstream.recv(65536):
+                client.sendall(data)
+        else:
+            with upstream.makefile("rb") as stream:
+                while line := stream.readline():
+                    client.sendall(line)
+                    if line == b"\r\n":
+                        break
+                forward_control(stream, client, allow)
+    with contextlib.suppress(OSError):
+        client.shutdown(socket.SHUT_WR)
+
+
+def forward_control(stream, peer, allow):
+    while len(header := stream.read(2)) == 2:
+        size = header[1] & 0x7f
+        extended = b""
+        if size in (126, 127):
+            extended = stream.read(2 if size == 126 else 8)
+            size = int.from_bytes(extended, "big")
+        mask = stream.read(4) if header[1] & 0x80 else b""
+        data = stream.read(size)
+        if header[0] & 0xf == 1 and len(data) == size:
+            value = bytes(byte ^ mask[i % 4] for i, byte in enumerate(data)) if mask else data
+            allowed = allow(json.loads(value))
+            if allowed is None:
+                return
+            if not allowed:
+                continue
+        peer.sendall(header + extended + mask + data)
+
+
+class CatalogRelay(socketserver.StreamRequestHandler):
+    def handle(self):
+        root, rex = self.server.fixture
+        route = self.rfile.readline()
+        if not route:
+            return
+        control = b" /api/control " in route
+        suppressed = set()
+        delayed_layouts = {}
+
+        def allow_request(value):
+            method = value.get("method")
+            if method not in ("session.list", "session.set_label", "session.new_split", "session.set_layer_state"):
+                return True
+            try:
+                mode = (root / "catalog-fault").read_text().strip()
+            except FileNotFoundError:
+                return True
+            if method == "session.list" and mode in ("close", "timeout"):
+                (root / "catalog-interrupted").touch()
+                return None if mode == "close" else False
+            if method == "session.list" and mode == "shell-focus":
+                (root / "catalog-interrupted").touch()
+                deadline = time.monotonic() + 5
+                while (root / "catalog-fault").exists() and time.monotonic() < deadline:
+                    time.sleep(.01)
+            if method == "session.set_label" and value.get("payload", {}).get("label") == "Mutation reached Rex":
+                with (root / "mutation-count").open("a") as count:
+                    count.write("1\n")
+                if mode == "mutation":
+                    suppressed.add(value["id"])
+            if method == "session.new_split" and mode == "split-input":
+                delayed_layouts[value["id"]] = "split"
+            if method == "session.set_layer_state" and mode == "layer-input":
+                delayed_layouts[value["id"]] = "layer"
+                with (root / "layer-request-count").open("a") as count:
+                    count.write("1\n")
+            return True
+
+        def allow_response(value):
+            if value.get("type") == "response" and value.get("id") in suppressed:
+                assert "error" not in value or value["error"] is None, f"Rename failed: {value}"
+                (root / "mutation-interrupted").touch()
+                return False
+            if value.get("type") == "response" and value.get("id") in delayed_layouts:
+                operation = delayed_layouts.pop(value["id"])
+                assert not value.get("error"), f"Rex layout operation failed: {value}"
+                (root / f"{operation}-reply-held").touch()
+                deadline = time.monotonic() + 5
+                while not (root / f"{operation}-reply-release").exists() and time.monotonic() < deadline:
+                    time.sleep(.01)
+            return True
+
+        with socket.socket(socket.AF_UNIX) as upstream:
+            upstream.connect(os.fspath(rex))
+            upstream.sendall(route)
+            response = threading.Thread(target=forward_output,
+                                        args=(upstream, self.request, allow_response if control else None),
+                                        daemon=True)
+            response.start()
+            try:
+                while line := self.rfile.readline():
+                    upstream.sendall(line)
+                    if line == b"\r\n":
+                        break
+                if control:
+                    forward_control(self.rfile, upstream, allow_request)
+                else:
+                    while data := self.rfile.read1(65536):
+                        upstream.sendall(data)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                with contextlib.suppress(OSError):
+                    upstream.shutdown(socket.SHUT_RDWR)
+                response.join(timeout=2)
+
+def prove(binary, proof, root, mode):
+    rex = shutil.which("rex")
+    assert rex, "Rex is required"
+    backend = root / "rex.sock"
+    config = root / "init.lua"
+    config.touch()
+    shell_config = root / "shell-config"
+    shell_config.mkdir()
+    (shell_config / ".zshrc").touch()
+    command = [rex, "server", "run", "--listen", f"unix://{backend}", "--state-dir",
+               str(root / "state"), "--config", str(config), "--restore=false"]
+    with subprocess.Popen(command, start_new_session=True,
+                          env=dict(os.environ, ZDOTDIR=str(shell_config)),
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as server:
+        try:
+            until = time.monotonic() + 5
+            while not backend.is_socket():
+                assert server.poll() is None and time.monotonic() < until, "Rex did not start"
+                time.sleep(.03)
+            agent_status = ('printf "\\033]7501;app=claude-code:state=working:kind=task\\007"; '
+                            if mode in ("shell-focus", "split-input") else "")
+            terminal = {"block": {"flavor": "com.superlogical.terminal.shell", "options": {
+                "shell": "none", "command": ["/bin/sh", "-c",
+                                             agent_status + "echo CATALOG_PTY_READY; stty raw -echo; exec /bin/cat"],
+            }}}
+            payload = {"label": "Catalog fixture", "initial_windows": [{"layout": terminal}]}
+            def rpc(method, args):
+                return json.loads(subprocess.check_output(
+                    [rex, "--server", str(backend), "api", "call", method, "-"],
+                    input=json.dumps(args), text=True,
+                ))
+            opened = rpc("session.create", payload)
+            hidden = None
+            if mode == "layer-input":
+                session = opened["session_id"]
+                window = opened["initial_windows"][0]["window_id"]
+                floating = rpc("session.new_layer", {
+                    "session_id": session, "window_id": window,
+                    "bounds": [.12, .2, .5, .55],
+                    "layout": {"block": {"label": "Minimized fixture shell",
+                        "flavor": "com.superlogical.terminal.shell", "options": {
+                            "shell": "none", "command": ["/bin/sh", "-c",
+                                "echo HIDDEN_PTY_READY; stty raw -echo; exec /bin/cat"],
+                        }}},
+                })
+                rpc("session.set_layer_state", {"session_id": session,
+                    "layer_id": floating["layer_id"], "state": "minimized"})
+                hidden = floating["block_ids"][0]
+            front = root / "relay.sock"
+            with socketserver.ThreadingUnixStreamServer(str(front), CatalogRelay) as relay:
+                relay.daemon_threads = True
+                relay.fixture = root, backend
+                thread = threading.Thread(target=relay.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    env = os.environ.copy()
+                    env.pop("RUNE_REX_HQ_URL", None)
+                    env.update(RUNE_REX_SOCKET=str(front), RUNE_REX_CATALOG_PROOF=mode,
+                               RUNE_REX_CATALOG_ROOT=str(root))
+                    if hidden is not None:
+                        env["RUNE_REX_CATALOG_HIDDEN_BLOCK"] = hidden
+                    subprocess.run([binary, "--proof", proof], env=env, timeout=45, check=True)
+                    if mode == "mutation":
+                        assert (root / "mutation-count").read_text().splitlines() == ["1"]
+                finally:
+                    relay.shutdown()
+                    thread.join(timeout=3)
+        finally:
+            server.terminate()
+            server.wait(timeout=6)
+
+
+if __name__ == "__main__":
+    mode = sys.argv[3] if len(sys.argv) > 3 else "close"
+    assert mode in ("close", "timeout", "mutation", "shell-focus", "split-input", "layer-input")
+    with tempfile.TemporaryDirectory(prefix="rune-catalog-recovery-") as directory:
+        prove(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory), mode)

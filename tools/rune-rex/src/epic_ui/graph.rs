@@ -1,0 +1,320 @@
+use std::collections::HashMap;
+
+use rune::{Color, El, LineCap, Path, Shape, canvas, col, el, row, text};
+use rune_rex_prototype::epic::{Model, Status, Story};
+
+use crate::{
+    State, theme,
+    ui::{color, font, label},
+};
+
+const MIN_WIDTH: f32 = 192.0;
+const MAX_WIDTH: f32 = 300.0;
+const HEIGHT: f32 = 72.0;
+const MIN_GAP: f32 = 36.0;
+const MAX_GAP: f32 = 80.0;
+const V_GAP: f32 = 10.0;
+const PADDING: f32 = 16.0;
+const TITLES: f32 = 28.0;
+
+pub(super) struct Wave<'a> {
+    number: usize,
+    pub stories: Vec<&'a str>,
+}
+
+pub(super) fn waves(model: &Model, hide_done: bool) -> Vec<Wave<'_>> {
+    model
+        .waves
+        .iter()
+        .enumerate()
+        .filter_map(|(index, keys)| {
+            let stories = keys
+                .iter()
+                .filter_map(|key| {
+                    let story = model.stories.get(key)?;
+                    (!hide_done || story.status != Status::Done).then_some(key.as_str())
+                })
+                .collect::<Vec<_>>();
+            (!stories.is_empty()).then_some(Wave {
+                number: index + 1,
+                stories,
+            })
+        })
+        .collect()
+}
+
+fn horizontal_fit(available: f32, wave_count: usize) -> (f32, f32) {
+    let gaps = wave_count.saturating_sub(1) as f32;
+    let waves = wave_count.max(1) as f32;
+    let inner = (available - 2.0 * PADDING).max(0.0);
+    let width = ((inner - gaps * MIN_GAP) / waves).clamp(MIN_WIDTH, MAX_WIDTH);
+    let gap = ((inner - waves * width) / gaps.max(1.0)).clamp(MIN_GAP, MAX_GAP);
+    (width, gap)
+}
+
+pub(super) fn tone(status: Status) -> Color {
+    color(match status {
+        Status::Done => theme::DONE,
+        Status::Pr => theme::INFO,
+        Status::Built => theme::LINK,
+        Status::Building | Status::Jira => theme::WORKING,
+        Status::Stuck | Status::You => theme::BLOCKED,
+        Status::Ready => theme::TEXT,
+        Status::Blocked => theme::MUTED,
+    })
+}
+
+pub(super) fn evidence_tone(story: &Story) -> Color {
+    let problem = story.evidence_problem.unwrap_or_else(|| {
+        story.status == Status::Built
+            && story
+                .review
+                .as_ref()
+                .is_some_and(|review| review.status == "changes_requested")
+    });
+    if problem {
+        color(theme::BLOCKED)
+    } else {
+        tone(story.status)
+    }
+}
+
+pub(super) fn legend() -> El {
+    let edge = |name: &str, explanation: &str, stacked: bool| {
+        let tone = color(if stacked { theme::DONE } else { theme::MUTED });
+        let shape = if stacked {
+            Shape::new().line([0.0, 5.0], [20.0, 5.0], 1.7, LineCap::Round, tone)
+        } else {
+            [0.0, 7.0, 14.0].into_iter().fold(Shape::new(), |shape, x| {
+                shape.line([x, 5.0], [x + 4.0, 5.0], 1.2, LineCap::Round, tone)
+            })
+        };
+        row()
+            .gap(5.0)
+            .items_center()
+            .child(canvas(shape).size(21.0, 10.0))
+            .child(label(name).truncate())
+            .help(explanation)
+    };
+    row()
+        .key("epic-edge-legend")
+        .gap(10.0)
+        .items_center()
+        .child(edge(
+            "Stacked",
+            "The later story builds on this branch",
+            true,
+        ))
+        .child(edge(
+            "Waits",
+            "The later story waits for this change to land",
+            false,
+        ))
+}
+
+fn mark(status: Status) -> &'static str {
+    match status {
+        Status::Done => "✓",
+        Status::Pr => "◆",
+        Status::Built => "●",
+        Status::Building | Status::Jira => "◉",
+        Status::Stuck => "×",
+        Status::You => "!",
+        Status::Ready | Status::Blocked => "○",
+    }
+}
+
+fn card(story: &Story, current: bool, focused: bool, [x, y]: [f32; 2], width: f32) -> El {
+    let key = story.key.clone();
+    let status = story.status;
+    let badge = match story.label.as_deref() {
+        Some("human-only") => Some("human"),
+        Some("human-gate") => Some("gate"),
+        _ => None,
+    };
+    let words = if status != Status::Done && status != Status::Pr {
+        if let Some(pull) = &story.pr {
+            format!("#{} · {}", pull.number, story.words)
+        } else {
+            story.words.clone()
+        }
+    } else {
+        story.words.clone()
+    };
+    col()
+        .key(format!("epic-story/{key}"))
+        .absolute(x, y)
+        .size(width, HEIGHT)
+        .px(9.0)
+        .py(6.0)
+        .gap(3.0)
+        .radius(6.0)
+        .border(
+            1.0,
+            color(if current && focused {
+                theme::ACCENT
+            } else if current {
+                theme::MUTED
+            } else {
+                theme::BORDER
+            }),
+        )
+        .fill(color(if current {
+            theme::SELECTED
+        } else {
+            theme::CHROME
+        }))
+        .hover(color(theme::SELECTED))
+        .role("button")
+        .label(format!(
+            "{} · {} · {}",
+            story.key,
+            story.title,
+            status.label()
+        ))
+        .on_press_tx(move |s: &mut State, tx| s.choose_story(&key, tx))
+        .child(
+            row()
+                .w_full()
+                .gap(5.0)
+                .items_center()
+                .child(
+                    text(&story.key)
+                        .font(font(10.0, 600.0).mono())
+                        .color(color(if current { theme::TEXT } else { theme::MUTED }))
+                        .truncate(),
+                )
+                .child(
+                    text(format!(
+                        "{} {}",
+                        mark(status),
+                        status.label().to_lowercase()
+                    ))
+                    .font(font(10.0, 650.0))
+                    .color(tone(status))
+                    .truncate(),
+                )
+                .child(el().grow(1.0))
+                .children(badge.map(|badge| label(badge).font(font(10.0, 500.0)))),
+        )
+        .child(
+            text(&story.title)
+                .key(format!("epic-story-title/{}", story.key))
+                .font(font(12.0, 600.0))
+                .color(color(if status == Status::Done && !current {
+                    theme::MUTED
+                } else {
+                    theme::TEXT
+                }))
+                .min_w(0.0)
+                .max_lines(2)
+                .help_when_truncated(&story.title),
+        )
+        .child(
+            text(&words)
+                .key(format!("epic-story-progress/{}", story.key))
+                .font(font(10.0, 500.0))
+                .color(evidence_tone(story))
+                .truncate()
+                .help_when_truncated(&words),
+        )
+}
+
+pub(super) fn view(
+    model: &Model,
+    waves: &[Wave<'_>],
+    selected: Option<&str>,
+    focused: bool,
+    available: f32,
+) -> El {
+    let (width, gap) = horizontal_fit(available, waves.len());
+    let column_x = |column| PADDING + column as f32 * (width + gap);
+    let mut layout = HashMap::new();
+    let mut content = col().key("epic-canvas").size(
+        column_x(waves.len().saturating_sub(1)) + width + PADDING,
+        TITLES
+            + PADDING
+            + waves
+                .iter()
+                .map(|wave| wave.stories.len())
+                .max()
+                .unwrap_or(0) as f32
+                * (HEIGHT + V_GAP),
+    );
+    for (column, wave) in waves.iter().enumerate() {
+        let x = column_x(column);
+        for (line, key) in wave.stories.iter().enumerate() {
+            let y = TITLES + line as f32 * (HEIGHT + V_GAP);
+            layout.insert(*key, [x, y]);
+        }
+    }
+    let mut links = Shape::new();
+    for edge in &model.edges {
+        let (Some(&from), Some(&to)) = (
+            layout.get(edge.source.as_str()),
+            layout.get(edge.target.as_str()),
+        ) else {
+            continue;
+        };
+        let a = [from[0] + width, from[1] + HEIGHT / 2.0];
+        let b = [to[0], to[1] + HEIGHT / 2.0];
+        let active =
+            selected == Some(edge.source.as_str()) || selected == Some(edge.target.as_str());
+        let ink = color(if active {
+            theme::ACCENT
+        } else if edge.stacked {
+            theme::DONE
+        } else {
+            theme::MUTED
+        });
+        let middle = (a[0] + b[0]) * 0.5;
+        let path = Path::new()
+            .move_to(a)
+            .cubic_to([middle, a[1]], [middle, b[1]], b);
+        if edge.stacked {
+            links = links.stroke_path(&path, 1.7, LineCap::Round, ink);
+        } else {
+            links = dashed(links, a, b, middle, ink);
+        }
+    }
+    content = content.child(canvas(links).absolute(0.0, 0.0).w_full().h_full());
+    for (column, wave) in waves.iter().enumerate() {
+        let x = column_x(column);
+        content = content.child(
+            text(format!("Wave {} · {}", wave.number, wave.stories.len()))
+                .key(format!("epic-wave/{}", wave.number))
+                .absolute(x, 8.0)
+                .font(font(10.0, 600.0).mono())
+                .color(color(theme::MUTED)),
+        );
+        for key in &wave.stories {
+            let story = &model.stories[*key];
+            content = content.child(card(
+                story,
+                selected == Some(*key),
+                focused,
+                layout[key],
+                width,
+            ));
+        }
+    }
+    content
+}
+
+fn dashed(mut shape: Shape, a: [f32; 2], b: [f32; 2], middle: f32, ink: Color) -> Shape {
+    let steps = (((b[0] - a[0]).abs() + (b[1] - a[1]).abs()) / 9.0)
+        .ceil()
+        .clamp(5.0, 120.0) as usize;
+    let point = |i: usize| {
+        let t = i as f32 / steps as f32;
+        let u = 1.0 - t;
+        [
+            u.powi(3) * a[0] + 3.0 * u * t * middle + t.powi(3) * b[0],
+            u * u * (u + 3.0 * t) * a[1] + t * t * (t + 3.0 * u) * b[1],
+        ]
+    };
+    for i in (0..steps).step_by(2) {
+        shape = shape.line(point(i), point(i + 1), 1.1, LineCap::Round, ink);
+    }
+    shape
+}

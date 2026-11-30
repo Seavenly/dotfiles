@@ -1,0 +1,1978 @@
+//! Integration prototype: native Rune chrome and terminal grid, persistent Rex backend.
+#![deny(unsafe_code)]
+mod archive_resume_ui;
+mod archive_retention_ui;
+mod bundle;
+mod command_ui;
+mod connection_ui;
+mod epic_ui;
+mod journal;
+#[cfg(target_os = "macos")]
+mod local_html;
+mod notifications;
+mod pane_resize;
+mod proof;
+mod reports;
+mod review_ui;
+mod task_cleanup_ui;
+mod terminal;
+mod theme;
+mod today_ui;
+mod ui;
+mod wait_clock_ui;
+mod wait_editor_ui;
+
+use rune::{AppSpec, TextEdit, Tx, Waker};
+use rune_rex_prototype::{
+    backend::Target,
+    hq,
+    worker::{Command, Connection, ShellDirectory, ShellPlace, Snapshot, Worker},
+};
+use std::sync::Arc;
+use tokio::sync::oneshot::{self, error::TryRecvError};
+
+pub struct State {
+    profile: Option<String>,
+    snapshot: Snapshot,
+    worker: Option<Worker>,
+    revision: u64,
+    selection_request: u64,
+    terminal_interaction_revision: u64,
+    selecting: Option<(u64, u64)>,
+    focused_input: Option<(u64, u64)>,
+    hq_worker: Option<hq::Worker>,
+    bundle: Option<bundle::Bundle>,
+    bundle_tunnel: Option<bundle::Tunnel>,
+    ssh_error: Option<String>,
+    connection_details: connection_ui::View,
+    attention: hq::Attention,
+    archive: Arc<hq::archive::Archive>,
+    archive_loaded: Option<String>,
+    archive_error: Option<String>,
+    journal: journal::Journal,
+    command: command_ui::CommandView,
+    review: review_ui::ReviewState,
+    today: today_ui::Today,
+    epic: epic_ui::EpicView,
+    hq_error: Option<String>,
+    last_hq_read: Option<u64>,
+    pending_terminal: Option<PendingTerminal>,
+    pending_resume: Option<archive_resume_ui::PendingResume>,
+    pending_shell: Option<PendingShell>,
+    launch: LaunchDraft,
+    link_draft: Option<command_ui::pulls::link_editor::Draft>,
+    notice: String,
+    confirm_close: Option<CloseConfirmation>,
+    pending_closes: Vec<PendingClose>,
+    native_terminal_open: Option<PendingNativeOpen>,
+    task_cleanup: Option<task_cleanup_ui::Dialog>,
+    archive_retention: Option<archive_retention_ui::Dialog>,
+    archive_undo: Option<notifications::ArchiveUndo>,
+    close_focus: Option<CloseFocus>,
+    wait_target: Option<Target>,
+    wait_return_focus: Option<String>,
+    wait_edit_id: Option<String>,
+    wait_calendar: wait_editor_ui::Calendar,
+    wait_branch: wait_editor_ui::BranchLookup,
+    wait_agent: Option<String>,
+    wait_note: TextEdit,
+    wait_time: wait_editor_ui::TimerDraft,
+    wait_clock: wait_clock_ui::View,
+    wait_pr: TextEdit,
+    wait_mode: WaitMode,
+    wait_condition: hq::PrCondition,
+    wait_pending: Option<WaitWrite>,
+    wait_error: Option<String>,
+    show_notifications: bool,
+    show_dismissed: bool,
+    notification_needs_you: bool,
+    notification_return_focus: Option<String>,
+    relative_age_minute: Option<u64>,
+    heading_focus: Option<journal::Panel>,
+    attention_loaded: bool,
+    toast_ids: Vec<String>,
+    #[cfg(target_os = "macos")]
+    desktop_alerts: notifications::desktop::View,
+    last_resize: Option<(Target, u16, u16)>,
+    terminal_size: (u16, u16),
+    terminal_bounds: Option<(f32, f32)>,
+    grids: terminal::Grids,
+    window_focused: Option<bool>,
+    cursor_blink: terminal::cursor::Blink,
+    scroll_points: f32,
+    wheel_visit: terminal::WheelVisit,
+    follow_terminal_cursor: bool,
+    terminal_copy: Option<terminal::CopyRequest>,
+    terminal_drag: Option<terminal::DragVisit>,
+    terminal_search: terminal::search::Bar,
+    terminal_ime: terminal::ime::Composition,
+    clipboard_image: terminal::clipboard_image::Paste,
+    demo: bool,
+    #[cfg(target_os = "macos")]
+    html: local_html::View,
+}
+
+struct PendingShell {
+    reply: oneshot::Receiver<Result<Target, String>>,
+    focus_origin: command_ui::navigation::FocusOrigin,
+    from_launch: bool,
+}
+
+struct CloseConfirmation {
+    target: Target,
+    owner: Option<(String, bool)>,
+    return_focus: Option<String>,
+    assess: bool,
+}
+
+impl CloseConfirmation {
+    fn same_owner(&self, agent: Option<&hq::Agent>) -> bool {
+        self.owner
+            .as_ref()
+            .map(|(id, viewer)| (id.as_str(), *viewer))
+            == agent.map(|agent| (agent.id.as_str(), agent.background_viewer))
+    }
+}
+
+struct PendingClose {
+    target: Target,
+    reply: oneshot::Receiver<Result<(), String>>,
+    epoch: u64,
+    undo: Option<notifications::ArchiveUndo>,
+    focus: Option<CloseFocus>,
+    native_undo: bool,
+}
+
+struct PendingNativeOpen {
+    response: oneshot::Receiver<Result<Target, String>>,
+    epoch: u64,
+    selection: u64,
+    follow: bool,
+}
+
+struct CloseFocus {
+    target: Target,
+    epoch: u64,
+    selection: u64,
+    today: bool,
+}
+
+struct PendingTerminal {
+    target: Target,
+    started: std::time::Instant,
+    review: Option<hq::ReviewLaunch>,
+    reused: bool,
+    focus_origin: Option<command_ui::navigation::FocusOrigin>,
+}
+
+impl PendingTerminal {
+    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+}
+
+struct LaunchDraft {
+    open: bool,
+    pending: bool,
+    focus_origin: Option<command_ui::navigation::FocusOrigin>,
+    provider: hq::Provider,
+    shell: bool,
+    title: TextEdit,
+    cwd: TextEdit,
+    prompt: TextEdit,
+    from_triage: bool,
+    session: Option<String>,
+    new_session: bool,
+    split: Option<LaunchSplit>,
+    repo: Option<(String, String)>,
+    review: Option<String>,
+    review_depth: hq::ReviewDepth,
+    reuse_review: bool,
+    error: Option<String>,
+}
+
+struct LaunchSplit {
+    anchor: Target,
+    epoch: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WaitMode {
+    Timer,
+    Pull,
+    Manual,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WaitWrite {
+    Save,
+    Clear,
+}
+
+impl Default for LaunchDraft {
+    fn default() -> Self {
+        Self {
+            open: false,
+            pending: false,
+            focus_origin: None,
+            provider: hq::Provider::Claude,
+            shell: false,
+            title: TextEdit::new(""),
+            cwd: TextEdit::new(""),
+            prompt: TextEdit::new(""),
+            from_triage: false,
+            session: None,
+            new_session: false,
+            split: None,
+            repo: None,
+            review: None,
+            review_depth: hq::ReviewDepth::default(),
+            reuse_review: false,
+            error: None,
+        }
+    }
+}
+
+impl LaunchDraft {
+    fn show_error(&mut self, error: impl Into<String>, tx: &mut Tx) {
+        self.error = Some(error.into());
+        command_ui::launch::reveal_error(tx);
+    }
+
+    fn workspace_label(&self, cwd: &str) -> Option<String> {
+        if self.split.is_some() {
+            return None;
+        }
+        self.repo
+            .as_ref()
+            .filter(|(path, _)| path == cwd)
+            .map(|(_, label)| label.chars().take(128).collect())
+    }
+
+    fn new_workspace_path(&self) -> Option<&str> {
+        if self.split.is_some() {
+            return None;
+        }
+        self.repo.as_ref().and_then(|(path, _)| {
+            ((self.new_session || self.session.is_none()) && path == self.cwd.text.trim())
+                .then_some(path.as_str())
+        })
+    }
+}
+
+impl State {
+    // The next Rex frame carries the new grid. Only a changed connection
+    // notice needs an immediate redraw from the layout handler.
+    fn fit_terminal(&mut self) -> bool {
+        if self.snapshot.interactive
+            && !command_ui::split::dragging_pane_layout(self)
+            && let Some(target) = self.snapshot.selected.as_ref()
+        {
+            let (cols, rows) = self.terminal_size;
+            let unchanged = self
+                .last_resize
+                .as_ref()
+                .is_some_and(|(last, width, height)| {
+                    last == target && (*width, *height) == (cols, rows)
+                });
+            if !unchanged {
+                let target = target.clone();
+                let had_notice = !self.notice.is_empty();
+                self.last_resize = Some((target.clone(), cols, rows));
+                return !self.send(Command::Resize(target, cols, rows)) || had_notice;
+            }
+        }
+        false
+    }
+    fn record_terminal_interaction(&mut self) {
+        self.terminal_interaction_revision = self.terminal_interaction_revision.wrapping_add(1);
+    }
+
+    fn send(&mut self, command: Command) -> bool {
+        if self.demo {
+            self.notice = "Demo mode - launch with an SSH host to use your Rex server.".into();
+            return false;
+        }
+        let terminal_input = matches!(
+            &command,
+            Command::Input(..) | Command::ReviewAgentInput(..) | Command::ReviewTuicrInput(..)
+        );
+        match self
+            .worker
+            .as_ref()
+            .map(|w| w.send_for(self.snapshot.connection_epoch, command))
+        {
+            Some(Ok(())) => {
+                if terminal_input {
+                    self.record_terminal_interaction();
+                }
+                self.notice.clear();
+                return true;
+            }
+            Some(Err(e)) => self.notice = e.to_string(),
+            None => {
+                self.notice =
+                    "No connection configured. Launch with scripts/run-mac.sh <ssh-host>.".into()
+            }
+        }
+        false
+    }
+
+    fn select(&mut self, target: Target) {
+        let request = self.selection_request.wrapping_add(1);
+        // Finish a held pointer gesture in its original lane before queuing the switch.
+        self.terminal_drag = None;
+        if !self.send(Command::Select(target.clone(), request)) {
+            return;
+        }
+        self.selection_request = request;
+        self.selecting = Some((self.snapshot.connection_epoch, request));
+        self.focused_input = None;
+        self.confirm_close = None;
+        self.link_draft = None;
+        command_ui::terminal_tools::reset(self);
+        self.dismiss_wait(false);
+        self.last_resize = None;
+        self.scroll_points = 0.0;
+        self.follow_terminal_cursor = true;
+        self.terminal_copy = None;
+        terminal::search::reset(self);
+        command_ui::split::reset_zoom(self);
+        // Clear the old frame and disable input immediately, before the worker catches up.
+        self.command
+            .last_tab
+            .insert(target.session.clone(), target.block.clone());
+        self.snapshot.selected = Some(target);
+        self.snapshot.interactive = false;
+        self.snapshot.terminal_owned_elsewhere = false;
+        self.snapshot.frame = None;
+        self.snapshot.terminal_error = None;
+    }
+
+    fn preserve_pending_selection(&mut self, next: &mut Snapshot) {
+        let Some((epoch, request)) = self.selecting else {
+            return;
+        };
+        if next.connection_epoch != epoch
+            || next.selection_ack == request
+            || !matches!(next.connection, Connection::Online(_))
+        {
+            self.selecting = None;
+        } else {
+            // Catalog and review changes can arrive before the selection reaches
+            // Rex. Keep the old terminal out of the input path until the ack.
+            next.selected.clone_from(&self.snapshot.selected);
+            next.interactive = false;
+            next.terminal_owned_elsewhere = false;
+            next.frame = None;
+            next.terminal_error = None;
+        }
+    }
+
+    fn working_directory(&self, target: &Target) -> Option<&str> {
+        let absolute = |path: &&str| std::path::Path::new(path).is_absolute();
+        ui::terminal_for(self, target)
+            .map(|block| block.cwd.as_str())
+            .filter(absolute)
+            .or_else(|| {
+                self.attention
+                    .agents
+                    .iter()
+                    .find(|agent| &agent.target == target && agent.archived_at.is_none())
+                    .map(|agent| agent.cwd.as_str())
+                    .filter(absolute)
+            })
+            .or_else(|| self.command.workspace_path(&target.session))
+    }
+
+    fn new_terminal(&mut self, session: &str) {
+        let cwd = self
+            .snapshot
+            .selected
+            .as_ref()
+            .filter(|target| target.session == session)
+            .and_then(|target| self.working_directory(target))
+            .or_else(|| self.command.workspace_path(session))
+            .map(str::to_owned);
+        self.create_shell(ShellPlace::Session(session.to_owned()), cwd);
+    }
+
+    fn new_space(&mut self) {
+        self.create_shell(ShellPlace::NewSpace(None), None);
+    }
+
+    fn active_terminal_agent(&self, target: &Target) -> Option<&hq::Agent> {
+        self.attention
+            .agents
+            .iter()
+            .find(|agent| &agent.target == target && agent.archived_at.is_none())
+    }
+
+    fn close_confirmation_is_current(&self, target: &Target) -> bool {
+        self.confirm_close.as_ref().is_some_and(|confirm| {
+            &confirm.target == target && confirm.same_owner(self.active_terminal_agent(target))
+        })
+    }
+
+    fn ask_terminal_close(&mut self, target: Target, tx: &mut Tx) {
+        if self
+            .pending_closes
+            .iter()
+            .any(|close| close.target == target)
+        {
+            command_ui::navigation::set_feedback(
+                self,
+                "This terminal is already closing.".into(),
+                tx,
+            );
+            return;
+        }
+        let owner = self
+            .active_terminal_agent(&target)
+            .map(|agent| (agent.id.clone(), agent.background_viewer));
+        self.confirm_close = Some(CloseConfirmation {
+            target,
+            owner,
+            return_focus: tx.focused().map(|key| {
+                if key == command_ui::terminal_tools::CLOSE_ACTION {
+                    command_ui::terminal_tools::TRIGGER.to_owned()
+                } else {
+                    key.to_owned()
+                }
+            }),
+            assess: false,
+        });
+        tx.focus_when_shown("cancel-close", false);
+    }
+
+    fn cancel_terminal_close(&mut self, tx: &mut Tx) {
+        if let Some(confirm) = self.confirm_close.take() {
+            tx.focus_when_shown(confirm.return_focus.as_deref().unwrap_or("terminal"), false);
+        }
+    }
+
+    fn confirm_terminal_close(&mut self, target: &Target) {
+        if !self.close_confirmation_is_current(target) {
+            return;
+        }
+        self.confirm_close = None;
+        let epoch = self.snapshot.connection_epoch;
+        let owner = self.active_terminal_agent(target);
+        let undo = owner
+            .filter(|_| self.hq_worker.is_some())
+            .map(|agent| notifications::ArchiveUndo::new(agent, epoch));
+        let focus = (self.snapshot.selected.as_ref() == Some(target)).then(|| CloseFocus {
+            target: target.clone(),
+            epoch,
+            selection: self.selection_request,
+            today: self.today.open,
+        });
+        if self.attention.exact_terminal_close {
+            if let Some(worker) = &self.hq_worker {
+                let native_undo = owner.is_none() && self.native_close_available();
+                match worker.close_terminal(target, owner, native_undo) {
+                    Ok(reply) => {
+                        self.notice.clear();
+                        self.pending_closes.push(PendingClose {
+                            target: target.clone(),
+                            reply,
+                            epoch,
+                            undo,
+                            focus,
+                            native_undo,
+                        });
+                    }
+                    Err(error) => self.notice = error.to_string(),
+                }
+                return;
+            }
+            if owner.is_some() {
+                self.notice = "Wait for HQ to reconnect before closing this conversation.".into();
+                return;
+            }
+        }
+        let action = if owner.is_none() && self.native_close_available() {
+            Command::CloseWithUndo(target.clone())
+        } else {
+            Command::Close(target.clone())
+        };
+        if self.send(action) {
+            self.finish_terminal_close(undo, focus);
+        }
+    }
+
+    fn native_close_available(&self) -> bool {
+        self.snapshot.native_window_ops
+            && (!self.hq_expected()
+                || (self.hq_worker.is_some()
+                    && self.attention.exact_terminal_close
+                    && self.attention.terminal_close_preflight))
+    }
+
+    fn finish_terminal_close(
+        &mut self,
+        undo: Option<notifications::ArchiveUndo>,
+        focus: Option<CloseFocus>,
+    ) {
+        if undo.is_some() {
+            self.archive_undo = undo;
+        }
+        if focus.is_some() {
+            self.close_focus = focus;
+        }
+    }
+
+    fn poll_terminal_closes(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        let mut pending = std::mem::take(&mut self.pending_closes);
+        pending.retain_mut(|close| {
+            if close.epoch != self.snapshot.connection_epoch {
+                return false;
+            }
+            let error = match close.reply.try_recv() {
+                Ok(Ok(())) => {
+                    if close.native_undo {
+                        if self.active_terminal_agent(&close.target).is_some() {
+                            command_ui::navigation::set_feedback(
+                                self,
+                                "The terminal is now an agent task. Reopen its close confirmation."
+                                    .into(),
+                                tx,
+                            );
+                            changed = true;
+                            return false;
+                        }
+                        if !self.send(Command::CloseWithUndo(close.target.clone())) {
+                            changed = true;
+                            return false;
+                        }
+                    }
+                    self.finish_terminal_close(close.undo.take(), close.focus.take());
+                    self.restore_focus_after_close(tx);
+                    None
+                }
+                Ok(Err(error)) => Some(error),
+                Err(TryRecvError::Closed) => {
+                    Some("HQ stopped responding to the terminal close.".into())
+                }
+                Err(TryRecvError::Empty) => return true,
+            };
+            if let Some(error) = error {
+                command_ui::navigation::set_feedback(self, error, tx);
+            }
+            changed = true;
+            false
+        });
+        self.pending_closes = pending;
+        changed
+    }
+
+    fn request_native_open(
+        &mut self,
+        follow: bool,
+        action: impl FnOnce(oneshot::Sender<Result<Target, String>>) -> Command,
+    ) {
+        if !self.snapshot.native_window_ops || self.native_terminal_open.is_some() {
+            return;
+        }
+        let (reply, response) = oneshot::channel();
+        if self.send(action(reply)) {
+            self.native_terminal_open = Some(PendingNativeOpen {
+                response,
+                epoch: self.snapshot.connection_epoch,
+                selection: self.selection_request,
+                follow,
+            });
+        }
+    }
+
+    fn poll_native_open(&mut self, tx: &mut Tx) -> bool {
+        let Some(pending) = &mut self.native_terminal_open else {
+            return false;
+        };
+        let result = match pending.response.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Closed) => {
+                Err("The Rex connection changed during the terminal action.".into())
+            }
+        };
+        let pending = self
+            .native_terminal_open
+            .take()
+            .expect("Native terminal action completed");
+        if pending.epoch != self.snapshot.connection_epoch {
+            return true;
+        }
+        match result {
+            Ok(target)
+                if pending.follow
+                    && pending.selection == self.selection_request
+                    && command_ui::showing_shell_workspace(self) =>
+            {
+                self.open_terminal(&target, tx)
+            }
+            Ok(_) => (),
+            Err(error) => command_ui::navigation::set_feedback(self, error, tx),
+        }
+        true
+    }
+
+    fn restore_focus_after_close(&mut self, tx: &mut Tx) {
+        let Some(close) = &self.close_focus else {
+            return;
+        };
+        if self.snapshot.connection_epoch != close.epoch
+            || self.selection_request != close.selection
+            || self.today.open != close.today
+            || !command_ui::showing_shell_workspace(self)
+            || !terminal::can_input(self)
+        {
+            self.close_focus = None;
+        } else if let Some(frame) = &self.snapshot.frame
+            && frame.target != close.target
+            && self.snapshot.selected.as_ref() == Some(&frame.target)
+        {
+            let target = frame.target.clone();
+            self.close_focus = None;
+            self.request_terminal_size(&target);
+            tx.focus_when_shown("terminal", false);
+            terminal::cursor::restart(self, tx);
+        } else if self.snapshot.selected.is_none()
+            && !self
+                .snapshot
+                .sessions
+                .iter()
+                .any(|session| session.blocks.iter().any(|block| block.terminal()))
+        {
+            self.close_focus = None;
+            command_ui::sidebar::focus_empty_workspace(self, tx);
+        }
+    }
+
+    fn create_shell(&mut self, place: ShellPlace, cwd: Option<String>) {
+        self.request_shell(place, ShellDirectory::Inherit(cwd), false);
+    }
+
+    fn exact_shell_directory(&self, cwd: Option<String>) -> ShellDirectory {
+        ShellDirectory::Exact {
+            cwd,
+            check: self.hq_worker.as_ref().map(hq::Worker::folder_check),
+        }
+    }
+
+    fn request_shell(
+        &mut self,
+        place: ShellPlace,
+        directory: ShellDirectory,
+        from_launch: bool,
+    ) -> bool {
+        if self.pending_shell.is_some() {
+            return false;
+        }
+        let (reply, response) = oneshot::channel();
+        let epoch = self.snapshot.connection_epoch;
+        if self.send(Command::CreateShell {
+            place,
+            directory,
+            epoch,
+            reply,
+        }) {
+            self.pending_shell = Some(PendingShell {
+                reply: response,
+                focus_origin: command_ui::navigation::FocusOrigin::capture(self),
+                from_launch,
+            });
+            return true;
+        }
+        false
+    }
+
+    fn poll_shell(&mut self, tx: &mut Tx) -> bool {
+        let Some(pending) = &mut self.pending_shell else {
+            return false;
+        };
+        let result = match pending.reply.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Closed) => {
+                Err("The Rex connection closed while opening the shell.".into())
+            }
+        };
+        let pending = self.pending_shell.take().expect("Shell request completed");
+        if pending.from_launch {
+            self.launch.pending = false;
+            match &result {
+                Ok(target) => {
+                    self.finish_launch_visit(true);
+                    let launch = std::mem::take(&mut self.launch);
+                    if let Some(path) = launch.new_workspace_path() {
+                        command_ui::CommandView::remember_workspace(
+                            self,
+                            path.to_owned(),
+                            &target.session,
+                        );
+                    }
+                }
+                Err(error) => {
+                    self.launch.show_error(error.clone(), tx);
+                    tx.focus_when_shown("launch-cwd", false);
+                    return true;
+                }
+            }
+        }
+        match result {
+            Ok(target)
+                if pending.focus_origin.is_current(self)
+                    && command_ui::showing_shell_workspace(self) =>
+            {
+                self.open_terminal(&target, tx)
+            }
+            Ok(_) => {}
+            Err(error) => self.notice = error,
+        }
+        true
+    }
+
+    fn request_terminal_size(&mut self, target: &Target) {
+        if matches!(self.snapshot.connection, Connection::Online(_))
+            && self.snapshot.selected.as_ref() == Some(target)
+            && !self.snapshot.interactive
+            && !self.snapshot.terminal_owned_elsewhere
+        {
+            let (cols, rows) = self.terminal_size;
+            self.send(Command::RequestTerminalSize(
+                target.clone(),
+                cols,
+                rows,
+                self.snapshot.connection_epoch,
+            ));
+        }
+    }
+
+    fn show_terminal_content(&mut self, target: &Target) -> bool {
+        self.hide_report();
+        if self.snapshot.selected.as_ref() != Some(target) {
+            self.select(target.clone());
+        }
+        self.snapshot.selected.as_ref() == Some(target)
+    }
+
+    fn preview_terminal(&mut self, target: &Target, tx: &mut Tx) -> bool {
+        if !self.show_terminal_content(target) {
+            return false;
+        }
+        tx.scroll_into_view(command_ui::tabs::key_for(self, target));
+        true
+    }
+
+    fn open_terminal(&mut self, target: &Target, tx: &mut Tx) {
+        if command_ui::split::layers::restore_terminal(self, target, tx) {
+            return;
+        }
+        if !self.show_terminal_content(target) {
+            return;
+        }
+        if self.snapshot.frame.is_some() {
+            self.request_terminal_size(target);
+        } else {
+            terminal::prepare_input(self);
+        }
+        self.ack_agent_activity(target);
+        tx.focus("terminal", false);
+        terminal::cursor::restart(self, tx);
+        tx.scroll_into_view(command_ui::tabs::key_for(self, target));
+    }
+
+    fn ack_agent_activity(&self, target: &Target) {
+        if self.snapshot.selected.as_ref() == Some(target)
+            && let Some(agent) = self.attention.agents.iter().find(|agent| {
+                &agent.target == target
+                    && agent.archived_at.is_none()
+                    && agent.phase == hq::AgentPhase::Done
+            })
+            && let Some(worker) = &self.hq_worker
+        {
+            let _ = worker.agent_seen(&agent.id, agent.phase_revision);
+        }
+    }
+
+    fn show_command(&mut self, tx: &mut Tx) {
+        self.take_active_menu_trigger();
+        self.epic.open = false;
+        if self.review.open {
+            self.hide_review(tx);
+        }
+        if self.today.open {
+            self.hide_today();
+        }
+        self.set_notification_center_open(false);
+    }
+
+    fn show_task(&mut self, target: &Target, tx: &mut Tx) {
+        self.show_command(tx);
+        self.open_terminal(target, tx);
+    }
+
+    fn reveal_terminal(&mut self, target: &Target, tx: &mut Tx) {
+        if self.epic.open || self.review.open {
+            self.show_task(target, tx);
+        } else {
+            self.open_terminal(target, tx);
+        }
+    }
+
+    fn hide_report(&mut self) {
+        #[cfg(target_os = "macos")]
+        self.html.hide();
+    }
+
+    fn begin_launch(&mut self, tx: &mut Tx) {
+        let current = self.snapshot.selected.clone();
+        self.begin_launch_from(current.as_ref(), tx);
+    }
+
+    fn begin_launch_from(&mut self, target: Option<&Target>, tx: &mut Tx) {
+        self.open_launch(target, false, tx);
+    }
+
+    fn begin_shell_launch(&mut self, tx: &mut Tx) {
+        let current = self.snapshot.selected.clone();
+        self.open_launch(current.as_ref(), true, tx);
+    }
+
+    fn begin_split_launch(&mut self, tx: &mut Tx) {
+        if self.launch.open || !terminal::can_input(self) {
+            return;
+        }
+        let Some(anchor) = self.snapshot.selected.clone().filter(|target| {
+            ui::terminal_for(self, target).is_some_and(|block| block.window_id.is_some())
+        }) else {
+            return;
+        };
+        self.open_launch(Some(&anchor), false, tx);
+        self.launch.split = Some(LaunchSplit {
+            anchor,
+            epoch: self.snapshot.connection_epoch,
+        });
+    }
+
+    fn open_launch(&mut self, target: Option<&Target>, shell: bool, tx: &mut Tx) {
+        if self.launch.open {
+            return;
+        }
+        self.hide_report();
+        self.dismiss_wait(false);
+        self.confirm_close = None;
+        journal::open_overlay(self, journal::Overlay::launch(shell), tx.focused());
+        let cwd = target
+            .and_then(|target| self.working_directory(target))
+            .unwrap_or("");
+        self.launch = LaunchDraft {
+            open: true,
+            provider: self.command.launch_provider(),
+            shell,
+            session: target.map(|target| target.session.clone()),
+            cwd: TextEdit::new(cwd),
+            ..LaunchDraft::default()
+        };
+        self.focus_launch_input(tx);
+    }
+
+    fn focus_launch_input(&self, tx: &mut Tx) {
+        tx.focus(
+            if self.launch.shell {
+                "launch-cwd"
+            } else {
+                "launch-name"
+            },
+            false,
+        );
+    }
+
+    fn submit_launch(&mut self, tx: &mut Tx) {
+        if self.launch.pending {
+            return;
+        }
+        let split_anchor = if let Some(split) = &self.launch.split {
+            if split.epoch != self.snapshot.connection_epoch
+                || self.snapshot.selected.as_ref() != Some(&split.anchor)
+                || ui::terminal_for(self, &split.anchor).is_none()
+                || !terminal::can_input(self)
+            {
+                self.launch.show_error(
+                    "The original pane changed. Open the launcher again from the pane you want to split.",
+                    tx,
+                );
+                return;
+            }
+            Some(split.anchor.clone())
+        } else {
+            None
+        };
+        if self.launch.shell {
+            self.submit_shell_launch(split_anchor, tx);
+            return;
+        }
+        let Some(worker) = &self.hq_worker else {
+            return;
+        };
+        let title = self.launch.title.text.trim();
+        if title.chars().count() > 128 {
+            self.launch
+                .show_error("Use a task name of up to 128 characters.", tx);
+            return;
+        }
+        let session = if self.launch.new_session || split_anchor.is_some() {
+            None
+        } else {
+            self.launch.session.clone()
+        };
+        if self.launch.prompt.text.len() > 8192 || self.launch.prompt.text.contains('\0') {
+            self.launch
+                .show_error("The first message must be at most 8 KiB.", tx);
+            return;
+        }
+        let cwd = self.launch.cwd.text.trim().to_owned();
+        let workspace_label = self.launch.workspace_label(&cwd).or_else(|| {
+            (self.launch.from_triage
+                && self
+                    .today
+                    .snapshot
+                    .as_ref()
+                    .and_then(|s| s.notes_cwd.as_deref())
+                    == Some(cwd.as_str()))
+            .then(|| "Notes".into())
+        });
+        match worker.launch(hq::Launch {
+            provider: self.launch.provider,
+            session,
+            split_anchor,
+            title: title.to_owned(),
+            cwd,
+            review: self.launch.review.clone(),
+            review_depth: self
+                .launch
+                .review
+                .as_ref()
+                .map(|_| self.launch.review_depth),
+            reuse_review: self.launch.reuse_review,
+            workspace_label,
+            prompt: self.launch.prompt.text.clone(),
+        }) {
+            Ok(()) => {
+                self.retain_review_agent_during_launch();
+                self.launch.pending = true;
+                self.launch.focus_origin = Some(command_ui::navigation::FocusOrigin::capture(self));
+                self.launch.error = None;
+            }
+            Err(error) => self.launch.show_error(error.to_string(), tx),
+        }
+    }
+
+    fn submit_shell_launch(&mut self, split_anchor: Option<Target>, tx: &mut Tx) {
+        let cwd = self.launch.cwd.text.trim();
+        if !cwd.is_empty() && (!cwd.starts_with('/') || cwd.contains('\0')) {
+            self.launch
+                .show_error("Use an absolute folder path on the Rex host.", tx);
+            return;
+        }
+        let place = match (split_anchor, &self.launch.session, self.launch.new_session) {
+            (Some(anchor), _, _) => ShellPlace::Split {
+                anchor,
+                axis: rune_rex_prototype::backend::Axis::Horizontal,
+            },
+            (None, Some(session), false) => ShellPlace::Session(session.clone()),
+            _ => ShellPlace::NewSpace(self.launch.workspace_label(cwd)),
+        };
+        let directory = self.exact_shell_directory((!cwd.is_empty()).then(|| cwd.to_owned()));
+        if !matches!(self.snapshot.connection, Connection::Online(_)) {
+            self.launch
+                .show_error("Connect to Rex before starting a terminal.", tx);
+        } else if self.pending_shell.is_some() {
+            self.launch.show_error(
+                "Rex is already opening a terminal. Try again in a moment.",
+                tx,
+            );
+        } else if self.request_shell(place, directory, true) {
+            self.launch.pending = true;
+            self.launch.error = None;
+        } else {
+            self.launch.show_error(std::mem::take(&mut self.notice), tx);
+        }
+    }
+
+    fn finish_launch_visit(&mut self, completed: bool) {
+        let role = journal::Overlay::launch(self.launch.shell);
+        journal::close_overlay(self, role, completed);
+    }
+
+    fn cancel_launch(&mut self, tx: &mut Tx) {
+        if self.launch.pending {
+            return;
+        }
+        self.finish_launch_visit(false);
+        let draft = std::mem::take(&mut self.launch);
+        if draft.review.is_some() && !self.review.open {
+            self.show_review(tx);
+        } else if draft.from_triage && self.today.open {
+            tx.focus("today-triage", false);
+        }
+    }
+
+    fn edit_wait(&mut self, target: Target, tx: &mut Tx) {
+        if self.wait_pending.is_some() {
+            return;
+        }
+        let return_focus = self
+            .take_active_menu_trigger()
+            .or_else(|| tx.focused())
+            .map(str::to_owned);
+        self.open_terminal(&target, tx);
+        if self.snapshot.selected.as_ref() != Some(&target) {
+            return;
+        }
+        let wait = self
+            .attention
+            .waits
+            .iter()
+            .find(|wait| wait.target == target);
+        self.wait_edit_id = wait.map(|wait| wait.id.clone());
+        self.wait_note = TextEdit::new(wait.map_or("", |wait| &wait.note));
+        self.wait_time = wait_editor_ui::TimerDraft::open(wait);
+        self.wait_calendar = wait_editor_ui::Calendar::default();
+        let agent = self
+            .attention
+            .agents
+            .iter()
+            .find(|agent| agent.target == target && agent.archived_at.is_none());
+        self.wait_agent = agent.map(|agent| agent.id.clone());
+        let linked = agent.and_then(|agent| {
+            let mut keys = self
+                .attention
+                .review_links
+                .iter()
+                .filter(|link| link.agent == agent.id);
+            let first = keys.next()?;
+            keys.next().is_none().then_some(first.key.as_str())
+        });
+        let pr = wait.and_then(|wait| wait.pr.as_deref());
+        self.wait_pr = TextEdit::new(pr.or(linked).unwrap_or(""));
+        self.wait_mode = match wait {
+            Some(wait) if wait.pr.is_some() => WaitMode::Pull,
+            Some(wait) if wait.until == 0 => WaitMode::Manual,
+            _ => WaitMode::Timer,
+        };
+        self.wait_condition = wait.and_then(|wait| wait.condition).unwrap_or_default();
+        self.wait_error = None;
+        journal::open_overlay(self, journal::Overlay::ParkTask, return_focus.as_deref());
+        self.wait_return_focus = return_focus;
+        self.wait_target = Some(target);
+        tx.focus_when_shown("wait-note", false);
+    }
+
+    fn dismiss_wait(&mut self, completed: bool) -> bool {
+        if self.wait_target.take().is_none() {
+            return false;
+        }
+        self.wait_return_focus = None;
+        self.wait_edit_id = None;
+        self.wait_branch = wait_editor_ui::BranchLookup::default();
+        journal::close_overlay(self, journal::Overlay::ParkTask, completed);
+        true
+    }
+
+    fn return_from_wait(&mut self, id: &str, target: &Target, tx: &mut Tx) {
+        if let Some(worker) = &self.hq_worker {
+            match worker.clear_wait(id) {
+                Ok(()) if ui::terminal_for(self, target).is_some() => {
+                    self.open_terminal(target, tx)
+                }
+                Ok(()) => {}
+                Err(error) => command_ui::navigation::set_feedback(self, error.to_string(), tx),
+            }
+        }
+    }
+
+    fn save_wait(&mut self, tx: &mut Tx) {
+        if self.wait_pending.is_some() {
+            return;
+        }
+        let Some(target) = self.wait_target.clone() else {
+            return;
+        };
+        if ui::terminal_for(self, &target).is_none() {
+            self.wait_error = Some("This terminal is unavailable.".into());
+            return;
+        }
+        let note = self.wait_note.text.trim();
+        if note.chars().count() > 8192 || (self.wait_mode != WaitMode::Pull && note.is_empty()) {
+            self.wait_error = Some("Enter a note of up to 8,192 characters.".into());
+            tx.focus("wait-note", false);
+            return;
+        }
+        let until = match self.wait_mode {
+            WaitMode::Pull => {
+                let pr = self.wait_pr.text.trim();
+                if pr.is_empty() {
+                    self.wait_error = Some("Enter a pull request.".into());
+                    tx.focus("wait-pr", false);
+                    return;
+                }
+                hq::WaitUntil::Pull {
+                    pr: pr.to_owned(),
+                    condition: self.wait_condition,
+                }
+            }
+            WaitMode::Timer if self.wait_time.keeps_deadline() => hq::WaitUntil::KeepTime,
+            WaitMode::Timer => match wait_clock_ui::input(self.wait_time.text()) {
+                Ok(when) => when,
+                Err(error) => {
+                    self.wait_error = Some(error.into());
+                    tx.focus("wait-time", false);
+                    return;
+                }
+            },
+            WaitMode::Manual => hq::WaitUntil::Manual,
+        };
+        if let Some(worker) = &self.hq_worker {
+            match worker.save_wait_from_editor(
+                target,
+                self.wait_agent.clone(),
+                self.wait_edit_id.clone(),
+                note.to_owned(),
+                until,
+            ) {
+                Ok(()) => {
+                    self.wait_pending = Some(WaitWrite::Save);
+                    self.wait_error = None;
+                }
+                Err(error) => self.wait_error = Some(error.to_string()),
+            }
+        }
+    }
+
+    fn clear_edited_wait(&mut self, _: &mut Tx) {
+        if self.wait_pending.is_some() {
+            return;
+        }
+        let (Some(target), Some(id), Some(worker)) = (
+            self.wait_target.as_ref(),
+            self.wait_edit_id.as_deref(),
+            self.hq_worker.as_ref(),
+        ) else {
+            return;
+        };
+        if !self
+            .attention
+            .waits
+            .iter()
+            .any(|wait| &wait.target == target && wait.id == id)
+        {
+            self.wait_error = Some("The wait changed. Reopen it to clear the current wait.".into());
+            return;
+        }
+        match worker.clear_wait_from_editor(id) {
+            Ok(()) => {
+                self.wait_pending = Some(WaitWrite::Clear);
+                self.wait_error = None;
+            }
+            Err(error) => self.wait_error = Some(error.to_string()),
+        }
+    }
+
+    fn dismiss_notification(&mut self, id: Option<&str>, tx: &mut Tx) -> bool {
+        let Some(worker) = &self.hq_worker else {
+            return false;
+        };
+        match worker.dismiss(id) {
+            Ok(()) => true,
+            Err(error) => {
+                command_ui::navigation::set_feedback(self, error.to_string(), tx);
+                false
+            }
+        }
+    }
+
+    fn tracked_agent(&self, id: &str) -> Option<&hq::Agent> {
+        self.attention
+            .agents
+            .iter()
+            .find(|agent| agent.id == id)
+            .or_else(|| self.archive.find_agent(id))
+    }
+
+    fn archive_loading(&self) -> bool {
+        self.attention.archive_version.is_some()
+            && self.archive_loaded != self.attention.archive_version
+    }
+
+    fn update_attention(&mut self, mut attention: hq::Attention, tx: &mut Tx) {
+        if self.attention_loaded {
+            notifications::sync_focus(self, &attention.notifications, tx);
+            command_ui::inspector::sync_wait_focus(self, &attention.waits, tx);
+            #[cfg(target_os = "macos")]
+            for event in self
+                .attention
+                .notifications
+                .iter()
+                .filter(|event| notifications::system_alert(event))
+            {
+                if !attention
+                    .notifications
+                    .iter()
+                    .any(|current| current.id == event.id && notifications::system_alert(current))
+                {
+                    notifications::desktop::remove(&event.id);
+                }
+            }
+            self.toast_ids.retain(|id| {
+                attention
+                    .notifications
+                    .iter()
+                    .any(|event| event.id == *id && event.dismissed.is_none())
+            });
+            let fresh = attention.notifications.iter().rev().filter(|event| {
+                event.dismissed.is_none()
+                    && self
+                        .attention
+                        .notifications
+                        .iter()
+                        .all(|known| known.id != event.id)
+            });
+            let fresh: Vec<_> = fresh
+                .map(|event| {
+                    #[cfg(target_os = "macos")]
+                    notifications::desktop::post(self, event);
+                    event.id.clone()
+                })
+                .collect();
+            self.toast_ids.extend(fresh);
+            if self.toast_ids.len() > 4 {
+                self.toast_ids.drain(..self.toast_ids.len() - 4);
+            }
+        }
+        if attention.archive_version.is_none() {
+            let archive = attention.take_legacy_archive();
+            if self.archive.agents != archive.agents || self.archive.waits != archive.waits {
+                self.archive = Arc::new(archive);
+            }
+            self.archive_loaded = None;
+            self.archive_error = None;
+        } else if attention.archive_version != self.attention.archive_version {
+            self.archive_error = None;
+            let epoch = |version: &Option<String>| {
+                version
+                    .as_ref()
+                    .and_then(|version| version.split_once(':'))
+                    .map(|(epoch, _)| epoch.to_owned())
+            };
+            if epoch(&attention.archive_version) != epoch(&self.attention.archive_version) {
+                self.archive = Arc::default();
+                self.archive_loaded = None;
+            }
+        }
+        // Attention can show a resumed conversation while the next archive page is in flight.
+        if let Some(archive) = self.archive.without_live_agents(&attention.agents) {
+            self.archive = Arc::new(archive);
+        }
+        self.attention_loaded = true;
+        self.attention = attention;
+    }
+
+    fn hq_expected(&self) -> bool {
+        self.hq_worker.is_some()
+            || self.hq_error.is_some()
+            || self.last_hq_read.is_some()
+            || self
+                .bundle_tunnel
+                .as_ref()
+                .is_some_and(|tunnel| tunnel.carries_hq())
+    }
+
+    fn last_attention_read(&self) -> Option<u64> {
+        self.hq_worker
+            .as_ref()
+            .and_then(hq::Worker::last_read)
+            .or(self.last_hq_read)
+    }
+
+    fn close_notifications(&mut self, tx: &mut Tx) {
+        self.set_notification_center_open(false);
+        self.sync_review_previews();
+        let key = self.notification_return_focus.take();
+        tx.focus_when_shown(key.as_deref().unwrap_or("show-notifications"), false);
+    }
+
+    fn set_notification_center_open(&mut self, open: bool) {
+        self.show_notifications = open;
+        #[cfg(target_os = "macos")]
+        local_html::sync_cover(self);
+    }
+
+    pub(crate) fn take_active_menu_trigger(&mut self) -> Option<&'static str> {
+        use command_ui::navigation::Layout;
+        let workspace = match Layout::shown(self) {
+            Layout::Today => today_ui::take_menu_focus_trigger(self),
+            Layout::Review => review_ui::take_menu_focus_trigger(self),
+            Layout::Epic => epic_ui::take_menu_focus_trigger(self),
+            Layout::Command => None,
+        };
+        let inspector = command_ui::inspector::take_focus_trigger(self);
+        let sidebar = command_ui::sidebar::take_focus_trigger(self);
+        let terminal = command_ui::terminal_tools::take_focus_trigger(self);
+        workspace.or(inspector).or(sidebar).or(terminal)
+    }
+
+    fn open_notifications(&mut self, tx: &mut Tx) {
+        if !self.show_notifications {
+            self.terminal_drag = None;
+            self.notification_return_focus = self
+                .take_active_menu_trigger()
+                .or_else(|| tx.focused())
+                .map(str::to_owned);
+        }
+        self.set_notification_center_open(true);
+        self.sync_review_previews();
+        notifications::focus_first(self, tx);
+    }
+}
+
+fn init() -> State {
+    let (bundle, notice) = match bundle::Bundle::discover() {
+        Ok(bundle) => (bundle, String::new()),
+        Err(error) => (None, error.to_string()),
+    };
+    let demo = std::env::var_os("RUNE_REX_DEMO").is_some()
+        || bundle.as_ref().is_some_and(|bundle| bundle.demo);
+    State {
+        profile: None,
+        snapshot: if demo {
+            ui::demo()
+        } else {
+            Snapshot::default()
+        },
+        worker: None,
+        revision: 0,
+        selection_request: 0,
+        terminal_interaction_revision: 0,
+        selecting: None,
+        focused_input: None,
+        hq_worker: None,
+        bundle,
+        bundle_tunnel: None,
+        ssh_error: None,
+        connection_details: connection_ui::View::default(),
+        attention: hq::Attention::default(),
+        archive: Arc::default(),
+        archive_loaded: None,
+        archive_error: None,
+        command: command_ui::CommandView::default(),
+        review: review_ui::ReviewState::default(),
+        hq_error: None,
+        last_hq_read: None,
+        pending_terminal: None,
+        pending_resume: None,
+        pending_shell: None,
+        launch: LaunchDraft::default(),
+        link_draft: None,
+        notice,
+        confirm_close: None,
+        pending_closes: Vec::new(),
+        native_terminal_open: None,
+        task_cleanup: None,
+        archive_retention: None,
+        archive_undo: None,
+        close_focus: None,
+        wait_target: None,
+        wait_return_focus: None,
+        wait_edit_id: None,
+        wait_calendar: wait_editor_ui::Calendar::default(),
+        wait_branch: wait_editor_ui::BranchLookup::default(),
+        wait_agent: None,
+        wait_note: TextEdit::new(""),
+        wait_time: wait_editor_ui::TimerDraft::default(),
+        wait_clock: wait_clock_ui::View::default(),
+        wait_pr: TextEdit::new(""),
+        wait_mode: WaitMode::Timer,
+        wait_condition: hq::PrCondition::default(),
+        wait_pending: None,
+        wait_error: None,
+        show_notifications: false,
+        show_dismissed: false,
+        notification_needs_you: false,
+        notification_return_focus: None,
+        relative_age_minute: None,
+        heading_focus: None,
+        today: today_ui::Today::default(),
+        epic: epic_ui::EpicView::default(),
+        attention_loaded: false,
+        toast_ids: Vec::new(),
+        #[cfg(target_os = "macos")]
+        desktop_alerts: notifications::desktop::View::default(),
+        last_resize: None,
+        terminal_size: (96, 30),
+        terminal_bounds: None,
+        grids: terminal::Grids::default(),
+        window_focused: None,
+        cursor_blink: terminal::cursor::Blink::default(),
+        scroll_points: 0.0,
+        wheel_visit: terminal::WheelVisit::default(),
+        follow_terminal_cursor: true,
+        terminal_copy: None,
+        terminal_drag: None,
+        terminal_search: terminal::search::Bar::default(),
+        terminal_ime: terminal::ime::Composition::default(),
+        clipboard_image: terminal::clipboard_image::Paste::default(),
+        demo,
+        journal: journal::Journal::default(),
+        #[cfg(target_os = "macos")]
+        html: local_html::View::configured(),
+    }
+}
+
+fn desktop_init(profile: Option<String>) -> State {
+    let mut state = init();
+    if !state.demo {
+        state.command.load(profile.as_deref());
+        state.review.display = state.command.patch_display();
+        state.review.sort = state.command.review_sort();
+        state.review.show_queue = state.command.review_show_queue();
+        state.review.show_agent = state.command.review_show_agent();
+        state.review.show_questions = state.command.review_show_questions();
+    }
+    state.profile = profile;
+    state
+}
+
+fn setup(s: &mut State, waker: Waker) {
+    #[cfg(target_os = "macos")]
+    local_html::setup(waker.clone());
+    if s.demo {
+        return;
+    }
+    s.clipboard_image.set_wake(waker.clone());
+    let syntax_waker = waker.clone();
+    s.review.start_syntax(move || syntax_waker());
+    #[cfg(target_os = "macos")]
+    notifications::desktop::setup(waker.clone());
+    if let Err(error) = s.command.setup(waker.clone()) {
+        s.notice = format!("Couldn't start the Command settings writer: {error}");
+    }
+    let configured_socket = std::env::var("RUNE_REX_SOCKET").ok();
+    let socket = configured_socket
+        .clone()
+        .or_else(|| s.bundle.as_ref()?.socket.clone());
+    let use_bundle_hq =
+        configured_socket.is_none() && std::env::var_os("RUNE_REX_HQ_URL").is_none();
+    if configured_socket.is_none()
+        && let Some(bundle) = s.bundle.clone()
+    {
+        match bundle::Tunnel::new(bundle, waker.clone(), use_bundle_hq) {
+            Ok(Some(tunnel)) => {
+                if tunnel.direct_ssh() {
+                    s.ssh_error = Some("Opening the SSH connection…".into());
+                }
+                s.bundle_tunnel = Some(tunnel);
+            }
+            Ok(None) => {}
+            Err(error) => s.notice = error.to_string(),
+        }
+    }
+    if s.bundle_tunnel
+        .as_ref()
+        .is_none_or(|tunnel| !tunnel.direct_ssh())
+    {
+        match socket {
+            Some(socket) => start_rex(s, socket, waker.clone()),
+            None => s.snapshot.connection = Connection::Offline("No server configured. Open a configured Rune app, run scripts/run-mac.sh --ssh <ssh-host>, or set RUNE_REX_SOCKET to a local Rex Unix socket.".into()),
+        }
+    }
+    if !use_bundle_hq {
+        let hq_wake = waker.clone();
+        setup_hq(s, hq::Worker::from_environment(move || hq_wake()), waker);
+    }
+}
+
+fn start_rex(s: &mut State, socket: String, wake: Waker) {
+    s.snapshot.connection = Connection::Connecting;
+    s.worker = Some(Worker::start_for(
+        socket,
+        s.command.last_target(),
+        move || wake(),
+    ));
+}
+
+fn setup_hq(s: &mut State, result: anyhow::Result<Option<hq::Worker>>, waker: Waker) {
+    match result {
+        Ok(worker) => {
+            let clock_waker = waker.clone();
+            s.wait_clock.set_reader(
+                worker
+                    .as_ref()
+                    .and_then(|hq| hq.wait_clock(move || clock_waker()).ok()),
+            );
+            if let Some(hq) = &worker {
+                s.command.start_hq_readers(hq, waker.clone());
+                let review_waker = waker.clone();
+                match hq.review(move || review_waker()) {
+                    Ok(review) => s.review.replace_reader(Some(review)),
+                    Err(error) => s.hq_error = Some(error.to_string()),
+                }
+                let epic_waker = waker.clone();
+                if let Ok(epic) = hq.epic(move || epic_waker()) {
+                    s.epic.replace_reader(Some(epic));
+                }
+                let today_waker = waker.clone();
+                match hq.today(move || today_waker()) {
+                    Ok(today) => {
+                        s.today.replace_worker(Some(today));
+                        if s.today.open {
+                            s.today.read(s.today.day.clone());
+                        }
+                    }
+                    Err(error) => s.today.error = Some(error.to_string()),
+                }
+            }
+            s.hq_worker = worker;
+        }
+        Err(error) => s.hq_error = Some(error.to_string()),
+    }
+}
+
+fn poll_bundle_tunnel(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(tunnel) = &mut s.bundle_tunnel else {
+        return false;
+    };
+    let rex_online = matches!(s.snapshot.connection, Connection::Online(_));
+    let Some(update) = tunnel.poll(rex_online, tx) else {
+        return false;
+    };
+    let direct = tunnel.direct_ssh();
+    let mut reconnect = false;
+    let mut first_socket = None;
+    match update {
+        bundle::Update::Ready(hq) => {
+            if direct {
+                s.ssh_error = None;
+                if s.worker.is_none() {
+                    first_socket = tunnel
+                        .socket()
+                        .map(|socket| (socket.to_owned(), tunnel.wake.clone()));
+                } else {
+                    reconnect = !rex_online;
+                }
+            }
+            let wake = tunnel.wake.clone();
+            tunnel.retry_now();
+            if let Some((origin, token)) = hq {
+                let attention_wake = wake.clone();
+                let worker = hq::Worker::start(&origin, &token, move || attention_wake());
+                if worker.is_err() && !direct {
+                    tunnel.failed();
+                    tx.wake_after(std::time::Duration::from_secs(1));
+                }
+                setup_hq(s, worker.map(Some), wake);
+            }
+        }
+        bundle::Update::Unavailable(message) => {
+            if direct {
+                s.ssh_error = Some(message.clone());
+                if s.worker.is_none() {
+                    s.snapshot.connection = Connection::Offline(message.clone());
+                }
+            }
+            if !tunnel.carries_hq() {
+                return true;
+            }
+            s.last_hq_read = s
+                .hq_worker
+                .as_ref()
+                .and_then(hq::Worker::last_read)
+                .or(s.last_hq_read);
+            s.hq_worker = None;
+            if let Some(draft) = &mut s.link_draft {
+                draft.interrupted();
+            }
+            s.wait_clock.set_reader(None);
+            s.wait_branch.interrupted();
+            s.hq_error = Some(message);
+            s.command.stop_hq_readers();
+            s.review.replace_reader(None);
+            s.epic.replace_reader(None);
+            s.today.replace_worker(None);
+            s.today.pending = false;
+            if s.launch.pending && !s.launch.shell {
+                s.launch.pending = false;
+                s.launch.show_error(
+                    "The connection was interrupted. Check the agent list before retrying.",
+                    tx,
+                );
+            }
+            if let Some(action) = s.wait_pending.take() {
+                let verb = match action {
+                    WaitWrite::Save => "saved",
+                    WaitWrite::Clear => "cleared",
+                };
+                s.wait_error = Some(format!(
+                    "The connection was interrupted. Check whether the wait was {verb}."
+                ));
+            }
+        }
+    }
+    if let Some((socket, wake)) = first_socket {
+        start_rex(s, socket, wake);
+    } else if reconnect {
+        s.send(Command::Reconnect);
+    }
+    true
+}
+
+fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    changed |= command_ui::navigation::poll_feedback(s);
+    let mut reorder = false;
+    if let Some((revision, mut snapshot)) = s.worker.as_ref().and_then(|w| w.snapshot(s.revision)) {
+        s.revision = revision;
+        if s.snapshot.connection_epoch != snapshot.connection_epoch {
+            // The worker starts a new selection sequence on each connection.
+            s.selection_request = snapshot.selection_ack;
+            s.reset_review_routes();
+            command_ui::sidebar::reset_menu(s);
+            terminal::search::reset(s);
+            s.focused_input = None;
+            s.terminal_drag = None;
+        }
+        s.preserve_pending_selection(&mut snapshot);
+        if s.snapshot.selected != snapshot.selected {
+            // Explicit selections update the local target before Rex acknowledges
+            // them. A replacement chosen by Rex must not inherit the old PTY's
+            // keyboard; an accepted in-app close can restore it below.
+            if s.snapshot.selected.is_some() && tx.focused() == Some("terminal") {
+                tx.blur();
+                command_ui::leader::cancel(s);
+            }
+            s.last_resize = None;
+            s.focused_input = None;
+            s.confirm_close = None;
+            command_ui::terminal_tools::reset(s);
+            command_ui::sidebar::reset_menu(s);
+            s.dismiss_wait(false);
+            s.scroll_points = 0.0;
+            s.follow_terminal_cursor = true;
+            s.terminal_drag = None;
+            terminal::search::reset(s);
+        }
+        if !snapshot.interactive {
+            s.last_resize = None;
+        }
+        let cursor_rect = |current: &Snapshot| {
+            current
+                .frame
+                .as_ref()
+                .map(|frame| (frame.columns, frame.height(), frame.cursor))
+        };
+        let cursor_changed = cursor_rect(&snapshot) != cursor_rect(&s.snapshot);
+        let review_caret_changed = s.review.agent_follow_cursor
+            && terminal::review_caret_position(snapshot.review.agent.as_ref())
+                != terminal::review_caret_position(s.snapshot.review.agent.as_ref());
+        let search_changed = snapshot
+            .frame
+            .as_ref()
+            .and_then(|frame| frame.search.as_ref())
+            != s.snapshot
+                .frame
+                .as_ref()
+                .and_then(|frame| frame.search.as_ref());
+        let catalog_changed = !std::sync::Arc::ptr_eq(&s.snapshot.sessions, &snapshot.sessions);
+        let terminal_path = (catalog_changed
+            && tx.focused() == Some("terminal")
+            && s.snapshot.connection_epoch == snapshot.connection_epoch
+            && s.snapshot.selected == snapshot.selected
+            && command_ui::showing_shell_workspace(s))
+        .then(|| command_ui::split::terminal_focus_path(s));
+        reorder |= catalog_changed;
+        s.snapshot = snapshot;
+        if terminal_path.is_some_and(|old| old != command_ui::split::terminal_focus_path(s)) {
+            tx.focus("terminal", tx.focus_visible());
+        }
+        if s.snapshot.terminal_error.is_some()
+            || !matches!(s.snapshot.connection, Connection::Online(_))
+        {
+            s.focused_input = None;
+        }
+        if let Some(frame) = &s.snapshot.frame
+            && s.snapshot.selected.as_ref() == Some(&frame.target)
+        {
+            let target = frame.target.clone();
+            let focused = s.focused_input.take();
+            if focused == Some((s.snapshot.connection_epoch, s.snapshot.selection_ack))
+                && tx.focused() == Some("terminal")
+            {
+                s.request_terminal_size(&target);
+            }
+            command_ui::CommandView::remember_target(s, target);
+        }
+        s.fit_terminal();
+        s.restore_focus_after_close(tx);
+        if cursor_changed {
+            terminal::reveal_cursor(s, tx);
+            terminal::cursor::restart(s, tx);
+        }
+        if review_caret_changed {
+            terminal::reveal_review_caret(s, tx);
+        }
+        if search_changed {
+            terminal::search::reveal(s, tx);
+        }
+        changed = true;
+    }
+    changed |= terminal::search::poll(s);
+    changed |= poll_bundle_tunnel(s, tx);
+    if let Some(update) = s.hq_worker.as_ref().and_then(hq::Worker::take_update) {
+        match update {
+            Ok(attention) => {
+                s.update_attention(attention, tx);
+                reorder = true;
+                s.hq_error = None;
+            }
+            Err(error) => s.hq_error = Some(error),
+        }
+        changed = true;
+    }
+    if let Some(update) = s.hq_worker.as_ref().and_then(hq::Worker::take_archive)
+        && s.attention.archive_version.as_deref() == Some(update.version.as_str())
+    {
+        match update.result {
+            Ok(archive) => {
+                if s.archive_loaded.as_ref() != Some(&update.version) {
+                    s.archive = Arc::new(
+                        archive
+                            .without_live_agents(&s.attention.agents)
+                            .unwrap_or(archive),
+                    );
+                }
+                s.archive_loaded = Some(update.version);
+                s.archive_error = None;
+                reorder = true;
+            }
+            Err(error) => s.archive_error = Some(error),
+        }
+        changed = true;
+    }
+    if let Some(error) = s.hq_worker.as_ref().and_then(hq::Worker::take_action_error) {
+        command_ui::navigation::set_feedback(s, error, tx);
+        changed = true;
+    }
+    changed |= s.poll_terminal_closes(tx);
+    changed |= s.poll_native_open(tx);
+    changed |= s.poll_archive_resume(tx);
+    changed |= notifications::poll_archive(s, tx);
+    changed |= task_cleanup_ui::poll(s, tx);
+    changed |= archive_retention_ui::poll(s, tx);
+    #[cfg(target_os = "macos")]
+    {
+        changed |= notifications::desktop::poll(s, tx);
+    }
+    changed |= wait_clock_ui::poll(s, tx);
+    changed |= wait_editor_ui::poll_branch(s);
+    changed |= command_ui::pulls::link_editor::poll(s, tx);
+    if let Some(result) = s.hq_worker.as_ref().and_then(hq::Worker::take_wait_result)
+        && s.wait_pending.take().is_some()
+    {
+        match result {
+            Ok(()) if s.dismiss_wait(true) => tx.focus("terminal", false),
+            Ok(()) => {}
+            Err(error) => s.wait_error = Some(error),
+        }
+        changed = true;
+    }
+    for result in s
+        .hq_worker
+        .as_ref()
+        .map_or_else(Vec::new, hq::Worker::take_opened)
+    {
+        s.launch.pending = false;
+        match result {
+            Ok(hq::OpenedTarget { target, reused }) => {
+                s.finish_launch_visit(true);
+                let launch = std::mem::take(&mut s.launch);
+                command_ui::CommandView::remember_launch_provider(s, launch.provider);
+                if let Some(path) = launch.new_workspace_path() {
+                    command_ui::CommandView::remember_workspace(
+                        s,
+                        path.to_owned(),
+                        &target.session,
+                    );
+                }
+                let review = launch.review.map(|key| hq::ReviewLaunch {
+                    key,
+                    provider: launch.provider,
+                    target: target.clone(),
+                });
+                s.pending_terminal = Some(PendingTerminal {
+                    target,
+                    started: std::time::Instant::now(),
+                    review,
+                    reused,
+                    focus_origin: launch.focus_origin,
+                });
+                tx.wake_after(PendingTerminal::TIMEOUT);
+            }
+            Err(error) => s.launch.show_error(error, tx),
+        }
+        changed = true;
+    }
+    if let Some(pending) = s.pending_terminal.take() {
+        let origin_is_current = pending
+            .focus_origin
+            .as_ref()
+            .is_some_and(|origin| origin.is_current(s));
+        let follow = origin_is_current && command_ui::showing_shell_workspace(s);
+        #[cfg(target_os = "macos")]
+        let follow = follow && !s.html.open();
+        if ui::terminal_for(s, &pending.target).is_some() {
+            if let Some(receipt) = pending.review {
+                s.record_review_launch(receipt, pending.reused, origin_is_current, tx);
+            } else if follow {
+                s.open_terminal(&pending.target, tx);
+            } else {
+                command_ui::navigation::set_feedback(
+                    s,
+                    "Agent started. Open it from Command.".into(),
+                    tx,
+                );
+            }
+            changed = true;
+        } else if pending.started.elapsed() >= PendingTerminal::TIMEOUT {
+            if let Some(receipt) = pending.review {
+                s.review_launch_timeout(&receipt.key);
+            } else if follow {
+                s.notice = "The agent terminal did not appear in Rex.".into();
+            }
+            changed = true;
+        } else {
+            s.pending_terminal = Some(pending);
+        }
+    }
+    if reorder {
+        command_ui::order::reconcile(s);
+    }
+    changed |= terminal::poll_copy(s, tx);
+    changed |= terminal::clipboard_image::poll(s, tx);
+    changed |= terminal::cursor::poll(s, tx);
+    changed |= command_ui::leader::poll(s, tx);
+    changed |= command_ui::CommandView::poll_settings(s);
+    changed |= command_ui::finder::poll(s, tx);
+    changed |= command_ui::palette::poll(s, tx);
+    command_ui::shortcuts::poll(s, tx);
+    changed |= command_ui::rename::poll(s);
+    changed |= command_ui::tabs::poll(s, tx);
+    changed |= command_ui::sidebar::poll(s, tx);
+    changed |= ui::poll_age(s, tx);
+    changed |= ui::poll_heading_focus(s, tx);
+    changed |= command_ui::inspector::sync_hint_focus(s, tx);
+    changed |= command_ui::repositories::poll(s, tx);
+    changed |= command_ui::companion::sync(s, tx);
+    changed |= command_ui::worktrees::poll(s, tx);
+    changed |= command_ui::split::sync(s, tx);
+    changed |= s.poll_shell(tx);
+    changed |= s.sync_review_feed();
+    changed |= s.poll_review(tx);
+    changed |= command_ui::pulls::poll(s, tx);
+    changed |= s.poll_today(tx);
+    changed |= s.poll_epic(tx);
+    #[cfg(target_os = "macos")]
+    {
+        changed |= local_html::poll(s, tx);
+    }
+    command_ui::navigation::observe(s);
+    changed |= journal::poll(s, tx);
+    changed |= terminal::ime::poll(s, tx);
+    if changed {
+        s.sync_review_previews();
+        tx.instant();
+    }
+    changed
+}
+
+fn main() {
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|argument| argument == "--version") {
+        println!("rune-rex {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if args
+        .first()
+        .is_some_and(|argument| argument == "--check-connection")
+    {
+        if let Err(error) = bundle::Bundle::check_connection() {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let profile = match take_profile(&mut args) {
+        Ok(profile) => profile,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+    };
+    if let Some(index) = args.iter().position(|arg| arg == "--proof") {
+        let directory = args.get(index + 1).map_or("artifacts", String::as_str);
+        if let Err(e) = proof::run(std::path::Path::new(directory), profile) {
+            eprintln!("UI proof failed: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let spec = AppSpec {
+        setup: Some(setup),
+        poll: Some(poll),
+        on_key: Some(command_ui::key),
+        families: ("Inter", "ui-monospace"),
+        min_size: Some((1040.0, 640.0)),
+        ..AppSpec::new("Rune + Rex", (1360.0, 840.0), init, ui::view)
+    };
+    let app = rune::App::new(spec)
+        .args(args)
+        .on_ime(terminal::ime::event)
+        .init(move || desktop_init(profile))
+        .on_close(|s, _| {
+            s.save_review_bookmark();
+            s.command.close_settings();
+            journal::close(s);
+        })
+        .chrome(rune::Chrome {
+            full_size_content: false,
+            ..Default::default()
+        });
+    #[cfg(target_os = "macos")]
+    let app = app.on_window(local_html::attach);
+    #[cfg(target_os = "macos")]
+    notifications::desktop::install();
+    app.run();
+}
+
+fn take_profile(args: &mut Vec<String>) -> Result<Option<String>, &'static str> {
+    let Some(index) = args.iter().position(|arg| arg == "--profile") else {
+        return Ok(None);
+    };
+    let valid = args.get(index + 1).is_some_and(|name| {
+        (1..=24).contains(&name.len())
+            && !name.starts_with('-')
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    });
+    if !valid {
+        return Err(
+            "Use a profile name of up to 24 lowercase letters, digits, or hyphens. Start with a letter or digit.",
+        );
+    }
+    if args[index + 2..].iter().any(|arg| arg == "--profile") {
+        return Err("Choose one profile with --profile NAME.");
+    }
+    let name = args.remove(index + 1);
+    args.remove(index);
+    Ok(Some(name))
+}

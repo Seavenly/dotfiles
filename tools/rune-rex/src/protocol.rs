@@ -1,0 +1,228 @@
+use anyhow::{Context, Result, bail, ensure};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fmt;
+use std::time::Duration;
+use tokio::net::UnixStream;
+use tokio_tungstenite::{
+    WebSocketStream,
+    tungstenite::{Message, client::IntoClientRequest},
+};
+
+pub(crate) type Socket = WebSocketStream<UnixStream>;
+
+#[derive(Debug)]
+struct Rejected {
+    method: String,
+    detail: Value,
+}
+
+impl fmt::Display for Rejected {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.method, self.detail)
+    }
+}
+
+impl std::error::Error for Rejected {}
+
+pub(crate) fn target_missing(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<Rejected>()
+        .is_some_and(|error| error.detail["code"] == "not_found" || error.detail["status"] == 404)
+}
+
+pub(crate) fn request_status(error: &anyhow::Error, status: u64) -> bool {
+    error
+        .downcast_ref::<Rejected>()
+        .is_some_and(|error| error.detail["status"] == status)
+}
+
+pub(crate) async fn connect_socket(path: &str, route: &str, protocol: &str) -> Result<Socket> {
+    let stream = UnixStream::connect(path)
+        .await
+        .with_context(|| format!("Connect to {path}"))?;
+    let mut request = format!("ws://localhost{route}").into_client_request()?;
+    request
+        .headers_mut()
+        .insert("Sec-WebSocket-Protocol", protocol.parse()?);
+    let (socket, response) = tokio_tungstenite::client_async(request, stream).await?;
+    ensure!(
+        response
+            .headers()
+            .get("Sec-WebSocket-Protocol")
+            .is_some_and(|value| value == protocol),
+        "Rex WebSocket protocol {protocol} was not negotiated"
+    );
+    Ok(socket)
+}
+
+/// Mutations and input wait for one reply at a time. The background catalog
+/// has a separate connection and batches only independent requests.
+pub struct Control {
+    socket: Socket,
+    next_id: u64,
+    failure: Option<String>,
+    pub version: String,
+    pub api_revision: u64,
+    pub client_id: String,
+}
+
+impl Control {
+    pub async fn connect(path: &str) -> Result<Self> {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let socket = connect_socket(path, "/api/control", "rex.control.v1").await?;
+            let mut client = Self { socket, next_id: 0, failure: None, version: String::new(), api_revision: 0, client_id: String::new() };
+            client.socket.send(Message::text(json!({
+                "type":"hello", "api_revision":24, "api_min_revision":19,
+                "client":{"kind":"app", "name":"Rune Rex prototype", "version":env!("CARGO_PKG_VERSION"), "platform":std::env::consts::OS}
+            }).to_string())).await?;
+            let welcome = client.read().await?;
+            let revision = welcome["api_revision"].as_u64().unwrap_or_default();
+            ensure!(
+                welcome["type"] == "welcome" && (19..=24).contains(&revision),
+                "Rex API revisions 19 through 24 are supported: {welcome}"
+            );
+            client.api_revision = revision;
+            client.client_id = welcome["client"]["id"].as_str().context("Missing Rex client identity")?.to_owned();
+            let version = client.call("server.version", json!({})).await?;
+            client.version = version["rex_version"].as_str().context("Missing Rex version")?.to_owned();
+            Ok(client)
+        }).await.context("Rex connection timed out")?
+    }
+
+    async fn read(&mut self) -> Result<Value> {
+        loop {
+            match self.socket.next().await {
+                Some(Ok(Message::Text(s))) => return Ok(serde_json::from_str(&s)?),
+                Some(Ok(Message::Ping(_))) => self.socket.flush().await?,
+                Some(Ok(Message::Pong(_))) => {}
+                Some(Ok(Message::Close(_))) | None => bail!("Rex connection closed"),
+                Some(Ok(_)) => bail!("Unexpected Rex control frame"),
+                Some(Err(e)) => return Err(e.into()),
+            }
+        }
+    }
+
+    /// Service WebSocket pings and unsolicited events between RPCs.
+    pub(crate) async fn service_idle(&mut self) -> Result<()> {
+        self.ensure_usable()?;
+        let message = self.read().await?;
+        ensure!(
+            message["type"] == "event",
+            "Unexpected message on idle Rex control"
+        );
+        Ok(())
+    }
+
+    pub async fn call(&mut self, method: &str, payload: Value) -> Result<Value> {
+        self.ensure_usable()?;
+        let (id, request) = self.request(method, payload);
+        let result = tokio::time::timeout(Duration::from_secs(10), async {
+            self.socket.send(request).await?;
+            let reply = self.response().await?;
+            ensure!(reply["id"] == id, "Unexpected Rex response: {reply}");
+            response_value(method, reply)
+        })
+        .await
+        .with_context(|| format!("Rex {method} did not reply before timeout"))
+        .and_then(std::convert::identity);
+        self.record_outcome(result)
+    }
+
+    pub(crate) async fn catalog_batch(
+        &mut self,
+        requests: Vec<(&str, Value)>,
+    ) -> Result<Vec<Result<Value>>> {
+        self.ensure_usable()?;
+        const WINDOW: usize = 24;
+        let mut requests = requests.into_iter();
+        let mut results = Vec::with_capacity(requests.len());
+        while requests.len() > 0 {
+            let window = requests.by_ref().take(WINDOW);
+            let result = tokio::time::timeout(Duration::from_secs(10), async {
+                let count = window.len();
+                let mut pending = HashMap::with_capacity(count);
+                for (index, (method, payload)) in window.enumerate() {
+                    let (id, frame) = self.request(method, payload);
+                    pending.insert(id, (index, method));
+                    self.socket.feed(frame).await?;
+                }
+                self.socket.flush().await?;
+                let mut answers: Vec<Option<Result<Value>>> = (0..count).map(|_| None).collect();
+                while !pending.is_empty() {
+                    let reply = self.response().await?;
+                    let id = reply["id"].as_str().context("Missing Rex response ID")?;
+                    let (index, method) = pending
+                        .remove(id)
+                        .context("Unexpected Rex catalog response ID")?;
+                    answers[index] = Some(response_value(method, reply));
+                }
+                results.extend(
+                    answers
+                        .into_iter()
+                        .map(|answer| answer.expect("Catalog response received")),
+                );
+                Ok::<_, anyhow::Error>(())
+            })
+            .await
+            .context("Rex catalog read timed out")
+            .and_then(std::convert::identity);
+            self.record_outcome(result)?;
+        }
+        Ok(results)
+    }
+
+    pub(crate) fn ensure_usable(&self) -> Result<()> {
+        if let Some(error) = &self.failure {
+            bail!("Rex control is reconnecting after an incomplete exchange: {error}");
+        }
+        Ok(())
+    }
+
+    fn record_outcome<T>(&mut self, result: Result<T>) -> Result<T> {
+        if let Err(error) = &result
+            && !error.is::<Rejected>()
+        {
+            // A request may have reached Rex or its reply may still be in flight.
+            self.failure = Some(format!("{error:#}"));
+        }
+        result
+    }
+
+    fn request(&mut self, method: &str, payload: Value) -> (String, Message) {
+        self.next_id += 1;
+        let id = self.next_id.to_string();
+        let request = Message::text(
+            json!({"type":"request", "id":id, "method":method, "payload":payload}).to_string(),
+        );
+        (id, request)
+    }
+
+    async fn response(&mut self) -> Result<Value> {
+        loop {
+            let reply = self.read().await?;
+            if reply["type"] != "event" {
+                ensure!(
+                    reply["type"] == "response",
+                    "Unexpected Rex response: {reply}"
+                );
+                return Ok(reply);
+            }
+        }
+    }
+}
+
+fn response_value(method: &str, mut reply: Value) -> Result<Value> {
+    if let Some(detail) = reply.get_mut("error").filter(|detail| !detail.is_null()) {
+        return Err(Rejected {
+            method: method.into(),
+            detail: detail.take(),
+        }
+        .into());
+    }
+    Ok(reply
+        .get_mut("payload")
+        .map(Value::take)
+        .unwrap_or_default())
+}

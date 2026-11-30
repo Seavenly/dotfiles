@@ -1,0 +1,133 @@
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+
+use rune::{El, Tx};
+use rune_rex_prototype::review_diff::FileDiff;
+
+use super::{ReviewState, chip, review_questions};
+use crate::{State, theme, ui::color};
+
+pub(super) const QUESTION_LIST: &str = "review-question-list";
+
+const MAX_MARKED_QUESTIONS: usize = 48;
+
+#[derive(Default)]
+pub(super) struct Cache(RefCell<Option<Entry>>);
+
+#[derive(PartialEq, Eq)]
+struct Ask {
+    id: String,
+    body: String,
+    needle: String,
+}
+
+pub(super) struct Mark {
+    id: String,
+    body: String,
+    count: usize,
+}
+
+pub(super) type Marks = BTreeMap<usize, Mark>;
+
+struct Entry {
+    revision: u64,
+    file: usize,
+    asks: Vec<Ask>,
+    marks: Rc<Marks>,
+}
+
+pub(super) fn for_file(s: &State, file: &FileDiff) -> Rc<Marks> {
+    let r = &s.review;
+    let asks: Vec<_> = review_questions(s)
+        .filter_map(|question| {
+            let focus = question.review.as_ref()?;
+            (focus.file == file.path || file.old_path.as_ref() == Some(&focus.file)).then(|| Ask {
+                id: question.id.clone(),
+                body: question.body.clone(),
+                needle: focus.find.clone(),
+            })
+        })
+        .take(MAX_MARKED_QUESTIONS)
+        .collect();
+    let mut cached = r.question_marks.0.borrow_mut();
+    if let Some(entry) = cached.as_ref()
+        && entry.revision == r.patch_revision
+        && entry.file == r.file
+        && entry.asks == asks
+    {
+        return Rc::clone(&entry.marks);
+    }
+    let mut marks = Marks::new();
+    for ask in &asks {
+        if let Some(line) = file.find(&ask.needle) {
+            // The questions pane keeps all matches. A group on one line opens the first.
+            marks
+                .entry(line)
+                .and_modify(|mark| mark.count += 1)
+                .or_insert_with(|| Mark {
+                    id: ask.id.clone(),
+                    body: ask.body.clone(),
+                    count: 1,
+                });
+        }
+    }
+    let marks = Rc::new(marks);
+    *cached = Some(Entry {
+        revision: r.patch_revision,
+        file: r.file,
+        asks,
+        marks: Rc::clone(&marks),
+    });
+    marks
+}
+
+pub(super) fn card_key(id: &str) -> String {
+    format!("review-ask/{id}")
+}
+
+pub(super) fn badge(review: &ReviewState, mark: &Mark, line: usize) -> El {
+    let id = mark.id.clone();
+    let revision = review.patch_revision;
+    let file = review.file;
+    let multiple = mark.count > 1;
+    let text = if multiple {
+        format!("? {}", mark.count)
+    } else {
+        "?".into()
+    };
+    let description = if multiple {
+        format!("{} agent questions on this line", mark.count)
+    } else {
+        "Agent question on this line".into()
+    };
+    chip(
+        &format!("diff-question/{id}"),
+        &text,
+        false,
+        move |s, tx| {
+            open(s, tx, revision, file, line, &id);
+        },
+    )
+    .label(description)
+    .help(&mark.body)
+    .h(18.0)
+    .px(5.0)
+    .fill(color(theme::SELECTED))
+    .hover(color(theme::BORDER))
+}
+
+fn open(s: &mut State, tx: &mut Tx, revision: u64, file: usize, line: usize, id: &str) {
+    if s.review.patch_revision != revision
+        || s.review.file != file
+        || !review_questions(s).any(|question| question.id == id)
+    {
+        return;
+    }
+    s.review.show_agent = true;
+    s.review.set_questions_visible(true);
+    s.review.highlight = Some(line);
+    s.review.reveal(tx);
+    s.sync_review_previews();
+    let key = card_key(id);
+    tx.focus_when_shown(&key, true);
+    tx.scroll_into_view_in(QUESTION_LIST, key);
+}

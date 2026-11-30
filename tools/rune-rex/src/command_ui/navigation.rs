@@ -1,0 +1,473 @@
+use std::time::{Duration, Instant};
+
+use rune::{Align, El, Key, KeyEvent, Side, Tx, row, text};
+
+use super::{Catalog, Group, Tab, inspector, sidebar};
+use crate::{
+    State, theme,
+    ui::{color, font, label, terminal_for},
+};
+
+mod history;
+pub(crate) use history::{History, Layout, observe};
+pub(super) use history::{previous_space, previous_view};
+
+pub(crate) struct FocusOrigin {
+    connection: u64,
+    selection: u64,
+    terminal_interaction: u64,
+    layout: Layout,
+    notifications: bool,
+}
+
+impl FocusOrigin {
+    pub(crate) fn capture(s: &State) -> Self {
+        Self {
+            connection: s.snapshot.connection_epoch,
+            selection: s.selection_request,
+            terminal_interaction: s.terminal_interaction_revision,
+            layout: Layout::shown(s),
+            notifications: s.show_notifications,
+        }
+    }
+
+    pub(crate) fn is_current(&self, s: &State) -> bool {
+        self.terminal_interaction == s.terminal_interaction_revision && self.matches_view(s)
+    }
+
+    pub(crate) fn matches_view(&self, s: &State) -> bool {
+        self.connection == s.snapshot.connection_epoch
+            && self.selection == s.selection_request
+            && self.layout == Layout::shown(s)
+            && self.notifications == s.show_notifications
+    }
+}
+
+pub(super) const PRIMARY: &str = if cfg!(target_os = "macos") {
+    "⌘"
+} else {
+    "Ctrl+Shift+"
+};
+pub(super) const ALT: &str = if cfg!(target_os = "macos") {
+    "⌥"
+} else {
+    "Alt+"
+};
+
+pub(super) fn agent_chord(number: usize) -> String {
+    format!("{PRIMARY}{ALT}{number}")
+}
+
+pub(super) fn agent_number(number: usize, title: &str) -> El {
+    text(number.to_string())
+        .font(font(10.0, 550.0).mono())
+        .color(color(theme::MUTED))
+        .help(format!("Agent {number} · {title}"))
+}
+
+pub(super) fn digit(event: &KeyEvent, tx: &Tx) -> Option<usize> {
+    let letter = match event.key {
+        Key::Command(letter @ '1'..='9') => letter,
+        _ => tx
+            .key_base()
+            .filter(|letter| ('1'..='9').contains(letter))?,
+    };
+    Some(letter as usize - '1' as usize)
+}
+
+pub(super) fn agent_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(index) = digit(event, tx) else {
+        return false;
+    };
+    if !tx.key_repeat() {
+        numbered_agent(s, index, tx);
+    }
+    true
+}
+
+pub(super) fn agents<'a>(s: &State, catalog: &'a Catalog<'a>) -> impl Iterator<Item = &'a Tab<'a>> {
+    catalog
+        .agent_sections(s)
+        .into_iter()
+        .filter(|section| !section.folded)
+        .flat_map(|section| section.tabs)
+}
+
+pub(super) fn numbered_agent(s: &mut State, index: usize, tx: &mut Tx) {
+    let catalog = Catalog::new(s);
+    let target = agents(s, &catalog).nth(index).map(Tab::id);
+    if let Some(target) = target {
+        s.command.feedback = None;
+        s.show_task(&target, tx);
+        sidebar::reveal(&format!("block/{}", target.block), tx);
+    } else {
+        set_feedback(s, format!("No agent numbered {}", index + 1), tx);
+    }
+}
+
+pub(super) fn cycle_agent(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let action = ['n', 'b', 'u', 'o']
+        .into_iter()
+        .find(|&key| event.is_command(key) || tx.key_base() == Some(key));
+    let Some(action) = action else { return false };
+    if tx.key_repeat() {
+        return true;
+    }
+    let group = match action {
+        'u' => Some(Group::NeedsYou),
+        'o' => Some(Group::Done),
+        _ => None,
+    };
+    step_agent(s, action != 'b', group, tx);
+    true
+}
+
+pub(super) fn step_agent(s: &mut State, next: bool, group: Option<Group>, tx: &mut Tx) {
+    let catalog = Catalog::new(s);
+    let mut order: Vec<_> = agents(s, &catalog).collect();
+    if !next {
+        order.reverse();
+    }
+    if let Some(index) = order.iter().position(|tab| tab.is_current(s)) {
+        order.rotate_left(index + 1);
+    }
+    let target = order
+        .into_iter()
+        .find(|tab| group.is_none() || group == tab.group)
+        .map(Tab::id);
+    if let Some(target) = target {
+        s.command.feedback = None;
+        if group.is_some() {
+            s.command.inspector.panel = inspector::Panel::Activity;
+        }
+        s.show_task(&target, tx);
+        sidebar::reveal(&format!("block/{}", target.block), tx);
+    } else {
+        let message = match group {
+            Some(Group::NeedsYou) => "No agents need input",
+            Some(Group::Done) => "No replies or waits ready",
+            _ => "No agents are visible",
+        };
+        set_feedback(s, message.into(), tx);
+    }
+}
+
+pub(super) struct Feedback {
+    message: String,
+    until: Instant,
+    location: FeedbackLocation,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FeedbackLocation {
+    Overlay,
+    Epic,
+    Header,
+    Terminal,
+}
+
+pub(crate) fn set_feedback(s: &mut State, message: String, tx: &mut Tx) {
+    publish_feedback(s, message, FeedbackLocation::Overlay, tx);
+}
+
+pub(crate) fn set_epic_feedback(s: &mut State, message: String, tx: &mut Tx) {
+    tx.announce(&message, rune::LiveRegion::Polite);
+    publish_feedback(s, message, FeedbackLocation::Epic, tx);
+}
+
+pub(crate) fn clear_epic_feedback(s: &mut State) {
+    if s.command
+        .feedback
+        .as_ref()
+        .is_some_and(|feedback| feedback.location == FeedbackLocation::Epic)
+    {
+        s.command.feedback = None;
+    }
+}
+
+pub(crate) fn set_terminal_feedback(s: &mut State, message: &str, tx: &mut Tx) {
+    publish_feedback(s, message.to_owned(), FeedbackLocation::Terminal, tx);
+    tx.announce(message, rune::LiveRegion::Polite);
+}
+
+pub(super) fn set_scale_feedback(s: &mut State, percent: u8, tx: &mut Tx) {
+    publish_feedback(s, format!("{percent}%"), FeedbackLocation::Header, tx);
+    tx.announce(
+        format!("Interface size {percent} percent"),
+        rune::LiveRegion::Polite,
+    );
+}
+
+fn publish_feedback(s: &mut State, message: String, location: FeedbackLocation, tx: &mut Tx) {
+    let duration = Duration::from_secs(3);
+    s.command.feedback = Some(Feedback {
+        message,
+        until: Instant::now() + duration,
+        location,
+    });
+    tx.wake_after(duration);
+}
+
+pub(crate) fn poll_feedback(s: &mut State) -> bool {
+    if s.command
+        .feedback
+        .as_ref()
+        .is_some_and(|feedback| Instant::now() >= feedback.until)
+    {
+        s.command.feedback = None;
+        return true;
+    }
+    false
+}
+
+pub(crate) fn feedback(s: &State) -> Option<El> {
+    let feedback = s.command.feedback.as_ref()?;
+    if feedback.location != FeedbackLocation::Overlay
+        && !(feedback.location == FeedbackLocation::Epic && s.epic.open)
+    {
+        return None;
+    }
+    Some(overlay_message(&feedback.message))
+}
+
+pub(crate) fn overlay_message(message: &str) -> El {
+    row()
+        .key("navigation-feedback-overlay")
+        .anchored("app-header", Side::Bottom, Align::Center, 6.0)
+        .max_w(420.0)
+        .px(10.0)
+        .py(7.0)
+        .radius(5.0)
+        .border(1.0, color(theme::BORDER))
+        .fill(color(theme::PANEL))
+        .child(
+            label(message)
+                .key("navigation-feedback")
+                .role("status")
+                .min_w(0.0)
+                .help_when_truncated(message)
+                .max_lines(3),
+        )
+}
+
+pub(crate) fn header_feedback(s: &State) -> Option<El> {
+    let feedback = s.command.feedback.as_ref()?;
+    if feedback.location != FeedbackLocation::Header {
+        return None;
+    }
+    Some(
+        row()
+            .h(23.0)
+            .px(7.0)
+            .radius(4.0)
+            .items_center()
+            .fill(color(theme::FIELD))
+            .child(
+                label(&feedback.message)
+                    .key("navigation-feedback")
+                    .role("status"),
+            ),
+    )
+}
+
+pub(crate) fn terminal_feedback(s: &State) -> Option<El> {
+    let feedback = s.command.feedback.as_ref()?;
+    (feedback.location == FeedbackLocation::Terminal).then(|| {
+        label(&feedback.message)
+            .key("navigation-feedback")
+            .role("status")
+            .min_w(0.0)
+            .truncate()
+            .help_when_truncated(&feedback.message)
+    })
+}
+
+pub(super) fn history_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let action = if event.is_command('l') || tx.key_base() == Some('l') {
+        previous_view
+    } else if event.is_command('p') || tx.key_base() == Some('p') {
+        previous_space
+    } else {
+        return false;
+    };
+    if !tx.key_repeat() {
+        action(s, tx);
+    }
+    true
+}
+
+pub(super) fn bracket(event: &KeyEvent, tx: &Tx) -> Option<bool> {
+    let previous = ['[', '{']
+        .into_iter()
+        .any(|key| event.is_command(key) || tx.key_base() == Some(key));
+    let next = [']', '}']
+        .into_iter()
+        .any(|key| event.is_command(key) || tx.key_base() == Some(key));
+    (previous || next).then_some(next)
+}
+
+pub(super) fn step_space(s: &mut State, next: bool, tx: &mut Tx) {
+    let catalog = Catalog::new(s);
+    let mut spaces: Vec<_> = catalog
+        .spaces
+        .iter()
+        .filter_map(|(space, tabs)| catalog.space_target(s, space, tabs))
+        .collect();
+    if !next {
+        spaces.reverse();
+    }
+    if let Some(index) = spaces.iter().position(|target| {
+        s.snapshot
+            .selected
+            .as_ref()
+            .is_some_and(|selected| target.session == selected.session)
+    }) {
+        spaces.rotate_left(index + 1);
+    }
+    if let Some(target) = spaces.first() {
+        s.show_task(target, tx);
+    }
+}
+
+pub(super) const NEXT_WORKSPACE_KEYS: &str = if cfg!(target_os = "macos") {
+    "⌘⇧L"
+} else {
+    "Ctrl+Shift+PageDown"
+};
+
+pub(super) fn is_workspace_cycle(event: &KeyEvent, tx: &Tx) -> bool {
+    let mods = event.mods;
+    mods.cmd
+        && mods.shift
+        && !mods.alt
+        && if cfg!(target_os = "macos") {
+            !mods.ctrl && (event.is_command('l') || tx.key_base() == Some('l'))
+        } else {
+            mods.ctrl && !mods.logo && event.key == Key::PageDown
+        }
+}
+
+pub(super) fn cycle_workspace(s: &mut State, tx: &mut Tx) -> bool {
+    !s.show_notifications && history::cycle_workspace(s, tx)
+}
+
+pub(super) fn layout_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let action = if event.is_command('b')
+        && (s.epic.open || s.review.open || s.today.open || s.show_notifications)
+    {
+        command
+    } else if event.is_command('y') && s.today.worker.is_some() {
+        today
+    } else if event.is_command('r') && s.review.worker.is_some() {
+        review
+    } else {
+        return false;
+    };
+    if !tx.key_repeat() {
+        action(s, tx);
+    }
+    true
+}
+
+pub(crate) fn command(s: &mut State, tx: &mut Tx) {
+    if let Some(target) = s
+        .snapshot
+        .selected
+        .clone()
+        .filter(|target| terminal_for(s, target).is_some())
+    {
+        s.show_task(&target, tx);
+    } else {
+        s.show_command(tx);
+        tx.focus("show-finder", false);
+    }
+}
+
+fn today(s: &mut State, tx: &mut Tx) {
+    s.set_notification_center_open(false);
+    if s.today.open {
+        command(s, tx);
+    } else {
+        s.back_to_today(tx);
+    }
+}
+
+fn review(s: &mut State, tx: &mut Tx) {
+    s.set_notification_center_open(false);
+    if s.review.open {
+        command(s, tx);
+    } else {
+        s.show_review(tx);
+    }
+}
+
+pub(super) fn open_related_review(s: &mut State, tx: &mut Tx) {
+    let linked = Catalog::new(s)
+        .all()
+        .find(|tab| tab.is_current(s))
+        .and_then(|tab| Some((tab.review_pr?.to_owned(), tab.id())));
+    if let Some((pr, target)) = linked {
+        s.open_review_for(pr, target, tx);
+    } else {
+        s.show_review(tx);
+    }
+}
+
+pub(super) fn cycle_workspace_focus(s: &mut State, tx: &mut Tx) -> bool {
+    if s.review.open {
+        return crate::review_ui::focus_next(s, tx);
+    }
+    if s.epic.open {
+        s.cycle_epic_focus(tx);
+    } else if s.today.open {
+        s.cycle_today_focus(tx);
+    } else {
+        cycle_focus(s, tx);
+    }
+    true
+}
+
+pub(super) fn cycle_focus(s: &mut State, tx: &mut Tx) {
+    let sidebar = if s.command.sidebar_visible() {
+        let catalog = Catalog::new(s);
+        catalog
+            .agent_sections(s)
+            .into_iter()
+            .filter(|section| !section.folded)
+            .flat_map(|section| section.tabs)
+            .find(|tab| tab.is_current(s))
+            .map(|tab| format!("block/{}", tab.block.block_id))
+            .or_else(|| {
+                if s.command.preferences.spaces_collapsed {
+                    return Some(sidebar::SPACES_DISCLOSURE.into());
+                }
+                catalog
+                    .spaces
+                    .iter()
+                    .find(|(_, tabs)| tabs.iter().any(|tab| tab.is_current(s)))
+                    .or(catalog.spaces.first())
+                    .map(|(space, _)| format!("space/{}", space.session_id))
+            })
+    } else {
+        None
+    };
+    let terminal = s.snapshot.frame.as_ref().map(|_| "terminal");
+    let inspector = (s.command.inspector() && s.hq_expected()).then(|| inspector::active_tab(s));
+    let focused = tx.focused().unwrap_or_default();
+    let next = if sidebar::includes_focus(focused) {
+        terminal.or(inspector)
+    } else if focused == "terminal" || focused.starts_with("terminal-scrollback/") {
+        inspector.or(sidebar.as_deref()).or(terminal)
+    } else {
+        sidebar.as_deref().or(terminal).or(inspector)
+    }
+    .unwrap_or("show-finder");
+    if sidebar.as_deref() == Some(next) {
+        tx.focus_when_shown(next, false);
+        if next != sidebar::SPACES_DISCLOSURE {
+            sidebar::reveal(next, tx);
+        }
+    } else {
+        tx.focus(next, false);
+    }
+}

@@ -1,0 +1,155 @@
+"""Host notification history and Review feedback observation."""
+from collections import Counter
+import json
+import time
+from uuid import uuid4
+
+from hq_wait import HISTORY_LIMIT
+
+
+def post_review(db, now, title, body, level, pr=None):
+    db.execute("""
+        INSERT INTO review_events (id, pr, title, body, level, at)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (uuid4().hex, pr, title, body[:300], level, now))
+
+
+def post_question(db, identity, agent):
+    inserted = db.execute("INSERT OR IGNORE INTO question_notices (question, agent) VALUES (?, ?)", (identity, agent))
+    if not inserted.rowcount:
+        return
+    db.execute("""
+        DELETE FROM question_notices WHERE question IN (
+            SELECT n.question FROM question_notices n JOIN questions q ON q.id = n.question
+            ORDER BY q.created DESC, n.rowid DESC LIMIT -1 OFFSET ?
+        )
+    """, (HISTORY_LIMIT,))
+
+
+def review_poll(db, config_key, login, reads, errors):
+    now = int(time.time())
+    db.execute("BEGIN IMMEDIATE")
+    state = db.execute("SELECT * FROM review_alert_state WHERE id = 1").fetchone()
+    viewer = login or (state["viewer"] if state and state["config"] == config_key else "")
+    matching = state and state["config"] == config_key and state["viewer"] == viewer
+    # An auth outage before the first successful poll can still have a recovery.
+    same_config = state and state["config"] == config_key
+    if not matching:
+        db.execute("DELETE FROM review_alert_baselines")
+    was_failing = bool(same_config and state["failing"])
+    if errors and not was_failing:
+        post_review(db, now, "Review feed failing", errors[0], "error")
+    elif not errors and was_failing:
+        post_review(db, now, "Review feed recovered", "GitHub pull requests are current again.", "success")
+
+    previous = {row["repo"]: json.loads(row["pulls"])
+                for row in db.execute("SELECT repo, pulls FROM review_alert_baselines")}
+    seen = {row["pr"]: row["cutoff"] for row in db.execute(
+        "SELECT pr, cutoff FROM review_seen WHERE recorded > ?", (now - 30 * 86400,))}
+    for repo, rows in reads.items():
+        prior = previous.get(repo)
+        mine = {}
+        for row in rows:
+            if row["lane"] != "mine":
+                continue
+            key = row["key"]
+            old = prior.get(key) if prior is not None else None
+            feedback = row.get("feedback_times")
+            if feedback is None:
+                feedback = old["feedback"] if old else None
+            decision = row["decision"]
+            mine[key] = {"decision": decision, "feedback": feedback}
+            if prior is None:
+                continue  # Seed each repository on its first successful read.
+            cutoff = seen.get(key, "")
+            count = sum(timestamp > cutoff for timestamp in feedback or [])
+            if old:
+                news = False
+                if feedback is not None and old["feedback"] is not None:
+                    added = Counter(feedback) - Counter(old["feedback"])
+                    news = any(timestamp > cutoff for timestamp in added)
+                decision_changed = decision != old["decision"]
+            else:
+                news = count > 0
+                decision_changed = True
+            if decision_changed and decision == "APPROVED":
+                headline, level = "Approved", "success"
+            elif decision_changed and decision == "CHANGES_REQUESTED":
+                headline, level = "Changes requested", "warning"
+            elif news:
+                headline, level = ("More feedback" if old else "New feedback"), "info"
+            else:
+                continue
+            comments = f"{count} new comment{'s' if count != 1 else ''} · " if count else ""
+            post_review(db, now, f"{headline}: {key}", comments + row["title"], level, key)
+        if prior != mine:
+            db.execute("""
+                INSERT INTO review_alert_baselines (repo, pulls) VALUES (?, ?)
+                ON CONFLICT(repo) DO UPDATE SET pulls = excluded.pulls
+            """, (repo, json.dumps(mine)))
+    db.execute("""
+        INSERT INTO review_alert_state (id, config, viewer, failing) VALUES (1, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            config = excluded.config, viewer = excluded.viewer, failing = excluded.failing
+        WHERE config != excluded.config OR viewer != excluded.viewer OR failing != excluded.failing
+    """, (config_key, viewer, bool(errors)))
+    db.execute("""
+        DELETE FROM review_events WHERE id IN (
+            SELECT id FROM review_events ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET ?
+        )
+    """, (HISTORY_LIMIT,))
+
+
+def alerts(db):
+    result = []
+    for row in db.execute("""
+        SELECT e.id, coalesce(a.session, e.session) AS session, coalesce(a.block, e.block) AS block,
+            e.pr, e.title, e.body, e.level, e.at, e.dismissed, a.id AS agent,
+            a.archived_at AS agent_archived_at, 'wait' AS source, e.rowid AS position, NULL AS question, NULL AS day
+        FROM wait_events e LEFT JOIN agent_sessions a ON a.id = e.agent
+        UNION ALL
+        SELECT id, NULL, NULL, pr, title, body, level, at, dismissed, NULL, NULL, 'review', rowid, NULL, NULL
+        FROM review_events
+        UNION ALL
+        SELECT n.question,
+            CASE WHEN q.agent IS NULL OR a.id IS NOT NULL THEN coalesce(a.session, q.session) END,
+            CASE WHEN q.agent IS NULL OR a.id IS NOT NULL THEN coalesce(a.block, q.block) END, NULL,
+            CASE WHEN q.kind = 'approval' THEN 'Approval requested'
+                ELSE 'Question from ' || coalesce(a.title, 'a Rex terminal') END,
+            substr(q.body, 1, 300), 'warning', q.created, coalesce(n.dismissed, q.resolved),
+            a.id, a.archived_at, 'agent', n.rowid, n.question, NULL
+        FROM question_notices n JOIN questions q ON q.id = n.question
+            LEFT JOIN agent_sessions a ON a.id = n.agent
+        WHERE q.pending_owner IS NULL
+        UNION ALL
+        SELECT id, session, block, NULL, title, body, level, at, dismissed, NULL, NULL, 'today', rowid, NULL, day
+        FROM brief_events
+        ORDER BY at DESC, position DESC, source, id LIMIT ?
+    """, (HISTORY_LIMIT,)):
+        event = dict(row)
+        session, block = event.pop("session"), event.pop("block")
+        event["target"] = {"session": session, "block": block} if session and block else None
+        event.pop("position")
+        result.append(event)
+    return result
+
+
+def dismiss(db, notification=None):
+    now = int(time.time())
+    if notification is None:
+        db.execute("UPDATE wait_events SET dismissed = ? WHERE dismissed IS NULL", (now,))
+        db.execute("UPDATE review_events SET dismissed = ? WHERE dismissed IS NULL", (now,))
+        db.execute("UPDATE brief_events SET dismissed = ? WHERE dismissed IS NULL", (now,))
+        db.execute("""
+            UPDATE question_notices SET dismissed = ? WHERE dismissed IS NULL
+            AND EXISTS (SELECT 1 FROM questions q WHERE q.id = question_notices.question AND q.resolved IS NULL)
+        """, (now,))
+    else:
+        params = (now, notification)
+        db.execute("UPDATE wait_events SET dismissed = ? WHERE id = ? AND dismissed IS NULL", params)
+        db.execute("UPDATE review_events SET dismissed = ? WHERE id = ? AND dismissed IS NULL", params)
+        db.execute("UPDATE brief_events SET dismissed = ? WHERE id = ? AND dismissed IS NULL", params)
+        db.execute("""
+            UPDATE question_notices SET dismissed = ? WHERE question = ? AND dismissed IS NULL
+            AND EXISTS (SELECT 1 FROM questions q WHERE q.id = question_notices.question AND q.resolved IS NULL)
+        """, params)

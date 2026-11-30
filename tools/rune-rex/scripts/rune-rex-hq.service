@@ -1,0 +1,10 @@
+[Unit]
+Description=Rune and Rex agent attention and report service
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/bin/rune-hq serve
+Restart=on-failure
+UMask=0077
+
+[Install]
+WantedBy=default.target

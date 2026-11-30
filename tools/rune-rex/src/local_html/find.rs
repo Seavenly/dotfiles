@@ -1,0 +1,146 @@
+use rune::{El, Key, KeyEvent, TextEdit, Tx, row, text_input};
+
+use super::native::{self, FindStatus};
+use crate::{
+    State, theme,
+    ui::{button, color, font, label},
+};
+
+const INPUT: &str = "browser-find-input";
+
+#[derive(Default)]
+pub(super) struct Find {
+    query: TextEdit,
+    submitted: String,
+    result: FindStatus,
+}
+
+pub(super) fn open(s: &mut State, tx: &mut Tx) {
+    let find = s.html.find.get_or_insert_with(Find::default);
+    find.query.set_selection(0, find.query.text.len());
+    tx.focus_when_shown(INPUT, true);
+}
+
+pub(super) fn close(s: &mut State) -> bool {
+    if s.html.find.take().is_none() {
+        return false;
+    }
+    native::cancel_find();
+    true
+}
+
+pub(super) fn escape(s: &mut State, tx: &mut Tx) {
+    if !close(s) {
+        super::return_to_terminal(s, tx);
+    }
+}
+
+pub(super) fn poll(s: &mut State) -> bool {
+    let Some(find) = s.html.find.as_mut() else {
+        return false;
+    };
+    let mut result = native::find_status();
+    if find.query.text.is_empty() {
+        if !find.submitted.is_empty() {
+            native::cancel_find();
+            find.submitted.clear();
+        }
+        result = FindStatus::Idle;
+    } else if s.html.status == native::Status::Ready
+        && (find.query.text != find.submitted || result == FindStatus::Idle)
+    {
+        find.submit(false);
+        return true;
+    }
+    let changed = find.result != result;
+    find.result = result;
+    changed
+}
+
+impl Find {
+    fn submit(&mut self, backwards: bool) {
+        self.submitted.clone_from(&self.query.text);
+        self.result = native::find(&self.submitted, backwards);
+    }
+}
+
+fn step(s: &mut State, backwards: bool) {
+    if let Some(find) = s.html.find.as_mut()
+        && !find.query.text.is_empty()
+        && s.html.status == native::Status::Ready
+    {
+        find.submit(backwards);
+    }
+}
+
+fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    match event.key {
+        Key::Escape if event.mods == Default::default() => {
+            if !tx.key_repeat() {
+                close(s);
+            }
+        }
+        Key::Enter if !event.mods.cmd && !event.mods.alt && !event.mods.ctrl => {
+            step(s, event.mods.shift);
+        }
+        _ => return false,
+    }
+    true
+}
+
+pub(super) fn bar(find: &Find) -> El {
+    let result = match find.result {
+        FindStatus::Idle | FindStatus::Found => None,
+        FindStatus::Searching => Some("Searching…"),
+        FindStatus::Missing => Some("No matches"),
+        FindStatus::Unavailable => Some("Search unavailable"),
+    };
+    let arrow = |key, title, name, backwards| {
+        button(key, title, move |s, tx| {
+            step(s, backwards);
+            tx.focus(INPUT, true);
+        })
+        .label(name)
+        .h(25.0)
+        .px(8.0)
+    };
+    row()
+        .w_full()
+        .h(33.0)
+        .items_center()
+        .gap(6.0)
+        .px(10.0)
+        .fill(color(theme::PANEL))
+        .child(
+            text_input(&find.query, font(12.0, 500.0))
+                .key(INPUT)
+                .role("searchbox")
+                .label("Find in page")
+                .single_line()
+                .grow(1.0)
+                .min_w(0.0)
+                .px(7.0)
+                .h(26.0)
+                .color(color(theme::TEXT))
+                .placeholder("Find in page…", color(theme::MUTED))
+                .on_edit(|s: &mut State| {
+                    &mut s.html.find.as_mut().expect("browser find is open").query
+                })
+                .on_input_key(input_key),
+        )
+        .children(result.map(label))
+        .child(
+            arrow("browser-find-previous", "↑", "Previous match", true)
+                .shortcut_hint("Shift-Enter"),
+        )
+        .child(arrow("browser-find-next", "↓", "Next match", false).shortcut_hint("Enter"))
+        .child(
+            button("browser-find-close", "×", |s, _| {
+                close(s);
+            })
+            .label("Close Find")
+            .shortcut_hint("Escape")
+            .h(25.0)
+            .px(8.0),
+        )
+}

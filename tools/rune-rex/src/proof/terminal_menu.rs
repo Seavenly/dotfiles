@@ -1,0 +1,173 @@
+use std::{path::Path, time::Duration};
+
+use anyhow::{Context, Result, ensure};
+use rune::{Key, Runtime};
+use rune_rex_prototype::{
+    backend::Target,
+    worker::{Command, InputRequirement, TerminalInput},
+};
+use serde_json::json;
+
+use super::{app_chord, drag_terminal, screenshot, step, tap, wait};
+use crate::State;
+
+fn open(rt: &mut Runtime<State>, point: (f32, f32)) -> Result<()> {
+    rt.secondary_down(point.0, point.1);
+    rt.secondary_up(point.0, point.1);
+    step(rt);
+    ensure!(
+        rt.popup_menu().is_some(),
+        "Right-click did not open the terminal menu"
+    );
+    Ok(())
+}
+
+pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {
+    let (source, other) = fixture.split_once(',').context("Two terminal IDs")?;
+    let output = |s: &State, wanted: &str| {
+        s.snapshot
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.contents().contains(wanted))
+    };
+    wait(rt, |s| s.snapshot.frame.is_some())?;
+    tap(rt, &format!("block/{source}"))?;
+    wait(rt, |s| output(s, "MENU_SOURCE_READY"))?;
+    let other = rt
+        .state
+        .snapshot
+        .sessions
+        .iter()
+        .find(|session| session.blocks.iter().any(|block| block.block_id == other))
+        .map(|session| Target {
+            session: session.session_id.clone(),
+            block: other.into(),
+        })
+        .context("Missing second terminal")?;
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let grid = rt
+        .elements()
+        .into_iter()
+        .find(|item| item.key.as_deref() == Some("terminal-grid"))
+        .context("Terminal grid")?
+        .rect;
+    let cell = rune::text::measure("M", &[], crate::ui::mono(), None).0;
+    let y = grid[1] + crate::terminal::CELL_H / 2.0;
+    let x = grid[0] + 0.2 * cell;
+    drag_terminal(rt, (x, y), (grid[0] + 16.8 * cell, y));
+    wait(rt, |s| {
+        s.snapshot
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.rows.iter().any(|row| row.selected.is_some()))
+    })?;
+    screenshot(rt, &dir.join("terminal-menu-selection.png"))?;
+    open(rt, (x, y))?;
+    rt.resolve_popup(Some("copy"))?;
+    wait(rt, |_| {
+        clipboard
+            .text()
+            .is_some_and(|text| text.as_str() == "MENU_SOURCE_READY")
+    })
+    .context("Copy selection from the context menu")?;
+
+    // The pointer is on the second cell of the wide 日 glyph.
+    let link = (grid[0] + 8.3 * cell, y + crate::terminal::CELL_H);
+    open(rt, link)?;
+    rt.resolve_popup(Some("copy-link"))
+        .context("The visible web link should offer Copy link address")?;
+    wait(rt, |_| {
+        clipboard
+            .text()
+            .is_some_and(|text| text.as_str() == "https://example.com/review?q=1")
+    })?;
+    open(rt, link)?;
+    rt.resolve_popup(Some("open-link"))?;
+    ensure!(
+        rt.take_url_requests() == ["https://example.com/review?q=1"],
+        "Open web link did not use the linked destination"
+    );
+    for line in [2.0, 3.0] {
+        open(rt, (x, y + line * crate::terminal::CELL_H))?;
+        ensure!(
+            rt.resolve_popup(Some("open-link")).is_err(),
+            "Untrusted terminal URI was offered as a browser action"
+        );
+        if rt.popup_menu().is_some() {
+            rt.resolve_popup(None)?;
+        }
+    }
+
+    clipboard.set_text("MENU_PASTE_ONCE");
+    open(rt, (x, y))?;
+    rt.resolve_popup(Some("paste"))?;
+    wait(rt, |s| output(s, "MENU_PASTE_ONCE")).context("Paste from the terminal menu")?;
+    clipboard.set_text("KEYBOARD_CLIPBOARD_OK");
+    rt.key(app_chord('v'));
+    rt.key(Key::Text("Z".into()).into());
+    wait(rt, |s| output(s, "KEYBOARD_CLIPBOARD_OKZ"))
+        .context("Paste should precede the next keystroke")?;
+
+    clipboard.set_text("STALE_MENU_ACTION");
+    open(rt, (x, y))?;
+    rt.update(|s, tx| s.open_terminal(&other, tx));
+    wait(rt, |s| output(s, "MENU_OTHER_READY"))?;
+    if rt.popup_menu().is_some() {
+        rt.resolve_popup(Some("paste"))?;
+    }
+    for _ in 0..12 {
+        step(rt);
+        ensure!(
+            !output(&rt.state, "STALE_MENU_ACTION"),
+            "A menu left open on another terminal redirected a paste"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (delayed, receive) = tokio::sync::oneshot::channel();
+    rt.update(|s, _| {
+        s.send(Command::Input(
+            other.clone(),
+            TerminalInput::Clipboard(receive),
+            s.snapshot.connection_epoch,
+            InputRequirement::Frame,
+        ));
+    });
+    rt.key(Key::Text("X".into()).into());
+    for _ in 0..8 {
+        step(rt);
+        ensure!(
+            !output(&rt.state, "X"),
+            "A keystroke passed a pending clipboard read"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    ensure!(
+        delayed
+            .send(json!({"type": "paste", "payload": {"text": "BEFORE_"}}))
+            .is_ok(),
+        "Clipboard read expired early"
+    );
+    wait(rt, |s| output(s, "BEFORE_X"))?;
+
+    let (expired, receive) = tokio::sync::oneshot::channel();
+    rt.update(|s, _| {
+        s.send(Command::Input(
+            other.clone(),
+            TerminalInput::Clipboard(receive),
+            s.snapshot.connection_epoch,
+            InputRequirement::Frame,
+        ));
+    });
+    rt.key(Key::Text("Y".into()).into());
+    wait(rt, |s| output(s, "BEFORE_XY"))
+        .context("An expired clipboard read must release the next keystroke")?;
+    ensure!(
+        expired
+            .send(json!({"type": "paste", "payload": {"text": "EXPIRED_PASTE"}}))
+            .is_err(),
+        "An expired paste accepted a late clipboard response"
+    );
+    println!("PASS the terminal menu and keyboard paste are scoped to the selected Rex terminal");
+    Ok(())
+}

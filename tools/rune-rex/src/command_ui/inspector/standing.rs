@@ -1,0 +1,287 @@
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
+
+use rune::{El, GrowthSpec, Key, Tx, col, row, text};
+use rune_rex_prototype::{
+    backend::Target,
+    hq::{Agent, AgentPhase, Question, Standing, StandingSource},
+};
+
+use super::attention::{OUTER_SCROLL, card, move_focus};
+use crate::{
+    State,
+    command_ui::navigation,
+    theme,
+    ui::{color, dot, font, label, relative_age, terminal_for},
+};
+
+pub(super) const ACTIVE: &str = "task-standing";
+const ROW_HEIGHT: f32 = 44.0;
+
+fn updated(standing: &Standing, now: u64) -> Option<El> {
+    relative_age(standing.updated, now).map(|age| {
+        text(age)
+            .font(font(10.0, 500.0).mono())
+            .color(color(theme::MUTED))
+    })
+}
+
+pub(super) fn active(s: &State, now: u64) -> Option<El> {
+    let target = s.snapshot.selected.as_ref()?;
+    let agent = s
+        .attention
+        .agents
+        .iter()
+        .find(|agent| &agent.target == target && agent.archived_at.is_none())?;
+    let standing = agent.standing.as_ref()?;
+    let title = if standing.source == StandingSource::Reply {
+        "Last reply"
+    } else {
+        "Where it stands"
+    };
+    let working = agent.phase == AgentPhase::Working;
+    let mut contents = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(6.0)
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(5.0)
+                .items_center()
+                .child(
+                    text(title)
+                        .key("standing-heading")
+                        .font(font(12.0, 650.0))
+                        .color(color(theme::TEXT))
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .children(updated(standing, now).map(|stamp| stamp.key("standing-updated"))),
+        )
+        .child(
+            text(&standing.summary)
+                .key("standing-summary")
+                .font(font(12.0, 500.0))
+                .color(color(theme::TEXT))
+                .wrap(),
+        );
+    if !standing.decisions.is_empty() {
+        contents = contents.child(
+            text("Decisions")
+                .font(font(11.0, 600.0))
+                .color(color(theme::LINK)),
+        );
+        for (index, decision) in standing.decisions.iter().enumerate() {
+            contents = contents.child(
+                label(format!("◇  {decision}"))
+                    .key(format!("standing-decision/{index}"))
+                    .wrap(),
+            );
+        }
+    }
+    Some(
+        card(if working { theme::WORKING } else { theme::DONE }, contents)
+            .key(ACTIVE)
+            .role("group")
+            .label(title)
+            .focusable(true)
+            .focus_ring(1.0, 0.0, color(theme::LINK))
+            .on_key(|s, event, tx| move_focus(s, event, tx, None)),
+    )
+}
+
+fn open(s: &mut State, tx: &mut Tx, id: &str) {
+    let target = s
+        .attention
+        .agents
+        .iter()
+        .find(|agent| agent.id == id && agent.archived_at.is_none() && agent.standing.is_some())
+        .map(|agent| agent.target.clone());
+    if let Some(target) = target
+        && terminal_for(s, &target).is_some()
+    {
+        s.open_terminal(&target, tx);
+        tx.focus_when_shown(ACTIVE, true);
+        tx.scroll_into_view_in(OUTER_SCROLL, ACTIVE);
+    }
+}
+
+pub(super) fn entry_key(id: &str) -> String {
+    format!("standing-agent/{id}")
+}
+
+fn entry(agent: &Agent, standing: &Standing, now: u64, asks: usize, number: Option<usize>) -> El {
+    let id = agent.id.clone();
+    let keyboard = id.clone();
+    let key = entry_key(&id);
+    let focus = key.clone();
+    let dot_state = match agent.phase {
+        AgentPhase::Working => "working",
+        AgentPhase::Done => "done",
+        AgentPhase::Idle => "idle",
+    };
+    col()
+        .w_full()
+        .min_w(0.0)
+        .gap(2.0)
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(5.0)
+                .items_center()
+                .children(number.map(|number| {
+                    navigation::agent_number(number, &agent.title)
+                        .key(format!("standing-agent-number/{id}"))
+                }))
+                .child(dot(dot_state))
+                .child(
+                    text(&agent.title)
+                        .font(font(12.0, 600.0))
+                        .color(color(theme::TEXT))
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .children((asks > 0).then(|| {
+                    text(if asks == 1 {
+                        "?".into()
+                    } else {
+                        format!("?{asks}")
+                    })
+                    .key(format!("standing-asks/{id}"))
+                    .font(font(10.5, 650.0).mono())
+                    .color(color(theme::BLOCKED))
+                    .help(format!(
+                        "{asks} open {}",
+                        if asks == 1 { "request" } else { "requests" }
+                    ))
+                }))
+                .children(updated(standing, now)),
+        )
+        .child(label(standing.summary.lines().next().unwrap_or_default()).truncate())
+        .fill(color(theme::PANEL))
+        .radius(4.0)
+        .padding(5.0)
+        .key(key)
+        .h(ROW_HEIGHT)
+        .role("button")
+        .label(format!("Read task update for {}", agent.title))
+        .help(&standing.summary)
+        .hover(color(theme::SELECTED))
+        .focusable(true)
+        .focus_ring(1.0, 0.0, color(theme::LINK))
+        .on_press_tx(move |s: &mut State, tx| open(s, tx, &id))
+        .on_key(move |s: &mut State, event, tx| {
+            if event.key == Key::Enter && event.mods == Default::default() {
+                if !tx.key_repeat() {
+                    open(s, tx, &keyboard);
+                }
+                true
+            } else {
+                move_focus(s, event, tx, Some(&focus))
+            }
+        })
+}
+
+pub(super) fn entries(s: &State) -> Vec<(usize, &Agent, &Standing)> {
+    let live: HashSet<_> = s
+        .snapshot
+        .sessions
+        .iter()
+        .flat_map(|session| {
+            session
+                .blocks
+                .iter()
+                .filter(|block| block.terminal())
+                .map(|block| (session.session_id.as_str(), block.block_id.as_str()))
+        })
+        .collect();
+    let mut items: Vec<_> = s
+        .attention
+        .agents
+        .iter()
+        .enumerate()
+        .filter(|(_, agent)| {
+            agent.archived_at.is_none()
+                && s.snapshot.selected.as_ref() != Some(&agent.target)
+                && live.contains(&(agent.target.session.as_str(), agent.target.block.as_str()))
+        })
+        .filter_map(|(position, agent)| Some((position, agent, agent.standing.as_ref()?)))
+        .collect();
+    items.sort_by(|(_, left, a), (_, right, b)| {
+        b.updated
+            .cmp(&a.updated)
+            .then_with(|| left.title.cmp(&right.title))
+    });
+    items
+}
+
+pub(super) fn other_tasks(
+    s: &State,
+    now: u64,
+    questions: &[&Question],
+    numbers: &HashMap<Target, usize>,
+) -> Option<El> {
+    let items = entries(s);
+    if items.is_empty() {
+        return None;
+    }
+    let mut asks = HashMap::new();
+    for question in questions {
+        *asks.entry(&question.target).or_insert(0) += 1;
+    }
+    struct Row {
+        position: usize,
+        asks: usize,
+        number: Option<usize>,
+    }
+    let rows: Rc<[Row]> = items
+        .into_iter()
+        .map(|(position, agent, _)| Row {
+            position,
+            asks: asks.get(&agent.target).copied().unwrap_or(0),
+            number: numbers.get(&agent.target).copied(),
+        })
+        .collect();
+    let keys = Rc::clone(&rows);
+    let list = col()
+        .key("standing-list")
+        .w_full()
+        .min_w(0.0)
+        .gap(4.0)
+        .child(super::section_heading(
+            "Catch up",
+            rows.len(),
+            theme::TEXT,
+            "Newest task updates first",
+        ))
+        .child(
+            col()
+                .key("standing-rows")
+                .w_full()
+                .gap(2.0)
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    rows.len(),
+                    ROW_HEIGHT,
+                    move |s: &State, row| {
+                        entry_key(&s.attention.agents[keys[row].position].id).into()
+                    },
+                    move |s: &State, row| {
+                        let row = &rows[row];
+                        let agent = &s.attention.agents[row.position];
+                        let standing = agent
+                            .standing
+                            .as_ref()
+                            .expect("Catch up row has a standing");
+                        entry(agent, standing, now, row.asks, row.number)
+                    },
+                ),
+        );
+    Some(list)
+}

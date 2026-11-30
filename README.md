@@ -39,6 +39,13 @@ architectures before changing the machine.
 Linux receives the portable terminal environment and required apt packages;
 macOS-only applications and preferences are kept in the macOS environment.
 
+## Rune Rex
+
+Rune Rex is a macOS client for a remote Rex server. Build it from
+`tools/rune-rex` using its [Mac setup guide](tools/rune-rex/README.md#set-up-a-second-mac).
+The build runs separately from dotfiles convergence. The SSH configuration
+and HQ token live on the Mac.
+
 ## Quick start
 
 ```sh

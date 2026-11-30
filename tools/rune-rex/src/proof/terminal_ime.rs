@@ -1,0 +1,111 @@
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, ensure};
+use rune::{Ime, Key, Runtime};
+use serde::Deserialize;
+
+use super::{laptop_scale, screenshot, step, tap, visible_controls, wait, wait_through_reconnect};
+use crate::State;
+
+pub(crate) fn deliver(rt: &mut Runtime<State>, event: Ime) -> bool {
+    let mut handled = false;
+    rt.update(|s, tx| handled = crate::terminal::ime::event(s, &event, tx));
+    step(rt);
+    handled
+}
+
+pub(crate) fn preedit(rt: &mut Runtime<State>, text: &str) -> bool {
+    deliver(
+        rt,
+        Ime::Preedit(text.into(), Some((text.len(), text.len())), Vec::new()),
+    )
+}
+
+pub(crate) fn commit(rt: &mut Runtime<State>, text: &str) -> bool {
+    preedit(rt, "");
+    deliver(rt, Ime::Commit(text.into()))
+}
+
+#[derive(Deserialize)]
+struct Pane {
+    block: String,
+    bytes: PathBuf,
+}
+
+fn select(rt: &mut Runtime<State>, pane: &Pane) -> Result<()> {
+    tap(rt, &format!("terminal-tab/{}", pane.block))?;
+    wait(rt, |s| {
+        s.snapshot.frame.as_ref().is_some_and(|frame| {
+            frame.target.block == pane.block && frame.contents().contains("IME_FIXTURE_READY")
+        })
+    })
+}
+
+fn read(pane: &Pane) -> Vec<u8> {
+    std::fs::read(&pane.bytes).unwrap_or_default()
+}
+
+pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) -> Result<()> {
+    let [first, second]: [Pane; 2] = serde_json::from_str(fixture)?;
+    wait(rt, |s| s.snapshot.frame.is_some())?;
+    select(rt, &first)?;
+    laptop_scale(rt, true);
+    rt.set_viewport((1280.0, 800.0), 1.0);
+    step(rt);
+    let composed = "日本語 e\u{301} 🧪";
+    ensure!(preedit(rt, "にほんご"));
+    visible_controls(rt, &["terminal-ime-preedit", "terminal-live-cursor"])?;
+    ensure!(read(&first).is_empty() && read(&second).is_empty());
+    screenshot(rt, &directory.join("terminal-composing-at-caret-125.png"))?;
+    ensure!(commit(rt, composed));
+    wait(rt, |_| read(&first) == composed.as_bytes())?;
+    ensure!(rt.find("terminal-ime-preedit").is_none());
+
+    ensure!(preedit(rt, "Old input"));
+    select(rt, &second)?;
+    ensure!(rt.find("terminal-ime-preedit").is_none());
+    // Even returning to the same pane creates a new input visit.
+    select(rt, &first)?;
+    ensure!(commit(rt, "STALE"));
+    rt.key(Key::Text("z".into()).into());
+    wait(rt, |_| read(&first).ends_with(b"z"))?;
+    ensure!(read(&first) == format!("{composed}z").as_bytes());
+    ensure!(read(&second).is_empty());
+
+    select(rt, &second)?;
+    visible_controls(rt, &["terminal-ime-fallback"])
+        .context("A focused application with a hidden caret still supports composition")?;
+    ensure!(preedit(rt, "かな"));
+    visible_controls(rt, &["terminal-ime-preedit"])?;
+    screenshot(
+        rt,
+        &directory.join("terminal-composing-with-hidden-caret-125.png"),
+    )?;
+    ensure!(commit(rt, "仮名"));
+    wait(rt, |_| read(&second) == "仮名".as_bytes())?;
+
+    ensure!(preedit(rt, "Discard this"));
+    ensure!(deliver(rt, Ime::Disabled));
+    ensure!(rt.find("terminal-ime-preedit").is_none());
+    ensure!(deliver(rt, Ime::Commit("🙂".into())));
+    wait(rt, |_| read(&second) == "仮名🙂".as_bytes())?;
+    let epoch = rt.state.snapshot.connection_epoch;
+    tap(rt, "connection-details")?;
+    tap(rt, "connection-reconnect")?;
+    wait_through_reconnect(rt, |s| {
+        s.snapshot.connection_epoch != epoch
+            && s.snapshot
+                .frame
+                .as_ref()
+                .is_some_and(|frame| frame.target.block == second.block)
+    })?;
+    tap(rt, "connection-close")?;
+    tap(rt, "terminal")?;
+    ensure!(deliver(rt, Ime::Commit("復帰".into())));
+    wait(rt, |_| read(&second) == "仮名🙂復帰".as_bytes())?;
+    ensure!(read(&first) == format!("{composed}z").as_bytes());
+    println!(
+        "PASS composed UTF-8 reaches only the focused Rex visit once, including from a hidden cursor"
+    );
+    Ok(())
+}

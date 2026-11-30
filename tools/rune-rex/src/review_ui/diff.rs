@@ -1,0 +1,1313 @@
+use super::{
+    DIFF_ROWS, Detail, LINE_HEIGHT, ReviewState, Selection, chip, drafts, empty, local_comments,
+    progress::{self, FileRows},
+    sizing, subhead, thread_marks, vertical_rule,
+};
+use crate::{
+    State, theme,
+    ui::{color, divider, font, form_field, label},
+};
+use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, Span, TextEdit, Tx, col, el, row, text};
+use rune_rex_prototype::review_diff::{Diff, FileDiff, Kind, Line, SplitRow, Status, escaped_path};
+use rune_rex_prototype::worktree::DiffScope;
+use std::rc::Rc;
+
+mod clipboard;
+use clipboard::{FileAddress, LineAddress};
+pub(super) use clipboard::{
+    ask_highlight, can_copy_linked_changes, copy_for_agent, copy_highlight_context,
+    copy_highlight_hunk, copy_linked_changes, has_editor_line, line_context, open_highlight_editor,
+};
+
+pub(super) const FIND: &str = "diff-find-input";
+pub(super) const SCROLL: &str = "diff-scroll";
+pub(super) const METADATA: &str = "diff-metadata";
+const FILE_ROWS: &str = "diff-file-rows";
+pub(super) const FILE_SCROLL: &str = "diff-file-scroll";
+pub(super) const REPORT_FILE_PICKER: &str = "report-patch-file-picker";
+const LINE_NUMBER_WIDTH: f32 = 49.0;
+const LINE_SIGN_WIDTH: f32 = 18.0;
+const LINE_PADDING: f32 = 8.0;
+
+pub(super) fn minimum_reading_width(split: bool) -> f32 {
+    // A 13-point monospace glyph fits in an 8-point cell on our UI font stack.
+    let code = 80.0 * 8.0;
+    let gutter = LINE_SIGN_WIDTH + LINE_PADDING * 2.0;
+    if split {
+        (code + LINE_NUMBER_WIDTH + gutter) * 2.0 + 1.0
+    } else {
+        code + LINE_NUMBER_WIDTH * 2.0 + gutter
+    }
+}
+
+pub(super) fn file_key(index: usize) -> String {
+    format!("diff-file-{index}")
+}
+
+pub(super) struct Finder {
+    pub open: bool,
+    return_focus: Option<&'static str>,
+    all_files: bool,
+    edit: TextEdit,
+    applied: String,
+    patch_revision: u64,
+    file: Option<usize>,
+    matches: Vec<(usize, usize)>,
+    index: usize,
+}
+
+impl Default for Finder {
+    fn default() -> Self {
+        Self {
+            open: false,
+            return_focus: None,
+            all_files: false,
+            edit: TextEdit::new(""),
+            applied: String::new(),
+            patch_revision: 0,
+            file: None,
+            matches: Vec::new(),
+            index: 0,
+        }
+    }
+}
+
+impl Finder {
+    pub(super) fn invalidate(&mut self) {
+        self.applied.clear();
+    }
+
+    pub(super) fn active_in_file(&self) -> bool {
+        self.open && !self.all_files && !self.applied.is_empty()
+    }
+
+    fn status(&self, patch_revision: u64, file: usize, highlight: Option<usize>) -> String {
+        if self.applied.is_empty()
+            || self.applied != self.edit.text
+            || self.patch_revision != patch_revision
+            || self.file != (!self.all_files).then_some(file)
+        {
+            "↵ Find".into()
+        } else if self.matches.is_empty() {
+            "No matches".into()
+        } else if self
+            .matches
+            .get(self.index)
+            .is_some_and(|point| point.0 == file && Some(point.1) == highlight)
+        {
+            format!("{} of {}", self.index + 1, self.matches.len())
+        } else {
+            format!("{} matches", self.matches.len())
+        }
+    }
+}
+
+impl ReviewState {
+    pub(super) fn open_find(&mut self, tx: &mut Tx, return_focus: Option<&'static str>) {
+        self.finder.open = true;
+        self.finder.return_focus = return_focus;
+        tx.focus(FIND, false);
+    }
+
+    pub(super) fn close_find(&mut self, tx: &mut Tx, restore_origin: bool) {
+        self.finder.open = false;
+        let origin = self.finder.return_focus.take();
+        if let Some(trigger) = origin.filter(|_| restore_origin) {
+            tx.focus_when_shown(trigger, tx.by_keys());
+        } else {
+            let fallback = if self.file().is_some_and(|file| file.lines.is_empty()) {
+                super::patch_toolbar::OPTIONS
+            } else {
+                SCROLL
+            };
+            tx.focus(fallback, false);
+        }
+    }
+
+    fn switch_search_scope(&mut self, tx: &mut Tx) {
+        self.finder.all_files = !self.finder.all_files;
+        self.finder.applied.clear();
+        self.find_in_diff(false, tx);
+        tx.focus(FIND, false);
+    }
+
+    pub(super) fn find_in_diff(&mut self, previous: bool, tx: &mut Tx) {
+        let wanted = self.finder.edit.text.as_str();
+        if wanted.trim().is_empty() {
+            self.finder.applied.clear();
+            self.finder.matches.clear();
+            self.highlight = None;
+            return;
+        }
+        let scope = (!self.finder.all_files).then_some(self.file);
+        let rescanning = wanted != self.finder.applied
+            || self.finder.file != scope
+            || self.finder.patch_revision != self.patch_revision;
+        if rescanning {
+            let needle = wanted.to_lowercase();
+            let Detail::Diff(diff) = &self.detail else {
+                return;
+            };
+            let start = scope.unwrap_or(0);
+            let end = scope.map_or(diff.files.len(), |file| file + 1);
+            let Some(files) = diff.files.get(start..end) else {
+                return;
+            };
+            let review = &*self;
+            self.finder.matches = files
+                .iter()
+                .enumerate()
+                .filter(|(file, _)| review.includes_report_file(start + file))
+                .flat_map(|(file, patch)| {
+                    let needle = &needle;
+                    patch
+                        .lines
+                        .iter()
+                        .enumerate()
+                        .filter_map(move |(line, change)| {
+                            (review.includes_report_line(start + file, line)
+                                && !matches!(change.kind, Kind::Hunk | Kind::Note)
+                                && change.source_text().to_lowercase().contains(needle))
+                            .then_some((start + file, line))
+                        })
+                })
+                .collect();
+            self.finder.applied = wanted.to_owned();
+            self.finder.patch_revision = self.patch_revision;
+            self.finder.file = scope;
+        }
+        let matches = &self.finder.matches;
+        if matches.is_empty() {
+            self.highlight = None;
+            return;
+        }
+        let count = matches.len();
+        let from_selected_match = !rescanning
+            && matches
+                .get(self.finder.index)
+                .is_some_and(|point| point.0 == self.file && Some(point.1) == self.highlight);
+        self.finder.index = if from_selected_match {
+            (self.finder.index + if previous { count - 1 } else { 1 }) % count
+        } else if previous {
+            (matches.partition_point(|point| point.0 <= self.file) + count - 1) % count
+        } else {
+            matches.partition_point(|point| point.0 < self.file) % count
+        };
+        let (file, line) = matches[self.finder.index];
+        if file != self.file {
+            self.select_file(file, tx);
+        }
+        self.highlight = Some(line);
+        self.reveal(tx);
+    }
+}
+
+fn search_panel(r: &ReviewState) -> El {
+    let scope = if r.finder.all_files && r.scoped_report_files().is_some() {
+        "Find in linked changes"
+    } else if r.finder.all_files {
+        "Find in all files"
+    } else {
+        "Find in this file"
+    };
+    row()
+        .w_full()
+        .items_center()
+        .gap(7.0)
+        .px(10.0)
+        .py(5.0)
+        .fill(color(theme::CHROME))
+        .child(
+            form_field(&r.finder.edit)
+                .key(FIND)
+                .label(scope)
+                .placeholder(scope, color(theme::MUTED))
+                .grow(1.0)
+                .min_w(0.0)
+                .on_edit(|s: &mut State| &mut s.review.finder.edit)
+                .on_input_paste(|s: &mut State, clipboard, _| {
+                    let source = clipboard.text();
+                    if !source.contains('\t') {
+                        return false;
+                    }
+                    // Let a pasted code line keep tabs in the single-line field.
+                    let query: String = source
+                        .chars()
+                        .filter(|&ch| {
+                            ch == '\t'
+                                || (!ch.is_control() && !matches!(ch, '\u{2028}' | '\u{2029}'))
+                        })
+                        .collect();
+                    s.review.finder.edit.insert(&query);
+                    true
+                })
+                .on_input_key(|s: &mut State, event, tx| {
+                    match event.key {
+                        Key::Enter => s.review.find_in_diff(event.mods.shift, tx),
+                        Key::Escape => s.review.close_find(tx, true),
+                        _ => return false,
+                    }
+                    true
+                }),
+        )
+        .child(
+            chip(
+                "diff-find-scope",
+                if r.finder.all_files {
+                    "All files"
+                } else {
+                    "This file"
+                },
+                r.finder.all_files,
+                |s, tx| s.review.switch_search_scope(tx),
+            )
+            .label("Switch search scope"),
+        )
+        .child(
+            label(r.finder.status(r.patch_revision, r.file, r.highlight))
+                .role("status")
+                .help("Press Return to search or visit the next match")
+                .truncate(),
+        )
+        .child(
+            row()
+                .gap(3.0)
+                .child(match_button(true))
+                .child(match_button(false)),
+        )
+}
+
+fn match_button(previous: bool) -> El {
+    let (key, glyph, name, shortcut) = if previous {
+        ("diff-find-previous", "↑", "Previous match", "Shift-Return")
+    } else {
+        ("diff-find-next", "↓", "Next match", "Return")
+    };
+    chip(key, glyph, false, move |s, tx| {
+        s.review.find_in_diff(previous, tx)
+    })
+    .w(28.0)
+    .px(0.0)
+    .label(name)
+    .help(format!("{name} ({shortcut})"))
+}
+
+pub(crate) fn focus_find(s: &mut State, tx: &mut Tx) -> bool {
+    if !s.review.open || !matches!(s.review.detail, Detail::Diff(_)) {
+        return false;
+    }
+    if !s.review.finder.open {
+        s.review.open_find(tx, None);
+    } else {
+        tx.focus(FIND, false);
+    }
+    true
+}
+
+fn old_new(line: &Line, old: bool) -> Option<u32> {
+    if old { line.old } else { line.new }
+}
+
+fn line_height(review: &ReviewState) -> f32 {
+    if review.compact_patch {
+        21.0
+    } else {
+        LINE_HEIGHT
+    }
+}
+
+fn line_number(number: Option<u32>, address: LineAddress, height: f32) -> El {
+    let gutter = row().w(LINE_NUMBER_WIDTH).h(height - 4.0).radius(3.0);
+    let Some(number) = number else {
+        return gutter;
+    };
+    address.bind(
+        number,
+        gutter.hover(color(theme::SELECTED)).child(
+            text(number.to_string())
+                .font(crate::ui::mono())
+                .color(color(theme::MUTED)),
+        ),
+    )
+}
+
+fn line_content(line: &Line, ink: &str, wrap: bool, syntax: impl Iterator<Item = Span>) -> El {
+    let end = line.text.floor_char_boundary(8192);
+    let content = if end < line.text.len() {
+        format!("{}…", &line.text[..end])
+    } else {
+        line.text.clone()
+    };
+    let mut spans: Vec<_> = syntax.collect();
+    let text = text(content)
+        .font(crate::ui::mono())
+        .color(color(ink))
+        .grow(1.0)
+        .min_w(0.0)
+        .selectable(true);
+    if let Some(change) = line.inline_change()
+        && change.start < end
+    {
+        let tint = match line.kind {
+            Kind::Added => theme::DIFF_ADDED_INLINE,
+            _ => theme::DIFF_REMOVED_INLINE,
+        };
+        spans.push(Span::new(change.start, change.end.min(end)).bg(color(tint), 0.5));
+    }
+    let text = text.spans(spans);
+    if wrap { text.wrap() } else { text.truncate() }
+}
+
+fn line_background(kind: Kind, highlight: bool) -> &'static str {
+    match (kind, highlight) {
+        (Kind::Hunk, false) => theme::CHROME,
+        (Kind::Added, false) => theme::DIFF_ADDED,
+        (Kind::Removed, false) => theme::DIFF_REMOVED,
+        (Kind::Context | Kind::Note, false) => theme::FIELD,
+        (Kind::Hunk | Kind::Context | Kind::Note, true) => theme::SELECTED,
+        (Kind::Added, true) => theme::DIFF_ADDED_FOCUS,
+        (Kind::Removed, true) => theme::DIFF_REMOVED_FOCUS,
+    }
+}
+
+fn sign(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Added => "+",
+        Kind::Removed => "−",
+        _ => "",
+    }
+}
+
+fn split_cell(
+    file: &FileDiff,
+    index: Option<usize>,
+    old: bool,
+    address: FileAddress,
+    r: &ReviewState,
+    marks: [Option<El>; 3],
+) -> El {
+    let base = row()
+        .grow(1.0)
+        .w(0.0)
+        .min_w(0.0)
+        .min_h(line_height(r))
+        .items_start()
+        .py(if r.compact_patch { 1.0 } else { 2.0 })
+        .px(LINE_PADDING);
+    let Some(index) = index else {
+        return base.fill(color(theme::PANEL));
+    };
+    let line = &file.lines[index];
+    base.fill(color(line_background(
+        line.kind,
+        r.highlight == Some(index),
+    )))
+    .child(line_number(
+        old_new(line, old),
+        address.line(index, old),
+        line_height(r),
+    ))
+    .child(
+        text(sign(line.kind))
+            .font(crate::ui::mono())
+            .color(color(theme::MUTED))
+            .w(LINE_SIGN_WIDTH),
+    )
+    .child(line_content(
+        line,
+        theme::TEXT,
+        r.display.wrap_lines,
+        r.syntax.spans((r.patch_revision, r.file), index),
+    ))
+    .children(marks.into_iter().flatten())
+}
+
+fn line_row(
+    s: &State,
+    index: usize,
+    marks: &super::anchor_marks::Marks,
+    drafts: &drafts::Marks,
+    threads: &thread_marks::Marks,
+    notes: &local_comments::Marks,
+) -> El {
+    let r = &s.review;
+    let file = r.file().expect("visible file has a diff");
+    let address = FileAddress::current(r);
+    let question = |line: usize| {
+        marks
+            .get(&line)
+            .map(|mark| super::anchor_marks::badge(r, mark, line))
+    };
+    let draft = |line: usize, old: bool| {
+        let number = old_new(&file.lines[line], old)?;
+        if !drafts.contains_key(&(old, number)) {
+            return None;
+        }
+        let side = if old { "old" } else { "new" };
+        let location = address.line(line, old);
+        Some(
+            chip(
+                &format!("diff-draft-{side}/{number}"),
+                "✎",
+                false,
+                move |s, tx| {
+                    location.edit_draft(s, tx);
+                },
+            )
+            .h(20.0)
+            .px(5.0)
+            .label(format!("Edit draft for {side} line {number}")),
+        )
+    };
+    let draft_preview = |line: usize, old: bool| {
+        let number = old_new(&file.lines[line], old)?;
+        let draft = drafts.get(&(old, number))?;
+        Some(drafts::inline(draft, old, number))
+    };
+    let thread = |line: usize, old: bool| {
+        let number = old_new(&file.lines[line], old)?;
+        if let Some(mark) = threads.get(&(old, number)) {
+            Some(thread_marks::button(r, line, old, number, mark))
+        } else {
+            notes
+                .get(&(old, number))
+                .map(|&count| local_comments::marker(r, old, number, count))
+        }
+    };
+    if r.split()
+        && let SplitRow::Pair(old, new) = file.split[index]
+    {
+        let left = split_cell(
+            file,
+            old,
+            true,
+            address,
+            r,
+            [
+                old.filter(|_| old != new).and_then(question),
+                old.and_then(|i| draft(i, true)),
+                old.and_then(|i| thread(i, true)),
+            ],
+        );
+        let right = split_cell(
+            file,
+            new,
+            false,
+            address,
+            r,
+            [
+                new.and_then(question),
+                new.and_then(|i| draft(i, false)),
+                new.and_then(|i| thread(i, false)),
+            ],
+        );
+        let left_note = old.and_then(|i| draft_preview(i, true));
+        let right_note = new.and_then(|i| draft_preview(i, false));
+        let (left, right) = if left_note.is_some() || right_note.is_some() {
+            let column = |code: El, note: Option<El>| {
+                col()
+                    .w(0.0)
+                    .min_w(0.0)
+                    .grow(1.0)
+                    .child(code.w_full().grow(0.0))
+                    .children(note)
+            };
+            (column(left, left_note), column(right, right_note))
+        } else {
+            (left, right)
+        };
+        return row()
+            .min_h(line_height(r))
+            .w_full()
+            .items_stretch()
+            .child(left)
+            .child(vertical_rule())
+            .child(right);
+    }
+    let i = if r.split() {
+        match file.split[index] {
+            SplitRow::Full(i) => i,
+            SplitRow::Pair(..) => unreachable!(),
+        }
+    } else {
+        index
+    };
+    let line = &file.lines[i];
+    let base = row()
+        .w_full()
+        .min_h(line_height(r))
+        .items_start()
+        .py(if r.compact_patch { 1.0 } else { 2.0 })
+        .px(LINE_PADDING)
+        .fill(color(line_background(line.kind, r.highlight == Some(i))));
+    if matches!(line.kind, Kind::Hunk | Kind::Note) {
+        let base = if line.kind == Kind::Hunk {
+            address.bind_hunk(i, base)
+        } else {
+            base
+        };
+        base.child(line_content(
+            line,
+            theme::LINK,
+            r.display.wrap_lines,
+            std::iter::empty(),
+        ))
+        .children(
+            (line.kind == Kind::Hunk && address.has_hunk_draft(s, i)).then(|| {
+                chip(
+                    &format!("diff-draft-hunk/{i}"),
+                    "✎",
+                    false,
+                    move |s, tx| {
+                        address.ask_hunk(i, s, tx);
+                    },
+                )
+                .h(20.0)
+                .label("Edit question on this hunk")
+            }),
+        )
+    } else {
+        let code = base
+            .child(line_number(line.old, address.line(i, true), line_height(r)))
+            .child(line_number(
+                line.new,
+                address.line(i, false),
+                line_height(r),
+            ))
+            .child(
+                text(sign(line.kind))
+                    .font(crate::ui::mono())
+                    .color(color(theme::MUTED))
+                    .w(LINE_SIGN_WIDTH),
+            )
+            .child(line_content(
+                line,
+                theme::TEXT,
+                r.display.wrap_lines,
+                r.syntax.spans((r.patch_revision, r.file), i),
+            ))
+            .children(question(i))
+            .children(draft(i, true))
+            .children(draft(i, false))
+            .children(thread(i, true))
+            .children(thread(i, false));
+        let old_note = draft_preview(i, true);
+        let new_note = draft_preview(i, false);
+        if old_note.is_none() && new_note.is_none() {
+            code
+        } else {
+            col()
+                .w_full()
+                .child(code)
+                .children(old_note)
+                .children(new_note)
+        }
+    }
+}
+
+pub(super) fn diff_key(index: usize) -> String {
+    format!("review-line-{index}")
+}
+
+fn focus_file_row(index: usize, tx: &mut Tx) {
+    let key = file_key(index);
+    tx.scroll_into_view_in(FILE_SCROLL, &key);
+    tx.focus_when_shown(key, true);
+}
+
+fn parent_path_span(path: &str, offset: usize) -> Option<Span> {
+    let end = path.rfind('/')? + 1;
+    Some(Span::new(offset, offset + end).color(color(theme::MUTED)))
+}
+
+fn file_row(s: &State, index: usize, position: usize, threads: usize, show_counts: bool) -> El {
+    let Detail::Diff(diff) = &s.review.detail else {
+        return el();
+    };
+    let file = &diff.files[index];
+    let viewed = progress::current(s).is_some_and(|files| files.contains(&file.signature));
+    let drafts = super::drafts::count_on_file(s, file);
+    let path = escaped_path(&file.path);
+    let (status, tone) = match file.status {
+        Status::Added => ("added", theme::DONE),
+        Status::Deleted => ("deleted", theme::BLOCKED),
+        Status::Renamed => ("renamed", theme::LINK),
+        Status::Copied => ("copied", theme::LINK),
+        Status::Modified => ("modified", theme::MUTED),
+    };
+    let mut description = format!("{path}, {status}");
+    if viewed {
+        description.push_str(", viewed");
+    }
+    if drafts > 0 {
+        description.push_str(&format!(", {drafts} review drafts"));
+    }
+    let stats = format!("{} added, {} removed", file.added, file.removed);
+    let show_counts = show_counts && (file.added > 0 || file.removed > 0);
+    if show_counts {
+        description.push_str(&format!(", {stats}"));
+    }
+    let mut help = format!("{path} · {stats}");
+    if threads > 0 {
+        let noun = if threads == 1 { "thread" } else { "threads" };
+        description.push_str(&format!(", {threads} open review {noun}"));
+        help.push_str(&format!(" · {threads} open review {noun} on this patch"));
+    }
+    row()
+        .role("button")
+        .focusable(true)
+        .focus_selected(index == s.review.file)
+        .label(description)
+        .help(help)
+        .on_press_tx(move |s: &mut State, tx| s.review.set_file(index, tx))
+        .on_key(move |s: &mut State, event, tx| {
+            if event.mods != Default::default() {
+                return false;
+            }
+            match &event.key {
+                Key::Enter => {
+                    if !tx.key_repeat() {
+                        s.review.set_file(index, tx);
+                    }
+                    true
+                }
+                Key::Up | Key::Down | Key::Home | Key::End => {
+                    let Detail::Diff(diff) = &s.review.detail else {
+                        return false;
+                    };
+                    let rows = FileRows::new(s, diff);
+                    let last = rows.len() - 1;
+                    let destination = match event.key {
+                        Key::Up => position.saturating_sub(1),
+                        Key::Down => (position + 1).min(last),
+                        Key::Home => 0,
+                        _ => last,
+                    };
+                    focus_file_row(rows.index(destination), tx);
+                    tx.live_only();
+                    true
+                }
+                Key::Text(key) if key == "v" => {
+                    if tx.key_repeat() {
+                        return true;
+                    }
+                    if !progress::toggle(s, index) {
+                        return false;
+                    }
+                    if s.review.unviewed_only
+                        && let Detail::Diff(diff) = &s.review.detail
+                    {
+                        let rows = FileRows::new(s, diff);
+                        focus_file_row(rows.index(position.min(rows.len() - 1)), tx);
+                    }
+                    true
+                }
+                Key::Text(key) if key == "u" => {
+                    tx.key_repeat() || super::progress::next_unviewed(s, tx)
+                }
+                _ => false,
+            }
+        })
+        .min_w(0.0)
+        .w_full()
+        .items_center()
+        .px(6.0)
+        .gap(6.0)
+        .h(32.0)
+        .radius(4.0)
+        .fill(color(if index == s.review.file {
+            theme::SELECTED
+        } else {
+            theme::PANEL
+        }))
+        .child(
+            text(file.status.letter())
+                .font(font(11.0, 600.0).mono())
+                .color(color(tone)),
+        )
+        .child(
+            text(path.as_ref())
+                .font(font(12.0, 500.0))
+                .color(color(theme::TEXT))
+                .spans(parent_path_span(&path, 0).into_iter().collect::<Vec<_>>())
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate_head(),
+        )
+        .children(viewed.then(|| text("✓").color(color(theme::DONE)).font(font(12.0, 600.0))))
+        .children((threads > 0).then(|| {
+            let noun = if threads == 1 { "thread" } else { "threads" };
+            text(format!("{threads} {noun}"))
+                .key(format!("diff-file-threads/{index}"))
+                .font(font(10.0, 550.0))
+                .color(color(theme::WORKING))
+        }))
+        .children((drafts > 0).then(|| {
+            text(format!("✎{drafts}"))
+                .key(format!("diff-file-drafts/{index}"))
+                .font(font(10.0, 550.0))
+                .color(color(theme::LINK))
+                .help(format!("{drafts} review drafts in this file"))
+        }))
+        .children(show_counts.then(|| {
+            row().gap(4.0).items_center().children(
+                [
+                    ("added", "+", file.added, theme::DONE),
+                    ("removed", "−", file.removed, theme::BLOCKED),
+                ]
+                .into_iter()
+                .filter(|(_, _, count, _)| *count > 0)
+                .map(|(kind, sign, count, tone)| {
+                    text(format!("{sign}{count}"))
+                        .key(format!("diff-file-{kind}/{index}"))
+                        .font(font(10.0, 500.0).mono())
+                        .color(color(tone))
+                }),
+            )
+        }))
+}
+
+pub(super) fn copy_path_action(r: &ReviewState) -> Option<El> {
+    r.file()?;
+    let address = FileAddress::current(r);
+    Some(
+        crate::ui::menu_control("diff-copy-path", "Copy path", false, move |s, tx| {
+            if address.copy_path(s, tx) {
+                s.review.patch_options_open = false;
+                tx.focus_when_shown(super::patch_toolbar::OPTIONS, tx.by_keys());
+            }
+        })
+        .disabled(r.pending),
+    )
+}
+
+fn file_progress(s: &State, diff: &Diff) -> Option<El> {
+    s.review.selection_key()?;
+    let count = progress::file_count(s, diff);
+    if count == 1 && s.review.scoped_report_files().is_some() {
+        return None;
+    }
+    let viewed = progress::viewed_count(s, diff);
+    Some(
+        row()
+            .items_center()
+            .gap(6.0)
+            .child(
+                label(format!("{viewed}/{count} viewed"))
+                    .key("diff-viewed-count")
+                    .truncate(),
+            )
+            .children((count > 1).then(|| {
+                chip("diff-next-unviewed", "›", false, |s, tx| {
+                    super::progress::next_unviewed(s, tx);
+                })
+                .h(23.0)
+                .px(6.0)
+                .label("Next unviewed file")
+                .help("Next unviewed file (U)")
+                .disabled(viewed == count || s.review.pending)
+            })),
+    )
+}
+
+fn linked_file_picker(r: &ReviewState) -> Option<El> {
+    let group = r.scoped_report_files()?;
+    let count = group.indices.len();
+    if count == 1 && group.missing.is_empty() {
+        return None;
+    }
+    Some(
+        chip(
+            "diff-report-files",
+            &format!("Linked files · {count}"),
+            false,
+            |s, tx| {
+                super::files::toggle(s, tx);
+            },
+        )
+        .px(7.0)
+        .h(if r.compact_patch { 23.0 } else { 25.0 }),
+    )
+}
+
+fn diff_files(s: &State, diff: &Diff) -> El {
+    let count = progress::file_count(s, diff);
+    let width = sizing::file_rail_width(&s.review);
+    let show_counts = width >= 210.0;
+    let rows = Rc::new(FileRows::new(s, diff));
+    let row_keys = Rc::clone(&rows);
+    let threads = thread_marks::file_counts(&s.review);
+    let version = (
+        s.review.patch_revision,
+        s.review.unviewed_only.then_some(s.review.viewed_revision),
+        rows.filter_key(),
+        s.review.linked_file_rail().map(Rc::clone),
+        show_counts,
+    );
+    let title = if s.review.unviewed_only {
+        "Unviewed".to_owned()
+    } else if count == 1 {
+        "1 file".to_owned()
+    } else {
+        format!("{count} files")
+    };
+    let linked_picker = (!s.review.unviewed_only && s.review.linked_file_rail().is_some())
+        .then(|| linked_file_picker(&s.review))
+        .flatten();
+    let heading = linked_picker.map_or_else(
+        || subhead(&title).grow(1.0).min_w(0.0).truncate(),
+        |picker| row().grow(1.0).min_w(0.0).child(picker),
+    );
+    let files = col()
+        .key(FILE_ROWS)
+        .role("list")
+        .label("Changed files")
+        .focus_group()
+        .w_full()
+        .gap(3.0)
+        .padding(8.0)
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            rows.len(),
+            32.0,
+            move |_: &State, i| file_key(row_keys.index(i)).into(),
+            move |s, position| {
+                let index = rows.index(position);
+                file_row(
+                    s,
+                    index,
+                    position,
+                    threads.get(&index).copied().unwrap_or_default(),
+                    show_counts,
+                )
+            },
+        )
+        .virtual_rows_version(version);
+    col()
+        .key("diff-files")
+        .w(width)
+        .h_full()
+        .min_h(0.0)
+        .fill(color(theme::PANEL))
+        .child(
+            row()
+                .h(if s.review.compact_patch { 28.0 } else { 34.0 })
+                .px(12.0)
+                .gap(6.0)
+                .items_center()
+                .child(heading)
+                .children(file_progress(s, diff)),
+        )
+        .child(
+            col()
+                .key(FILE_SCROLL)
+                .grow(1.0)
+                .min_h(0.0)
+                .on_layout_tx(|s: &mut State, [_, _, _, height], tx| {
+                    let height = height.round() as u16;
+                    if height > 0 && height != s.review.file_rail_height {
+                        // The agent pane can appear after the patch has already been laid out.
+                        s.review.file_rail_height = height;
+                        s.review.reveal_file(tx);
+                    }
+                    tx.live_only();
+                })
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(files),
+        )
+}
+
+fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.mods.shift
+        && !event.mods.cmd
+        && !event.mods.ctrl
+        && !event.mods.alt
+        && !event.mods.logo
+        && matches!(&event.key, Key::Text(key) if key.eq_ignore_ascii_case("c"))
+        && can_copy_linked_changes(&s.review)
+    {
+        return tx.key_repeat() || copy_linked_changes(s, tx);
+    }
+
+    if matches!(&event.key, Key::Text(key) if key == "!" || key == "?")
+        && !event.mods.cmd
+        && !event.mods.ctrl
+        && !event.mods.alt
+        && !event.mods.logo
+    {
+        let hunk = matches!(&event.key, Key::Text(key) if key == "!");
+        if hunk || s.review.can_copy_line_context() {
+            if !tx.key_repeat() {
+                if hunk {
+                    copy_highlight_hunk(s, tx);
+                } else {
+                    copy_highlight_context(s, tx);
+                }
+            }
+            return true;
+        }
+    }
+    if event.mods != Default::default() {
+        return false;
+    }
+    match &event.key {
+        Key::Escape if s.review.thread_preview.is_some() => thread_marks::close(s, tx),
+        Key::Escape if s.review.local_comments.open => local_comments::close(s, tx),
+        Key::Enter if !tx.key_repeat() => {
+            return thread_marks::open_highlight(s, tx) || local_comments::open_highlight(s, tx);
+        }
+        Key::Down => s.review.step_line(true, tx),
+        Key::Up => s.review.step_line(false, tx),
+        Key::Text(key) => match key.as_str() {
+            "n" => s.review.step_file(true, tx),
+            "p" => s.review.step_file(false, tx),
+            "j" => s.review.step_hunk(true, tx),
+            "k" => s.review.step_hunk(false, tx),
+            "l" if s.review.linked_patch_expanded().is_some() => {
+                if !tx.key_repeat() {
+                    s.review.toggle_report_scope(tx);
+                }
+            }
+            "q" => return s.toggle_review_questions(tx),
+            "s" if !tx.key_repeat() => super::patch_toolbar::cycle_layout(s, tx),
+            "w" if !tx.key_repeat() => super::patch_toolbar::toggle_wrap(s, tx),
+            "s" | "w" => (),
+            "y" => clipboard::copy_highlight(s, tx),
+            "g" => return tx.key_repeat() || s.refresh_patch(),
+            "u" => return tx.key_repeat() || super::progress::next_unviewed(s, tx),
+            "v" => {
+                return tx.key_repeat() || super::progress::toggle(s, s.review.file);
+            }
+            "e" if s.review.worktree_editor_target().is_some() => {
+                if !tx.key_repeat()
+                    && !s.review.pending
+                    && !clipboard::open_highlight_editor(s)
+                    && s.review.message.is_none()
+                {
+                    s.review.message = Some("Select a working-copy line with Up or Down.".into());
+                }
+                return true;
+            }
+            "a" if s.review.draft_scope().is_some() => {
+                if !tx.key_repeat() {
+                    ask_highlight(s, tx);
+                }
+            }
+            "d" if s.review.draft_scope().is_some() => {
+                if !tx.key_repeat() {
+                    drafts::list(s, tx);
+                }
+            }
+            "c" => {
+                if s.review.draft_scope().is_none() {
+                    return false;
+                }
+                if !tx.key_repeat() {
+                    let address = FileAddress::current(&s.review);
+                    if !s.review.highlight.is_some_and(|line| {
+                        address.line(line, false).edit_draft(s, tx)
+                            || address.line(line, true).edit_draft(s, tx)
+                    }) {
+                        s.review.message =
+                            Some("Select a code line with ↑ or ↓ to draft a note.".into());
+                    }
+                }
+                return true;
+            }
+            _ => return false,
+        },
+        _ => return false,
+    }
+    true
+}
+
+pub(super) fn view(s: &State, diff: &Diff) -> El {
+    let r = &s.review;
+    let Some(file) = r.file() else {
+        if r.pending {
+            return empty("Refreshing patch…")
+                .key("diff-refresh-status")
+                .role("status");
+        }
+        if r.report_file_missing() {
+            return col()
+                .key("report-file-unavailable")
+                .grow(1.0)
+                .min_h(0.0)
+                .min_w(0.0)
+                .center()
+                .child(
+                    col()
+                        .padding(16.0)
+                        .gap(10.0)
+                        .items_center()
+                        .children(r.message.as_deref().map(|message| {
+                            text(message)
+                                .key("review-message")
+                                .role("status")
+                                .font(font(13.0, 500.0))
+                                .color(color(theme::WORKING))
+                                .wrap()
+                        }))
+                        .children(r.can_pick_report_file().then(|| {
+                            let title = if r
+                                .report_files
+                                .as_ref()
+                                .is_some_and(|group| r.is_local_diff() || group.paths.len() > 1)
+                            {
+                                "Linked files"
+                            } else {
+                                "Choose a file"
+                            };
+                            chip(REPORT_FILE_PICKER, title, false, |s, tx| {
+                                super::files::toggle(s, tx);
+                            })
+                        })),
+                );
+        }
+        if let Some(Selection::Local {
+            scope:
+                DiffScope::Conflict {
+                    side,
+                    missing_stages,
+                    ..
+                },
+            ..
+        }) = &r.selection
+        {
+            return empty(if missing_stages.contains(side) {
+                "The working copy is also absent."
+            } else {
+                "The working copy matches this side."
+            })
+            .key("diff-empty-conflict");
+        }
+        return empty("No patch to display.");
+    };
+    let show_file_rail = r.show_file_rail();
+    let picker_in_rail = show_file_rail && !r.unviewed_only && r.linked_file_rail().is_some();
+    let viewed = super::progress::current(s).is_some_and(|files| files.contains(&file.signature));
+    let marks = super::anchor_marks::for_file(s, file);
+    let drafts = drafts::marked_lines(s, file);
+    let threads = thread_marks::for_file(r);
+    let notes = local_comments::marks(r, file);
+    let rows = r.patch_rows(file);
+    let count = rows.len();
+    let row_keys = rows.clone();
+    let visible_rows = rows.clone();
+    let rows_version = rows.clone();
+    let selection = r.report_file(r.file);
+    let current_name = escaped_path(&file.path);
+    let mut path_spans = Vec::new();
+    let (name, offset) = if let Some(old) = &file.old_path {
+        let prefix = format!("{} → ", escaped_path(old));
+        let offset = prefix.len();
+        path_spans.push(Span::new(0, offset).color(color(theme::MUTED)));
+        (format!("{prefix}{current_name}").into(), offset)
+    } else {
+        (current_name.clone(), 0)
+    };
+    path_spans.extend(parent_path_span(&current_name, offset));
+    let mut detail = col()
+        .on_key(thread_marks::key)
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .fill(color(theme::FIELD))
+        .child(
+            row()
+                .h(if r.compact_patch { 26.0 } else { 34.0 })
+                .px(12.0)
+                .gap(8.0)
+                .items_center()
+                .child(
+                    text(name.as_ref())
+                        .color(color(theme::TEXT))
+                        .font(crate::ui::mono())
+                        .spans(path_spans)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .help_when_truncated(name.as_ref())
+                        .truncate_head(),
+                )
+                .children(r.pending.then(|| {
+                    label("Refreshing…")
+                        .key("diff-refresh-status")
+                        .role("status")
+                        .help("Refreshing the patch while showing the last loaded version")
+                }))
+                .children(
+                    (file.added > 0 || file.removed > 0)
+                        .then(|| label(format!("+{} −{}", file.added, file.removed))),
+                )
+                .children((!picker_in_rail).then(|| linked_file_picker(r)).flatten())
+                .children(
+                    selection
+                        .filter(|selection| {
+                            !selection.hunks.is_empty() && selection.hunks.len() < file.hunks.len()
+                        })
+                        .map(|selection| {
+                            let count = selection.hunks.len();
+                            label(if count == 1 {
+                                "Linked hunk".into()
+                            } else {
+                                format!("{count} linked hunks")
+                            })
+                            .key("diff-linked-hunk")
+                        }),
+                )
+                .children(
+                    selection
+                        .filter(|selection| selection.missing_hunks > 0)
+                        .map(|selection| {
+                            label(format!("{} unavailable", selection.missing_hunks))
+                                .key("diff-unavailable-hunks")
+                                .help("A linked hunk could not be matched to this patch.")
+                                .color(color(theme::WORKING))
+                        }),
+                )
+                .children(r.selection_key().map(|_| {
+                    chip(
+                        "diff-mark-viewed",
+                        if viewed { "Viewed ✓" } else { "Mark viewed" },
+                        viewed,
+                        |s, _| {
+                            super::progress::toggle(s, s.review.file);
+                        },
+                    )
+                    .h(if r.compact_patch { 23.0 } else { 25.0 })
+                    .disabled(r.pending)
+                    .help(if viewed {
+                        "Mark this file unviewed (V)"
+                    } else {
+                        "Mark this file viewed (V)"
+                    })
+                }))
+                .children((!show_file_rail).then(|| file_progress(s, diff)).flatten()),
+        )
+        .children(file.mode_change().map(|change| {
+            row()
+                .h(25.0)
+                .px(12.0)
+                .items_center()
+                .child(label(change).key("diff-file-mode"))
+        }))
+        .children(thread_marks::view(r))
+        .children(local_comments::view(r));
+    if count == 0 {
+        let message = if file.binary {
+            "Binary file. No text diff."
+        } else if matches!(r.selection, Some(Selection::Local { ref scope, .. }) if scope.is_untracked())
+        {
+            "Empty file."
+        } else {
+            "Metadata change. No changed lines."
+        };
+        detail = detail.child(
+            empty(message)
+                .key(METADATA)
+                .focusable(true)
+                .label(message)
+                .on_key(patch_key),
+        );
+    } else {
+        detail = detail.child(divider()).child(
+            col()
+                .key(SCROLL)
+                .focusable(true)
+                .label("Diff text")
+                .on_key(patch_key)
+                .grow(1.0)
+                .w_full()
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(
+                    col()
+                        .key(DIFF_ROWS)
+                        .w_full()
+                        .growth(GrowthSpec::default())
+                        .virtual_rows(
+                            count,
+                            line_height(r),
+                            move |_: &State, i| {
+                                diff_key(row_keys.row(i).expect("virtual patch row is in bounds"))
+                                    .into()
+                            },
+                            move |s: &State, i| {
+                                line_row(
+                                    s,
+                                    rows.row(i).expect("virtual patch row is in bounds"),
+                                    &marks,
+                                    &drafts,
+                                    &threads,
+                                    &notes,
+                                )
+                            },
+                        )
+                        .virtual_rows_version((
+                            r.patch_revision,
+                            r.file,
+                            r.split(),
+                            r.display.wrap_lines,
+                            r.draft_revision,
+                            r.compact_patch,
+                            rows_version,
+                        ))
+                        .on_visible_rows(move |s: &mut State, visible| {
+                            s.review.visible_rows = visible_rows.visible(visible);
+                            false
+                        }),
+                ),
+        );
+    }
+    let mut layout = row()
+        .key("review-patch-layout")
+        .min_h(0.0)
+        .min_w(0.0)
+        .grow(1.0)
+        .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
+            let rail_before = s.review.show_file_rail();
+            let split_before = s.review.split();
+            let files_before = sizing::file_rail_width(&s.review);
+            if !s.review.file_rail_size.layout(width) {
+                tx.live_only();
+                return;
+            }
+            let rail_after = s.review.show_file_rail();
+            if rail_after && !rail_before {
+                s.review.reveal_file(tx);
+            }
+            if rail_before != rail_after
+                || split_before != s.review.split()
+                || (rail_after && files_before != sizing::file_rail_width(&s.review))
+            {
+                if !rail_after
+                    && tx.focused().is_some_and(|key| {
+                        key.starts_with("diff-file-") || key == sizing::FILE_RAIL_DIVIDER
+                    })
+                {
+                    tx.focus_when_shown("diff-file-picker", false);
+                }
+                s.review.reveal(tx);
+            } else {
+                tx.live_only();
+            }
+        });
+    if show_file_rail {
+        layout = layout
+            .child(diff_files(s, diff))
+            .child(sizing::file_rail_handle());
+    }
+    let mut surface = col().grow(1.0).min_h(0.0).w_full();
+    if r.finder.open {
+        surface = surface.child(search_panel(r)).child(divider());
+    }
+    surface
+        .padding(1.0)
+        .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS))
+        .child(layout.child(detail))
+}

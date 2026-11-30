@@ -1,0 +1,250 @@
+use std::borrow::Cow;
+
+use rune::{El, el, row};
+use rune_rex_prototype::review::{Lane, Pull, PullChecks};
+
+use crate::{theme, ui::color};
+
+pub(crate) struct Part {
+    pub(crate) text: Cow<'static, str>,
+    pub(crate) tone: &'static str,
+}
+
+impl Part {
+    fn new(text: impl Into<Cow<'static, str>>, tone: &'static str) -> Self {
+        Self {
+            text: text.into(),
+            tone,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum News {
+    Conflict,
+    Failing,
+    Comments(usize),
+    Running,
+    None,
+}
+
+impl News {
+    fn tone(self) -> &'static str {
+        match self {
+            Self::Conflict | Self::Failing => theme::BLOCKED,
+            Self::Comments(_) => theme::WORKING,
+            Self::Running => theme::MUTED,
+            Self::None => theme::BORDER,
+        }
+    }
+
+    fn part(self) -> Option<Part> {
+        let text = match self {
+            Self::Conflict => Cow::Borrowed("Conflict"),
+            Self::Failing => Cow::Borrowed("Checks failing"),
+            Self::Comments(count) => {
+                let suffix = if count == 1 { "comment" } else { "comments" };
+                Cow::Owned(format!("{count} new {suffix}"))
+            }
+            Self::Running => Cow::Borrowed("Checks running"),
+            Self::None => return None,
+        };
+        Some(Part::new(text, self.tone()))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Verdict {
+    ChangesRequested,
+    Draft,
+    YourReview,
+    Approved,
+    ShadowApproved,
+    Open,
+}
+
+impl Verdict {
+    fn tone(self) -> &'static str {
+        match self {
+            Self::ChangesRequested => theme::BLOCKED,
+            Self::Draft => theme::QUIET,
+            Self::YourReview => theme::ACCENT,
+            Self::Approved => theme::DONE,
+            Self::ShadowApproved => theme::LINK,
+            Self::Open => theme::INFO,
+        }
+    }
+
+    fn summary(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::ChangesRequested => ("Changes requested", "! ", self.tone()),
+            Self::Draft => ("Draft", "Draft ", theme::MUTED),
+            Self::Approved => ("Approved", "✓ ", self.tone()),
+            Self::ShadowApproved => ("Shadow approved", "", self.tone()),
+            Self::YourReview => ("Needs review", "", self.tone()),
+            Self::Open => ("In review", "", self.tone()),
+        }
+    }
+
+    fn part(self) -> Option<Part> {
+        if matches!(self, Self::YourReview | Self::Open) {
+            return None;
+        }
+        let (text, _, tone) = self.summary();
+        Some(Part::new(text, tone))
+    }
+}
+
+pub(crate) struct PullStatus {
+    news: News,
+    verdict: Verdict,
+}
+
+impl PullStatus {
+    pub(crate) fn new(pull: &Pull) -> Self {
+        let news = if pull.signals.conflicts {
+            News::Conflict
+        } else if pull.signals.checks == Some(PullChecks::Failing) {
+            News::Failing
+        } else if let Some(count @ 1..) = pull.unanswered {
+            News::Comments(count)
+        } else if pull.signals.checks == Some(PullChecks::Running) {
+            News::Running
+        } else {
+            News::None
+        };
+        let verdict = if pull.decision == "CHANGES_REQUESTED" {
+            Verdict::ChangesRequested
+        } else if pull.draft {
+            Verdict::Draft
+        } else if pull.lane == Lane::Team {
+            Verdict::YourReview
+        } else if pull.decision == "APPROVED" && pull.signals.human_approval == Some(true) {
+            Verdict::Approved
+        } else if pull.labels.names.iter().any(|label| shadow_approved(label)) {
+            Verdict::ShadowApproved
+        } else {
+            Verdict::Open
+        };
+        Self { news, verdict }
+    }
+
+    pub(super) fn described(&self) -> bool {
+        !matches!(self.news, News::None)
+            || !matches!(self.verdict, Verdict::YourReview | Verdict::Open)
+    }
+
+    pub(crate) fn attention_priority(&self) -> u8 {
+        self.command_attention().map_or(0, |(_, priority)| priority)
+    }
+
+    pub(crate) fn command_attention(&self) -> Option<(&'static str, u8)> {
+        match (self.verdict, self.news) {
+            (Verdict::ChangesRequested, _) => Some(("Changes requested", 3)),
+            (_, News::Conflict) => Some(("Merge conflict", 2)),
+            (_, News::Failing) => Some(("Checks failing", 2)),
+            (_, News::Comments(_)) => Some(("New PR feedback", 1)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn compact_verdict(&self) -> (&'static str, &'static str, &'static str) {
+        self.verdict.summary()
+    }
+
+    pub(crate) fn parts(&self) -> [Option<Part>; 2] {
+        [self.news.part(), self.verdict.part()]
+    }
+
+    pub(crate) fn mark(&self, key: &str, dimmed: bool) -> El {
+        if dimmed {
+            Self::quiet_mark(key)
+        } else {
+            split_mark(key, self.news.tone(), self.verdict.tone())
+        }
+    }
+
+    pub(crate) fn quiet_mark(key: &str) -> El {
+        split_mark(key, theme::QUIET, theme::QUIET)
+    }
+}
+
+fn split_mark(key: &str, news: &str, verdict: &str) -> El {
+    row()
+        .gap(2.0)
+        .items_center()
+        .child(
+            el().key(format!("{key}/news"))
+                .size(4.0, 7.0)
+                .fill(color(news))
+                .corners([3.0, 0.0, 0.0, 3.0]),
+        )
+        .child(
+            el().key(format!("{key}/verdict"))
+                .size(4.0, 7.0)
+                .fill(color(verdict))
+                .corners([0.0, 3.0, 3.0, 0.0]),
+        )
+}
+
+fn shadow_approved(label: &str) -> bool {
+    let mut parts = label.split([' ', '_', '-']).filter(|part| !part.is_empty());
+    parts
+        .next()
+        .is_some_and(|part| part.eq_ignore_ascii_case("shadow"))
+        && parts
+            .next()
+            .is_some_and(|part| part.eq_ignore_ascii_case("approved"))
+        && parts.next().is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pull() -> Pull {
+        serde_json::from_value(serde_json::json!({
+            "key": "sample/repo#1", "repository": "sample/repo", "number": 1,
+            "title": "Review fixture", "author": "dev", "draft": false,
+            "decision": "APPROVED", "updated": "", "lane": "mine",
+        }))
+        .expect("review feed record")
+    }
+
+    #[test]
+    fn conflicts_outrank_check_failures_while_human_approval_stays_visible() {
+        let mut pull = pull();
+        pull.signals.human_approval = Some(true);
+        pull.signals.conflicts = true;
+        pull.signals.checks = Some(PullChecks::Failing);
+        pull.unanswered = Some(2);
+        let [news, verdict] = PullStatus::new(&pull).parts();
+        assert_eq!(news.unwrap().text, "Conflict");
+        assert_eq!(verdict.unwrap().text, "Approved");
+
+        pull.signals.conflicts = false;
+        pull.signals.checks = Some(PullChecks::Running);
+        assert_eq!(
+            PullStatus::new(&pull).parts()[0].as_ref().unwrap().text,
+            "2 new comments"
+        );
+    }
+
+    #[test]
+    fn a_bot_approval_does_not_show_as_a_human_verdict() {
+        let mut pull = pull();
+        pull.signals.human_approval = Some(false);
+        pull.labels.names.push("Shadow Approval Pending".into());
+        assert!(PullStatus::new(&pull).parts()[1].is_none());
+        pull.labels.names.push("ShAdOw-approved".into());
+        assert_eq!(
+            PullStatus::new(&pull).parts()[1].as_ref().unwrap().text,
+            "Shadow approved"
+        );
+        pull.decision = "CHANGES_REQUESTED".into();
+        assert_eq!(
+            PullStatus::new(&pull).parts()[1].as_ref().unwrap().text,
+            "Changes requested"
+        );
+    }
+}

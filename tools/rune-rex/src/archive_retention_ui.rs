@@ -1,0 +1,292 @@
+use std::{sync::mpsc::TryRecvError, time::Duration};
+
+use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
+use rune_rex_prototype::hq::{
+    Agent,
+    task_cleanup::{ArchiveEntry, HiddenArchive, Pending},
+};
+
+use crate::{
+    State, theme,
+    ui::{button, color, divider, font, label, relative_age, unix_time, with_availability},
+};
+
+const LIMIT: usize = 100;
+const CLOSE: &str = "archive-retention-close";
+const POLL: Duration = Duration::from_millis(150);
+
+pub(super) struct Dialog {
+    entries: Vec<Entry>,
+    return_focus: Option<String>,
+    pending: Option<Pending<HiddenArchive>>,
+    hidden: Option<usize>,
+    error: Option<String>,
+}
+
+struct Entry {
+    address: ArchiveEntry,
+    title: String,
+    provider: &'static str,
+    directory: String,
+}
+
+pub(crate) fn eligible(agent: &Agent) -> bool {
+    agent.archive_old && agent.visible_in_archive() && agent.archive_ready()
+}
+
+pub(crate) fn open(s: &mut State, rows: Vec<usize>, tx: &mut Tx) {
+    if s.archive_retention.is_some() || s.task_cleanup.is_some() || s.hq_worker.is_none() {
+        return;
+    }
+    let mut older: Vec<_> = rows
+        .into_iter()
+        .filter_map(|index| {
+            let agent = s.archive.agents.get(index)?;
+            eligible(agent).then_some(agent)
+        })
+        .collect();
+    older.sort_by_key(|agent| (agent.archived_at, &agent.id));
+    let entries: Vec<_> = older
+        .into_iter()
+        .take(LIMIT)
+        .filter_map(|agent| {
+            Some(Entry {
+                address: ArchiveEntry {
+                    id: agent.id.clone(),
+                    archived_at: agent.archived_at?,
+                },
+                title: agent.title.clone(),
+                provider: agent.provider.name(),
+                directory: agent.cwd.clone(),
+            })
+        })
+        .collect();
+    if entries.is_empty() {
+        return;
+    }
+    s.archive_retention = Some(Dialog {
+        entries,
+        return_focus: tx.focused().map(str::to_owned),
+        pending: None,
+        hidden: None,
+        error: None,
+    });
+    tx.focus_when_shown(CLOSE, false);
+}
+
+fn close(s: &mut State, tx: &mut Tx) {
+    if let Some(dialog) = s.archive_retention.take() {
+        let focus = if dialog.hidden.is_some() {
+            "archive-search"
+        } else {
+            dialog.return_focus.as_deref().unwrap_or("archive-search")
+        };
+        tx.focus_when_shown(focus, false);
+    }
+}
+
+fn hide(s: &mut State, tx: &mut Tx) {
+    let (Some(dialog), Some(worker)) = (&mut s.archive_retention, &s.hq_worker) else {
+        return;
+    };
+    if dialog.pending.is_some() || dialog.hidden.is_some() {
+        return;
+    }
+    dialog.error = None;
+    match worker.hide_old_archive(
+        dialog
+            .entries
+            .iter()
+            .map(|entry| entry.address.clone())
+            .collect(),
+    ) {
+        Ok(pending) => {
+            dialog.pending = Some(pending);
+            tx.wake_after(POLL);
+        }
+        Err(error) => dialog.error = Some(error.to_string()),
+    }
+}
+
+pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(dialog) = &mut s.archive_retention else {
+        return false;
+    };
+    let Some(pending) = &dialog.pending else {
+        return false;
+    };
+    let result = match pending.try_recv() {
+        Ok(result) => result,
+        Err(TryRecvError::Disconnected) => Err("HQ stopped responding to Archive.".into()),
+        Err(TryRecvError::Empty) => {
+            tx.wake_after(POLL);
+            return false;
+        }
+    };
+    dialog.pending = None;
+    match result {
+        Ok(value) => dialog.hidden = Some(value.hidden),
+        Err(error) => dialog.error = Some(error),
+    }
+    tx.focus_when_shown(CLOSE, false);
+    true
+}
+
+fn caption(count: usize) -> String {
+    if count == 1 {
+        "1 conversation".into()
+    } else {
+        format!("{count} conversations")
+    }
+}
+
+pub(super) fn view(s: &State) -> Option<El> {
+    let dialog = s.archive_retention.as_ref()?;
+    let busy = dialog.pending.is_some();
+    let hidden = dialog.hidden;
+    let count = dialog.entries.len();
+    let title = "Hide older conversations";
+    let heading = col()
+        .w_full()
+        .padding(15.0)
+        .gap(5.0)
+        .child(
+            text(title)
+                .font(font(17.0, 650.0))
+                .color(color(theme::TEXT)),
+        )
+        .child(
+            label(if let Some(hidden) = hidden {
+                format!("Moved {} to Hidden.", caption(hidden))
+            } else if dialog
+                .entries
+                .iter()
+                .any(|entry| entry.address.archived_at == 0)
+            {
+                format!(
+                    "{} · At least seven days old or date unavailable",
+                    caption(count)
+                )
+            } else {
+                format!("{} closed at least seven days ago.", caption(count))
+            })
+            .wrap(),
+        )
+        .child(label("You can restore them from Hidden.").wrap());
+    let mut list = col().w_full().gap(3.0).padding(8.0);
+    if hidden.is_none() {
+        let now = unix_time();
+        for entry in &dialog.entries {
+            let age = if entry.address.archived_at == 0 {
+                None
+            } else {
+                relative_age(entry.address.archived_at, now)
+            };
+            list = list.child(
+                col()
+                    .w_full()
+                    .min_w(0.0)
+                    .gap(3.0)
+                    .padding(7.0)
+                    .key(format!("older-archive/{}", entry.address.id))
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(7.0)
+                            .items_center()
+                            .child(
+                                text(&entry.title)
+                                    .font(font(12.0, 600.0))
+                                    .color(color(theme::TEXT))
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .truncate()
+                                    .help_when_truncated(&entry.title),
+                            )
+                            .child(label(entry.provider))
+                            .child(label(age.as_deref().unwrap_or("Date unavailable"))),
+                    )
+                    .children((!entry.directory.is_empty()).then(|| {
+                        label(&entry.directory)
+                            .truncate()
+                            .help_when_truncated(&entry.directory)
+                    })),
+            );
+        }
+    }
+    let actions = row()
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .padding(12.0)
+        .items_center()
+        .child(
+            col().grow(1.0).min_w(0.0).children(
+                dialog
+                    .error
+                    .as_ref()
+                    .map(|error| label(error).color(color(theme::WORKING)).wrap()),
+            ),
+        )
+        .child(with_availability(
+            button(
+                CLOSE,
+                if hidden.is_some() { "Close" } else { "Cancel" },
+                close,
+            ),
+            !busy,
+        ))
+        .children(hidden.is_none().then(|| {
+            with_availability(
+                button(
+                    "archive-retention-confirm",
+                    &if busy {
+                        "Moving…".into()
+                    } else {
+                        format!("Hide {count}")
+                    },
+                    hide,
+                )
+                .fill(color(theme::SELECTED)),
+                !busy && s.hq_worker.is_some(),
+            )
+        }));
+    Some(
+        el().key("archive-retention-overlay")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .fill(Color::BLACK.alpha(0.55))
+            .center()
+            .child(
+                col()
+                    .key("archive-retention-dialog")
+                    .role("dialog")
+                    .label(title)
+                    .modal_tx(!busy, close)
+                    .w(520.0)
+                    .max_h(400.0)
+                    .min_h(0.0)
+                    .radius(9.0)
+                    .border(1.0, color(theme::BORDER))
+                    .fill(color(theme::PANEL))
+                    .child(heading)
+                    .children(hidden.is_none().then(|| {
+                        col()
+                            .w_full()
+                            .min_h(0.0)
+                            .max_h(260.0)
+                            .scroll(ScrollSpec {
+                                stick_bottom: false,
+                            })
+                            .child(list)
+                    }))
+                    .child(divider())
+                    .child(actions),
+            ),
+    )
+}
+
+pub(super) fn finished(s: &State) -> bool {
+    s.archive_retention
+        .as_ref()
+        .is_some_and(|dialog| dialog.hidden.is_some())
+}

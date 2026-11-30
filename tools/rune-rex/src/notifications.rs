@@ -1,0 +1,271 @@
+//! In-app notifications and their transient previews.
+use crate::{
+    State, theme,
+    ui::{chrome_button, color, dot, font, label},
+};
+use rune::{Color, El, Key, LineCap, Path, Shape, Tx, canvas, col, el, row, text};
+use rune_rex_prototype::hq::Notification;
+
+mod archive;
+mod center;
+#[cfg(target_os = "macos")]
+pub(crate) mod desktop;
+pub(crate) use archive::{ArchiveUndo, poll as poll_archive};
+use center::open_toast;
+pub(super) use center::{focus_first, sync_focus, view as center};
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn system_alert(event: &rune_rex_prototype::hq::Notification) -> bool {
+    event.dismissed.is_none()
+        && ((event.source == "agent" && event.question.is_some())
+            || (event.source == "wait" && event.target.is_some()))
+}
+
+pub(crate) fn hide_toasts(s: &mut State) {
+    s.toast_ids.clear();
+    s.archive_undo = None;
+    crate::today_ui::dismiss_undo_toast(s);
+}
+
+pub(super) fn toolbar(s: &State) -> Option<El> {
+    if !s.hq_expected() {
+        return None;
+    }
+    let unread = s
+        .attention
+        .notifications
+        .iter()
+        .filter(|event| event.dismissed.is_none())
+        .count();
+    let title = if unread > 0 {
+        format!("Notifications ({unread})")
+    } else {
+        "Notifications".into()
+    };
+    let open = s.show_notifications;
+    let tone = color(if unread > 0 || open {
+        theme::TEXT
+    } else {
+        theme::MUTED
+    });
+    let bell = Path::new()
+        .move_to([2.5, 11.6])
+        .line_to([3.8, 10.0])
+        .line_to([3.8, 6.4])
+        .quad_to([3.8, 2.3], [8.0, 2.3])
+        .quad_to([12.2, 2.3], [12.2, 6.4])
+        .line_to([12.2, 10.0])
+        .line_to([13.5, 11.6])
+        .close()
+        .move_to([6.4, 13.8])
+        .quad_to([8.0, 15.4], [9.6, 13.8]);
+    let glyph = Shape::new().stroke_path(&bell, 1.2, LineCap::Round, tone);
+    Some(
+        row()
+            .key("show-notifications")
+            .role("button")
+            .label(&title)
+            .help(title)
+            .expanded(open)
+            .focusable(true)
+            .focus_ring(1.0, 0.0, color(theme::LINK))
+            .size(52.0, 28.0)
+            .center()
+            .gap(4.0)
+            .radius(4.0)
+            .fill(if open {
+                color(theme::SELECTED)
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover(color(theme::BORDER))
+            .on_press_tx(|s: &mut State, tx| {
+                if s.show_notifications {
+                    s.close_notifications(tx);
+                } else {
+                    s.open_notifications(tx);
+                }
+            })
+            .child(
+                canvas(glyph)
+                    .key("notifications-glyph")
+                    .size(16.0, 16.0)
+                    .a11y_hidden(),
+            )
+            .child(row().w(20.0).center().children((unread > 0).then(|| {
+                text(if unread > 99 {
+                    "99+".into()
+                } else {
+                    unread.to_string()
+                })
+                .key("notification-unread-count")
+                .font(font(10.0, 650.0).mono())
+                .color(color(theme::WORKING))
+                .a11y_hidden()
+            }))),
+    )
+}
+
+fn notification_dot(level: &str) -> El {
+    dot(match level {
+        "error" => "error",
+        "success" => "done",
+        "warning" => "working",
+        _ => "idle",
+    })
+}
+
+fn toast(s: &State, event: &Notification) -> El {
+    let id = event.id.clone();
+    let open_id = id.clone();
+    let open = move |s: &mut State, tx: &mut Tx| open_toast(s, tx, &open_id);
+    let action = center::toast_action(s, event);
+    let needs_you = center::agent_request(event);
+    row()
+        .key(format!("toast/{id}"))
+        .w_full()
+        .gap(5.0)
+        .padding(6.0)
+        .radius(7.0)
+        .border(1.0, color(theme::BORDER))
+        .fill(color(theme::CHROME))
+        .children(needs_you.then(|| el().w(2.0).h_full().radius(1.0).fill(color(theme::WORKING))))
+        .child(
+            col()
+                .key(format!("toast-open/{id}"))
+                .role("button")
+                .label(format!("{} · {action}", event.title))
+                .help(&event.body)
+                .focusable(true)
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(3.0)
+                .padding(4.0)
+                .radius(4.0)
+                .hover(color(theme::BORDER))
+                .on_press_tx(open.clone())
+                .on_key(move |s: &mut State, event, tx| {
+                    if event.key != Key::Enter || event.mods != Default::default() {
+                        return false;
+                    }
+                    if !tx.key_repeat() {
+                        open(s, tx);
+                    }
+                    true
+                })
+                .child(
+                    row()
+                        .w_full()
+                        .gap(7.0)
+                        .items_center()
+                        .child(notification_dot(&event.level))
+                        .child(
+                            text(&event.title)
+                                .font(font(13.0, 650.0))
+                                .color(color(theme::TEXT))
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .truncate(),
+                        )
+                        .children(needs_you.then(|| {
+                            text("Needs you")
+                                .font(font(10.5, 650.0))
+                                .color(color(theme::WORKING))
+                        })),
+                )
+                .child(label(&event.body).truncate())
+                .child(
+                    text(format!("{action} ›"))
+                        .font(font(11.0, 550.0))
+                        .color(color(theme::LINK)),
+                ),
+        )
+        .child(
+            chrome_button(&format!("toast-dismiss/{id}"), "×", false, move |s, tx| {
+                s.dismiss_notification(Some(&id), tx);
+            })
+            .w(24.0)
+            .h(24.0)
+            .px(0.0)
+            .label("Dismiss notification")
+            .help("Dismiss notification"),
+        )
+}
+
+pub(super) fn toasts(s: &State) -> Option<El> {
+    let today = crate::today_ui::undo_toast(s);
+    if (s.toast_ids.is_empty()
+        && !s.archive_undo.as_ref().is_some_and(ArchiveUndo::available)
+        && today.is_none())
+        || s.show_notifications
+        || s.launch.open
+        || s.wait_target.is_some()
+        || crate::command_ui::pulls::link_editor::editing(s)
+        || s.confirm_close.is_some()
+    {
+        return None;
+    }
+    let mut stack =
+        col()
+            .key("notification-toasts")
+            .w(326.0)
+            .gap(8.0)
+            .pin(None, None, Some(22.0), Some(22.0));
+    if !s.toast_ids.is_empty() {
+        stack = stack.child(row().w_full().justify_end().child(chrome_button(
+            "hide-toasts",
+            "Hide toasts",
+            false,
+            |s, _| hide_toasts(s),
+        )));
+    }
+    stack = stack.children(archive::card(s)).children(today);
+    for event in s
+        .attention
+        .notifications
+        .iter()
+        .filter(|event| s.toast_ids.contains(&event.id))
+    {
+        stack = stack.child(toast(s, event));
+    }
+    Some(stack)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::system_alert;
+    use rune_rex_prototype::{backend::Target, hq::Notification};
+
+    #[test]
+    fn banners_are_for_unread_requests_and_ready_waits() {
+        let mut event = Notification {
+            id: String::new(),
+            target: None,
+            agent: None,
+            agent_archived_at: None,
+            pr: None,
+            question: Some("request".into()),
+            day: None,
+            title: String::new(),
+            body: String::new(),
+            level: "warning".into(),
+            source: "agent".into(),
+            at: 0,
+            dismissed: None,
+        };
+        assert!(system_alert(&event));
+        event.dismissed = Some(1);
+        assert!(!system_alert(&event));
+        event.dismissed = None;
+        event.question = None;
+        event.target = Some(Target {
+            session: "fixture".into(),
+            block: "terminal".into(),
+        });
+        assert!(!system_alert(&event));
+        event.source = "wait".into();
+        assert!(system_alert(&event));
+        event.source = "review".into();
+        assert!(!system_alert(&event));
+    }
+}

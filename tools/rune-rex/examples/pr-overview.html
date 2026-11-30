@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PR overview - remember terminal filters</title>
+<link rel="stylesheet" href="pr-overview.css">
+<main>
+  <header>
+    <p>EXAMPLE PULL REQUEST</p>
+    <h1>Remember terminal filters</h1>
+    <p>Restore the last activity filter when someone reopens their workspace.</p>
+  </header>
+  <section>
+    <h2>What changed</h2>
+    <p>The workspace saves the selected filter when it changes. On startup, the sidebar restores a valid preference or falls back to All activity.</p>
+  </section>
+  <section>
+    <h2>Review focus</h2>
+    <details open>
+      <summary>Check the default and recovery paths</summary>
+      <p>Open a fresh workspace, then try one with an obsolete filter value. Both should show All activity.</p>
+    </details>
+    <details>
+      <summary>Check persistence between launches</summary>
+      <p>Select Waiting, close the workspace, and reopen it. Confirm that the filter is still selected.</p>
+    </details>
+  </section>
+  <section>
+    <h2>Verification</h2>
+    <ul><li>Verified fresh workspace defaults.</li><li>Verified recovery from an obsolete preference.</li></ul>
+  </section>
+</main>
+</html>
