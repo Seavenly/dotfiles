@@ -4,7 +4,7 @@ use collie::{
     backend::Target,
     hq::{Provider, Question},
 };
-use rune::{Color, Cursor, El, Key, col, el, row, text};
+use rune::{Color, El, Key, col, el, row, text};
 
 use super::{Group, LinkedPulls, Tab, navigation, order, sidebar};
 use crate::{
@@ -15,7 +15,6 @@ use crate::{
 };
 
 const AGE_WIDTH: f32 = 28.0;
-const REORDER_WIDTH: f32 = 15.0;
 // The shortcut number and status mark columns at the start of an agent row.
 const NUMBER_WIDTH: f32 = 10.0;
 const MARK_WIDTH: f32 = 14.0;
@@ -127,7 +126,7 @@ fn second_line(tab: &Tab<'_>) -> bool {
             || tab.agent.is_some_and(|agent| agent.background_viewer))
 }
 
-/// An agent row's height, which reordering needs before the list lays it out.
+/// An agent row's height: one line, or two when `second_line` has something to say.
 pub(super) fn height(tab: &Tab<'_>) -> f32 {
     if second_line(tab) {
         order::ROW_HEIGHT
@@ -447,21 +446,6 @@ pub(super) fn view(
         text(marker(tab.group)).font(font(12.0, 650.0).mono()),
     )
     .w(MARK_WIDTH);
-    let (indicator, mut grip) = match peers.as_ref() {
-        Some(peers) if narrow_approval => (
-            reorder_handle(target_id.clone(), peers.clone(), indicator).w(14.0),
-            None,
-        ),
-        Some(peers) => (
-            indicator,
-            Some(reorder_handle(
-                target_id.clone(),
-                peers.clone(),
-                text("⠿").font(font(12.0, 500.0)).color(color(theme::QUIET)),
-            )),
-        ),
-        None => (indicator, None),
-    };
     let age = approval
         .or(tab.questions.oldest)
         .map(|question| question.created)
@@ -563,11 +547,6 @@ pub(super) fn view(
                 Some(column(AGE_WIDTH, age))
             } else {
                 age
-            })
-            .children(if columns {
-                Some(column(REORDER_WIDTH, grip.take()))
-            } else {
-                grip.take()
             });
         contents = col()
             .w_full()
@@ -626,8 +605,7 @@ pub(super) fn view(
         )
         .children(indicator)
         .child(contents.grow(1.0))
-        .children(link)
-        .children(grip);
+        .children(link);
 
     if let Some(number) = shortcut {
         card = card.shortcut_hint(navigation::agent_chord(number));
@@ -635,18 +613,6 @@ pub(super) fn view(
 
     if let Some(peers) = peers {
         card = card.on_key(move |s, key, tx| order::key(s, &target_id, &peers, key, tx));
-    }
-    if let Some(after) = order::marker(s, &tab.block.block_id) {
-        card = card.child(
-            el().pin(
-                Some(0.0),
-                if after { None } else { Some(0.0) },
-                Some(0.0),
-                if after { Some(0.0) } else { None },
-            )
-            .h(2.0)
-            .fill(color("#a6c2fc")),
-        );
     }
     card
 }
@@ -688,19 +654,4 @@ fn task_link(target: &Target, epic: Option<(&str, String)>, review: Option<&str>
                 s.open_review_for(pr.clone(), address.clone(), tx)
             }),
     )
-}
-
-fn reorder_handle(target: String, peers: Rc<[String]>, indicator: El) -> El {
-    row()
-        .key(format!("reorder-task/{target}"))
-        .w(REORDER_WIDTH)
-        .h(18.0)
-        .center()
-        .radius(4.0)
-        .hover(color("#35465b"))
-        .cursor(Cursor::Grab)
-        .label("Drag to reorder task")
-        .help("Drag to reorder task")
-        .child(indicator)
-        .on_drag(move |s, drag, tx| order::drag(s, &target, &peers, drag, tx))
 }

@@ -51,7 +51,6 @@ pub(crate) struct CommandView {
     space_move: Option<sidebar::PendingMove>,
     tab_wheel: tabs::WheelSwitch,
     tab_viewport_width: u16,
-    reordering: Option<order::Reordering>,
     inspector: inspector::Inspector,
     repositories: repositories::Repositories,
     palette: Option<palette::Palette>,
@@ -1424,17 +1423,29 @@ fn task_rows(s: &State, mut section: El, tabs: Vec<&Tab<'_>>, ordinal: &mut usiz
         } else {
             None
         };
-        section = section
-            .child(task_row::view(
-                s,
-                tab,
-                reorder.then(|| ids.clone()),
-                shortcut,
-                now,
-                tab.title(),
-                inline_pulls.is_some(),
-            ))
-            .children(inline_pulls);
+        let row = task_row::view(
+            s,
+            tab,
+            reorder.then(|| ids.clone()),
+            shortcut,
+            now,
+            tab.title(),
+            inline_pulls.is_some(),
+        );
+        // The selected agent and the pull requests listed under it are one highlighted
+        // block, so moving into one of its pull requests stays inside the task.
+        section = section.child(match inline_pulls {
+            Some(pulls) => col()
+                .key(format!("task-group/{}", tab.block.block_id))
+                .w_full()
+                .gap(order::ROW_GAP)
+                .pb(3.0)
+                .radius(5.0)
+                .fill(color(theme::SELECTED))
+                .child(row)
+                .child(pulls),
+            None => row,
+        });
     }
     section
 }

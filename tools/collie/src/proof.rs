@@ -5629,12 +5629,6 @@ fn prove_sidebar_wait_order(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         position(rt, second)? < position(rt, 2)? && position(rt, 2)? < position(rt, 3)?,
         "The waiting group should put untimed holds first and dates in ascending order"
     );
-    for (index, block) in targets.iter().enumerate() {
-        ensure!(
-            rt.find(&format!("reorder-task/{block}")).is_some() == (index < 2),
-            "The reorder control for parked task {index} did not match its editable order"
-        );
-    }
     rt.update(|_, tx| tx.focus(key(second), true));
     step(rt);
     let mut move_up: rune::KeyEvent = Key::Up.into();
@@ -9875,10 +9869,10 @@ fn prove_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
         .filter(|agent| matches!(agent.title.as_str(), "Claude launch" | "Codex launch"))
         .map(|agent| {
             let id = agent.target.block.clone();
-            let grip = rt
-                .find(&format!("reorder-task/{id}"))
-                .context("Missing task reorder grip")?;
-            Ok((id, grip))
+            let row = rt
+                .find(&format!("block/{id}"))
+                .context("Missing task row")?;
+            Ok((id, row))
         })
         .collect::<Result<Vec<_>>>()?;
     tasks.sort_by(|a, b| a.1.1.total_cmp(&b.1.1));
@@ -9888,11 +9882,16 @@ fn prove_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
     );
     let first = format!("block/{}", tasks[0].0);
     let second = format!("block/{}", tasks[1].0);
-    drag_terminal(rt, tasks[1].1, tasks[0].1);
+    rt.update(|_, tx| tx.focus(second.clone(), true));
+    step(rt);
+    let mut move_up: rune::KeyEvent = Key::Up.into();
+    move_up.mods.alt = true;
+    rt.key(move_up);
+    step(rt);
     let position = |rt: &Runtime<State>, key: &str| rt.find(key).map_or(0.0, |(_, y)| y);
     ensure!(
         position(rt, &second) < position(rt, &first),
-        "Dragged agent did not move before its peer"
+        "Alt-Up did not move the agent before its peer"
     );
     tap_sidebar_option(rt, "group-agents")?;
     ensure!(
@@ -9901,7 +9900,7 @@ fn prove_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
     );
     tap_sidebar_option(rt, "group-agents")?;
     println!(
-        "PASS: drag to reorder Claude and Codex tasks and preserve the order across groupings"
+        "PASS: reorder Claude and Codex tasks from the keyboard and preserve the order across groupings"
     );
     rt.key(app_chord('y'));
     step(rt);
@@ -14009,38 +14008,6 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
     visible_controls(rt, &[&questions, &key])
         .context("The question count and the approval preview should coexist at laptop scale")?;
     let selected = rt.state.snapshot.selected.clone();
-    let grip = format!("reorder-task/{}", target.block);
-    if let Some((x, y)) = rt.find(&grip) {
-        let grip_rect = layout
-            .iter()
-            .find(|node| node.key.as_deref() == Some(&grip))
-            .context("The reorder handle is missing from the compact row")?
-            .rect;
-        ensure!(
-            grip_rect[0]
-                < preview
-                    .context("The approval is missing from the compact row")?
-                    .rect[0],
-            "The reorder handle should share the status column when approval needs the space"
-        );
-        drag_terminal(rt, (x, y), (x, y - 38.0));
-        let (x, moved) = rt
-            .find(&grip)
-            .context("The moved task lost its reorder handle")?;
-        ensure!(
-            moved < y - 20.0 && rt.state.snapshot.selected == selected,
-            "The task status handle did not reorder the row in place"
-        );
-        drag_terminal(rt, (x, moved), (x, moved + 38.0));
-        let (_, restored) = rt
-            .find(&grip)
-            .context("The restored task lost its reorder handle")?;
-        ensure!(
-            (restored - y).abs() < 1.0 && rt.state.snapshot.selected == selected,
-            "Restoring task order changed the selected terminal"
-        );
-        println!("PASS the compact approval row keeps pointer reordering in its status column");
-    }
     let focus = |rt: &Runtime<State>| {
         rt.elements()
             .into_iter()

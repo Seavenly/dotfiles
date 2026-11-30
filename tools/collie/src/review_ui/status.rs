@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use collie::review::{Lane, Pull, PullChecks};
-use rune::{El, el, row};
+use rune::{El, el};
 
 use crate::{theme, ui::color};
 
@@ -169,22 +169,29 @@ impl PullStatus {
     }
 }
 
+/// One dot in two half circles with a clear gap between, as Herdr draws it: the left
+/// half is the latest news, the right half the review, so two pale colours this small
+/// don't run together. Each half is a whole circle with one side's border as thick as
+/// its radius: a corner can round by at most half a box's shorter side, so a box half
+/// the dot's width could never draw a round half.
 fn split_mark(key: &str, news: &str, verdict: &str) -> El {
-    row()
-        .gap(2.0)
-        .items_center()
-        .child(
-            el().key(format!("{key}/news"))
-                .size(4.0, 7.0)
-                .fill(color(news))
-                .corners([3.0, 0.0, 0.0, 3.0]),
-        )
-        .child(
-            el().key(format!("{key}/verdict"))
-                .size(4.0, 7.0)
-                .fill(color(verdict))
-                .corners([0.0, 3.0, 3.0, 0.0]),
-        )
+    const HALF: f32 = 4.5;
+    const GAP: f32 = 1.5;
+    let side = |part: &str, tone: &str, left: bool| {
+        let widths = if left {
+            [0.0, 0.0, 0.0, HALF]
+        } else {
+            [0.0, HALF, 0.0, 0.0]
+        };
+        el().key(format!("{key}/{part}"))
+            .pin(Some(if left { 0.0 } else { GAP }), Some(0.0), None, None)
+            .size(HALF * 2.0, HALF * 2.0)
+            .radius(HALF)
+            .border_sides(widths, color(tone))
+    };
+    el().size(HALF * 2.0 + GAP, HALF * 2.0)
+        .child(side("news", news, true))
+        .child(side("verdict", verdict, false))
 }
 
 fn shadow_approved(label: &str) -> bool {

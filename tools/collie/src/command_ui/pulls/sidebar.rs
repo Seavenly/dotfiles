@@ -52,11 +52,6 @@ fn row_key(target: &Target, key: &str) -> String {
     format!("{SIDEBAR_ROW}{}/{key}", target.block)
 }
 
-pub(in crate::command_ui) fn sidebar_height(s: &State, target: &Target) -> Option<f32> {
-    let count = entries(s, target).len().min(SIDEBAR_LIMIT + 1);
-    (count > 0).then(|| count as f32 * ROW_HEIGHT + (count - 1) as f32 * ROW_GAP)
-}
-
 pub(in crate::command_ui) fn sidebar_rows(s: &State, target: &Target) -> Option<El> {
     let open = entries(s, target);
     if open.is_empty() {
@@ -118,12 +113,14 @@ pub(in crate::command_ui) fn sidebar_rows(s: &State, target: &Target) -> Option<
                 .help(description)
                 .focusable(true)
                 .focus_ring(1.0, -1.0, color(theme::LINK))
-                .fill(color(if selected == Some(key) {
-                    theme::SELECTED
+                // These rows sit inside their agent's highlighted block: a light wash
+                // over it marks the one shown in the inspector and the one under the pointer.
+                .fill(if selected == Some(key) {
+                    color(theme::TEXT).alpha(0.1)
                 } else {
-                    theme::PANEL
-                }))
-                .hover(color(theme::CHROME))
+                    rune::Color::TRANSPARENT
+                })
+                .hover(color(theme::TEXT).alpha(0.06))
                 .on_press_tx(move |s, tx| open_sidebar_row(s, &terminal, &owned, tx))
                 .on_key(move |s, event, tx| sidebar_key(s, event, tx, &keyboard.0, &keyboard.1))
                 .children(

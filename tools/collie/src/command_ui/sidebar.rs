@@ -835,7 +835,6 @@ fn task_control_owner(key: &str) -> Option<&str> {
         "task-pulls/",
         "task-epic/",
         "task-review/",
-        "reorder-task/",
     ]
     .into_iter()
     .find_map(|prefix| key.strip_prefix(prefix))

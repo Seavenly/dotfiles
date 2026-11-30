@@ -31,7 +31,7 @@ pub(crate) mod link_editor;
 pub(crate) mod proof;
 mod sidebar;
 pub(super) use sidebar::{
-    SIDEBAR_MORE, SIDEBAR_ROW, focus_first as focus_sidebar_first, sidebar_height, sidebar_rows,
+    SIDEBAR_MORE, SIDEBAR_ROW, focus_first as focus_sidebar_first, sidebar_rows,
 };
 
 pub(super) const SCROLL: &str = "inspector-pr-scroll";

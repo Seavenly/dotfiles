@@ -3,12 +3,13 @@ use std::{
     rc::Rc,
 };
 
-use rune::{Drag, Key, KeyEvent, Phase, Tx};
+use rune::{Key, KeyEvent, Tx};
 
 use super::{Catalog, CommandView, Tab};
 use crate::State;
 
-/// An agent row with its second line (an approval, a wait, a background view).
+/// An agent row with its second line (an approval, a wait, a background view). Agent rows
+/// move with Alt-Up and Alt-Down (`key`); there is no pointer reordering.
 pub(super) const ROW_HEIGHT: f32 = 36.0;
 /// An agent row with only its title line, as most are.
 pub(super) const LINE_HEIGHT: f32 = 24.0;
@@ -22,56 +23,6 @@ pub(super) fn peers(s: &State, tabs: &[&Tab<'_>]) -> Rc<[String]> {
     tabs.iter()
         .filter(|tab| manually_ordered(s, tab))
         .map(|tab| tab.block.block_id.clone())
-        .collect()
-}
-
-pub(super) struct Reordering {
-    source: String,
-    peers: Rc<[String]>,
-    destination: Option<(String, bool)>,
-    /// Each peer's centre, from the top of the first, as the list laid them out when the
-    /// drag began: rows are one or two lines, and the selected one has its pull requests
-    /// under it.
-    centers: Vec<f32>,
-}
-
-impl Reordering {
-    fn steps(&self, dy: f32) -> isize {
-        let Some(source) = self.peers.iter().position(|peer| peer == &self.source) else {
-            return 0;
-        };
-        let Some(&start) = self.centers.get(source) else {
-            return 0;
-        };
-        let pointer = start + dy;
-        let nearest = (0..self.centers.len())
-            .min_by(|&a, &b| {
-                (self.centers[a] - pointer)
-                    .abs()
-                    .total_cmp(&(self.centers[b] - pointer).abs())
-                    .then_with(|| source.abs_diff(b).cmp(&source.abs_diff(a)))
-            })
-            .unwrap_or(source);
-        nearest as isize - source as isize
-    }
-}
-
-/// Where each of `heights` sits, by its centre, with `extra` room after row `after`.
-fn centers(heights: impl IntoIterator<Item = f32>, extra: Option<(usize, f32)>) -> Vec<f32> {
-    let mut top = 0.0;
-    heights
-        .into_iter()
-        .enumerate()
-        .map(|(index, height)| {
-            let center = top + height / 2.0;
-            top += height + ROW_GAP;
-            if let Some((after, extent)) = extra
-                && after == index
-            {
-                top += extent;
-            }
-            center
-        })
         .collect()
 }
 
@@ -157,11 +108,6 @@ fn active_order_id<'a>(s: &'a State, block: &'a str) -> &'a str {
         .map_or(block, |agent| agent.id.as_str())
 }
 
-pub(super) fn marker(s: &State, block: &str) -> Option<bool> {
-    let (destination, after) = s.command.reordering.as_ref()?.destination.as_ref()?;
-    (destination == block).then_some(*after)
-}
-
 fn destination(source: &str, peers: &[String], direction: isize) -> Option<(String, bool)> {
     let start = peers.iter().position(|peer| peer == source)?;
     let end = start
@@ -190,52 +136,6 @@ fn apply(s: &mut State, source: &str, target: &str, after: bool, tx: &mut Tx) {
     }
 }
 
-pub(super) fn drag(s: &mut State, source: &str, peers: &Rc<[String]>, event: &Drag, tx: &mut Tx) {
-    match event.phase {
-        Phase::Down => {
-            let inline = s.snapshot.selected.as_ref().and_then(|target| {
-                let after = peers.iter().position(|peer| peer == &target.block)?;
-                let extent = super::pulls::sidebar_height(s, target)? + ROW_GAP;
-                Some((after, extent))
-            });
-            let catalog = Catalog::new(s);
-            let heights: HashMap<_, _> = catalog
-                .all()
-                .map(|tab| (tab.block.block_id.as_str(), super::task_row::height(tab)))
-                .collect();
-            let centers = centers(
-                peers
-                    .iter()
-                    .map(|peer| heights.get(peer.as_str()).copied().unwrap_or(ROW_HEIGHT)),
-                inline,
-            );
-            s.command.reordering = Some(Reordering {
-                source: source.to_owned(),
-                peers: peers.clone(),
-                destination: None,
-                centers,
-            });
-        }
-        Phase::Move => {
-            if let Some(held) = &mut s.command.reordering {
-                held.destination = destination(&held.source, &held.peers, held.steps(event.dy));
-            }
-        }
-        Phase::Up => {
-            let Some(held) = s.command.reordering.take() else {
-                return;
-            };
-            if !event.cancelled()
-                && event.dx.abs() < 220.0
-                && let Some((target, after)) = held.destination
-                && peers.iter().any(|peer| peer == &target)
-            {
-                apply(s, &held.source, &target, after, tx);
-            }
-        }
-    }
-}
-
 pub(super) fn key(
     s: &mut State,
     source: &str,
@@ -260,23 +160,6 @@ pub(super) fn key(
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_drag_lands_on_the_row_under_the_pointer_whatever_the_row_heights() {
-        let peers: std::rc::Rc<[String]> = ["a", "b", "c", "d"].map(String::from).into();
-        let held = |extra| super::Reordering {
-            source: "a".into(),
-            peers: peers.clone(),
-            destination: None,
-            centers: super::centers([24.0, 36.0, 24.0, 24.0], extra),
-        };
-        // Centres at 12, 44, 76 and 102: two pitches of 24 plus 2 reach "c", not "b" and a half.
-        assert_eq!(held(None).steps(64.0), 2);
-        assert_eq!(held(None).steps(30.0), 1);
-        // The selected row's pull requests push every row after it down.
-        assert_eq!(held(Some((1, 50.0))).steps(64.0), 1);
-        assert_eq!(held(Some((1, 50.0))).steps(114.0), 2);
-    }
-
     use super::*;
 
     #[test]

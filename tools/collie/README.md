@@ -259,8 +259,8 @@ the connection indicator. Repeated failures show **HQ recovering**.
    surfaces changes requested, failing checks or conflicts, and unread feedback
    ahead of routine PRs when several are linked. **Shift-R** on a focused agent
    opens its review with that same agent alongside the patch.
-   Drag a task's grip to reorder it. **Option-Up** and **Option-Down** also
-   work on task rows (**Alt** on Linux). In **By status**, untimed
+   Reorder a focused task row with **Option-Up** and **Option-Down** (**Alt**
+   on Linux). In **By status**, untimed
    holds use this order and timed holds follow in deadline order. Hover a timed
    hold for its deadline in the Rex host's timezone.
 2. Select a terminal and start typing after it opens. A click inside the
