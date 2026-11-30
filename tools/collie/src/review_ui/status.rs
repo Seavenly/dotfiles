@@ -1,9 +1,12 @@
 use std::borrow::Cow;
 
 use collie::review::{Lane, Pull, PullChecks};
-use rune::{El, el};
+use rune::{El, el, row, text};
 
-use crate::{theme, ui::color};
+use crate::{
+    theme,
+    ui::{color, font},
+};
 
 pub(crate) struct Part {
     pub(crate) text: Cow<'static, str>,
@@ -171,6 +174,31 @@ impl PullStatus {
         } else {
             split_mark(key, self.news.tone(), self.verdict.tone())
         }
+    }
+
+    /// The state in words, Herdr's way: each part in its own colour with a dot between
+    /// ("2 new comments · approved"), or "in review" when there's nothing to say.
+    pub(crate) fn words(&self, size: f32) -> El {
+        let parts: Vec<Part> = self.parts().into_iter().flatten().collect();
+        let word = |value: &str, tone: &str| {
+            let mut letters = value.chars();
+            let lower = letters.next().map_or_else(String::new, |first| {
+                first.to_lowercase().chain(letters).collect()
+            });
+            text(lower).font(font(size, 400.0)).color(color(tone))
+        };
+        if parts.is_empty() {
+            return row().child(word("In review", theme::SUBTLE));
+        }
+        row()
+            .gap(4.0)
+            .items_center()
+            .children(parts.iter().enumerate().flat_map(|(index, part)| {
+                (index > 0)
+                    .then(|| text("·").font(font(size, 400.0)).color(color(theme::QUIET)))
+                    .into_iter()
+                    .chain([word(&part.text, part.tone)])
+            }))
     }
 
     pub(crate) fn quiet_mark(key: &str) -> El {

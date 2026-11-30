@@ -145,7 +145,9 @@ pub(in crate::command_ui) fn sidebar_rows(s: &State, target: &Target) -> Option<
                 )
                 .children(
                     wait.map(|wait| label(if wait.ready { "✓" } else { "◷" }).help(&wait.note)),
-                ),
+                )
+                // How it stands, in words at the row's end, as Herdr's PR rows say it.
+                .children(status.as_ref().map(|status| status.words(pt(10.5)))),
         );
     }
     if open.len() > SIDEBAR_LIMIT {
