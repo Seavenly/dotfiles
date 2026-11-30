@@ -1561,6 +1561,19 @@ fn prove_hq_reads(rt: &mut Runtime<State>, dir: &Path, gate: &Path) -> Result<()
         ["show-today", "show-review", "show-epic", "toggle-inspector"].map(|key| rt.find(key))
     };
     let connected = controls(rt);
+    // Selecting a workspace restyles its tab but never resizes it, so no tab moves.
+    for key in ["show-today", "show-review", "show-epic"] {
+        tap(rt, key)?;
+        ensure!(
+            controls(rt)[..3] == connected[..3],
+            "Selecting {key} moved the workspace tabs"
+        );
+    }
+    tap(rt, "workspace-command")?;
+    ensure!(
+        controls(rt) == connected,
+        "Returning to Command moved the workspace controls"
+    );
     for _ in 0..3 {
         std::fs::write(gate, "once")?;
         let deadline = Instant::now() + Duration::from_secs(6);

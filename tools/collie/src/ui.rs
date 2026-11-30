@@ -804,12 +804,11 @@ fn workspace_tabs(s: &State, compact: bool) -> El {
         let mut control = col()
             .key(key)
             .role("tab")
-            .label(if let Some(count) = pending.filter(|_| !current) {
-                format!("{title}, {count} to triage")
-            } else if current {
-                format!("{title}, selected")
-            } else {
-                title.to_owned()
+            .label(match (pending, current) {
+                (Some(count), true) => format!("{title}, selected, {count} to triage"),
+                (Some(count), false) => format!("{title}, {count} to triage"),
+                (None, true) => format!("{title}, selected"),
+                (None, false) => title.to_owned(),
             })
             .focusable(true)
             .on_press_tx(action)
@@ -828,12 +827,19 @@ fn workspace_tabs(s: &State, compact: bool) -> El {
                     .items_center()
                     .gap(4.0)
                     .child(
+                        // As wide as the bold, selected label, so selecting a tab never
+                        // moves the tabs after it.
                         text(title)
+                            .w(rune::text::measure(title, &[], font(12.0, 650.0), None)
+                                .0
+                                .ceil())
+                            .align(Align::Center)
                             .font(font(12.0, if current { 650.0 } else { 500.0 }))
                             .color(color(if current { theme::TEXT } else { theme::MUTED })),
                     )
-                    // Only a count takes room, so a label with none stays centred.
-                    .children(pending.filter(|_| !current).map(|count| {
+                    // The count shows whether or not its tab is selected, so clicking
+                    // doesn't resize the tab; with no count the label stays centred.
+                    .children(pending.map(|count| {
                         text(if count > 99 {
                             "99+".into()
                         } else {
