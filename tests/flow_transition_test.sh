@@ -5,16 +5,15 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=tests/testlib.sh
 source "$root/tests/testlib.sh"
 
+export MISE_TRUSTED_CONFIG_PATHS="$root"
+
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 home="$tmp/home"
 mkdir -p "$home/.config" "$home/.local/state"
 
 for _ in 1 2; do
-  HOME="$home" XDG_CONFIG_HOME="$home/.config" \
-    XDG_STATE_HOME="$home/.local/state" MISE_TRUSTED_CONFIG_PATHS="$root" \
-    mise -C "$root" -E linux bootstrap dotfiles apply --yes \
-    >/dev/null 2>&1
+  converge_test_dotfiles "$root" "$home" >/dev/null
 done
 
 managed_flow="$home/.config/flow"
@@ -28,9 +27,14 @@ selection="$(HOME="$home" XDG_STATE_HOME="$home/.local/state" node --input-type=
     configDirectory: process.argv[2],
     repositoryRoot: process.argv[3],
   });
-  process.stdout.write(result.selected_implementation);
+  process.stdout.write(JSON.stringify({
+    selected_implementation: result.selected_implementation,
+    hermes_launch_available: result.legal_actions.includes("launch_explicit_legacy_agent_flow"),
+    dark_opt_in_available: result.dark_opt_in.available,
+  }));
 ' "$root/tools/flow/src/transition-projection.mjs" "$managed_flow" "$root")"
-[[ "$selection" == "legacy-claude/v1" ]] \
-  || fail "repeated convergence selected replacement authority"
+[[ "$selection" == '{"selected_implementation":"legacy-claude/v1","hermes_launch_available":false,"dark_opt_in_available":false}' ]] \
+  || fail "repeated convergence changed the default or exposed unqualified or retired launches"
 
-echo "ok - repeated convergence preserves the frozen legacy launch policy"
+
+echo "ok - repeated convergence preserves the Claude default and retires Hermes launches"

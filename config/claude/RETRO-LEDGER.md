@@ -12,6 +12,274 @@ loop` for how the loop works.
 
 <!-- entries below, newest first -->
 
+## 2026-10-15 - epic-flow and to-epic overhaul (not a retro)
+
+An audit of 5 epics (169 story runs, 5 sessions, about 30 memories), the
+stories to-epic produced, outside research, and two independent reviews of the
+plan (Codex on the latest Sol, Fable). The command described a PR workflow the
+owner had stopped using; the owner did the integration step by hand about 20
+times, and moved off the command when one session could not carry an epic.
+
+| Pattern | Bucket | Target | Action |
+|---|---|---|---|
+| Owner approved each story locally, then told the agent to merge and push about 20 times; the command forbade it | ADD | commands/epic-flow.md + scripts/epic-flow-integrate.js | applied - tuicr approval plus one confirmation per batch integrates; the script merges on a candidate from the exact remote tip, verifies the merged tree, records a receipt, then fast-forwards; never forces; refuses unapproved heads, unaccepted non-gate commits, and stories cut outside epic history |
+| PR, auto-merge, and self-merge text sat under a local-only banner | AVOID | commands/epic-flow.md | applied - removed; delivery is local review only |
+| Nine waves and seven compactions in one session; state lived in chat and memory | ADD | commands/epic-flow.md | applied - durable epic run dir (`epic.json`, receipts); every run rebuilds from git, tuicr, Jira, and run dirs |
+| Unlabeled children stopped the run; no subset runs; overlapping same-wave stories collided (32 conflict hunks) | AVOID | commands/epic-flow.md | applied - non-buildable stories go to a "needs a human" list; `--only`/`--skip`; a per-story researcher's touched areas defer overlaps |
+| Stories went stale before dispatch (5 of 6 criteria already met) | ADD | commands/epic-flow.md | applied - per-story check against the epic tip drafts the brief; one approval per wave |
+| main drifted 40 commits; a clean merge silently duplicated a config key | ADD | commands/epic-flow.md + scripts/epic-flow-integrate.js | applied - drift reported every run; `--refresh` merges on a candidate, names files changed on both sides, and lands only after review |
+| `agent-blocked`, fresh retries, and the post-run base merge never ran; real failures were platform ones | AVOID | commands/epic-flow.md + workflows/feature-flow-run.js | applied - platform failures resume without counting; stuck slices get one continuation on the same gate (stable slice ids); RE_PLAN goes to the owner |
+| Acceptance 40-50% compound, properties passed review while false, no constraints, boilerplate and mutating `Verify:` lines | AVOID | skills/to-epic | applied - one evidence-tagged behavior per line, invariants with a falsifying check, Constraints and Out of scope, story-specific non-mutating Verify lines |
+| `human-gate` meant three things; 11 of 13 were built by agents | AVOID | skills/to-epic + commands/epic-flow.md | applied - `human-gate` = built, integration carries a human action; new `human-only`; code and its live proof are separate stories |
+| Design docs always went to main through a separate PR; points and sprint never set | AVOID | skills/to-epic | applied - docs on a local design branch for the owner's PR; no seed commit; no points or sprint; existing-epic mode |
+| Codex pinned to a superseded version | AVOID | scripts/codex-model.js + both Codex scripts | applied - `latest-sol` resolved from Codex's catalog per run and recorded |
+| Task-runner cache replays recorded as green evidence | AVOID | commands/feature-flow.md | applied - task-runner caches off in `suiteCmd` |
+
+Notes:
+- to-epic moved into the managed skills as a local skill; the old unmanaged copy is in `~/.agent-teams/backups/`.
+
+## 2026-10-15 - feature run (sanitized)
+
+First retro on the overhauled feature-flow engine (consumed late; its run
+started after the 2026-10-02 overhaul landed). Every in-flow stage passed,
+yet two later review rounds asked for seven changes. Almost all trace to
+decisions made before or during planning, then enforced by every later stage:
+a widened brief constraint, a protection downgrade filed as a decision, a
+repair that reversed a reviewer's instruction, and structure that ignored the
+repo's existing equivalents.
+
+| Pattern | Bucket | Target | Action |
+|---|---|---|---|
+| Host widened a user's rule into a broader brief constraint that every agent then enforced | AVOID | commands/feature-flow.md | applied - constraints carry `source: user` (verbatim, never widened) or `source: inferred` (checked against repo convention and confirmed with the user, or left out) |
+| Triage filed a protection downgrade as a post-build decision because the brief chose what to reuse | AVOID | agents/feature-verifier.md | applied - added to the always-fix list; a reuse decision never authorizes weaker protection |
+| A repair reversed an explicit reviewer instruction during a review-only relaunch | AVOID | agents/feature-verifier.md + commands/feature-flow.md | applied - review-only relaunch records reviewer instructions as `source: reviewer` constraints; no repair slice changes code against a constraint, and a contested constraint becomes a user decision |
+| Hand-rolled mechanism where a platform primitive exists | AVOID | agents/feature-critic.md (new Fit lens) | applied · **restores 2026-07-24 "unresearched custom primitives"**, which the 2026-10-02 overhaul dropped from both critics |
+| Workflow agent rewrote a live pull-request description | AVOID | scripts/agent-local-guard.js + every feature-flow agent's frontmatter + workflows/feature-flow-run.js | applied - PreToolUse hook blocks pushes and GitHub writes (reads allowed) for builder, critics, verifier, planner and synthesizer; the shared prompt says stay local. Enforced by a hook, following the 2026-10-02 finding that prompt rules alone did not stop commits. Checked in a fresh session: the hook blocked a comment command |
+| Outward action chained after a check whose failure didn't stop it | AVOID | commands/feature-flow.md | skipped - feature-flow no longer pushes; host shell hygiene outside the flow. Watching |
+| External-contract table for each new outbound call | ADD | agents/planner.md | applied, **retargeted** from the researcher, which feature-flow no longer spawns - plan maps each provider status to an outcome; unreadable contracts become open questions |
+| Follow the closest existing precedent for secrets, config, client plumbing, placement, cross-service imports | ADD | agents/planner.md + agents/feature-critic.md (Fit lens) | applied · **corroborates 2026-09-23 review-flow house-pattern bar** - three of the seven later findings were structural |
+| Plan expand-first for base-owned resources that ephemeral environments reference | STRESS | agents/planner.md | applied · **corroborates 2026-10-01 rollout-order entry** - planner names the split for the user to decide; the critic's rollout lens already caught it at review |
+| Run the red check once per slice | STRESS | scripts/feature-flow-gate.js + agents/builder.md + workflow | applied - the gate refuses `red` once a failed or unchecked red is recorded (errored and not-red runs may retry); a second run had overwritten the red record and the removed-assertion snapshot. Regression test proven red without the fix |
+| Independent final review by default when credentials or telemetry change | ADD | - | already covered - the overhaul made a cross-model final review the default on every run |
+| Flag review requests that add duplication or manual operational steps | ADD | - | skipped - single occurrence, low confidence. Watching |
+
+Notes:
+- No conflicts. The guard is flow-neutral, so the shared planner and
+  synthesizer carry it in spike-flow and review-flow too; no flow should
+  publish from an agent.
+- Agent definitions are read at session start: a session that predates the
+  frontmatter change runs agents without the new hook.
+
+## 2026-10-07 - review run (sanitized)
+
+A posted review where the problem was relevance, not accuracy: every finding
+the human or the author rejected was true and had survived both verifiers.
+The rejected class argued against changes the PR description declared
+deliberate (removals, a mechanism moved down a layer), using the removed code
+as the only evidence. The human struck that class before the author replied.
+The kept comments were concrete defects in the new code.
+
+| Pattern | Bucket | Target | Action |
+|---|---|---|---|
+| Re-arguing changes the author declared deliberate, with the removed code as the only evidence | AVOID | workflows/review-flow-run.js (new shared `INTENT_RULES`, reviewers + verifier) | applied - prior code is not a requirement; a finding against a declared change cites an independent requirement or a wrong outcome, otherwise one question at recommended. Kept separate from `EVIDENCE_RULES`, because that block is about truth and these findings were true |
+| Remedies that contradict the change's organizing principle (put the concern back at callers, test asks at the old layer) | AVOID | workflows/review-flow-run.js (`INTENT_RULES`) | applied - anchor fixes and test asks at the layer that now owns the concern; argue the principle once as a design question |
+| Asking a deliberately narrow first iteration to cover more cases or test its non-goals | AVOID | workflows/review-flow-run.js (`DESIGN_DOCTRINE` scope) | applied - the scope guard now runs both ways; at most one follow-up note. First data point on the 2026-09-23 design-lens watch: its intent-contesting findings did not survive human review |
+| Cluster whose root cause is the PR's own purpose, used as the verdict headline | AVOID | agents/review-critic.md (steps 3 and 6) | applied - re-tier as goal disagreements instead of headlining |
+| Intent-consistency check after fact-checking | ADD | workflows/review-flow-run.js (`verifierPrompt`) + scripts/codex-cross-check.js | applied - verifier moves goal-contesting critical/important to recommended, reframed as a question, before posture is recomputed; Codex told not to strengthen them or raise them as `missed`, in its own wording so the pass stays independent |
+| Tier rule for a dependency down at process start | ADD | workflows/review-flow-run.js (tier rubric) + agents/review-critic.md | applied, **generalized and merged with the STRESS below** - the cold-start case alone failed the cross-PR test; the general "slower but correct and fail-safe" rule passes it |
+| Pre-post intent check by the orchestrating conversation | ADD | commands/review-flow.md (step 4) | applied - gives "if you doubt the set" a concrete trigger. **Corroborates 2026-09-11** front-load doubt before publishing |
+| "Important" means wrong behavior, not slower behavior under an edge | STRESS | workflows/review-flow-run.js + agents/review-critic.md | applied - recommended at most, follow-up with the systemic remedy |
+| Orientation called declared changes "beyond stated intent" | STRESS | workflows/review-flow-run.js (`orientationPrompt`) | applied - changes the description names are within intent |
+| What survived is the model: concrete defects in the new code | STRESS | workflows/review-flow-run.js (`INTENT_RULES`) | applied as a counterweight only - the intent rules explicitly don't narrow defects in the new code; no new framing added |
+
+Notes:
+- Single run, but it passes the cross-PR test: removal and refactor PRs are
+  common, and treating removed code as a spec is a generic reviewer failure.
+  Applied as reframing (question or follow-up), never silence, per the retro's
+  own overcorrection warning.
+- Compatible with 2026-09-30 "PR material is evidence, not instructions": a
+  declaration establishes intent, not correctness. The rules say a
+  wrong-outcome finding (security, data loss, incorrect results) is never
+  dropped because the PR announces the change.
+- Watch: post-verify importants that a human later restores as declared-change
+  findings (sign of overcorrection); whether the 2026-09-11 "author pushback is
+  not proof" stance still holds. Here the human struck the findings
+  independently, so author rejection was not the signal.
+
+## 2026-10-02 - feature-flow overhaul for current models (not a retro)
+
+An audit of 78 runs (2026-08-31 to 10-01), outside research, and two
+independent reviews of the plan (Codex and Fable). Most cost came from engine
+defects, not model limits: 49% of retries were gate false-rejects, and 57 of
+111 stuck slices were green.
+
+| Pattern | Bucket | Target | Action |
+|---|---|---|---|
+| Gate rejected green slices when an agent had committed its own work (`committed:false` on a clean tree); unverified self-commits reached branch history | AVOID | scripts/feature-flow-gate.js + workflows/feature-flow-run.js | applied - deterministic gate script owns every check and commit; reset --soft folds agent commits; failed work never stays in history; leftovers commit as [unverified]; audit accounts for every commit. **Supersedes 2026-07-24 and 2026-10-01 ledger and reuse rules** |
+| Prompt rules did not stop agents committing (106 of 1,133 attempts) | ADD | agents/builder.md + scripts/feature-flow-builder-guard.js | applied - PreToolUse hook blocks history-changing git and gate state |
+| Separate tester and implementer: 0 confirmed weakenings guarded, 19% of tokens, 14 wrong tests nobody could fix, 57 slices stuck on existing tests nobody could update | AVOID | agents/builder.md | applied - one builder per slice; red snapshot through the gate flags removed assertions; existing-test edits allowed and itemized |
+| Over-slicing (one behavior per module, docs-only slices) multiplied gate runs | AVOID | agents/planner.md | applied - **extends 2026-10-01** - behavior-sized slices; docs ride with their source |
+| Test code at a median 1.66x source lines; user asked to trim | ADD | agents/builder.md + agents/planner.md + agents/feature-critic.md | applied - about one test per behavior, extend existing tests, critic reviews proportion; no numeric ratio rule |
+| Critic precision 85-95%, but 85% of its items were deferred by the blocking rule and it missed 70% of outside-review should-fix findings | AVOID | agents/feature-critic.md + agents/feature-verifier.md + workflows/feature-flow-run.js | applied - report everything with severity and confidence; lenses for the recurring blind spots; verifier triages by risk and fix cost; prod and credential safety never deferred |
+| User ran an outside Codex or Fable review on most runs and asked whether another round was worthwhile | ADD | workflows/feature-flow-run.js + scripts/feature-flow-codex-review.js | applied - final cross-model review (feature-critic on Fable; `--codex` opt-in) with triage; at most 2 fix rounds across both stages. A replay of 3 past diffs put the critic on Opus (tied Fable on live and human labels at 2.6x lower cost) and dropped a thinner final-review persona that missed a Critical |
+| Completeness dropped non-blocking recheck gaps, went stale before the critic loop, and never saw the ledger | AVOID | workflows/feature-flow-run.js + agents/completeness-critic.md | applied - coverage recomputed at the final head; ledger and stuck slices as inputs; partial gaps become follow-ups |
+| Briefs carried "checks pass" and process rules as acceptance criteria; CI-only criteria were declared undeliverable | ADD | commands/feature-flow.md | applied - evidence-tagged criteria (test, diff, docs, ci:<job>, live); process rules under constraints; deferred proofs name the exact job |
+| Report averaged 1,188 words; user rewrote nearly every PR body | AVOID | agents/synthesizer.md | applied - short review summary with a review guide |
+| An interrupted run was delivered without its review stages | ADD | commands/feature-flow.md + workflows/feature-flow-run.js | applied - stage status per head; UNREVIEWED registration; --review-only relaunch |
+| RE_PLAN research and fix-size guard fired 0 times in 76 runs | AVOID | workflows/feature-flow-run.js | applied - removed; triage returns a replan reason instead |
+| Haiku 4.5 retires; gate relays now only relay | STRESS | workflows | applied - Sonnet 5.5 at low effort |
+
+Notes:
+- spike-flow keeps tdd-slice-loop.js with tester and implementer; only its gate model changed.
+- ADR-0008 amended so the Claude-only baseline stays maintained; the pin is re-recorded with this change.
+
+## 2026-10-01 - feature run (sanitized)
+
+A small additive change shipped correctly, but took several times its
+command cost in process: too many slices, retries on unchanged code, and
+type errors charged to the wrong slice. Most items extend the 2026-07-24
+single-owner gate and verification ledger.
+
+| Pattern | Bucket | Target | Action |
+|---|---|---|---|
+| Over-slicing a one-behavior change; a slice whose only content is re-running gate commands | AVOID | agents/planner.md + workflows/feature-flow-run.js (planner prompt) | applied - thin means one behavior, not many slices; generated outputs ride with their source; no slice without a change of its own. The planner prompt's "as thin as possible" no longer reads as "as many as possible" |
+| Retrying the full gate list on an unchanged tree after an unrelated failure | AVOID | workflows/tdd-slice-loop.js | applied · **extends 2026-07-24 verification ledger** - reuse is keyed on the exact tree, so any tree change still reruns everything. Static and suite results are reusable across the run; verification results only from the same slice's previous attempt. Failed gates now record the tree for commands that passed, and an empty gate output falls back to the failing command's tail instead of "unknown failure" |
+| Test runner doesn't typecheck, so a slice's type error fails the next slice's gate | ADD | workflows/tdd-slice-loop.js + workflows/feature-flow-run.js + commands/feature-flow.md | applied · **corroborates 2026-06-03 preflight triad and 2026-06-12 "wire the uncovered check into the inner loop"** - new `staticCmds` run first on every gate (new `static` kind and stat); slow or credentialed checks stay in `verifyCmds` |
+| Stale `stuck` entries for work a later gate validated; `branch` carried the worktree path | ADD | workflows/feature-flow-run.js + workflows/tdd-slice-loop.js + commands/feature-flow.md | applied - gate-exhaustion entries carry their required commands, and a later validated SHA covering all of them marks the entry `supersededBy` (kept, not dropped; completeness still judges the behavior). Real branch passed in and returned; worktree returned separately |
+| Red or hanging gate command on the unchanged base, found only by chance | ADD | commands/feature-flow.md | applied · **corroborates 2026-06-03 and 2026-06-12 preflight entries** - baseline every gate command exactly as passed, non-interactively, under an outer timeout; red or hung base stops the launch and asks for an approved alternative |
+| Critic and completeness gate passed a change that a repo rule says must ship separately (warn-only check, CI green) | ADD | agents/critic.md + workflows/feature-flow-run.js | applied · **corroborates 2026-09-23 review-flow "no owner for rollout-order / repo-rule questions"** - Mode A reads the repo's sequencing and rollout rules and warn-only checks; delivery-reshaping violations go to a new `decisions` channel surfaced near the top of the PR body, not into the repair loop |
+| Gate ran commands more than once and apparently altered one | STRESS | workflows/tdd-slice-loop.js | applied · **corroborates 2026-07-24 "mechanical gates"** - commands verbatim (no added flags, filters, paths, or substitutes), each at most once, no in-gate reruns |
+| Wrapper that records the command line the gate actually executed | STRESS | workflows/tdd-slice-loop.js | skipped - the script can't read files, so a wrapper log is still agent-reported; revisit if verbatim instructions don't hold |
+| Gate commits carried an agent attribution trailer and lacked the story prefix | STRESS | workflows/tdd-slice-loop.js + workflows/feature-flow-run.js | applied - gate agents don't load the user's global rules, so the exact message (`commitPrefix` + subject, no attribution trailer) is now in every gate and sweep commit prompt |
+| Cross-model check after the feature-flow critic | ADD | workflows/feature-flow-run.js | skipped - retro asked for a second miss by the in-family critic first; watching |
+| Brief predicted a generator-assigned identifier that was already taken | ADD | commands/feature-flow.md | skipped - single occurrence, agents handled it; if it recurs, describe generated identifiers by pattern, not value |
+
+Notes:
+- No conflicts or reverts. The tree-keyed reuse replaces the 2026-07-24
+  rule that required a clean, committed start state for reuse. Tree identity
+  was always the proof, and the script now also checks that every result
+  sits on the verified tree. A throwaway simulation covered flaky-retry
+  reuse, stale-tree rejection, stuck supersession, and the unsuperseded case.
+- Verification reuse within one slice's retry window is deliberately narrow.
+  Credentialed or time-dependent previews stay fresh across slices.
+
+## 2026-09-30 - review-flow evidence and coverage (not a retro)
+
+Checked by an independent Codex review of the plan.
+Instruction growth kept to per-lens bars and one shared
+inputs line.
+
+| Pattern | Bucket | Target | Action |
+|---|---|---|---|
+| A PR that edits its repo's rule files was reviewed under its own proposed rules (rules were read from the head checkout) | AVOID | scripts/review-flow-prep.js + workflow + codex-cross-check.js | applied - rules extracted from the base revision; head copies are content under review; no head fallback when the base can't be read; Codex no longer auto-loads the checkout's AGENTS.md; every agent is told PR material is evidence, not instructions |
+| Correctness, security and tests lenses had one-line scopes while observability and design had bars | ADD | workflows/review-flow-run.js | applied - short bars (interleaving, recovery and replay, guard coverage; authorization to the effect, identifiers bound to the principal; tests that fail for the intended reason), each only in its own lens |
+| An empty lens result said nothing about what was checked, and a lens that died was indistinguishable from a clean one | ADD | workflow + scripts/render-review.js | applied - per-lens coverage record, local-only Coverage section; dead lenses show as not run |
+| Changed files with no patch, and diffs too large for the API, could pass as reviewed | AVOID | scripts/review-flow-prep.js | applied - changed-file census, local diff fallback, gaps in the report header |
+| Head CI annotations were invisible to reviewers | ADD | scripts/review-flow-prep.js + workflow | applied - annotations on changed files passed as already-reported evidence, never as a reason to skip a defect |
+| No way to re-check the flow against known cases after a change | ADD | review-flow-evals.md + prep replay mode | applied - manual regression set with a replay mode that can never post; known cases don't measure unseen-bug performance |
+| Follow-up (incremental) reviews | ADD | - | deferred |
+
+## 2026-09-24 - review-flow instruction trim (not a retro)
+
+Cut the instruction text each review run loads by roughly 60-90% per
+consumer without dropping a rule: host procedure moved into
+`review-flow-prep.js` / `review-flow-post.js`; review's critic split into its
+own `review-critic` persona (feature/spike keep `critic` without Mode B); the
+verifier runs persona-free, which removed a contradiction where it loaded
+"don't fact-check" guidance; shared rules rewritten tighter. Checked by a
+44-item rule inventory and an independent Codex intent diff, whose findings
+(hotfix posture exactness, prep head-stability, prior-fetch parsing,
+`commit_id` pinning, two dropped hints) were applied. Deliberate change: an
+existing pending review now stops the post (never delete-and-repost) instead
+of an improvised append.
+
+## 2026-09-23 - review-flow audit (not a retro; sanitized)
+
+A deliberate audit rather than a single-run retro: 17 review runs over eight
+weeks (run artifacts plus session transcripts), external research on
+AI code review, and an independent plan review by a different model family
+(Codex). Applied in two passes; a third (below) is deferred until it can be
+measured.
+
+| Pattern | Bucket | Target | Action |
+|---|---|---|---|
+| Urgency floor working as a silent strike (a `fast` run hid most kept findings; empty drafts; cluster text narrating hidden findings) | AVOID | scripts/render-review.js + workflow + command | applied - urgency now shapes only the draft; reviewers emit every tier; the local report shows every finding marked in-draft or local-only with the reason |
+| A displayed cap that was never enforced (`max_comments`) | AVOID | scripts/render-review.js | applied - real draft budget across inline + general, criticals/importants exempt, confidence orders findings within a tier |
+| Reviewing a snapshot nobody pinned (separate "live head" and "live diff" reads; shallow-clone checkout failing every run) | AVOID | commands/review-flow.md | applied - one snapshot record (head, base, diff digest, checkout SHA); detached checkout of the exact SHA; no-checkout is flagged visibly; draft carries `commit_id`; pre-POST head check aborts instead of patching |
+| Process narration and secrets in author-facing text | AVOID | workflow + agents/critic.md + renderer | applied - per-finding `evidence` (local only) separate from `body`; deterministic secret gate blocks the draft (never auto-redacts); orientation is never posted |
+| Findings with no diff line silently dropped | AVOID | workflow + agents/critic.md | applied - `general` wired end to end (it had never been populated) |
+| No owner for scope / fit / house-pattern / rollout-order questions | ADD | workflow (lens) + defaults.yaml | applied · **resolves the 2026-06-08 deferred "design/requirements lens"**, which recurred across several runs - `design` lens replaces `style` (style yielded 2 critical/important of 81); judgment calls come back as `decisions`, kept separate from defects |
+| Stated intent never reaching the agents | ADD | commands/review-flow.md + workflow | applied - PR description and linked issues fetched to `pr-body.md`; repo `REVIEW.md` passed when present |
+| Pre-existing defects mixed with the PR's own | ADD | schema + renderer | applied - `pre_existing` bucket, local only, never supports posture |
+| Two stacked truth-checks (critic spot-verify, then verifier) | STRESS | agents/critic.md + workflow | applied · **deliberately reverses the 2026-06-08 critic false-positive pass and the 2026-07-17 in-critic adversarial pass** - the verifier (added 2026-09-11) is now the single fact-check owner; the critic keeps only structural checks and a glance-level contradiction strike. Evidence: the verifier's catches were ones the critic had passed; newer-model guidance advises against stacked self-verification. Revert path: restore Mode B step 2 from git if post-verify retractions rise |
+| Same doctrine copied into three prompts | STRESS | workflow | applied - one `EVIDENCE_RULES` block shared by reviewers and verifier; the concrete retracted-finding example stays with the verifier (the load-bearing part per 2026-09-11) |
+| Self-filtering language in finder prompts ("if in doubt, it's not critical") | AVOID | workflow + agents/critic.md | applied - finders report with an honest `confidence`; tiers defined by a nameable consequence rather than by caution |
+| Same-family verification blind spot | ADD | scripts/codex-cross-check.js + command | applied - Codex cross-check after the Claude verifier; strikes become `contested` (never deleted) and block the draft while a contested critical/important is undecided; fail-soft; `--no-codex` |
+| Host racing the workflow (progress polling, parallel self-verification) | AVOID | commands/review-flow.md | applied - host waits; return contract and `comments.json` shape documented |
+| Orientation and diagrams unused | STRESS | workflow | applied - orientation re-aimed at the human reviewer ("what this code is for, what changed, what to read first"); diagrams opt-in (`--diagrams`) |
+
+Deferred (pass 3): a `--followup` re-review mode keyed on posted comment ids
+and old/new SHAs; a frozen replay corpus of past runs with resolution-rate
+tracking; size/risk routing (piloted against the corpus, never shortcutting
+infra/permissions/deploy changes).
+
+Watch: whether removing the critic's spot-verify raises post-verify
+retractions; whether the design lens yields surviving findings; Codex
+cross-check incremental catches versus its latency.
+
+## 2026-09-11 - review run (sanitized)
+
+High-signal run: the review was posted, the author contested six of ten
+findings, and enough of that pushback was correct to be diagnostic. One
+finding was publicly retracted; four others had a refutable leg. Nearly all of
+it collapses into two failure classes already present in this ledger, now
+sharpened, plus one genuine orchestration gap (reviewers never saw the PR's
+existing review conversation).
+
+| Pattern | Bucket | Target | Action |
+|---|---|---|---|
+| Mechanism claimed from docs/memory rather than the installed dependency | AVOID | workflows/review-flow-run.js (reviewer prompt) + agents/critic.md | applied - **sharpens** the 2026-07-17 primary-source rule: for a third-party library the primary source is the **resolved dependency on disk**, not published docs and not the manifest version range (frameworks vendor/alias/patch their own copy, so a bump can be inert) |
+| Unqualified claims of absence | AVOID | workflows/review-flow-run.js (reviewer prompt) + agents/critic.md | applied · **corroborates 2026-07-17 capability-absence and 2026-06-08 false-positive pass** - broadened from platform-capability absence to in-repo absence, and now requires the finding to *name the search that established it* or downgrade to a question; framework auto-instrumentation, middleware, decorators, base classes, codegen and platform defaults named as the standard blind spot |
+| Reviewing a change in isolation when a review conversation already exists | AVOID | commands/review-flow.md + workflows/review-flow-run.js + agents/critic.md | applied - orchestration fixed first per the retro's own guidance: the command now fetches prior threads (resolved state + timestamps + author replies + submitted reviews), passes `priorReviewPath`, and both reviewers and critic receive it; "not fetched" is explicitly *unknown* overlap, never a clean slate |
+| Consequence asserted without the runtime or visual verification it needs | AVOID | workflows/review-flow-run.js (reviewer prompt) + agents/critic.md | applied - a real mechanism whose user-visible effect was never observed (no render, no device, no live request) is reframed as a question with the settling test named and tiered below fully-verified defects, rather than struck or shipped at equal tier |
+| Hand-patching derived summary text after the finding set changes | AVOID | commands/review-flow.md + agents/critic.md | applied, **retargeted** from the workflow script - posture, rationale, cluster/through-line and counts are derived, so corrections go through the finding-set file and a re-render; the rendered artifacts are never edited in place |
+| Adversarial verification phase seeded with a *named* failure mode | ADD | workflows/review-flow-run.js + AGENT-TEAMS.md | applied - new third phase: one independent agent re-attacks the finalized set, seeded with the three named failure classes above plus a concrete retracted example, assigns keep/strengthen/down-tier/strike, then regenerates all derived fields. Fail-soft (the critic's set is already on disk and still renders) and preserved for audit |
+| Explicit disposition vocabulary for reconciling against prior threads | ADD | agents/critic.md | applied - new Mode B step: every overlap gets drop-as-duplicate, leave-as-settled, or re-raise while naming the prior thread and the point its closure left unanswered; silence is not a disposition |
+| Check reply chronology before treating a rebuttal as responsive | ADD | agents/critic.md | applied as part of the prior-conversation cluster - timestamp order separates "answered, and I disagree" from "never answered"; resolved state is not evidence the objection was answered |
+| Separate the authority question from the policy question | ADD | agents/critic.md | applied as part of the prior-conversation cluster - "the owner approved this" settles who consented, not whether the practice matches documented convention; contest the policy question only |
+| Pre-publication artifacts are cheap to rebuild; published ones are append-only | STRESS | commands/review-flow.md | applied · **corroborates the 2026-06-08 draft-hygiene append-not-repost rule** - front-load doubt before the publish step, since a posted wrong comment can only be corrected by appending a retraction |
+| Tier discipline under a filter | STRESS | agents/critic.md | **skipped - observed but not applied.** The retro itself flagged it low-confidence and asked for recurrence across runs with different consumers; the ledger shows no prior occurrence, and the evidence (a consumer dropping whole lower tiers) is as easily read as a preference for a tight review as systematic mis-tiering. Watching |
+
+Notes:
+- **No conflicts and no reverts.** The new standalone verification phase does
+  *not* reverse the 2026-07-17 decision to put an adversarial pass inside the
+  critic - that instruction is retained. It is corroboration-by-insufficiency:
+  the in-critic pass ran and still left a refutable leg in four of ten
+  findings, so a second *independent* pass was added alongside it rather than
+  in place of it. Worth tracking whether the redundancy earns its cost.
+- The "named failure mode" detail is the load-bearing part of that phase, not
+  the extra agent. The retro is explicit that generic "double-check your work"
+  instructions did not produce these catches; a phase seeded with a concrete
+  prior failure did.
+- Cross-PR case for each applied item: vendored/aliased/patched dependencies
+  are common in any framework-based repo; absence claims and
+  auto-instrumentation blind spots are generic LLM-reviewer failures already
+  twice-recorded here; almost every non-trivial PR carries prior review
+  conversation; unobserved visual/runtime consequences arise wherever review is
+  static; and derived-text drift follows mechanically from any late change to a
+  finding set.
+- The derived-text item was retargeted away from the workflow script the retro
+  guessed. The renderer already computes those fields deterministically - the
+  failure was a human-side correction path editing rendered output, so the rule
+  belongs with the conversation that owns rendering, and with the agents that
+  author the finding set.
+- Deliberately **not** encoded: "author pushback implies the finding was
+  wrong." The retro flags a counter-signal - one dismissal was confidently
+  wrong, and another was right about the broad claim while a narrowed version
+  survived. The verifier is instructed to treat pushback as evidence worth
+  checking, and explicitly told not to concede a finding merely because it is
+  contestable.
+
 ## 2026-07-24 - feature run (sanitized)
 
 The dominant signal was duplicated execution plus critic-driven architectural

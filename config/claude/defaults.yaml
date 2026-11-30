@@ -1,30 +1,34 @@
 # Default cap and gate values for agent-teams flows.
-# The flow command merges these with brief-level overrides and CLI flags at
-# draft time, before launching the workflow. The workflow reads the merged
-# values from its `args`.
-#
-# Override at the brief level by setting `config:` fields in brief.md.
+# The flow command merges these with CLI flags before launching the workflow,
+# which reads the merged values from its `args`.
 
 feature_flow:
-  max_slice_retries: 3        # how many times implementer can retry per slice
-  max_critic_revisions: 3     # how many critic-driven revision cycles allowed
-  max_critic_fix_files: 8     # larger critic repairs trigger research + RE_PLAN
-  plan_gate: false            # if true, the command runs the plan workflow first
-                              # and waits for user approval before implementing
-                              # (the --gated two-launch split)
+  max_slice_retries: 3        # builder retries per slice after a gate failure
+  max_fix_rounds: 2           # repair rounds across both review stages (0-2)
+  final_reviewer: fable       # fable | codex (--codex); codex usage is limited
+  codex_model: latest-sol     # newest listed gpt-<version>-sol; a slug pins it
+  codex_effort: medium
+  gate_timeout_sec: 900       # per gate command (gate.json timeoutSec)
+  plan_gate: false            # true = --gated: approve the plan before building
 
 review_flow:
-  urgency: standard           # hotfix | fast | standard
-                              #   hotfix   — merging ASAP; report criticals only
-                              #              (CVE-class break / severe security). Skip
-                              #              important/recommended/nit entirely.
-                              #              Reviewers do shallow research; critic
-                              #              defaults posture to merge_ready_with_followups
-                              #              unless a real critical exists.
-                              #   fast     — needs review within ~1-2 hours; report
-                              #              criticals + importants. Skip recommended/nit.
-                              #   standard — normal review cycle (~1 day); all four tiers.
-  max_comments: 20            # global cap; criticals/important always included
+  urgency: standard           # hotfix | fast | standard — decides what the
+                              # DRAFT carries; reviewers always produce every
+                              # tier and the local review.md shows everything.
+                              #   hotfix   — draft: criticals only; skips
+                              #              orientation and the HTML overview;
+                              #              critic posture is binary
+                              #              (do_not_merge or
+                              #              merge_ready_with_followups).
+                              #   fast     — draft: criticals + importants.
+                              #   standard — draft: all four tiers (caps apply).
+  depth: full                 # full | quick (--depth). quick = one reviewer
+                              # derived from the lens, critic and verifier
+                              # prompts, reporting criticals + importants only;
+                              # Codex is its only audit, so posting refuses a
+                              # quick set the cross-check didn't apply to.
+  max_comments: 20            # draft budget across inline + general;
+                              # criticals/importants exempt (always posted)
   per_tier_caps:              # optional fine-grained override
     critical: null            # null = never cap criticals
     important: null           # null = never cap important
@@ -33,12 +37,18 @@ review_flow:
   reviewer_lenses:            # one reviewer subagent spawned per lens
     - security
     - correctness
-    - style
+    - design                  # fit and design: scope vs stated intent, sibling
+                              # house patterns, repo rules, rollout order; also
+                              # surfaces "decisions" for the human. Replaced
+                              # `style` (2 critical/important of 81, 2026-09).
     - tests
     - observability           # span/log practices; wide root span, debugging
                               # dimensions on the root span (see OBSERVABILITY.md).
                               # Findings are mostly recommended/important, so this
                               # lens contributes in fast/standard, not hotfix.
+  codex_cross_check: true     # cross-model check after the Claude verifier
+                              # (scripts/codex-cross-check.js: latest Sol,
+                              # medium, read-only). --no-codex disables.
 
 spike_flow:
   depth: deep                 # quick | deep
@@ -47,4 +57,4 @@ spike_flow:
 
 epic_flow:
   concurrency: 2              # max simultaneous story runs (parallel worktrees)
-  story_retries: 1            # fresh feature-flow retries per story before agent-blocked
+  continuations: 1            # continuation launches per story for stuck slices before it goes to the owner

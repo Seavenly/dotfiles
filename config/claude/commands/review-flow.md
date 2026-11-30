@@ -1,149 +1,73 @@
 ---
-description: Review a GitHub PR with a dynamic workflow — parallel reviewers across lenses → critic → rendered review.md/.html, optional pending draft. Args — PR number (required), optional --repo owner/name, --urgency hotfix|fast|standard, --max-comments N, --prepare-draft, --lenses security,correctness,style,tests,observability.
+description: Review a GitHub PR with a dynamic workflow — parallel reviewers across lenses → critic → adversarial verify → Codex cross-model check → rendered review.md + HTML overview, optional pending draft. Args — PR number (required), optional --repo owner/name, --urgency hotfix|fast|standard, --depth quick|full (quick = one derived reviewer audited by Codex, criticals and importants only), --max-comments N, --prepare-draft, --lenses security,correctness,design,tests,observability, --no-codex, --focus "text", --since-last-review (re-review only the commits since your last submitted review), --at-base SHA --at-head SHA (replay frozen revisions; never posted).
 ---
 
-You run a review-flow: gather the PR locally, launch the `review-flow`
-dynamic workflow to do the parallel reviewer→critic pass, then render and
-(optionally) post the result. The autonomous fan-out lives in the
-workflow; you handle the `gh`/`git`/render bookends and anything that
-needs to talk to the user.
+Review PR `$ARGUMENTS`. Scripts do the mechanics; you run them in order, relay what they report, and talk to the user. If `$ARGUMENTS` is empty or `help`, explain the flags, the three urgency tiers (urgency only decides what the draft carries: hotfix = criticals, fast = + importants, standard = all; the local report always shows everything) and the two depths (full, the default: five lens reviewers, critic, verifier, Codex; quick, for a small low-risk PR: one reviewer reporting criticals and importants, Codex as its only audit, postable only when Codex applied) and stop.
 
-User's invocation: `/review-flow $ARGUMENTS`
-
-## Read first
-- `~/.claude/AGENT-TEAMS.md` — system architecture.
-- `~/.claude/defaults.yaml` — cap defaults (`review_flow`).
-
-## Step 1 — Parse arguments
-
-- **PR number** (required) — bare integer or `#1234`.
-- **`--repo owner/name`** — defaults to current repo (`gh repo view --json nameWithOwner -q .nameWithOwner`).
-- **`--urgency hotfix|fast|standard`** (default `standard`); synonyms `--hotfix`, `--fast`. Tiers:
-  - `hotfix` — criticals only; importants/recommendeds/nits skipped; no orientation/diagrams.
-  - `fast` — criticals + importants only.
-  - `standard` — all four tiers.
-- **`--max-comments N`** — overrides `max_comments`.
-- **`--prepare-draft`** → `prepare_draft: true` (post a PENDING review at the end).
-- **`--lenses a,b,c`** → override `reviewer_lenses` (default from defaults.yaml).
-
-If `$ARGUMENTS` is empty or `help`, explain usage (mention the three urgency tiers) and stop.
-
-## Step 2 — Validate the PR
+## 1. Prepare
 
 ```bash
-gh pr view <pr> --repo <repo> --json title,state,url,baseRefName,headRefName,headRefOid
+node ~/.claude/scripts/review-flow-prep.js $ARGUMENTS
 ```
-Capture `headRefOid` (full 40-char SHA — the renderer builds `blob/<sha>/<path>#L<line>` deep-links from it). If the PR isn't found or isn't OPEN, surface and stop (for non-OPEN, confirm the user really means it before proceeding).
+It pins the reviewed snapshot, clones that exact commit, fetches the stated intent and prior review threads, reads the repo rules from the base revision (never the PR's own copies), CI annotations on the head and a changed-file census, writes the brief, and prints `{ runDir, launchArgs, codex, prepareDraft, confirm, warnings }`. With `--at-base`/`--at-head` it replays frozen revisions for the manual regression set (`~/.dotfiles/config/claude/review-flow-evals.md`); a replay can never be posted. With `--since-last-review` it reviews only the changes since your last submitted review (`out/delta.diff`; the full `out/pr.diff` stays context and the anchor set) and falls back to a full review, with a warning, when there is no such review or the branch was force-pushed past it; a delta re-review is postable.
+- Exit 3: the PR isn't open. Confirm with the user, then re-run with `--allow-closed`. Exit 4: `gh` failed (if unauthenticated, tell the user to run `gh auth login`). Exit 5: nothing new since your last review; relay stderr and stop.
+- Show `confirm` and every warning on one or two lines, then continue. Don't wait for a reply.
+- Depth quick: spawn the explainer now, in the background (step 3.5's inputs minus `orientation.md` and `comments.json`; skipped on hotfix), then launch.
 
-Show a one-line confirmation including the urgency summary (the user's last chance to catch a mis-set flag), e.g. `urgency: hotfix — criticals only; importants and below skipped`. Allow the user to add a `focus:` ("focus on the new auth code"). Reply `launch` to proceed. Review-flow skips the heavy interview by default.
+## 2. Launch and wait
 
-## Step 3 — Build the run dir, clone, diff, brief
+Confirm auto permission mode is on (ask the user to `Shift+Tab` if not); pre-allowlisting `gh`, `git` and `node` avoids prompts mid-run. Run the saved workflow `/review-flow-run` with `launchArgs` as its args; never regenerate the script. Tell the user it launched (typically 5–15 minutes), then **wait for the completion notification**. Don't poll, narrate, probe `comments.json`, or review the PR yourself in parallel.
 
-```
-run_id  = $(date +%Y-%m-%d-%H%M)-pr-<num>
-run_dir = ~/.agent-teams/runs/<run_id>
-out_dir = <run_dir>/out
-repo_dir= <run_dir>/repo
-```
+It returns `{ commentsPath, orientationMd, counts, postCritic, postVerify, verify, cluster, lensesRun, rawFindings }`. `verify: null` means the verifier died and the critic's set is unverified; say so.
+
+Depth quick returns the same keys plus `depth`, `escalate` and `comments` (the set in `comments.json` shape). `postCritic` is the quick reviewer's posture; `postVerify` and `verify` are null by design, since there is no Claude verifier. `comments: null` means the reviewer died; offer a re-run.
+
+## 3. Persist, cross-check, render
+
+1. Depth quick: write `comments` verbatim to `commentsPath` first. `comments.json` must exist and parse (trust the file over any flag). If it doesn't, the critic died; offer a re-run.
+2. Write each `rawFindings` entry (findings, decisions, coverage) to `<outDir>/findings/<lens>.json`, and `orientationMd` (if any) to `<outDir>/orientation.md`. Lenses in `lensesFailed` get no file; the report shows them as not run.
+3. Unless `codex` is false: `node ~/.claude/scripts/codex-cross-check.js <runDir>` (foreground, a few minutes, fail-soft). Relay its one-line result.
+4. `node ~/.claude/scripts/render-review.js <runDir>`. If it errors, log stderr to `out/render-error.log`, write a minimal `review.md` from `comments.json`, and treat the run as having **no draft**.
+5. Unless urgency is hotfix or depth is quick (already spawned), spawn the `explainer` agent in the background (Agent tool, `subagent_type: explainer`) for the HTML overview. Give it:
+   - the PR: number, title, URL, head SHA;
+   - sources: `<runDir>/out/pr-body.md`, `<runDir>/brief.md`, `<runDir>/out/pr.diff`, the checkout (`launchArgs.repoDir`) if any, `<runDir>/out/orientation.md` if written, and `<runDir>/out/comments.json` (its `decisions[]` and `posture`; line-level findings live in `review.md`, so it raises one only where it changes the design picture);
+   - the purpose: the user is about to judge this PR with little or no prior context in the area, and needs the higher-level picture and the design and architecture choices to align on, not a line-by-line review;
+   - output: `<runDir>/out/overview.html`.
+
+   Handle the render output below while it runs; wait for it before the wrap-up. If it fails, say so; `review.md` stands on its own.
+
+Read the render's stdout JSON:
+- `draft_blocked` — no draft exists. Show each hit and its `fix`. For a contested critical/important, put Claude's claim and Codex's rebuttal in front of the user (open the cited file if that settles it in a minute, and say what you'd pick); the user decides and you record `"resolution": "restore" | "strike"` on that `contested[]` entry.
+- `draft_total: 0` — nothing to post at this urgency; say so.
+- `coverage_gaps`: lenses not run or partial, unreviewable files, missing repo rules. Relay them; they stay out of the draft.
+
+**Every correction goes through `comments.json` plus a re-render; never edit rendered files.** When the set changes, re-derive `posture`, `posture_rationale` and `cluster` in the same edit. Correction notes go in a finding's `evidence`, never its `body` (the author reads `body`). To shape what gets posted without changing findings, set `"draft": false` on a finding or change the brief's urgency, then re-render. The overview is not re-rendered: if the finding set changes materially after it was written, tell the user it predates the change, and regenerate it only on request.
+
+`comments.json`: `{ urgency, posture, posture_rationale, cluster, decisions[], inline[], general[], cross_check?, contested[]?, codex_raised[]? }`; a finding is `{ id, path, line, side, tier, lens, body, evidence, confidence, pre_existing, draft? }`.
+
+## 4. Post (only when asked, or `prepareDraft`)
+
+Unpublished artifacts are free to rebuild; a posted comment can only be corrected by a public retraction. If you doubt the set, show the user first. Before posting, read each critical and important against the changes the stated intent declares; any that argues against a declared change rather than showing a wrong outcome is reason for doubt (a scope finding asks where a change belongs, not whether it is right, so it isn't). Put those in front of the user before posting, not in front of the author after.
+
 ```bash
-mkdir -p "$out_dir/findings" "$out_dir/diagrams"
-gh pr diff <pr> --repo <repo> > "$out_dir/pr.diff"
-# Clone the head ref locally so reviewers can browse surrounding code.
-# Fail-soft: on clone/checkout failure, log and proceed diff-only.
-mkdir -p "$repo_dir" && ( cd "$repo_dir" \
-  && gh repo clone <repo> . -- --depth=50 --no-tags \
-  && gh pr checkout <pr> ) 2>"$out_dir/clone-error.log" || echo "clone failed; diff-only"
-# Verify the checkout matches the LIVE head (pinned SHA goes stale on push).
-live_head=$(gh pr view <pr> --repo <repo> --json headRefOid -q .headRefOid)
-( cd "$repo_dir" && git fetch origin "$live_head" 2>/dev/null && git checkout -q "$live_head" \
-  && gh pr diff <pr> --repo <repo> > "$out_dir/pr.diff" ) 2>/dev/null || true
+node ~/.claude/scripts/review-flow-post.js <runDir>      # add --dry-run to check the gates only
 ```
-Use `live_head` for `head_sha` in the brief — not the possibly-stale Step 2 value. If the clone failed, set `repoDir` to null in the launch args.
+It refuses replay runs (exit 7), then re-checks, at post time: a draft exists, the head hasn't moved (exit 4: tell the user and offer a fresh run; never post stale findings), no pending review of theirs already exists (exit 5: never delete it to repost, which resurrects comments they struck; ask whether they'll submit or discard it, or want the new comments listed to add by hand), and every anchor lands in the diff (unanchorable comments are folded into the body). A quick set whose Codex cross-check did not apply is refused (exit 8): it is one agent's unaudited word; offer a cross-check re-run or a full review. It posts PENDING with `commit_id` pinned to the reviewed SHA and prints the URL. Never rebuild the payload by hand.
 
-Write `<run_dir>/brief.md` (always quote `pr_title`; PR titles contain YAML specials):
-```markdown
----
-type: review
-created: <ISO>
-run_id: <run_id>
-pr_number: <num>
-pr_title: "<title>"
-repo: <owner/name>
-pr_url: <url>
-base_ref: <baseRefName>
-head_ref: <headRefName>
-head_sha: <live_head>
-config:
-  urgency: <hotfix|fast|standard>
-  max_comments: <merged>
-  per_tier_caps: <from defaults>
-  reviewer_lenses: <merged>
-  prepare_draft: <merged>
-focus: <optional>
----
-
-# Review brief
-PR #<num>: <title>
-<focus/notes>
-```
-
-## Step 4 — Launch the workflow
-
-Confirm `auto` permission mode is active (announce it; if not, ask the user to `Shift+Tab` to auto so reviewers don't stall mid-run). Pre-allowlisting `gh`/`git`/`node` avoids permission prompts during the run.
-
-Run the saved workflow by name, passing args as structured JSON:
-
-> Run `/review-flow-run` with args:
-> ```json
-> { "runDir": "<run_dir>", "outDir": "<out_dir>",
->   "repoDir": "<repo_dir or null>", "diffPath": "<out_dir>/pr.diff",
->   "briefPath": "<run_dir>/brief.md",
->   "prNumber": <num>, "prTitle": "<title>", "repo": "<owner/name>",
->   "prUrl": "<url>", "headSha": "<live_head>",
->   "urgency": "<urgency>", "maxComments": <n>,
->   "lenses": ["security","correctness","style","tests","observability"], "focus": <focus|null> }
-> ```
-
-Do **not** regenerate the script ad-hoc — launch the saved
-`~/.claude/workflows/review-flow-run.js` so retro-tuned orchestration is used.
-Watch progress with `/workflows`. The run is autonomous — no mid-run
-input.
-
-## Step 5 — Persist + render (after the workflow returns)
-
-The workflow returns `{ commentsPath, wroteCommentsJson, orientationMd, diagramsStatus, counts, postCritic, cluster, lensesRun }`.
-
-The critic wrote `comments.json` itself (its deliverable), so you don't reconstruct it.
-1. Sanity-check: confirm `$out_dir/comments.json` exists and is valid JSON (`wroteCommentsJson` should be true). If missing/invalid, surface it — the critic likely died; re-run or fall back to raw findings.
-2. If `orientationMd` is non-null, write it to `$out_dir/orientation.md`.
-3. Render (deterministic — applies the urgency floor + numeric caps, writes review.md, review.html, draft-review.json):
-   ```bash
-   node ~/.claude/scripts/render-review.js "$run_dir"
-   ```
-   **Fail-soft:** if the script errors, log stderr to `$out_dir/render-error.log` and write a minimal fallback `review.md` from `comments.json` (verdict line + bulleted lists per tier). Don't abort.
-
-## Step 6 — Optional pending draft
-
-If `prepare_draft` is true, the renderer already wrote `$out_dir/draft-review.json` with the post-cap comment set:
-1. **Validate every inline comment's anchor against the diff hunks before POST** — GitHub 422s the *entire* review if one comment can't anchor. Keep the anchorable ones; fold the rest into the review **body** as plain `file:line — note`. Surface the folded count.
-2. If a prior run posted a live draft, prefer append over delete-and-repost (deleting resurrects comments the user struck).
-3. POST: `gh api -X POST repos/<owner>/<repo>/pulls/<num>/reviews --input "$out_dir/draft-review.json"`. `event` is omitted so it stays PENDING.
-4. On success print the review URL; on failure log to `$out_dir/draft-error.log` and continue (review.md/.html are still useful). Do **not** rebuild the payload from `comments.json` (it has no caps applied).
-
-## Step 7 — Wrap-up
+## 5. Wrap up
 
 ```
 ✓ review-flow complete
-  PR:        #<num> — <title>
-  verdict:   <postCritic>  ·  urgency: <urgency>
-  markdown:  <run_dir>/out/review.md
-  html:      file://<run_dir>/out/review.html
-  draft:     <url | "not prepared">
-  comments:  <total>  (critical: X, important: Y, recommended: Z, nit: W)
+  PR:        #<num> — <title>  @ <sha:10>  ·  re-review since <delta.sinceSha:10>   (the re-review part only with launchArgs.delta)
+  verdict:   <postVerify, or postCritic if the verifier died>  ·  urgency: <urgency>  ·  depth: <depth>
+  effort:    <the explainer's effort line after `effort:`, verbatim>   (omit if the overview failed or was skipped)
+  escalate:  consider a full review: <escalate>   (quick only, when set or effort is Deep)
+  verify:    struck <n>, down-tiered <n>, strengthened <n>   (or ⚠ verifier failed, or Codex audit only (quick))
+  codex:     kept <n>, strengthened <n>, down-tiered <n>, contested <n>, raised <n> · <s>s   (or ⚠ skipped/failed: <reason>, or off)
+  markdown:  <runDir>/out/review.md
+  overview:  file://<runDir>/out/overview.html
+  draft:     <url | not posted | ⚠ blocked: <reason>>
+  findings:  <total> local, <in draft> in draft  (critical X, important Y, recommended Z, nit W)
+  coverage:  <coverage_gaps joined, or complete>
 ```
-The `html:` line MUST be a fully-qualified `file://` URL (clickable in modern terminals). If only the fallback review.md exists, omit `html:` and add `⚠ render failed:` pointing at the log. Stay available for follow-ups ("why critical?"). The user can run `/retro` afterward to capture team-process lessons; don't run it automatically.
-
-## Failure cases
-- PR not found / not OPEN → surface; confirm before reviewing non-OPEN.
-- `gh` not authenticated → tell the user `gh auth login` and stop.
-- `wroteCommentsJson` false / `comments.json` missing (critic died before writing) → surface; re-run or fall back to raw findings.
+`overview:` must be a full `file://` URL; omit the line if the overview failed or was skipped. Depth quick: when effort is Deep, the `escalate:` line also carries `effort Deep - <dimension>: <evidence>` (alone when `escalate` is null), and list each `codex_raised` finding (tier, location, one line) under the block, since nothing else looked for what the single reviewer missed. Repeat any prep warnings (for example "no checkout"). Stay available for follow-ups; the user can run `/retro` afterwards.
