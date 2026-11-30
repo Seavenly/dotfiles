@@ -4,7 +4,7 @@
 //
 //   node review-flow-prep.js <pr> [--repo owner/name] [--urgency hotfix|fast|standard]
 //        [--max-comments N] [--lenses a,b,c] [--prepare-draft] [--no-codex]
-//        [--depth quick|full] [--focus "text"] [--allow-closed]
+//        [--depth quick|full] [--page v2|legacy] [--no-ledger] [--no-page-check] [--focus "text"] [--allow-closed]
 //        [--since-last-review] [--at-base <sha> --at-head <sha>]
 //
 // Pins one snapshot (head SHA, base SHA, diff digest, checkout SHA) so every
@@ -59,6 +59,8 @@ function main() {
   if (!["hotfix", "fast", "standard"].includes(urgency)) fail(2, `unknown urgency: ${urgency}`);
   const depth = opt("depth") || defaults.depth || "full";
   if (!["quick", "full"].includes(depth)) fail(2, `unknown depth: ${depth} (quick or full)`);
+  const page = opt("page") || defaults.page || "v2";
+  if (!["v2", "legacy"].includes(page)) fail(2, `unknown page: ${page} (v2 or legacy)`);
   const config = {
     urgency,
     depth,
@@ -67,7 +69,10 @@ function main() {
     reviewer_lenses: opt("lenses") ? opt("lenses").split(",") : defaults.reviewer_lenses,
     prepare_draft: flag("prepare-draft"),
     codex: flag("no-codex") ? false : defaults.codex_cross_check !== false,
+    page,
+    ledger: page === "v2" && !flag("no-ledger") && String(defaults.ledger) !== "off" && defaults.ledger !== false,
   };
+  config.page_check = page === "v2" && config.codex && !flag("no-page-check") && String(defaults.page_check) !== "off" && defaults.page_check !== false;
   const focus = opt("focus") || null;
   const warnings = [];
   const atBase = opt("at-base"), atHead = opt("at-head");
@@ -151,6 +156,10 @@ function main() {
     if (!replay) warnings.push(`gh pr diff failed (${diffError}); the diff was computed from the clone against the merge base`);
   }
   fs.writeFileSync(path.join(outDir, "pr.diff"), diff);
+  // Candidate lost guarantees for the behaviour ledger: pulled from the diff
+  // alone, with no judgement, so a removed promise can't depend on a model
+  // noticing it.
+  fs.writeFileSync(path.join(outDir, "removed-candidates.json"), JSON.stringify(removedBehaviourCandidates(diff), null, 2));
 
   // Changed-file census: every changed file must have a patch in the diff, or
   // it is recorded as unreviewable rather than silently treated as reviewed.
@@ -287,6 +296,9 @@ ${Object.entries(config.per_tier_caps).map(([k, v]) => `    ${k}: ${v === null ?
   reviewer_lenses: [${config.reviewer_lenses.join(", ")}]
   prepare_draft: ${config.prepare_draft}
   codex: ${config.codex}
+  page: ${config.page}
+  ledger: ${config.ledger}
+  page_check: ${config.page_check}
 focus: ${focus ? yamlStr(focus) : "null"}
 ---
 
@@ -314,6 +326,7 @@ ${focus ? `Focus: ${focus}` : ""}${replay ? `\nReplay of frozen revisions ${base
         ruleFilesChanged: rules ? rules.changed_by_pr : [],
         ciAnnotationsPath: ci && ci.annotations.length ? ciPath : null,
         unreviewablePath: census.files.length ? unreviewablePath : null,
+        removedCandidatesPath: path.join(outDir, "removed-candidates.json"),
         replay,
         delta: delta
           ? { sinceSha: delta.sinceSha, reviewedAt: delta.reviewedAt, path: deltaPath, scope: deltaScope({ ...delta, headSha, deltaPath }) }
@@ -324,8 +337,11 @@ ${focus ? `Focus: ${focus}` : ""}${replay ? `\nReplay of frozen revisions ${base
         focus,
       },
       codex: config.codex,
+      page: config.page,
+      ledger: config.ledger,
+      pageCheck: config.page_check,
       prepareDraft: config.prepare_draft,
-      confirm: `${replay ? `REPLAY ${baseSha.slice(0, 10)}..` : ""}${delta ? `RE-REVIEW since your review of ${delta.reviewedAt.slice(0, 10)}: ${delta.sinceSha.slice(0, 10)}..${headSha.slice(0, 10)}, ${delta.commits} new commit(s) touching ${delta.files} of ${census.changed.length} changed files · ` : ""}PR #${pr} "${meta.title}" @ ${headSha.slice(0, 10)} · depth ${depth}${depth === "quick" ? " (one reviewer, Codex audits)" : ""} · urgency ${urgency}: draft carries ${draftScope}; local report shows everything · codex ${config.codex ? "on" : "off"}${replay ? " · posting disabled" : ""}`,
+      confirm: `${replay ? `REPLAY ${baseSha.slice(0, 10)}..` : ""}${delta ? `RE-REVIEW since your review of ${delta.reviewedAt.slice(0, 10)}: ${delta.sinceSha.slice(0, 10)}..${headSha.slice(0, 10)}, ${delta.commits} new commit(s) touching ${delta.files} of ${census.changed.length} changed files · ` : ""}PR #${pr} "${meta.title}" @ ${headSha.slice(0, 10)} · depth ${depth}${depth === "quick" ? " (one reviewer, Codex audits)" : ""} · urgency ${urgency}: draft carries ${draftScope}; local report shows everything · codex ${config.codex ? "on" : "off"} · page ${config.page}${replay ? " · posting disabled" : ""}`,
       warnings,
     }, null, 2) + "\n"
   );
@@ -503,6 +519,83 @@ function diffBlocks(diff) {
   return blocks;
 }
 
+// ---------- removed-behaviour candidates ----------
+
+const TEST_PATH = /(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(py|go|rb|sh|js)$|(^|\/)test_[^/]*\.py$/;
+const SKIP_PATH = /(^|\/)generated\/|\.lock$|-lock\.(json|yaml)$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|go\.sum|Cargo\.lock)$|\.(md|mdx|txt|snap|svg|png|jpg)$/;
+const COMMENT_LINE = /^\s*(\/\/|#(?!!)|\/?\*|"""|''')/;
+const GUARD_LINE = /\bthrow\b|\braise\b|\breturn\s+(null|undefined|false|None|\{\s*status)|\bif\s*\(.*\)\s*(return|throw)\b|\.(min|max|length|uuid|base64|regex|email|url|nonempty|int|positive|strict|refine|superRefine)\(|\bassert\b|ValidationError|\.catch\(|\bexcept\b|\bcatch\s*\(|\bfallback\b/i;
+const CONSTANT_LINE = /\b\w*(timeout|retry|retries|limit|max|min|ttl|budget|window|deadline|interval|backoff)\w*\s*[:=]\s*[\d_.]+|AbortSignal\.timeout\(\s*[\d_]+/i;
+const TEST_TITLE = /\b(?:it|test|describe)(?:\.\w+)?\(\s*(["'`])(.+?)\1|\bdef\s+(test_\w+)/;
+const MAX_CANDIDATES = 150;
+
+// Removed comments, guards, validation, limits and test titles, per file, that
+// the head doesn't re-add verbatim. The ledger agent decides what each one
+// promised and whether the head still keeps it.
+function removedBehaviourCandidates(diff) {
+  const files = [];
+  let f = null;
+  let oldLine = 0;
+  for (const line of diff.split("\n")) {
+    const g = line.match(/^diff --git "?a\/(.+?)"? "?b\/(.+?)"?$/);
+    if (g) {
+      f = { path: g[2], oldPath: g[1], removed: [], added: new Set() };
+      files.push(f);
+      continue;
+    }
+    if (!f) continue;
+    const h = line.match(/^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@/);
+    if (h) { oldLine = Number(h[1]); continue; }
+    if (line.startsWith("--- ") || line.startsWith("+++ ")) continue;
+    if (line.startsWith("-")) { f.removed.push({ line: oldLine, text: line.slice(1) }); oldLine++; }
+    else if (line.startsWith("+")) f.added.add(line.slice(1).trim());
+    else if (line.startsWith(" ")) oldLine++;
+  }
+  const found = [];
+  for (const file of files) {
+    const p = file.oldPath;
+    if (SKIP_PATH.test(p)) continue;
+    const readded = (t) => file.added.has(t.trim());
+    if (TEST_PATH.test(p)) {
+      const titleOf = (t) => { const m = t.match(TEST_TITLE); return m ? m[2] || m[3] : null; };
+      const addedTitles = new Set([...file.added].map(titleOf).filter(Boolean));
+      for (const r of file.removed) {
+        const title = titleOf(r.text);
+        if (title && !addedTitles.has(title)) found.push({ kind: "test", path: p, line: r.line, text: title.slice(0, 300) });
+      }
+      continue;
+    }
+    // Consecutive removed comment lines form one candidate.
+    let run = null;
+    const flush = () => { if (run) { found.push(run); run = null; } };
+    for (const r of file.removed) {
+      if (COMMENT_LINE.test(r.text) && !readded(r.text) && r.text.replace(COMMENT_LINE, "").trim().length > 3) {
+        const t = r.text.trim();
+        if (run && r.line === run.end + 1) { run.text = `${run.text} ${t}`.slice(0, 600); run.end = r.line; }
+        else { flush(); run = { kind: "comment", path: p, line: r.line, end: r.line, text: t }; }
+        continue;
+      }
+      flush();
+      if (readded(r.text)) continue;
+      if (GUARD_LINE.test(r.text)) found.push({ kind: "guard", path: p, line: r.line, text: r.text.trim().slice(0, 300) });
+      else if (CONSTANT_LINE.test(r.text)) found.push({ kind: "constant", path: p, line: r.line, text: r.text.trim().slice(0, 300) });
+    }
+    flush();
+  }
+  // Comments and guards first when the cap bites: they carry the promises.
+  const order = { comment: 0, guard: 1, constant: 2, test: 3 };
+  const ranked = found.map((c, i) => ({ c, i })).sort((a, b) => order[a.c.kind] - order[b.c.kind] || a.i - b.i);
+  const candidates = ranked.slice(0, MAX_CANDIDATES).sort((a, b) => a.i - b.i).map(({ c }, n) => ({
+    id: `rc${n + 1}`,
+    kind: c.kind,
+    path: c.path,
+    side: "old",
+    lines: c.end && c.end !== c.line ? `${c.line}-${c.end}` : String(c.line),
+    text: c.text,
+  }));
+  return { version: 1, total: found.length, truncated: found.length > MAX_CANDIDATES, candidates };
+}
+
 // Check-run annotations on one commit, capped. Only annotations on changed
 // files are kept when the list is complete; others can't bear on this diff.
 // null when the check runs can't be fetched.
@@ -623,5 +716,5 @@ function scalar(s) {
 }
 
 // Codex builds its prompt with the same delta scope.
-module.exports = { deltaScope };
+module.exports = { deltaScope, readReviewDefaults, removedBehaviourCandidates };
 if (require.main === module) main();
