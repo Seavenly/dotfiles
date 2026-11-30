@@ -609,7 +609,7 @@ struct LinkedPulls<'a> {
     total: usize,
     state: Option<&'a Pull>,
     open_count: usize,
-    marks: [Option<PullMark<'a>>; 3],
+    marks: [Option<PullMark<'a>>; 4],
 }
 
 #[derive(Clone, Copy)]

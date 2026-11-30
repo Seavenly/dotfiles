@@ -42,24 +42,14 @@ fn signal(tab: &Tab<'_>) -> Option<String> {
     None
 }
 
-struct PullRef {
-    summary: String,
-    label: String,
-    tone: &'static str,
-}
-
-fn pull_ref(pulls: &LinkedPulls<'_>) -> Option<PullRef> {
+/// The linked pull requests in words, for the row's accessible description and tooltip.
+fn pull_ref(pulls: &LinkedPulls<'_>) -> Option<String> {
     let key = pulls.first?;
     let total = pulls.total;
     let pull_status = pulls.state.map(PullStatus::new);
-    let (status, mark, tone) = pull_status
+    let status = pull_status
         .as_ref()
-        .map(PullStatus::compact_verdict)
-        .unwrap_or(("Linked pull request", "", theme::LINK));
-    // Just the number: the row already belongs to the repository, and a compact
-    // reference leaves the first line room for the epic and age beside it.
-    let reference = key.rfind('#').map_or(key, |hash| &key[hash..]);
-    let mut summary = format!("{mark}{reference}");
+        .map_or("Linked pull request", |status| status.compact_verdict().0);
     let mut label = format!("{key}, {status}");
     if let Some((cue, _)) = pull_status.as_ref().and_then(PullStatus::command_attention)
         && cue != status
@@ -67,17 +57,15 @@ fn pull_ref(pulls: &LinkedPulls<'_>) -> Option<PullRef> {
         label.push_str(&format!(", {cue}"));
     }
     if total > 1 {
-        summary.push_str(&format!(" +{}", total - 1));
         label.push_str(&format!(", {total} linked pull requests"));
     }
-    Some(PullRef {
-        summary,
-        label,
-        tone,
-    })
+    Some(label)
 }
 
-fn pull_cue(target: &Target, tab: &Tab<'_>, fallback: PullRef) -> El {
+/// A mark for each open pull request, as Herdr shows them: one split dot each, its
+/// latest news on the left and its review on the right, then how many more are open.
+/// Nothing when none is open: a merged or closed one says nothing about the task now.
+fn pull_cue(target: &Target, tab: &Tab<'_>) -> Option<El> {
     let mut marks = row().gap(4.0).items_center().min_w(0.0);
     let mut description = Vec::new();
     for mark in tab.pulls.marks.iter().flatten() {
@@ -97,15 +85,9 @@ fn pull_cue(target: &Target, tab: &Tab<'_>, fallback: PullRef) -> El {
         description.push(label);
     }
     if description.is_empty() {
-        marks = marks.child(
-            text(fallback.summary)
-                .font(font(10.0, 500.0).mono())
-                .color(color(fallback.tone))
-                .min_w(0.0)
-                .truncate(),
-        );
-        description.push(fallback.label);
-    } else if tab.pulls.open_count > description.len() {
+        return None;
+    }
+    if tab.pulls.open_count > description.len() {
         let remaining = tab.pulls.open_count - description.len();
         marks = marks.child(
             text(format!("+{remaining}"))
@@ -116,22 +98,42 @@ fn pull_cue(target: &Target, tab: &Tab<'_>, fallback: PullRef) -> El {
     }
     let target = target.clone();
     let help = description.join(" · ");
-    row()
-        .key(format!("task-pulls/{}", target.block))
-        .role("button")
-        .label(format!("Preview pull requests for {}. {help}", tab.title()))
-        .help(help)
-        .focusable(true)
-        .focus_ring(1.0, 0.0, color(theme::LINK))
-        .on_press_tx(move |s: &mut State, tx| {
-            super::pulls::preview_task(s, target.clone(), tx);
-        })
-        .max_w(72.0)
-        .h(14.0)
-        .items_center()
-        .radius(3.0)
-        .hover(color(theme::CHROME))
-        .child(marks)
+    Some(
+        row()
+            .key(format!("task-pulls/{}", target.block))
+            .role("button")
+            .label(format!("Preview pull requests for {}. {help}", tab.title()))
+            .help(help)
+            .focusable(true)
+            .focus_ring(1.0, 0.0, color(theme::LINK))
+            .on_press_tx(move |s: &mut State, tx| {
+                super::pulls::preview_task(s, target.clone(), tx);
+            })
+            .h(14.0)
+            .px(2.0)
+            .items_center()
+            .radius(3.0)
+            .hover(color(theme::CHROME))
+            .child(marks),
+    )
+}
+
+/// Whether an agent row needs its second line, under the title: a pending approval, why
+/// it's waiting or needs you, or that it's a background view. Most rows are one line.
+fn second_line(tab: &Tab<'_>) -> bool {
+    tab.group.is_some()
+        && (tab.questions.latest_approval.is_some()
+            || (tab.questions.oldest.is_none() && signal(tab).is_some())
+            || tab.agent.is_some_and(|agent| agent.background_viewer))
+}
+
+/// An agent row's height, which reordering needs before the list lays it out.
+pub(super) fn height(tab: &Tab<'_>) -> f32 {
+    if second_line(tab) {
+        order::ROW_HEIGHT
+    } else {
+        order::LINE_HEIGHT
+    }
 }
 
 fn preview_line(question: &Question) -> Option<&str> {
@@ -224,7 +226,7 @@ fn question_cue(target: &Target, tab: &Tab<'_>, size: f32) -> Option<El> {
     )
 }
 
-fn description(tab: &Tab<'_>, signal: Option<&str>, pull: Option<&PullRef>) -> String {
+fn description(tab: &Tab<'_>, signal: Option<&str>, pull: Option<&String>) -> String {
     let status = tab.status_label();
     let mut detail = format!("{}, {status}", tab.title());
     if let Some(provider) = tab.provider {
@@ -257,7 +259,7 @@ fn description(tab: &Tab<'_>, signal: Option<&str>, pull: Option<&PullRef>) -> S
     }
     if let Some(pull) = pull {
         detail.push_str(", ");
-        detail.push_str(&pull.label);
+        detail.push_str(pull);
     }
     if let Some(key) = tab.review_pr {
         detail.push_str(&format!(", Review {key}"));
@@ -511,13 +513,11 @@ pub(super) fn view(
                     .truncate()
                     .help_when_truncated(reason),
             );
-        } else if let Some(caption) = if tab.agent.is_some_and(|agent| agent.background_viewer) {
-            Some("Background view")
-        } else {
-            tab.provider
-                .filter(|provider| !crate::ui::title_names_provider(row_title, provider.name()))
-                .map(|provider| provider.name())
-        } {
+        } else if let Some(caption) = tab
+            .agent
+            .is_some_and(|agent| agent.background_viewer)
+            .then_some("Background view")
+        {
             status = status.child(
                 text(caption)
                     .font(font(10.0, 500.0))
@@ -533,12 +533,10 @@ pub(super) fn view(
             && tab.pulls.total == 1;
         let prioritize_request =
             narrow_approval || (approval.is_some() && tab.questions.oldest_question.is_some());
-        let pulls = pull.filter(|_| {
-            !inline_pulls
-                && !direct_review
-                && !prioritize_request
-                && ((reason.is_none() && approval.is_none()) || link.is_none())
-        });
+        // The selected agent lists its pull requests under it, so its row doesn't mark them.
+        let pulls = (!inline_pulls && !direct_review && !prioritize_request)
+            .then(|| pull_cue(&target, tab))
+            .flatten();
         let age = age.filter(|_| !prioritize_request).map(|age| {
             let state = tab.group.map_or("Agent", Group::name);
             text(&age)
@@ -559,20 +557,13 @@ pub(super) fn view(
             .children(indicator.take())
             .child(contents.w(0.0).grow(1.0))
             .children(question_cue(&target, tab, 10.5))
-            .children(pulls.map(|pull| pull_cue(&target, tab, pull)))
+            .children(pulls)
             .children(link.take())
             .children(if columns {
                 Some(column(AGE_WIDTH, age))
             } else {
                 age
-            });
-        let second = row()
-            .w_full()
-            .min_w(0.0)
-            .gap(6.0)
-            .items_center()
-            .pl(NUMBER_WIDTH + MARK_WIDTH + 10.0)
-            .child(status)
+            })
             .children(if columns {
                 Some(column(REORDER_WIDTH, grip.take()))
             } else {
@@ -583,7 +574,13 @@ pub(super) fn view(
             .min_w(0.0)
             .gap(2.0)
             .child(first)
-            .child(second);
+            .children(second_line(tab).then(|| {
+                row()
+                    .w_full()
+                    .min_w(0.0)
+                    .pl(NUMBER_WIDTH + MARK_WIDTH + 10.0)
+                    .child(status)
+            }));
     }
     let mut card = row()
         .key(format!("block/{}", target.block))
@@ -602,7 +599,7 @@ pub(super) fn view(
         })
         .w_full()
         .h(if tab.group.is_some() {
-            order::ROW_HEIGHT
+            height(tab)
         } else {
             sidebar::SHELL_ROW
         })
