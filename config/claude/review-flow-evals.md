@@ -13,7 +13,23 @@ it was already tuned to catch; it does not measure
 performance on unseen bugs. When a real review misses a bug or posts a false
 positive, add it here, with its verified repair as a paired case.
 
-## Running a case
+## Running the set
+
+`/review-flow-eval --label <name> [--against <earlier eval dir>]` replays every
+case through today's `/review-flow`, scores each run with independent
+adjudicators (`review-flow-eval-adjudicate.md`), writes a summary that flags
+regressions against an earlier eval, and records one result per run below the
+private case list. `scripts/review-flow-eval.js` holds its mechanics; eval
+results stay outside the repository, in
+`~/.local/share/dotfiles-private/review-flow-eval-runs/`. Run it after a change
+to the review-flow prompts, personas, models or scripts, and compare against
+the most recent eval.
+
+The private case file also carries a `Repository:` line and an optional case
+setup table (for example `body_revision=<editedAt>`, which restores an earlier
+PR description before launch).
+
+## Running a case by hand
 
 ```bash
 node ~/.claude/scripts/review-flow-prep.js <pr> --repo <owner/name> \
@@ -49,6 +65,12 @@ finding). Each expected defect warrants critical or important. A different
 tier needs an explicit impact argument; the right root cause matters more
 than the label.
 
+Each case also carries a page expectation: what the HTML overview must
+show, separately from what the review must find. The overview is the
+reviewer's main reading surface, so a problem the review found but the page
+buries, or one the page states wrongly, counts against the run. Score the
+final page, after every re-render.
+
 ## Recording a result
 
 One entry per run, newest first:
@@ -61,9 +83,13 @@ One entry per run, newest first:
 - expected problem: found (finding id, tier) | partial (what was missing) | missed
 - false positives: <ids and why, or none>
 - placement and coverage: anchors right? Coverage section honest about what was traced?
+- page expectation: shown (item or review block) | buried (folded, or only in review.md) | missed | wrong
+- page claims: unsupported or false claims on the page, especially absence claims ("no flag", "no test")
+- time to page: wall clock from prep to a usable overview.html; tokens per stage where known
 - notes: duplicates, unsupported claims, run time
 ```
 
 ## Results
 
-None recorded yet.
+Results for the private cases are recorded next to them, in the private file. A
+baseline of every case was recorded on 2026-11-23, before the page work.

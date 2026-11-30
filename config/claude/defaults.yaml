@@ -48,7 +48,21 @@ review_flow:
                               # lens contributes in fast/standard, not hotfix.
   codex_cross_check: true     # cross-model check after the Claude verifier
                               # (scripts/codex-cross-check.js: latest Sol,
-                              # medium, read-only). --no-codex disables.
+                              # read-only). --no-codex disables.
+  codex_effort: high          # the cross-check's reasoning effort
+  page: v2                    # v2 | legacy (--page). v2: the explainer writes an
+                              # items file at prep time and render-overview.js
+                              # builds the page with the review block; legacy:
+                              # the explainer writes free-form HTML as before.
+  ledger: on                  # on | off (--no-ledger). page v2 only: the
+                              # behaviour-ledger agent records the promises the
+                              # removed code made (out/ledger.json) before the
+                              # explainer starts, and the page has to cover
+                              # every one lost or changed without being declared.
+  page_check: on              # on | off (--no-page-check). page v2 with Codex on:
+                              # once the review and the page are both done,
+                              # Codex checks the page's claims against the code
+                              # (scripts/codex-page-check.js).
 
 spike_flow:
   depth: deep                 # quick | deep

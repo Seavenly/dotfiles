@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// render-review.js — render review-flow output as review.md and the draft
-// payload. The HTML overview is written separately by the explainer agent.
+// render-review.js — render review-flow output as review.md, the draft
+// payload and out/review-block.json, the review block render-overview.js
+// puts on the HTML overview.
 //
 // Reads:
 //   <run_dir>/brief.md             (since_sha marks a delta re-review)
@@ -165,15 +166,25 @@ function main() {
     crossCheck: comments.cross_check || null,
     contested,
     codexRaised: comments.codex_raised || [],
+    pageRaised: comments.page_raised || [],
+    pageCheck: comments.page_check || null,
     draftBlocked: null,
   };
-  // The verdict was set by the Claude passes. If the cross-check moved a
-  // critical/important, say so rather than presenting a stale verdict as final.
+  // The verdict was set by the Claude passes, before the Codex cross-check.
+  // Re-derive its floor from the final set: it is only ever raised, never
+  // lowered (the critic may judge importants unshippable), and a raise or a
+  // changed set marks the rationale as written for an earlier set.
   const cc = ctx.crossCheck;
-  ctx.postureCaveat =
-    cc && cc.status === "applied" && cc.posture_affected
-      ? `posture set before the Codex cross-check, which changed or contested ${cc.severe_changes} critical/important finding(s); re-derive it if you accept those changes`
-      : null;
+  const verdict = deriveVerdict(comments.posture, policy, urgency, cc, ctx.codexRaised, ctx.pageRaised);
+  Object.assign(ctx, {
+    posture: verdict.posture,
+    postureLabel: POSTURE_LABEL[verdict.posture] || verdict.posture,
+    postureStated: verdict.stated,
+    postureRaised: verdict.raised,
+    postureCaveats: verdict.caveats,
+    postureCaveat: verdict.caveats.length ? verdict.caveats.join(". ") : null,
+    rationaleStale: verdict.rationaleStale,
+  });
 
   // Publication gate. Anything that fails here means NO draft payload exists —
   // the local report still renders so the problem can be fixed at the source
@@ -198,6 +209,9 @@ function main() {
   }
 
   fs.writeFileSync(reviewMdPath, renderMarkdown(ctx));
+  // The HTML overview's review block reads this, never comments.json, so the
+  // page and review.md always show the same verdict and counts.
+  fs.writeFileSync(path.join(runDir, "out", "review-block.json"), JSON.stringify(reviewBlock(ctx, policy), null, 2));
   if (ctx.draftBlocked) {
     fs.writeFileSync(draftBlockedPath, JSON.stringify(ctx.draftBlocked, null, 2));
   } else {
@@ -211,6 +225,9 @@ function main() {
       draft_review: ctx.draftBlocked ? null : draftPath,
       draft_blocked: ctx.draftBlocked,
       review_md_url: hostFileUrl(reviewMdPath),
+      posture: ctx.posture,
+      posture_stated: ctx.postureStated,
+      posture_raised: ctx.postureRaised,
       counts: tierCounts(policy.all),
       draft_counts: tierCounts(policy.kept),
       general_counts: tierCounts(policy.generalKept),
@@ -221,6 +238,118 @@ function main() {
       coverage_gaps: coverageGaps(ctx.coverage),
     }) + "\n"
   );
+}
+
+// ---------- verdict ----------
+
+const POSTURE_RANK = { merge_ready_with_followups: 0, merge_after_fixes: 1, do_not_merge: 2 };
+const RANKED_POSTURE = ["merge_ready_with_followups", "merge_after_fixes", "do_not_merge"];
+
+// The floor the final finding set supports: a critical is do not merge, an
+// important at least merge after fixes; hotfix is binary on criticals.
+// Pre-existing findings never count (applyPolicy already leaves them out).
+function deriveVerdict(stated, policy, urgency, cc, codexRaised, pageRaised) {
+  const n = (tier) => policy.all[tier].length + policy.generalAll[tier].length;
+  const crit = n("critical");
+  const imp = n("important");
+  let floor = "merge_ready_with_followups";
+  if (crit > 0) floor = "do_not_merge";
+  else if (imp > 0 && urgency !== "hotfix") floor = "merge_after_fixes";
+  const statedRank = stated in POSTURE_RANK ? POSTURE_RANK[stated] : -1;
+  const posture = statedRank >= POSTURE_RANK[floor] ? stated : floor;
+  const raised = posture !== stated;
+  const changed = Boolean(cc && cc.status === "applied" && (cc.posture_affected || cc.severe_changes > 0));
+  const caveats = [];
+  if (raised) {
+    caveats.push(
+      `raised from ${POSTURE_LABEL[stated] || stated || "unset"}: the final set has ${crit} critical and ${imp} important finding(s) after the Codex cross-check`
+    );
+  } else if (changed) {
+    caveats.push(
+      `set before the Codex cross-check, which changed ${cc.severe_changes || "some"} critical/important finding(s); the final set still supports it, but the rationale may describe the earlier set`
+    );
+  }
+  const raisedSevere = (codexRaised || []).filter((c) => c.tier === "critical" || c.tier === "important");
+  if (raisedSevere.length) {
+    caveats.push(
+      `Codex raised ${raisedSevere.length} critical/important finding(s) the review did not verify; confirming any of them could raise the verdict`
+    );
+  }
+  if ((pageRaised || []).length) {
+    caveats.push(
+      `the page check raised ${pageRaised.length} critical/important outcome(s) from the overview that no review finding covers; confirming any of them could raise the verdict`
+    );
+  }
+  return { posture, stated: stated || null, raised, caveats, rationaleStale: raised || changed };
+}
+
+function firstSentence(text, max = 220) {
+  const s = String(text || "").replace(/\s+/g, " ").trim();
+  const m = s.match(/^(.+?[.?!])(\s|$)/);
+  const out = m ? m[1] : s;
+  return out.length > max ? out.slice(0, max - 1).trimEnd() + "…" : out;
+}
+
+// What the HTML overview shows about the review: the verdict and what to trust
+// about it, the critical and important findings, Codex's unverified additions,
+// and the decisions left to the reader. Built from the same ctx as review.md.
+function reviewBlock(ctx, policy) {
+  const severe = [];
+  for (const tier of ["critical", "important"]) {
+    for (const f of [...policy.all[tier], ...policy.generalAll[tier]]) {
+      severe.push({
+        id: f.id || null,
+        tier,
+        lens: f.lens || null,
+        path: f.path || null,
+        line: f.line || null,
+        side: f.side || null,
+        summary: firstSentence(f.body),
+        in_draft: !f.excluded,
+      });
+    }
+  }
+  const cc = ctx.crossCheck;
+  return {
+    version: 1,
+    pr: { number: ctx.prNumber, title: ctx.prTitle, repo: ctx.repo, head_sha: ctx.headSha },
+    urgency: ctx.urgency,
+    depth: ctx.quick ? "quick" : "full",
+    replay: Boolean(ctx.replay),
+    verdict: {
+      posture: ctx.posture,
+      label: ctx.postureLabel,
+      stated: ctx.postureStated,
+      raised: ctx.postureRaised,
+      rationale: ctx.postureRationale,
+      rationale_stale: ctx.rationaleStale,
+      caveats: ctx.postureCaveats || [],
+    },
+    counts: Object.fromEntries(TIER_ORDER.map((t) => [t, policy.all[t].length + policy.generalAll[t].length])),
+    findings: severe,
+    codex_raised: (ctx.codexRaised || []).map((c) => ({
+      id: c.id || null,
+      tier: c.tier || null,
+      path: c.path || null,
+      line: c.line || null,
+      summary: firstSentence(c.body),
+    })),
+    page_raised: (ctx.pageRaised || []).map((c) => ({
+      id: c.id || null,
+      item_id: c.item_id || null,
+      tier: c.tier || null,
+      path: c.path || null,
+      line: c.line || null,
+      summary: firstSentence(c.body),
+    })),
+    page_check: ctx.pageCheck,
+    contested_unresolved: (ctx.contested || []).filter((x) => !x.resolution).length,
+    draft_blocked: ctx.draftBlocked ? ctx.draftBlocked.reason : null,
+    cross_check: cc
+      ? { status: cc.status, model: cc.model || null, reason: cc.reason || null, kept: cc.kept, struck: cc.struck, down_tiered: cc.down_tiered, strengthened: cc.strengthened, raised: cc.raised }
+      : null,
+    decisions: ctx.decisions || [],
+  };
 }
 
 // ---------- policy ----------
@@ -389,7 +518,7 @@ function renderMarkdown(ctx) {
   out.push(
     `**Verdict: ${ctx.postureLabel}**  ·  *urgency: ${ctx.urgency}*${ctx.quick ? "  ·  *depth: quick*" : ""}${since}`
   );
-  if (ctx.postureRationale) out.push(ctx.postureRationale);
+  if (ctx.postureRationale) out.push(ctx.rationaleStale ? `${ctx.postureRationale} _(written before the Codex cross-check)_` : ctx.postureRationale);
   if (ctx.postureCaveat) out.push(`_⚠ ${ctx.postureCaveat}._`);
   out.push("");
 
@@ -536,6 +665,15 @@ function renderMarkdown(ctx) {
     }
   }
 
+  if (ctx.pageRaised.length > 0) {
+    out.push(`## Raised by the page check (${ctx.pageRaised.length}, unverified by the review, local only)\n`);
+    out.push("_Codex confirmed these outcomes from the HTML overview, and no review finding covers them. To post one, verify it and move it into `inline` or `general` in comments.json._\n");
+    for (const c of ctx.pageRaised) {
+      const loc = mdLoc(c);
+      mdFinding({ ...c, excluded: null }, `**[${c.tier}] ${c.id}**${loc ? ` ${loc}` : ""}`);
+    }
+  }
+
   if (ctx.coverage) out.push(...coverageMarkdown(ctx.coverage), "");
 
   const capLines = capReportLines(ctx);
@@ -574,7 +712,9 @@ function renderDraft(ctx) {
   const floor = { hotfix: "critical ", fast: "critical or important " }[ctx.urgency] || "";
   bodyParts.push(countLine(ctx.kept, ctx.generalKept, floor));
   bodyParts.push(`**Verdict: ${ctx.postureLabel}**  ·  *urgency: ${ctx.urgency}*`);
-  if (ctx.postureRationale) bodyParts.push(ctx.postureRationale);
+  // A rationale written for the pre-Codex set would mislead the author; the
+  // findings below carry the reasons instead.
+  if (ctx.postureRationale && !ctx.rationaleStale) bodyParts.push(ctx.postureRationale);
 
   if (ctx.urgency !== "standard") {
     const scope =
