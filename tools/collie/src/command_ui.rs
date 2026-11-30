@@ -863,16 +863,16 @@ impl<'a> Catalog<'a> {
                 } else if phase == hq::AgentPhase::Done {
                     (Some(Group::Done), "New reply")
                 } else {
+                    // Rex keeps a terminal "done" after its reply has been read. HQ
+                    // knows whether it has: a tracked agent is Done only while its
+                    // phase says the reply is unread (above). Once read, it waits on
+                    // its open pull requests or settles, as in Herdr.
                     match activity {
-                        "done" => (Some(Group::Done), ""),
+                        "done" if agent.is_none() => (Some(Group::Done), ""),
                         "working" => (Some(Group::Working), ""),
-                        _ if pulls.open_count > 0 => (
-                            Some(Group::Waiting),
-                            pulls
-                                .state
-                                .and_then(|pull| PullStatus::new(pull).command_attention())
-                                .map_or("Open PR", |(cause, _)| cause),
-                        ),
+                        // Waiting on its open pull requests: their marks on the row say how
+                        // they stand, so there is no line under the title, as in Herdr.
+                        _ if pulls.open_count > 0 => (Some(Group::Waiting), ""),
                         _ if agent.is_some() || provider.is_some() => (Some(Group::Settled), ""),
                         _ => (None, ""),
                     }
@@ -1142,7 +1142,7 @@ use sidebar::pt;
 
 fn section(title: &str) -> El {
     text(title)
-        .font(font(pt(12.0), 650.0))
+        .font(font(pt(12.0), 500.0))
         .color(color(theme::TEXT))
 }
 
@@ -1155,7 +1155,7 @@ fn group_text(title: &str, count: Option<usize>, tone: &str) -> El {
         .items_center()
         .child(
             text(title)
-                .font(font(pt(11.0), 650.0))
+                .font(font(pt(11.0), 500.0))
                 .color(color(tone))
                 .min_w(0.0)
                 .shrink()
@@ -1164,7 +1164,7 @@ fn group_text(title: &str, count: Option<usize>, tone: &str) -> El {
         )
         .children(count.map(|count| {
             text(count.to_string())
-                .font(font(pt(10.0), 550.0))
+                .font(font(pt(10.0), 500.0))
                 .color(color("#929cb0"))
         }))
 }
@@ -1232,7 +1232,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
             .child(
                 text(&space.label)
                     .color(color(if current { "#f2f5fc" } else { "#c5cedd" }))
-                    .font(font(pt(12.0), if current { 650.0 } else { 500.0 }))
+                    .font(font(pt(12.0), if current { 500.0 } else { 400.0 }))
                     .truncate()
                     .grow(1.0),
             );
@@ -1299,7 +1299,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
             .children((needs > 0).then(|| {
                 let verb = if needs == 1 { "needs" } else { "need" };
                 text(format!("{needs} {verb} you"))
-                    .font(font(pt(10.0), 600.0))
+                    .font(font(pt(10.0), 500.0))
                     .color(color(Group::NeedsYou.tone()))
             }))
         };

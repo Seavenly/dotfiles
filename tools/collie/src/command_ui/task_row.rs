@@ -367,7 +367,7 @@ pub(super) fn compact(
                 .child(
                     text(tab.title())
                         .key(format!("compact-task-title/{}", tab.block.block_id))
-                        .font(font(pt(10.0), 600.0))
+                        .font(font(pt(10.0), 500.0))
                         .color(title_color(tab, current))
                         .grow(1.0)
                         .min_w(0.0)
@@ -377,7 +377,7 @@ pub(super) fn compact(
                 .children(shortcut.map(|number| {
                     text(number.to_string())
                         .key(format!("compact-task-number/{}", tab.block.block_id))
-                        .font(font(pt(9.0), 550.0).mono())
+                        .font(font(pt(9.0), 500.0).mono())
                         .color(color(theme::MUTED))
                 })),
         )
@@ -390,20 +390,20 @@ pub(super) fn compact(
                     tab,
                     state_color(tab, current, theme::MUTED),
                     pt(8.0),
-                    text(marker(tab.group)).font(font(pt(10.0), 650.0).mono()),
+                    text(marker(tab.group)).font(font(pt(10.0), 500.0).mono()),
                 ))
                 .children(tab.provider.map(|provider| {
                     text(match provider {
                         Provider::Claude => "Cl",
                         Provider::Codex => "Cx",
                     })
-                    .font(font(pt(9.0), 600.0).mono())
+                    .font(font(pt(9.0), 500.0).mono())
                     .color(color(theme::MUTED))
                 }))
                 .children(request)
                 .children(tab.review_pr.filter(|_| show_review_label).map(|key| {
                     text("Review")
-                        .font(font(pt(9.0), 600.0))
+                        .font(font(pt(9.0), 500.0))
                         .color(color(theme::BLOCKED))
                         .help(key)
                 })),
@@ -444,7 +444,7 @@ pub(super) fn view(
         tab,
         state_color(tab, current, "#8390a5"),
         pt(11.0),
-        text(marker(tab.group)).font(font(pt(12.0), 650.0).mono()),
+        text(marker(tab.group)).font(font(pt(12.0), 500.0).mono()),
     )
     .w(MARK_WIDTH);
     let age = approval
@@ -458,7 +458,7 @@ pub(super) fn view(
         .key(format!("task-title/{target_id}"))
         .w_full()
         .min_w(0.0)
-        .font(font(pt(12.0), if current { 650.0 } else { 550.0 }))
+        .font(font(pt(12.0), if current { 500.0 } else { 400.0 }))
         .color(title_color(tab, current))
         .truncate()
         .help_when_truncated(row_title);
@@ -636,7 +636,7 @@ fn task_link(target: &Target, epic: Option<(&str, String)>, review: Option<&str>
                 .fill(color("#303750"))
                 .child(
                     text("Epic")
-                        .font(font(pt(9.0), 650.0))
+                        .font(font(pt(9.0), 500.0))
                         .color(color("#c7cfff")),
                 )
                 .on_press_tx(move |s: &mut State, tx| s.show_epic_at(&epic, tx)),
@@ -652,7 +652,7 @@ fn task_link(target: &Target, epic: Option<(&str, String)>, review: Option<&str>
             .fill(color(theme::CHROME))
             .child(
                 text("Review")
-                    .font(font(pt(9.0), 650.0))
+                    .font(font(pt(9.0), 500.0))
                     .color(color(theme::ACCENT)),
             )
             .on_press_tx(move |s: &mut State, tx| {

@@ -253,7 +253,7 @@ pub(super) fn space_avatar(label: &str) -> El {
         .fill(color(accent))
         .child(
             text(initial)
-                .font(font(pt(11.0), 650.0))
+                .font(font(pt(11.0), 500.0))
                 .color(color("#f4f6fb")),
         )
 }
@@ -305,12 +305,12 @@ pub(super) fn spaces_disclosure(s: &State, count: usize, compact: bool) -> El {
         })
         .child(
             text(if collapsed { "▸" } else { "▾" })
-                .font(font(pt(11.0), 600.0))
+                .font(font(pt(11.0), 500.0))
                 .color(color(theme::MUTED)),
         )
         .child(
             text("Spaces")
-                .font(font(pt(if compact { 10.0 } else { 12.0 }), 650.0))
+                .font(font(pt(if compact { 10.0 } else { 12.0 }), 500.0))
                 .color(color(theme::TEXT)),
         )
         .children((!compact).then(|| {
@@ -353,7 +353,7 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>) -> Option<El> {
             .child(space_avatar(&space.label))
             .child(
                 text(&space.label)
-                    .font(font(pt(10.0), 550.0))
+                    .font(font(pt(10.0), 500.0))
                     .color(color(theme::TEXT))
                     .grow(1.0)
                     .min_w(0.0)
@@ -417,7 +417,7 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>) -> Option<El> {
     let rail_title = |title: &str| {
         row().w_full().h(28.0).center().child(
             text(title)
-                .font(font(pt(10.0), 650.0))
+                .font(font(pt(10.0), 500.0))
                 .color(color(theme::MUTED)),
         )
     };

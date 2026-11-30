@@ -131,12 +131,12 @@ pub(in crate::command_ui) fn sidebar_rows(s: &State, target: &Target) -> Option<
                 )
                 .child(
                     text(format!("#{reference}"))
-                        .font(font(pt(10.0), 550.0).mono())
+                        .font(font(pt(10.0), 500.0).mono())
                         .color(color(theme::LINK)),
                 )
                 .child(
                     text(title)
-                        .font(font(pt(11.0), 500.0))
+                        .font(font(pt(11.0), 400.0))
                         .color(color(theme::TEXT))
                         .grow(1.0)
                         .min_w(0.0)

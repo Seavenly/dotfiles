@@ -87,7 +87,7 @@ fn item(s: &State, agent: &Agent, now: u64, show_folder: bool) -> El {
         .child(
             text("▱")
                 .w(14.0)
-                .font(font(pt(12.0), 600.0).mono())
+                .font(font(pt(12.0), 500.0).mono())
                 .color(color(theme::MUTED)),
         )
         .child(
@@ -97,7 +97,7 @@ fn item(s: &State, agent: &Agent, now: u64, show_folder: bool) -> El {
                 .gap(2.0)
                 .child(
                     text(&agent.title)
-                        .font(font(pt(12.0), 500.0))
+                        .font(font(pt(12.0), 400.0))
                         .min_w(0.0)
                         .color(color(theme::MUTED))
                         .truncate()
@@ -157,7 +157,7 @@ pub(super) fn view(s: &State) -> Option<El> {
         .child(
             text(if open { "▾" } else { "▸" })
                 .w(14.0)
-                .font(font(pt(11.0), 650.0))
+                .font(font(pt(11.0), 500.0))
                 .color(color(theme::MUTED)),
         )
         .child(label(format!("Archived · {count}")).min_w(0.0).truncate())

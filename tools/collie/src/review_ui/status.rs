@@ -33,8 +33,8 @@ impl News {
         match self {
             Self::Conflict | Self::Failing => theme::BLOCKED,
             Self::Comments(_) => theme::WORKING,
-            Self::Running => theme::MUTED,
-            Self::None => theme::BORDER,
+            Self::Running => theme::SUBTLE,
+            Self::None => theme::HIGHLIGHT_HIGH,
         }
     }
 
@@ -67,11 +67,12 @@ impl Verdict {
     fn tone(self) -> &'static str {
         match self {
             Self::ChangesRequested => theme::BLOCKED,
-            Self::Draft => theme::QUIET,
+            // The same colours as Herdr's marks, state for state.
+            Self::Draft => theme::HIGHLIGHT_HIGH,
             Self::YourReview => theme::ACCENT,
             Self::Approved => theme::DONE,
-            Self::ShadowApproved => theme::LINK,
-            Self::Open => theme::INFO,
+            Self::ShadowApproved => theme::IRIS,
+            Self::Open => theme::PINE,
         }
     }
 
@@ -165,7 +166,7 @@ impl PullStatus {
     }
 
     pub(crate) fn quiet_mark(key: &str) -> El {
-        split_mark(key, theme::QUIET, theme::QUIET)
+        split_mark(key, theme::HIGHLIGHT_HIGH, theme::SUBTLE)
     }
 }
 
@@ -175,8 +176,8 @@ impl PullStatus {
 /// its radius: a corner can round by at most half a box's shorter side, so a box half
 /// the dot's width could never draw a round half.
 fn split_mark(key: &str, news: &str, verdict: &str) -> El {
-    const HALF: f32 = 5.0;
-    const GAP: f32 = 1.5;
+    const HALF: f32 = 5.5;
+    const GAP: f32 = 1.0;
     let side = |part: &str, tone: &str, left: bool| {
         let widths = if left {
             [0.0, 0.0, 0.0, HALF]

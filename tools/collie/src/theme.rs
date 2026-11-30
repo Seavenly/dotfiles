@@ -18,9 +18,13 @@ pub const DONE: &str = "#9ccfd8";
 pub const LINK: &str = "#c6b7ff";
 pub const PANE_FOCUS: &str = "#8776b5";
 pub const INFO: &str = "#b7c9f4";
-// Brief reference kinds, from the same Rose Pine Moon palette.
+// Brief reference kinds and PR review states, from the same Rose Pine Moon palette.
 pub const PINE: &str = "#3e8fb0";
 pub const IRIS: &str = "#c4a7e7";
+// PR mark halves Herdr draws from the same palette: a quiet half with no news or a
+// draft, and checks still running.
+pub const HIGHLIGHT_HIGH: &str = "#56526e";
+pub const SUBTLE: &str = "#908caa";
 
 pub const DIFF_ADDED: &str = "#203638";
 pub const DIFF_ADDED_FOCUS: &str = "#315758";
