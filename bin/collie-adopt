@@ -124,6 +124,30 @@ carry_over() {
     [[ -n "$pr" ]] || continue
     collie-hq link-pr --conversation "$id" "$pr" >/dev/null 2>&1 || note "could not link $pr; link it in Collie."
   done < <(herdr_pulls "$tab" "$id")
+  carry_wait "$id" "$tab"
+}
+
+# A Herdr wait on the tab, kept as the same wait in Collie: until a time (as the
+# seconds left, at least one, so one already due is ready at once), or until
+# cleared. Prints nothing when the tab has no wait.
+herdr_wait() {
+  [[ -n "$1" && -r "$herdr_state" ]] || return 0
+  jq -r --arg tab "$1" '."hq.waiting"[$tab] // empty | select((.note // "") | length > 0)
+    | (if .until.kind == "time" then
+         (((.until.at | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) - now) | floor | if . < 1 then 1 else . end | tostring)
+       else "cleared" end), .note' "$herdr_state" 2>/dev/null || true
+}
+
+carry_wait() {
+  local id=$1 tab=$2 out until note
+  out=$(herdr_wait "$tab")
+  [[ -n "$out" ]] || return 0
+  until=$(sed -n 1p <<<"$out") note=$(sed -n '2,$p' <<<"$out")
+  if [[ "$until" == cleared ]]; then
+    collie-hq wait --conversation "$id" --until-cleared "$note" >/dev/null 2>&1
+  else
+    collie-hq wait --conversation "$id" --seconds "$until" "$note" >/dev/null 2>&1
+  fi || note "could not carry the Herdr wait \"$note\"; set it in Collie."
 }
 
 adopt() {
