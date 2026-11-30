@@ -185,7 +185,7 @@ impl PullStatus {
 /// the dot's width could never draw a round half.
 fn split_mark(key: &str, news: &str, verdict: &str) -> El {
     const HALF: f32 = 5.5;
-    const GAP: f32 = 1.0;
+    const GAP: f32 = 2.0;
     let side = |part: &str, tone: &str, left: bool| {
         let widths = if left {
             [0.0, 0.0, 0.0, HALF]
