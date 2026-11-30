@@ -16,6 +16,9 @@ use crate::{
 
 const AGE_WIDTH: f32 = 28.0;
 const REORDER_WIDTH: f32 = 15.0;
+// The shortcut number and status mark columns at the start of an agent row.
+const NUMBER_WIDTH: f32 = 10.0;
+const MARK_WIDTH: f32 = 14.0;
 
 fn signal(tab: &Tab<'_>) -> Option<String> {
     if tab.questions.oldest.is_some() {
@@ -53,7 +56,9 @@ fn pull_ref(pulls: &LinkedPulls<'_>) -> Option<PullRef> {
         .as_ref()
         .map(PullStatus::compact_verdict)
         .unwrap_or(("Linked pull request", "", theme::LINK));
-    let reference = key.rsplit('/').next().unwrap_or(key);
+    // Just the number: the row already belongs to the repository, and a compact
+    // reference leaves the first line room for the epic and age beside it.
+    let reference = key.rfind('#').map_or(key, |hash| &key[hash..]);
     let mut summary = format!("{mark}{reference}");
     let mut label = format!("{key}, {status}");
     if let Some((cue, _)) = pull_status.as_ref().and_then(PullStatus::command_attention)
@@ -292,9 +297,9 @@ fn status_mark(tab: &Tab<'_>, tone: Color, diameter: f32, glyph: El) -> El {
         .h(diameter + 4.0)
         .center()
         .child(
-            ring().border(1.5, tone.alpha(0.3)).child(
+            ring().border(2.0, tone.alpha(0.3)).child(
                 ring()
-                    .border_sides([1.5, 0.0, 0.0, 0.0], tone)
+                    .border_sides([2.0, 0.0, 0.0, 0.0], tone)
                     .sequence(rune::Sequence::new(TURN).repeating()),
             ),
         )
@@ -436,10 +441,10 @@ pub(super) fn view(
     let indicator = status_mark(
         tab,
         state_color(tab, current, "#8390a5"),
-        10.0,
+        11.0,
         text(marker(tab.group)).font(font(12.0, 650.0).mono()),
     )
-    .w(14.0);
+    .w(MARK_WIDTH);
     let (indicator, mut grip) = match peers.as_ref() {
         Some(peers) if narrow_approval => (
             reorder_handle(target_id.clone(), peers.clone(), indicator).w(14.0),
@@ -470,28 +475,33 @@ pub(super) fn view(
         .color(title_color(tab, current))
         .truncate()
         .help_when_truncated(row_title);
-    let title = row()
+    let number = |number| {
+        navigation::agent_number(number, row_title).key(format!("task-number/{target_id}"))
+    };
+    // A shell row is one line: its title, then its shortcut number.
+    let mut contents = row()
         .w_full()
         .min_w(0.0)
         .gap(5.0)
         .items_center()
         .child(title.w(0.0).grow(1.0))
-        .children(shortcut.map(|number| {
-            navigation::agent_number(number, row_title).key(format!("task-number/{target_id}"))
-        }));
-    let mut contents = col().grow(1.0).min_w(0.0).gap(2.0).child(title);
+        .children(shortcut.filter(|_| tab.group.is_none()).map(number));
+    let mut indicator = Some(indicator);
     if tab.group.is_some() {
-        let mut meta = row().w_full().min_w(0.0).gap(6.0).items_center();
+        // An agent row reads as Herdr's does. The first line is its number, its mark,
+        // its title, and what belongs to the task: questions, pull requests, its epic
+        // and its age. The second line, under the title, says what it is doing.
+        let mut status = row().w(0.0).grow(1.0).min_w(0.0).gap(6.0).items_center();
         let reason = signal.as_deref().filter(|_| tab.questions.oldest.is_none());
         if let Some(question) = approval {
-            meta = meta.child(approval_preview(&target, question, 10.5));
+            status = status.child(approval_preview(&target, question, 10.5));
         } else if let Some(reason) = reason {
             let tone = if tab.group == Some(Group::NeedsYou) {
                 theme::BLOCKED
             } else {
                 theme::MUTED
             };
-            meta = meta.child(
+            status = status.child(
                 text(reason)
                     .key(format!("task-attention/{}", tab.block.block_id))
                     .font(font(10.5, 500.0))
@@ -508,7 +518,7 @@ pub(super) fn view(
                 .filter(|provider| !crate::ui::title_names_provider(row_title, provider.name()))
                 .map(|provider| provider.name())
         } {
-            meta = meta.child(
+            status = status.child(
                 text(caption)
                     .font(font(10.0, 500.0))
                     .color(color(theme::MUTED))
@@ -516,24 +526,19 @@ pub(super) fn view(
                     .min_w(0.0)
                     .truncate(),
             );
-        } else {
-            meta = meta.child(el().grow(1.0));
         }
-        meta = meta.children(question_cue(&target, tab, 10.5));
         let direct_review = epic.is_none()
             && tab.review_pr.is_some()
             && tab.review_pr == tab.pulls.first
             && tab.pulls.total == 1;
         let prioritize_request =
             narrow_approval || (approval.is_some() && tab.questions.oldest_question.is_some());
-        if !inline_pulls
-            && !direct_review
-            && !prioritize_request
-            && ((reason.is_none() && approval.is_none()) || link.is_none())
-            && let Some(pull) = pull
-        {
-            meta = meta.child(pull_cue(&target, tab, pull));
-        }
+        let pulls = pull.filter(|_| {
+            !inline_pulls
+                && !direct_review
+                && !prioritize_request
+                && ((reason.is_none() && approval.is_none()) || link.is_none())
+        });
         let age = age.filter(|_| !prioritize_request).map(|age| {
             let state = tab.group.map_or("Agent", Group::name);
             text(&age)
@@ -542,21 +547,43 @@ pub(super) fn view(
                 .font(font(10.0, 450.0).mono())
                 .color(color(theme::MUTED))
         });
-        if sidebar_width >= 230.0 && !prioritize_request {
-            let column = |width, child: Option<El>| {
-                row().w(width).justify_end().items_center().children(child)
-            };
-            meta = meta
-                .children(link.take())
-                .child(column(AGE_WIDTH, age))
-                .child(column(REORDER_WIDTH, grip.take()));
-        } else {
-            meta = meta
-                .children(age)
-                .children(link.take())
-                .children(grip.take());
-        }
-        contents = contents.child(meta);
+        let columns = sidebar_width >= 230.0 && !prioritize_request;
+        let column =
+            |width, child: Option<El>| row().w(width).justify_end().items_center().children(child);
+        let first = row()
+            .w_full()
+            .min_w(0.0)
+            .gap(5.0)
+            .items_center()
+            .child(column(NUMBER_WIDTH, shortcut.map(number)))
+            .children(indicator.take())
+            .child(contents.w(0.0).grow(1.0))
+            .children(question_cue(&target, tab, 10.5))
+            .children(pulls.map(|pull| pull_cue(&target, tab, pull)))
+            .children(link.take())
+            .children(if columns {
+                Some(column(AGE_WIDTH, age))
+            } else {
+                age
+            });
+        let second = row()
+            .w_full()
+            .min_w(0.0)
+            .gap(6.0)
+            .items_center()
+            .pl(NUMBER_WIDTH + MARK_WIDTH + 10.0)
+            .child(status)
+            .children(if columns {
+                Some(column(REORDER_WIDTH, grip.take()))
+            } else {
+                grip.take()
+            });
+        contents = col()
+            .w_full()
+            .min_w(0.0)
+            .gap(2.0)
+            .child(first)
+            .child(second);
     }
     let mut card = row()
         .key(format!("block/{}", target.block))
@@ -579,7 +606,7 @@ pub(super) fn view(
         } else {
             sidebar::SHELL_ROW
         })
-        .pl(if tab.group.is_none() { 28.0 } else { 9.0 })
+        .pl(if tab.group.is_none() { 28.0 } else { 4.0 })
         .pr(9.0)
         .gap(6.0)
         .radius(5.0)
@@ -600,8 +627,8 @@ pub(super) fn view(
                     rune::Color::TRANSPARENT
                 }),
         )
-        .child(indicator)
-        .child(contents)
+        .children(indicator)
+        .child(contents.grow(1.0))
         .children(link)
         .children(grip);
 
