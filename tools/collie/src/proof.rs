@@ -10288,7 +10288,7 @@ fn prove_activity_priority(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -
         if row == &parked_disclosure {
             ensure!(hint.contains("↵ Collapse") && !hint.contains("↵ Show"));
         } else {
-            ensure!(hint.contains("↵ Show") && hint.contains("X Dismiss") == (row == &question));
+            ensure!(hint.contains("↵ Show") && hint.contains("x Dismiss") == (row == &question));
         }
     }
     rt.key(Key::Enter.into());

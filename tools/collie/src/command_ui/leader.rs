@@ -467,7 +467,7 @@ pub(crate) fn hint(s: &State) -> Option<El> {
             .items_center()
             .gap(5.0)
             .child(
-                text(key)
+                text(crate::ui::keycap(key).into_owned())
                     .w(42.0)
                     .font(font(11.0, 650.0).mono())
                     .color(color(theme::TEXT)),

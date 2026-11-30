@@ -2802,7 +2802,7 @@ fn questions_toggle(s: &State, compact: bool) -> Option<El> {
         .h(27.0)
         .label(&description)
         .help(description)
-        .shortcut_hint("Q in diff")
+        .shortcut_hint("q in diff")
         .expanded(open),
     )
 }

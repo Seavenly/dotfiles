@@ -97,7 +97,7 @@ fn report_scope_button(r: &super::ReviewState, height: f32) -> Option<El> {
             s.review.toggle_report_scope(tx)
         })
         .h(height)
-        .shortcut_hint("L in diff"),
+        .shortcut_hint("l in diff"),
     )
 }
 
@@ -269,7 +269,7 @@ pub(crate) fn popover(s: &State) -> Option<El> {
                 cycle_layout,
             )
             .help("Cycle between automatic, split, and stacked layouts.")
-            .shortcut_hint("S in diff"),
+            .shortcut_hint("s in diff"),
         )
         .child(menu_control(
             "diff-wrap",

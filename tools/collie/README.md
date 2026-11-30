@@ -1479,9 +1479,9 @@ relative `brief_skill` points to a `SKILL.md` in your notes directory, and
 }
 ```
 
-Choose **Write brief** or press `g` in the Brief panel to start the configured
-agent in a Rex terminal named **standup**. During a run the same action shows
-the existing terminal. Set `brief_automatic` to `true` to run once on a weekday
+Press `g` in the Brief panel, where the key hints list it, to start the
+configured agent in a Rex terminal named **standup**. During a run **Show standup
+terminal** (or `g`) shows the existing terminal. Set `brief_automatic` to `true` to run once on a weekday
 between 07:30 and 16:00 in the Rex host's timezone when that day's file is
 missing. The host claims a run once across clients and keeps existing active
 tabs selected on automatic starts.

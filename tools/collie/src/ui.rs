@@ -10,6 +10,7 @@ use collie::{
 use rune::tok::TextStyle;
 use rune::{Align, Color, Cx, El, Key, Side, Tx, col, el, row, text, text_input};
 
+pub(crate) mod brand;
 pub(crate) mod question_details;
 
 pub fn color(hex: &str) -> Color {
@@ -186,6 +187,60 @@ pub(super) fn title_with_provider(title: &str, provider: &str) -> String {
     }
 }
 
+/// How a key reads on screen. A letter pressed on its own shows in lower case, as it is
+/// typed, so `d` never reads as Shift-D. A letter after a modifier keeps its capital, the
+/// way menus write it: `Shift-D`, `⇧S`, `⌘K`, `Ctrl-A`. Every hint and the Shortcuts panel
+/// pass their keys through here, so bindings can be written either way.
+pub(crate) fn keycap(keys: &str) -> std::borrow::Cow<'_, str> {
+    let glyphs: Vec<char> = keys.chars().collect();
+    let apart = |glyph: Option<&char>| glyph.is_none_or(|glyph| " /,()".contains(*glyph));
+    let bare = |index: usize| {
+        glyphs[index].is_ascii_uppercase()
+            && apart(index.checked_sub(1).and_then(|before| glyphs.get(before)))
+            && apart(glyphs.get(index + 1))
+    };
+    if !(0..glyphs.len()).any(bare) {
+        return keys.into();
+    }
+    (0..glyphs.len())
+        .map(|index| {
+            if bare(index) {
+                glyphs[index].to_ascii_lowercase()
+            } else {
+                glyphs[index]
+            }
+        })
+        .collect::<String>()
+        .into()
+}
+
+#[test]
+fn bare_letters_read_as_typed_and_shifted_letters_keep_their_capital() {
+    for (keys, shown) in [
+        ("D", "d"),
+        ("S/⇧S", "s/⇧S"),
+        ("⇧K", "⇧K"),
+        ("X X", "x x"),
+        ("↑ ↓ or J K", "↑ ↓ or j k"),
+        ("Esc, ← or H", "Esc, ← or h"),
+        (
+            "R for quick · Shift-R for detailed",
+            "r for quick · Shift-R for detailed",
+        ),
+        ("D in the Review queue", "d in the Review queue"),
+        ("Ctrl-A then Z", "Ctrl-A then z"),
+        ("Ctrl-A then Shift-C", "Ctrl-A then Shift-C"),
+        ("⌘⌥U", "⌘⌥U"),
+        ("Return", "Return"),
+        ("Tab", "Tab"),
+        ("1–9", "1–9"),
+        ("↵", "↵"),
+    ] {
+        assert_eq!(keycap(keys), shown, "{keys}");
+    }
+    assert!(matches!(keycap("Esc"), std::borrow::Cow::Borrowed(_)));
+}
+
 pub(super) fn key_hints(
     s: &State,
     key: &str,
@@ -193,7 +248,7 @@ pub(super) fn key_hints(
     escape: &str,
 ) -> Option<El> {
     let chord = |keys: &str| {
-        text(keys)
+        text(keycap(keys).into_owned())
             .font(font(11.0, 650.0).mono())
             .color(color(theme::TEXT))
     };
@@ -202,8 +257,9 @@ pub(super) fn key_hints(
         let help = commands
             .iter()
             .map(|(keys, caption)| {
+                let keys = keycap(keys);
                 if caption.is_empty() {
-                    (*keys).to_owned()
+                    keys.into_owned()
                 } else {
                     format!("{keys} {caption}")
                 }
@@ -693,7 +749,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .layout_with("root", |rect| (rect[2], rect[3]))
         .unwrap_or((1360.0, 840.0));
     let workspace_inset = if height >= 720.0 { 4.0 } else { 0.5 };
-    app(s, width, workspace_inset)
+    app(s, width, workspace_inset, cx.titlebar_inset())
         .on_layout_tx(crate::command_ui::pane_sizes::layout)
         .on_window_focus(|s: &mut State, focused, tx| {
             s.window_focused = Some(focused);
@@ -736,6 +792,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 const WORKSPACE_TAB_HEIGHT: f32 = 30.0;
+const HEADER_HEIGHT: f32 = 40.0;
 
 fn workspace_tabs(s: &State, compact: bool) -> El {
     let tab = |key: &str, title: &str, current: bool, action: fn(&mut State, &mut Tx)| {
@@ -775,22 +832,16 @@ fn workspace_tabs(s: &State, compact: bool) -> El {
                             .font(font(12.0, if current { 650.0 } else { 500.0 }))
                             .color(color(if current { theme::TEXT } else { theme::MUTED })),
                     )
-                    .children(today.then(|| {
-                        let slot = row().w(22.0).items_center();
-                        if let Some(count) = pending.filter(|_| !current) {
-                            slot.child(
-                                text(if count > 99 {
-                                    "99+".into()
-                                } else {
-                                    count.to_string()
-                                })
-                                .key("today-remaining-count")
-                                .font(font(10.0, 550.0).mono())
-                                .color(color(theme::MUTED)),
-                            )
+                    // Only a count takes room, so a label with none stays centred.
+                    .children(pending.filter(|_| !current).map(|count| {
+                        text(if count > 99 {
+                            "99+".into()
                         } else {
-                            slot
-                        }
+                            count.to_string()
+                        })
+                        .key("today-remaining-count")
+                        .font(font(10.0, 550.0).mono())
+                        .color(color(theme::MUTED))
                     })),
             )
             .child(
@@ -859,7 +910,10 @@ fn workspace_tabs(s: &State, compact: bool) -> El {
     tabs
 }
 
-fn app(s: &State, width: f32, workspace_inset: f32) -> El {
+/// The window's top row also holds the window buttons (`main`'s `Chrome` places them in
+/// its middle) and moves the window, as a titlebar would, so there is no title strip above
+/// it. `titlebar` is how far the buttons reach in from the leading edge: 0 in full screen.
+fn app(s: &State, width: f32, workspace_inset: f32, titlebar: f32) -> El {
     let compact_header = width
         < if cfg!(target_os = "macos") {
             1060.0
@@ -868,18 +922,23 @@ fn app(s: &State, width: f32, workspace_inset: f32) -> El {
         };
     let narrow_header = width < 600.0;
     let online = matches!(s.snapshot.connection, Connection::Online(_));
+    let padding = if compact_header { 10.0 } else { 12.0 };
     let mut header = row()
         .key("app-header")
-        .h(40.0)
+        .h(HEADER_HEIGHT)
         .w_full()
-        .px(if compact_header { 10.0 } else { 12.0 })
+        .px(padding)
         .gap(if compact_header { 3.0 } else { 4.0 })
         .fill(color(theme::CHROME))
         .items_center()
+        .window_drag()
+        .children((titlebar > 0.0).then(|| el().w(titlebar + 6.0 - padding)))
+        .children(s.logo.view())
         .children((!narrow_header).then(|| {
             text("Collie")
                 .font(font(14.0, 650.0))
                 .color(color(theme::TEXT))
+                .pl(3.0)
         }));
     if let Some(profile) = s.profile.as_ref().filter(|_| !narrow_header) {
         header = header.child(

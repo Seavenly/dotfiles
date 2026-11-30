@@ -7,6 +7,8 @@ pub const FIELD: &str = "#1f1d30";
 pub const BORDER: &str = "#393552";
 pub const SELECTED: &str = "#44415a";
 pub const TEXT: &str = "#e0def4";
+// Running prose under a TEXT title: a step softer, so the title reads first.
+pub const PROSE: &str = "#c9c6de";
 pub const MUTED: &str = "#a7a3bf";
 pub const QUIET: &str = "#6e6a86";
 pub const ACCENT: &str = "#ea9a97";

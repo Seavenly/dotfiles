@@ -98,6 +98,7 @@ pub struct State {
     terminal_bounds: Option<(f32, f32)>,
     grids: terminal::Grids,
     window_focused: Option<bool>,
+    logo: ui::brand::Logo,
     cursor_blink: terminal::cursor::Blink,
     scroll_points: f32,
     wheel_visit: terminal::WheelVisit,
@@ -1413,6 +1414,7 @@ fn init() -> State {
         terminal_bounds: None,
         grids: terminal::Grids::default(),
         window_focused: None,
+        logo: ui::brand::Logo::default(),
         cursor_blink: terminal::cursor::Blink::default(),
         scroll_points: 0.0,
         wheel_visit: terminal::WheelVisit::default(),
@@ -1444,6 +1446,7 @@ fn desktop_init(profile: Option<String>) -> State {
 }
 
 fn setup(s: &mut State, waker: Waker) {
+    s.logo.load(waker.clone());
     #[cfg(target_os = "macos")]
     local_html::setup(waker.clone());
     if s.demo {
@@ -1942,9 +1945,12 @@ fn main() {
             s.command.close_settings();
             journal::close(s);
         })
+        // The window buttons sit in the middle of Collie's own top row (`ui::app`), which
+        // moves the window, so no title strip takes room above it.
         .chrome(rune::Chrome {
-            full_size_content: false,
-            ..Default::default()
+            full_size_content: true,
+            traffic_lights: Some((14.0, 13.0)),
+            drag_regions: true,
         });
     #[cfg(target_os = "macos")]
     let app = app.on_window(local_html::attach);

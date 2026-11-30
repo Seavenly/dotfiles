@@ -580,7 +580,7 @@ impl Shortcut {
                     .help_when_truncated(self.action),
             )
             .child(
-                text(self.keys)
+                text(crate::ui::keycap(&self.keys).into_owned())
                     .font(font(11.0, 550.0).mono())
                     .color(color(theme::ACCENT)),
             )

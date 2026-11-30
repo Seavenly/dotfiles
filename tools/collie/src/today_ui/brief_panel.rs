@@ -194,9 +194,9 @@ pub(crate) fn actions_menu(s: &State) -> Option<El> {
                     .filter(|action| action.visible(s))
                     .map(|action| {
                         let shortcut = match action {
-                            BriefAction::Refresh => "R in Brief",
-                            BriefAction::Copy => "C in Brief",
-                            BriefAction::Edit => "E in Brief",
+                            BriefAction::Refresh => "r in Brief",
+                            BriefAction::Copy => "c in Brief",
+                            BriefAction::Edit => "e in Brief",
                         };
                         menu_item(action.key(), action.title(s), false, move |s, tx| {
                             action.run(s, tx)
@@ -357,7 +357,7 @@ pub(super) fn view(s: &State) -> El {
             content = content.child(warning(issue));
         }
         if let Some(run) = &snapshot.brief_run {
-            content = content.children(standup::panel(s, snapshot, run));
+            content = content.children(standup::panel(snapshot, run));
         }
         if let Some(brief) = &snapshot.brief {
             if let Some(issue) = &brief.issue {
@@ -374,14 +374,9 @@ pub(super) fn view(s: &State) -> El {
                 }
                 Format::Json => {
                     content = content
-                        .children(section(
-                            s,
-                            "Since last standup",
-                            Area::Did,
-                            &brief.did,
-                            None,
-                            &brief.window_label,
-                        ))
+                        // The header already dates the brief, so the opening section
+                        // goes untitled rather than restating its time window.
+                        .children(section(s, "", Area::Did, &brief.did, None, ""))
                         .children(section(
                             s,
                             "Meetings",
@@ -420,6 +415,7 @@ fn key_hints(s: &State, snapshot: Option<&Snapshot>) -> Option<El> {
         return None;
     }
     let mut commands = Vec::new();
+    let write = snapshot.and_then(|snapshot| standup::write_hint(s, snapshot));
     if let Some((snapshot, brief)) =
         snapshot.and_then(|doc| doc.brief.as_ref().map(|brief| (doc, brief)))
     {
@@ -441,6 +437,7 @@ fn key_hints(s: &State, snapshot: Option<&Snapshot>) -> Option<El> {
             commands.push(("E", "Edit"));
         }
     }
+    commands.extend(write.map(|caption| ("G", caption)));
     crate::ui::key_hints(s, "today-brief-key-hints", &commands, "Focus the terminal")
 }
 
@@ -623,22 +620,26 @@ fn section(
     if rows.is_empty() {
         return None;
     }
-    let mut head = row()
-        .w_full()
-        .items_center()
-        .gap(8.0)
-        .child(section_heading(title));
-    if !detail.is_empty() {
-        head = head.child(
-            label(detail)
-                .font(font(10.5, 500.0).mono())
-                .min_w(0.0)
-                .shrink()
-                .truncate(),
+    let mut head = (!title.is_empty()).then(|| {
+        row()
+            .w_full()
+            .items_center()
+            .gap(8.0)
+            .child(section_heading(title))
+    });
+    if let Some(row) = head.take_if(|_| !detail.is_empty()) {
+        head = Some(
+            row.child(
+                label(detail)
+                    .font(font(10.5, 500.0).mono())
+                    .min_w(0.0)
+                    .shrink()
+                    .truncate(),
+            ),
         );
     }
-    let mut head = Some(head);
-    let mut panel = col().w_full().gap(3.0);
+    // Items sit apart, and each item's title, prose and links get a little air.
+    let mut panel = col().w_full().gap(8.0);
     let clock_width = if rows
         .iter()
         .any(|row| row.clock.as_ref().is_some_and(|label| label.len() > 5))
@@ -659,7 +660,7 @@ fn section(
         if !past && let Some(now) = next_clock.take() {
             group = group.child(now_line(now));
         }
-        let mut card = focus_row(key.clone()).label(&item.title);
+        let mut card = focus_row(key.clone()).gap(5.0).label(&item.title);
         if !item.title.is_empty() {
             let title = text(item.name.as_deref().unwrap_or(&item.title))
                 .font(font(13.0, if item.clock.is_some() { 520.0 } else { 650.0 }))

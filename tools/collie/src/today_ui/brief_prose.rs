@@ -77,8 +77,8 @@ pub(super) fn view(source: &str, past: bool) -> El {
         (source.to_owned(), Vec::new())
     };
     text(body)
-        .font(font(12.5, 460.0))
-        .color(color(if past { theme::MUTED } else { theme::TEXT }))
+        .font(font(12.5, 460.0).lh(18.5))
+        .color(color(if past { theme::MUTED } else { theme::PROSE }))
         .spans(spans)
         .wrap()
         .selectable(true)

@@ -156,28 +156,23 @@ impl State {
     }
 }
 
-pub(super) fn panel(s: &State, snapshot: &today::Snapshot, run: &today::BriefRun) -> Option<El> {
+pub(super) fn panel(snapshot: &today::Snapshot, run: &today::BriefRun) -> Option<El> {
     let writing = is_running(run);
-    let current = snapshot.day == snapshot.today;
     let has_file = snapshot
         .brief
         .as_ref()
         .is_some_and(|brief| brief.format != Format::Missing);
-    if !run.enabled && !writing && run.issue.is_none() {
-        return None;
-    }
-    let mut panel = col().w_full().gap(5.0);
-    if current {
-        let status = match run.status {
+    let mut lines: Vec<El> = Vec::new();
+    if snapshot.day == snapshot.today {
+        lines.extend(match run.status {
             RunStatus::Writing => Some(label("Writing this morning’s brief…")),
             RunStatus::Blocked => Some(warning("The standup agent is waiting on you.")),
             _ => None,
-        };
-        panel = panel.children(status);
+        });
         if let Some(issue) = &run.issue
             && (run.status == RunStatus::Failed || !has_file)
         {
-            panel = panel.child(
+            lines.push(
                 if matches!(run.status, RunStatus::Failed | RunStatus::Disabled) {
                     warning(issue)
                 } else {
@@ -186,26 +181,36 @@ pub(super) fn panel(s: &State, snapshot: &today::Snapshot, run: &today::BriefRun
             );
         }
     }
-    let action = if writing {
-        run.target.as_ref().map(|_| "Show standup terminal")
-    } else if !run.enabled || s.today.standup.starting.is_some() {
-        None
-    } else if !current {
-        Some("Write today’s brief")
-    } else if has_file {
-        Some("Write brief again")
-    } else {
-        Some("Write brief")
-    };
-    if let Some(action) = action {
-        panel = panel.child(
+    // Writing a brief is the `g` key, listed in the Brief's key hints (`write_hint`), so it
+    // takes no room above the brief. Only a run in progress keeps a button, to its terminal.
+    if writing && run.target.is_some() {
+        lines.push(
             row().child(
-                button("today-generate", action, |s, tx| {
+                button("today-generate", "Show standup terminal", |s, tx| {
                     s.generate_brief(tx);
                 })
                 .h(27.0),
             ),
         );
     }
-    Some(panel)
+    (!lines.is_empty()).then(|| col().w_full().gap(5.0).children(lines))
+}
+
+/// What `g` does in the Brief, for its key hints: nothing while a brief is being written.
+pub(super) fn write_hint(s: &State, snapshot: &today::Snapshot) -> Option<&'static str> {
+    let run = snapshot.brief_run.as_ref()?;
+    if is_running(run) || !run.enabled || s.today.standup.starting.is_some() {
+        return None;
+    }
+    let has_file = snapshot
+        .brief
+        .as_ref()
+        .is_some_and(|brief| brief.format != Format::Missing);
+    Some(if snapshot.day != snapshot.today {
+        "Write today’s brief"
+    } else if has_file {
+        "Write again"
+    } else {
+        "Write brief"
+    })
 }

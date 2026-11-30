@@ -23,7 +23,7 @@ tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros", "io-
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 ureq = { version = "3.5.2", default-features = false, features = ["json"] }
 vt100 = "0.16"
-rune = { path = ".deps/rune/crates/rune", optional = true, default-features = false, features = ["embedded-fonts", "metal-backend", "tooling"] }
+rune = { path = ".deps/rune/crates/rune", optional = true, default-features = false, features = ["embedded-fonts", "metal-backend", "png", "tooling"] }
 tempfile = { version = "3", optional = true }
 time = { version = "=0.3.55", features = ["formatting", "local-offset", "parsing"], optional = true }
 unicode-segmentation = "1.13.3"
