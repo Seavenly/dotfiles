@@ -380,18 +380,20 @@ fn neighbor(s: &State, direction: Direction, use_history: bool) -> Option<(&Targ
     Some((active, block))
 }
 
+/// Moves to the split pane on `direction`'s side, returning false when there is none.
 pub(super) fn focus(s: &mut State, direction: Direction, tx: &mut Tx) -> bool {
     if !visible(s) {
         return false;
     }
-    if let Some((active, block)) = neighbor(s, direction, true) {
-        let target = Target {
-            session: active.session.clone(),
-            block: block.to_owned(),
-        };
-        s.command.split.zoomed = None;
-        s.open_terminal(&target, tx);
-    }
+    let Some((active, block)) = neighbor(s, direction, true) else {
+        return false;
+    };
+    let target = Target {
+        session: active.session.clone(),
+        block: block.to_owned(),
+    };
+    s.command.split.zoomed = None;
+    s.open_terminal(&target, tx);
     true
 }
 

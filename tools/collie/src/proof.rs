@@ -8275,6 +8275,24 @@ fn prove_terminal_prefix(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.key(Key::Escape.into());
     step(rt);
     tap(rt, "terminal")?;
+    // With no split to the left, Ctrl-A then ← carries on into the sidebar.
+    rt.key(ctrl_a.clone());
+    rt.key(Key::Left.into());
+    step(rt);
+    let focused = rt
+        .elements()
+        .into_iter()
+        .find(|node| node.focused)
+        .and_then(|node| node.key);
+    ensure!(
+        focused
+            .as_deref()
+            .is_some_and(|key| key.starts_with("block/") || key.starts_with("space/")),
+        "Ctrl-A then Left from the only pane focused {focused:?}, not the sidebar"
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    tap(rt, "terminal")?;
     rt.key(ctrl_a.clone());
     rt.repeat_key(ctrl_a.clone());
     rt.key(ctrl_a.clone());

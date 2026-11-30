@@ -167,7 +167,10 @@ fn prefix(s: &State) -> Vec<Shortcut> {
     }
     if !s.review.open {
         rows.extend([
-            binding("Focus another pane", "arrows or H J K L"),
+            binding(
+                "Focus another pane, or the sidebar on the left",
+                "arrows or H J K L",
+            ),
             binding("Swap with a neighboring pane", "Shift-arrow"),
             binding("Split right or down", "% or \""),
             binding("Zoom the active pane", "Z"),

@@ -411,8 +411,20 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
     true
 }
 
+/// Ctrl-A then an arrow (or h j k l) moves between split panes. Left from the leftmost
+/// pane carries on into the panel beside the terminal, as `o` does: Spaces and Agents, or
+/// Today's Brief and Triage.
 fn focus_pane(s: &mut State, direction: split::Direction, tx: &mut Tx) {
-    if !split::focus(s, direction, tx) {
+    if split::focus(s, direction, tx) {
+        return;
+    }
+    if direction == split::Direction::Left {
+        if s.today.open {
+            s.focus_today_pane(tx);
+        } else {
+            sidebar::focus_main(s, tx);
+        }
+    } else if !split::visible(s) {
         navigation::set_terminal_feedback(s, "No split panes to move between", tx);
     }
 }
