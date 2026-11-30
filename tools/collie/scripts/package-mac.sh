@@ -166,6 +166,8 @@ mkdir -p "$contents/MacOS" "$contents/Resources/scripts"
 install -m 755 "$binary" "$contents/MacOS/collie"
 install -m 755 "$source_dir/scripts/run-with-rex.sh" "$contents/Resources/scripts/run-with-rex.sh"
 install -m 755 "$source_dir/scripts/forward-ssh.sh" "$contents/Resources/scripts/forward-ssh.sh"
+# Built from assets/icon.svg by scripts/make-icon.sh.
+install -m 644 "$source_dir/assets/Collie.icns" "$contents/Resources/Collie.icns"
 python3 - "$contents" "$version" "$socket" "$token" "$client" "$port" "$demo" "$ssh_host" "$ssh_config" "$remote_socket" <<'PY'
 import json
 from pathlib import Path
@@ -178,6 +180,7 @@ info = {
     "CFBundleDevelopmentRegion": "en",
     "CFBundleDisplayName": "Collie",
     "CFBundleExecutable": "collie",
+    "CFBundleIconFile": "Collie",
     "CFBundleIdentifier": "local.collie.desktop",
     "CFBundleInfoDictionaryVersion": "6.0",
     "CFBundleName": "Collie",

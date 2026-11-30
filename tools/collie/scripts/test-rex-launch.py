@@ -220,6 +220,9 @@ def prove_bundle(root, binary, rex, socket, token, port, sessions):
     with (contents / "Info.plist").open("rb") as metadata:
         plist = plistlib.load(metadata)
     assert plist["CFBundleExecutable"] == "collie"
+    assert plist["CFBundleIconFile"] == "Collie"
+    icon = contents / "Resources/Collie.icns"
+    assert icon.read_bytes() == (Path(__file__).parent.parent / "assets/Collie.icns").read_bytes()
     packaged = subprocess.check_output([contents / "MacOS/collie", "--version"],
                                        text=True, timeout=5).strip()
     assert packaged == f'collie {plist["CFBundleShortVersionString"]}'
