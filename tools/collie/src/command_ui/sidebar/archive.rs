@@ -1,5 +1,6 @@
 use std::{path::Path, sync::Arc};
 
+use super::pt;
 use collie::hq::Agent;
 use rune::{El, GrowthSpec, Tx, col, el, row, text};
 
@@ -86,7 +87,7 @@ fn item(s: &State, agent: &Agent, now: u64, show_folder: bool) -> El {
         .child(
             text("▱")
                 .w(14.0)
-                .font(font(12.0, 600.0).mono())
+                .font(font(pt(12.0), 600.0).mono())
                 .color(color(theme::MUTED)),
         )
         .child(
@@ -96,7 +97,7 @@ fn item(s: &State, agent: &Agent, now: u64, show_folder: bool) -> El {
                 .gap(2.0)
                 .child(
                     text(&agent.title)
-                        .font(font(12.0, 500.0))
+                        .font(font(pt(12.0), 500.0))
                         .min_w(0.0)
                         .color(color(theme::MUTED))
                         .truncate()
@@ -116,7 +117,7 @@ fn item(s: &State, agent: &Agent, now: u64, show_folder: bool) -> El {
                             } else {
                                 &detail
                             })
-                            .font(font(10.0, 450.0))
+                            .font(font(pt(10.0), 450.0))
                             .color(color(theme::MUTED))
                             .grow(1.0)
                             .min_w(0.0)
@@ -124,7 +125,7 @@ fn item(s: &State, agent: &Agent, now: u64, show_folder: bool) -> El {
                         )
                         .children(age.map(|age| {
                             text(age)
-                                .font(font(10.0, 500.0).mono())
+                                .font(font(pt(10.0), 500.0).mono())
                                 .color(color(theme::MUTED))
                         })),
                 ),
@@ -156,7 +157,7 @@ pub(super) fn view(s: &State) -> Option<El> {
         .child(
             text(if open { "▾" } else { "▸" })
                 .w(14.0)
-                .font(font(11.0, 650.0))
+                .font(font(pt(11.0), 650.0))
                 .color(color(theme::MUTED)),
         )
         .child(label(format!("Archived · {count}")).min_w(0.0).truncate())

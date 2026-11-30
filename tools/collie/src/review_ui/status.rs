@@ -175,7 +175,7 @@ impl PullStatus {
 /// its radius: a corner can round by at most half a box's shorter side, so a box half
 /// the dot's width could never draw a round half.
 fn split_mark(key: &str, news: &str, verdict: &str) -> El {
-    const HALF: f32 = 4.5;
+    const HALF: f32 = 5.0;
     const GAP: f32 = 1.5;
     let side = |part: &str, tone: &str, left: bool| {
         let widths = if left {

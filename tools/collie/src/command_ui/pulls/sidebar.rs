@@ -1,3 +1,4 @@
+use crate::command_ui::sidebar::pt;
 use collie::{
     backend::Target,
     review::{Overview, Pull},
@@ -19,7 +20,7 @@ use super::{
 pub(in crate::command_ui) const SIDEBAR_ROW: &str = "sidebar-pr/";
 pub(in crate::command_ui) const SIDEBAR_MORE: &str = "sidebar-pr-more/";
 const SIDEBAR_LIMIT: usize = 4;
-const ROW_HEIGHT: f32 = 23.0;
+const ROW_HEIGHT: f32 = pt(23.0);
 const ROW_GAP: f32 = 1.0;
 
 struct Entry<'a> {
@@ -130,12 +131,12 @@ pub(in crate::command_ui) fn sidebar_rows(s: &State, target: &Target) -> Option<
                 )
                 .child(
                     text(format!("#{reference}"))
-                        .font(font(10.0, 550.0).mono())
+                        .font(font(pt(10.0), 550.0).mono())
                         .color(color(theme::LINK)),
                 )
                 .child(
                     text(title)
-                        .font(font(11.0, 500.0))
+                        .font(font(pt(11.0), 500.0))
                         .color(color(theme::TEXT))
                         .grow(1.0)
                         .min_w(0.0)

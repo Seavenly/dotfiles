@@ -10,9 +10,9 @@ use crate::State;
 
 /// An agent row with its second line (an approval, a wait, a background view). Agent rows
 /// move with Alt-Up and Alt-Down (`key`); there is no pointer reordering.
-pub(super) const ROW_HEIGHT: f32 = 36.0;
+pub(super) const ROW_HEIGHT: f32 = super::sidebar::pt(36.0);
 /// An agent row with only its title line, as most are.
-pub(super) const LINE_HEIGHT: f32 = 24.0;
+pub(super) const LINE_HEIGHT: f32 = super::sidebar::pt(24.0);
 pub(super) const ROW_GAP: f32 = 2.0;
 
 pub(super) fn manually_ordered(s: &State, tab: &Tab<'_>) -> bool {

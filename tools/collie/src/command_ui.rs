@@ -1138,9 +1138,11 @@ pub(crate) fn panel_icon(button: El, left: bool, shown: bool) -> El {
         .child(rune::canvas(icon).size(16.0, 15.0))
 }
 
+use sidebar::pt;
+
 fn section(title: &str) -> El {
     text(title)
-        .font(font(12.0, 650.0))
+        .font(font(pt(12.0), 650.0))
         .color(color(theme::TEXT))
 }
 
@@ -1153,7 +1155,7 @@ fn group_text(title: &str, count: Option<usize>, tone: &str) -> El {
         .items_center()
         .child(
             text(title)
-                .font(font(11.0, 650.0))
+                .font(font(pt(11.0), 650.0))
                 .color(color(tone))
                 .min_w(0.0)
                 .shrink()
@@ -1162,7 +1164,7 @@ fn group_text(title: &str, count: Option<usize>, tone: &str) -> El {
         )
         .children(count.map(|count| {
             text(count.to_string())
-                .font(font(10.0, 550.0))
+                .font(font(pt(10.0), 550.0))
                 .color(color("#929cb0"))
         }))
 }
@@ -1230,7 +1232,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
             .child(
                 text(&space.label)
                     .color(color(if current { "#f2f5fc" } else { "#c5cedd" }))
-                    .font(font(12.0, if current { 650.0 } else { 500.0 }))
+                    .font(font(pt(12.0), if current { 650.0 } else { 500.0 }))
                     .truncate()
                     .grow(1.0),
             );
@@ -1297,7 +1299,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
             .children((needs > 0).then(|| {
                 let verb = if needs == 1 { "needs" } else { "need" };
                 text(format!("{needs} {verb} you"))
-                    .font(font(10.0, 600.0))
+                    .font(font(pt(10.0), 600.0))
                     .color(color(Group::NeedsYou.tone()))
             }))
         };
@@ -1361,7 +1363,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
         .child(section("Agents"))
         .child(
             text(task_count.to_string())
-                .font(font(11.0, 500.0).mono())
+                .font(font(pt(11.0), 500.0).mono())
                 .color(color(theme::MUTED)),
         );
     let agents = col()

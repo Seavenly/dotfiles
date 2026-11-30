@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use super::sidebar::pt;
 use collie::{
     backend::Target,
     hq::{Provider, Question},
@@ -14,10 +15,10 @@ use crate::{
     ui::{color, font, relative_age},
 };
 
-const AGE_WIDTH: f32 = 28.0;
+const AGE_WIDTH: f32 = pt(28.0);
 // The shortcut number and status mark columns at the start of an agent row.
-const NUMBER_WIDTH: f32 = 10.0;
-const MARK_WIDTH: f32 = 14.0;
+const NUMBER_WIDTH: f32 = pt(10.0);
+const MARK_WIDTH: f32 = pt(14.0);
 
 fn signal(tab: &Tab<'_>) -> Option<String> {
     if tab.questions.oldest.is_some() {
@@ -90,7 +91,7 @@ fn pull_cue(target: &Target, tab: &Tab<'_>) -> Option<El> {
         let remaining = tab.pulls.open_count - description.len();
         marks = marks.child(
             text(format!("+{remaining}"))
-                .font(font(9.0, 500.0).mono())
+                .font(font(pt(9.0), 500.0).mono())
                 .color(color(theme::MUTED)),
         );
         description.push(format!("{remaining} more open pull requests"));
@@ -108,7 +109,7 @@ fn pull_cue(target: &Target, tab: &Tab<'_>) -> Option<El> {
             .on_press_tx(move |s: &mut State, tx| {
                 super::pulls::preview_task(s, target.clone(), tx);
             })
-            .h(14.0)
+            .h(pt(14.0))
             .px(2.0)
             .items_center()
             .radius(3.0)
@@ -332,11 +333,11 @@ pub(super) fn compact(
     let target = tab.id();
     let current = tab.is_current(s);
     let title = description(tab, signal(tab).as_deref(), pull_ref(&tab.pulls).as_ref());
-    let cue = question_cue(&target, tab, 9.5);
+    let cue = question_cue(&target, tab, pt(9.5));
     let request = tab
         .questions
         .latest_approval
-        .map(|question| approval_preview(&target, question, 9.5));
+        .map(|question| approval_preview(&target, question, pt(9.5)));
     let show_review_label = request.is_none();
     let mut card = col()
         .key(format!("block/{}", target.block))
@@ -366,7 +367,7 @@ pub(super) fn compact(
                 .child(
                     text(tab.title())
                         .key(format!("compact-task-title/{}", tab.block.block_id))
-                        .font(font(10.0, 600.0))
+                        .font(font(pt(10.0), 600.0))
                         .color(title_color(tab, current))
                         .grow(1.0)
                         .min_w(0.0)
@@ -376,7 +377,7 @@ pub(super) fn compact(
                 .children(shortcut.map(|number| {
                     text(number.to_string())
                         .key(format!("compact-task-number/{}", tab.block.block_id))
-                        .font(font(9.0, 550.0).mono())
+                        .font(font(pt(9.0), 550.0).mono())
                         .color(color(theme::MUTED))
                 })),
         )
@@ -388,21 +389,21 @@ pub(super) fn compact(
                 .child(status_mark(
                     tab,
                     state_color(tab, current, theme::MUTED),
-                    8.0,
-                    text(marker(tab.group)).font(font(10.0, 650.0).mono()),
+                    pt(8.0),
+                    text(marker(tab.group)).font(font(pt(10.0), 650.0).mono()),
                 ))
                 .children(tab.provider.map(|provider| {
                     text(match provider {
                         Provider::Claude => "Cl",
                         Provider::Codex => "Cx",
                     })
-                    .font(font(9.0, 600.0).mono())
+                    .font(font(pt(9.0), 600.0).mono())
                     .color(color(theme::MUTED))
                 }))
                 .children(request)
                 .children(tab.review_pr.filter(|_| show_review_label).map(|key| {
                     text("Review")
-                        .font(font(9.0, 600.0))
+                        .font(font(pt(9.0), 600.0))
                         .color(color(theme::BLOCKED))
                         .help(key)
                 })),
@@ -442,8 +443,8 @@ pub(super) fn view(
     let indicator = status_mark(
         tab,
         state_color(tab, current, "#8390a5"),
-        11.0,
-        text(marker(tab.group)).font(font(12.0, 650.0).mono()),
+        pt(11.0),
+        text(marker(tab.group)).font(font(pt(12.0), 650.0).mono()),
     )
     .w(MARK_WIDTH);
     let age = approval
@@ -457,7 +458,7 @@ pub(super) fn view(
         .key(format!("task-title/{target_id}"))
         .w_full()
         .min_w(0.0)
-        .font(font(12.0, if current { 650.0 } else { 550.0 }))
+        .font(font(pt(12.0), if current { 650.0 } else { 550.0 }))
         .color(title_color(tab, current))
         .truncate()
         .help_when_truncated(row_title);
@@ -480,7 +481,7 @@ pub(super) fn view(
         let mut status = row().w(0.0).grow(1.0).min_w(0.0).gap(6.0).items_center();
         let reason = signal.as_deref().filter(|_| tab.questions.oldest.is_none());
         if let Some(question) = approval {
-            status = status.child(approval_preview(&target, question, 10.5));
+            status = status.child(approval_preview(&target, question, pt(10.5)));
         } else if let Some(reason) = reason {
             let tone = if tab.group == Some(Group::NeedsYou) {
                 theme::BLOCKED
@@ -490,7 +491,7 @@ pub(super) fn view(
             status = status.child(
                 text(reason)
                     .key(format!("task-attention/{}", tab.block.block_id))
-                    .font(font(10.5, 500.0))
+                    .font(font(pt(10.5), 500.0))
                     .color(color(tone))
                     .min_w(0.0)
                     .grow(1.0)
@@ -504,7 +505,7 @@ pub(super) fn view(
         {
             status = status.child(
                 text(caption)
-                    .font(font(10.0, 500.0))
+                    .font(font(pt(10.0), 500.0))
                     .color(color(theme::MUTED))
                     .grow(1.0)
                     .min_w(0.0)
@@ -526,7 +527,7 @@ pub(super) fn view(
             text(&age)
                 .key(format!("task-age/{target_id}"))
                 .label(format!("{state} · {age}"))
-                .font(font(10.0, 450.0).mono())
+                .font(font(pt(10.0), 450.0).mono())
                 .color(color(theme::MUTED))
         });
         let columns = sidebar_width >= 230.0 && !prioritize_request;
@@ -540,7 +541,7 @@ pub(super) fn view(
             .child(column(NUMBER_WIDTH, shortcut.map(number)))
             .children(indicator.take())
             .child(contents.w(0.0).grow(1.0))
-            .children(question_cue(&target, tab, 10.5))
+            .children(question_cue(&target, tab, pt(10.5)))
             .children(pulls)
             .children(link.take())
             .children(if columns {
@@ -633,7 +634,11 @@ fn task_link(target: &Target, epic: Option<(&str, String)>, review: Option<&str>
                 .help(progress)
                 .hover(color("#3b4966"))
                 .fill(color("#303750"))
-                .child(text("Epic").font(font(9.0, 650.0)).color(color("#c7cfff")))
+                .child(
+                    text("Epic")
+                        .font(font(pt(9.0), 650.0))
+                        .color(color("#c7cfff")),
+                )
                 .on_press_tx(move |s: &mut State, tx| s.show_epic_at(&epic, tx)),
         );
     }
@@ -647,7 +652,7 @@ fn task_link(target: &Target, epic: Option<(&str, String)>, review: Option<&str>
             .fill(color(theme::CHROME))
             .child(
                 text("Review")
-                    .font(font(9.0, 650.0))
+                    .font(font(pt(9.0), 650.0))
                     .color(color(theme::ACCENT)),
             )
             .on_press_tx(move |s: &mut State, tx| {

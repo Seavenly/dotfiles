@@ -15,12 +15,21 @@ pub(super) const SPACES: &str = "command-spaces-scroll";
 pub(super) const SPACES_DISCLOSURE: &str = "collapse-spaces";
 pub(super) const SETTLED: &str = "fold-settled";
 pub(super) const AGENTS: &str = "command-agents-scroll";
-pub(super) const HEADER: f32 = 28.0;
+/// How much larger the sidebar's type and rows are than Collie's base sizes: its titles
+/// read a little larger than the terminal's text, as Herdr's do, rather than smaller.
+/// Every sidebar size goes through `pt`, so they grow together.
+pub(in crate::command_ui) const SCALE: f32 = 1.125;
+
+pub(in crate::command_ui) const fn pt(size: f32) -> f32 {
+    size * SCALE
+}
+
+pub(super) const HEADER: f32 = pt(28.0);
 pub(super) const FOOTER: f32 = 42.0;
-pub(super) const SPACE_ROW: f32 = 28.0;
-pub(super) const SHELL_ROW: f32 = 23.0;
-pub(super) const GROUP_ROW: f32 = 23.0;
-pub(super) const COMPACT_ROW: f32 = 34.0;
+pub(super) const SPACE_ROW: f32 = pt(28.0);
+pub(super) const SHELL_ROW: f32 = pt(23.0);
+pub(super) const GROUP_ROW: f32 = pt(23.0);
+pub(super) const COMPACT_ROW: f32 = pt(34.0);
 const INSET: f32 = 8.0;
 pub(super) const MIN_AGENT_PANE_HEIGHT: f32 = HEADER + INSET * 2.0 + GROUP_ROW;
 const WINDOW_LIMIT: usize = 32;
@@ -244,7 +253,7 @@ pub(super) fn space_avatar(label: &str) -> El {
         .fill(color(accent))
         .child(
             text(initial)
-                .font(font(11.0, 650.0))
+                .font(font(pt(11.0), 650.0))
                 .color(color("#f4f6fb")),
         )
 }
@@ -296,17 +305,17 @@ pub(super) fn spaces_disclosure(s: &State, count: usize, compact: bool) -> El {
         })
         .child(
             text(if collapsed { "▸" } else { "▾" })
-                .font(font(11.0, 600.0))
+                .font(font(pt(11.0), 600.0))
                 .color(color(theme::MUTED)),
         )
         .child(
             text("Spaces")
-                .font(font(if compact { 10.0 } else { 12.0 }, 650.0))
+                .font(font(pt(if compact { 10.0 } else { 12.0 }), 650.0))
                 .color(color(theme::TEXT)),
         )
         .children((!compact).then(|| {
             text(count.to_string())
-                .font(font(11.0, 500.0).mono())
+                .font(font(pt(11.0), 500.0).mono())
                 .color(color(theme::MUTED))
         }))
 }
@@ -344,7 +353,7 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>) -> Option<El> {
             .child(space_avatar(&space.label))
             .child(
                 text(&space.label)
-                    .font(font(10.0, 550.0))
+                    .font(font(pt(10.0), 550.0))
                     .color(color(theme::TEXT))
                     .grow(1.0)
                     .min_w(0.0)
@@ -408,7 +417,7 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>) -> Option<El> {
     let rail_title = |title: &str| {
         row().w_full().h(28.0).center().child(
             text(title)
-                .font(font(10.0, 650.0))
+                .font(font(pt(10.0), 650.0))
                 .color(color(theme::MUTED)),
         )
     };
