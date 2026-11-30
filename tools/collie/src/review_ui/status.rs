@@ -60,6 +60,8 @@ enum Verdict {
     YourReview,
     Approved,
     ShadowApproved,
+    /// GitHub counts the PR approved, but only bots approved it.
+    BotApproved,
     Open,
 }
 
@@ -72,6 +74,9 @@ impl Verdict {
             Self::YourReview => theme::ACCENT,
             Self::Approved => theme::DONE,
             Self::ShadowApproved => theme::IRIS,
+            // Herdr colours any approval GitHub counts as approved; its words say a bot
+            // gave it, so a human approval still reads differently.
+            Self::BotApproved => theme::DONE,
             Self::Open => theme::PINE,
         }
     }
@@ -82,6 +87,7 @@ impl Verdict {
             Self::Draft => ("Draft", "Draft ", theme::MUTED),
             Self::Approved => ("Approved", "✓ ", self.tone()),
             Self::ShadowApproved => ("Shadow approved", "", self.tone()),
+            Self::BotApproved => ("Bot approved", "", self.tone()),
             Self::YourReview => ("Needs review", "", self.tone()),
             Self::Open => ("In review", "", self.tone()),
         }
@@ -124,6 +130,8 @@ impl PullStatus {
             Verdict::Approved
         } else if pull.labels.names.iter().any(|label| shadow_approved(label)) {
             Verdict::ShadowApproved
+        } else if pull.decision == "APPROVED" {
+            Verdict::BotApproved
         } else {
             Verdict::Open
         };
@@ -243,7 +251,10 @@ mod tests {
         let mut pull = pull();
         pull.signals.human_approval = Some(false);
         pull.labels.names.push("Shadow Approval Pending".into());
-        assert!(PullStatus::new(&pull).parts()[1].is_none());
+        assert_eq!(
+            PullStatus::new(&pull).parts()[1].as_ref().unwrap().text,
+            "Bot approved"
+        );
         pull.labels.names.push("ShAdOw-approved".into());
         assert_eq!(
             PullStatus::new(&pull).parts()[1].as_ref().unwrap().text,

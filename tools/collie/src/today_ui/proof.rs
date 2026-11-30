@@ -1723,9 +1723,11 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         return Ok(());
     }
     wait(rt, |s| brief_ready(s, Format::Json)).context("Loading current Today brief")?;
+    // The tab keeps its count while Today is open, so selecting it doesn't resize the
+    // tab and move the ones after it.
     ensure!(
-        rt.find("today-remaining-count").is_none(),
-        "Today duplicated its own triage count"
+        rt.find("today-remaining-count").is_some(),
+        "Today's tab dropped its triage count while selected"
     );
     if editor_case.as_deref() == Some("focus") {
         return prove_delayed_editor(rt, dir);

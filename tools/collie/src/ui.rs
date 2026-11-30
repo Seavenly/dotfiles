@@ -314,12 +314,16 @@ pub(super) fn workspace_pane(content: El) -> El {
     content.radius(6.0).border(1.0, color(theme::BORDER))
 }
 
-fn inset_workspace(content: El, vertical: f32) -> El {
+/// The panels sit `inset` in from every window edge, the same as the gap between two
+/// panels, so a frame of equal width goes all round the window, as in Herdr. A short
+/// window's hairline inset stays top and bottom only, leaving its width to the panels.
+fn inset_workspace(content: El, inset: f32) -> El {
     col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .py(vertical)
+        .py(inset)
+        .px(if inset >= 1.0 { inset } else { 0.0 })
         .child(content)
 }
 
@@ -748,7 +752,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let (width, height) = cx
         .layout_with("root", |rect| (rect[2], rect[3]))
         .unwrap_or((1360.0, 840.0));
-    let workspace_inset = if height >= 720.0 { 4.0 } else { 0.5 };
+    let workspace_inset = if height >= 720.0 {
+        f32::from(crate::pane_resize::DIVIDER_THICKNESS)
+    } else {
+        0.5
+    };
     app(s, width, workspace_inset, cx.titlebar_inset())
         .on_layout_tx(crate::command_ui::pane_sizes::layout)
         .on_window_focus(|s: &mut State, focused, tx| {
