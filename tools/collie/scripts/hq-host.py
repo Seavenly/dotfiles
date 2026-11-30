@@ -56,6 +56,7 @@ import hq_conversations
 import hq_epic
 import hq_pins
 import hq_task_attention
+import hq_turn_briefs
 
 REVIEW_DEPTHS = ("walkthrough", "quick", "detailed", "feedback")
 
@@ -195,6 +196,7 @@ def initialize_db(connection):
         """)
         hq_today.migrate(connection)
         hq_brief.migrate(connection)
+        hq_turn_briefs.migrate(connection)
         hq_conversations.migrate(connection)
         hq_activity.migrate(connection)
         if "id" not in {row["name"] for row in connection.execute("PRAGMA table_info(waits)")}:
@@ -296,10 +298,11 @@ def terminal_address():
     return address_from_block(os.environ.get("REX_SESSION"), os.environ.get("REX_BLOCK"))
 
 
-def question(db, body, key, kind="question", review=None, details=None, notify=False, hook_owner=None):
+def question(db, body, key, kind="question", review=None, details=None, notify=False, hook_owner=None,
+             address=None):
     if not body.strip() or len(body) > 8192 or (key is not None and (not key.strip() or len(key) > 512)):
         raise ValueError("Supply a question of 1–8192 characters and an event key of 1–512 characters.")
-    session, block = terminal_address()
+    session, block = address or terminal_address()
     hq_task_attention.lock(db)
     agent = hq_task_attention.owner_id(db, (session, block))
     pending_owner = hq_task_attention.hook_identity(*hook_owner) if hook_owner and agent is None else None
@@ -383,6 +386,13 @@ def provider_question(data, field):
         if options:
             groups.append({"heading": heading[:1024] if len(prompts) > 1 else "", "options": options})
     return "\n".join(body for body, _ in prompts)[:8192], {"context": "", "groups": groups} if groups else None
+
+
+def conversation_address(db, conversation):
+    """The terminal of the live HQ session that runs a Claude or Codex conversation ID."""
+    row = db.execute("SELECT session, block FROM agent_sessions WHERE id = ?",
+                     (tracked_agent(db, conversation),)).fetchone()
+    return row["session"], row["block"]
 
 
 def tracked_agent(db, conversation):
@@ -514,16 +524,37 @@ def begin_agent_turn(db, provider, conversation, address, turn=None):
     return started
 
 
-def finish_agent_turn(db, provider, conversation, address, *, interrupted, turn=None, reply=None):
+def finish_agent_turn(db, provider, conversation, address, *, interrupted, turn=None, reply=None,
+                      transcript=None):
     revision = hq_activity.finished(db, provider, conversation, address, interrupted=interrupted,
                                     turn=turn, reply=reply)
     if revision is not None:
+        # The cards found in the reply's text show at once; a turn brief, when one is
+        # configured, replaces them with what a small model reads in the session.
+        hq_turn_briefs.request(db, provider, conversation, address, revision, transcript)
         prefix = f"reply:{provider}:{conversation}:{revision}:"
         for ask in hq_activity.reply_questions(reply):
             fingerprint = hashlib.sha256((f"#{ask.ref}" if ask.ref else ask.text).casefold().encode()).hexdigest()
             details = {"context": "", "groups": [], "recommendation": ask.recommendation} if ask.recommendation else None
             question(db, ask.body, prefix + fingerprint, kind="reply", details=details, notify=True,
                      hook_owner=(provider, conversation))
+
+
+def land_turn_brief(db, job, brief):
+    """Replace a turn's reply cards with its brief's asks."""
+    address = (job["session"], job["block"])
+    prefix = f"reply:{job['provider']}:{job['conversation']}:{job['revision']}:"
+    shown = db.execute("""
+        SELECT count(*) AS n FROM hook_questions WHERE session = ? AND block = ?
+            AND substr(event_key, 1, ?) = ? AND resolved IS NULL
+    """, (*address, len(prefix), prefix)).fetchone()["n"]
+    resolve_prompts(db, address, prefix)
+    for ask in brief["asks"]:
+        body, details = hq_turn_briefs.card(ask)
+        fingerprint = hashlib.sha256((f"#{ask['ref']}" if ask["ref"] else body).casefold().encode()).hexdigest()
+        # The reply's own cards already alerted; a brief that finds asks they missed does.
+        question(db, body, f"{prefix}brief:{fingerprint}", kind="reply", details=details,
+                 notify=shown == 0, hook_owner=(job["provider"], job["conversation"]), address=address)
 
 
 def claude_hook(db):
@@ -554,7 +585,8 @@ def claude_hook(db):
                 hq_activity.link_review_request(db, root, "claude", identity, address, payload.get("prompt"))
         else:
             finish_agent_turn(db, "claude", identity, address, interrupted=event == "SessionEnd",
-                              reply=payload.get("last_assistant_message"))
+                              reply=payload.get("last_assistant_message"),
+                              transcript=payload.get("transcript_path"))
             if event == "SessionEnd":
                 resolve_prompts(db, address, f"claude:{identity}:")
         return
@@ -806,6 +838,12 @@ def register_agent(db, provider, payload, background_viewer=False):
             WHERE session = ? AND block = ? AND provider = ? AND pr = ? AND agent IS NULL
         """, (provider, agent_id, session, block, provider, review_pr))
     db.execute("DELETE FROM review_launches WHERE session = ? AND block = ?", (session, block))
+    # A resumed conversation, such as one moved from Herdr, gets a brief of the reply it
+    # ended on, so what it asked before is in Collie before its next turn.
+    if payload.get("source") == "resume":
+        current = db.execute("SELECT revision FROM agent_activity WHERE agent = ?", (agent,)).fetchone()
+        hq_turn_briefs.request(db, provider, agent_id, address, current["revision"] if current else 0,
+                               payload.get("transcript_path"))
 
 
 def executable(name):
@@ -2404,6 +2442,15 @@ def agent_attention(db, inventory, now, *, live=False, archive=False, before=Non
                     WHERE t.agent = a.id ORDER BY t.opened DESC LIMIT 1)
             END AS review_pr,
             CASE
+                -- What the agent published itself, unless a turn brief is newer; then the
+                -- brief, unless the last reply is newer than it (its own brief is coming).
+                WHEN s.agent IS NOT NULL AND (b.agent IS NULL OR s.updated >= b.written) THEN json_object(
+                    'summary', s.summary, 'decisions', json(s.decisions), 'updated', s.updated
+                )
+                WHEN b.agent IS NOT NULL AND (r.agent IS NULL OR b.written >= r.updated) THEN json_object(
+                    'summary', b.standing, 'decisions', json(b.decisions), 'updated', b.written,
+                    'source', 'brief'
+                )
                 WHEN s.agent IS NOT NULL THEN json_object(
                     'summary', s.summary, 'decisions', json(s.decisions), 'updated', s.updated
                 )
@@ -2435,6 +2482,7 @@ def agent_attention(db, inventory, now, *, live=False, archive=False, before=Non
             ) ELSE '[]' END AS closed_requests
         FROM agent_sessions a LEFT JOIN agent_activity p ON p.agent = a.id
         LEFT JOIN agent_standing s ON s.agent = a.id
+        LEFT JOIN turn_briefs b ON b.agent = a.id
         LEFT JOIN agent_last_reply r ON r.agent = a.id
         {selection}
     """, params).fetchall()
@@ -3177,6 +3225,8 @@ def serve(root, port):
         server.waits.start()
         server.briefs = hq_brief.Service(lambda: open_db(root), lambda data: launch_agent(root, data), rex_call)
         server.briefs.start()
+        server.turn_briefs = hq_turn_briefs.Service(lambda: open_db(root), land_turn_brief)
+        server.turn_briefs.start()
         print(f"HQ listening on 127.0.0.1:{server.server_port}", flush=True)
         server.serve_forever()
 
@@ -3220,10 +3270,12 @@ def main():
     until.add_argument("--until-cleared", action="store_true")
     until.add_argument("--until", metavar="TIME", help="duration or local time on the Rex host")
     wait.add_argument("note")
+    wait.add_argument("--conversation", metavar="ID", help="the tracked conversation, not this terminal's")
     pr_wait = commands.add_parser("wait-pr", help="park this terminal until a GitHub PR event")
     pr_wait.add_argument("pr")
     pr_wait.add_argument("--for", dest="condition", choices=hq_wait.CONDITIONS, default="approval")
     pr_wait.add_argument("--note", default="")
+    pr_wait.add_argument("--conversation", metavar="ID", help="the tracked conversation, not this terminal's")
     commands.add_parser("show-wait", help="show this terminal's current wait")
     commands.add_parser("clear-wait", help="clear this terminal's wait")
     commands.add_parser("report-dir", help="print the directory in which to write index.html and assets")
@@ -3390,11 +3442,13 @@ def main():
                 raise ValueError("This terminal has no live Claude or Codex session.")
             rename_agent(db, agent, args.name)
         elif args.command == "wait":
-            save_agent_wait(db, terminal_address(), args.note, seconds=args.seconds, when=args.until,
+            address = conversation_address(db, args.conversation) if args.conversation else terminal_address()
+            save_agent_wait(db, address, args.note, seconds=args.seconds, when=args.until,
                             manual=args.until_cleared)
         elif args.command == "wait-pr":
             pr = hq_wait.reference(args.pr, Path.cwd())
-            save_agent_wait(db, terminal_address(), args.note, pr=pr, condition=args.condition)
+            address = conversation_address(db, args.conversation) if args.conversation else terminal_address()
+            save_agent_wait(db, address, args.note, pr=pr, condition=args.condition)
         elif args.command == "show-wait":
             wait = db.execute("SELECT * FROM active_waits WHERE session = ? AND block = ?", terminal_address()).fetchone()
             if wait is None:

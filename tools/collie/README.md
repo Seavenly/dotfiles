@@ -132,8 +132,9 @@ argument inside a Herdr terminal to move that conversation. Inside Claude,
 conversation is moved only with `--wait`, after its turn ends. If any step
 fails before Claude resumes in Rex, the Herdr terminal stays as it was.
 
-The conversation keeps the name Herdr lists it under, its tab's name, and a
-later Claude title won't replace it. The pull requests Herdr shows for it are
+The conversation keeps the name Herdr lists it under, and a later Claude title
+won't replace it. A Herdr wait on the tab, until a time or until cleared, becomes
+the same wait in Collie. The pull requests Herdr shows for it are
 linked in Collie, less any you hid in Herdr. An epic it drives needs nothing
 copied: Collie reads the same epic run, which names the conversation.
 
@@ -671,7 +672,34 @@ from provider dialogs and handwritten asks have their own lifecycle.
 **Where it stands** shows the summary and decisions published with
 `collie-hq update-task`. When no summary has been published, it shows a
 short excerpt from the provider's latest completed reply. The host keeps at
-most 60 reply excerpts and makes no extra model calls. In **All** scope,
+most 60 reply excerpts.
+
+### Turn briefs
+
+With turn briefs on, a small model reads each Claude turn once it ends and
+writes what you need to get back into the session: where it stands, the calls
+the agent made on its own that you may want to veto, and what it asks you, each
+question with the context, options and recommendation that make it answerable.
+Its questions replace the cards found in the reply's text, and its summary and
+decisions show under **Where it stands** until the agent publishes a newer one.
+A conversation resumed in Collie, such as one moved from Herdr, gets a brief of
+the reply it ended on. Turn them on in `turn-briefs.json` in the Rex host's
+Collie configuration directory:
+
+```json
+{
+  "enabled": true,
+  "provider": "claude",
+  "model": "claude-haiku-5-5",
+  "effort": "low"
+}
+```
+
+`provider` is `claude` (the default, Claude Haiku at low effort) or `codex`,
+which runs a GPT model through `codex exec` and needs `model`. Briefs run one at
+a time on your own Claude Code or Codex login, with no tools, settings files,
+hooks or saved session, and a failed brief is tried again after ten minutes.
+HQ logs each one to its log. In **All** scope,
 **Catch up** shows other live tasks with updates. Updates follow their
 Claude or Codex conversation through archive and resume. Use
 `collie-hq update-task --clear` to remove the published summary and excerpt.
