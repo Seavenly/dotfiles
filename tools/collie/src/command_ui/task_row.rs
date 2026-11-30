@@ -488,10 +488,24 @@ pub(super) fn view(
             } else {
                 theme::MUTED
             };
+            // A wait's note reads as what the task is blocked on, as in Herdr: "waiting on"
+            // in the group's colour, quieter for a wait that ends at a time still ahead.
+            if tab.group == Some(Group::Waiting) && tab.wait.is_some() {
+                status = status.child(
+                    text("waiting on")
+                        .key(format!("task-waiting-on/{}", tab.block.block_id))
+                        .font(font(pt(10.5), 600.0))
+                        .color(color(if tab.scheduled_hold() {
+                            theme::QUIET
+                        } else {
+                            Group::Waiting.tone()
+                        })),
+                );
+            }
             status = status.child(
                 text(reason)
                     .key(format!("task-attention/{}", tab.block.block_id))
-                    .font(font(pt(10.5), 500.0))
+                    .font(font(pt(10.5), 400.0))
                     .color(color(tone))
                     .min_w(0.0)
                     .grow(1.0)
