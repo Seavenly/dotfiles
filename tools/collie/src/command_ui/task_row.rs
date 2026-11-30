@@ -15,10 +15,10 @@ use crate::{
     ui::{color, font, relative_age},
 };
 
-const AGE_WIDTH: f32 = pt(28.0);
+pub(in crate::command_ui) const AGE_WIDTH: f32 = pt(28.0);
 // The shortcut number and status mark columns at the start of an agent row.
-const NUMBER_WIDTH: f32 = pt(10.0);
-const MARK_WIDTH: f32 = pt(14.0);
+pub(in crate::command_ui) const NUMBER_WIDTH: f32 = pt(10.0);
+pub(in crate::command_ui) const MARK_WIDTH: f32 = pt(14.0);
 
 fn signal(tab: &Tab<'_>) -> Option<String> {
     if tab.questions.oldest.is_some() {

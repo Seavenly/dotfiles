@@ -1146,7 +1146,7 @@ fn section(title: &str) -> El {
         .color(color(theme::TEXT))
 }
 
-fn group_text(title: &str, count: Option<usize>, tone: &str) -> El {
+pub(in crate::command_ui) fn group_text(title: &str, count: Option<usize>, tone: &str) -> El {
     row()
         .h(sidebar::GROUP_ROW)
         .w_full()
