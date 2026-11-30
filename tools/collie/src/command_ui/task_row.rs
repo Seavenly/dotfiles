@@ -17,7 +17,9 @@ use crate::{
 
 pub(in crate::command_ui) const AGE_WIDTH: f32 = pt(28.0);
 // The shortcut number and status mark columns at the start of an agent row.
-pub(in crate::command_ui) const NUMBER_WIDTH: f32 = pt(10.0);
+// The number sits at the column's right, NUMBER_GAP clear of the status mark after it.
+pub(in crate::command_ui) const NUMBER_WIDTH: f32 = pt(14.0);
+const NUMBER_GAP: f32 = pt(4.0);
 pub(in crate::command_ui) const MARK_WIDTH: f32 = pt(14.0);
 
 fn signal(tab: &Tab<'_>) -> Option<String> {
@@ -305,21 +307,41 @@ const TURN: &[rune::Beat] = &[
 ];
 
 fn status_mark(tab: &Tab<'_>, tone: Color, diameter: f32, glyph: El) -> El {
-    if tab.group != Some(Group::Working) {
-        return glyph.color(tone);
+    // Drawn shapes, not glyphs: a font sets each glyph at its own height in the line, so
+    // ◆, ● and ○ never centred on the row's number beside them.
+    let box_ = || {
+        row()
+            .key(format!("task-mark/{}", tab.block.block_id))
+            .h(diameter + 4.0)
+            .center()
+    };
+    let dot = |size: f32| el().size(size, size).radius(size / 2.0);
+    match tab.group {
+        Some(Group::Working) => {
+            let ring = || el().size(diameter, diameter).radius(diameter / 2.0);
+            box_()
+                .key(format!("task-working/{}", tab.block.block_id))
+                .child(
+                    ring().border(2.0, tone.alpha(0.3)).child(
+                        ring()
+                            .border_sides([2.0, 0.0, 0.0, 0.0], tone)
+                            .sequence(rune::Sequence::new(TURN).repeating()),
+                    ),
+                )
+        }
+        // A square turned on its corner; its diagonal is about the ring's diameter.
+        Some(Group::NeedsYou) => box_().child(
+            el().size(diameter * 0.62, diameter * 0.62)
+                .radius(1.0)
+                .fill(tone)
+                .rotate(std::f32::consts::FRAC_PI_4),
+        ),
+        Some(Group::Done) => box_().child(dot(diameter * 0.62).fill(tone)),
+        Some(Group::Waiting | Group::Settled) => {
+            box_().child(dot(diameter * 0.72).border(1.5, tone))
+        }
+        None => glyph.color(tone),
     }
-    let ring = || el().size(diameter, diameter).radius(diameter / 2.0);
-    row()
-        .key(format!("task-working/{}", tab.block.block_id))
-        .h(diameter + 4.0)
-        .center()
-        .child(
-            ring().border(2.0, tone.alpha(0.3)).child(
-                ring()
-                    .border_sides([2.0, 0.0, 0.0, 0.0], tone)
-                    .sequence(rune::Sequence::new(TURN).repeating()),
-            ),
-        )
 }
 
 fn title_color(tab: &Tab<'_>, current: bool) -> Color {
@@ -578,7 +600,7 @@ pub(super) fn view(
             .min_w(0.0)
             .gap(5.0)
             .items_center()
-            .child(column(NUMBER_WIDTH, shortcut.map(number)))
+            .child(column(NUMBER_WIDTH, shortcut.map(number)).pr(NUMBER_GAP))
             .children(indicator.take())
             .child(contents.w(0.0).grow(1.0))
             .children(question_cue(&target, tab, pt(10.5)))

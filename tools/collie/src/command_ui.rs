@@ -1303,6 +1303,9 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
                     .color(color(Group::NeedsYou.tone()))
             }))
         };
+        if group > 0 {
+            agents = agents.child(el().h(order::GROUP_GAP));
+        }
         agents = agents.child(heading);
         if !section.folded {
             agents = task_rows(s, agents, section.tabs, &mut ordinal, now);

@@ -566,7 +566,7 @@ pub(super) fn spaces_height(
         + shells as f32 * (SHELL_ROW + 2.0);
     let wanted_agents = HEADER
         + INSET * 2.0
-        + groups.max(1) as f32 * (GROUP_ROW + order::ROW_GAP)
+        + groups.max(1) as f32 * (GROUP_ROW + order::ROW_GAP + order::GROUP_GAP)
         + agents as f32 * (order::ROW_HEIGHT + order::ROW_GAP)
         + archive_height;
     let keep_agents = wanted_agents

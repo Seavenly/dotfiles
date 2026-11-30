@@ -7,7 +7,7 @@ use rune::{El, GrowthSpec, Tx, col, el, row, text};
 use super::{AGENTS, CommandView, GROUP_ROW, pane_sizes};
 use crate::command_ui::{
     Group, group_text,
-    order::{LINE_HEIGHT, ROW_GAP},
+    order::{GROUP_GAP, LINE_HEIGHT, ROW_GAP},
     task_row::{AGE_WIDTH, MARK_WIDTH, NUMBER_WIDTH},
 };
 use crate::{
@@ -26,7 +26,7 @@ pub(super) fn wanted_height(s: &State) -> f32 {
     if count == 0 {
         return 0.0;
     }
-    let heading = ROW_GAP + GROUP_ROW;
+    let heading = GROUP_GAP + GROUP_ROW;
     if s.command.preferences.sidebar_archive_open {
         heading + ROW_GAP + count as f32 * HEIGHT + (count - 1) as f32 * ROW_GAP
     } else {
@@ -142,7 +142,7 @@ pub(super) fn view(s: &State) -> Option<El> {
     .expanded(open)
     .focusable(true)
     .on_press_tx(move |s: &mut State, tx| set_open(s, !open, tx));
-    let mut section = col().w_full().gap(ROW_GAP).pt(ROW_GAP).child(header);
+    let mut section = col().w_full().gap(ROW_GAP).pt(GROUP_GAP).child(header);
     if open {
         let now = unix_time();
         let show_folder = pane_sizes::width(s, pane_sizes::Pane::Sidebar) >= 230.0;
