@@ -810,6 +810,8 @@ In a PR patch, right-click a line number and choose **Copy link for report**.
 The same action in **Patch options** uses the highlighted line. Paste the
 fragment into the report's HTML `href`. Collie includes short source lines
 for verification when the link opens. Longer lines use the line number.
+The action also works in staged, unstaged, untracked, and pinned committed
+patches. Paste working-tree links into reports for the same checkout.
 
 Run `collie-hq report-patch-link` on the Rex host to generate links for
 agents or scripts. `--html` escapes the fragment for an HTML `href` attribute.

@@ -210,6 +210,14 @@ fn patch_path(value: &str) -> bool {
         && !value.split('/').any(|part| matches!(part, "" | "." | ".."))
 }
 
+fn patch_root(value: &str) -> bool {
+    value.len() <= 2048
+        && !value.chars().any(char::is_control)
+        && value.strip_prefix('/').is_some_and(|path| {
+            path.is_empty() || !path.split('/').any(|part| matches!(part, "" | "." | ".."))
+        })
+}
+
 fn valid_line_text(text: &str) -> bool {
     text.len() <= 320
         && !text.trim().is_empty()
@@ -217,6 +225,12 @@ fn valid_line_text(text: &str) -> bool {
             .chars()
             .any(|character| character.is_control() && character != '\t')
 }
+
+const PATCH_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
 
 pub(super) fn pull_line_href(
     pr: &str,
@@ -226,26 +240,80 @@ pub(super) fn pull_line_href(
     source: &str,
 ) -> Option<(String, bool)> {
     let pr = pull_reference(pr)?;
+    let prefix = format!(
+        "collie-review?pr={}",
+        utf8_percent_encode(&pr, PATCH_COMPONENT)
+    );
+    line_href(&prefix, file, line, old, source)
+}
+
+pub(super) fn worktree_line_href(
+    root: &str,
+    scope: &DiffScope,
+    file: &str,
+    line: u32,
+    old: bool,
+    source: &str,
+) -> Option<(String, bool)> {
+    if !patch_root(root) {
+        return None;
+    }
+    let (scope, commits) = match scope {
+        DiffScope::Staged
+        | DiffScope::Tracked { staged: true, .. }
+        | DiffScope::ReportFiles {
+            patch: ReportPatch::Staged,
+            ..
+        } => ("staged", None),
+        DiffScope::Unstaged
+        | DiffScope::Tracked { staged: false, .. }
+        | DiffScope::ReportFiles {
+            patch: ReportPatch::Unstaged,
+            ..
+        } => ("unstaged", None),
+        DiffScope::Untracked(_)
+        | DiffScope::ReportFiles {
+            patch: ReportPatch::Untracked,
+            ..
+        } if !old => ("untracked", None),
+        DiffScope::CommittedFile { base, head, .. }
+        | DiffScope::ReportFiles {
+            patch: ReportPatch::Committed { base, head },
+            ..
+        } if commit_id(base) && commit_id(head) => ("committed", Some((base, head))),
+        _ => return None,
+    };
+    let mut prefix = format!(
+        "collie-review?root={}&scope={scope}",
+        utf8_percent_encode(root, PATCH_COMPONENT),
+    );
+    if let Some((base, head)) = commits {
+        prefix.push_str(&format!("&base={base}&head={head}"));
+    }
+    line_href(&prefix, file, line, old, source)
+}
+
+fn line_href(
+    prefix: &str,
+    file: &str,
+    line: u32,
+    old: bool,
+    source: &str,
+) -> Option<(String, bool)> {
     if line == 0 || !patch_path(file) {
         return None;
     }
-    const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
-        .remove(b'-')
-        .remove(b'.')
-        .remove(b'_')
-        .remove(b'~');
     let side = if old { "old" } else { "new" };
     let mut fragment = format!(
-        "collie-review?pr={}&file={}&line={line}&side={side}",
-        utf8_percent_encode(&pr, COMPONENT),
-        utf8_percent_encode(file, COMPONENT),
+        "{prefix}&file={}&line={line}&side={side}",
+        utf8_percent_encode(file, PATCH_COMPONENT),
     );
     if fragment.len() > PATCH_LINK_LIMIT {
         return None;
     }
     let source = source.trim();
     let verification = valid_line_text(source)
-        .then(|| utf8_percent_encode(source, COMPONENT).to_string())
+        .then(|| utf8_percent_encode(source, PATCH_COMPONENT).to_string())
         .filter(|text| fragment.len() + "&text=".len() + text.len() <= PATCH_LINK_LIMIT);
     let verified = verification.is_some();
     if let Some(text) = verification {
@@ -352,14 +420,7 @@ impl PatchLink {
         }
         let patch = match (pr, root, scope.as_deref()) {
             (Some(pr), None, None) if base.is_none() && head.is_none() => Patch::Pull(pr),
-            (None, Some(root), Some(scope))
-                if root.len() <= 2048
-                    && !root.chars().any(char::is_control)
-                    && root.strip_prefix('/').is_some_and(|path| {
-                        path.is_empty()
-                            || !path.split('/').any(|part| matches!(part, "" | "." | ".."))
-                    }) =>
-            {
+            (None, Some(root), Some(scope)) if patch_root(&root) => {
                 let patch = match (scope, base, head) {
                     ("staged", None, None) => ReportPatch::Staged,
                     ("unstaged", None, None) => ReportPatch::Unstaged,
@@ -491,6 +552,86 @@ mod tests {
                 .unwrap();
         assert!(!verified && !long_line.contains("&amp;text="));
         assert!(super::pull_line_href("org/repo#42", "../outside", 1, false, "text").is_none());
+    }
+
+    #[test]
+    fn copied_worktree_line_href_keeps_the_snapshot_kind_and_pinned_commits() {
+        let root = "/work/café & notes";
+        let file = "src/line.rs";
+        let tracked = |staged| DiffScope::Tracked {
+            path: file.into(),
+            original: None,
+            staged,
+        };
+        let untracked = DiffScope::Untracked(file.into());
+        let base = "a".repeat(40);
+        let head = "b".repeat(40);
+        let group = DiffScope::ReportFiles {
+            paths: vec![file.into(), "src/other.rs".into()],
+            patch: super::ReportPatch::Committed {
+                base: base.clone(),
+                head: head.clone(),
+            },
+        };
+        let pinned = DiffScope::CommittedFile {
+            path: file.into(),
+            base,
+            head,
+        };
+        for (scope, expected, old) in [
+            (DiffScope::Staged, tracked(true), true),
+            (tracked(false), tracked(false), false),
+            (untracked.clone(), untracked, false),
+            (group, pinned, true),
+        ] {
+            let (href, verified) =
+                super::worktree_line_href(root, &scope, file, 8, old, "a && b").unwrap();
+            assert!(verified);
+            let fragment = href.trim_start_matches('#').replace("&amp;", "&");
+            let link = PatchLink::parse(&fragment).unwrap();
+            assert_eq!(
+                link.patch,
+                Patch::Worktree {
+                    root: root.into(),
+                    scope: expected
+                }
+            );
+            assert_eq!(link.line, Some(8));
+            assert_eq!(link.old, old);
+        }
+        assert!(
+            super::worktree_line_href(
+                root,
+                &DiffScope::Untracked(file.into()),
+                file,
+                1,
+                true,
+                "old"
+            )
+            .is_none()
+        );
+        assert!(
+            super::worktree_line_href(
+                "/work/../elsewhere",
+                &DiffScope::Staged,
+                file,
+                1,
+                false,
+                "text"
+            )
+            .is_none()
+        );
+        assert!(
+            super::worktree_line_href(
+                root,
+                &DiffScope::Branch("main".into()),
+                file,
+                1,
+                false,
+                "text"
+            )
+            .is_none()
+        );
     }
 
     #[test]

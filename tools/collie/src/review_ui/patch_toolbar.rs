@@ -553,7 +553,7 @@ fn copy(s: &State) -> Option<El> {
                     }
                 },
             )
-            .help("Copy an HTML href to this PR line"),
+            .help("Copy an HTML href to the selected line"),
             None,
         ));
     }

@@ -363,6 +363,39 @@ pub(crate) fn expand_worktree_context(
     wait(rt, |s| {
         s.review.gaps.source_revision().is_some() && s.review.file().is_some()
     })?;
+    let (changed, new_line) = rt
+        .state
+        .review
+        .file()
+        .unwrap()
+        .lines
+        .iter()
+        .enumerate()
+        .find_map(|(row, line)| {
+            (line.kind == collie::review_diff::Kind::Added).then_some((row, line.new?))
+        })
+        .context("Working-copy addition for a report")?;
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.update(|s, tx| {
+        s.review.highlight = Some(changed);
+        s.review.reveal(tx);
+    });
+    step(rt);
+    context_line(rt, &format!("diff-new-line/{new_line}"))?;
+    rt.resolve_popup(Some("copy-report-link"))
+        .context("A tracked worktree line should offer a link for a report")?;
+    let fragment = clipboard
+        .text()
+        .context("Missing working-copy report link")?;
+    ensure!(
+        fragment.starts_with("#collie-review?root=")
+            && fragment.contains("&amp;scope=unstaged")
+            && fragment.contains(&format!("&amp;line={new_line}&amp;side=new"))
+            && fragment.contains("&amp;text="),
+        "A worktree report link should keep its exact root, scope, line, side and source"
+    );
+    rt.update(|s, _| s.review.highlight = None);
     let review = &rt.state.review;
     let file = review.file;
     let (index, gap) = review

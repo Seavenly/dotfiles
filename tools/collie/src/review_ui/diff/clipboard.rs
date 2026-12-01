@@ -436,13 +436,14 @@ impl LineAddress {
 
     fn report_href(self, r: &ReviewState) -> Option<(String, bool)> {
         let (path, number, line) = self.line(r)?;
-        crate::reports::pull_line_href(
-            r.selection_key()?,
-            path,
-            number,
-            self.old,
-            line.source_text(),
-        )
+        let source = line.source_text();
+        if let Some(pr) = r.selection_key() {
+            return crate::reports::pull_line_href(pr, path, number, self.old, source);
+        }
+        let Selection::Local { root, scope, .. } = r.selection.as_ref()? else {
+            return None;
+        };
+        crate::reports::worktree_line_href(root, scope, path, number, self.old, source)
     }
 
     fn worktree_line(self, r: &ReviewState) -> Option<(&str, u32, &str)> {
