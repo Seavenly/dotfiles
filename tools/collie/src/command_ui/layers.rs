@@ -57,6 +57,7 @@ fn item(s: &State, origin: &str) -> Option<Layer> {
                     ("E", "Open its epic"),
                     ("Shift-R", "Open its review"),
                     ("Shift-X", "Preview its cleanup"),
+                    ("Y", "Copy its session reference"),
                     ("⌥↑ ⌥↓", "Move it up or down"),
                 ],
             )

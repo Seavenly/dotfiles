@@ -740,6 +740,7 @@ fn action(s: &mut State, row: &NavRow, key: &str, tx: &mut Tx) -> bool {
             }
         }
         "X" => crate::task_cleanup_ui::open(s, &target, tx),
+        "y" if row.section == Section::Agents => super::session_ref::copy(s, &target, tx),
         _ => return false,
     }
     true
@@ -969,7 +970,7 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(key)
             if matches!(
                 key.as_str(),
-                "r" | "c" | "t" | "w" | "u" | "a" | "p" | "e" | "R" | "x" | "X"
+                "r" | "c" | "t" | "w" | "u" | "a" | "p" | "e" | "R" | "x" | "X" | "y"
             ) =>
         {
             event.key.clone()

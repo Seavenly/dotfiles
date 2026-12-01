@@ -339,6 +339,38 @@ def derive(data, repo, runs, pulls, reviews, tracker=None, outside_issues=None):
             "counts": {key: counts[key] for key in STATUSES}, "cycle": cycle}
 
 
+def runs_root(root=None):
+    return Path(root or os.environ.get("COLLIE_EPIC_ROOT")
+                or Path.home() / ".agent-teams" / "runs").expanduser().resolve()
+
+
+def records(root, agents):
+    """Each epic's run summary and data, by key, with the live session holding it."""
+    records = {}
+    now = int(time.time())
+    for directory in Path(root).glob("epic-*"):
+        try:
+            raw, modified = read_file(Path(root), directory / "epic.json")
+            data = obj(json.loads(raw))
+            key = issue(data.get("epic")) or issue(directory.name.removeprefix("epic-"))
+            if not data or not key:
+                continue
+            agent = holder(data, agents)
+            if modified < now - FRESH_SECONDS and agent is None:
+                continue
+            prior = records.get(key)
+            if prior and prior[0]["updated"] >= modified:
+                continue
+            summary = {
+                "key": key, "title": label(data.get("title") or data.get("summary")) or key,
+                "holder": agent, "updated": modified, "total": len(tracked_stories(data)),
+            }
+            records[key] = (summary, data)
+        except (OSError, ValueError, RecursionError):
+            continue
+    return records
+
+
 class Workspace:
     def __init__(self, root=None, executable=None, state=None):
         # With HQ's state folder, what GitHub and Jira said outlives a restart.
@@ -355,33 +387,10 @@ class Workspace:
             self.jira_config_error = str(error)
         self.tracker = Cache("Jira", self.jira.read, 120, store("epic-jira.json")) if self.jira else None
         self.titles = Cache("Jira titles", self.jira.titles, 3600, store("epic-titles.json")) if self.jira else None
-        self.root = Path(root or os.environ.get("COLLIE_EPIC_ROOT")
-                         or Path.home() / ".agent-teams" / "runs").expanduser().resolve()
+        self.root = runs_root(root)
 
     def records(self, agents):
-        records = {}
-        now = int(time.time())
-        for directory in self.root.glob("epic-*"):
-            try:
-                raw, modified = read_file(self.root, directory / "epic.json")
-                data = obj(json.loads(raw))
-                key = issue(data.get("epic")) or issue(directory.name.removeprefix("epic-"))
-                if not data or not key:
-                    continue
-                agent = holder(data, agents)
-                if modified < now - FRESH_SECONDS and agent is None:
-                    continue
-                prior = records.get(key)
-                if prior and prior[0]["updated"] >= modified:
-                    continue
-                summary = {
-                    "key": key, "title": label(data.get("title") or data.get("summary")) or key,
-                    "holder": agent, "updated": modified, "total": len(tracked_stories(data)),
-                }
-                records[key] = (summary, data)
-            except (OSError, ValueError, RecursionError):
-                continue
-        return records
+        return records(self.root, agents)
 
     def tracker_titles(self, keys):
         """Jira's name for each epic: one search for the whole list, then any newer title an

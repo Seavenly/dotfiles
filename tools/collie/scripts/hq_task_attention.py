@@ -11,11 +11,13 @@ TABLES = {
            resolved INTEGER, kind TEXT NOT NULL DEFAULT 'question'""",
         ", event_key",
     ),
+    # hq_wait.migrate adds these columns before this rebuild runs, so each is copied across.
     "waits": (
-        "session, block, note, until, id, pr, condition, baseline, result, watch_error, calendar",
+        "session, block, note, until, id, pr, condition, baseline, result, watch_error, calendar, link",
         """session TEXT NOT NULL, block TEXT NOT NULL, note TEXT NOT NULL,
            until INTEGER NOT NULL, id TEXT PRIMARY KEY NOT NULL, pr TEXT, condition TEXT,
-           baseline TEXT, result TEXT, watch_error TEXT, calendar INTEGER NOT NULL DEFAULT 0""",
+           baseline TEXT, result TEXT, watch_error TEXT, calendar INTEGER NOT NULL DEFAULT 0,
+           link TEXT""",
         "",
     ),
     "reports": (

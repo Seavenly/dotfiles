@@ -33,6 +33,7 @@ mod preferences;
 pub(crate) mod pulls;
 pub(crate) mod rename;
 pub(crate) mod repositories;
+pub(crate) mod session_ref;
 pub(crate) mod shortcuts;
 pub(crate) mod sidebar;
 pub(crate) mod split;

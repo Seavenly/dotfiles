@@ -9725,6 +9725,22 @@ fn prove_task_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     .context("Removing the task's link")?;
     tap(rt, "task-links")?;
     println!("PASS a task keeps a pasted Slack thread by name in Activity and removes it");
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.update(|_, tx| tx.focus(format!("block/{}", agent.target.block), true));
+    step(rt);
+    rt.key(Key::Text("y".into()).into());
+    step(rt);
+    ensure!(
+        clipboard.text().is_some_and(|text| text.as_str()
+            == format!(
+                "Collie session \"{}\"\ncollie-hq session {}",
+                agent.title, agent.id
+            )),
+        "Y on an agent row should copy its session reference, got {:?}",
+        clipboard.text()
+    );
+    println!("PASS Y on an agent row copies a session reference that collie-hq session expands");
     Ok(())
 }
 

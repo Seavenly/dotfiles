@@ -542,6 +542,18 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
         if let Some(target) = s.snapshot.selected.as_ref()
             && terminal_for(s, target).is_some()
         {
+            if s.active_terminal_agent(target).is_some() {
+                commands.push(command(
+                    "copy-session-reference",
+                    "Copy session reference",
+                    "copy share session reference agent task link id",
+                    |s, tx| {
+                        if let Some(target) = s.snapshot.selected.clone() {
+                            super::session_ref::copy(s, &target, tx);
+                        }
+                    },
+                ));
+            }
             if shell && s.hq_worker.is_some() {
                 commands.push(command(
                     "park-task",

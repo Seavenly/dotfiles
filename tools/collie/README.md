@@ -1336,6 +1336,22 @@ collie-hq link --remove 'https://docs.example.test/rollout'
 collie-hq links   # the links this conversation keeps
 ```
 
+### Session references
+
+To point another agent at a session, copy its reference: **Copy session
+reference** in the terminal's **Actions** or the command palette, or **Y** on
+its row in the sidebar. It copies the session's name and a command:
+
+```text
+Collie session "Cache expiry"
+collie-hq session 0f3c9a1e5b7d4c2a8e6f1b0d9c4a7e2f
+```
+
+`collie-hq session` takes that ID, six or more of its first characters, or the
+Claude or Codex conversation ID, and prints the session's conversation and
+transcript, folder, Rex terminal, pull requests, links, epic, wait, where it
+stands, open requests and recent notes (`--json` for the same as data).
+
 A question with a review link has a **View diff** button in Command. It selects
 the file and centers a unique matching line. Repeated matches open the file
 with a message. The linked agent's open questions

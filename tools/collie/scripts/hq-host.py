@@ -55,8 +55,10 @@ import hq_reports
 import hq_today
 import hq_conversations
 import hq_epic
+import hq_epic_sources
 import hq_pins
 import hq_task_attention
+import hq_session_ref
 import hq_task_links
 import hq_titles
 import hq_turn_briefs
@@ -438,6 +440,21 @@ def link_review(db, key, *, address=None, agent=None, unlink=False, reviewing=Fa
         # would say: its row shows the Review chip, which opens the PR in Review.
         if reviewing:
             db.execute("UPDATE agent_sessions SET review_pr = ? WHERE id = ?", (pr, target["id"]))
+
+
+def held_epics(db, reference):
+    """The epics the session holds, named by their cached Jira titles where HQ has them."""
+    agent = hq_session_ref.resolve(db, reference)["id"]
+    agents = [dict(row) for row in db.execute("""
+        SELECT id, agent_id, session, block, title, provider FROM agent_sessions WHERE archived_at IS NULL
+    """)]
+    cached = hq_epic_sources.load_json(workspace() / "epic-titles.json")
+    titles = next((row.get("evidence") for row in cached if isinstance(row, dict) and row.get("key") == "epics"),
+                  None) if isinstance(cached, list) else None
+    titles = titles if isinstance(titles, dict) else {}
+    return [{"key": key, "title": titles.get(key) or summary["title"]}
+            for key, (summary, _) in sorted(hq_epic.records(hq_epic.runs_root(), agents).items())
+            if (summary.get("holder") or {}).get("agent") == agent]
 
 
 def save_agent_wait(db, address, note, *, link=None, **options):
@@ -3383,6 +3400,10 @@ def main():
     task_link.add_argument("--label", default="", help="what Collie calls it; a Slack thread says its date")
     task_link.add_argument("--remove", action="store_true")
     task_link.add_argument("--conversation", metavar="ID", help="the tracked conversation, not this terminal's")
+    session_info = commands.add_parser("session", help="describe an agent session from its Collie reference")
+    session_info.add_argument("reference", help="its session ID (or six or more of its first characters) or "
+                              "Claude or Codex conversation ID")
+    session_info.add_argument("--json", dest="json_output", action="store_true")
     task_links = commands.add_parser("links", help="list the links kept with this agent session")
     task_links.add_argument("--conversation", metavar="ID", help="the tracked conversation, not this terminal's")
     rename = commands.add_parser("rename", help="name this agent session in Collie")
@@ -3562,6 +3583,9 @@ def main():
             else:
                 link_review(db, args.pr, address=terminal_address(), unlink=args.remove,
                             reviewing=args.review)
+        elif args.command == "session":
+            info = hq_session_ref.describe(db, args.reference, epics=held_epics(db, args.reference))
+            print(json.dumps(info, indent=2) if args.json_output else hq_session_ref.markdown(info))
         elif args.command in ("link", "links"):
             agent = (tracked_agent(db, args.conversation) if args.conversation
                      else hq_task_attention.owner_id(db, terminal_address()))

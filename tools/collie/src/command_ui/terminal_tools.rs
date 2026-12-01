@@ -123,9 +123,9 @@ pub(super) fn wait_title(s: &State, target: &Target) -> &'static str {
     }
 }
 
-fn task_actions(s: &State, target: &Target) -> [Option<El>; 2] {
+fn task_actions(s: &State, target: &Target) -> [Option<El>; 3] {
     if terminal_for(s, target).is_none() {
-        return [None, None];
+        return [None, None, None];
     }
     let online = matches!(s.snapshot.connection, Connection::Online(_));
     let agent = s
@@ -153,6 +153,22 @@ fn task_actions(s: &State, target: &Target) -> [Option<El>; 2] {
             ready,
         )
     });
+    // A reference to paste to another agent, which `collie-hq session` expands.
+    let reference = agent.is_some().then(|| {
+        let target = target.clone();
+        let owner = agent.clone();
+        menu_item(
+            "copy-session-reference",
+            "Copy session reference",
+            false,
+            move |s, tx| {
+                if task_is_current(s, &target, owner.as_deref()) {
+                    super::session_ref::copy(s, &target, tx);
+                }
+            },
+        )
+        .h(26.0)
+    });
     let park = (s.hq_expected() && online).then(|| {
         let caption = wait_title(s, target);
         let target = target.clone();
@@ -166,7 +182,7 @@ fn task_actions(s: &State, target: &Target) -> [Option<El>; 2] {
             s.hq_worker.is_some(),
         )
     });
-    [rename, park]
+    [rename, reference, park]
 }
 
 pub(crate) fn popover(s: &State) -> Option<El> {
