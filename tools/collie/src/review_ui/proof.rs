@@ -2858,11 +2858,12 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
     rt.key(Key::Text("d".into()).into());
     step(rt);
+    rt.key(Key::Down.into());
+    step(rt);
     ensure!(
         rt.find("review-draft-resume/1").is_some(),
         "An archived saved question should offer an explicit Resume action"
     );
-    rt.key(Key::Down.into());
     rt.key(Key::Text("r".into()).into());
     step(rt);
     let resumed = format!("{}_REVIEW_RESUME", fixture.provider.to_ascii_uppercase());
@@ -3109,8 +3110,9 @@ fn reopen_local_question(
                 .any(|node| node.text.as_deref() == Some(LINE)),
             "Opening the same working tree after relocation lost the saved question"
         );
-        ensure!(rt.find("review-draft-conversation/1").is_some());
         rt.key(Key::Down.into());
+        step(rt);
+        ensure!(rt.find("review-draft-conversation/1").is_some());
         rt.key(Key::Enter.into());
         wait(rt, |s| {
             s.review_agent_route()
@@ -6004,7 +6006,24 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
                 == Some(&format!("Issue · {PATH}:3 (new)\n\n{NOTE_NEW}")),
             "Copy needs the draft's exact line and text"
         );
-        tap(rt, "review-draft-jump/1")?;
+        tap(rt, "review-draft-row/1")?;
+        ensure!(
+            rt.find("review-draft-jump/1").is_some() && rt.find("review-draft-jump/0").is_none(),
+            "Only show the selected draft's actions"
+        );
+        rt.key(Key::Text("e".into()).into());
+        step(rt);
+        ensure!(rt.find("review-draft-input").is_some());
+        tap(rt, "review-draft-cancel")?;
+        rt.key(Key::Text("y".into()).into());
+        step(rt);
+        ensure!(
+            clipboard.text().as_deref().map(String::as_str)
+                == Some(format!("Suggestion · {PATH}:2 (old)\n\n{NOTE_OLD}").as_str())
+        );
+        screenshot(rt, &dir.join("review-draft-selected-actions.png"))?;
+        rt.key(Key::Text("o".into()).into());
+        step(rt);
         ensure!(
             rt.state
                 .review
@@ -6056,8 +6075,11 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
         "Restart or patch update lost saved draft text or type"
     );
     if mode == "reopen" {
+        ensure!(rt.find("review-draft-jump/0").is_some());
+        rt.key(Key::Down.into());
+        step(rt);
         ensure!(
-            rt.find("review-draft-jump/0").is_some() && rt.find("review-draft-jump/1").is_some(),
+            rt.find("review-draft-jump/1").is_some(),
             "Unchanged draft anchors must still be navigable"
         );
         tap(rt, "review-draft-close")?;
@@ -6161,10 +6183,10 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
         ensure!(rt.find("review-draft-jump/0").is_none());
         tap(rt, "review-draft-move/0")?;
         tap(rt, "review-draft-move-confirm")?;
+        ensure!(rt.find("review-draft-jump/0").is_some());
+        tap(rt, "review-draft-row/1")?;
         ensure!(
-            rt.find("review-draft-jump/0").is_some()
-                && rt.find("review-draft-jump/1").is_none()
-                && rt.find("review-draft-move/1").is_none(),
+            rt.find("review-draft-jump/1").is_none() && rt.find("review-draft-move/1").is_none(),
             "Reattaching should preserve the unrelated earlier note and protect an occupied line",
         );
         tap(rt, "review-draft-close")?;

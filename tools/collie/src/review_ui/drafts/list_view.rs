@@ -1,0 +1,458 @@
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
+
+use super::{
+    Anchor, Excerpt, FILTER, LIST, Note, Panel, archived_conversation, count, current_anchor,
+    current_source, draft_preview, earlier_source, edit, find_draft, jump, move_draft,
+    open_conversation, resume_conversation, selected_report,
+};
+use crate::{
+    State,
+    command_ui::navigation,
+    theme,
+    ui::{button, color, divider, font, label},
+};
+
+fn row_key(index: usize) -> String {
+    format!("review-draft-row/{index}")
+}
+
+pub(super) fn listed_notes<'a>(
+    s: &'a State,
+    panel: &Panel,
+) -> impl Iterator<Item = &'a Note> + use<'a> {
+    let terms = panel.filter.as_ref().map_or_else(Vec::new, |input| {
+        input
+            .text
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect()
+    });
+    s.command
+        .review_drafts()
+        .for_review(&s.review, selected_report(s))
+        .filter(move |note| {
+            if terms.is_empty() {
+                return true;
+            }
+            let contents = format!(
+                "{} {} {} {}",
+                note.heading(),
+                note.conversation
+                    .as_ref()
+                    .map_or("", |conversation| conversation.label.as_str()),
+                note.body,
+                note.anchor.excerpt.as_ref().map_or("", Excerpt::text),
+            )
+            .to_lowercase();
+            terms.iter().all(|term| contents.contains(term))
+        })
+}
+
+fn activate_list(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if tx.focused() != Some(LIST) {
+        return false;
+    }
+    if event.is_command('c') {
+        return navigate(s, ListKey::Copy, tx);
+    }
+    if event.mods != Default::default() {
+        return false;
+    }
+    match &event.key {
+        Key::Text(key) if key == "/" && count(s) > 0 => {
+            if let Some(panel) = &mut s.review.draft_panel {
+                panel.filter.get_or_insert_with(|| TextEdit::new(""));
+                tx.focus_when_shown(FILTER, true);
+                return true;
+            }
+        }
+        Key::Text(key) => {
+            let action = match key.as_str() {
+                "e" => ListKey::Edit,
+                "o" => ListKey::Source,
+                "y" => ListKey::Copy,
+                "r" => ListKey::Resume,
+                _ => return false,
+            };
+            return navigate(s, action, tx);
+        }
+        _ => {}
+    }
+    arrow_key(s, event, tx)
+}
+
+enum ListKey {
+    Up,
+    Down,
+    Enter,
+    Edit,
+    Source,
+    Copy,
+    Resume,
+}
+
+fn arrow_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.mods != Default::default() {
+        return false;
+    }
+    let action = match event.key {
+        Key::Up => ListKey::Up,
+        Key::Down => ListKey::Down,
+        Key::Enter => ListKey::Enter,
+        _ => return false,
+    };
+    navigate(s, action, tx)
+}
+
+fn navigate(s: &mut State, action: ListKey, tx: &mut Tx) -> bool {
+    let Some(panel) = &s.review.draft_panel else {
+        return false;
+    };
+    let notes: Vec<_> = listed_notes(s, panel).collect();
+    let Some(last) = notes.len().checked_sub(1) else {
+        return true;
+    };
+    let index = panel.selected.min(last);
+    let note = notes[index];
+    let next = match action {
+        ListKey::Up => index.saturating_sub(1),
+        ListKey::Down => (index + 1).min(last),
+        _ if tx.key_repeat() => return true,
+        _ => return run_action(s, note.clone(), action, tx),
+    };
+    if let Some(panel) = &mut s.review.draft_panel {
+        panel.selected = next;
+    }
+    tx.scroll_into_view_in(LIST, row_key(next));
+    true
+}
+
+fn archive(s: &State, note: &Note) -> Option<u64> {
+    archived_conversation(s, &note.conversation.as_ref()?.owner)
+}
+
+fn connected(s: &State, note: &Note) -> bool {
+    note.conversation
+        .as_ref()
+        .is_some_and(|conversation| s.live_review_conversation(&conversation.owner).is_some())
+}
+
+fn copy(tx: &mut Tx, text: &str) {
+    tx.copy(text);
+    tx.announce("Copied review draft", rune::LiveRegion::Polite);
+}
+
+fn clipboard(note: &Note) -> String {
+    format!("{}\n\n{}", note.heading(), note.body_with_source())
+}
+
+fn source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
+    if !jump(s, anchor, tx) {
+        let message = "The original source is unavailable. The draft keeps its text.";
+        navigation::set_feedback(s, message.into(), tx);
+        tx.announce(message, rune::LiveRegion::Polite);
+    }
+}
+
+fn run_action(s: &mut State, note: Note, action: ListKey, tx: &mut Tx) -> bool {
+    let anchor = &note.anchor;
+    match action {
+        ListKey::Enter if connected(s, &note) => open_conversation(s, anchor, tx),
+        ListKey::Enter => {
+            if !jump(s, anchor, tx) {
+                edit(s, note.anchor, true, tx);
+            }
+        }
+        ListKey::Edit => edit(s, note.anchor, true, tx),
+        ListKey::Source => source(s, anchor, tx),
+        ListKey::Copy => copy(tx, &clipboard(&note)),
+        ListKey::Resume => {
+            let Some(archived_at) = archive(s, &note) else {
+                return false;
+            };
+            resume_conversation(s, anchor, archived_at, tx);
+        }
+        ListKey::Up | ListKey::Down => unreachable!(),
+    }
+    true
+}
+
+fn filter_field(value: &TextEdit) -> El {
+    text_input(value, font(13.0, 500.0))
+        .key(FILTER)
+        .label("Filter review drafts")
+        .placeholder("Filter drafts…", color(theme::MUTED))
+        .w_full()
+        .h(32.0)
+        .px(9.0)
+        .py(7.0)
+        .fill(color(theme::FIELD))
+        .radius(4.0)
+        .on_edit(|s: &mut State| {
+            s.review
+                .draft_panel
+                .as_mut()
+                .and_then(|panel| panel.filter.as_mut())
+                .expect("The draft list owns its filter input")
+        })
+        .on_input_change(|s: &mut State, tx| {
+            if let Some(panel) = &mut s.review.draft_panel {
+                panel.selected = 0;
+            }
+            tx.scroll_to_y(LIST, 0.0);
+        })
+        .on_input_key(|s: &mut State, event, tx| {
+            if event.key == Key::Escape && event.mods == Default::default() {
+                if let Some(panel) = &mut s.review.draft_panel {
+                    panel.filter = None;
+                    panel.selected = 0;
+                }
+                tx.focus_when_shown(LIST, true);
+                tx.scroll_to_y(LIST, 0.0);
+                true
+            } else {
+                arrow_key(s, event, tx)
+            }
+        })
+}
+
+fn source_label(note: &Note) -> &'static str {
+    match &note.anchor.excerpt {
+        Some(Excerpt::Report { span: Some(_), .. }) => "Go to quote",
+        Some(Excerpt::Report { .. }) => "Open report",
+        _ if note.anchor.hunk => "Go to hunk",
+        _ => "Go to line",
+    }
+}
+
+fn actions(s: &State, note: &Note, index: usize) -> El {
+    let anchor = &note.anchor;
+    let edit_anchor = anchor.clone();
+    let content = clipboard(note);
+    let mut controls = row()
+        .w_full()
+        .min_w(0.0)
+        .flex_wrap()
+        .gap(6.0)
+        .items_center()
+        .child(
+            button(
+                &format!("review-draft-edit/{index}"),
+                "Edit",
+                move |s, tx| {
+                    edit(s, edit_anchor.clone(), true, tx);
+                },
+            )
+            .shortcut_hint("E"),
+        )
+        .child(
+            button(
+                &format!("review-draft-copy/{index}"),
+                "Copy",
+                move |_, tx| {
+                    copy(tx, &content);
+                },
+            )
+            .shortcut_hint("Y"),
+        );
+
+    if current_source(s, anchor) {
+        let jump_anchor = anchor.clone();
+        controls = controls.child(
+            button(
+                &format!("review-draft-jump/{index}"),
+                source_label(note),
+                move |s, tx| {
+                    source(s, &jump_anchor, tx);
+                },
+            )
+            .shortcut_hint("O"),
+        );
+    } else {
+        if note.code_fingerprint.is_some() {
+            let jump_anchor = anchor.clone();
+            let (action, title, failure) = if anchor.hunk {
+                (
+                    "find-hunk",
+                    "Find current hunk",
+                    "No unique match for this hunk in the current patch.",
+                )
+            } else {
+                (
+                    "find-line",
+                    "Find current line",
+                    "No unique match for this line in the current patch.",
+                )
+            };
+            controls = controls.child(
+                button(
+                    &format!("review-draft-{action}/{index}"),
+                    title,
+                    move |s, tx| {
+                        if !jump(s, &jump_anchor, tx) {
+                            navigation::set_feedback(s, failure.into(), tx);
+                            tx.announce(failure, rune::LiveRegion::Polite);
+                        }
+                    },
+                )
+                .disabled(s.review.pending),
+            );
+        }
+        if current_anchor(&s.review, anchor).is_some_and(|target| find_draft(s, &target).is_none())
+        {
+            let anchor = anchor.clone();
+            controls = controls.child(button(
+                &format!("review-draft-move/{index}"),
+                "Move to selected line…",
+                move |s, tx| move_draft(s, &anchor, tx),
+            ));
+        }
+    }
+    if connected(s, note) {
+        let anchor = anchor.clone();
+        controls = controls.child(button(
+            &format!("review-draft-conversation/{index}"),
+            "Open conversation",
+            move |s, tx| open_conversation(s, &anchor, tx),
+        ));
+    } else if let Some(archived_at) = archive(s, note) {
+        let anchor = anchor.clone();
+        controls = controls.child(
+            button(
+                &format!("review-draft-resume/{index}"),
+                "Resume conversation",
+                move |s, tx| resume_conversation(s, &anchor, archived_at, tx),
+            )
+            .shortcut_hint("R")
+            .disabled(s.hq_worker.is_none()),
+        );
+    }
+    controls
+}
+
+fn entry(s: &State, note: &Note, index: usize, selected: bool) -> El {
+    let heading = note.heading();
+    let body = draft_preview(&note.body, 320);
+    let destination = note.conversation.as_ref().map(|conversation| {
+        let name = &conversation.label;
+        if connected(s, note) {
+            name.clone()
+        } else if archive(s, note).is_some() {
+            format!("{name} · Archived")
+        } else {
+            format!("{name} · Conversation unavailable")
+        }
+    });
+    col()
+        .key(row_key(index))
+        .role("option")
+        .label(format!("{heading}, {body}"))
+        .focus_selected(selected)
+        .w_full()
+        .min_w(0.0)
+        .gap(4.0)
+        .px(10.0)
+        .py(7.0)
+        .radius(5.0)
+        .fill(color(if selected {
+            theme::SELECTED
+        } else {
+            theme::CHROME
+        }))
+        .hover(color(theme::SELECTED))
+        .on_press_tx(move |s: &mut State, tx| {
+            if let Some(panel) = &mut s.review.draft_panel {
+                panel.selected = index;
+            }
+            tx.focus_when_shown(LIST, false);
+        })
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .items_center()
+                .flex_wrap()
+                .gap(6.0)
+                .child(
+                    text(heading)
+                        .font(font(12.0, 550.0).mono())
+                        .color(color(note.kind.tone()))
+                        .wrap(),
+                )
+                .children(
+                    (!current_source(s, &note.anchor))
+                        .then(|| label(earlier_source(&note.anchor)).wrap()),
+                ),
+        )
+        .child(
+            text(body)
+                .key(format!("review-draft-body/{index}"))
+                .font(font(13.0, 450.0))
+                .wrap(),
+        )
+        .children(destination.map(|name| {
+            label(name)
+                .key(format!("review-draft-destination/{index}"))
+                .wrap()
+        }))
+}
+
+pub(super) fn view(s: &State, panel: &Panel) -> El {
+    let notes: Vec<_> = listed_notes(s, panel).collect();
+    let selected = panel.selected.min(notes.len().saturating_sub(1));
+    let list = col()
+        .key(LIST)
+        .role("listbox")
+        .label("Review drafts")
+        .focusable(true)
+        .on_key(activate_list)
+        .w_full()
+        .min_h(0.0)
+        .shrink()
+        .gap(2.0)
+        .padding(8.0)
+        .max_h(410.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        });
+    let list = if notes.is_empty() {
+        #[cfg(target_os = "macos")]
+        let report = s.html.in_review();
+        #[cfg(not(target_os = "macos"))]
+        let report = false;
+        let message = if panel.filter.is_some() && count(s) > 0 {
+            "No drafts match."
+        } else if report {
+            "Select text in the report to start a draft."
+        } else {
+            "Select a code line and press C to draft a note."
+        };
+        list.child(label(message).wrap().padding(6.0))
+    } else {
+        list.active_descendant(row_key(selected)).children(
+            notes
+                .iter()
+                .enumerate()
+                .map(|(index, note)| entry(s, note, index, index == selected)),
+        )
+    };
+    col()
+        .w_full()
+        .min_h(0.0)
+        .shrink()
+        .children(
+            panel
+                .filter
+                .as_ref()
+                .map(|value| col().px(14.0).pt(10.0).child(filter_field(value))),
+        )
+        .child(list)
+        .children(notes.get(selected).map(|note| {
+            col().w_full().child(divider()).child(
+                actions(s, note, selected)
+                    .key("review-draft-actions")
+                    .px(14.0)
+                    .py(7.0),
+            )
+        }))
+}

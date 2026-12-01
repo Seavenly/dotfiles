@@ -1690,7 +1690,7 @@ fn prove_report_browser_chain(
         };
         ensure!(has_text(rt, "Comment on selection") && has_text(rt, quote));
         ensure!(
-            has_text(rt, &format!("Report · {APPENDIX}")),
+            has_text(rt, "Report · appendix/route notes.html"),
             "The source page was lost"
         );
         ensure!(

@@ -62,7 +62,12 @@ impl Excerpt {
                 format!("{} to {}", anchor.code_location(), end.location())
             }
             Self::Code { .. } => anchor.code_location(),
-            Self::Report { .. } => format!("Report · {}", escaped_path(&anchor.path)),
+            Self::Report { .. } => {
+                let path = percent_encoding::percent_decode_str(&anchor.path)
+                    .decode_utf8()
+                    .unwrap_or_else(|_| std::borrow::Cow::Borrowed(&anchor.path));
+                format!("Report · {}", escaped_path(&path))
+            }
         }
     }
 
