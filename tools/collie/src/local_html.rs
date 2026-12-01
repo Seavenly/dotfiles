@@ -32,6 +32,8 @@ pub(super) struct View {
     selection_request: Option<ReportSelectionRequest>,
     quote_jump: Option<QuoteJump>,
     marked_drafts: Option<(u64, u64)>,
+    caption_epoch: Option<u64>,
+    page_caption: Option<String>,
 }
 
 struct FocusRequest {
@@ -642,6 +644,8 @@ fn show_bound_report(s: &mut State, binding: Binding, placement: Placement) {
     let source = if let Some(parked) = parked {
         parked.source
     } else {
+        s.html.page_caption = None;
+        s.html.caption_epoch = None;
         load(&source);
         source
     };
@@ -669,6 +673,8 @@ pub(super) fn show_web(s: &mut State, link: &WebLink) {
         return;
     }
     find::close(s);
+    s.html.page_caption = None;
+    s.html.caption_epoch = None;
     s.html.mode = Mode::Web(link.clone());
     s.html.placement = Placement::Command;
     native::review_keys(false, false);
@@ -740,11 +746,15 @@ fn refresh_task(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
+pub(crate) fn page_epoch() -> u64 {
+    native::page_epoch()
+}
+
 fn mark_report_drafts(s: &mut State) {
     if s.html.status != Status::Ready || s.html.task_binding().is_none() {
         return;
     }
-    let revision = (native::page_epoch(), s.review.draft_revision());
+    let revision = (page_epoch(), s.review.draft_revision());
     if s.html.marked_drafts == Some(revision) {
         return;
     }
@@ -769,6 +779,37 @@ fn mark_report_drafts(s: &mut State) {
         page,
         &page_revision,
     ));
+}
+
+fn refresh_page_caption(s: &mut State) -> bool {
+    if s.html.status != Status::Ready || !matches!(s.html.mode, Mode::Task(_) | Mode::Web(_)) {
+        return false;
+    }
+    let epoch = page_epoch();
+    if s.html.caption_epoch == Some(epoch) {
+        return false;
+    }
+    s.html.caption_epoch = Some(epoch);
+    let next = native::page_title()
+        .map(|title| title.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|title| !title.is_empty())
+        .or_else(|| {
+            let url = native::page_url()?;
+            let page = report_page(s.html.task_binding()?, &url)?;
+            let name = page
+                .rsplit('/')
+                .next()
+                .filter(|name| *name != "index.html")?;
+            percent_encoding::percent_decode_str(name)
+                .decode_utf8()
+                .ok()
+                .map(|name| name.into_owned())
+        });
+    if s.html.page_caption == next {
+        return false;
+    }
+    s.html.page_caption = next;
+    true
 }
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
@@ -818,6 +859,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let status = native::status();
     let status_changed = s.html.status != status;
     s.html.status = status;
+    let caption_changed = refresh_page_caption(s);
     if status_changed && status == Status::Loading {
         s.html.link_error = None;
     }
@@ -840,7 +882,13 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let jumped = poll_quote_jump(s, tx);
     mark_report_drafts(s);
     finish_report_focus(s, tx);
-    source_changed || status_changed || find_changed || link_available || selected || jumped
+    source_changed
+        || status_changed
+        || caption_changed
+        || find_changed
+        || link_available
+        || selected
+        || jumped
 }
 
 pub(crate) fn close_report_label(s: &State) -> &'static str {
@@ -878,12 +926,14 @@ pub(super) fn view(s: &State) -> El {
                 _ => None,
             };
             (
-                format!("Task report · {}", report.title),
+                view.page_caption
+                    .clone()
+                    .unwrap_or_else(|| format!("Task report · {}", report.title)),
                 reports::updated(modified),
             )
         }
         Mode::ConfiguredReport => ("Remote HTML preview".into(), None),
-        Mode::Web(link) => native::page_title().map_or_else(
+        Mode::Web(link) => view.page_caption.clone().map_or_else(
             || (format!("Browser · {}", link.authority), None),
             |title| (title, Some(link.authority.clone())),
         ),
@@ -908,28 +958,20 @@ pub(super) fn view(s: &State) -> El {
             Status::Ready => None,
         },
     };
-    let mut controls = row()
-        .w_full()
-        .min_w(0.0)
-        .h(49.0)
-        .px(14.0)
-        .gap(8.0)
-        .items_center()
-        .fill(color(theme::CHROME))
+    let title = col()
+        .min_w(108.0)
+        .grow(1.0)
+        .gap(2.0)
         .child(
-            col()
-                .min_w(0.0)
-                .grow(1.0)
-                .gap(3.0)
-                .child(
-                    text(&heading)
-                        .font(font(14.0, 650.0))
-                        .color(color(theme::TEXT))
-                        .truncate()
-                        .help(&heading),
-                )
-                .children(updated.map(label)),
-        );
+            text(&heading)
+                .key("browser-page-title")
+                .font(font(14.0, 650.0))
+                .color(color(theme::TEXT))
+                .truncate()
+                .help_when_truncated(&heading),
+        )
+        .children(updated.map(label));
+    let mut controls = row().min_w(0.0).flex_wrap().gap(5.0).items_center();
     if matches!(view.mode, Mode::Local) {
         controls = controls
             .child(
@@ -942,9 +984,14 @@ pub(super) fn view(s: &State) -> El {
     }
     if can_go_back(view) {
         controls = controls.child(
-            button("browser-back", "Back", go_back)
+            button("browser-back", "‹", go_back)
+                .press_on_return()
+                .label("Back")
+                .help("Go back one page")
                 .shortcut_hint("Command-[")
-                .h(28.0),
+                .h(28.0)
+                .px(4.0)
+                .w(31.0),
         );
     } else if native::showing_subpage() {
         controls = controls.child(
@@ -953,6 +1000,7 @@ pub(super) fn view(s: &State) -> El {
                 s.html.status = native::status();
                 s.html.link_error = None;
             })
+            .press_on_return()
             .h(28.0),
         );
     }
@@ -965,14 +1013,30 @@ pub(super) fn view(s: &State) -> El {
             })
         );
     if !matches!(view.mode, Mode::Local) || view.status != Status::Empty {
+        let reload = button(
+            "reload-html",
+            if load_error { "Retry" } else { "↻" },
+            reload,
+        )
+        .press_on_return()
+        .label(if load_error {
+            "Retry loading page"
+        } else {
+            "Reload page"
+        })
+        .help(if load_error {
+            "Retry loading the page"
+        } else {
+            "Reload the page"
+        })
+        .shortcut_hint("Command-R")
+        .h(28.0);
         controls = controls.child(with_availability(
-            button(
-                "reload-html",
-                if load_error { "Retry" } else { "Reload" },
-                reload,
-            )
-            .shortcut_hint("Command-R")
-            .h(28.0),
+            if load_error {
+                reload
+            } else {
+                reload.px(4.0).w(31.0)
+            },
             can_reload(s),
         ));
     }
@@ -982,6 +1046,7 @@ pub(super) fn view(s: &State) -> El {
     {
         controls = controls.child(
             button("report-comment", "Comment", comment_selection)
+                .press_on_return()
                 .shortcut_hint("Command-Shift-M")
                 .help("Comment on selected report text")
                 .h(28.0)
@@ -997,6 +1062,7 @@ pub(super) fn view(s: &State) -> El {
     }) {
         controls = controls.child(
             button("report-notes", "Drafts", open_report_drafts)
+                .press_on_return()
                 .shortcut_hint("Command-Shift-D")
                 .h(28.0),
         );
@@ -1007,15 +1073,30 @@ pub(super) fn view(s: &State) -> El {
         .min_h(0.0)
         .min_w(0.0)
         .child(
-            controls.child(
-                button("show-terminal", close_report_label(s), return_to_terminal)
-                    .shortcut_hint(if view.in_review() {
-                        "Command-[ or Escape"
-                    } else {
-                        "Escape"
-                    })
-                    .h(28.0),
-            ),
+            row()
+                .key("browser-toolbar")
+                .w_full()
+                .min_w(0.0)
+                .min_h(44.0)
+                .px(10.0)
+                .py(5.0)
+                .gap(7.0)
+                .items_center()
+                .flex_wrap()
+                .fill(color(theme::CHROME))
+                .child(title)
+                .child(
+                    controls.child(
+                        button("show-terminal", close_report_label(s), return_to_terminal)
+                            .press_on_return()
+                            .shortcut_hint(if view.in_review() {
+                                "Command-[ or Escape"
+                            } else {
+                                "Escape"
+                            })
+                            .h(28.0),
+                    ),
+                ),
         )
         .children(view.find.as_ref().map(find::bar))
         .children(view.link_error.map(|error| {

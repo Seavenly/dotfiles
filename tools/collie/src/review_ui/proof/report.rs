@@ -1509,8 +1509,13 @@ fn prove_report_browser_chain(
     {
         let mut retained = false;
         rt.update(|s, tx| {
+            let page = crate::local_html::page_epoch();
             retained = during_catalog_reconnect(s, |s| {
-                !report.current(s) && !crate::local_html::poll(s, tx)
+                let recovering = !report.current(s);
+                crate::local_html::poll(s, tx);
+                recovering
+                    && crate::local_html::page_ready(s)
+                    && crate::local_html::page_epoch() == page
             });
         });
         ensure!(retained, "Rebuilding the catalog reloaded the open preview");
@@ -1750,8 +1755,27 @@ fn prove_report_browser_chain(
         ensure!(
             !open_page(rt, "../index.html") && !open_page(rt, "https://example.com/report.html")
         );
+        let page_title = receipt.with_extension("page-title");
+        std::fs::write(&page_title, "Notes for  the\nroute")?;
+
         ensure!(open_page(rt, APPENDIX));
         wait(rt, crate::local_html::page_ready)?;
+        ensure!(rt.elements().iter().any(|node| {
+            node.key.as_deref() == Some("browser-page-title")
+                && node.text.as_deref() == Some("Notes for the route")
+        }));
+        std::fs::write(&page_title, "")?;
+        ensure!(open_page(rt, "index.html"));
+        wait(rt, crate::local_html::page_ready)?;
+        ensure!(open_page(rt, APPENDIX));
+        wait(rt, crate::local_html::page_ready)?;
+        ensure!(
+            rt.elements().iter().any(|node| {
+                node.key.as_deref() == Some("browser-page-title")
+                    && node.text.as_deref() == Some("route notes.html")
+            }),
+            "An untitled appendix needs a readable filename"
+        );
         let quote = "The new route keeps the café parser deterministic.";
         let comment = "What does deterministic mean in this case?";
         let selection = receipt.with_extension("selection");
@@ -1812,6 +1836,51 @@ fn prove_report_browser_chain(
         wait(rt, |_| marked(APPENDIX, 1)).context("The saved quote was not marked on its page")?;
         let mark = std::fs::read_to_string(&draft_marks)?;
         ensure!(mark.contains(&serde_json::to_string(quote)?));
+        let layout = rt.state.command.review_agent_placement();
+        let viewport = rt.window_viewport();
+        let can_back = receipt.with_extension("can-go-back");
+        std::fs::write(&can_back, "")?;
+        rt.update(|s, _| {
+            crate::command_ui::CommandView::set_review_agent_placement(
+                s,
+                crate::review_ui::AgentPlacement::Beside,
+            )
+        });
+        crate::proof::laptop_scale(rt, true);
+        for (width, beside, screenshot_name) in [
+            (1040.0, false, "report-toolbar-laptop.png"),
+            (1150.0, true, "report-toolbar-laptop-beside.png"),
+        ] {
+            rt.set_viewport((width, 640.0), 1.0);
+            for _ in 0..4 {
+                step(rt);
+            }
+            ensure!(review_ui::sizing::agent_beside_patch(&rt.state) == beside);
+            crate::proof::visible_controls(
+                rt,
+                &[
+                    "browser-back",
+                    "reload-html",
+                    "report-comment",
+                    "report-notes",
+                    "show-terminal",
+                ],
+            )
+            .context("All report controls should remain visible at 125%")?;
+            ensure!(
+                rt.presented("local-html-surface")
+                    .is_some_and(|(rect, _)| rect[3] > 90.0)
+            );
+            screenshot(rt, &dir.join(screenshot_name))?;
+        }
+        std::fs::remove_file(&can_back)?;
+        std::fs::remove_file(&page_title)?;
+        crate::proof::laptop_scale(rt, false);
+        rt.update(|s, _| crate::command_ui::CommandView::set_review_agent_placement(s, layout));
+        rt.set_viewport(viewport, 1.0);
+        step(rt);
+        println!("PASS report titles and compact controls fit with either agent placement at 125%");
+
         std::fs::write(receipt.with_extension("shortcut"), "10")?;
         wait(rt, crate::review_ui::drafts::open)?;
         ensure!(has_text(rt, comment));
