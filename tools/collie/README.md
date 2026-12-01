@@ -495,11 +495,14 @@ the connection indicator. Repeated failures show **HQ recovering**.
    divider, the arrow keys adjust its width and Home restores the default.
    Rename a space from **Activity**, or open **Actions** above the active
    terminal to rename its shell or agent. You can also rename an agent from
-   **Archive**. Task names carry over when you resume Claude or Codex. A Claude
-   task that nobody named (its name is still "Claude · folder") takes the name
-   Claude gives the conversation, and follows it as Claude refines it, until
-   you rename it or the launch gave it one. Collie remembers the last terminal
-   for the next launch.
+   **Archive**. Task names carry over when you resume Claude or Codex. A task
+   that nobody named (its name is still "Claude · folder") takes the name Claude
+   gives the conversation, or Codex's thread name, and follows it as it
+   changes. A name you choose stays: a rename in Collie or with
+   `collie-hq rename`, or `/rename` in Claude, whichever is latest. So does a
+   name the launch gave. Codex's `/rename` names an unnamed task, but doesn't
+   replace one you chose, since Codex records its own titles the same way.
+   Collie remembers the last terminal for the next launch.
    **Pin terminal** (**Command-Option-J**) keeps its output visible when you switch
    to another shell. Scroll its shell history independently. **Make active**
    swaps the pinned and active terminals.

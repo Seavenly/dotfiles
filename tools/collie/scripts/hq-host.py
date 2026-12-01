@@ -218,7 +218,9 @@ def initialize_db(connection):
                          "checkout_identity": "TEXT", "window_position": "INTEGER", "worktree_stamp": "TEXT",
                          "last_archived_at": "INTEGER NOT NULL DEFAULT 0",
                          # The title came from the conversation itself (Claude's ai-title).
-                         "title_auto": "INTEGER NOT NULL DEFAULT 0"}
+                         "title_auto": "INTEGER NOT NULL DEFAULT 0",
+                         # The name last chosen in Claude or Codex itself (/rename), as HQ saw it.
+                         "title_chosen": "TEXT"}
         existing = {row["name"] for row in connection.execute("PRAGMA table_info(agent_sessions)")}
         if not agent_columns.keys() <= existing:
             if not connection.in_transaction:
@@ -600,7 +602,8 @@ def claude_hook(db):
         # Claude names the conversation as it goes; the session takes that name until
         # someone gives it one.
         if transcript := hq_turn_briefs.locate(payload.get("transcript_path") or "", identity):
-            hq_titles.follow(db, "claude", identity, hq_titles.read(transcript))
+            chosen, suggested = hq_titles.claude_names(transcript)
+            hq_titles.follow(db, "claude", identity, chosen=chosen, suggested=suggested)
     if event in ("UserPromptSubmit", "Stop", "SessionEnd"):
         if hq_claude_permissions.marker(root, address).is_file():
             hq_claude_permissions.clear(db, root, address, identity)
@@ -718,6 +721,8 @@ def codex_hook(db, payload):
         """, (session_id, *address)).fetchone()
         if known is None:
             register_agent(db, "codex", dict(payload, hook_event_name="SessionStart"))
+        hq_titles.follow(db, "codex", session_id,
+                         suggested=hq_titles.codex_name(hq_conversations.config_dir("codex"), session_id))
         if begin_agent_turn(db, "codex", session_id, address, turn_id):
             resolve_prompts(db, address, f"codex-async:{session_id}:")
             hq_codex_permissions.clear(db, root, address, session_id)
@@ -728,6 +733,10 @@ def codex_hook(db, payload):
     scope = f"{session_id}:{turn}:"
     prefix = "codex:" + scope
     if event in ("Stop", "Interrupt"):
+        # Codex's thread name, from /rename or its own titling (its index doesn't say which),
+        # names a session nobody has named.
+        hq_titles.follow(db, "codex", session_id,
+                         suggested=hq_titles.codex_name(hq_conversations.config_dir("codex"), session_id))
         hq_codex_turns.retire(db, session_id, turn)
         resolve_prompts(db, address, prefix)
         hq_codex_permissions.clear(db, root, address, session_id, turn)
