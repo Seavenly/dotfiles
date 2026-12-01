@@ -159,6 +159,13 @@ pub(crate) struct Span {
     end: Point,
 }
 
+#[cfg(target_os = "macos")]
+#[derive(serde::Serialize)]
+pub(crate) struct DraftMark<'a> {
+    pub span: &'a Span,
+    pub quote: &'a str,
+}
+
 #[derive(Clone, Debug, serde::Deserialize, Eq, PartialEq, serde::Serialize)]
 struct Point {
     path: Vec<u32>,

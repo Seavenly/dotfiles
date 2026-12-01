@@ -31,6 +31,7 @@ pub(super) struct View {
     focus_report_on_layout: bool,
     selection_request: Option<ReportSelectionRequest>,
     quote_jump: Option<QuoteJump>,
+    marked_drafts: Option<(u64, u64)>,
 }
 
 struct QuoteJump {
@@ -711,6 +712,37 @@ fn refresh_task(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
+fn mark_report_drafts(s: &mut State) {
+    if s.html.status != Status::Ready || s.html.task_binding().is_none() {
+        return;
+    }
+    let revision = (native::page_epoch(), s.review.draft_revision());
+    if s.html.marked_drafts == Some(revision) {
+        return;
+    }
+    let Some(binding) = s.html.task_binding() else {
+        return;
+    };
+    let Some(report) =
+        reports::published(s, &binding.target).filter(|report| report.id == binding.id)
+    else {
+        return;
+    };
+    let (Some(url), Some(page_revision)) = (native::page_url(), native::page_revision()) else {
+        s.html.marked_drafts = Some(revision);
+        return;
+    };
+    let Some(page) = report_page(binding, &url) else {
+        return;
+    };
+    native::mark_drafts(&crate::review_ui::drafts::report_marks(
+        s,
+        report,
+        page,
+        &page_revision,
+    ));
+}
+
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if s.html.parked_report.as_ref().is_some_and(|parked| {
         !parked.binding.matches_preview_owner(s) && !parked.binding.matches_review_owner(s)
@@ -774,6 +806,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let find_changed = find::poll(s);
     let selected = poll_selection(s, tx);
     let jumped = poll_quote_jump(s, tx);
+    mark_report_drafts(s);
     source_changed || status_changed || find_changed || link_available || selected || jumped
 }
 

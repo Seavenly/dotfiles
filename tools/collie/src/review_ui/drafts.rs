@@ -304,6 +304,43 @@ pub(crate) fn has_report_notes(s: &State, id: &str) -> bool {
         .any(|note| matches_report(&note.anchor, Some(id)))
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn report_marks<'a>(
+    s: &'a State,
+    report: &collie::hq::Report,
+    page: &str,
+    page_revision: &str,
+) -> Vec<crate::reports::DraftMark<'a>> {
+    s.command
+        .review_drafts()
+        .0
+        .iter()
+        .filter_map(|note| {
+            if note.anchor.path != page {
+                return None;
+            }
+            let Excerpt::Report {
+                id,
+                text,
+                page_revision: saved,
+                modified,
+                revision,
+                span: Some(span),
+            } = note.anchor.excerpt.as_ref()?
+            else {
+                return None;
+            };
+            (id == &report.id
+                && saved.as_deref() == Some(page_revision)
+                && *modified == report.modified
+                && *revision == report.revision
+                && text.len() <= excerpt::MAX_EXCERPT
+                && span.bounded())
+            .then_some(crate::reports::DraftMark { span, quote: text })
+        })
+        .collect()
+}
+
 pub(crate) fn open(s: &State) -> bool {
     s.review.draft_panel.is_some()
 }

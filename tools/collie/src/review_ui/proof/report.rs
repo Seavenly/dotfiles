@@ -1663,6 +1663,20 @@ fn prove_report_browser_chain(
         let selection = receipt.with_extension("selection");
         let coverage = receipt.with_extension("covered");
         let covered = || std::fs::read_to_string(&coverage).ok().as_deref() == Some("1");
+        let draft_marks = receipt.with_extension("draft-marks");
+        let marked = |page: &str, count: usize| {
+            std::fs::read_to_string(&draft_marks)
+                .ok()
+                .is_some_and(|receipt| {
+                    let mut lines = receipt.lines();
+                    let at_page = lines.next().is_some_and(|url| url.ends_with(page));
+                    let count_matches = lines
+                        .next()
+                        .and_then(|line| serde_json::from_str::<Vec<serde_json::Value>>(line).ok())
+                        .is_some_and(|marks| marks.len() == count);
+                    at_page && count_matches
+                })
+        };
         let page_version = receipt.with_extension("page-version");
         const ORIGINAL: &str = "\"0123456789abcdef01234567\"";
         std::fs::write(&page_version, ORIGINAL)?;
@@ -1701,6 +1715,9 @@ fn prove_report_browser_chain(
         screenshot(rt, &dir.join("report-comment-editor.png"))?;
         tap(rt, "review-draft-save")?;
         ensure!(!covered(), "Saving should uncover the report");
+        wait(rt, |_| marked(APPENDIX, 1)).context("The saved quote was not marked on its page")?;
+        let mark = std::fs::read_to_string(&draft_marks)?;
+        ensure!(mark.contains(&serde_json::to_string(quote)?));
         tap(rt, "report-notes")?;
         ensure!(has_text(rt, comment));
         tap(rt, "review-draft-edit/0")?;
@@ -1723,6 +1740,7 @@ fn prove_report_browser_chain(
         })?;
         ensure!(open_page(rt, "index.html"));
         wait(rt, crate::local_html::page_ready)?;
+        wait(rt, |_| marked("index.html", 0)).context("Draft marks followed us to another page")?;
         tap(rt, "report-notes")?;
         tap(rt, "review-draft-jump/0")?;
         wait(rt, crate::local_html::page_ready)?;
@@ -1783,6 +1801,8 @@ fn prove_report_browser_chain(
                 && !revealed_selection.exists(),
             "Show the revised appendix without highlighting a stale selection"
         );
+        wait(rt, |_| marked(APPENDIX, 0))
+            .context("The revised page still has the earlier draft mark")?;
         tap(rt, "report-notes")?;
         ensure!(has_text(rt, "Earlier report") && rt.find("review-draft-jump/0").is_none());
         tap(rt, "review-draft-edit/0")?;
@@ -1793,7 +1813,7 @@ fn prove_report_browser_chain(
         tap(rt, "review-draft-close")?;
         std::fs::write(&page_version, ORIGINAL)?;
         println!(
-            "PASS editing an appendix independently marks its saved report comments as earlier"
+            "PASS saved quote markers belong to the exact report page and disappear when that page changes"
         );
 
         // Deliver a selection after the source's revision has changed.

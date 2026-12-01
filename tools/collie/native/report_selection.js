@@ -40,15 +40,45 @@ if (action === "capture") {
     return JSON.stringify({ text, span });
 }
 
-if (action !== "reveal" || new URL(address).href !== document.URL) return false;
-const start = resolve(span.start);
-const end = resolve(span.end);
-if (!start || !end) return false;
+function savedRange(span) {
+    const start = resolve(span?.start);
+    const end = resolve(span?.end);
+    if (!start || !end) return null;
+    const range = document.createRange();
+    range.setStart(start, span.start.offset);
+    range.setEnd(end, span.end.offset);
+    return !range.collapsed && range.getClientRects().length ? range : null;
+}
 
-const range = document.createRange();
-range.setStart(start, span.start.offset);
-range.setEnd(end, span.end.offset);
-if (range.collapsed || !range.getClientRects().length) return false;
+if (new URL(address).href !== document.URL) return false;
+if (action === "mark") {
+    if (!CSS.highlights || typeof Highlight !== "function" || !Array.isArray(marks)) return false;
+    const name = "collie-review-drafts";
+    const unspaced = text => text.replace(/\s+/g, "");
+    const ranges = marks.slice(0, 128).flatMap(({ span, quote }) => {
+        const range = savedRange(span);
+        return range && unspaced(range.toString()) === unspaced(quote) ? [range] : [];
+    });
+    if (!ranges.length) {
+        CSS.highlights.delete(name);
+        return true;
+    }
+    if (!document.getElementById(name)) {
+        const style = document.createElement("style");
+        style.id = name;
+        style.textContent = `::highlight(${name}) {
+            background-color: rgba(158, 120, 221, 0.22);
+            text-decoration: underline dotted #9974d2;
+        }`;
+        document.head.append(style);
+    }
+    CSS.highlights.set(name, new Highlight(...ranges));
+    return true;
+}
+if (action !== "reveal") return false;
+const range = savedRange(span);
+if (!range) return false;
+const start = range.startContainer;
 
 const previous = Array.from(
     { length: selection.rangeCount },

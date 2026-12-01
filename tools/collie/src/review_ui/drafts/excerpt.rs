@@ -13,7 +13,7 @@ use super::{
 };
 use crate::State;
 
-const MAX_EXCERPT: usize = 6 * 1024;
+pub(super) const MAX_EXCERPT: usize = 6 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "source", rename_all = "kebab-case")]

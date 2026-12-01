@@ -643,6 +643,11 @@ impl ReviewState {
     }
 
     #[cfg(target_os = "macos")]
+    pub(crate) fn draft_revision(&self) -> u64 {
+        self.draft_revision
+    }
+
+    #[cfg(target_os = "macos")]
     pub(crate) fn report_origin(&self) -> Option<&crate::reports::Binding> {
         self.report_origin.as_ref()
     }

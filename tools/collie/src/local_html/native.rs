@@ -21,6 +21,7 @@ unsafe extern "C" {
         span: *const c_char,
         quote: *const c_char,
     );
+    fn collie_html_mark_drafts(script: *const c_char, marks: *const c_char);
     fn collie_html_selection_ready() -> c_int;
     fn collie_html_take_selection(buffer: *mut u8, capacity: usize) -> c_int;
     fn collie_html_park();
@@ -31,6 +32,7 @@ unsafe extern "C" {
     fn collie_html_focus_page() -> c_int;
     fn collie_html_page_url(buffer: *mut u8, capacity: usize) -> usize;
     fn collie_html_page_revision(buffer: *mut u8, capacity: usize) -> usize;
+    fn collie_html_page_epoch() -> u64;
     fn collie_html_page_title(buffer: *mut u8, capacity: usize) -> usize;
     fn collie_html_set_wake(wake: extern "C" fn());
     fn collie_html_show_local();
@@ -143,6 +145,10 @@ pub(super) fn page_title() -> Option<String> {
     read_text::<384>(collie_html_page_title)
 }
 
+pub(super) fn page_epoch() -> u64 {
+    unsafe { collie_html_page_epoch() }
+}
+
 pub(super) fn page_revision() -> Option<String> {
     let value = read_text::<26>(collie_html_page_revision)?;
     let tag = value.strip_prefix('"')?.strip_suffix('"')?;
@@ -227,6 +233,14 @@ pub(super) fn reveal_selection(span: &crate::reports::Span, quote: &str) {
         unsafe {
             collie_html_reveal_selection(selection_script().as_ptr(), span.as_ptr(), quote.as_ptr())
         };
+    }
+}
+
+pub(super) fn mark_drafts(marks: &[crate::reports::DraftMark<'_>]) {
+    if let Ok(marks) = serde_json::to_vec(marks)
+        && let Ok(marks) = CString::new(marks)
+    {
+        unsafe { collie_html_mark_drafts(selection_script().as_ptr(), marks.as_ptr()) };
     }
 }
 

@@ -19,7 +19,7 @@ def main(chromium, browser_flags):
 <p id="third">Keep this result.</p>
 <output id="result">WAITING</output>
 <script>
-const run = new Function("action", "span", "quote", "address", `SCRIPT_BODY`);
+const run = new Function("action", "span", "quote", "address", "marks", `SCRIPT_BODY`);
 const first = document.getElementById("first");
 const second = document.getElementById("second");
 const third = document.getElementById("third");
@@ -51,6 +51,17 @@ try {
           "reject selection on a different route");
     check(!run("reveal", {start: {path: [99999], offset: 0}, end: saved.span.end},
                saved.text, document.URL), "fall back when the DOM path is missing");
+    const marks = [
+        {span: saved.span, quote: saved.text},
+        {span: saved.span, quote: "An earlier note whose quote changed"}
+    ];
+    check(run("mark", null, null, document.URL, marks), "paint a verified local draft");
+    const local = CSS.highlights.get("collie-review-drafts");
+    check(local.size === 1, "only the current quote gets a draft marker");
+    check([...local][0].startContainer === second.firstChild, "mark the exact occurrence");
+    check(selection.toString() === selected, "marks must leave live text selection alone");
+    check(run("mark", null, null, document.URL, []), "clear deleted draft marks");
+    check(!CSS.highlights.has("collie-review-drafts"), "deleted marks disappear");
     const pre = document.createElement("pre");
     pre.style.cssText = "height:100px; width:300px; overflow:auto";
     const prefix = "1234567890".repeat(30) + "\n" + "Before\n".repeat(140);

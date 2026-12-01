@@ -29,6 +29,7 @@ static NSString *reportID;
 static NSURL *localDocument;
 static NSMutableArray<NSURL *> *backPages;
 static WKNavigation *navigation;
+static uint64_t pageEpoch;
 static NSData *pendingReviewLink;
 static BrowserShortcut pendingShortcut;
 static id keyMonitor;
@@ -348,6 +349,7 @@ static LocalHTML *delegate;
 
 static void loadDocument(void) {
     if (!configured || !page) return;
+    ++pageEpoch;
     navigation = nil;
     pendingReviewLink = nil;
     reportRevision = nil;
@@ -554,18 +556,36 @@ int collie_html_take_selection(uint8_t *buffer, size_t capacity) {
     return (int)count;
 }
 
+static id selectionJSON(const char *value) {
+    NSData *encoded = [NSData dataWithBytes:value length:strlen(value)];
+    return [NSJSONSerialization JSONObjectWithData:encoded options:0 error:NULL];
+}
+
 void collie_html_reveal_selection(const char *source, const char *spanJSON, const char *quoted) {
     if (!source || !spanJSON || !quoted || status != HTMLReady || !reportID ||
         !isAllowedPage(web.URL)) return;
     NSString *script = [NSString stringWithUTF8String:source];
     NSString *quote = [NSString stringWithUTF8String:quoted];
     if (!script || !quote.length) return;
-    NSData *encoded = [NSData dataWithBytes:spanJSON length:strlen(spanJSON)];
-    id span = [NSJSONSerialization JSONObjectWithData:encoded options:0 error:NULL];
+    id span = selectionJSON(spanJSON);
     if (![span isKindOfClass:NSDictionary.class]) return;
     [web callAsyncJavaScript:script
                   arguments:@{@"action": @"reveal", @"address": web.URL.absoluteString,
                               @"span": span, @"quote": quote}
+                    inFrame:nil
+             inContentWorld:WKContentWorld.defaultClientWorld
+          completionHandler:nil];
+}
+
+void collie_html_mark_drafts(const char *source, const char *marksJSON) {
+    if (!source || !marksJSON || status != HTMLReady || !reportID ||
+        !isAllowedPage(web.URL)) return;
+    NSString *script = [NSString stringWithUTF8String:source];
+    if (!script) return;
+    id marks = selectionJSON(marksJSON);
+    if (![marks isKindOfClass:NSArray.class]) return;
+    [web callAsyncJavaScript:script
+                  arguments:@{@"action": @"mark", @"address": web.URL.absoluteString, @"marks": marks}
                     inFrame:nil
              inContentWorld:WKContentWorld.defaultClientWorld
           completionHandler:nil];
@@ -576,6 +596,10 @@ static size_t copyPageText(NSString *text, uint8_t *buffer, size_t capacity) {
     if (!encoded.length || encoded.length > capacity) return 0;
     [encoded getBytes:buffer length:encoded.length];
     return encoded.length;
+}
+
+uint64_t collie_html_page_epoch(void) {
+    return pageEpoch;
 }
 
 size_t collie_html_page_revision(uint8_t *buffer, size_t capacity) {
