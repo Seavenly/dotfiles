@@ -301,6 +301,13 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             navigation::command(s, tx);
             "command"
         }
+        // The task report beside the diff: the one Review came from, or its agent's. From
+        // the report, r goes back to the PR its agent reviews.
+        #[cfg(target_os = "macos")]
+        b'v' if s.review.open && s.can_return_to_task_report() => {
+            s.back_to_task_report(tx);
+            "task_report"
+        }
         b'i' if s.hq_worker.is_some() => {
             s.open_notifications(tx);
             "notifications"
@@ -553,6 +560,10 @@ fn prefix_keys(s: &State, terminal: Terminal) -> (Keys, Keys) {
     let command_view = !(s.today.open || s.review.open || s.epic.open);
     let splits = main && split::has_controls(s);
     let hq = s.hq_worker.is_some();
+    #[cfg(target_os = "macos")]
+    let report = s.review.open && s.can_return_to_task_report();
+    #[cfg(not(target_os = "macos"))]
+    let report = false;
     let pick = |rows: &[(bool, &str, &'static str)]| -> Keys {
         rows.iter()
             .filter(|(available, ..)| *available)
@@ -572,6 +583,7 @@ fn prefix_keys(s: &State, terminal: Terminal) -> (Keys, Keys) {
         (s.today.worker.is_some(), "T", "Open Today"),
         (s.review.worker.is_some(), "R", "Open Review"),
         (s.epic.worker.is_some(), "E", "Open Epic"),
+        (report, "V", "Open the task report"),
         (hq, "I", "Open notifications"),
         (true, "Ctrl-L", "Last view"),
         (true, "Ctrl-P", "Last space"),

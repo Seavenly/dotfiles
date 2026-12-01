@@ -201,6 +201,7 @@ fn panel(s: &State, origin: &str) -> Option<Layer> {
         return Some(Layer {
             title: "Review",
             keys: vec![
+                (format!("{PRIMARY}["), "Open the task report"),
                 ("↑ ↓".into(), "Move through the queue"),
                 ("Tab / ← →".into(), "Jump to another lane"),
                 ("F".into(), "Choose the queue's scope"),

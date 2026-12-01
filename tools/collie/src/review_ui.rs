@@ -1481,24 +1481,43 @@ impl State {
     #[cfg(target_os = "macos")]
     pub(crate) fn can_return_to_task_report(&self) -> bool {
         self.review.open
-            && self
+            && (self
                 .review
                 .report_origin
                 .as_ref()
                 .is_some_and(|report| self.return_report_target(report).is_some())
+                || self.agent_report().is_some())
     }
 
+    /// The task report of the review's agent: what Command-[ and Ctrl-A then v open when
+    /// Review wasn't reached from a report.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn agent_report(&self) -> Option<crate::reports::Binding> {
+        let target = self.review_companion()?.target().clone();
+        crate::ui::terminal_for(self, &target)?;
+        let id = crate::reports::published(self, &target)?.id.clone();
+        Some(crate::reports::Binding { target, id })
+    }
+
+    /// Back to the report Review was reached from, or else to the review agent's report.
     #[cfg(target_os = "macos")]
     pub(crate) fn back_to_task_report(&mut self, tx: &mut Tx) -> bool {
-        let Some(report) = self
-            .review
-            .report_origin
-            .clone()
-            .filter(|_| self.review.open)
-        else {
+        if !self.review.open {
+            return false;
+        }
+        let Some((report, target)) = (match self.review.report_origin.clone() {
+            Some(report) => {
+                let target = self.return_report_target(&report).cloned();
+                Some((report, target))
+            }
+            None => self.agent_report().map(|report| {
+                let target = report.target.clone();
+                (report, Some(target))
+            }),
+        }) else {
             return false;
         };
-        if let Some(target) = self.return_report_target(&report).cloned() {
+        if let Some(target) = target {
             if self.snapshot.selected.as_ref() != Some(&target)
                 && !self.preview_terminal(&target, tx)
             {
@@ -3143,20 +3162,23 @@ fn detail(s: &State) -> El {
             escaped_path(&info.base)
         ));
     }
+    // The report this review came from, or else its agent's: Command-[ or Ctrl-A then v.
     #[cfg(target_os = "macos")]
-    if let Some(report) = r.report_origin.clone() {
+    if r.report_origin.is_some() || s.agent_report().is_some() {
         buttons = buttons.child(
             chrome_button(
                 "back-to-task-report",
-                "Back to report",
+                if r.report_origin.is_some() {
+                    "Back to report"
+                } else {
+                    "Report"
+                },
                 false,
-                move |s, tx| {
-                    if s.review.report_origin.as_ref() == Some(&report) {
-                        s.back_to_task_report(tx);
-                    }
+                |s, tx| {
+                    s.back_to_task_report(tx);
                 },
             )
-            .shortcut_hint("Command-["),
+            .shortcut_hint("Command-[ or Ctrl-A then V"),
         );
     }
     if r.today_origin.is_some() {
