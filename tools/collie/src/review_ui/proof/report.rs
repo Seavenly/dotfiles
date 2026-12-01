@@ -1397,7 +1397,6 @@ fn during_catalog_reconnect(s: &mut State, probe: impl FnOnce(&mut State) -> boo
 }
 
 #[cfg(target_os = "macos")]
-#[cfg(target_os = "macos")]
 fn prove_report_focus(
     rt: &mut Runtime<State>,
     report: &crate::reports::Binding,
@@ -1456,6 +1455,7 @@ fn prove_report_focus(
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 fn prove_report_browser_chain(
     rt: &mut Runtime<State>,
     dir: &Path,
