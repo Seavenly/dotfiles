@@ -962,7 +962,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             cwd = work / "packages" / provider
             cwd.mkdir(parents=True)
         script = f"echo {provider.upper()}_REVIEW_AGENT; exec /bin/cat"
-        if os.environ.get("COLLIE_TEST_REPORT_REVIEW_LINKS"):
+        if os.environ.get("COLLIE_TEST_REPORT_REVIEW_LINKS") or os.environ.get("COLLIE_TEST_REVIEW_QUESTION_OWNER"):
             script = f"echo {provider.upper()}_REVIEW_AGENT; stty -echo; exec /bin/cat"
         if scrollbar:
             history = f'printf "{provider} history %03d\\n" "$i";'

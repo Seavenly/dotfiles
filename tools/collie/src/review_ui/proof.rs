@@ -2503,8 +2503,45 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.find("review-question-prepare").is_some(),
         "Ask should target the exact review owner"
     );
-    rt.paste("How should I review this change?");
-    tap(rt, "review-draft-save")?;
+    tap(rt, "review-draft-cancel")?;
+    let index = rt.state.review.highlight.context("The linked code line")?;
+    let quote = "Unique file content 1199";
+    let key = super::diff::code_text_key(&rt.state.review, rt.state.review.file, index, false);
+    rt.update(|_, tx| {
+        tx.focus(super::diff::SCROLL, true);
+        tx.select_text(&key, 0..quote.len());
+    });
+    step(rt);
+    ensure!(rt.selected_text().as_deref() == Some(quote));
+    rt.key(Key::Text("c".into()).into());
+    step(rt);
+    let selected_prompt = format!("SELECTED_{}_COMMENT", fixture.provider.to_ascii_uppercase());
+    rt.paste(&selected_prompt);
+    tap(rt, "review-question-prepare")?;
+    ensure!(
+        rt.state
+            .review_agent_route()
+            .is_some_and(|route| &route.target == original)
+    );
+    ensure!(!preview_contains(
+        &rt.state.snapshot.review.agent,
+        &selected_prompt
+    ));
+    rt.key(Key::Enter.into());
+    let without_spacing = |text: &str| text.split_whitespace().collect::<String>();
+    let compact_quote = without_spacing(quote);
+    wait(rt, |s| {
+        preview_contents(&s.snapshot.review.agent).is_some_and(|contents| {
+            without_spacing(&contents).contains(&compact_quote)
+                && contents.contains(&selected_prompt)
+        })
+    })
+    .context("The exact provider should receive the prepared selection after Enter")?;
+    println!(
+        "PASS a selected code quote reaches the exact {} conversation after Enter",
+        fixture.provider
+    );
+    rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
     rt.key(Key::Text("d".into()).into());
     step(rt);
     ensure!(
@@ -5686,9 +5723,28 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
             rt.find("review-draft-delete").is_some(),
             "Reopened a blank draft"
         );
+        tap(rt, "review-draft-cancel")?;
+        rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+        rt.key(Key::Text("d".into()).into());
+        step(rt);
+        rt.key(Key::Text("/".into()).into());
+        step(rt);
+        rt.paste(&quote);
+        step(rt);
+        tap(rt, "review-draft-copy/0")?;
+        ensure!(
+            clipboard.text().is_some_and(|value| {
+                value.contains("What guarantees this value?")
+                    && value.contains(&format!("{PATH}:3 (new)"))
+                    && value.ends_with(&quote)
+            }),
+            "Filtering by quote and copying the draft should preserve the source and comment"
+        );
+        tap(rt, "review-draft-edit/0")?;
         tap(rt, "review-draft-delete")?;
+        tap(rt, "review-draft-close")?;
         println!(
-            "PASS a code selection can be commented on by pointer and keyboard, and reopened from its line"
+            "PASS a code selection can be commented on by pointer and keyboard, reopened from its line, found by quote, and copied with source"
         );
 
         context_line(rt, "diff-old-line/2")?;

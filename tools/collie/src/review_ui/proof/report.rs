@@ -1531,7 +1531,7 @@ fn prove_report_browser_chain(
         std::fs::write(&page_version, ORIGINAL)?;
         std::fs::write(&selection, quote)?;
         tap(rt, "report-comment")?;
-        wait(rt, |s| crate::review_ui::drafts::open(s))?;
+        wait(rt, crate::review_ui::drafts::open)?;
         ensure!(
             covered(),
             "The report draft needs to cover the native browser"

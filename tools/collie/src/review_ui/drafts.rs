@@ -167,6 +167,19 @@ impl Note {
             format!("{} · {}", self.kind.label(), self.anchor.location())
         }
     }
+
+    fn body_with_source(&self) -> Cow<'_, str> {
+        self.anchor.excerpt.as_ref().map_or_else(
+            || Cow::Borrowed(self.body.as_str()),
+            |excerpt| {
+                Cow::Owned(format!(
+                    "{}\n\n{}",
+                    self.body,
+                    excerpt.context(&self.anchor)
+                ))
+            },
+        )
+    }
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -831,7 +844,11 @@ fn show_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
         if reveal_report(s, anchor, tx) {
             return;
         }
-        s.review.message = Some("The draft is anchored to an earlier report.".into());
+        crate::command_ui::navigation::set_feedback(
+            s,
+            "The draft keeps a quote from an earlier report.".into(),
+            tx,
+        );
         return;
     }
     if !reveal_code(s, anchor, tx) && !s.review.pending {
@@ -871,9 +888,11 @@ fn open_conversation(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
     else {
         return;
     };
-    show_source(s, anchor, tx);
     s.rebind_local_review_conversation(&owner, &target);
-    s.select_review_conversation(&owner);
+    if !s.select_review_conversation(&owner) {
+        return;
+    }
+    show_source(s, anchor, tx);
     s.review.draft_panel = None;
     if let Some(route) = s.review_agent_route() {
         tx.focus_when_shown(agent::input_key(route), true);
@@ -1016,11 +1035,7 @@ fn copy_review_notes(s: &mut State, tx: &mut Tx) {
         } else {
             format!("{heading} · {}", earlier_source(&note.anchor))
         };
-        markdown.push_str(&format!("\n\n## {heading}\n\n{}", note.body,));
-        if let Some(excerpt) = &note.anchor.excerpt {
-            markdown.push_str("\n\n");
-            markdown.push_str(&excerpt.context(&note.anchor));
-        }
+        markdown.push_str(&format!("\n\n## {heading}\n\n{}", note.body_with_source()));
     }
     tx.copy(markdown);
     tx.announce("Copied review drafts", rune::LiveRegion::Polite);
@@ -1098,12 +1113,13 @@ fn listed_notes<'a>(s: &'a State, panel: &Panel) -> impl Iterator<Item = &'a Not
                 return true;
             }
             let contents = format!(
-                "{} {} {}",
+                "{} {} {} {}",
                 note.heading(),
                 note.conversation
                     .as_ref()
                     .map_or("", |conversation| conversation.label.as_str()),
                 note.body,
+                note.anchor.excerpt.as_ref().map_or("", Excerpt::text),
             )
             .to_lowercase();
             terms.iter().all(|term| contents.contains(term))
@@ -1240,7 +1256,7 @@ fn list_view(s: &State, panel: &Panel) -> El {
         let anchor = note.anchor.clone();
         let jump_anchor = anchor.clone();
         let heading = note.heading();
-        let clipboard = format!("{heading}\n\n{}", note.body);
+        let clipboard = format!("{heading}\n\n{}", note.body_with_source());
         let excerpt = draft_preview(&note.body, 320);
         let current = current_source(s, &note.anchor);
         let move_target = (!current)

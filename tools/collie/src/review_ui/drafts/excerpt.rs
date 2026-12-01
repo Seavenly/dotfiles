@@ -46,6 +46,12 @@ impl LineCitation {
 }
 
 impl Excerpt {
+    pub(super) fn text(&self) -> &str {
+        match self {
+            Self::Code { text, .. } | Self::Report { text, .. } => text,
+        }
+    }
+
     pub(super) fn location(&self, anchor: &Anchor) -> String {
         match self {
             Self::Code { end: Some(end), .. } => {
@@ -57,14 +63,13 @@ impl Excerpt {
     }
 
     pub(super) fn context(&self, anchor: &Anchor) -> String {
-        let (source, text) = match self {
-            Self::Code { text, .. } => (
-                pull_url(&anchor.pr).unwrap_or_else(|| "Local Git patch".to_owned()),
-                text,
-            ),
-            Self::Report { text, id, .. } => (format!("collie://report/{id}"), text),
+        let source = match self {
+            Self::Code { .. } => {
+                pull_url(&anchor.pr).unwrap_or_else(|| "Local Git patch".to_owned())
+            }
+            Self::Report { id, .. } => format!("collie://report/{id}"),
         };
-        format!("{source}\n{}\n\n{text}", self.location(anchor))
+        format!("{source}\n{}\n\n{}", self.location(anchor), self.text())
     }
 
     pub(super) fn report_id(&self) -> Option<&str> {

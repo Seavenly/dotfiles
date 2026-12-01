@@ -1383,7 +1383,7 @@ pencil on the old or new side. **Go to line** in Drafts can reopen the context.
 Press **D** in the diff to open **Drafts**. A question can reopen its original
 Claude or Codex conversation and reveal its code, even if the conversation
 has moved to another terminal. Use **Up/Down** to select a draft and **Enter**
-to open it. Press **/** to filter drafts by file, text, type, or conversation.
+to open it. Press **/** to filter drafts by file, quote, note, type, or conversation.
 Use **Drafts** in the report toolbar to return to an existing comment.
 **Open Review drafts** in the command palette also works from either view.
 **Open report** takes you to the page the comment came from.
