@@ -1,6 +1,6 @@
 # Handoff: Review's native diff: more context, one continuous scroll, the report in place
 
-Three pieces of work on Collie's native diff (Review → a PR or local review → the
+A check to finish first, then three pieces of work on Collie's native diff (Review → a PR or local review → the
 patch). Build each in its own worktree and branch off `feat/collie`, one at a
 time, in order. Leave each for local review in tuicr. Don't push or open
 pull requests.
@@ -29,6 +29,45 @@ pull requests.
   questions, search (`r.finder`), hunk and file navigation (J/K, N/P), the
   highlighted line (`r.highlight`), `visible_rows`, and the file rail
   (`diff_files`, `sizing::file_rail_*`).
+
+## 0. First: finish checking the inspector redesign
+
+Command's right inspector was just made quieter: one muted label style (red only
+on "Waiting on you"), no title block, a flat surface without cards or coloured
+bars, compact question options with the actions shown only on hover or focus
+(Rune's `hover_group` and `group_opacity`), and one footer line (`N closed ·
+Report · N PR · Details`, with Link PR in the PR view). The left sidebar's agent
+rows also lost their age. Code: `src/command_ui/inspector.rs` and
+`inspector/{attention,standing,recent}.rs`, `src/ui/question_details.rs`,
+`src/command_ui/pulls.rs` (`footer_link`), `src/command_ui/task_row.rs`.
+
+`test-review.py` passes (bar the known tuicr cwd assert). `test-hq-sessions.py`,
+which holds most Command proofs, had not run for a while; it now gets through 68
+proofs. Finish it:
+
+- Its next failure: `claude resumed under Rex's different provider
+  configuration` (`record["config"] == env[config_key]` in
+  `scripts/test-hq-sessions.py`). Likely the same Rex drift as the fixes already
+  made there (Rex now starts shells through `login`, and macOS reports temporary
+  folders under `/private`); check before assuming.
+- Keep going until the suite passes. Where a proof expected the old layout
+  (`inspector-active-title`, `agent-phase`, the `terminal-link-pr` button in
+  Activity, `task-age/...` in sidebar rows, headings without ages), change the
+  proof to the new layout rather than the layout back.
+- A failure that predates the redesign: in the `command-polish` profile at 125%
+  (1040×640), the sidebar is narrower than `FULL_SIDEBAR_MIN` and draws its
+  compact form, which has no `sidebar-options` button, so
+  `tap_sidebar_option(rt, "group-agents")` after `command-populated-125.png`
+  fails. It fails on the commit before the redesign too. Find why the sidebar is
+  compact there (or whether the proof's expectation is stale) and fix it.
+- Look at the screenshots the proofs write (`artifacts/command-polish/`,
+  `artifacts/task-standing/` and others): spacing between sections, the footer
+  line's alignment with the headings (`.ml(-4.0)` on `inspector-footer`), and the
+  revealed actions covering the age in a request's header.
+- Run `test-provider-pair.py`, `test-epic.py` and `test-reports.py` too; they
+  tap request buttons and the report link.
+
+Commit the fixes on `feat/collie` like the rest; no worktree needed for this one.
 
 ## 1. Expand the unchanged lines around a change
 
@@ -120,9 +159,9 @@ python3 scripts/test-review.py target/debug/collie artifacts/review
   new behaviour there, and fixture data (long lines, many hunks, gaps) in the
   script's fake `gh`.
 - Known failures that aren't yours: `test-review.py`'s last assertion compares
-  a fake tuicr's `/private/var/...` working directory with `/var/...` on macOS;
-  `test-terminal-exit.py --exit` is flaky; `test-hq-sessions.py` runs part of HQ
-  under the system Python 3.9, which can't load it.
+  a fake tuicr's `/private/var/...` working directory with `/var/...` on macOS
+  (`same_dir` in `test-hq-sessions.py` shows the fix); `test-terminal-exit.py
+  --exit` is flaky.
 - The proofs draw with a CPU renderer: avoid rotations other than quarter turns
   (it refuses them), and note element paths escape `/` as `%2F`.
 - `scripts/test-hq-*.py`-style Python tests cover HQ; add one for the new diff
