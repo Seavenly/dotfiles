@@ -188,6 +188,20 @@ fn prefix(s: &State) -> Vec<Shortcut> {
             rows.push(binding("Open lazygit in a split", "G"));
         }
     }
+    rows.push(binding("Go to a numbered agent", "1–9"));
+    if s.hq_worker.is_some() {
+        rows.push(binding("Open notifications", "I"));
+    }
+    if !s.review.open {
+        rows.push(binding("Close the task", "X"));
+        if s.hq_worker.is_some() {
+            rows.push(binding("Start an agent", "C"));
+            rows.push(binding("Set or edit the task's wait", "W"));
+        }
+        if !s.today.open {
+            rows.push(binding("Toggle the inspector", "Shift-P"));
+        }
+    }
     for (available, action, keys) in [
         (true, "Open Command", "A"),
         (s.review.worker.is_some(), "Open Review", "R"),

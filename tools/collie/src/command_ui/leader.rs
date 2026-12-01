@@ -301,6 +301,10 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             navigation::command(s, tx);
             "command"
         }
+        b'i' if s.hq_worker.is_some() => {
+            s.open_notifications(tx);
+            "notifications"
+        }
         b'd' => {
             crate::notifications::hide_toasts(s);
             "hide_toasts"
@@ -530,49 +534,84 @@ pub(super) fn navigation_keys(s: &State) -> [(&'static str, &'static str); 6] {
         ("S", "Find a task"),
         ("F", "Browse repositories"),
         ("/", "Find terminal output"),
-        (":", "Open the Command palette"),
+        (":", "Command palette"),
         ("?", "Open Shortcuts"),
     ]
 }
 
 /// The prefix's own keys for this view: where to go, what to open, then how to stop.
-fn prefix_keys(s: &State, terminal: Terminal) -> Vec<(String, &'static str)> {
-    let mut keys: Vec<(String, &'static str)> = navigation_keys(s)
+type Keys = Vec<(String, &'static str)>;
+
+// The hint's columns, and the key column inside each.
+const COLUMN: f32 = 252.0;
+const KEY_WIDTH: f32 = 86.0;
+
+/// Every prefix key that applies here, as `action` and `control_action` bind them: where
+/// to go and what to open, then what acts on the terminal or task.
+fn prefix_keys(s: &State, terminal: Terminal) -> (Keys, Keys) {
+    let main = terminal == Terminal::Main;
+    let command_view = !(s.today.open || s.review.open || s.epic.open);
+    let splits = main && split::has_controls(s);
+    let hq = s.hq_worker.is_some();
+    let pick = |rows: &[(bool, &str, &'static str)]| -> Keys {
+        rows.iter()
+            .filter(|(available, ..)| *available)
+            .map(|(_, key, action)| ((*key).to_owned(), *action))
+            .collect()
+    };
+    let mut go: Keys = navigation_keys(s)
         .into_iter()
         .map(|(key, action)| (key.to_owned(), action))
         .collect();
-    match terminal {
-        Terminal::Main => keys.push(("H J K L".into(), "Move between panes")),
-        Terminal::Anywhere => keys.push(("← →".into(), "Move between panes")),
-        Terminal::ReviewAgent | Terminal::Tuicr => {}
-    }
-    keys.push(("N / P".into(), "Next or previous agent"));
-    for (available, key, action) in [
-        (
-            s.today.open || s.review.open || s.epic.open,
-            "A",
-            "Open Command",
-        ),
+    go.extend(pick(&[
+        (main, "H J K L", "Move between panes"),
+        (terminal == Terminal::Anywhere, "← →", "Move between panes"),
+        (true, "N / P", "Next or previous agent"),
+        (true, "1–9", "Go to that agent"),
+        (!command_view, "A", "Open Command"),
         (s.today.worker.is_some(), "T", "Open Today"),
         (s.review.worker.is_some(), "R", "Open Review"),
         (s.epic.worker.is_some(), "E", "Open Epic"),
-    ] {
-        if available {
-            keys.push((key.into(), action));
-        }
-    }
-    if matches!(terminal, Terminal::Main | Terminal::Anywhere)
-        && !(s.today.open || s.review.open || s.epic.open)
-    {
-        keys.push(("Ctrl-B".into(), "Toggle Spaces and Agents"));
-    }
-    keys.push(("Esc".into(), "Cancel the prefix"));
-    keys
+        (hq, "I", "Open notifications"),
+        (true, "Ctrl-L", "Last view"),
+        (true, "Ctrl-P", "Last space"),
+    ]));
+    let act = pick(&[
+        (hq && main, "C", "Start an agent"),
+        (hq && splits, "Shift-A", "Start an agent in a split"),
+        (main, "Shift-C", "New terminal"),
+        (splits, "% / \"", "Split right or down"),
+        (main, "Z", "Zoom the pane"),
+        (main, "Shift-arrow", "Swap with a neighbor"),
+        (
+            !matches!(terminal, Terminal::Tuicr | Terminal::Anywhere),
+            ",",
+            "Rename the task or tab",
+        ),
+        (hq && main, "W", "Set or edit a wait"),
+        (main, "X", "Close the task"),
+        (main, "Shift-X", "Preview task cleanup"),
+        (
+            hq && main && !s.today.open,
+            "B",
+            "Review a local branch in tuicr",
+        ),
+        (splits, "G", "Open lazygit in a split"),
+        (main && !s.today.open, "Shift-P", "Toggle the inspector"),
+        (
+            matches!(terminal, Terminal::Main | Terminal::Anywhere) && command_view,
+            "Ctrl-B",
+            "Toggle Spaces and Agents",
+        ),
+        (true, "D", "Hide on-screen toasts"),
+        (true, "Esc", "Cancel the prefix"),
+    ]);
+    (go, act)
 }
 
 /// The keys at hand while the prefix waits, in layers from the most specific: the focused
 /// item, its panel, then the prefix's own keys.
-pub(crate) fn hint(s: &State) -> Option<El> {
+pub(crate) fn hint(s: &State, width: f32) -> Option<El> {
     let prefix = s.command.prefix.as_ref().filter(|prefix| prefix.hinted)?;
     let render = |id: String, key: &str, title: &str| {
         row()
@@ -582,7 +621,7 @@ pub(crate) fn hint(s: &State) -> Option<El> {
             .gap(8.0)
             .child(
                 text(crate::ui::keycap(key).into_owned())
-                    .w(78.0)
+                    .w(KEY_WIDTH)
                     .font(font(11.0, 600.0).mono())
                     .color(color(theme::TEXT)),
             )
@@ -597,7 +636,7 @@ pub(crate) fn hint(s: &State) -> Option<El> {
     let layers = super::layers::for_focus(s, prefix.focus.as_deref().unwrap_or_default());
     let here = (!layers.is_empty()).then(|| {
         col()
-            .w(300.0)
+            .w(COLUMN)
             .gap(10.0)
             .children(layers.iter().map(|layer| {
                 col().children(std::iter::once(heading(layer.title, theme::MUTED)).chain(
@@ -607,16 +646,29 @@ pub(crate) fn hint(s: &State) -> Option<El> {
                 ))
             }))
     });
-    let own = col()
-        .w(270.0)
-        .child(heading("Ctrl-A", theme::ACCENT))
-        .children(
-            prefix_keys(s, prefix.terminal)
-                .iter()
-                .map(|(key, action)| render(format!("terminal-prefix-choice/{key}"), key, action)),
-        );
-    Some(
+    let (go, act) = prefix_keys(s, prefix.terminal);
+    let column =
+        |title: &str, keys: &Keys| {
+            col()
+                .w(COLUMN)
+                .child(heading(title, theme::ACCENT))
+                .children(keys.iter().map(|(key, action)| {
+                    render(format!("terminal-prefix-choice/{key}"), key, action)
+                }))
+        };
+    let own = row()
+        .gap(18.0)
+        .items_start()
+        .child(column("Ctrl-A · Go to", &go))
+        .child(column("Ctrl-A · Act", &act));
+    // Three columns side by side when the window has room; else the layers above.
+    let frame = if width >= 3.0 * COLUMN + 140.0 {
         row()
+    } else {
+        col()
+    };
+    Some(
+        frame
             .key("terminal-prefix-hint")
             .role("status")
             .label("Ctrl-A prefix is active. Press question mark for Shortcuts.")

@@ -800,7 +800,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::review_ui::queue_picker(s))
         .children(crate::review_ui::detail_tools::menu(s))
         .children(crate::today_ui::brief_actions_menu(s))
-        .children(crate::command_ui::leader::hint(s))
+        .children(crate::command_ui::leader::hint(s, width))
         .children(crate::command_ui::finder_view(s, width))
         .children(crate::command_ui::palette::view(s, width, height))
         .children(crate::command_ui::launch::view(s, height))

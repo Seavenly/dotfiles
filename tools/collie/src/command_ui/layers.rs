@@ -157,7 +157,7 @@ fn item(s: &State, origin: &str) -> Option<Layer> {
 
 fn panel(s: &State, origin: &str) -> Option<Layer> {
     let panes = format!("{PRIMARY}\\");
-    let focus_panes = || (panes.clone(), "Move focus between panes");
+    let focus_panes = || (panes.clone(), "Focus another pane");
     let terminal_keys = |title| Layer {
         title,
         keys: vec![
