@@ -1338,6 +1338,7 @@ lines above, between, or below hunks. The gap controls reveal 20 lines from
 either adjacent hunk or all the remaining lines in that gap. Expanded lines
 stay open when you switch files or layouts. Staged and tracked working-copy
 patches can expand from the original Git blobs used for the patch.
+**Find in patch** also searches expanded unchanged lines.
 For pull requests without a
 matching checkout, Review can still show the patch from GitHub.
 When a refresh moves the highlighted code to a unique line on the same side

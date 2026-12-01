@@ -173,6 +173,15 @@ impl ContextGaps {
         (if tail { &gap.back } else { &gap.front }).get(offset)
     }
 
+    pub(super) fn open_lines(
+        &self,
+        file: usize,
+        gap: usize,
+    ) -> Option<impl Iterator<Item = &Line>> {
+        let gap = self.expanded.get(&(file, gap))?;
+        Some(gap.front.iter().chain(&gap.back))
+    }
+
     pub fn line_by_number(&self, file: usize, gap: usize, number: u32) -> Option<&Line> {
         let (tail, index) = self.locate(file, gap, number)?;
         self.line(file, gap, tail, index)

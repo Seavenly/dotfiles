@@ -1,10 +1,10 @@
-use collie::review_diff::Kind;
+use collie::review_diff::{FileDiff, Kind, Line};
 use rune::{El, Key, TextEdit, Tx, row};
 
 use super::{FIND, SCROLL};
 use crate::{
     State,
-    review_ui::{Detail, ReviewState, chip, patch_toolbar},
+    review_ui::{Detail, ReviewState, chip, context_gaps::Cursor, patch_toolbar},
     theme,
     ui::{color, form_field, label},
 };
@@ -15,9 +15,9 @@ pub(in crate::review_ui) struct Finder {
     all_files: bool,
     edit: TextEdit,
     applied: String,
-    patch_revision: u64,
+    revision: (u64, u64),
     file: Option<usize>,
-    matches: Vec<(usize, usize)>,
+    matches: Vec<Match>,
     index: usize,
 }
 
@@ -29,10 +29,32 @@ impl Default for Finder {
             all_files: false,
             edit: TextEdit::new(""),
             applied: String::new(),
-            patch_revision: 0,
+            revision: (0, 0),
             file: None,
             matches: Vec::new(),
             index: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Match {
+    Patch { file: usize, line: usize },
+    Context(Cursor),
+}
+
+impl Match {
+    fn file(self) -> usize {
+        match self {
+            Self::Patch { file, .. } => file,
+            Self::Context(cursor) => cursor.file,
+        }
+    }
+
+    fn selected(self, review: &ReviewState) -> bool {
+        match self {
+            Self::Patch { file, line } => review.file == file && review.highlight == Some(line),
+            Self::Context(cursor) => review.context_cursor() == Some(cursor),
         }
     }
 }
@@ -46,25 +68,91 @@ impl Finder {
         self.open && !self.all_files && !self.applied.is_empty()
     }
 
-    fn status(&self, patch_revision: u64, file: usize, highlight: Option<usize>) -> String {
-        if self.applied.is_empty()
-            || self.applied != self.edit.text
-            || self.patch_revision != patch_revision
-            || self.file != (!self.all_files).then_some(file)
-        {
+    fn current(&self, review: &ReviewState) -> bool {
+        !self.applied.is_empty()
+            && self.applied == self.edit.text
+            && self.revision == (review.patch_revision, review.gaps.revision())
+            && self.file == (!self.all_files).then_some(review.file)
+    }
+
+    fn status(&self, review: &ReviewState) -> String {
+        if !self.current(review) {
             "↵ Find".into()
         } else if self.matches.is_empty() {
             "No matches".into()
         } else if self
             .matches
             .get(self.index)
-            .is_some_and(|point| point.0 == file && Some(point.1) == highlight)
+            .is_some_and(|point| point.selected(review))
         {
             format!("{} of {}", self.index + 1, self.matches.len())
         } else {
             format!("{} matches", self.matches.len())
         }
     }
+}
+
+fn append_patch_matches(
+    matches: &mut Vec<Match>,
+    file: usize,
+    rows: &[Line],
+    first: usize,
+    needle: &str,
+) {
+    matches.extend(rows.iter().enumerate().filter_map(|(offset, change)| {
+        (!matches!(change.kind, Kind::Hunk | Kind::Note)
+            && change.source_text().to_lowercase().contains(needle))
+        .then_some(Match::Patch {
+            file,
+            line: first + offset,
+        })
+    }));
+}
+
+fn append_file_matches(
+    matches: &mut Vec<Match>,
+    review: &ReviewState,
+    file: usize,
+    patch: &FileDiff,
+    needle: &str,
+) {
+    if let Some(hunks) = review
+        .patch_hunk_scope(file)
+        .filter(|hunks| !hunks.is_empty())
+    {
+        for hunk in hunks {
+            append_patch_matches(
+                matches,
+                file,
+                &patch.lines[hunk.clone()],
+                hunk.start,
+                needle,
+            );
+        }
+        return;
+    }
+    let mut from = 0;
+    if review.gaps.enabled() {
+        for (gap, spec) in patch.gaps.iter().enumerate() {
+            let Some(lines) = review.gaps.open_lines(file, gap) else {
+                continue;
+            };
+            let before = spec.before;
+            append_patch_matches(matches, file, &patch.lines[from..before], from, needle);
+            matches.extend(lines.filter_map(|line| {
+                line.source_text()
+                    .to_lowercase()
+                    .contains(needle)
+                    .then_some(Match::Context(Cursor {
+                        file,
+                        gap,
+                        number: line.new?,
+                    }))
+            }));
+            from = before;
+        }
+    }
+    append_patch_matches(matches, file, &patch.lines[from..], from, needle);
 }
 
 impl ReviewState {
@@ -109,13 +197,12 @@ impl ReviewState {
             self.finder.matches.clear();
             if self.hunk_focus.is_none() {
                 self.highlight = None;
+                self.gaps.cursor = None;
             }
             return;
         }
         let scope = (!self.finder.all_files).then_some(self.file);
-        let rescanning = wanted != self.finder.applied
-            || self.finder.file != scope
-            || self.finder.patch_revision != self.patch_revision;
+        let rescanning = !self.finder.current(self);
         if rescanning {
             let needle = wanted.to_lowercase();
             let Detail::Diff(diff) = &self.detail else {
@@ -126,33 +213,23 @@ impl ReviewState {
             let Some(files) = diff.files.get(start..end) else {
                 return;
             };
-            let review = &*self;
-            self.finder.matches = files
-                .iter()
-                .enumerate()
-                .filter(|(file, _)| review.includes_patch_file(start + file))
-                .flat_map(|(file, patch)| {
-                    let needle = &needle;
-                    patch
-                        .lines
-                        .iter()
-                        .enumerate()
-                        .filter_map(move |(line, change)| {
-                            (review.includes_patch_line(start + file, line)
-                                && !matches!(change.kind, Kind::Hunk | Kind::Note)
-                                && change.source_text().to_lowercase().contains(needle))
-                            .then_some((start + file, line))
-                        })
-                })
-                .collect();
+            let mut matches = Vec::new();
+            for (offset, patch) in files.iter().enumerate() {
+                let file = start + offset;
+                if self.includes_patch_file(file) {
+                    append_file_matches(&mut matches, self, file, patch, &needle);
+                }
+            }
+            self.finder.matches = matches;
             self.finder.applied = wanted.to_owned();
-            self.finder.patch_revision = self.patch_revision;
+            self.finder.revision = (self.patch_revision, self.gaps.revision());
             self.finder.file = scope;
         }
         let matches = &self.finder.matches;
         if matches.is_empty() {
             if self.hunk_focus.is_none() {
                 self.highlight = None;
+                self.gaps.cursor = None;
             }
             return;
         }
@@ -160,19 +237,29 @@ impl ReviewState {
         let from_selected_match = !rescanning
             && matches
                 .get(self.finder.index)
-                .is_some_and(|point| point.0 == self.file && Some(point.1) == self.highlight);
+                .is_some_and(|point| point.selected(self));
         self.finder.index = if from_selected_match {
             (self.finder.index + if previous { count - 1 } else { 1 }) % count
         } else if previous {
-            (matches.partition_point(|point| point.0 <= self.file) + count - 1) % count
+            (matches.partition_point(|point| point.file() <= self.file) + count - 1) % count
         } else {
-            matches.partition_point(|point| point.0 < self.file) % count
+            matches.partition_point(|point| point.file() < self.file) % count
         };
-        let (file, line) = matches[self.finder.index];
+        let found = matches[self.finder.index];
+        let file = found.file();
         if file != self.file {
             self.select_file(file, tx);
         }
-        self.highlight = Some(line);
+        match found {
+            Match::Patch { line, .. } => {
+                self.highlight = Some(line);
+                self.gaps.cursor = None;
+            }
+            Match::Context(cursor) => {
+                self.highlight = None;
+                self.gaps.cursor = Some(cursor);
+            }
+        }
         self.reveal(tx);
     }
 }
@@ -242,7 +329,7 @@ pub(super) fn search_panel(r: &ReviewState) -> El {
             .label("Switch search scope")
         }))
         .child(
-            label(r.finder.status(r.patch_revision, r.file, r.highlight))
+            label(r.finder.status(r))
                 .role("status")
                 .help("Press Return to search or visit the next match")
                 .truncate(),

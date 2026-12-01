@@ -204,6 +204,51 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
     screenshot(rt, &dir.join("context-split.png"))?;
     println!("PASS independent leading, middle and trailing context in stacked and split layouts");
 
+    let find_context = |rt: &mut Runtime<State>, query: Option<&str>| {
+        rt.key(app_chord('f'));
+        step(rt);
+        if let Some(query) = query {
+            rt.paste(query);
+        }
+        rt.key(Key::Enter.into());
+        step(rt);
+    };
+    find_context(rt, Some("CONTEXT 06"));
+    for number in 60..=64 {
+        let review = &rt.state.review;
+        let selected = review
+            .context_cursor()
+            .map(|cursor| cursor.number)
+            .or_else(|| {
+                let change = review.file()?.lines.get(review.highlight?)?;
+                change.new.or(change.old)
+            });
+        ensure!(
+            selected == Some(number),
+            "Find should visit patch and expanded lines in order, expected {number} got {selected:?}"
+        );
+        rt.key(Key::Enter.into());
+        step(rt);
+    }
+    let mut select_query = app_chord('a');
+    select_query.mods.shift = false;
+    rt.key(select_query);
+    rt.paste("CONTEXT 107");
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(
+        rt.state.review.context_cursor().is_some_and(|cursor| {
+            cursor.file == index && cursor.gap == 1 && cursor.number == 107
+        }) && rt
+            .elements()
+            .iter()
+            .any(|node| node.text.as_deref() == Some("1 of 1")),
+        "Patch Find should match and reveal the exact expanded unchanged line"
+    );
+    screenshot(rt, &dir.join("context-find-split.png"))?;
+    rt.key(Key::Escape.into());
+    step(rt);
+
     let key = super::diff::context_code_key(&rt.state.review, index, 1, 107, true);
     let presented = |rt: &Runtime<State>, key: &str| {
         rt.elements()
@@ -246,6 +291,17 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
             && hidden(&rt.state, 2).is_some_and(|gap| gap.hidden == Some(0)),
         "Collapsing one gap must keep the surrounding expansions"
     );
+    find_context(rt, None);
+    ensure!(
+        rt.state.review.context_cursor().is_none()
+            && rt
+                .elements()
+                .iter()
+                .any(|node| node.text.as_deref() == Some("No matches")),
+        "The same query should stop matching a context line when its gap is folded"
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
     rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
     rt.key(Key::Text("d".into()).into());
     step(rt);
@@ -259,6 +315,15 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
         "The saved draft did not reveal the exact old context line"
     );
     println!("PASS an old-side context draft reopens its unchanged line after the gap is closed");
+    find_context(rt, None);
+    ensure!(
+        rt.state.review.context_cursor().is_some_and(|cursor| {
+            cursor.file == index && cursor.gap == 1 && cursor.number == 107
+        })
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    println!("PASS Find includes opened context and follows expansion and collapse");
 
     rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
     rt.key(Key::Down.into());
