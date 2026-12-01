@@ -724,7 +724,15 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
         .find(|agent| &agent.target == target && agent.archived_at.is_none())
         .map(|agent| agent.id.as_str());
     let shown = super::links::note_text(s, owner, &wait.note);
-    let linked = super::links::in_note(s, owner, &wait.note);
+    // The link the wait is on, else one its note names (a wait saved before waits kept one).
+    let linked = wait
+        .link
+        .as_deref()
+        .map(|url| (url, wait.link_title.as_deref().unwrap_or(url)))
+        .or_else(|| {
+            super::links::in_note(s, owner, &wait.note)
+                .map(|link| (link.url.as_str(), link.title.as_str()))
+        });
     let name = origin_name(s, target, origin);
     let current = s.snapshot.selected.as_ref() == Some(target);
     let compact_deadline = wait.deadline_label.as_deref().filter(|_| {
@@ -827,8 +835,9 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
         };
         controls = controls.child(summary.w(0.0).min_w(0.0).grow(1.0).truncate());
     }
-    if let Some(link) = linked {
-        let url = link.url.clone();
+    if let Some((url, title)) = linked {
+        let help = url.to_owned();
+        let url = url.to_owned();
         controls = controls.child(
             button(
                 &format!("wait-link/{}", wait.id),
@@ -841,8 +850,8 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
             )
             .h(25.0)
             .px(6.0)
-            .label(format!("Open {}", link.title))
-            .help(&link.url),
+            .label(format!("Open {title}"))
+            .help(help),
         );
     }
     if !wait.id.is_empty() {

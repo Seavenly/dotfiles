@@ -273,16 +273,16 @@ fn time_choice(s: &State, value: PrimitiveDateTime) -> El {
 }
 
 pub(super) fn trigger(s: &State) -> El {
-    chrome_button(
+    super::chip(
+        s,
         "wait-calendar-toggle",
-        "Calendar",
+        "Calendar…",
         s.wait_calendar.expanded,
         |s, _| {
             s.wait_calendar.expanded = !s.wait_calendar.expanded;
         },
     )
     .expanded(s.wait_calendar.expanded)
-    .disabled(s.wait_pending.is_some())
 }
 
 pub(super) fn view(s: &State) -> Option<El> {

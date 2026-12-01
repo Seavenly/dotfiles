@@ -286,6 +286,11 @@ pub struct Wait {
     pub watch_error: Option<String>,
     #[serde(default)]
     pub preparing: bool,
+    /// What the task waits on, such as a Slack thread, and its name.
+    #[serde(default)]
+    pub link: Option<String>,
+    #[serde(default)]
+    pub link_title: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -363,6 +368,8 @@ enum Action {
         baseline: WaitBaseline,
         note: String,
         until: WaitUntil,
+        /// The link it waits on; empty clears it. None leaves HQ to find one in the note.
+        link: Option<String>,
     },
     ClearWait {
         id: String,
@@ -957,7 +964,7 @@ impl Worker {
         note: String,
         until: WaitUntil,
     ) -> Result<()> {
-        self.queue_wait(target, agent, note, until, WaitBaseline::Unspecified)
+        self.queue_wait(target, agent, note, until, WaitBaseline::Unspecified, None)
     }
 
     pub fn save_wait_from_editor(
@@ -967,6 +974,7 @@ impl Worker {
         expected_wait: Option<String>,
         note: String,
         until: WaitUntil,
+        link: String,
     ) -> Result<()> {
         self.queue_wait(
             target,
@@ -974,6 +982,7 @@ impl Worker {
             note,
             until,
             WaitBaseline::Observed(expected_wait),
+            Some(link),
         )
     }
 
@@ -984,6 +993,7 @@ impl Worker {
         note: String,
         until: WaitUntil,
         baseline: WaitBaseline,
+        link: Option<String>,
     ) -> Result<()> {
         self.commands
             .try_send(Action::SaveWait {
@@ -992,6 +1002,7 @@ impl Worker {
                 baseline,
                 note,
                 until,
+                link,
             })
             .context("Could not send the wait")
     }
@@ -1235,8 +1246,12 @@ impl Client {
                 baseline,
                 note,
                 until,
+                link,
             } => {
                 let mut body = until.wire();
+                if let Some(link) = link {
+                    body["link"] = link.into();
+                }
                 body["session"] = target.session.into();
                 body["block"] = target.block.into();
                 body["agent"] = agent.into();

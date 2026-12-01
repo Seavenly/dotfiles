@@ -9,7 +9,7 @@ use time::{Date, PrimitiveDateTime, Time};
 
 use crate::{
     State, WaitMode, theme,
-    ui::{color, font, label},
+    ui::{color, font},
 };
 
 const DEBOUNCE: Duration = Duration::from_millis(180);
@@ -178,8 +178,9 @@ pub(super) fn view(s: &State) -> El {
     if let Some(original) = original.and_then(|wait| wait.deadline_label.as_deref()) {
         return shown_deadline(original);
     }
+    // Nothing until there is a time to read back; the preview says the Rex host's zone.
     if !clock.matches_draft(s) || s.wait_time.text().trim().is_empty() {
-        return label("Clock times use the Rex host's timezone.").wrap();
+        return rune::el();
     }
     if let Some(preview) = clock.preview_label() {
         shown_deadline(preview)
@@ -192,7 +193,7 @@ pub(super) fn view(s: &State) -> El {
             .color(color(theme::WORKING))
             .wrap()
     } else {
-        label("Clock times use the Rex host's timezone.").wrap()
+        rune::el()
     }
 }
 

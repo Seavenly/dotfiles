@@ -74,7 +74,8 @@ pub(super) fn view(s: &State) -> Option<El> {
         .w_full()
         .gap(4.0)
         .child(rune::row().child(with_availability(
-            chrome_button(
+            super::chip(
+                s,
                 "wait-find-branch",
                 if pending {
                     "Finding branch PRs…"

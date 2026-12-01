@@ -39,7 +39,8 @@ FIELDS = """
 def migrate(db):
     columns = {row["name"] for row in db.execute("PRAGMA table_info(waits)")}
     required = {"pr": "TEXT", "condition": "TEXT", "baseline": "TEXT",
-                "result": "TEXT", "watch_error": "TEXT", "calendar": "INTEGER NOT NULL DEFAULT 0"}
+                "result": "TEXT", "watch_error": "TEXT", "calendar": "INTEGER NOT NULL DEFAULT 0",
+                "link": "TEXT"}
     if required.keys() <= columns:
         return
     if not db.in_transaction:
@@ -162,7 +163,8 @@ class WaitChanged(ValueError):
 
 
 def save(db, address, note, *, seconds=None, when=None, pr=None, condition=None, manual=False,
-         expected_agent=..., expected_wait=..., keep_time=False):
+         expected_agent=..., expected_wait=..., keep_time=False, link=None):
+    """`link` is what the task waits on, such as a Slack thread, kept with the wait."""
     if not isinstance(note, str) or len(note) > 8192:
         raise ValueError("Enter a note of up to 8,192 characters.")
     note = note.strip()
@@ -206,15 +208,16 @@ def save(db, address, note, *, seconds=None, when=None, pr=None, condition=None,
             if until <= int(datetime.now().timestamp()):
                 raise ValueError("The timer already ended. Choose a new time or clear the wait.")
     db.execute("""
-        INSERT INTO waits (session, block, note, until, id, pr, condition, calendar, agent)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO waits (session, block, note, until, id, pr, condition, calendar, agent, link)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT DO UPDATE SET
             note = excluded.note, until = excluded.until, id = excluded.id,
             pr = excluded.pr, condition = excluded.condition, calendar = excluded.calendar,
+            link = excluded.link,
             baseline = CASE WHEN waits.pr = excluded.pr AND waits.result IS NULL
                             THEN waits.baseline ELSE NULL END,
             result = NULL, watch_error = NULL
-    """, (*address, note, until, uuid4().hex, pr, condition, calendar, agent))
+    """, (*address, note, until, uuid4().hex, pr, condition, calendar, agent, link))
 
 
 @dataclass(frozen=True)

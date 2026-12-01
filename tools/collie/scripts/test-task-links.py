@@ -64,9 +64,20 @@ def main():
         assert THREAD.replace("C0123ABCD", "C0999") in urls, urls
         print("PASS a link in a wait's note is kept with the waiting conversation")
 
+        doc = "https://docs.example.test/plans/launch"
+        with host["open_db"](root) as db:
+            host["save_agent_wait"](db, ("session:s", "block:b"), "launch sign-off", manual=True, link=doc)
+            wait = db.execute("SELECT link FROM waits WHERE session = 'session:s' AND block = 'block:b'").fetchone()
+            assert wait["link"] == doc, dict(wait)
+            assert doc in [item["url"] for item in links.of_agent(db, "a" * 32)]
+            host["save_agent_wait"](db, ("session:s", "block:b"), "launch sign-off", manual=True, link="")
+            assert db.execute("SELECT link FROM waits WHERE block = 'block:b'").fetchone()["link"] is None
+            host["save_agent_wait"](db, ("session:s", "block:b"), "launch sign-off", manual=True, link=doc)
+        print("PASS a wait keeps the link it waits on, and an empty link clears it")
+
         with host["open_db"](root) as db:
             links.remove(db, "a" * 32, url=THREAD)
-            assert links.of_agent(db, "a" * 32) == []
+            assert [item["url"] for item in links.of_agent(db, "a" * 32)] == [doc]
             link = next(item["id"] for item in links.of_agent(db, "b" * 32) if "docs." in item["url"])
             links.remove(db, "b" * 32, link=link)
             try:
@@ -82,7 +93,10 @@ def main():
             # No background Claude jobs on this host.
             idle = type("Idle", (), {"current": lambda self, viewer=False: None})()
             data = host["attention"](root, db, idle)
-        assert sorted((item["agent"], item["url"], item["title"]) for item in data["task_links"]) == [
+        waited = next(item for item in data["waits"] if item["block"] == "block:b")
+        assert (waited["link"], waited["link_title"]) == (doc, "docs.example.test · launch"), waited
+        assert sorted((item["agent"], item["url"], item["title"]) for item in data["task_links"]
+                      if item["agent"] == "b" * 32) == [
             ("b" * 32, THREAD, "Kept"),
             ("b" * 32, THREAD.replace("C0123ABCD", "C0999"), links.default_label(THREAD)),
         ], data["task_links"]

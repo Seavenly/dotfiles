@@ -19,6 +19,9 @@ pub(crate) use timer::TimerDraft;
 const NOTE: &str = "wait-note";
 const TIME: &str = "wait-time";
 const PULL: &str = "wait-pr";
+const LINK: &str = "wait-link";
+/// The launch dialog's primary action colour, so the two dialogs' main buttons match.
+const PRIMARY: &str = "#34507b";
 
 fn cancel(s: &mut State, tx: &mut Tx) {
     if s.wait_pending.is_some() {
@@ -76,27 +79,81 @@ fn field(
         .on_input_key(form_key)
 }
 
+/// A choice that reads as one: an outlined pill, filled while it is the current choice.
+pub(super) fn chip(
+    s: &State,
+    key: &str,
+    title: &str,
+    selected: bool,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    chrome_button(key, title, selected, action)
+        .h(24.0)
+        .px(9.0)
+        .radius(12.0)
+        .border(
+            1.0,
+            color(if selected {
+                theme::PANE_FOCUS
+            } else {
+                theme::BORDER
+            }),
+        )
+        .disabled(s.wait_pending.is_some())
+}
+
+fn chips(children: impl IntoIterator<Item = El>) -> El {
+    row().w_full().flex_wrap().gap(5.0).children(children)
+}
+
+/// A section's name, with what is optional about it on the right.
+fn heading(title: &str, note: Option<&str>) -> El {
+    row()
+        .w_full()
+        .items_center()
+        .child(
+            text(title)
+                .font(font(12.0, 600.0))
+                .color(color(theme::TEXT))
+                .grow(1.0),
+        )
+        .children(note.map(label))
+}
+
+fn section(title: &str, note: Option<&str>) -> El {
+    col().w_full().gap(6.0).child(heading(title, note))
+}
+
+/// How the task comes back, as one segmented control.
 fn methods(s: &State) -> El {
     let mut modes = row()
         .role("radiogroup")
         .label("When to return")
         .w_full()
-        .items_center()
-        .flex_wrap()
-        .gap(5.0);
+        .h(30.0)
+        .padding(2.0)
+        .gap(2.0)
+        .radius(6.0)
+        .fill(color(theme::FIELD))
+        .border(1.0, color(theme::BORDER));
     for (key, title, mode, focus) in [
         ("wait-mode-manual", "Until cleared", WaitMode::Manual, NOTE),
-        ("wait-mode-time", "Time", WaitMode::Timer, TIME),
-        ("wait-mode-pr", "Pull request", WaitMode::Pull, PULL),
+        ("wait-mode-time", "At a time", WaitMode::Timer, TIME),
+        ("wait-mode-pr", "When a PR changes", WaitMode::Pull, PULL),
     ] {
+        let current = s.wait_mode == mode;
         modes = modes.child(
-            chrome_button(key, title, s.wait_mode == mode, move |s, tx| {
+            chrome_button(key, title, current, move |s, tx| {
                 s.wait_mode = mode;
                 s.wait_error = None;
                 tx.focus_when_shown(focus, false);
             })
+            .grow(1.0)
+            .min_w(0.0)
+            .h(24.0)
+            .px(6.0)
             .role("radio")
-            .checked(s.wait_mode == mode)
+            .checked(current)
             .disabled(s.wait_pending.is_some()),
         );
     }
@@ -104,95 +161,132 @@ fn methods(s: &State) -> El {
 }
 
 fn note(s: &State) -> El {
-    let mut choices = row().w_full().flex_wrap().gap(4.0);
-    for (key, title, draft) in [
+    let presets = [
         ("wait-note-ci", "CI", "CI"),
         ("wait-note-review-bot", "Review bot", "Review bot"),
         ("wait-note-review-from", "Review from…", "Review from "),
         ("wait-note-deploy", "Deploy", "Deploy"),
         ("wait-note-merge", "Merge", "Merge"),
-    ] {
-        choices = choices.child(
-            chrome_button(key, title, s.wait_note.text == draft, move |s, tx| {
-                s.wait_note.replace_text(draft);
+    ]
+    .map(|(key, title, draft)| {
+        chip(s, key, title, s.wait_note.text == draft, move |s, tx| {
+            s.wait_note.replace_text(draft);
+            s.wait_error = None;
+            tx.focus(NOTE, false);
+        })
+    });
+    section(
+        "Waiting on",
+        (s.wait_mode == WaitMode::Pull).then_some("optional"),
+    )
+    .child(field(
+        s,
+        &s.wait_note,
+        NOTE,
+        "Waiting on",
+        "A review, a deploy, an answer in a thread…",
+        |s| &mut s.wait_note,
+    ))
+    .child(chips(presets))
+}
+
+/// The link the task waits on, such as a Slack thread: pasted, or one the task already keeps.
+fn link(s: &State) -> El {
+    let kept: Vec<_> = s
+        .wait_agent
+        .as_deref()
+        .map(|agent| crate::command_ui::inspector::links::of_agent(s, agent).collect())
+        .unwrap_or_default();
+    let picks = kept.into_iter().map(|kept| {
+        let url = kept.url.clone();
+        let current = s.wait_link.text.trim() == kept.url;
+        chip(
+            s,
+            &format!("wait-link-pick/{}", kept.id),
+            &kept.title,
+            current,
+            move |s, _| {
+                let next = if s.wait_link.text.trim() == url {
+                    ""
+                } else {
+                    url.as_str()
+                };
+                s.wait_link.replace_text(next);
                 s.wait_error = None;
-                tx.focus(NOTE, false);
-            })
-            .disabled(s.wait_pending.is_some()),
-        );
-    }
-    col()
-        .w_full()
-        .gap(5.0)
-        .child(label("Waiting on"))
+            },
+        )
+        .max_w(220.0)
+        .help(&kept.url)
+    });
+    section("Link", Some("optional"))
         .child(field(
             s,
-            &s.wait_note,
-            NOTE,
-            "Waiting on",
-            "CI, a review, a deploy…",
-            |s| &mut s.wait_note,
+            &s.wait_link,
+            LINK,
+            "Link the task waits on",
+            "Paste a Slack thread or other link",
+            |s| &mut s.wait_link,
         ))
-        .child(choices)
+        .child(chips(picks))
 }
 
 fn when(s: &State) -> El {
-    let mut presets = row().w_full().gap(5.0).flex_wrap();
-    for (key, title, value) in [
+    let presets = [
         ("wait-hour", "1 hour", "60"),
         ("wait-two-hours", "2 hours", "120"),
         ("wait-tomorrow", "Tomorrow 9am", "tomorrow 9am"),
-    ] {
-        presets = presets.child(
-            chrome_button(key, title, s.wait_time.text() == value, move |s, _| {
-                s.wait_time.replace(value);
-                s.wait_error = None;
-            })
-            .disabled(s.wait_pending.is_some()),
-        );
-    }
-    presets = presets.child(calendar::trigger(s));
+    ]
+    .map(|(key, title, value)| {
+        chip(s, key, title, s.wait_time.text() == value, move |s, _| {
+            s.wait_time.replace(value);
+            s.wait_error = None;
+        })
+    });
     col()
         .w_full()
         .gap(6.0)
-        .child(field(
-            s,
-            s.wait_time.field(),
-            TIME,
-            "When to return",
-            "Minutes, 2h30m, or tomorrow 9am",
-            |s| s.wait_time.edit(),
-        ))
-        .child(presets)
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(10.0)
+                .items_center()
+                .child(
+                    field(
+                        s,
+                        s.wait_time.field(),
+                        TIME,
+                        "When to return",
+                        "30m, 2h30m, 4pm, tomorrow 9am",
+                        |s| s.wait_time.edit(),
+                    )
+                    .w(230.0)
+                    .shrink(),
+                )
+                .child(crate::wait_clock_ui::view(s).grow(1.0).min_w(0.0)),
+        )
+        .child(chips(presets.into_iter().chain([calendar::trigger(s)])))
         .children(calendar::view(s))
-        .child(crate::wait_clock_ui::view(s))
 }
 
 fn pull(s: &State) -> El {
-    let mut conditions = row()
-        .w_full()
-        .flex_wrap()
-        .gap(5.0)
-        .items_center()
-        .child(label("Wait for"));
-    for (key, condition) in [
+    let conditions = [
         ("wait-for-approval", PrCondition::Approval),
         ("wait-for-merge", PrCondition::Merge),
         ("wait-for-change", PrCondition::Change),
-    ] {
-        conditions = conditions.child(
-            chrome_button(
-                key,
-                condition.label(),
-                s.wait_condition == condition,
-                move |s, _| {
-                    s.wait_condition = condition;
-                    s.wait_error = None;
-                },
-            )
-            .disabled(s.wait_pending.is_some()),
-        );
-    }
+    ]
+    .map(|(key, condition)| {
+        chip(
+            s,
+            key,
+            condition.label(),
+            s.wait_condition == condition,
+            move |s, _| {
+                s.wait_condition = condition;
+                s.wait_error = None;
+            },
+        )
+    });
     let ending = match s.wait_condition {
         PrCondition::Approval => {
             "Ends on human approval, new changes requested, new check failures, or closure."
@@ -214,7 +308,7 @@ fn pull(s: &State) -> El {
             |s| &mut s.wait_pr,
         ))
         .children(branch::view(s))
-        .child(conditions)
+        .child(chips(conditions))
         .child(label(ending).wrap())
 }
 
@@ -239,7 +333,9 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     };
     let header = col()
         .w_full()
-        .padding(13.0)
+        .px(16.0)
+        .pt(14.0)
+        .pb(12.0)
         .gap(3.0)
         .child(
             text(title)
@@ -258,24 +354,24 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         .w_full()
         .min_h(0.0)
         .max_h((height - 150.0).max(90.0))
-        .padding(13.0)
-        .gap(10.0)
+        .padding(16.0)
+        .gap(18.0)
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
         .child(note(s))
+        .child(link(s))
         .child(
-            col()
-                .w_full()
-                .gap(4.0)
-                .child(label("Until"))
-                .child(methods(s)),
+            section("Return", None)
+                .child(methods(s))
+                .children(match s.wait_mode {
+                    WaitMode::Timer => Some(when(s)),
+                    WaitMode::Pull => Some(pull(s)),
+                    WaitMode::Manual => {
+                        Some(label("Stays parked until you clear it or return to the task.").wrap())
+                    }
+                }),
         )
-        .children(match s.wait_mode {
-            WaitMode::Timer => Some(when(s)),
-            WaitMode::Pull => Some(pull(s)),
-            WaitMode::Manual => None,
-        })
         .children(s.wait_error.as_ref().map(|error| {
             text(error)
                 .key("wait-error")
@@ -287,8 +383,8 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     let can_write = s.wait_pending.is_none() && s.hq_worker.is_some() && terminal.is_some();
     let actions = row()
         .w_full()
-        .h(53.0)
-        .px(13.0)
+        .h(56.0)
+        .px(16.0)
         .gap(8.0)
         .items_center()
         .children(waiting.then(|| {
@@ -320,7 +416,8 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 },
                 State::save_wait,
             )
-            .fill(color(theme::SELECTED)),
+            .fill(color(PRIMARY))
+            .help("Return saves"),
             can_write,
         ));
     Some(

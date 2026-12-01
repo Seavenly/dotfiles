@@ -435,12 +435,16 @@ def link_review(db, key, *, address=None, agent=None, unlink=False, reviewing=Fa
             db.execute("UPDATE agent_sessions SET review_pr = ? WHERE id = ?", (pr, target["id"]))
 
 
-def save_agent_wait(db, address, note, **options):
-    hq_wait.save(db, address, note, **options)
-    # A link in the note, such as the Slack thread the task waits on, stays with the
-    # conversation, so it can be opened from Collie after the wait ends.
-    if (url := hq_task_links.found_in(note)) and (agent := hq_task_attention.owner_id(db, address)):
-        hq_task_links.add(db, agent, url)
+def save_agent_wait(db, address, note, *, link=None, **options):
+    # What the task waits on, such as a Slack thread: the link given, else one in the note.
+    # It is kept with the wait and with the conversation, so it can still be opened from
+    # Collie after the wait ends.
+    if link is not None and (not isinstance(link, str) or not link.strip()):
+        link = None
+    link = hq_task_links.normalized(link) if link is not None else hq_task_links.found_in(note)
+    hq_wait.save(db, address, note, link=link, **options)
+    if link and (agent := hq_task_attention.owner_id(db, address)):
+        hq_task_links.add(db, agent, link)
     if pr := options.get("pr"):
         db.execute("""
             INSERT OR IGNORE INTO review_links (pr, agent)
@@ -2572,6 +2576,8 @@ def agent_attention(db, inventory, now, *, live=False, archive=False, before=Non
 
 def attention(root, db, background, *, live=False):
     now = int(time.time())
+    task_links = hq_task_links.listed(db, live=live)
+    link_titles = {link["url"]: link["title"] for link in task_links}
     agents, _ = agent_attention(db, background, now, live=live)
     links = ("SELECT l.pr AS key, l.agent FROM agent_sessions a "
              "CROSS JOIN review_links l ON l.agent = a.id WHERE a.archived_at IS NULL ORDER BY l.pr, l.agent"
@@ -2589,9 +2595,12 @@ def attention(root, db, background, *, live=False):
             LEFT JOIN question_details d ON d.question = q.id
             WHERE q.resolved IS NULL ORDER BY q.created DESC, q.id
         """)],
-        "waits": [dict(row, ready=bool(row["ready"]), preparing=bool(row["preparing"]), **hq_wait.presentation(row))
+        "waits": [dict(row, ready=bool(row["ready"]), preparing=bool(row["preparing"]),
+                       link_title=link_titles.get(row["link"]) or (hq_task_links.default_label(row["link"])
+                                                                    if row["link"] else None),
+                       **hq_wait.presentation(row))
                   for row in db.execute("""
-            SELECT id, session, block, note, until, pr, condition, result, watch_error, calendar,
+            SELECT id, session, block, note, until, pr, condition, result, watch_error, calendar, link,
                 pr IS NOT NULL AND baseline IS NULL AS preparing,
                 result IS NOT NULL AS ready
             FROM active_waits ORDER BY until, id
@@ -2601,7 +2610,7 @@ def attention(root, db, background, *, live=False):
         "reports": list(hq_reports.ready(root, db)),
         "agents": agents,
         "review_links": [dict(row) for row in db.execute(links)],
-        "task_links": hq_task_links.listed(db, live=live),
+        "task_links": task_links,
         "review_launches": [dict(row) for row in db.execute("""
             SELECT pr AS key, provider, session, block FROM review_launches ORDER BY rowid DESC
         """)],
@@ -3058,7 +3067,8 @@ class Handler(BaseHTTPRequestHandler):
                     save_agent_wait(db, address, data.get("note", ""), seconds=data.get("seconds"),
                                     when=data.get("when"), pr=pr, condition=data.get("condition", "approval"),
                                     manual=data.get("manual", False), expected_agent=expected,
-                                    expected_wait=expected_wait, keep_time=data.get("keep_time", False))
+                                    expected_wait=expected_wait, keep_time=data.get("keep_time", False),
+                                    link=data.get("link"))
                 if pr is not None:
                     self.server.waits.changed.set()
             except (hq_wait.ConversationChanged, hq_wait.WaitChanged) as error:
@@ -3366,6 +3376,7 @@ def main():
     until.add_argument("--until-cleared", action="store_true")
     until.add_argument("--until", metavar="TIME", help="duration or local time on the Rex host")
     wait.add_argument("note")
+    wait.add_argument("--link", metavar="URL", help="what it waits on, such as a Slack thread")
     wait.add_argument("--conversation", metavar="ID", help="the tracked conversation, not this terminal's")
     pr_wait = commands.add_parser("wait-pr", help="park this terminal until a GitHub PR event")
     pr_wait.add_argument("pr")
@@ -3554,7 +3565,7 @@ def main():
         elif args.command == "wait":
             address = conversation_address(db, args.conversation) if args.conversation else terminal_address()
             save_agent_wait(db, address, args.note, seconds=args.seconds, when=args.until,
-                            manual=args.until_cleared)
+                            manual=args.until_cleared, link=args.link)
         elif args.command == "wait-pr":
             pr = hq_wait.reference(args.pr, Path.cwd())
             address = conversation_address(db, args.conversation) if args.conversation else terminal_address()

@@ -442,6 +442,7 @@ pub(super) fn terminal_for<'a>(s: &'a State, target: &Target) -> Option<&'a Bloc
 pub(super) fn form_field(edit: &rune::TextEdit) -> El {
     text_input(edit, font(13.0, 400.0))
         .single_line()
+        .align_y(rune::Align::Center)
         .h(34.0)
         .px(8.0)
         .fill(color(theme::FIELD))

@@ -76,6 +76,8 @@ pub struct State {
     wait_branch: wait_editor_ui::BranchLookup,
     wait_agent: Option<String>,
     wait_note: TextEdit,
+    /// The link the wait is on, such as a Slack thread.
+    wait_link: TextEdit,
     wait_time: wait_editor_ui::TimerDraft,
     wait_clock: wait_clock_ui::View,
     wait_pr: TextEdit,
@@ -1039,6 +1041,7 @@ impl State {
             .find(|wait| wait.target == target);
         self.wait_edit_id = wait.map(|wait| wait.id.clone());
         self.wait_note = TextEdit::new(wait.map_or("", |wait| &wait.note));
+        self.wait_link = TextEdit::new(wait.and_then(|wait| wait.link.as_deref()).unwrap_or(""));
         self.wait_time = wait_editor_ui::TimerDraft::open(wait);
         self.wait_calendar = wait_editor_ui::Calendar::default();
         let agent = self
@@ -1142,6 +1145,7 @@ impl State {
                 self.wait_edit_id.clone(),
                 note.to_owned(),
                 until,
+                self.wait_link.text.trim().to_owned(),
             ) {
                 Ok(()) => {
                     self.wait_pending = Some(WaitWrite::Save);
@@ -1391,6 +1395,7 @@ fn init() -> State {
         wait_branch: wait_editor_ui::BranchLookup::default(),
         wait_agent: None,
         wait_note: TextEdit::new(""),
+        wait_link: TextEdit::new(""),
         wait_time: wait_editor_ui::TimerDraft::default(),
         wait_clock: wait_clock_ui::View::default(),
         wait_pr: TextEdit::new(""),

@@ -24,6 +24,8 @@ pub(crate) struct Links {
     /// The conversation whose list is open.
     open: Option<String>,
     draft: Option<Draft>,
+    /// Which of its fields has the keyboard, if one does.
+    typing: Option<&'static str>,
 }
 
 struct Draft {
@@ -84,13 +86,25 @@ fn open(s: &State, agent: &Agent) -> bool {
 /// Whether the add field has the keyboard, so app shortcuts leave its typing alone.
 pub(crate) fn editing(s: &State) -> bool {
     let links = &s.command.inspector.links;
-    links.draft.as_ref().is_some_and(|draft| {
-        links.open.as_deref() == Some(draft.agent.as_str())
-            && s.command.inspector()
-            && s.attention.agents.iter().any(|agent| {
-                agent.id == draft.agent && Some(&agent.target) == s.snapshot.selected.as_ref()
-            })
-    })
+    links.typing.is_some()
+        && links.draft.as_ref().is_some_and(|draft| {
+            links.open.as_deref() == Some(draft.agent.as_str())
+                && s.command.inspector()
+                && s.attention.agents.iter().any(|agent| {
+                    agent.id == draft.agent && Some(&agent.target) == s.snapshot.selected.as_ref()
+                })
+        })
+}
+
+fn typing(key: &'static str) -> impl Fn(&mut State, bool, &mut Tx) + 'static {
+    move |s: &mut State, focused, _| {
+        let links = &mut s.command.inspector.links;
+        if focused {
+            links.typing = Some(key);
+        } else if links.typing == Some(key) {
+            links.typing = None;
+        }
+    }
 }
 
 /// The footer's link: how many links the task keeps, or Add link.
@@ -310,7 +324,8 @@ pub(super) fn body(s: &State, agent: &Agent) -> Option<El> {
                                 .expect("Link draft is open")
                                 .url
                         })
-                        .on_input_key(keys),
+                        .on_input_key(keys)
+                        .on_focus_change(typing(URL_FIELD)),
                 )
                 .child(
                     row()
@@ -335,7 +350,8 @@ pub(super) fn body(s: &State, agent: &Agent) -> Option<El> {
                                         .expect("Link draft is open")
                                         .label
                                 })
-                                .on_input_key(keys),
+                                .on_input_key(keys)
+                                .on_focus_change(typing(LABEL_FIELD)),
                         )
                         .child(with_availability(
                             button(

@@ -9717,6 +9717,7 @@ fn prove_task_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "The open list should show the thread by name and the footer should count it"
     );
     screenshot(rt, &dir.join("command-task-links.png"))?;
+    prove_wait_link(rt, dir, &agent.target, &link)?;
     tap(rt, &format!("task-link-remove/{}", link.id))?;
     wait(rt, |s| {
         s.attention.task_links.iter().all(|kept| kept.id != link.id)
@@ -9724,6 +9725,70 @@ fn prove_task_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     .context("Removing the task's link")?;
     tap(rt, "task-links")?;
     println!("PASS a task keeps a pasted Slack thread by name in Activity and removes it");
+    Ok(())
+}
+
+/// Park the task on the thread it keeps, through the dialog's link chips, then return.
+fn prove_wait_link(
+    rt: &mut Runtime<State>,
+    dir: &Path,
+    target: &Target,
+    link: &collie::hq::TaskLink,
+) -> Result<()> {
+    crate::proof::tap_terminal_action(rt, "park-task")?;
+    step(rt);
+    tap(rt, "wait-mode-manual")?;
+    rt.update(|_, tx| tx.focus("wait-note", true));
+    rt.paste("API review sign-off");
+    step(rt);
+    tap(rt, &format!("wait-link-pick/{}", link.id))?;
+    ensure!(
+        rt.state.wait_link.text == link.url,
+        "Choosing the kept thread should fill the wait's link"
+    );
+    // Let the segmented control's fill finish moving before the picture.
+    rt.frame(0.5);
+    screenshot(rt, &dir.join("park-task-link.png"))?;
+    for (mode, shot) in [
+        ("wait-mode-time", "park-task-time.png"),
+        ("wait-mode-pr", "park-task-pr.png"),
+    ] {
+        tap(rt, mode)?;
+        rt.frame(0.5);
+        screenshot(rt, &dir.join(shot))?;
+    }
+    tap(rt, "wait-mode-time")?;
+    tap(rt, "wait-calendar-toggle")?;
+    // Let the segmented control's fill finish moving before the picture.
+    rt.frame(0.5);
+    screenshot(rt, &dir.join("park-task-calendar.png"))?;
+    tap(rt, "wait-mode-manual")?;
+    tap(rt, "wait-save")?;
+    wait(rt, |s| {
+        s.wait_target.is_none()
+            && s.attention.waits.iter().any(|wait| {
+                &wait.target == target
+                    && wait.link.as_deref() == Some(link.url.as_str())
+                    && wait.link_title.as_deref() == Some(link.title.as_str())
+                    && wait.note == "API review sign-off"
+            })
+    })
+    .context("Parking the task on its kept thread")?;
+    let id = rt
+        .state
+        .attention
+        .waits
+        .iter()
+        .find(|wait| &wait.target == target)
+        .map(|wait| wait.id.clone())
+        .context("The saved wait")?;
+    let owner = target.clone();
+    rt.update(|s, tx| s.return_from_wait(&id, &owner, tx));
+    wait(rt, |s| {
+        s.attention.waits.iter().all(|wait| &wait.target != target)
+    })
+    .context("Returning from the wait")?;
+    println!("PASS Park task waits on a thread the task keeps, chosen from its link chips");
     Ok(())
 }
 

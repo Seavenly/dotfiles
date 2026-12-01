@@ -645,6 +645,7 @@ collie-hq pins --all --json
 collie-hq wait --seconds 600 "Check the review in ten minutes"
 collie-hq wait --until "tomorrow 9am" "Check after standup"
 collie-hq wait --until-cleared "External handoff"
+collie-hq wait --until-cleared --link 'https://example.slack.com/archives/C0123/p1764600000123456' "API sign-off"
 collie-hq wait-pr owner/repository#42 --for approval --note "Check the API changes"
 collie-hq show-wait
 collie-hq clear-wait
@@ -870,8 +871,12 @@ open its task. The selected question’s **Focus terminal** action moves the
 keyboard to the exact Rex terminal so you can answer there.
 Claude's hook clears its question when the dialog returns. **Resolve** clears
 an individual entry manually. Choose **Park task** from terminal **Actions**
-or the command palette to save a note and a due time. The **Time** field
-accepts a duration in minutes,
+or the command palette to say what the task waits on and when it returns. Its
+optional **Link** takes the Slack thread or other page the task waits on, or
+one of the links the task keeps, offered as chips below the field. The wait
+then shows that link by name, with **Open link**, and the task keeps it after
+the wait ends. Under **Return**, **At a time** takes
+a duration in minutes,
 `2h30m`, or a calendar expression such as `tomorrow 9am`, `Friday 3pm`,
 or `at 9`. The preview shows the resolved deadline in the Rex host's timezone as you
 edit. **Edit wait** preserves the original deadline when you change the note.
@@ -880,11 +885,11 @@ Timed waits become ready based on host time,
 including while the desktop is closed. Use **Return to task** (or **Return now**
 before the timer ends) to clear the wait and reopen the same live terminal.
 **Edit wait** also offers **Clear wait** for the saved wait.
-Choose **Until cleared** when the task has no deadline. **Time** also offers
-one- and two-hour presets and a **Tomorrow 9am** preset. Open **Calendar**
-to choose a day and time using the Rex host's clock.
+Choose **Until cleared** when the task has no deadline. **At a time** also
+offers one- and two-hour presets and a **Tomorrow 9am** preset. Open
+**Calendar…** to choose a day and time using the Rex host's clock.
 
-In **Park task**, choose **Pull request** to wait for **Approval**, **Merge**,
+In **Park task**, choose **When a PR changes** to wait for **Approval**, **Merge**,
 or **Any change**. You can use a GitHub URL, `owner/repository#42`, or
 `#42` in a tracked agent's GitHub checkout. A single linked PR is prefilled.
 **Find by branch** shows open PRs for the task's exact checkout. Choosing
