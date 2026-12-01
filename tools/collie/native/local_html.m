@@ -48,6 +48,7 @@ static FindStatus findStatus;
 static NSUInteger selectionRequest;
 static NSData *pendingSelection;
 static BOOL selectionReady;
+static NSString *reportRevision;
 static void (*wakeCollie)(void);
 static void loadDocument(void);
 
@@ -142,6 +143,7 @@ static void clearDocument(void) {
     navigation = nil;
     pendingReviewLink = nil;
     pendingShortcut = BrowserNoShortcut;
+    reportRevision = nil;
     document = nil;
     page = nil;
     reportID = nil;
@@ -272,8 +274,9 @@ decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
         return;
     }
     if (browserView) page = response.response.URL;
-    NSInteger code = [response.response isKindOfClass:NSHTTPURLResponse.class]
-        ? ((NSHTTPURLResponse *)response.response).statusCode : 200;
+    NSHTTPURLResponse *http = [response.response isKindOfClass:NSHTTPURLResponse.class]
+        ? (NSHTTPURLResponse *)response.response : nil;
+    NSInteger code = http ? http.statusCode : 200;
     BOOL html = !reportID || [response.response.MIMEType.lowercaseString isEqualToString:@"text/html"];
     if (code >= 400 || !response.canShowMIMEType || !html) {
         navigation = nil;
@@ -281,6 +284,7 @@ decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
         decide(WKNavigationResponsePolicyCancel);
         return;
     }
+    reportRevision = reportID ? [http valueForHTTPHeaderField:@"ETag"] : nil;
     decide(WKNavigationResponsePolicyAllow);
 }
 
@@ -344,6 +348,7 @@ static void loadDocument(void) {
     if (!configured || !page) return;
     navigation = nil;
     pendingReviewLink = nil;
+    reportRevision = nil;
     [web stopLoading];
     present(HTMLLoading);
     if (document.isFileURL) {
@@ -544,6 +549,10 @@ static size_t copyPageText(NSString *text, uint8_t *buffer, size_t capacity) {
     if (!encoded.length || encoded.length > capacity) return 0;
     [encoded getBytes:buffer length:encoded.length];
     return encoded.length;
+}
+
+size_t collie_html_page_revision(uint8_t *buffer, size_t capacity) {
+    return status == HTMLReady && reportID ? copyPageText(reportRevision, buffer, capacity) : 0;
 }
 
 size_t collie_html_page_url(uint8_t *buffer, size_t capacity) {

@@ -1524,6 +1524,9 @@ fn prove_report_browser_chain(
         let quote = "The new route keeps the café parser deterministic.";
         let comment = "What does deterministic mean in this case?";
         let selection = receipt.with_extension("selection");
+        let page_version = receipt.with_extension("page-version");
+        const ORIGINAL: &str = "\"0123456789abcdef01234567\"";
+        std::fs::write(&page_version, ORIGINAL)?;
         std::fs::write(&selection, quote)?;
         tap(rt, "report-comment")?;
         wait(rt, |s| crate::review_ui::drafts::open(s))?;
@@ -1577,6 +1580,23 @@ fn prove_report_browser_chain(
             crate::local_html::current_review_report_page(&rt.state).as_deref() == Some(APPENDIX)
         );
 
+        // The appendix can change while index.html and its catalog revision stay put.
+        std::fs::write(&page_version, "\"89abcdef0123456789abcdef\"")?;
+        tap(rt, "reload-html")?;
+        wait(rt, crate::local_html::page_ready)?;
+        tap(rt, "report-notes")?;
+        ensure!(has_text(rt, "Earlier report") && rt.find("review-draft-jump/0").is_none());
+        tap(rt, "review-draft-edit/0")?;
+        ensure!(has_text(rt, quote));
+        tap(rt, "review-question-prepare")?;
+        ensure!(has_text(rt, "The report changed."));
+        tap(rt, "review-draft-cancel")?;
+        tap(rt, "review-draft-close")?;
+        std::fs::write(&page_version, ORIGINAL)?;
+        println!(
+            "PASS editing an appendix independently marks its saved report comments as earlier"
+        );
+
         // Deliver a selection after the source's revision has changed.
         tap(rt, "report-comment")?;
         rt.update(|s, _| {
@@ -1597,6 +1617,7 @@ fn prove_report_browser_chain(
         println!(
             "PASS report selection notes reopen the exact subpage, preserve quotation and recipient, and reject a stale capture"
         );
+        std::fs::remove_file(&page_version)?;
     }
     rt.key(terminal_prefix_chord());
     step(rt);

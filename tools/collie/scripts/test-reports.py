@@ -148,6 +148,13 @@ def prove(root, stack, binary):
     appendix.write_bytes(b"<title>Build appendix</title>")
     html, headers = get(f"/reports/{folder.name}/details/build%20notes.html")
     assert html == b"<title>Build appendix</title>" and headers.get_content_type() == "text/html"
+    appendix_tag = headers["ETag"]
+    report_before = next(report for report in reports() if report["id"] == folder.name)
+    assert appendix_tag and get(f"/reports/{folder.name}/details/build%20notes.html")[1]["ETag"] == appendix_tag
+    appendix.write_bytes(b"<title>Revised build appendix</title>")
+    revised_html, changed = get(f"/reports/{folder.name}/details/build%20notes.html")
+    assert revised_html == b"<title>Revised build appendix</title>" and changed["ETag"] != appendix_tag
+    assert next(report for report in reports() if report["id"] == folder.name) == report_before
     try:
         get(f"/reports/{folder.name}/%2e%2e/{first_report['id']}/index.html")
     except HTTPError as error:

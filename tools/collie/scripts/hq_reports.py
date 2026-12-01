@@ -117,6 +117,11 @@ def find(root, report, suffix):
     return candidate
 
 
+def file_revision(page):
+    stamp = f"{page.st_dev}:{page.st_ino}:{page.st_size}:{page.st_mtime_ns}:{page.st_ctime_ns}"
+    return blake2s(stamp.encode("ascii"), digest_size=12).hexdigest()
+
+
 def ready(root, db):
     for row in db.execute("SELECT id, session, block FROM active_reports ORDER BY id"):
         try:
@@ -124,9 +129,8 @@ def ready(root, db):
         except (OSError, ValueError, RuntimeError):
             continue
         # Metadata identifies an atomic replacement without reading the HTML on every poll.
-        stamp = f"{page.st_dev}:{page.st_ino}:{page.st_size}:{page.st_mtime_ns}:{page.st_ctime_ns}"
         yield dict(row, modified=max(0, page.st_mtime_ns // 1_000_000),
-                   revision=blake2s(stamp.encode("ascii"), digest_size=12).hexdigest())
+                   revision=file_revision(page))
 
 
 def publish(root, db, address, source):

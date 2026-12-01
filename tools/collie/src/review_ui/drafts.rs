@@ -844,7 +844,7 @@ fn reveal_report(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
     let Some(binding) = anchor
         .excerpt
         .as_ref()
-        .and_then(|excerpt| excerpt.report_binding(s))
+        .and_then(|excerpt| excerpt.report_binding(s, &anchor.path))
     else {
         return false;
     };
@@ -1043,7 +1043,7 @@ fn current_source(s: &State, anchor: &Anchor) -> bool {
     if let Some(excerpt) = &anchor.excerpt
         && excerpt.report_id().is_some()
     {
-        return excerpt.current_report(s);
+        return excerpt.current_report(s, &anchor.path);
     }
     matches!(&s.review.detail, Detail::Diff(diff) if diff.files.iter().any(|file| anchor.matches(file))
         && anchor.excerpt.as_ref().is_none_or(|excerpt| excerpt.current_code(diff)))

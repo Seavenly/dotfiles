@@ -36,6 +36,7 @@ struct ReportSelectionRequest {
     review: u64,
     modified: Option<u64>,
     revision: Option<String>,
+    page_revision: Option<String>,
     url: String,
 }
 
@@ -267,6 +268,7 @@ fn comment_selection(s: &mut State, tx: &mut Tx) {
         review: s.review.selection_revision,
         modified: report.modified,
         revision: report.revision.clone(),
+        page_revision: native::page_revision(),
         url,
     };
     if native::capture_selection() {
@@ -290,6 +292,7 @@ fn poll_selection(s: &mut State, tx: &mut Tx) -> bool {
     if s.review.selection_revision != request.review
         || s.html.review_binding() != Some(&request.binding)
         || native::page_url().as_ref() != Some(&request.url)
+        || native::page_revision() != request.page_revision
         || !reports::published(s, &request.binding.target).is_some_and(|report| {
             report.modified == request.modified && report.revision == request.revision
         })
@@ -301,7 +304,14 @@ fn poll_selection(s: &mut State, tx: &mut Tx) -> bool {
     let Some(page) = report_page(&request.binding, &request.url) else {
         return false;
     };
-    if !crate::review_ui::drafts::report_selection(s, &request.binding, page, &text, false, tx) {
+    if !crate::review_ui::drafts::report_selection(
+        s,
+        &request.binding,
+        page,
+        &text,
+        request.page_revision,
+        tx,
+    ) {
         crate::command_ui::navigation::set_feedback(
             s,
             "Select report text to comment on.".into(),
@@ -317,6 +327,13 @@ fn report_page<'a>(binding: &Binding, url: &'a str) -> Option<&'a str> {
     page.split(['?', '#'])
         .next()
         .filter(|page| !page.is_empty())
+}
+
+pub(crate) fn displayed_report_page_revision(binding: &Binding, path: &str) -> Option<String> {
+    let url = native::page_url()?;
+    (report_page(binding, &url) == Some(path))
+        .then(native::page_revision)
+        .flatten()
 }
 
 pub(super) fn copy_link_title(s: &State) -> Option<&'static str> {

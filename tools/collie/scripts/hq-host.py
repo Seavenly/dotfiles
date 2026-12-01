@@ -3195,7 +3195,9 @@ class Handler(BaseHTTPRequestHandler):
             candidate = hq_reports.find(self.server.root, report_id, unquote(suffix))
             with candidate.open("rb") as file:
                 content_type = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
-                self.respond(content_type, os.fstat(file.fileno()).st_size)
+                page = os.fstat(file.fileno())
+                headers = (("ETag", f'"{hq_reports.file_revision(page)}"'),) if content_type == "text/html" else ()
+                self.respond(content_type, page.st_size, headers=headers)
                 shutil.copyfileobj(file, self.wfile)
         except (FileNotFoundError, ValueError, PermissionError, RuntimeError):
             self.send_error(404)

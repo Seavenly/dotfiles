@@ -737,8 +737,9 @@ If a terminal app captures clicks, hold **Command** while clicking.
 Collie resolves the report against the current terminal and its HQ connection.
 Use `publish-report --url` to get the portable address for a text handoff.
 The report displays its task name and update time. Relative links can open HTML pages
-inside the same report directory. **Back** or **Command-[** returns to the
-previous page. **Reload** or **Command-R** refreshes the current page.
+inside the same report directory. **Back** returns to the previous page.
+**Command-[** also goes back when the report is open in Command.
+**Reload** or **Command-R** refreshes the current page.
 Republishing while a report is open refreshes the page you are reading.
 If Rex reconnects while you read, the loaded page stays visible. Review links
 resume when Collie verifies the same task.
@@ -1385,6 +1386,8 @@ has moved to another terminal. Use **Up/Down** to select a draft and **Enter**
 to open it. Press **/** to filter drafts by file, text, type, or conversation.
 Use **Drafts** in the report toolbar to return to an existing comment.
 **Open report** takes you to the page the comment came from.
+If a reloaded page has changed, its earlier draft still keeps the original
+quote and your comment.
 Working-tree drafts follow the task that opened the patch.
 Choose **Resume conversation** on an archived question to reopen its agent
 alongside the diff. **R** resumes the selected archived question from the

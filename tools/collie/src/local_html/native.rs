@@ -24,6 +24,7 @@ unsafe extern "C" {
     fn collie_html_take_shortcut() -> c_int;
     fn collie_html_focus_page() -> c_int;
     fn collie_html_page_url(buffer: *mut u8, capacity: usize) -> usize;
+    fn collie_html_page_revision(buffer: *mut u8, capacity: usize) -> usize;
     fn collie_html_page_title(buffer: *mut u8, capacity: usize) -> usize;
     fn collie_html_set_wake(wake: extern "C" fn());
     fn collie_html_show_local();
@@ -132,6 +133,12 @@ pub(super) fn page_url() -> Option<String> {
 
 pub(super) fn page_title() -> Option<String> {
     read_text::<384>(collie_html_page_title)
+}
+
+pub(super) fn page_revision() -> Option<String> {
+    let value = read_text::<26>(collie_html_page_revision)?;
+    let tag = value.strip_prefix('"')?.strip_suffix('"')?;
+    (tag.len() == 24 && tag.bytes().all(|byte| byte.is_ascii_hexdigit())).then(|| tag.to_owned())
 }
 
 pub(super) fn take_review_link() -> Option<String> {

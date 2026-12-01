@@ -26,6 +26,8 @@ pub(crate) enum Excerpt {
         id: String,
         modified: Option<u64>,
         revision: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_revision: Option<String>,
     },
 }
 
@@ -85,16 +87,17 @@ impl Excerpt {
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn current_report(&self, s: &State) -> bool {
-        self.report_binding(s).is_some()
+    pub(super) fn current_report(&self, s: &State, path: &str) -> bool {
+        self.report_binding(s, path).is_some()
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn report_binding(&self, s: &State) -> Option<crate::reports::Binding> {
+    pub(super) fn report_binding(&self, s: &State, path: &str) -> Option<crate::reports::Binding> {
         let Self::Report {
             id,
             modified,
             revision,
+            page_revision,
             ..
         } = self
         else {
@@ -106,12 +109,16 @@ impl Excerpt {
         };
         (s.owns_review_report(&binding)
             && crate::reports::published(s, &binding.target)
-                .is_some_and(|report| report.modified == *modified && report.revision == *revision))
+                .is_some_and(|report| report.modified == *modified && report.revision == *revision)
+            && page_revision.as_ref().is_none_or(|saved| {
+                crate::local_html::displayed_report_page_revision(&binding, path)
+                    .is_none_or(|shown| &shown == saved)
+            }))
         .then_some(binding)
     }
 
     #[cfg(not(target_os = "macos"))]
-    pub(super) fn current_report(&self, _: &State) -> bool {
+    pub(super) fn current_report(&self, _: &State, _: &str) -> bool {
         false
     }
 }
@@ -239,7 +246,7 @@ pub(crate) fn report_selection(
     binding: &crate::reports::Binding,
     page: &str,
     text: &str,
-    truncated: bool,
+    page_revision: Option<String>,
     tx: &mut Tx,
 ) -> bool {
     if s.html.review_binding() != Some(binding) || !binding.current(s) {
@@ -252,7 +259,7 @@ pub(crate) fn report_selection(
     else {
         return false;
     };
-    let Some(text) = bounded(text, truncated) else {
+    let Some(text) = bounded(text, false) else {
         return false;
     };
     let excerpt = Excerpt::Report {
@@ -260,6 +267,7 @@ pub(crate) fn report_selection(
         id: binding.id.clone(),
         modified: report.modified,
         revision: report.revision.clone(),
+        page_revision,
     };
     let anchor = Anchor {
         pr: scope.key.into_owned(),
