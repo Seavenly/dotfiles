@@ -58,6 +58,7 @@ struct ReportSelectionRequest {
     revision: Option<String>,
     page_revision: Option<String>,
     url: String,
+    from_page: bool,
 }
 
 #[derive(PartialEq, Eq)]
@@ -350,6 +351,10 @@ fn comment_destination(s: &State, binding: &Binding) -> Option<CommentDestinatio
 }
 
 fn comment_selection(s: &mut State, tx: &mut Tx) {
+    request_comment_selection(s, tx, false);
+}
+
+fn request_comment_selection(s: &mut State, tx: &mut Tx, from_page: bool) {
     let Some(binding) = s.html.task_binding().cloned() else {
         return;
     };
@@ -366,6 +371,7 @@ fn comment_selection(s: &mut State, tx: &mut Tx) {
         revision: report.revision.clone(),
         page_revision: native::page_revision(),
         url,
+        from_page,
     };
     if native::capture_selection() {
         s.html.selection_request = Some(request);
@@ -413,14 +419,18 @@ fn poll_selection(s: &mut State, tx: &mut Tx) -> bool {
     {
         return true;
     }
-    crate::review_ui::drafts::report_selection(
+    let opened = crate::review_ui::drafts::report_selection(
         s,
         &request.binding,
         page,
         selection,
         request.page_revision,
         tx,
-    )
+    );
+    if opened && request.from_page {
+        crate::review_ui::drafts::return_to_report_on_close(s);
+    }
+    opened
 }
 
 fn report_page<'a>(binding: &Binding, url: &'a str) -> Option<&'a str> {
@@ -855,12 +865,13 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         Some(Shortcut::ReviewDiff) => return s.show_review_diff(tx),
         Some(Shortcut::ReviewComment) => {
-            comment_selection(s, tx);
+            request_comment_selection(s, tx, true);
             return true;
         }
         Some(Shortcut::ReviewFile) => return crate::review_ui::files::toggle(s, tx),
         Some(Shortcut::ReportDrafts) => {
             open_report_drafts(s, tx);
+            crate::review_ui::drafts::return_to_report_on_close(s);
             return true;
         }
         Some(Shortcut::ReportOutline) => {
@@ -992,13 +1003,17 @@ fn poll_marked_draft(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     }
     s.html.selection_request = None;
-    match mark {
+    let opened = match mark {
         native::MarkedDraft::One(_) => crate::review_ui::drafts::edit_report_mark(s, picked, tx),
         native::MarkedDraft::Overlap => {
             crate::review_ui::drafts::list(s, tx);
             true
         }
+    };
+    if opened {
+        crate::review_ui::drafts::return_to_report_on_close(s);
     }
+    opened
 }
 
 pub(super) fn view(s: &State) -> El {

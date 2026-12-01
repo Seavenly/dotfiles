@@ -1437,7 +1437,8 @@ within its own column. Older drafts offer **Open report** to return to their
 source page.
 Current report drafts mark the quoted passages on the page. **Option-click**
 a marked passage to open its saved draft. If marks overlap, Collie opens
-Drafts so you can choose. If the page has changed, the local draft keeps
+Drafts so you can choose. Closing a draft opened from the page returns
+keyboard focus to that page. If the page has changed, the local draft keeps
 your original quote and comment. **Find in current report** uses the quote
 to search the current version of its page.
 Working-tree drafts follow the task that opened the patch.

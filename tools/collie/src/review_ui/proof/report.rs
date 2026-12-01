@@ -2276,6 +2276,14 @@ fn prove_report_browser_chain(
         let mark = std::fs::read_to_string(&draft_marks)?;
         ensure!(mark.contains(&serde_json::to_string(quote)?));
         let mark_hit = receipt.with_extension("draft-hit");
+        let page_focus = receipt.with_extension("page-focus");
+        let clear_focus_receipt = || -> Result<()> {
+            if page_focus.exists() {
+                std::fs::remove_file(&page_focus)?;
+            }
+            Ok(())
+        };
+        clear_focus_receipt()?;
         std::fs::write(&mark_hit, "0")?;
         wait(rt, crate::review_ui::drafts::open)
             .context("The saved marker did not open its draft")?;
@@ -2286,6 +2294,9 @@ fn prove_report_browser_chain(
             "Selecting a marker should open the existing question at that exact quote"
         );
         tap(rt, "review-draft-cancel")?;
+        wait(rt, |_| page_focus.exists())
+            .context("Closing the edit from a marker should refocus the report page")?;
+        ensure!(std::fs::read_to_string(&page_focus)?.ends_with(APPENDIX));
 
         let another_quote = "The new route keeps the parser explicit.";
         let another_comment = "Is the explicit route important here?";
@@ -2299,11 +2310,15 @@ fn prove_report_browser_chain(
                 },
             }))?,
         )?;
-        tap(rt, "report-comment")?;
+        clear_focus_receipt()?;
+        std::fs::write(receipt.with_extension("shortcut"), "7")?;
         wait(rt, crate::review_ui::drafts::open)?;
         rt.paste(another_comment);
         tap(rt, "review-draft-save")?;
         wait(rt, |_| marked(APPENDIX, 2))?;
+        wait(rt, |_| page_focus.exists())
+            .context("Saving a comment from the page shortcut should refocus the page")?;
+        ensure!(std::fs::read_to_string(&page_focus)?.ends_with(APPENDIX));
         std::fs::write(&mark_hit, "-2")?;
         wait(rt, crate::review_ui::drafts::open)
             .context("Overlapping saved markers did not open Drafts")?;
@@ -2394,6 +2409,17 @@ fn prove_report_browser_chain(
         step(rt);
         println!("PASS report titles and compact controls fit with either agent placement at 125%");
 
+        clear_focus_receipt()?;
+        std::fs::write(receipt.with_extension("shortcut"), "10")?;
+        wait(rt, crate::review_ui::drafts::open)?;
+        rt.key(Key::Escape.into());
+        step(rt);
+        wait(rt, |_| page_focus.exists())
+            .context("Closing Drafts from the page shortcut should refocus the page")?;
+        ensure!(std::fs::read_to_string(&page_focus)?.ends_with(APPENDIX));
+        println!(
+            "PASS report markers and keyboard drafts return to the exact page after dismissal or save"
+        );
         std::fs::write(receipt.with_extension("shortcut"), "10")?;
         wait(rt, crate::review_ui::drafts::open)?;
         ensure!(has_text(rt, comment));

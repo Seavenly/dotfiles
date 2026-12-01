@@ -279,6 +279,11 @@ pub(super) struct Panel {
 enum Origin {
     Control(String),
     Conversation(String),
+    #[cfg(target_os = "macos")]
+    Report {
+        id: String,
+        page_epoch: u64,
+    },
 }
 
 impl Origin {
@@ -312,6 +317,20 @@ impl Origin {
     fn restore(self, s: &mut State, tx: &mut Tx) {
         match self {
             Self::Control(key) => tx.focus_when_shown(key, false),
+            #[cfg(target_os = "macos")]
+            Self::Report { id, page_epoch } => {
+                if s.html
+                    .review_binding()
+                    .is_some_and(|binding| binding.id == id)
+                    && crate::local_html::page_epoch() == page_epoch
+                {
+                    crate::local_html::focus_returned_report(s, tx);
+                } else if s.html.in_review() {
+                    tx.focus_when_shown("report-comment", tx.by_keys());
+                } else {
+                    tx.focus_when_shown(s.review.patch_keyboard_target(), tx.by_keys());
+                }
+            }
             Self::Conversation(owner) => {
                 if s.review
                     .requested_agent
@@ -330,6 +349,18 @@ impl Origin {
                 tx.focus_when_shown(s.review.patch_keyboard_target(), tx.by_keys());
             }
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn return_to_report_on_close(s: &mut State) {
+    if let Some(binding) = s.html.review_binding()
+        && let Some(panel) = &mut s.review.draft_panel
+    {
+        panel.origin = Origin::Report {
+            id: binding.id.clone(),
+            page_epoch: crate::local_html::page_epoch(),
+        };
     }
 }
 
