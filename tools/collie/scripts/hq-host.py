@@ -1986,12 +1986,21 @@ def pr_checkout(repositories, git, repo):
             return None
         return priority, len(directory.parts), str(directory)
 
-    with ThreadPoolExecutor(max_workers=12) as pool:
-        best = min((result for result in pool.map(rank, paths) if result), default=None)
+    # A checkout is nearly always named after its repository, so those go first: one git
+    # call finds it, instead of asking every project for its remotes, which can overrun the
+    # deadline on a busy host.
+    name = repo.rsplit("/", 1)[-1].casefold()
+    likely = [path for path in paths if Path(path).name.casefold() == name]
+    found = [result for path in likely if (result := rank(path))]
+    if not any(priority == 0 for priority, *_ in found):
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            found += [result for result in pool.map(rank, [path for path in paths if path not in likely])
+                      if result]
+    # A checkout found before the deadline is the answer, even if others ran out of time.
+    if found:
+        return min(found)[2]
     if time.monotonic() >= deadline:
         raise ValueError("The Rex host's checkout lookup timed out. Try again shortly.")
-    if best:
-        return best[2]
     if scanning:
         raise ValueError("The Rex host is scanning its projects. Try again shortly.")
     raise ValueError(f"{repo} isn't cloned in the Rex host's projects directory.")
