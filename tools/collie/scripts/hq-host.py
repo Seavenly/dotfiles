@@ -405,7 +405,7 @@ def tracked_agent(db, conversation):
     return row["id"]
 
 
-def link_review(db, key, *, address=None, agent=None, unlink=False):
+def link_review(db, key, *, address=None, agent=None, unlink=False, reviewing=False):
     repo, number = hq_review.linked_coordinate(key)
     if type(unlink) is not bool:
         raise ValueError("Choose whether to link or unlink the pull request.")
@@ -423,8 +423,13 @@ def link_review(db, key, *, address=None, agent=None, unlink=False):
         raise ValueError("The selected terminal has no live Claude or Codex session.")
     if unlink:
         db.execute("DELETE FROM review_links WHERE pr = ? AND agent = ?", (pr, target["id"]))
+        db.execute("UPDATE agent_sessions SET review_pr = NULL WHERE id = ? AND review_pr = ?", (target["id"], pr))
     else:
         db.execute("INSERT OR IGNORE INTO review_links VALUES (?, ?)", (pr, target["id"]))
+        # The session reviews this PR, as a review Collie started or a "review #n" prompt
+        # would say: its row shows the Review chip, which opens the PR in Review.
+        if reviewing:
+            db.execute("UPDATE agent_sessions SET review_pr = ? WHERE id = ?", (pr, target["id"]))
 
 
 def save_agent_wait(db, address, note, **options):
@@ -3261,6 +3266,8 @@ def main():
     link.add_argument("pr")
     link.add_argument("--remove", action="store_true")
     link.add_argument("--conversation", metavar="ID", help="the tracked conversation, not this terminal's")
+    link.add_argument("--review", action="store_true",
+                      help="also mark the session as reviewing the PR, so Collie shows its Review chip")
     rename = commands.add_parser("rename", help="name this agent session in Collie")
     rename.add_argument("name")
     rename.add_argument("--conversation", metavar="ID", help="the tracked conversation, not this terminal's")
@@ -3432,9 +3439,11 @@ def main():
             print(hq_pins.answer(db, terminal_address(), args.id, args.answer))
         elif args.command == "link-pr":
             if args.conversation:
-                link_review(db, args.pr, agent=tracked_agent(db, args.conversation), unlink=args.remove)
+                link_review(db, args.pr, agent=tracked_agent(db, args.conversation), unlink=args.remove,
+                            reviewing=args.review)
             else:
-                link_review(db, args.pr, address=terminal_address(), unlink=args.remove)
+                link_review(db, args.pr, address=terminal_address(), unlink=args.remove,
+                            reviewing=args.review)
         elif args.command == "rename":
             agent = (tracked_agent(db, args.conversation) if args.conversation
                      else hq_task_attention.owner_id(db, terminal_address()))

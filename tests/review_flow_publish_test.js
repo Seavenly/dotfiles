@@ -37,7 +37,7 @@ test("links the task to its PR, then publishes the page to its report", () => {
   const { runDir, calls, env } = setup();
   const page = path.join(runDir, "out", "overview.html");
   assert.deepStrictEqual(run(runDir, env), { status: "published", url: "collie://report/abc123", page, linked_pr: "example/repo#42" });
-  assert.deepStrictEqual(fs.readFileSync(calls, "utf8").trim().split("\n"), ["link-pr example/repo#42", `publish-report --url ${page}`]);
+  assert.deepStrictEqual(fs.readFileSync(calls, "utf8").trim().split("\n"), ["link-pr --review example/repo#42", `publish-report --url ${page}`]);
 });
 
 test("a failed PR link still publishes, and says why", () => {

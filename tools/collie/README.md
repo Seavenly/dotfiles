@@ -1268,6 +1268,7 @@ keeps that agent selected.
 
 ```sh
 collie-hq link-pr 'owner/repository#42'
+collie-hq link-pr --review 'owner/repository#42'   # and show its Review chip
 collie-hq link-pr --conversation CONVERSATION_ID 'owner/repository#42'
 collie-hq rename --conversation CONVERSATION_ID 'Cache expiry'
 collie-hq ask --review 'owner/repository#42' --file 'src/cache.rs' \

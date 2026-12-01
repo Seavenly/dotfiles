@@ -3,9 +3,10 @@
 //
 //   node review-flow-publish.js <run_dir>
 //
-// Links the task to the run's PR (`collie-hq link-pr`, additive and
-// idempotent), which the page's `#collie-review` links into the diff need,
-// then runs `collie-hq publish-report` on out/overview.html. That replaces the
+// Links the task to the run's PR as one it reviews (`collie-hq link-pr
+// --review`, additive and idempotent): the page's `#collie-review` links into
+// the diff need the link, and the task's row then shows Collie's Review chip.
+// Then runs `collie-hq publish-report` on out/overview.html. That replaces the
 // task's report and keeps its URL, so republishing after a correction pass
 // refreshes the page in place. Collie finds the task from the terminal
 // (REX_BLOCK). Skips replay runs, which must never replace a real task's
@@ -26,7 +27,7 @@ function publish(runDir, env = process.env) {
   const hq = (args) => spawnSync(cmd, args, { encoding: "utf8", env, timeout: 30000 });
   const why = (r) => (r.error ? r.error.message : (r.stderr || r.stdout || `exit ${r.status}`).trim());
   const pr = prCoordinate(runDir);
-  const link = pr ? hq(["link-pr", pr]) : null;
+  const link = pr ? hq(["link-pr", "--review", pr]) : null;
   if (link && link.error && link.error.code === "ENOENT") return { status: "skipped", reason: "collie-hq not installed" };
   const res = hq(["publish-report", "--url", page]);
   if (res.error) return res.error.code === "ENOENT" ? { status: "skipped", reason: "collie-hq not installed" } : { status: "failed", reason: res.error.message };
