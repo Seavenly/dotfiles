@@ -1210,9 +1210,12 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             ], env=dict(env, REX_SESSION=original["session"], REX_BLOCK=original["block"]), text=True).strip()
             relocated = move_target(f"Relocated {provider}", "RELOCATED_REVIEW_AGENT")
             follow = move_target(f"Moved live {provider}", "WORKTREE_AGENT_FOLLOW") if live_follow else None
+            draft_follow = (move_target(f"Moved during Drafts {provider}", "DRAFTS_AGENT_FOLLOW")
+                            if live_follow else None)
             signal_path = root / f"question-owner-{provider}"
             fixture = {"question": question_id, "original": original, "relocated": relocated,
-                       "prefix": str(signal_path), "provider": provider, "checkout": str(work), "follow": follow}
+                       "prefix": str(signal_path), "provider": provider, "checkout": str(work),
+                       "follow": follow, "draft_follow": draft_follow}
             ui = subprocess.Popen([str(binary), "--profile", f"question-owner-{provider}",
                                    "--proof", str(artifacts / provider)], env=dict(
                 proof_env, COLLIE_REVIEW_RESTORE_PROOF="question-owner",
@@ -1241,6 +1244,9 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                     registered(replacement, str(uuid4()), resume_target, f"Replacement in {provider} worktree")
                     eventually(lambda: ready(".local-detached"))
                     registered(provider, conversations[provider], follow, f"Moved live {provider}")
+                if draft_follow is not None:
+                    eventually(lambda: ready(".draft-follow"))
+                    registered(provider, conversations[provider], draft_follow, f"Moved during Drafts {provider}")
                 assert ui.wait(timeout=30) == 0, f"Review lost the {provider} question owner"
             finally:
                 stop(ui)

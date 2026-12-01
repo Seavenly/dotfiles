@@ -2868,6 +2868,7 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         provider: String,
         checkout: String,
         follow: Option<Target>,
+        draft_follow: Option<Target>,
     }
     let fixture: Fixture = serde_json::from_str(&std::env::var("COLLIE_REVIEW_QUESTION_OWNER")?)?;
     let original = &fixture.original;
@@ -3395,6 +3396,44 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         ensure!(rt.state.review.highlight == reviewed_line);
         println!(
             "PASS an open working-tree patch keeps the highlighted code and follows the original agent"
+        );
+    }
+    if let Some(destination) = &fixture.draft_follow {
+        tap(rt, "review-agent-input")?;
+        let previous = rt
+            .state
+            .review_agent_route()
+            .context("Connected terminal before opening Drafts")?
+            .clone();
+        let highlight = rt.state.review.highlight;
+        let mut shortcut = app_chord('d');
+        shortcut.mods.shift = true;
+        rt.key(shortcut);
+        step(rt);
+        ensure!(super::drafts::open(&rt.state));
+        std::fs::write(fixture.prefix.with_extension("draft-follow"), b"")?;
+        wait(rt, |s| {
+            s.review_agent_route().is_some_and(|route| {
+                &route.target == destination && route.serial != previous.serial
+            }) && preview_contains(&s.snapshot.review.agent, "DRAFTS_AGENT_FOLLOW")
+        })
+        .context("The original agent moved while Drafts was open")?;
+        ensure!(super::drafts::open(&rt.state));
+        let input = super::agent::input_key(rt.state.review_agent_route().unwrap());
+        rt.key(Key::Escape.into());
+        step(rt);
+        ensure!(
+            !super::drafts::open(&rt.state)
+                && rt.state.review.highlight == highlight
+                && rt
+                    .elements()
+                    .iter()
+                    .any(|element| element.key.as_deref() == Some(&input) && element.focused),
+            "Closing Drafts should return to the same conversation after it moves"
+        );
+        println!(
+            "PASS Drafts returns to the same {} conversation after it moves to another terminal",
+            fixture.provider
         );
     }
     rt.update(|s, tx| s.show_task(original, tx));

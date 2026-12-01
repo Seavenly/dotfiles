@@ -268,10 +268,66 @@ struct Question {
 
 pub(super) struct Panel {
     page: Page,
-    origin: String,
+    origin: Origin,
     selected: usize,
     filter: Option<TextEdit>,
     marked: Vec<Anchor>,
+}
+
+enum Origin {
+    Control(String),
+    Conversation(String),
+}
+
+impl Origin {
+    fn capture(s: &State, tx: &Tx) -> Self {
+        let agent = s.focused_review_agent(tx);
+        if agent.is_some()
+            && let Some(owner) = s
+                .review
+                .requested_agent
+                .as_ref()
+                .and_then(agent::Request::owner)
+        {
+            return Self::Conversation(owner.to_owned());
+        }
+        #[cfg(target_os = "macos")]
+        if s.html.in_review() && agent.is_none() {
+            let key = tx
+                .focused()
+                .filter(|key| key.starts_with("report-"))
+                .unwrap_or("report-comment");
+            return Self::Control(key.to_owned());
+        }
+        let key = tx
+            .focused()
+            .filter(|&key| key != "diff-drafts")
+            .unwrap_or(super::patch_toolbar::OPTIONS);
+        Self::Control(key.to_owned())
+    }
+
+    fn restore(self, s: &mut State, tx: &mut Tx) {
+        match self {
+            Self::Control(key) => tx.focus_when_shown(key, false),
+            Self::Conversation(owner) => {
+                if s.review
+                    .requested_agent
+                    .as_ref()
+                    .and_then(agent::Request::owner)
+                    == Some(owner.as_str())
+                    && s.focus_review_agent(tx)
+                {
+                    return;
+                }
+                #[cfg(target_os = "macos")]
+                if s.html.in_review() {
+                    crate::local_html::focus_returned_report(s, tx);
+                    return;
+                }
+                tx.focus_when_shown(s.review.patch_keyboard_target(), tx.by_keys());
+            }
+        }
+    }
 }
 
 pub(super) struct SourcePosition {
@@ -497,22 +553,6 @@ pub(super) fn count_on_file(s: &State, file: &FileDiff) -> usize {
     for_file(s, file).count()
 }
 
-fn origin(s: &State, tx: &Tx) -> String {
-    #[cfg(target_os = "macos")]
-    if s.html.in_review() && s.focused_review_agent(tx).is_none() {
-        return tx
-            .focused()
-            .filter(|key| key.starts_with("report-"))
-            .unwrap_or("report-comment")
-            .to_owned();
-    }
-    let _ = s;
-    match tx.focused() {
-        Some(key) if key != "diff-drafts" => key.to_owned(),
-        _ => super::patch_toolbar::OPTIONS.to_owned(),
-    }
-}
-
 pub(crate) fn agent_shortcut(s: &mut State, tx: &mut Tx) -> bool {
     if s.focused_review_agent(tx).is_none()
         || s.review.draft_scope().is_none()
@@ -547,7 +587,7 @@ pub(crate) fn list(s: &mut State, tx: &mut Tx) {
         .unwrap_or(0);
     s.review.draft_panel = Some(Panel {
         page: Page::List,
-        origin: origin(s, tx),
+        origin: Origin::capture(s, tx),
         selected,
         filter: None,
         marked: Vec::new(),
@@ -651,7 +691,7 @@ fn open_editor(
         note.map_or(Kind::default(), |note| note.kind)
     };
     let (origin, selected, filter, marked) = s.review.draft_panel.take().map_or_else(
-        || (origin(s, tx), 0, None, Vec::new()),
+        || (Origin::capture(s, tx), 0, None, Vec::new()),
         |panel| (panel.origin, panel.selected, panel.filter, panel.marked),
     );
     s.review.draft_panel = Some(Panel {
@@ -702,7 +742,7 @@ fn close(s: &mut State, tx: &mut Tx) {
         });
         tx.focus_when_shown(LIST, false);
     } else {
-        tx.focus_when_shown(panel.origin, false);
+        panel.origin.restore(s, tx);
     }
 }
 
@@ -963,9 +1003,10 @@ fn delete(s: &mut State, tx: &mut Tx) {
         return;
     };
     let from_list = editor.from_list;
-    let removed_marker = !from_list && origin.starts_with("diff-draft-");
+    let removed_marker =
+        !from_list && matches!(origin, Origin::Control(key) if key.starts_with("diff-draft-"));
     if removed_marker {
-        *origin = diff::SCROLL.into();
+        *origin = Origin::Control(diff::SCROLL.into());
     }
     if let Some(panel) = &mut s.review.draft_panel {
         panel.marked.retain(|marked| marked != &anchor);
