@@ -192,6 +192,9 @@ fn code_menu(element: El, key: String, gap: Option<(usize, usize)>) -> El {
     element
         .key(&key)
         .on_secondary_press(move |s: &mut State, press, tx| {
+            let report_link = tx
+                .text_selection()
+                .and_then(|selection| clipboard::selection_report_href(s, selection));
             let selection = tx.text_selection().and_then(|selection| {
                 Some((
                     drafts::code_selection(s, selection)?,
@@ -216,6 +219,12 @@ fn code_menu(element: El, key: String, gap: Option<(usize, usize)>) -> El {
                     line,
                 )
             };
+            if report_link.is_some() {
+                menu = menu.item(PopupItem::new(
+                    "copy-selection-report-link",
+                    "Copy link for report",
+                ));
+            }
             if gap.is_some() {
                 menu = menu.item(PopupItem::new(
                     "collapse-context",
@@ -223,10 +232,21 @@ fn code_menu(element: El, key: String, gap: Option<(usize, usize)>) -> El {
                 ));
             }
             let revision = s.review.patch_revision;
+            let visit = s.review.selection_revision;
             tx.popup_menu(menu, press, move |s: &mut State, item, tx| match item {
                 Some("comment-selection") if s.review.patch_revision == revision => {
                     if let Some(anchor) = anchor {
                         drafts::open_excerpt(s, anchor, tx);
+                    }
+                }
+                Some("copy-selection-report-link")
+                    if s.review.open
+                        && s.review.patch_revision == revision
+                        && s.review.selection_revision == visit
+                        && !s.review.pending =>
+                {
+                    if let Some(link) = report_link {
+                        clipboard::copy_report_href(s, tx, link);
                     }
                 }
                 Some("copy-selection" | "copy-line") => tx.copy(copied),
@@ -1372,6 +1392,20 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
 }
 
 fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.is_command('c')
+        && event.mods.shift
+        && !event.mods.alt
+        && let Some(selection) = tx.text_selection()
+    {
+        if tx.key_repeat() {
+            tx.live_only();
+            return true;
+        }
+        if let Some(link) = clipboard::selection_report_href(s, selection) {
+            clipboard::copy_report_href(s, tx, link);
+            return true;
+        }
+    }
     if event.mods == Default::default()
         && matches!(&event.key, Key::Text(key) if key == "c" || key == "a")
         && let Some(selection) = tx.text_selection()

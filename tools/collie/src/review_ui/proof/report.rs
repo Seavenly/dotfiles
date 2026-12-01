@@ -193,6 +193,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.update(|s, tx| open_patch_link(s, &report, multi, tx).unwrap());
     step(rt);
     prove_multiple_hunks(rt, dir)?;
+    prove_selection_report_link(rt, &report, dir)?;
     rt.update(|s, tx| open_patch_link(s, &report, fragment("deep-group").unwrap(), tx).unwrap());
     wait(rt, |s| {
         s.review.file().is_some_and(|file| {
@@ -1465,6 +1466,123 @@ fn prove_multiple_hunks(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     println!(
         "PASS report links deduplicate exact hunks, skip unrelated code, and focus the linked side in related files"
     );
+    Ok(())
+}
+
+fn prove_selection_report_link(
+    rt: &mut Runtime<State>,
+    report: &crate::reports::Binding,
+    dir: &Path,
+) -> Result<()> {
+    let Detail::Diff(patch) = &rt.state.review.detail else {
+        anyhow::bail!("Expected a multi-file report patch");
+    };
+    let first = review_ui::linked_file(patch, "src/a small b test.rs").context("First finding")?;
+    let last = review_ui::linked_file(patch, "src/café.txt").context("Second finding")?;
+    let locate = |file: usize, text: &str, old: bool| -> Result<usize> {
+        patch.files[file]
+            .lines
+            .iter()
+            .position(|line| {
+                line.source_text().trim() == text
+                    && if old {
+                        line.old.is_some()
+                    } else {
+                        line.new.is_some()
+                    }
+            })
+            .with_context(|| format!("Missing fixture change {text}"))
+    };
+    let from = locate(first, "42", false)?;
+    let to = locate(last, "previous wording", true)?;
+    let viewport = rt.window_viewport();
+    let layout = rt.state.review.display.layout;
+    let route = rt.state.review_agent_route().cloned();
+    rt.set_viewport((1480.0, 1000.0), 1.0);
+    rt.update(|s, tx| {
+        s.review.display.layout = review_ui::Layout::Stacked;
+        s.review.select_file(first, tx);
+        s.review.align_file(tx);
+    });
+    step(rt);
+    let key = |file, row, old| review_ui::diff::code_text_key(&rt.state.review, file, row, old);
+    let (start, _) = rt
+        .presented(&key(first, from, false))
+        .context("First selected change")?;
+    let (end, _) = rt
+        .presented(&key(last, to, true))
+        .context("Last selected change")?;
+    let start_x = start[0] + 2.0;
+    let start_y = start[1] + start[3] / 2.0;
+    let end_x = end[0] + 110.0;
+    let end_y = end[1] + end[3] / 2.0;
+    rt.pointer_down(start_x, start_y);
+    step(rt);
+    rt.pointer_move(end_x, end_y);
+    step(rt);
+    rt.pointer_up(end_x, end_y);
+    step(rt);
+    let selected = rt
+        .selected_text()
+        .context("Selecting two files and three visible hunks")?;
+    ensure!(selected.contains("42") && selected.contains("BATCH") && selected.contains("previous"));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let final_key = review_ui::diff::code_text_key(&rt.state.review, last, to, true);
+    let ([x, y, _, height], _) = rt
+        .presented(&final_key)
+        .context("Last selected change after dragging")?;
+    rt.secondary_down(x + 18.0, y + height / 2.0);
+    rt.secondary_up(x + 18.0, y + height / 2.0);
+    step(rt);
+    rt.resolve_popup(Some("copy-selection-report-link"))
+        .context("Selected patch text should have an action to copy a report link")?;
+    step(rt);
+    let href = clipboard
+        .text()
+        .context("The selection's copied report link")?;
+    ensure!(
+        href.starts_with("#collie-review?pr=sample%2Falpha%231")
+            && href.matches("&amp;hunk=").count() == 2
+    );
+    clipboard.set_text("");
+    rt.update(|_, tx| tx.focus(review_ui::diff::SCROLL, true));
+    let mut copy = crate::proof::app_chord('c');
+    copy.mods.shift = true;
+    rt.key(copy);
+    step(rt);
+    ensure!(
+        clipboard.text().as_ref() == Some(&href),
+        "The keyboard shortcut should copy the same selected hunks"
+    );
+    let fragment = href[1..].replace("&amp;", "&");
+    rt.update(|s, tx| crate::reports::open_patch_link(s, report, &fragment, tx).unwrap());
+    wait(rt, |s| {
+        !s.review.pending && s.review.highlight == Some(from)
+    })?;
+    let review = &rt.state.review;
+    ensure!(
+        review
+            .report_file(first)
+            .is_some_and(|file| file.hunks.len() == 2)
+            && review
+                .report_file(last)
+                .is_some_and(|file| file.hunks.len() == 1)
+            && review
+                .scoped_file_rail()
+                .is_some_and(|files| files.len() == 2)
+            && rt.state.review_agent_route() == route.as_ref()
+            && rt.selected_text().is_none(),
+        "The generated link should restore only the selected hunks and the report's agent"
+    );
+    screenshot(rt, &dir.join("report-selection-linked-hunks.png"))?;
+    rt.update(|s, tx| {
+        s.review.display.layout = layout;
+        s.review.reveal(tx);
+    });
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
+    println!("PASS a report link copied from selected text reopens exactly its hunks across files");
     Ok(())
 }
 

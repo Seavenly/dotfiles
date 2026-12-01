@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use collie::{
     review::pull_url,
-    review_diff::{Diff, FileDiff, Line, escaped_path},
+    review_diff::{Diff, FileDiff, Kind, Line, escaped_path},
 };
 use rune::{TextSelection, Tx};
 use serde::{Deserialize, Serialize};
@@ -11,7 +11,11 @@ use super::{
     Anchor, ask,
     quote::{CodeRange, MAX_SEGMENTS},
 };
-use crate::State;
+use crate::{
+    State,
+    reports::{MAX_PATCH_REFERENCES, PatchLine},
+    review_ui::ReviewState,
+};
 
 pub(super) const MAX_EXCERPT: usize = 6 * 1024;
 
@@ -188,47 +192,131 @@ fn bounded(text: &str, truncated: bool) -> Option<String> {
     Some(result)
 }
 
-fn citation<'a>(s: &'a State, key: &str) -> Option<(LineCitation, &'a FileDiff, &'a Line)> {
-    let mut fields = key.split('/');
-    let kind = fields.next()?;
-    let revision: u64 = fields.next()?.parse().ok()?;
-    let file: usize = fields.next()?.parse().ok()?;
-    let r = &s.review;
-    if revision != r.patch_revision {
-        return None;
+#[derive(Clone, Copy)]
+enum CodeRow {
+    Patch(usize),
+    Expanded { gap: usize, number: u32 },
+}
+
+struct CodeKey {
+    revision: u64,
+    file: usize,
+    row: CodeRow,
+    old: bool,
+}
+
+impl CodeKey {
+    fn parse(key: &str) -> Option<Self> {
+        let mut fields = key.split('/');
+        let kind = fields.next()?;
+        let revision = fields.next()?.parse().ok()?;
+        let file = fields.next()?.parse().ok()?;
+        let position = fields.next()?.parse().ok()?;
+        let row = match kind {
+            "diff-code" => CodeRow::Patch(position),
+            "diff-context-code" => CodeRow::Expanded {
+                gap: position,
+                number: fields.next()?.parse().ok()?,
+            },
+            _ => return None,
+        };
+        let old = match fields.next()? {
+            "old" => true,
+            "new" => false,
+            _ => return None,
+        };
+        fields.next().is_none().then_some(Self {
+            revision,
+            file,
+            row,
+            old,
+        })
     }
-    let patch = r
-        .patch_file(file)
-        .filter(|_| r.includes_report_file(file))?;
-    let position: usize = fields.next()?.parse().ok()?;
-    let code = match kind {
-        "diff-code" if r.includes_report_line(file, position) => patch.lines.get(position)?,
-        "diff-context-code" => {
-            if r.report_file(file)
-                .is_some_and(|selection| !selection.hunks.is_empty())
-            {
-                return None;
-            }
-            let number = fields.next()?.parse().ok()?;
-            r.gaps.line_by_number(file, position, number)?
+
+    fn line<'a>(&self, review: &'a ReviewState) -> Option<(&'a FileDiff, &'a Line, u32)> {
+        if self.revision != review.patch_revision || !review.includes_patch_file(self.file) {
+            return None;
         }
-        _ => return None,
-    };
-    let old = match fields.next()? {
-        "old" => true,
-        "new" => false,
-        _ => return None,
-    };
-    if fields.next().is_some() {
+        let patch = review.patch_file(self.file)?;
+        let line = match self.row {
+            CodeRow::Patch(index) if review.includes_patch_line(self.file, index) => {
+                patch.lines.get(index)?
+            }
+            CodeRow::Expanded { gap, number } if review.shows_patch_context(self.file) => {
+                review.gaps.line_by_number(self.file, gap, number)?
+            }
+            _ => return None,
+        };
+        let number = if self.old { line.old? } else { line.new? };
+        Some((patch, line, number))
+    }
+
+    fn path<'a>(&self, patch: &'a FileDiff) -> &'a str {
+        if self.old {
+            patch.old_path.as_deref().unwrap_or(&patch.path)
+        } else {
+            &patch.path
+        }
+    }
+}
+
+fn citation<'a>(s: &'a State, key: &str) -> Option<(LineCitation, &'a FileDiff, &'a Line)> {
+    let address = CodeKey::parse(key)?;
+    let (patch, line, number) = address.line(&s.review)?;
+    let path = address.path(patch).to_owned();
+    Some((
+        LineCitation {
+            path,
+            number,
+            old: address.old,
+        },
+        patch,
+        line,
+    ))
+}
+
+pub(in crate::review_ui) fn selected_patch_hunks<'a>(
+    s: &'a State,
+    selection: &TextSelection,
+) -> Option<Vec<PatchLine<'a>>> {
+    let review = &s.review;
+    if !review.open || review.pending || selection.truncated() {
         return None;
     }
-    let number = if old { code.old? } else { code.new? };
-    let path = if old {
-        patch.old_path.as_ref().unwrap_or(&patch.path).clone()
-    } else {
-        patch.path.clone()
-    };
-    Some((LineCitation { path, number, old }, patch, code))
+    let mut chosen = Vec::new();
+    for part in selection.texts().iter().filter(|part| part.is_selected()) {
+        let Some(address) = part.key().and_then(CodeKey::parse) else {
+            continue;
+        };
+        let CodeRow::Patch(index) = address.row else {
+            continue;
+        };
+        if matches!(
+            review.patch_file(address.file)?.lines.get(index)?.kind,
+            Kind::Hunk | Kind::Note
+        ) {
+            continue;
+        }
+        let (file, line, number) = address.line(review)?;
+        let hunk = file.hunk_at(index)?;
+        let identity = (address.file, hunk.start);
+        if chosen.iter().any(|(previous, _)| *previous == identity) {
+            continue;
+        }
+        if chosen.len() == MAX_PATCH_REFERENCES {
+            return None;
+        }
+        chosen.push((
+            identity,
+            PatchLine {
+                file: address.path(file),
+                number,
+                old: address.old,
+                source: line.source_text(),
+            },
+        ));
+    }
+    (!chosen.is_empty()).then(|| chosen.into_iter().map(|(_, line)| line).collect())
 }
 
 pub(in crate::review_ui) fn code_at<'a>(s: &'a State, key: &str) -> Option<&'a str> {

@@ -1785,6 +1785,7 @@ impl State {
         link: crate::reports::PatchLink,
         tx: &mut Tx,
     ) {
+        tx.clear_text_selection();
         #[cfg(target_os = "macos")]
         self.html.park_report(&binding);
         let anchor = Anchor::Line {

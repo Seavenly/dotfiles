@@ -103,6 +103,7 @@ impl Source {
 }
 
 pub(super) const PATCH_LINK_LIMIT: usize = 4096;
+pub(super) const MAX_PATCH_REFERENCES: usize = 16;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Binding {
@@ -232,6 +233,28 @@ const PATCH_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'~');
 
+#[derive(Clone, Copy)]
+pub(super) struct PatchLine<'a> {
+    pub file: &'a str,
+    pub number: u32,
+    pub old: bool,
+    pub source: &'a str,
+}
+
+impl PatchLine<'_> {
+    fn side(self) -> &'static str {
+        if self.old { "old" } else { "new" }
+    }
+
+    fn hunk_param(self, text: &str) -> Option<String> {
+        let tuple = serde_json::to_string(&(self.file, self.number, self.side(), text)).ok()?;
+        Some(format!(
+            "&hunk={}",
+            utf8_percent_encode(&tuple, PATCH_COMPONENT)
+        ))
+    }
+}
+
 pub(super) fn pull_line_href(
     pr: &str,
     file: &str,
@@ -239,12 +262,24 @@ pub(super) fn pull_line_href(
     old: bool,
     source: &str,
 ) -> Option<(String, bool)> {
+    pull_lines_href(
+        pr,
+        &[PatchLine {
+            file,
+            number: line,
+            old,
+            source,
+        }],
+    )
+}
+
+pub(super) fn pull_lines_href(pr: &str, lines: &[PatchLine<'_>]) -> Option<(String, bool)> {
     let pr = pull_reference(pr)?;
     let prefix = format!(
         "collie-review?pr={}",
         utf8_percent_encode(&pr, PATCH_COMPONENT)
     );
-    line_href(&prefix, file, line, old, source)
+    lines_href(&prefix, lines)
 }
 
 pub(super) fn worktree_line_href(
@@ -254,6 +289,23 @@ pub(super) fn worktree_line_href(
     line: u32,
     old: bool,
     source: &str,
+) -> Option<(String, bool)> {
+    worktree_lines_href(
+        root,
+        scope,
+        &[PatchLine {
+            file,
+            number: line,
+            old,
+            source,
+        }],
+    )
+}
+
+pub(super) fn worktree_lines_href(
+    root: &str,
+    scope: &DiffScope,
+    lines: &[PatchLine<'_>],
 ) -> Option<(String, bool)> {
     if !patch_root(root) {
         return None;
@@ -275,7 +327,7 @@ pub(super) fn worktree_line_href(
         | DiffScope::ReportFiles {
             patch: ReportPatch::Untracked,
             ..
-        } if !old => ("untracked", None),
+        } if lines.iter().all(|line| !line.old) => ("untracked", None),
         DiffScope::CommittedFile { base, head, .. }
         | DiffScope::ReportFiles {
             patch: ReportPatch::Committed { base, head },
@@ -290,36 +342,55 @@ pub(super) fn worktree_line_href(
     if let Some((base, head)) = commits {
         prefix.push_str(&format!("&base={base}&head={head}"));
     }
-    line_href(&prefix, file, line, old, source)
+    lines_href(&prefix, lines)
 }
 
-fn line_href(
-    prefix: &str,
-    file: &str,
-    line: u32,
-    old: bool,
-    source: &str,
-) -> Option<(String, bool)> {
-    if line == 0 || !patch_path(file) {
+fn lines_href(prefix: &str, lines: &[PatchLine<'_>]) -> Option<(String, bool)> {
+    if lines.len() > MAX_PATCH_REFERENCES
+        || lines
+            .iter()
+            .any(|line| line.number == 0 || !patch_path(line.file))
+    {
         return None;
     }
-    let side = if old { "old" } else { "new" };
+    let (&primary, extras) = lines.split_first()?;
     let mut fragment = format!(
-        "{prefix}&file={}&line={line}&side={side}",
-        utf8_percent_encode(file, PATCH_COMPONENT),
+        "{prefix}&file={}&line={}&side={}",
+        utf8_percent_encode(primary.file, PATCH_COMPONENT),
+        primary.number,
+        primary.side(),
     );
-    if fragment.len() > PATCH_LINK_LIMIT {
-        return None;
+    let mut hunks = Vec::with_capacity(extras.len());
+    let mut required = fragment.len();
+    for &line in extras {
+        let location = line.hunk_param("")?;
+        required += location.len();
+        let text = line.source.trim();
+        let verified = valid_line_text(text)
+            .then(|| line.hunk_param(text))
+            .flatten();
+        hunks.push((location, verified));
     }
-    let source = source.trim();
+    let mut room = PATCH_LINK_LIMIT.checked_sub(required)?;
+    let source = primary.source.trim();
     let verification = valid_line_text(source)
-        .then(|| utf8_percent_encode(source, PATCH_COMPONENT).to_string())
-        .filter(|text| fragment.len() + "&text=".len() + text.len() <= PATCH_LINK_LIMIT);
-    let verified = verification.is_some();
+        .then(|| format!("&text={}", utf8_percent_encode(source, PATCH_COMPONENT)))
+        .filter(|text| text.len() <= room);
+    let mut verified = verification.is_some();
     if let Some(text) = verification {
-        fragment.push_str("&text=");
         fragment.push_str(&text);
+        room -= text.len();
     }
+    for (location, detail) in hunks {
+        if let Some(detail) = detail.filter(|detail| detail.len() - location.len() <= room) {
+            room -= detail.len() - location.len();
+            fragment.push_str(&detail);
+        } else {
+            verified = false;
+            fragment.push_str(&location);
+        }
+    }
+    PatchLink::parse(&fragment)?;
     // The browser decodes the attribute's separators before parsing the fragment.
     Some((format!("#{}", fragment.replace('&', "&amp;")), verified))
 }
@@ -379,10 +450,15 @@ impl PatchLink {
                 "base" if base.is_none() && commit_id(&value) => base = Some(value.into_owned()),
                 "head" if head.is_none() && commit_id(&value) => head = Some(value.into_owned()),
                 "file" if file.is_none() && patch_path(&value) => file = Some(value.into_owned()),
-                "also" if also.len() + hunks.len() < 15 && patch_path(&value) => {
+                "also"
+                    if also.len() + hunks.len() < MAX_PATCH_REFERENCES - 1
+                        && patch_path(&value) =>
+                {
                     also.push(value.into_owned())
                 }
-                "hunk" if also.len() + hunks.len() < 15 => hunks.push(HunkLink::parse(&value)?),
+                "hunk" if also.len() + hunks.len() < MAX_PATCH_REFERENCES - 1 => {
+                    hunks.push(HunkLink::parse(&value)?)
+                }
                 "line" if line.is_none() && value.bytes().all(|byte| byte.is_ascii_digit()) => {
                     line = Some(value.parse::<u32>().ok().filter(|number| *number > 0)?);
                 }
@@ -632,6 +708,58 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn long_report_links_keep_every_selected_location() {
+        use super::{MAX_PATCH_REFERENCES, PATCH_LINK_LIMIT, PatchLine};
+
+        let source = "🚲".repeat(80);
+        let root = "/work/café notes";
+        let primary = "src/a space.rs";
+        let related = "src/café & %.rs";
+        let mut lines: Vec<_> = (1..=MAX_PATCH_REFERENCES as u32)
+            .map(|number| PatchLine {
+                file: if number == 1 { primary } else { related },
+                number,
+                old: number % 2 == 0,
+                source: &source,
+            })
+            .collect();
+        let (href, verified) =
+            super::worktree_lines_href(root, &DiffScope::Staged, &lines).unwrap();
+        let fragment = href.trim_start_matches('#').replace("&amp;", "&");
+        let link = PatchLink::parse(&fragment).unwrap();
+        assert!(!verified && fragment.len() <= PATCH_LINK_LIMIT);
+        assert_eq!(
+            link.patch,
+            Patch::Worktree {
+                root: root.into(),
+                scope: DiffScope::ReportFiles {
+                    patch: super::ReportPatch::Staged,
+                    paths: vec![primary.into(), related.into()],
+                },
+            }
+        );
+        assert_eq!(link.line_text.as_deref(), Some(source.as_str()));
+        assert_eq!(link.hunks.len(), MAX_PATCH_REFERENCES - 1);
+        assert!(link.hunks.iter().any(|hunk| hunk.line_text.is_some()));
+        assert!(link.hunks.iter().any(|hunk| hunk.line_text.is_none()));
+        for (hunk, line) in link.hunks.iter().zip(&lines[1..]) {
+            assert_eq!(
+                (hunk.file.as_str(), hunk.line, hunk.old),
+                (line.file, line.number, line.old)
+            );
+        }
+        let last = lines[MAX_PATCH_REFERENCES - 1];
+        lines[MAX_PATCH_REFERENCES - 1] = lines[0];
+        assert!(super::pull_lines_href("org/repo#42", &lines).is_none());
+        lines[MAX_PATCH_REFERENCES - 1] = last;
+        lines.push(PatchLine {
+            number: last.number + 1,
+            ..last
+        });
+        assert!(super::pull_lines_href("org/repo#42", &lines).is_none());
     }
 
     #[test]

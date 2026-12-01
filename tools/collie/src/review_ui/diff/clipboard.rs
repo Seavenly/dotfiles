@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use collie::review::pull_url;
 use collie::review_diff::{FileDiff, Kind, Line, escaped_path};
 use collie::worktree::{DiffScope, ReportPatch};
-use rune::{El, PopupItem, PopupMenu, Tx};
+use rune::{El, PopupItem, PopupMenu, TextSelection, Tx};
 
 use crate::{
     State,
@@ -57,13 +57,28 @@ pub(in crate::review_ui) fn copy_for_agent(s: &mut State, tx: &mut Tx, value: St
     );
 }
 
-fn copy_report_href(s: &mut State, tx: &mut Tx, (href, verified): (String, bool)) {
+pub(super) fn copy_report_href(s: &mut State, tx: &mut Tx, (href, verified): (String, bool)) {
     let message = if verified {
         "Copied a report link with line verification"
     } else {
         "Copied a line-number link for the report"
     };
     copied(s, tx, href, message);
+}
+
+pub(super) fn selection_report_href(
+    s: &State,
+    selection: &TextSelection,
+) -> Option<(String, bool)> {
+    let lines = drafts::selected_patch_hunks(s, selection)?;
+    let review = &s.review;
+    if let Some(pr) = review.selection_key() {
+        return crate::reports::pull_lines_href(pr, &lines);
+    }
+    let Selection::Local { root, scope, .. } = review.selection.as_ref()? else {
+        return None;
+    };
+    crate::reports::worktree_lines_href(root, scope, &lines)
 }
 
 fn patch_source(r: &ReviewState) -> Option<String> {

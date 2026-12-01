@@ -371,6 +371,10 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                     "J K for hunks · N P for files",
                 ),
                 shortcut("Copy highlighted location or file path", "Y in diff"),
+                shortcut(
+                    "Copy a report link for selected hunks",
+                    format!("{PRIMARY}⇧C"),
+                ),
                 shortcut("Copy the line with its Git context", "? in diff"),
                 shortcut("Copy the selected hunk for an agent", "! in diff"),
                 shortcut(
@@ -449,6 +453,10 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                     "J K for hunks · N P for files",
                 ),
                 shortcut("Copy highlighted location or file path", "Y in diff"),
+                shortcut(
+                    "Copy a report link for selected hunks",
+                    format!("{PRIMARY}⇧C"),
+                ),
                 shortcut("Mark the PR file viewed or unviewed", "V in diff"),
                 shortcut("Move to the next unviewed PR file", "U in diff"),
                 shortcut("Jump between open discussions", "[ and ] in diff"),
