@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use collie::{
     review::{Action, ContextLines, ContextRequest, ContextTake},
-    review_diff::{Gap, Line},
+    review_diff::{FileDiff, Gap, Line},
 };
 use rune::Tx;
 
@@ -36,6 +36,7 @@ struct Pending {
     file: usize,
     gap: usize,
     take: ContextTake,
+    reveal_line: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -119,7 +120,27 @@ impl ContextGaps {
     }
 }
 
+pub(super) fn containing_gap(file: &FileDiff, number: u32, old: bool) -> Option<(usize, u32)> {
+    file.gaps.iter().enumerate().find_map(|(index, gap)| {
+        let start = if old { gap.old_start } else { gap.new_start };
+        let offset = number.checked_sub(start)?;
+        gap.len
+            .is_none_or(|len| offset < len)
+            .then_some((index, gap.new_start.checked_add(offset)?))
+    })
+}
+
 pub(super) fn request(s: &mut State, file_index: usize, gap: usize, take: ContextTake) {
+    request_lines(s, file_index, gap, take, None);
+}
+
+fn request_lines(
+    s: &mut State,
+    file_index: usize,
+    gap: usize,
+    take: ContextTake,
+    reveal_line: Option<u32>,
+) {
     let r = &mut s.review;
     let (Detail::Diff(diff), Some(worker), Some(ticket)) = (&r.detail, &r.worker, &r.gaps.ticket)
     else {
@@ -157,11 +178,42 @@ pub(super) fn request(s: &mut State, file_index: usize, gap: usize, take: Contex
                 file: file_index,
                 gap,
                 take,
+                reveal_line,
             });
             r.message = None;
         }
         Err(error) => r.message = Some(error.to_string()),
     }
+}
+
+pub(super) fn reveal(s: &mut State, file: usize, gap: usize, number: u32, tx: &mut Tx) {
+    let r = &s.review;
+    if r.gaps.line_by_number(file, gap, number).is_some() {
+        tx.scroll_key_to(diff::context_line_key(file, gap, number), 0.0);
+        return;
+    }
+    let Some(spec) = r
+        .patch_file(file)
+        .and_then(|file| file.gaps.get(gap))
+        .copied()
+    else {
+        return;
+    };
+    let rows = r.gaps.rows(file, gap, spec);
+    let front = spec.new_start + rows.front as u32;
+    let offset = number.saturating_sub(front);
+    let take = if offset < 20 {
+        ContextTake::First
+    } else if rows
+        .hidden
+        .is_some_and(|count| count.saturating_sub(offset) <= 20)
+    {
+        ContextTake::Last
+    } else {
+        ContextTake::All
+    };
+    tx.scroll_key_to(diff::gap_key(file, gap), 0.0);
+    request_lines(s, file, gap, take, Some(number));
 }
 
 pub(super) fn receive(
@@ -179,6 +231,7 @@ pub(super) fn receive(
         file,
         gap,
         take,
+        reveal_line,
     }) = r.gaps.pending.take()
     else {
         return;
@@ -241,7 +294,13 @@ pub(super) fn receive(
         expanded.front.append(&mut lines);
     }
     if r.open && r.file == file {
-        if !empties {
+        if let Some(number) = reveal_line {
+            if r.gaps.line_by_number(file, gap, number).is_some() {
+                tx.scroll_key_to(diff::context_line_key(file, gap, number), 0.0);
+            } else {
+                r.message = Some("Expand more unchanged lines to see this draft’s source.".into());
+            }
+        } else if !empties {
             let key = diff::context_line_key(
                 file,
                 gap,

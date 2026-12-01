@@ -159,15 +159,62 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
     rt.update(|s, tx| {
         s.review.display.layout = Layout::Split;
         s.review.set_file(index, tx);
-        tx.scroll_into_view_in(
-            super::diff::SCROLL,
-            super::diff::context_line_key(index, 1, 107),
-        );
+        tx.scroll_key_to(super::diff::context_line_key(index, 1, 107), 48.0);
     });
     step(rt);
     ensure!(rt.state.review.split() && line(&rt.state, 1, true, 0, 107));
     screenshot(rt, &dir.join("context-split.png"))?;
     println!("PASS independent leading, middle and trailing context in stacked and split layouts");
+
+    let key = super::diff::context_code_key(&rt.state.review, index, 1, 107, true);
+    let presented = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .iter()
+            .any(|node| node.key.as_deref() == Some(key) && node.visible[3] >= 15.0)
+    };
+    ensure!(
+        presented(rt, &key),
+        "The old context line needs to be on screen before selecting it"
+    );
+    rt.update(|_, tx| {
+        tx.focus(super::diff::SCROLL, true);
+        tx.select_text(&key, 0..11);
+    });
+    step(rt);
+    ensure!(rt.selected_text().as_deref() == Some("context 107"));
+    rt.key(Key::Text("c".into()).into());
+    step(rt);
+    ensure!(rt.find("review-draft-save").is_some());
+    rt.paste("What calls this unchanged code?");
+    tap(rt, "review-draft-save")?;
+    let pencil = format!("diff-draft-context/{index}/old/107");
+    ensure!(
+        presented(rt, &pencil),
+        "Saving the draft moved its pencil outside the patch viewport"
+    );
+    screenshot(rt, &dir.join("context-selection-mark.png"))?;
+    tap(rt, &pencil)?;
+    screenshot(rt, &dir.join("context-selection-draft.png"))?;
+    ensure!(rt.find("review-draft-delete").is_some());
+    tap(rt, "review-draft-cancel")?;
+    rt.update(|s, tx| {
+        s.review.gaps.reset();
+        tx.focus(super::diff::SCROLL, true);
+    });
+    step(rt);
+    ensure!(rt.find(&pencil).is_none());
+    rt.key(Key::Text("d".into()).into());
+    step(rt);
+    tap(rt, "review-draft-jump/0")?;
+    wait(rt, |s| {
+        s.review.gaps.line_by_number(index, 1, 107).is_some() && !super::drafts::open(s)
+    })?;
+    step(rt);
+    ensure!(
+        presented(rt, &pencil),
+        "The saved draft did not reveal the exact old context line"
+    );
+    println!("PASS an old-side context draft reopens its unchanged line after the gap is closed");
     Ok(())
 }
 

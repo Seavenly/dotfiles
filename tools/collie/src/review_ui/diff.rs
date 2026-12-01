@@ -724,7 +724,7 @@ pub(super) fn context_line_key(file: usize, gap: usize, number: u32) -> String {
     format!("review-context-{file}-{gap}-{number}")
 }
 
-fn gap_key(file: usize, index: usize) -> String {
+pub(super) fn gap_key(file: usize, index: usize) -> String {
     format!("review-gap/{file}/{index}")
 }
 
@@ -794,8 +794,23 @@ fn gap_row(s: &State, file_index: usize, index: usize) -> El {
         }))
 }
 
-fn context_row(s: &State, file: usize, gap: usize, line: &Line) -> El {
+pub(super) fn context_code_key(
+    r: &ReviewState,
+    file: usize,
+    gap: usize,
+    number: u32,
+    old: bool,
+) -> String {
+    let side = if old { "old" } else { "new" };
+    format!(
+        "diff-context-code/{}/{file}/{gap}/{number}/{side}",
+        r.patch_revision
+    )
+}
+
+fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &Decorations) -> El {
     let r = &s.review;
+    let new_number = line.new.expect("unchanged code has a new line number");
     let gutter = |number: Option<u32>| {
         text(number.map_or_else(String::new, |line| line.to_string()))
             .font(crate::ui::mono())
@@ -815,15 +830,32 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line) -> El {
             cell.w_full()
         }
     };
-    let code = |old: bool| {
-        let side = if old { "old" } else { "new" };
-        let number = line.new.expect("unchanged code has a new line number");
+    let code = |old| {
         code_menu(
             line_content(line, theme::TEXT, fit(r), std::iter::empty()),
-            format!(
-                "diff-context-code/{}/{file}/{gap}/{number}/{side}",
-                r.patch_revision
-            ),
+            context_code_key(r, file, gap, new_number, old),
+        )
+    };
+    let draft = |old: bool| {
+        let number = old_new(line, old)?;
+        let preview = decorations.drafts.get(&(old, number))?;
+        let anchor = preview.anchor.clone();
+        let key = context_code_key(r, file, gap, new_number, old);
+        let side = if old { "old" } else { "new" };
+        Some(
+            chip(
+                &format!("diff-draft-context/{file}/{side}/{number}"),
+                "✎",
+                false,
+                move |s, tx| {
+                    if drafts::code_at(s, &key).is_some() {
+                        drafts::edit(s, anchor.clone(), false, tx);
+                    }
+                },
+            )
+            .h(20.0)
+            .px(5.0)
+            .label(format!("Edit draft for unchanged {side} line {number}")),
         )
     };
     let sign = || el().w(LINE_SIGN_WIDTH);
@@ -835,14 +867,16 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line) -> El {
                 cell(true)
                     .child(gutter(line.old))
                     .child(sign())
-                    .child(code(true)),
+                    .child(code(true))
+                    .children(draft(true)),
             )
             .child(vertical_rule())
             .child(
                 cell(true)
                     .child(gutter(line.new))
                     .child(sign())
-                    .child(code(false)),
+                    .child(code(false))
+                    .children(draft(false)),
             )
     } else {
         cell(false)
@@ -850,6 +884,8 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line) -> El {
             .child(gutter(line.new))
             .child(sign())
             .child(code(false))
+            .children(draft(true))
+            .children(draft(false))
     }
 }
 
@@ -1335,6 +1371,13 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
                     move |s: &State, i| {
                         let (file, row) = stream.row(i).expect("virtual patch row is in bounds");
                         let section = s.review.patch_file(file).expect("mounted file has a patch");
+                        let mut stored = decorations.borrow_mut();
+                        if matches!(row, Some(DisplayRow::Patch(_) | DisplayRow::Context { .. }))
+                            && stored.as_ref().is_none_or(|(current, _)| *current != file)
+                        {
+                            *stored = Some((file, Decorations::new(s, file, section)));
+                        }
+                        let marks = || &stored.as_ref().expect("row decorations").1;
                         let mut line_chars = 0;
                         let element = match row {
                             None => file_header(s, file),
@@ -1343,16 +1386,7 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
                                     line_chars =
                                         section.lines[index].text.chars().take(8192).count();
                                 }
-                                let mut stored = decorations.borrow_mut();
-                                if stored.as_ref().is_none_or(|(current, _)| *current != file) {
-                                    *stored = Some((file, Decorations::new(s, file, section)));
-                                }
-                                line_row(
-                                    s,
-                                    file,
-                                    index,
-                                    &stored.as_ref().expect("row decorations").1,
-                                )
+                                line_row(s, file, index, marks())
                             }
                             Some(DisplayRow::Gap(gap)) => gap_row(s, file, gap),
                             Some(DisplayRow::Context { gap, tail, offset }) => {
@@ -1364,7 +1398,7 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
                                 if sideways {
                                     line_chars = line.text.chars().take(8192).count();
                                 }
-                                context_row(s, file, gap, line)
+                                context_row(s, file, gap, line, marks())
                             }
                         };
                         if sideways {

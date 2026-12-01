@@ -1377,6 +1377,8 @@ Review on macOS, select text and choose **Comment** or press
 **Command-Shift-M**. Collie keeps the quote and source with the local draft.
 You can save it for later, copy it with context, or prepare it in the linked
 agent terminal.
+After selecting expanded unchanged lines, you can reopen the draft from its
+pencil on the old or new side. **Go to line** in Drafts can reopen the context.
 Press **D** in the diff to open **Drafts**. A question can reopen its original
 Claude or Codex conversation and reveal its code, even if the conversation
 has moved to another terminal. Use **Up/Down** to select a draft and **Enter**

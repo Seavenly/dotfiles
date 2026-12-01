@@ -759,6 +759,28 @@ fn reveal_code(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
         return false;
     };
     let exact = code_match::exact(patch, anchor);
+    if exact.is_none()
+        && s.review.gaps.enabled()
+        && matches!(anchor.excerpt, Some(Excerpt::Code { .. }))
+        && current_source(s, anchor)
+        && let Some((file, gap, number)) =
+            patch.files.iter().enumerate().find_map(|(index, file)| {
+                if !anchor.matches(file)
+                    || !s.review.includes_report_file(index)
+                    || s.review
+                        .report_file(index)
+                        .is_some_and(|selection| !selection.hunks.is_empty())
+                {
+                    return None;
+                }
+                super::context_gaps::containing_gap(file, anchor.line, anchor.left)
+                    .map(|(gap, number)| (index, gap, number))
+            })
+    {
+        s.review.select_file(file, tx);
+        super::context_gaps::reveal(s, file, gap, number, tx);
+        return true;
+    }
     let destination = exact.or_else(|| {
         let expected = s.command.review_drafts().get(anchor)?.code_fingerprint?;
         code_match::relocated(patch, anchor, expected)
