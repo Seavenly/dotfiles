@@ -423,12 +423,17 @@ fn code_cell(
     syntax: impl Iterator<Item = Span>,
     quote: Option<rune::TextHighlight>,
     key: String,
+    gap: Option<(usize, usize)>,
 ) -> El {
     // Pan only the quoted split cell. Give it a code-sized child so Rune can
     // measure its scrollable extent without changing the surrounding row.
     let pan = fit == Fit::Clip && quote.is_some();
     let fit = if pan { Fit::Scroll } else { fit };
-    let code = code_menu(line_content(line, theme::TEXT, fit, syntax, quote), key);
+    let code = code_menu(
+        line_content(line, theme::TEXT, fit, syntax, quote),
+        key,
+        gap,
+    );
     if !pan {
         return code;
     }
@@ -443,7 +448,7 @@ fn code_cell(
         .child(row().size(width + 16.0, height).child(code.w_full()))
 }
 
-fn code_menu(element: El, key: String) -> El {
+fn code_menu(element: El, key: String, gap: Option<(usize, usize)>) -> El {
     element
         .key(&key)
         .on_secondary_press(move |s: &mut State, press, tx| {
@@ -453,27 +458,43 @@ fn code_menu(element: El, key: String) -> El {
                     selection.text().to_owned(),
                 ))
             });
-            let Some((anchor, copied)) = selection else {
+            let (mut menu, anchor, copied) = if let Some((anchor, copied)) = selection {
+                (
+                    PopupMenu::new()
+                        .item(PopupItem::new("comment-selection", "Comment on selection"))
+                        .item(PopupItem::new("copy-selection", "Copy selection")),
+                    Some(anchor),
+                    copied,
+                )
+            } else {
                 let Some(line) = drafts::code_at(s, &key).map(str::to_owned) else {
                     return;
                 };
-                let menu = PopupMenu::new().item(PopupItem::new("copy-line", "Copy line text"));
-                tx.popup_menu(menu, press, move |_: &mut State, item, tx| {
-                    if item == Some("copy-line") {
-                        tx.copy(line);
-                    }
-                });
-                return;
+                (
+                    PopupMenu::new().item(PopupItem::new("copy-line", "Copy line text")),
+                    None,
+                    line,
+                )
             };
+            if gap.is_some() {
+                menu = menu.item(PopupItem::new(
+                    "collapse-context",
+                    "Collapse unchanged lines",
+                ));
+            }
             let revision = s.review.patch_revision;
-            let menu = PopupMenu::new()
-                .item(PopupItem::new("comment-selection", "Comment on selection"))
-                .item(PopupItem::new("copy-selection", "Copy selection"));
             tx.popup_menu(menu, press, move |s: &mut State, item, tx| match item {
                 Some("comment-selection") if s.review.patch_revision == revision => {
-                    drafts::open_excerpt(s, anchor, tx);
+                    if let Some(anchor) = anchor {
+                        drafts::open_excerpt(s, anchor, tx);
+                    }
                 }
-                Some("copy-selection") => tx.copy(copied),
+                Some("copy-selection" | "copy-line") => tx.copy(copied),
+                Some("collapse-context") if s.review.patch_revision == revision => {
+                    if let Some((file, gap)) = gap {
+                        context_gaps::collapse(s, file, gap, tx);
+                    }
+                }
                 _ => (),
             });
         })
@@ -540,6 +561,7 @@ fn split_cell(
         r.syntax.spans((r.patch_revision, address.index()), index),
         r.code_quote.paint(address.index(), line, old, false),
         code_text_key(r, address.index(), index, old),
+        None,
     ))
     .children(marks.into_iter().flatten())
 }
@@ -724,6 +746,7 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
                 r.code_quote
                     .paint(file_index, line, line.new.is_none(), true),
                 code_text_key(r, file_index, i, line.new.is_none()),
+                None,
             ))
             .children(question(i))
             .children(draft(i, true))
@@ -833,6 +856,7 @@ fn gap_row(s: &State, file_index: usize, index: usize) -> El {
         .min_h(line_height(r))
         .w_full()
         .items_center()
+        .flex_wrap()
         .px(LINE_PADDING)
         .gap(4.0)
         .fill(color(theme::CHROME))
@@ -852,6 +876,20 @@ fn gap_row(s: &State, file_index: usize, index: usize) -> El {
                 "Show 20 lines below the previous hunk",
                 ContextTake::First,
             )
+        }))
+        .children((rows.front + rows.back > 0).then(|| {
+            chip(
+                &format!("{}/collapse", gap_key(file_index, index)),
+                "Collapse",
+                false,
+                move |s, tx| {
+                    context_gaps::collapse(s, file_index, index, tx);
+                },
+            )
+            .press_on_return()
+            .h(line_height(r) - 2.0)
+            .label("Collapse unchanged lines")
+            .help("Collapse the expanded lines in this gap")
         }))
 }
 
@@ -967,6 +1005,7 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &De
             std::iter::empty(),
             r.code_quote.paint(file, line, old, !r.split()),
             context_code_key(r, file, gap, new_number, old),
+            Some((file, gap)),
         )
     };
     let draft = |old: bool| {
@@ -1657,6 +1696,14 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             "l" if s.review.linked_patch_expanded().is_some() => {
                 if !tx.key_repeat() {
                     s.review.toggle_report_scope(tx);
+                }
+            }
+            "z" => {
+                let Some(cursor) = s.review.context_cursor() else {
+                    return false;
+                };
+                if tx.key_repeat() || !context_gaps::collapse(s, cursor.file, cursor.gap, tx) {
+                    tx.live_only();
                 }
             }
             "q" => return s.toggle_review_questions(tx),

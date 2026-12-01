@@ -1387,8 +1387,9 @@ copy them with context, or prepare them in the linked agent terminal.
 After selecting expanded unchanged lines, you can reopen the draft from its
 pencil on the old or new side. Press **X** to focus the next collapsed gap and
 **Enter** to expand it. **Up/Down** moves through code and expanded lines, continuing into the next
-file when you reach a boundary. Press **C**
-on an expanded line to comment. **Go to quote** in Drafts can reopen the context.
+file when you reach a boundary. Press **C** on an expanded line to comment.
+Press **Z** or choose **Collapse unchanged lines** from its context menu to
+fold that gap. **Go to quote** in Drafts can reopen the context.
 Press **D** in the diff to open **Drafts**. A question can reopen its original
 Claude or Codex conversation and reveal its code, even if the conversation
 has moved to another terminal. Use **Up/Down** to choose a draft and **Enter**

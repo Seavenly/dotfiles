@@ -92,6 +92,43 @@ impl ContextGaps {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    fn collapse(&mut self, file: usize, gap: usize) -> bool {
+        let Some(removed) = self.expanded.remove(&(file, gap)) else {
+            return false;
+        };
+        self.lines -= removed.front.len() + removed.back.len();
+        self.bytes -= removed
+            .front
+            .iter()
+            .chain(&removed.back)
+            .map(|line| line.source_text().len())
+            .sum::<usize>();
+        if self.loading(file, gap) {
+            self.pending = None;
+        }
+        if self
+            .cursor
+            .is_some_and(|cursor| cursor.file == file && cursor.gap == gap)
+        {
+            self.cursor = None;
+        }
+        let remaining = self
+            .expanded
+            .iter()
+            .filter(|((index, _), _)| *index == file);
+        let longest = remaining
+            .flat_map(|(_, expanded)| expanded.front.iter().chain(&expanded.back))
+            .map(|line| line.text.chars().take(8192).count())
+            .max();
+        if let Some(longest) = longest {
+            self.longest.insert(file, longest);
+        } else {
+            self.longest.remove(&file);
+        }
+        self.revision = self.revision.wrapping_add(1);
+        true
+    }
+
     pub fn enabled(&self) -> bool {
         self.source.is_some()
     }
@@ -162,6 +199,32 @@ pub(super) fn containing_gap(file: &FileDiff, number: u32, old: bool) -> Option<
             .is_none_or(|len| offset < len)
             .then_some((index, gap.new_start.checked_add(offset)?))
     })
+}
+
+pub(super) fn collapse(s: &mut State, file: usize, gap: usize, tx: &mut Tx) -> bool {
+    let r = &mut s.review;
+    if r.pending || !r.includes_report_file(file) {
+        return false;
+    }
+    let had_cursor = r
+        .context_cursor()
+        .is_some_and(|cursor| cursor.file == file && cursor.gap == gap);
+    if !r.gaps.collapse(file, gap) {
+        return false;
+    }
+    if had_cursor {
+        r.code_quote.reset();
+    }
+    r.message = None;
+    tx.clear_text_selection();
+    let row = diff::gap_key(file, gap);
+    tx.scroll_into_view_in(diff::SCROLL, &row);
+    if r.gaps.busy() || r.worker.is_none() {
+        tx.focus_when_shown(diff::SCROLL, tx.by_keys());
+    } else {
+        tx.focus_when_shown(format!("{row}/all"), tx.by_keys());
+    }
+    true
 }
 
 pub(super) fn request(
@@ -385,5 +448,56 @@ pub(super) fn receive(
         }) {
             tx.focus_when_shown(diff::SCROLL, tx.by_keys());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collapsing_a_gap_releases_only_its_context_budget() {
+        let escaped = Line::unchanged(7, 7, "changed\u{0008}line");
+        let retained = Line::unchanged(61, 61, "other gap");
+        let mut gaps = ContextGaps {
+            lines: 2,
+            bytes: escaped.source_text().len() + retained.source_text().len(),
+            cursor: Some(Cursor {
+                file: 0,
+                gap: 1,
+                number: 7,
+            }),
+            pending: Some(Pending {
+                patch: 0,
+                file: 0,
+                gap: 1,
+                take: ContextTake::All,
+                old: false,
+                reveal_line: None,
+                focus_expanded: false,
+            }),
+            ..ContextGaps::default()
+        };
+        gaps.longest.insert(0, escaped.text.chars().count());
+        gaps.expanded.insert(
+            (0, 1),
+            Expanded {
+                front: vec![escaped],
+                ..Expanded::default()
+            },
+        );
+        gaps.expanded.insert(
+            (0, 2),
+            Expanded {
+                back: vec![retained],
+                ..Expanded::default()
+            },
+        );
+        assert!(gaps.collapse(0, 1));
+        assert_eq!((gaps.lines, gaps.bytes, gaps.longest(0)), (1, 9, 9));
+        assert_eq!(gaps.revision(), 1);
+        assert!(!gaps.busy() && gaps.cursor.is_none());
+        assert!(gaps.line_by_number(0, 2, 61).is_some());
+        assert!(!gaps.collapse(0, 1));
     }
 }

@@ -117,6 +117,13 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
     select_gap(rt, 1, "down")?;
     wait(rt, |s| line(s, 1, false, 0, 64))?;
     ensure!(hidden(&rt.state, 1).is_some_and(|gap| gap.hidden == Some(43)));
+    select_gap(rt, 1, "collapse")?;
+    ensure!(
+        hidden(&rt.state, 1).is_some_and(|gap| gap.hidden == Some(63) && gap.front == 0),
+        "A partially expanded gap should be collapsible from its own controls"
+    );
+    select_gap(rt, 1, "down")?;
+    wait(rt, |s| line(s, 1, false, 0, 64))?;
     select_gap(rt, 1, "up")?;
     wait(rt, |s| line(s, 1, true, 0, 107))?;
     ensure!(
@@ -228,12 +235,18 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
     screenshot(rt, &dir.join("context-selection-draft.png"))?;
     ensure!(rt.find("review-draft-delete").is_some());
     tap(rt, "review-draft-cancel")?;
-    rt.update(|s, tx| {
-        s.review.gaps.reset();
-        tx.focus(super::diff::SCROLL, true);
-    });
+    context_line(rt, &key)?;
+    rt.resolve_popup(Some("collapse-context"))
+        .context("Expanded lines should offer Collapse unchanged lines")?;
     step(rt);
-    ensure!(rt.find(&pencil).is_none());
+    ensure!(
+        rt.find(&pencil).is_none()
+            && hidden(&rt.state, 1).is_some_and(|gap| gap.hidden == Some(63))
+            && hidden(&rt.state, 0).is_some_and(|gap| gap.back == 20)
+            && hidden(&rt.state, 2).is_some_and(|gap| gap.hidden == Some(0)),
+        "Collapsing one gap must keep the surrounding expansions"
+    );
+    rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
     rt.key(Key::Text("d".into()).into());
     step(rt);
     tap(rt, "review-draft-jump/0")?;
@@ -272,6 +285,19 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
     );
     tap(rt, "review-draft-cancel")?;
     screenshot(rt, &dir.join("context-keyboard-cursor.png"))?;
+    rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+    rt.key(Key::Text("z".into()).into());
+    step(rt);
+    ensure!(
+        rt.state.review.context_cursor().is_none()
+            && hidden(&rt.state, 1).is_some_and(|gap| gap.hidden == Some(63))
+            && rt.elements().iter().any(|element| {
+                element.key.as_deref() == Some(&format!("review-gap/{index}/1/all"))
+                    && element.focused
+            }),
+        "Z should fold the focused unchanged lines and focus the restored gap control"
+    );
+    screenshot(rt, &dir.join("context-folded-with-keyboard.png"))?;
     rt.update(|s, tx| {
         s.review.highlight = None;
         s.review.gaps.cursor = None;
