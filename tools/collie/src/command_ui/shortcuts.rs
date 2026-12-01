@@ -189,6 +189,7 @@ fn prefix(s: &State) -> Vec<Shortcut> {
         }
     }
     for (available, action, keys) in [
+        (true, "Open Command", "A"),
         (s.review.worker.is_some(), "Open Review", "R"),
         (s.today.worker.is_some(), "Open Today", "T"),
         (s.epic.worker.is_some(), "Open Epic", "E"),

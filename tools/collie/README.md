@@ -331,6 +331,8 @@ the connection indicator. Repeated failures show **HQ recovering**.
    the view's panes.
    Press **Ctrl-A** then **S** for Finder, **F** for Repos, or **?** for help.
    Press **Ctrl-A** then **N** or **P** to move between agents in sidebar order.
+   Press **Ctrl-A** then **A** for Command, **T** for Today, **R** for Review, or
+   **E** for Epic.
    Press **Ctrl-A** then **O** to focus the Command sidebar, the selected PR in
    Review, or Triage in Today. Repeat in the Command sidebar to switch between
    Spaces and Agents, or in Today to move between Triage and Brief.

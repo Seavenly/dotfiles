@@ -295,9 +295,11 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             repositories::toggle(s, tx);
             "repositories"
         }
-        b'a' if s.hq_worker.is_some() => {
-            s.open_notifications(tx);
-            "notifications"
+        // Command, as t, r and e open Today, Review and Epic. Notifications keep
+        // Command-Option-A.
+        b'a' => {
+            navigation::command(s, tx);
+            "command"
         }
         b'd' => {
             crate::notifications::hide_toasts(s);
@@ -546,6 +548,11 @@ fn prefix_keys(s: &State, terminal: Terminal) -> Vec<(String, &'static str)> {
     }
     keys.push(("N / P".into(), "Next or previous agent"));
     for (available, key, action) in [
+        (
+            s.today.open || s.review.open || s.epic.open,
+            "A",
+            "Open Command",
+        ),
         (s.today.worker.is_some(), "T", "Open Today"),
         (s.review.worker.is_some(), "R", "Open Review"),
         (s.epic.worker.is_some(), "E", "Open Epic"),
