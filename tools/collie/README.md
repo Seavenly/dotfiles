@@ -745,8 +745,9 @@ If Rex reconnects while you read, the loaded page stays visible. Review links
 resume when Collie verifies the same task.
 Press **Command-F** in a report or the Browser to find text on the page.
 **Enter** and **Shift-Enter** move between matches. **Focus page** in the
-command palette moves the keyboard back to the document. **Escape** closes Find
-first. **Escape** again or **Terminal** returns to the task.
+command palette moves the keyboard back to the document. **Escape** closes
+Find and puts focus back on the page. **Escape** again or **Terminal** returns
+to the task.
 Use **Copy report link** in
 the command palette to copy its portable address.
 Close **Alerts** or **Rex connection** to resume the same report page.

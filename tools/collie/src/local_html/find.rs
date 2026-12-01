@@ -38,8 +38,16 @@ pub(super) fn close(s: &mut State) -> bool {
     true
 }
 
-pub(super) fn escape(s: &mut State, tx: &mut Tx) {
+fn dismiss(s: &mut State, tx: &mut Tx) -> bool {
     if !close(s) {
+        return false;
+    }
+    super::focus_returned_report(s, tx);
+    true
+}
+
+pub(super) fn escape(s: &mut State, tx: &mut Tx) {
+    if !dismiss(s, tx) {
         super::return_to_terminal(s, tx);
     }
 }
@@ -86,7 +94,7 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     match event.key {
         Key::Escape if event.mods == Default::default() => {
             if !tx.key_repeat() {
-                close(s);
+                dismiss(s, tx);
             }
         }
         Key::Enter if !event.mods.cmd && !event.mods.alt && !event.mods.ctrl => {
@@ -144,8 +152,8 @@ pub(super) fn bar(find: &Find) -> El {
         )
         .child(arrow("browser-find-next", "↓", "Next match", false).shortcut_hint("Enter"))
         .child(
-            button("browser-find-close", "×", |s, _| {
-                close(s);
+            button("browser-find-close", "×", |s, tx| {
+                dismiss(s, tx);
             })
             .label("Close Find")
             .shortcut_hint("Escape")

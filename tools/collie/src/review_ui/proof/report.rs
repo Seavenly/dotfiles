@@ -2588,7 +2588,24 @@ fn prove_report_browser_chain(
             "The search should stay on the original appendix and avoid reviving the old mark"
         );
         screenshot(rt, &dir.join("report-search-earlier-draft.png"))?;
+        clear_focus_receipt()?;
         tap(rt, "browser-find-close")?;
+        wait(rt, |_| page_focus.exists())
+            .context("Closing report Find with the button should refocus the same page")?;
+        ensure!(std::fs::read_to_string(&page_focus)?.ends_with(APPENDIX));
+        std::fs::write(receipt.with_extension("shortcut"), "5")?;
+        wait(rt, |s| {
+            s.html.open() && !receipt.with_extension("shortcut").exists()
+        })?;
+        ensure!(rt.find("browser-find-input").is_some());
+        clear_focus_receipt()?;
+        rt.key(Key::Escape.into());
+        wait(rt, |_| page_focus.exists())
+            .context("Escape from report Find should refocus the same page")?;
+        ensure!(
+            std::fs::read_to_string(&page_focus)?.ends_with(APPENDIX)
+                && rt.find("browser-find-input").is_none()
+        );
         std::fs::write(&page_version, ORIGINAL)?;
         println!(
             "PASS saved quote markers belong to the exact report page and disappear when that page changes"
