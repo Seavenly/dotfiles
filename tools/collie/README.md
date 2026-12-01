@@ -760,17 +760,18 @@ browser for pages that need scripts or cross-site navigation. The Browser's
 command palette also offers **Open page in system browser**. Ordinary web
 addresses resolve from the Mac. Use `publish-report` to open an overview on
 the Rex host through Collie's existing connection.
-Opening a link from the agent terminal in Review brings that task and its
-preview into Command.
+Open a task report link from the linked agent terminal to read it within
+Review. Ordinary web links still open in the Browser in Command.
 
 In a hosted task report, link directly to the native patch for a PR associated
 with that task. Use a fragment on a page in the same report directory and
 percent-encode the PR coordinate and repository-relative path. In Review,
-**Back to report** or **Command-[** returns to the page you were reading.
-When the page is still loaded, it takes keyboard focus again so you can keep
-scrolling or following links. The command palette also offers **Back to
-report**, or **Open agent report** when you're reviewing a patch with a
-linked agent that has published an overview.
+**Command-[** swaps the report and the native patch in the same pane. The
+linked agent stays beside or below that pane. With terminal shortcuts on,
+**Ctrl-A then V** opens the report and **Ctrl-A then R** returns to the patch.
+The report retains your place while parked. Its code links open the patch at
+the linked file and line. The command palette also offers **Back to report**,
+**Open agent report**, and **Return to patch** when they apply.
 
 ```html
 <a href="#collie-review?pr=owner%2Frepository%2342&amp;file=src%2Fparser.rs&amp;line=81">

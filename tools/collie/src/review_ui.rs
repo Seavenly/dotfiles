@@ -374,6 +374,8 @@ pub struct ReviewState {
     report_origin: Option<crate::reports::Binding>,
     #[cfg(target_os = "macos")]
     report_selection_request: u64,
+    #[cfg(target_os = "macos")]
+    report_patch_position: Option<reading_position::Position>,
     report_files: Option<ReportFiles>,
     epic_origin: bool,
     epic_story: Option<crate::epic_ui::StoryReview>,
@@ -478,6 +480,8 @@ impl Default for ReviewState {
             report_origin: None,
             #[cfg(target_os = "macos")]
             report_selection_request: 0,
+            #[cfg(target_os = "macos")]
+            report_patch_position: None,
             report_files: None,
             epic_origin: false,
             epic_story: None,
@@ -1562,33 +1566,6 @@ impl State {
     }
 
     #[cfg(target_os = "macos")]
-    fn return_report_target<'a>(
-        &'a self,
-        report: &'a crate::reports::Binding,
-    ) -> Option<&'a Target> {
-        if crate::local_html::can_return(self, report) {
-            Some(&report.target)
-        } else if self.retains_parked_report(report) {
-            crate::reports::live_report_target(self, &report.id)
-        } else {
-            None
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(crate) fn can_return_to_task_report(&self) -> bool {
-        self.review.open
-            && (self
-                .review
-                .report_origin
-                .as_ref()
-                .is_some_and(|report| self.return_report_target(report).is_some())
-                || self.agent_report().is_some())
-    }
-
-    /// The task report of the review's agent: what Command-[ and Ctrl-A then v open when
-    /// Review wasn't reached from a report.
-    #[cfg(target_os = "macos")]
     pub(crate) fn agent_report(&self) -> Option<crate::reports::Binding> {
         let target = self.review_companion()?.target().clone();
         crate::ui::terminal_for(self, &target)?;
@@ -1596,44 +1573,118 @@ impl State {
         Some(crate::reports::Binding { target, id })
     }
 
-    /// Back to the report Review was reached from, or else to the review agent's report.
     #[cfg(target_os = "macos")]
-    pub(crate) fn back_to_task_report(&mut self, tx: &mut Tx) -> bool {
+    pub(crate) fn owns_review_report(&self, report: &crate::reports::Binding) -> bool {
         if !self.review.open {
             return false;
         }
-        let Some((report, target)) = (match self.review.report_origin.clone() {
-            Some(report) => {
-                let target = self.return_report_target(&report).cloned();
-                Some((report, target))
-            }
-            None => self.agent_report().map(|report| {
-                let target = report.target.clone();
-                (report, Some(target))
-            }),
-        }) else {
+        let linked = self
+            .review_companion()
+            .is_some_and(|visit| visit.target() == &report.target);
+        linked
+            || self.review.report_origin.as_ref().is_some_and(|origin| {
+                origin.id == report.id
+                    && self.retains_parked_report(origin)
+                    && (origin.target == report.target
+                        || crate::reports::live_report_target(self, &report.id)
+                            == Some(&report.target))
+            })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn review_report(&self) -> Option<crate::reports::Binding> {
+        if !self.review.open {
+            return None;
+        }
+        if let Some(origin) = self.review.report_origin.as_ref()
+            && self.retains_parked_report(origin)
+        {
+            let target =
+                crate::reports::live_report_target(self, &origin.id).unwrap_or(&origin.target);
+            return Some(crate::reports::Binding {
+                target: target.clone(),
+                id: origin.id.clone(),
+            });
+        }
+        self.agent_report()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn can_toggle_review_report(&self) -> bool {
+        self.html.in_review() || self.review_report().is_some()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn review_report_covered(&self) -> bool {
+        self.review.picker.is_some()
+            || self.review.tools_open
+            || self.review.file_picker.is_some()
+            || self.review.draft_panel.is_some()
+            || self.review.show_agent_picker
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn toggle_review_report(&mut self, tx: &mut Tx) -> bool {
+        if self.html.in_review() {
+            return self.show_review_diff(tx);
+        }
+        let Some(report) = self.review_report() else {
             return false;
         };
-        if let Some(target) = target {
-            if self.snapshot.selected.as_ref() != Some(&target)
-                && !self.preview_terminal(&target, tx)
-            {
-                self.review.message = Some("Reconnect Rex to return to the report.".into());
-                return true;
-            }
-            crate::local_html::show_linked_report(self, &target, &report.id);
-            self.show_command(tx);
-            crate::local_html::focus_returned_report(self, tx);
-        } else {
-            self.review.message = Some("Reopen the task to load its current report.".into());
+        if !self.show_report_in_review(report, tx) {
+            self.review.message = Some("Reconnect HQ to open this task report.".into());
         }
+        true
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn show_report_in_review(
+        &mut self,
+        report: crate::reports::Binding,
+        tx: &mut Tx,
+    ) -> bool {
+        if !self.owns_review_report(&report)
+            || !crate::local_html::show_review_binding(self, &report)
+        {
+            return false;
+        }
+        self.take_active_menu_trigger();
+        self.review.report_patch_position = reading_position::Position::capture(&self.review);
+        if !self.review.pending && matches!(self.review.detail, Detail::Overview) {
+            self.request_review();
+        }
+        crate::local_html::focus_returned_report(self, tx);
+        true
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn show_review_diff(&mut self, tx: &mut Tx) -> bool {
+        let Some(binding) = self.html.review_binding().cloned() else {
+            return false;
+        };
+        self.html.park_report(&binding);
+        if self.html.in_review() {
+            self.html.hide();
+        }
+        if let Some(position) = self.review.report_patch_position.take() {
+            position.restore(&mut self.review, tx);
+        }
+        let focus = if matches!(self.review.detail, Detail::Diff(_)) {
+            self.review.patch_keyboard_target()
+        } else {
+            detail_tools::BUTTON
+        };
+        tx.focus_when_shown(focus, tx.by_keys());
         true
     }
 
     fn clear_review_report(&mut self) {
         #[cfg(target_os = "macos")]
-        if self.review.report_origin.is_some() {
-            self.html.discard_parked_report();
+        {
+            if self.html.in_review() {
+                self.html.hide();
+            }
+            self.review.report_patch_position = None;
         }
         self.review.report_origin = None;
         self.review.report_files = None;
@@ -2204,6 +2255,10 @@ impl State {
     }
 
     pub(super) fn review_overlay_open(&self, tx: &Tx) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.html.in_review() {
+            return true;
+        }
         crate::command_ui::workspace_overlay_open(self)
             || self.review.file_picker.is_some()
             || self.review.draft_panel.is_some()
@@ -3263,25 +3318,6 @@ fn detail(s: &State) -> El {
             escaped_path(&info.base)
         ));
     }
-    // The report this review came from, or else its agent's: Command-[ or Ctrl-A then v.
-    #[cfg(target_os = "macos")]
-    if r.report_origin.is_some() || s.agent_report().is_some() {
-        buttons = buttons.child(
-            chrome_button(
-                "back-to-task-report",
-                if r.report_origin.is_some() {
-                    "Back to report"
-                } else {
-                    "Report"
-                },
-                false,
-                |s, tx| {
-                    s.back_to_task_report(tx);
-                },
-            )
-            .shortcut_hint("Command-[ or Ctrl-A then V"),
-        );
-    }
     if r.today_origin.is_some() {
         buttons = buttons.child(chrome_button(
             "review-back-to-today",
@@ -3323,6 +3359,8 @@ fn detail(s: &State) -> El {
         buttons = buttons.children(worktree_actions::button(r, entry));
     }
     buttons = buttons.children(worktree_editor::view(s));
+    #[cfg(target_os = "macos")]
+    let patch_loaded = patch_loaded && !s.html.in_review();
     let mut patch_tools = patch_loaded.then(|| patch_toolbar::view(s));
     if local.is_none() || report_patch {
         buttons = buttons.children(patch_tools.take());

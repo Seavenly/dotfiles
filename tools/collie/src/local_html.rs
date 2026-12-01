@@ -22,11 +22,19 @@ pub(super) fn setup(wake: Waker) {
 #[derive(Default)]
 pub(super) struct View {
     mode: Mode,
+    placement: Placement,
     parked_report: Option<Report>,
     status: Status,
     link_error: Option<PatchLinkError>,
     find: Option<find::Find>,
     focus_report_on_layout: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Placement {
+    #[default]
+    Command,
+    Review,
 }
 
 #[derive(Default)]
@@ -72,13 +80,26 @@ impl View {
         !matches!(self.mode, Mode::Terminal)
     }
 
+    pub(super) fn in_review(&self) -> bool {
+        self.review_binding().is_some()
+    }
+
+    pub(super) fn review_binding(&self) -> Option<&Binding> {
+        match (&self.mode, self.placement) {
+            (Mode::Task(report), Placement::Review) => Some(&report.binding),
+            _ => None,
+        }
+    }
+
     pub(super) fn hide(&mut self) {
         if self.open() {
             self.mode = Mode::Terminal;
+            self.placement = Placement::Command;
             self.status = Status::Empty;
             self.link_error = None;
             self.find = None;
             self.focus_report_on_layout = false;
+            native::review_keys(false, false);
             native::hide();
         }
     }
@@ -94,6 +115,8 @@ impl View {
                 self.link_error = None;
                 self.find = None;
                 self.focus_report_on_layout = false;
+                self.placement = Placement::Command;
+                native::review_keys(false, false);
                 native::park();
                 Mode::Terminal
             }
@@ -110,6 +133,8 @@ impl View {
     pub(super) fn show_local(&mut self) {
         self.discard_parked_report();
         self.mode = Mode::Local;
+        self.placement = Placement::Command;
+        native::review_keys(false, false);
         self.find = None;
         self.link_error = None;
         self.focus_report_on_layout = false;
@@ -119,16 +144,26 @@ impl View {
 }
 
 pub(super) fn sync_cover(s: &State) {
-    native::set_covered(crate::command_ui::workspace_overlay_open(s));
+    native::review_keys(s.html.in_review(), s.command.terminal_prefix_enabled());
+    native::set_covered(
+        crate::command_ui::workspace_overlay_open(s)
+            || (s.html.in_review() && s.review_report_covered()),
+    );
 }
 
 pub(super) fn return_to_terminal(s: &mut State, tx: &mut Tx) {
+    if s.show_review_diff(tx) {
+        return;
+    }
     s.hide_report();
     tx.focus_when_shown("terminal", tx.by_keys());
 }
 
 pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.html.open() || crate::command_ui::workspace_overlay_open(s) {
+        return false;
+    }
+    if s.html.in_review() && s.focused_review_agent(tx).is_some() {
         return false;
     }
     if event.key == Key::Escape && event.mods == Default::default() {
@@ -140,7 +175,9 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let mods = event.mods;
     if mods.cmd && !mods.alt && !mods.ctrl && !mods.shift {
         let pressed = |key| event.is_command(key) || tx.key_base() == Some(key);
-        let action: Option<fn(&mut State, &mut Tx)> = if pressed('[') && can_go_back(&s.html) {
+        let action: Option<fn(&mut State, &mut Tx)> = if pressed('[') && s.html.in_review() {
+            Some(return_to_terminal)
+        } else if pressed('[') && can_go_back(&s.html) {
             Some(go_back)
         } else if pressed('r') {
             Some(reload)
@@ -178,9 +215,9 @@ fn can_reload(s: &State) -> bool {
     !matches!(s.html.mode, Mode::Task(_)) || s.hq_worker.is_some()
 }
 
-fn reload(s: &mut State, _tx: &mut Tx) {
+fn reload(s: &mut State, tx: &mut Tx) {
     if can_reload(s) {
-        if !refresh_task(s) {
+        if !refresh_task(s, tx) {
             native::reload();
         }
         s.html.status = native::status();
@@ -282,16 +319,34 @@ pub(super) fn open_review_report(s: &mut State, tx: &mut Tx) {
     let Some(ReviewReport { binding, .. }) = review_agent_report(s) else {
         return;
     };
-    s.show_task(&binding.target, tx);
-    show_linked_report(s, &binding.target, &binding.id);
-    tx.focus_when_shown("reload-html", tx.by_keys());
+    s.show_report_in_review(binding, tx);
 }
 
 pub(super) fn show_linked_report(s: &mut State, target: &Target, id: &str) {
     if s.snapshot.selected.as_ref() != Some(target) {
         return;
     }
-    let source = Source::current(s, target, id);
+    show_bound_report(
+        s,
+        Binding {
+            target: target.clone(),
+            id: id.to_owned(),
+        },
+        Placement::Command,
+    );
+}
+
+pub(super) fn show_review_binding(s: &mut State, binding: &Binding) -> bool {
+    if !binding.matches_review_owner(s) || !can_return(s, binding) {
+        return false;
+    }
+    show_bound_report(s, binding.clone(), Placement::Review);
+    true
+}
+
+fn show_bound_report(s: &mut State, binding: Binding, placement: Placement) {
+    let target = &binding.target;
+    let source = Source::current(s, target, &binding.id);
     let title = s
         .attention
         .agents
@@ -301,11 +356,7 @@ pub(super) fn show_linked_report(s: &mut State, target: &Target, id: &str) {
         .or_else(|| crate::ui::terminal_for(s, target).map(|block| block.display_name()))
         .unwrap_or("Rex task")
         .to_owned();
-    let binding = Binding {
-        target: target.clone(),
-        id: id.to_owned(),
-    };
-    let reuse = parked_matches(s, &binding, &source);
+    let reuse = parked_matches(s, &binding, &source, placement);
     let parked = s.html.parked_report.take().filter(|_| reuse);
     let source = if let Some(parked) = parked {
         parked.source
@@ -319,6 +370,11 @@ pub(super) fn show_linked_report(s: &mut State, target: &Target, id: &str) {
         title,
         source,
     });
+    s.html.placement = placement;
+    native::review_keys(
+        placement == Placement::Review,
+        s.command.terminal_prefix_enabled(),
+    );
     s.html.status = native::status();
     s.html.link_error = None;
     s.html.focus_report_on_layout = false;
@@ -331,34 +387,57 @@ pub(super) fn show_web(s: &mut State, link: &WebLink) {
     }
     find::close(s);
     s.html.mode = Mode::Web(link.clone());
+    s.html.placement = Placement::Command;
+    native::review_keys(false, false);
     s.html.link_error = None;
     s.html.status = native::status();
     s.html.focus_report_on_layout = false;
 }
 
-fn parked_matches(s: &State, binding: &Binding, source: &Source) -> bool {
+fn parked_matches(s: &State, binding: &Binding, source: &Source, placement: Placement) -> bool {
     s.html.parked_report.as_ref().is_some_and(|parked| {
-        parked.binding.id == binding.id
-            && binding.keeps_loaded(s, &parked.source, source)
-            && native::status() == Status::Ready
+        let equivalent = if placement == Placement::Review {
+            parked.binding == *binding
+                && binding.matches_review_owner(s)
+                && (parked.source == *source || matches!(source, Source::Offline))
+        } else {
+            binding.keeps_loaded(s, &parked.source, source)
+        };
+        parked.binding.id == binding.id && equivalent && native::status() == Status::Ready
     })
 }
 
 pub(super) fn can_return(s: &State, binding: &Binding) -> bool {
-    binding.current(s)
-        || parked_matches(
-            s,
-            binding,
-            &Source::current(s, &binding.target, &binding.id),
-        )
+    let source = Source::current(s, &binding.target, &binding.id);
+    let placement = if s.owns_review_report(binding) {
+        Placement::Review
+    } else {
+        Placement::Command
+    };
+    let live = match placement {
+        Placement::Review => {
+            binding.matches_review_owner(s) && matches!(source, Source::Published { .. })
+        }
+        Placement::Command => binding.current(s),
+    };
+    live || parked_matches(s, binding, &source, placement)
 }
 
-fn refresh_task(s: &mut State) -> bool {
+fn refresh_task(s: &mut State, tx: &mut Tx) -> bool {
     let Mode::Task(current) = &s.html.mode else {
         return false;
     };
-    if s.snapshot.selected.as_ref() != Some(&current.binding.target) {
-        s.html.hide();
+    let owner = if s.html.in_review() {
+        current.binding.matches_review_owner(s)
+    } else {
+        s.snapshot.selected.as_ref() == Some(&current.binding.target)
+    };
+    if !owner {
+        if s.show_review_diff(tx) {
+            s.html.discard_parked_report();
+        } else {
+            s.html.hide();
+        }
         return true;
     }
     let source = Source::current(s, &current.binding.target, &current.binding.id);
@@ -378,7 +457,7 @@ fn refresh_task(s: &mut State) -> bool {
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if s.html.parked_report.as_ref().is_some_and(|parked| {
-        !parked.binding.matches_preview_owner(s) && !s.retains_parked_report(&parked.binding)
+        !parked.binding.matches_preview_owner(s) && !parked.binding.matches_review_owner(s)
     }) {
         s.html.discard_parked_report();
     }
@@ -394,6 +473,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             go_back(s, tx);
             return true;
         }
+        Some(Shortcut::ReviewDiff) => return s.show_review_diff(tx),
         Some(Shortcut::Palette) => return crate::command_ui::palette::toggle(s, tx),
         Some(Shortcut::Reload) => {
             reload(s, tx);
@@ -405,7 +485,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
         None => {}
     }
-    let source_changed = refresh_task(s);
+    let source_changed = refresh_task(s, tx);
     let status = native::status();
     let status_changed = s.html.status != status;
     s.html.status = status;
@@ -432,6 +512,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
 pub(super) fn view(s: &State) -> El {
     let view = &s.html;
+    let placement = view.placement;
     let (heading, updated) = match &view.mode {
         Mode::Task(report) => {
             let modified = match &report.source {
@@ -544,9 +625,17 @@ pub(super) fn view(s: &State) -> El {
         .min_w(0.0)
         .child(
             controls.child(
-                button("show-terminal", "Terminal", return_to_terminal)
-                    .shortcut_hint("Escape")
-                    .h(28.0),
+                button(
+                    "show-terminal",
+                    if view.in_review() { "Diff" } else { "Terminal" },
+                    return_to_terminal,
+                )
+                .shortcut_hint(if view.in_review() {
+                    "Command-[ or Escape"
+                } else {
+                    "Escape"
+                })
+                .h(28.0),
             ),
         )
         .children(view.find.as_ref().map(find::bar))
@@ -566,7 +655,11 @@ pub(super) fn view(s: &State) -> El {
                 .w_full()
                 .center()
                 .children(issue.map(|issue| label(issue).wrap().padding(18.0)))
-                .on_layout_tx(|s: &mut State, bounds, tx| {
+                .on_layout_tx(move |s: &mut State, bounds, tx| {
+                    if !s.html.open() || s.html.placement != placement {
+                        tx.live_only();
+                        return;
+                    }
                     let scale = f64::from(crate::command_ui::ui_scale::factor(s));
                     native::layout(bounds.map(|value| f64::from(value) * scale));
                     if std::mem::take(&mut s.html.focus_report_on_layout) {

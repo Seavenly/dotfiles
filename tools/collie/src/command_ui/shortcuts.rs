@@ -206,7 +206,7 @@ fn prefix(s: &State) -> Vec<Shortcut> {
         (true, "Open Command", "A"),
         (
             s.review.open,
-            "Open the review's task report (then R back)",
+            "Open the review's task report (R returns to the patch)",
             "V",
         ),
         (s.review.worker.is_some(), "Open Review", "R"),
@@ -360,8 +360,8 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
             "Review · Queue and patch",
             vec![
                 shortcut(
-                    "Open the review's task report",
-                    format!("{PRIMARY}[ or Ctrl-A then V"),
+                    "Swap the review's task report and patch",
+                    format!("{PRIMARY}[ or Ctrl-A then V / R"),
                 ),
                 shortcut("Move through the Review queue", "↑ ↓ or J K"),
                 shortcut(

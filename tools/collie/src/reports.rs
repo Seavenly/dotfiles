@@ -101,7 +101,7 @@ impl Binding {
     pub(super) fn current(&self, s: &State) -> bool {
         s.hq_worker.is_some()
             && matches!(s.snapshot.connection, Connection::Online(_))
-            && self.matches_preview_owner(s)
+            && self.matches_surface_owner(s)
     }
 
     pub(super) fn can_open_patch(&self, s: &State) -> bool {
@@ -111,7 +111,24 @@ impl Binding {
     pub(super) fn keeps_loaded(&self, s: &State, loaded: &Source, next: &Source) -> bool {
         matches!(loaded, Source::Published { .. })
             && (loaded == next || matches!(next, Source::Offline))
-            && self.matches_preview_owner(s)
+            && self.matches_surface_owner(s)
+    }
+
+    fn matches_surface_owner(&self, s: &State) -> bool {
+        #[cfg(target_os = "macos")]
+        if s.html.review_binding() == Some(self) {
+            return self.matches_review_owner(s);
+        }
+        self.matches_preview_owner(s)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn matches_review_owner(&self, s: &State) -> bool {
+        s.owns_review_report(self)
+            && s.attention_loaded
+            && published(s, &self.target).is_some_and(|report| report.id == self.id)
+            && (!matches!(s.snapshot.connection, Connection::Online(_))
+                || crate::ui::terminal_for(s, &self.target).is_some())
     }
 }
 
@@ -333,7 +350,7 @@ pub(super) fn open_patch_link(
     tx: &mut Tx,
 ) -> Result<(), PatchLinkError> {
     if !binding.can_open_patch(s) {
-        return Err(if binding.matches_preview_owner(s) {
+        return Err(if binding.matches_surface_owner(s) {
             PatchLinkError::Disconnected
         } else {
             PatchLinkError::TaskChanged

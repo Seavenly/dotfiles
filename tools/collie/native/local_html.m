@@ -12,7 +12,8 @@ typedef NS_ENUM(int, HTMLStatus) {
 };
 
 typedef NS_ENUM(int, BrowserShortcut) {
-    BrowserNoShortcut, BrowserClose, BrowserBack, BrowserPalette, BrowserReload, BrowserFind
+    BrowserNoShortcut, BrowserClose, BrowserBack, BrowserPalette, BrowserReload, BrowserFind,
+    BrowserReviewDiff
 };
 
 typedef NS_ENUM(int, FindStatus) {
@@ -36,6 +37,8 @@ static BOOL visible;
 static BOOL covered;
 static BOOL localView;
 static BOOL browserView;
+static BOOL reviewKeys;
+static BOOL reviewPrefix;
 static BOOL proofReloaded;
 static NSUInteger generation;
 static HTMLStatus status;
@@ -53,11 +56,17 @@ static NSEvent *handleBrowserKey(NSEvent *event) {
         (NSEventModifierFlagCommand | NSEventModifierFlagShift |
          NSEventModifierFlagControl | NSEventModifierFlagOption);
     NSString *key = event.charactersIgnoringModifiers;
+    if (reviewPrefix && mods == NSEventModifierFlagControl && [key.lowercaseString isEqualToString:@"a"]) {
+        // Rune owns the same prefix and hints in the native and web halves of Review.
+        [event.window makeFirstResponder:host];
+        return event;
+    }
     BrowserShortcut shortcut = BrowserNoShortcut;
     if (mods == 0 && [key isEqualToString:@"\033"]) {
         shortcut = BrowserClose;
-    } else if (mods == NSEventModifierFlagCommand && [key isEqualToString:@"["] && backPages.count) {
-        shortcut = BrowserBack;
+    } else if (mods == NSEventModifierFlagCommand && [key isEqualToString:@"["]) {
+        if (reviewKeys) shortcut = BrowserReviewDiff;
+        else if (backPages.count) shortcut = BrowserBack;
     } else if (mods == NSEventModifierFlagCommand && [key.lowercaseString isEqualToString:@"r"]) {
         shortcut = BrowserReload;
     } else if (mods == NSEventModifierFlagCommand && [key.lowercaseString isEqualToString:@"f"]) {
@@ -477,6 +486,13 @@ int collie_html_take_shortcut(void) {
     BrowserShortcut key = pendingShortcut;
     pendingShortcut = BrowserNoShortcut;
     return key;
+}
+
+void collie_html_review_keys(int flags) {
+    BOOL active = (flags & 1) != 0;
+    if (active != reviewKeys) pendingShortcut = BrowserNoShortcut;
+    reviewKeys = active;
+    reviewPrefix = (flags & 2) != 0;
 }
 
 static size_t copyPageText(NSString *text, uint8_t *buffer, size_t capacity) {

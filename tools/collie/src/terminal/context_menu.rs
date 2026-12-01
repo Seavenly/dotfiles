@@ -111,6 +111,18 @@ pub(super) fn open_in_collie(
         return;
     }
     let target = terminal.target().clone();
+    if terminal.preview() == Some(ReviewTerminal::Agent)
+        && let Some(id) = link.report_id()
+    {
+        s.show_report_in_review(
+            crate::reports::Binding {
+                target,
+                id: id.to_owned(),
+            },
+            tx,
+        );
+        return;
+    }
     if terminal.preview().is_some() {
         s.show_task(&target, tx);
     }

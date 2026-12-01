@@ -1266,16 +1266,14 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
                     move |s: &State, i| {
                         let (file, row) = stream.row(i).expect("virtual patch row is in bounds");
                         let section = s.review.patch_file(file).expect("mounted file has a patch");
-                        let own_width = if sideways {
-                            let longest =
-                                section.longest_line_chars.max(s.review.gaps.longest(file));
-                            scroll_width(longest, cell).max(viewport_width)
-                        } else {
-                            0.0
-                        };
+                        let mut line_chars = 0;
                         let element = match row {
                             None => file_header(s, file),
                             Some(DisplayRow::Patch(index)) => {
+                                if sideways {
+                                    line_chars =
+                                        section.lines[index].text.chars().take(8192).count();
+                                }
                                 let mut stored = decorations.borrow_mut();
                                 if stored.as_ref().is_none_or(|(current, _)| *current != file) {
                                     *stored = Some((file, Decorations::new(s, file, section)));
@@ -1294,16 +1292,14 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
                                     .gaps
                                     .line(file, gap, tail, offset)
                                     .expect("expanded context is in bounds");
+                                if sideways {
+                                    line_chars = line.text.chars().take(8192).count();
+                                }
                                 context_row(s, line)
                             }
                         };
                         if sideways {
-                            let width = if row.is_none() {
-                                viewport_width
-                            } else {
-                                own_width
-                            };
-                            element.w(width)
+                            element.w(scroll_width(line_chars, cell).max(viewport_width))
                         } else {
                             element
                         }

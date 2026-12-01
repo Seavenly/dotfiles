@@ -14,6 +14,7 @@ unsafe extern "C" {
     fn collie_html_layout(x: f64, y: f64, width: f64, height: f64);
     fn collie_html_hide();
     fn collie_html_set_covered(covered: c_int);
+    fn collie_html_review_keys(active: c_int);
     fn collie_html_park();
     fn collie_html_clear();
     fn collie_html_status() -> c_int;
@@ -90,6 +91,7 @@ pub(super) enum Shortcut {
     Palette,
     Reload,
     Find,
+    ReviewDiff,
 }
 
 pub(super) fn shortcut() -> Option<Shortcut> {
@@ -99,6 +101,7 @@ pub(super) fn shortcut() -> Option<Shortcut> {
         3 => Some(Shortcut::Palette),
         4 => Some(Shortcut::Reload),
         5 => Some(Shortcut::Find),
+        6 => Some(Shortcut::ReviewDiff),
         _ => None,
     }
 }
@@ -154,6 +157,11 @@ pub(super) fn layout([x, y, width, height]: [f64; 4]) {
 
 pub(super) fn set_covered(covered: bool) {
     unsafe { collie_html_set_covered(c_int::from(covered)) };
+}
+
+pub(super) fn review_keys(active: bool, prefix: bool) {
+    let flags = c_int::from(active) | (c_int::from(active && prefix) << 1);
+    unsafe { collie_html_review_keys(flags) };
 }
 
 pub(super) fn hide() {

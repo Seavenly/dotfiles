@@ -198,10 +198,22 @@ fn panel(s: &State, origin: &str) -> Option<Layer> {
                 keys: vec![(format!("{PRIMARY}F"), "Find in its output"), focus_panes()],
             });
         }
+        #[cfg(target_os = "macos")]
+        if s.html.in_review() {
+            return Some(Layer {
+                title: "Review report",
+                keys: vec![
+                    (format!("{PRIMARY}["), "Return to the patch"),
+                    (format!("{PRIMARY}F"), "Find in the report"),
+                    ("Ctrl-A R".into(), "Return to the patch"),
+                    focus_panes(),
+                ],
+            });
+        }
         return Some(Layer {
             title: "Review",
             keys: vec![
-                (format!("{PRIMARY}["), "Open the task report"),
+                (format!("{PRIMARY}["), "Swap task report and patch"),
                 ("↑ ↓".into(), "Move through the queue"),
                 ("Tab / ← →".into(), "Jump to another lane"),
                 ("F".into(), "Choose the queue's scope"),

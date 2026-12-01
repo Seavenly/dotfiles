@@ -6,6 +6,8 @@ use collie::backend::Target;
 use rune::{Key, Runtime};
 
 use super::{preview_contains, tap_patch_option};
+#[cfg(target_os = "macos")]
+use crate::proof::{app_chord, terminal_prefix_chord};
 use crate::{
     State,
     proof::{screenshot, step, tap, wait},
@@ -42,6 +44,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     };
     let report = binding(claude)?;
     let foreign = binding(codex)?;
+    #[cfg(target_os = "macos")]
     if let Some(receipt) = std::env::var_os("COLLIE_REPORT_BRIDGE_FIXTURE") {
         prove_report_browser_chain(
             rt,
@@ -1177,10 +1180,14 @@ fn prove_report_relocation(
     })
     .context("HQ must publish the same report for the relocated task")?;
     ensure!(rt.state.snapshot.selected.as_ref() == Some(&report.target));
-    tap(rt, "back-to-task-report")?;
+    rt.key(app_chord('['));
+    step(rt);
     wait(rt, |s| {
-        !s.review.open
-            && s.snapshot.selected.as_ref() == Some(&target)
+        s.review.open
+            && s.snapshot.selected.as_ref() == Some(&report.target)
+            && s.html
+                .review_binding()
+                .is_some_and(|binding| binding.target == target)
             && crate::local_html::page_ready(s)
     })
     .context("Returning to the report should follow its task to the new Rex terminal")?;
@@ -1389,6 +1396,7 @@ fn during_catalog_reconnect(s: &mut State, probe: impl FnOnce(&mut State) -> boo
     retained
 }
 
+#[cfg(target_os = "macos")]
 fn prove_report_browser_chain(
     rt: &mut Runtime<State>,
     dir: &Path,
@@ -1397,10 +1405,11 @@ fn prove_report_browser_chain(
     receipt: &Path,
     fragment: &str,
 ) -> Result<()> {
-    ensure!(
-        cfg!(target_os = "macos"),
-        "The report bridge fixture requires the macOS interface"
-    );
+    if !rt.state.command.terminal_prefix_enabled() {
+        tap(rt, "show-shortcuts")?;
+        tap(rt, "terminal-prefix-toggle")?;
+        tap(rt, "close-shortcuts")?;
+    }
     let url = format!("collie://report/{}", report.id);
     let (x, y) = crate::proof::terminal_link_point(rt, &url, false)?;
     rt.pointer_down(x, y);
@@ -1425,7 +1434,8 @@ fn prove_report_browser_chain(
         std::fs::write(&staged, fragment)?;
         std::fs::rename(&staged, receipt)?;
         wait(rt, |s| {
-            s.review.report_origin.as_ref() == Some(report)
+            !s.html.in_review()
+                && s.review.report_origin.as_ref() == Some(report)
                 && s.review.file().is_some_and(|file| {
                     s.review.selection_key() == Some("sample/alpha#1")
                         && file.path == "src/a small b test.rs"
@@ -1465,26 +1475,62 @@ fn prove_report_browser_chain(
         println!("PASS active and parked previews keep their exact report during catalog recovery");
     }
     screenshot(rt, &dir.join("report-link-browser-to-diff.png"))?;
-    tap(rt, "back-to-task-report")?;
-    step(rt);
-    ensure!(
-        !rt.state.review.open
-            && rt.state.snapshot.selected.as_ref() == Some(&report.target)
-            && rt.find("local-html-surface").is_some(),
-        "Back should reopen the same browser and preserve its Rex task"
-    );
-    open_patch(rt)?;
-    let mut back: rune::KeyEvent = Key::Command('[').into();
-    back.mods.cmd = true;
-    rt.key(back);
+    rt.key(app_chord('['));
     step(rt);
     step(rt);
     ensure!(
-        !rt.state.review.open
+        rt.state.review.open
             && rt.state.snapshot.selected.as_ref() == Some(&report.target)
-            && rt.find("local-html-surface").is_some(),
-        "Command-[ should return to the same report and Rex task"
+            && rt.state.html.review_binding() == Some(report)
+            && rt.find("review-report-pane").is_some()
+            && rt.find("diff-scroll").is_none()
+            && rt.find("back-to-task-report").is_none(),
+        "Command-[ should swap the report into Review and preserve its Rex task"
     );
+    let original = rt.window_viewport();
+    for (width, height) in [(1460.0, 870.0), (1050.0, 650.0)] {
+        rt.set_viewport((width, height), 1.0);
+        step(rt);
+        let rect = |key: &str| {
+            rt.presented(key)
+                .with_context(|| format!("Missing pane {key}"))
+        };
+        let ([left, top, width, height], _) = rect("local-html-surface")?;
+        let ([other_left, other_top, _, _], _) = rect("review-diff-agent")?;
+        ensure!(
+            width > 180.0
+                && height > 80.0
+                && (left + width <= other_left + 1.0 || top + height <= other_top + 1.0),
+            "The report bounds overlapped its linked agent"
+        );
+    }
+    screenshot(rt, &dir.join("report-in-review.png"))?;
+    rt.set_viewport(original, 1.0);
+    step(rt);
+    rt.key(terminal_prefix_chord());
+    step(rt);
+    rt.key(Key::Text("r".into()).into());
+    wait(rt, |s| s.review.open && !s.html.in_review())
+        .context("Ctrl-A then R did not return to the patch")?;
+    ensure!(
+        rt.state.review.file().is_some_and(|file| {
+            rt.state
+                .review
+                .highlight
+                .and_then(|row| file.lines.get(row))
+                .and_then(|line| line.new)
+                == Some(3)
+        }),
+        "Returning to the patch should restore the original highlighted line"
+    );
+    rt.key(terminal_prefix_chord());
+    step(rt);
+    rt.key(Key::Text("v".into()).into());
+    wait(rt, |s| s.html.review_binding() == Some(report))
+        .context("Ctrl-A then V did not open the report in place")?;
+    rt.key(app_chord('['));
+    step(rt);
+    ensure!(rt.state.review.open && !rt.state.html.in_review());
     let select_report_command =
         |rt: &mut Runtime<State>, query: &str, command: &str| -> Result<()> {
             wait(rt, |s| s.review_agent_route().is_some())?;
@@ -1507,13 +1553,12 @@ fn prove_report_browser_chain(
             );
             rt.key(Key::Enter.into());
             wait(rt, |s| {
-                !s.review.open && s.snapshot.selected.as_ref() == Some(&report.target)
+                s.review.open && s.html.review_binding() == Some(report)
             })?;
             step(rt);
             ensure!(rt.find("local-html-surface").is_some());
             Ok(())
         };
-    open_patch(rt)?;
     select_report_command(rt, "back to report", "review-back-report")?;
 
     open_patch(rt)?;
@@ -1532,17 +1577,20 @@ fn prove_report_browser_chain(
     rt.pointer_up(x, y);
     step(rt);
     ensure!(
-        !rt.state.review.open
-            && rt.state.snapshot.selected.as_ref() == Some(&report.target)
+        rt.state.review.open
+            && rt.state.snapshot.selected.as_ref() == Some(other)
+            && rt.state.html.review_binding() == Some(report)
             && rt.find("local-html-surface").is_some(),
-        "A report link in the Review agent terminal should open its owner’s Command preview"
+        "An agent terminal link should open its report in Review alongside the exact companion"
     );
     println!(
-        "PASS the Review agent’s report opens its exact Command task despite another active selection"
+        "PASS the Review agent’s report opens beside the linked agent without changing Command"
     );
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(rt.find("local-html-surface").is_none());
+    rt.update(|s, tx| s.show_task(&report.target, tx));
+    wait(rt, |s| report.current(s))?;
     println!("PASS terminal report click, Browser bridge patch link and return to the same task");
     Ok(())
 }

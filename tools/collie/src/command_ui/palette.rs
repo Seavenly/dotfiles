@@ -105,8 +105,10 @@ impl Visit {
     #[cfg(target_os = "macos")]
     fn matches_report(&self, s: &State) -> bool {
         self.matches_workspace(s)
-            && self.report.is_some()
-            && self.report.as_ref() == s.review.report_origin()
+            && self
+                .report
+                .as_ref()
+                .is_some_and(|report| s.retains_parked_report(report))
     }
 
     #[cfg(target_os = "macos")]
@@ -334,13 +336,28 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
     }
     #[cfg(target_os = "macos")]
     if s.review.open && !s.show_notifications {
-        if visit.matches_report(s) && s.can_return_to_task_report() {
+        if s.html.in_review() {
+            commands.push(command(
+                "review-close-report",
+                "Return to patch",
+                "close web report diff",
+                crate::local_html::return_to_terminal,
+            ));
+            if crate::local_html::page_ready(s) {
+                commands.push(command(
+                    "review-focus-report",
+                    "Focus report",
+                    "browser page keyboard",
+                    crate::local_html::focus_page,
+                ));
+            }
+        } else if visit.matches_report(s) && s.can_toggle_review_report() {
             commands.push(command(
                 BACK_TO_REPORT,
                 "Back to report",
                 "browser task overview",
                 |s, tx| {
-                    s.back_to_task_report(tx);
+                    s.toggle_review_report(tx);
                 },
             ));
         } else if visit.matches_agent_report(s) {

@@ -78,6 +78,11 @@ pub(crate) struct CommandView {
 
 impl CommandView {
     #[cfg(target_os = "macos")]
+    pub(crate) fn terminal_prefix_enabled(&self) -> bool {
+        self.preferences.terminal_leader
+    }
+
+    #[cfg(target_os = "macos")]
     pub(crate) fn desktop_alerts(&self) -> bool {
         self.preferences.desktop_alerts
     }
@@ -1752,7 +1757,10 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     #[cfg(target_os = "macos")]
-    if bracket == Some(false) && !workspace_overlay_open(s) && s.back_to_task_report(tx) {
+    if bracket == Some(false) && !workspace_overlay_open(s) && s.can_toggle_review_report() {
+        if !tx.key_repeat() {
+            s.toggle_review_report(tx);
+        }
         return true;
     }
     if !s.show_notifications && (event.is_command('\\') || tx.key_base() == Some('\\')) {
