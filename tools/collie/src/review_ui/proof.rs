@@ -10348,6 +10348,49 @@ fn prove_continuous_scroll(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     rt.frame(0.25);
     screenshot(rt, &dir.join("13-review-continuous-scroll.png"))?;
+    let viewport = rt.window_viewport();
+    let rail_mode = rt.state.review.display.file_rail();
+    ensure!(
+        rt.find("diff-current-path").is_none(),
+        "Avoid repeating the visible rail"
+    );
+    crate::proof::laptop_scale(rt, true);
+    rt.set_viewport((1040.0, 640.0), 1.0);
+    step(rt);
+    tap_patch_option(rt, "diff-files-hidden")?;
+    rt.update(|s, tx| s.review.set_file(after_scroll, tx));
+    step(rt);
+    let check_path = |rt: &Runtime<State>| -> Result<()> {
+        let expected = &rt.state.review.file().context("Current patch file")?.path;
+        ensure!(
+            rt.elements().iter().any(|node| {
+                node.key.as_deref() == Some("diff-current-path")
+                    && node.text.as_deref() == Some(expected.as_str())
+                    && node.visible[2] > 100.0
+            }),
+            "The hidden rail should leave a readable caption for {expected}"
+        );
+        Ok(())
+    };
+    check_path(rt)?;
+    let [x, y, width, height] = rect(rt, super::diff::SCROLL)?;
+    rt.wheel(x + width / 2.0, y + height / 2.0, -98.0);
+    wait(rt, |s| s.review.file > after_scroll)?;
+    check_path(rt)?;
+    screenshot(rt, &dir.join("review-current-file-hidden-rail-125.png"))?;
+    rt.set_viewport(viewport, 1.0);
+    crate::proof::laptop_scale(rt, false);
+    step(rt);
+    tap_patch_option(
+        rt,
+        match rail_mode {
+            super::FileRail::Auto => "diff-files-auto",
+            super::FileRail::Hidden => "diff-files-hidden",
+            super::FileRail::Visible => "diff-files-visible",
+        },
+    )?;
+    rt.update(|s, tx| s.review.set_file(after_scroll, tx));
+    step(rt);
     rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
     step(rt);
     rt.key(Key::Text("n".into()).into());

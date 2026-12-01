@@ -1381,6 +1381,8 @@ Use **U** or the arrow next to the progress count to move to the next unviewed
 file. **Unviewed only** in **Patch options** filters the file rail while keeping
 the open file in reach. **Go to file** still searches the entire patch.
 A wider file rail also shows additions and deletions beside each filename.
+When you hide the file rail, the current filename stays above the patch and
+follows the scroll.
 The file list shows your drafts and open GitHub discussions tied to verified
 lines in the current patch. Use **[** and **]** in the diff, or **Previous
 thread** and **Next thread** in **Patch options**, to move between those

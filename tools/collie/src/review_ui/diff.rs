@@ -1655,6 +1655,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
     let picker_in_rail = show_file_rail && !r.unviewed_only && r.scoped_file_rail().is_some();
     let stream = patch_stream::current(r, diff);
     let continuous = stream.file_count() > 1;
+    let show_current_file = !continuous || !show_file_rail;
     let selection = r.report_file(r.file);
     let refresh = r.pending.then(|| {
         label("Refreshing…")
@@ -1693,26 +1694,25 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
     .then(|| label("Linked changes"));
     let focused = r.hunk_focus.is_some().then(|| label("Focused hunk"));
     let status = [refresh, picker, hunks, missing, linked, focused];
-    let header =
-        (!continuous || progress.is_some() || status.iter().any(Option::is_some)).then(|| {
-            row()
-                .key("diff-patch-summary")
-                .h(if r.compact_patch { 26.0 } else { 34.0 })
-                .px(12.0)
-                .gap(8.0)
-                .items_center()
-                .children((!continuous).then(|| path_caption(file)))
-                .children(status.into_iter().flatten())
-                .children(
-                    (!continuous && r.hunk_focus.is_none() && (file.added > 0 || file.removed > 0))
-                        .then(|| label(format!("+{} −{}", file.added, file.removed))),
-                )
-                .children(
-                    (!continuous && r.hunk_focus.is_none() && r.selection_key().is_some())
-                        .then(|| viewed_button(s, "diff-mark-viewed", r.file, file)),
-                )
-                .children(progress)
-        });
+    let header = (show_current_file || status.iter().any(Option::is_some)).then(|| {
+        row()
+            .key("diff-patch-summary")
+            .h(if r.compact_patch { 26.0 } else { 34.0 })
+            .px(12.0)
+            .gap(8.0)
+            .items_center()
+            .children(show_current_file.then(|| path_caption(file).key("diff-current-path")))
+            .children(status.into_iter().flatten())
+            .children(
+                (!continuous && r.hunk_focus.is_none() && (file.added > 0 || file.removed > 0))
+                    .then(|| label(format!("+{} −{}", file.added, file.removed))),
+            )
+            .children(
+                (!continuous && r.hunk_focus.is_none() && r.selection_key().is_some())
+                    .then(|| viewed_button(s, "diff-mark-viewed", r.file, file)),
+            )
+            .children(progress)
+    });
     let mut detail = col()
         .on_key(thread_marks::key)
         .grow(1.0)
