@@ -1321,9 +1321,10 @@ output history.
 **Patch options** groups navigation, display, local drafts, and copying in
 one menu. Under Display, choose the code layout, file rail visibility, or
 agent placement directly.
-Press **O** from the diff, or **Return** or **Space** on **Patch options**.
-Use **Up/Down** to choose a command and **Return** to run it. **Escape**
-returns you to the diff or the button you opened it from. **Wrap lines** shows long lines within each column.
+Press **O** in the diff to open Patch options, or **Return** or **Space**
+on the button. Use **Up/Down** to choose a command and **Return** to run it.
+**O** or **Escape** closes the menu and returns you to where you opened it.
+**Wrap lines** shows long lines within each column.
 In patches backed by an exact Git range on the Rex host, expand the unchanged
 lines above, between, or below hunks. The gap controls reveal 20 lines from
 either adjacent hunk or all the remaining lines in that gap. Expanded lines

@@ -4896,6 +4896,18 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
                 .any(|node| node.key.as_deref() == Some("diff-file-picker") && node.focused),
             "O directly opens Patch options without leaving the patch"
         );
+        rt.key(Key::Text("o".into()).into());
+        step(rt);
+        ensure!(
+            rt.find("diff-option-controls").is_none()
+                && rt.elements().iter().any(|node| {
+                    node.key.as_deref() == Some(super::diff::SCROLL) && node.focused
+                })
+                && (rt.state.review.file, rt.state.review.highlight) == anchor,
+            "O should also close Patch options and restore the same patch line"
+        );
+        rt.key(Key::Text("o".into()).into());
+        step(rt);
         rt.key(Key::Down.into());
         step(rt);
         rt.key(Key::Enter.into());

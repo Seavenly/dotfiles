@@ -33,12 +33,17 @@ pub(super) fn options_origin(review: &super::ReviewState) -> &'static str {
 }
 
 fn dismiss_options(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if event.key != Key::Escape || event.mods != Default::default() || !s.review.patch_options_open
-    {
+    let closing_key =
+        event.key == Key::Escape || matches!(&event.key, Key::Text(key) if key == "o");
+    if !closing_key || event.mods != Default::default() || !s.review.patch_options_open {
         return false;
     }
-    s.review.patch_options_open = false;
-    tx.focus_when_shown(options_origin(&s.review), true);
+    if tx.key_repeat() {
+        tx.live_only();
+    } else {
+        s.review.patch_options_open = false;
+        tx.focus_when_shown(options_origin(&s.review), true);
+    }
     true
 }
 
