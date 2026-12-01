@@ -288,7 +288,7 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
         "Find Next should keep the panel closed and visit the next expanded line"
     );
     next_match.mods.shift = true;
-    rt.key(next_match);
+    rt.key(next_match.clone());
     step(rt);
     ensure!(
         rt.state
@@ -297,6 +297,41 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
             .is_some_and(|cursor| cursor.number == 65)
             && rt.find(super::diff::FIND).is_none(),
         "Find Previous should return to the prior expanded line without opening the search"
+    );
+    for _ in 0..2 {
+        rt.key(Key::Down.into());
+        step(rt);
+    }
+    ensure!(
+        rt.state
+            .review
+            .context_cursor()
+            .is_some_and(|cursor| cursor.number == 67),
+        "The reader should be able to move off the search match"
+    );
+    next_match.mods.shift = false;
+    rt.key(next_match.clone());
+    step(rt);
+    ensure!(
+        rt.state
+            .review
+            .context_cursor()
+            .is_some_and(|cursor| cursor.number == 68),
+        "Find Next should continue below the manually selected line"
+    );
+    for _ in 0..2 {
+        rt.key(Key::Up.into());
+        step(rt);
+    }
+    next_match.mods.shift = true;
+    rt.key(next_match);
+    step(rt);
+    ensure!(
+        rt.state
+            .review
+            .context_cursor()
+            .is_some_and(|cursor| cursor.number == 65),
+        "Find Previous should continue above the manually selected line"
     );
     rt.key(app_chord('f'));
     step(rt);

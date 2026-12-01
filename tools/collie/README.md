@@ -1346,7 +1346,7 @@ stay open when you switch files or layouts. Staged and tracked working-copy
 patches can expand from the original Git blobs used for the patch.
 **Find in patch** also searches expanded unchanged lines.
 Use **Command-G** and **Command-Shift-G** to step through patch matches
-with Find closed. Use Ctrl in place of Command on Linux.
+from the highlighted line, even with Find closed. Use Ctrl on Linux.
 Switching patch layouts keeps the expanded line you're reading in view.
 For pull requests without a
 matching checkout, Review can still show the patch from GitHub.

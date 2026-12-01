@@ -43,6 +43,12 @@ enum Match {
     Context(Cursor),
 }
 
+#[derive(Eq, Ord, PartialEq, PartialOrd)]
+enum AtPatchRow {
+    Context(u32),
+    Patch,
+}
+
 impl Match {
     fn file(self) -> usize {
         match self {
@@ -55,6 +61,27 @@ impl Match {
         match self {
             Self::Patch { file, line } => review.file == file && review.highlight == Some(line),
             Self::Context(cursor) => review.context_cursor() == Some(cursor),
+        }
+    }
+
+    fn highlight(review: &ReviewState) -> Option<Self> {
+        review
+            .highlight
+            .map(|line| Self::Patch {
+                file: review.file,
+                line,
+            })
+            .or_else(|| review.context_cursor().map(Self::Context))
+    }
+
+    fn position(self, review: &ReviewState) -> Option<(usize, usize, AtPatchRow)> {
+        match self {
+            Self::Patch { file, line } => Some((file, line, AtPatchRow::Patch)),
+            Self::Context(Cursor { file, gap, number }) => {
+                // Expanded lines are inserted before their gap's next patch row.
+                let before = review.patch_file(file)?.gaps.get(gap)?.before;
+                Some((file, before, AtPatchRow::Context(number)))
+            }
         }
     }
 }
@@ -256,6 +283,19 @@ impl ReviewState {
                 .is_some_and(|point| point.selected(self));
         self.finder.index = if from_selected_match {
             (self.finder.index + if previous { count - 1 } else { 1 }) % count
+        } else if !rescanning
+            && let Some(highlight) = Match::highlight(self).and_then(|point| point.position(self))
+        {
+            let end = matches.partition_point(|point| {
+                point.position(self).is_some_and(|point| {
+                    if previous {
+                        point < highlight
+                    } else {
+                        point <= highlight
+                    }
+                })
+            });
+            (end + if previous { count - 1 } else { 0 }) % count
         } else if previous {
             (matches.partition_point(|point| point.file() <= self.file) + count - 1) % count
         } else {
