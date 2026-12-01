@@ -1570,10 +1570,24 @@ fn prove_companion_height(rt: &mut Runtime<State>) -> Result<()> {
     wait(rt, |s| {
         s.command.review_companion_height() == expanded
             && companion_height(s) == f32::from(expanded)
+    })
+    .with_context(|| {
+        format!(
+            "Dragging the agent divider should set {expanded}; saved {}, visible {}",
+            rt.state.command.review_companion_height(),
+            companion_height(&rt.state)
+        )
     })?;
-    rt.set_viewport((1040.0, 640.0), 1.0);
+    rt.set_viewport((1040.0, 560.0), 1.0);
     wait(rt, |s| {
         s.command.review_companion_height() == expanded && companion_height(s) < f32::from(expanded)
+    })
+    .with_context(|| {
+        format!(
+            "A smaller window should clamp the agent to below {expanded}; saved {}, visible {}",
+            rt.state.command.review_companion_height(),
+            companion_height(&rt.state)
+        )
     })?;
     ensure!(
         rt.elements()
@@ -1582,17 +1596,20 @@ fn prove_companion_height(rt: &mut Runtime<State>) -> Result<()> {
         "Resizing the agent pane squeezed the actual diff out of the window",
     );
     rt.set_viewport((1360.0, 840.0), 1.0);
-    wait(rt, |s| companion_height(s) == f32::from(expanded))?;
+    wait(rt, |s| companion_height(s) == f32::from(expanded))
+        .context("Returning to the original window size should restore the agent height")?;
     rt.update(|_, tx| tx.focus("resize-review-companion", true));
     step(rt);
     rt.key(Key::Home.into());
     wait(rt, |s| {
         companion_height(s) == f32::from(DEFAULT_COMPANION_HEIGHT)
-    })?;
+    })
+    .context("Home should reset the agent height")?;
     rt.key(Key::Up.into());
     wait(rt, |s| {
         companion_height(s) == f32::from(DEFAULT_COMPANION_HEIGHT + 12)
-    })?;
+    })
+    .context("Up should grow the focused agent height divider")?;
     println!(
         "PASS Review agent height supports drag, keyboard adjustment, and a narrow-window clamp"
     );
@@ -3459,6 +3476,9 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     if let Some(question) = mode.strip_prefix("agent-caret:") {
         return prove_agent_caret(rt, dir, question);
     }
+    if let Some(stage) = mode.strip_prefix("recent-positions:") {
+        return prove_recent_positions(rt, dir, stage);
+    }
     if mode == "key-render" {
         return prove_review_typing(rt, dir);
     }
@@ -4520,6 +4540,57 @@ fn prove_review_scrollbar(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     screenshot(rt, &dir.join("review-terminals-scrollback.png"))?;
     println!(
         "PASS Claude, Codex, and tuicr can return to live from the scrollbar or terminal context menu"
+    );
+    Ok(())
+}
+
+fn prove_recent_positions(rt: &mut Runtime<State>, dir: &Path, stage: &str) -> Result<()> {
+    const FIRST: &str = "sample/alpha#1";
+    const FIRST_PATH: &str = "src/café relocated.txt";
+    const NEXT: &str = "sample/alpha#10";
+    const NEXT_PATH: &str = "changes/file-1199.txt";
+
+    let at = |s: &State, key, path, number| {
+        s.review.selection_key() == Some(key)
+            && s.review.file().is_some_and(|file| {
+                file.path == path
+                    && s.review
+                        .highlight
+                        .and_then(|row| file.lines.get(row))
+                        .is_some_and(|line| line.new == Some(number))
+            })
+    };
+    if stage == "save" {
+        for (key, path, number) in [(FIRST, FIRST_PATH, 11), (NEXT, NEXT_PATH, 1)] {
+            rt.update(|s, tx| {
+                s.open_review_pr(key.to_owned(), tx);
+                s.focus_review_line(path.to_owned(), Some(number), false, tx);
+            });
+            wait(rt, |s| at(s, key, path, number))
+                .with_context(|| format!("Could not set initial position for {key}"))?;
+        }
+        rt.update(|s, tx| s.show_command(tx));
+        step(rt);
+        return Ok(());
+    }
+    ensure!(stage == "reopen");
+    rt.update(|s, tx| s.show_review(tx));
+    wait(rt, |s| at(s, NEXT, NEXT_PATH, 1))
+        .context("The last review should still re-open on launch")?;
+    rt.update(|s, tx| {
+        s.open_review_pr(FIRST.to_owned(), tx);
+        s.request_review();
+    });
+    wait(rt, |s| at(s, FIRST, FIRST_PATH, 11))
+        .context("The previous PR did not restore its own file and line after restart")?;
+    screenshot(rt, &dir.join("review-recent-position.png"))?;
+    rt.update(|s, tx| {
+        s.focus_review_line("src/a small b test.rs".to_owned(), Some(3), false, tx);
+    });
+    wait(rt, |s| at(s, FIRST, "src/a small b test.rs", 3))
+        .context("An explicit jump should take priority over the saved position")?;
+    println!(
+        "PASS restarting Collie preserves the independent file and line positions of earlier PRs"
     );
     Ok(())
 }

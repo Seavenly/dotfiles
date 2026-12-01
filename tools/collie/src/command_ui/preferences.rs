@@ -103,6 +103,8 @@ pub(super) struct Preferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub epic_index_width: Option<u16>,
     pub last_review: Option<crate::review_ui::Bookmark>,
+    #[serde(skip_serializing_if = "crate::review_ui::ReviewPositions::is_empty")]
+    pub review_positions: crate::review_ui::ReviewPositions,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_git_patch: Option<GitBookmark>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -162,6 +164,7 @@ impl Default for Preferences {
             epic_hide_index: false,
             epic_index_width: None,
             last_review: None,
+            review_positions: crate::review_ui::ReviewPositions::default(),
             last_git_patch: None,
             git_patches: Vec::new(),
             patch_display: crate::review_ui::PatchDisplay::default(),

@@ -27,7 +27,7 @@ mod status;
 mod syntax;
 mod thread_marks;
 pub(crate) use overview::inspector_view as inspector_overview;
-pub(crate) use reading_position::{Bookmark, GitBookmark};
+pub(crate) use reading_position::{Bookmark, GitBookmark, ReviewPositions};
 pub(crate) use sizing::{
     DEFAULT_AGENT_WIDTH, DEFAULT_COMPANION_HEIGHT, DEFAULT_QUEUE_WIDTH, DEFAULT_TUICR_WIDTH,
 };
@@ -1904,6 +1904,16 @@ impl State {
                 .remember_companions(current, companions);
         }
         self.reset_review_detail();
+        if self.review.recent_visits.position(&selection).is_none()
+            && let Some(position) = selection
+                .key()
+                .and_then(|key| self.command.review_positions().get(key))
+                .cloned()
+        {
+            self.review
+                .recent_visits
+                .remember_position(&selection, position);
+        }
         self.review
             .recent_visits
             .companions(&selection)

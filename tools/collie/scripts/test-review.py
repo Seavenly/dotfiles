@@ -1487,6 +1487,17 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                            env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF=f"agent-side:{mode}"),
                            check=True, timeout=35)
         return
+    if os.environ.get("COLLIE_TEST_REVIEW_RECENT_POSITIONS"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
+        if sys.platform == "darwin":
+            proof_env["HOME"] = str(root / "recent-review-home")
+        for stage in ("save", "reopen"):
+            subprocess.run(
+                [str(binary), "--profile", "recent-position-fixture", "--proof", str(artifacts)],
+                env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF=f"recent-positions:{stage}"),
+                check=True, timeout=35,
+            )
+        return
     if os.environ.get("COLLIE_TEST_REVIEW_KEY_RENDER"):
         proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,

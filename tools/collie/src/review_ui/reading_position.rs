@@ -52,6 +52,53 @@ impl Bookmark {
     }
 }
 
+#[derive(Default, Deserialize, Serialize)]
+#[serde(transparent)]
+pub(crate) struct ReviewPositions(VecDeque<SavedPosition>);
+
+#[derive(Deserialize, Serialize)]
+struct SavedPosition {
+    key: String,
+    position: Position,
+}
+
+impl ReviewPositions {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn patch_position(bookmark: &Bookmark) -> Option<&Position> {
+        if bookmark.native && bookmark.pinned.is_none() {
+            bookmark.position.as_ref()
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn get(&self, key: &str) -> Option<&Position> {
+        self.0
+            .iter()
+            .find(|entry| entry.key == key)
+            .map(|entry| &entry.position)
+    }
+
+    pub(crate) fn needs_update(&self, bookmark: &Bookmark) -> bool {
+        Self::patch_position(bookmark)
+            .is_some_and(|position| self.get(&bookmark.key) != Some(position))
+    }
+
+    pub(crate) fn remember(&mut self, bookmark: &Bookmark) {
+        if let Some(position) = Self::patch_position(bookmark) {
+            self.0.retain(|entry| entry.key != bookmark.key);
+            self.0.push_front(SavedPosition {
+                key: bookmark.key.clone(),
+                position: position.clone(),
+            });
+            self.0.truncate(RECENT_LIMIT);
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub(crate) struct GitBookmark {
     pub(super) target: Target,

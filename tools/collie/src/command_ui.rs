@@ -273,9 +273,18 @@ impl CommandView {
         self.preferences.last_review.as_ref()
     }
 
+    pub(crate) fn review_positions(&self) -> &crate::review_ui::ReviewPositions {
+        &self.preferences.review_positions
+    }
+
     pub(crate) fn save_review(s: &mut State, bookmark: crate::review_ui::Bookmark) {
-        if s.command.last_review() != Some(&bookmark) {
-            Self::change(s, move |prefs| prefs.last_review = Some(bookmark.clone()));
+        if s.command.last_review() != Some(&bookmark)
+            || s.command.review_positions().needs_update(&bookmark)
+        {
+            Self::change(s, move |prefs| {
+                prefs.review_positions.remember(&bookmark);
+                prefs.last_review = Some(bookmark.clone());
+            });
         }
     }
 
