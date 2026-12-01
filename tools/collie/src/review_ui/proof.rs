@@ -2967,6 +2967,7 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         checkout: String,
         follow: Option<Target>,
         draft_follow: Option<Target>,
+        prepare_follow: Option<Target>,
     }
     let fixture: Fixture = serde_json::from_str(&std::env::var("COLLIE_REVIEW_QUESTION_OWNER")?)?;
     let original = &fixture.original;
@@ -3531,6 +3532,47 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         );
         println!(
             "PASS Drafts returns to the same {} conversation after it moves to another terminal",
+            fixture.provider
+        );
+    }
+    if let Some(destination) = &fixture.prepare_follow {
+        let previous = rt
+            .state
+            .review_agent_route()
+            .context("Terminal before asking")?
+            .clone();
+        rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+        rt.key(Key::Text("a".into()).into());
+        step(rt);
+        ensure!(rt.find("review-question-prepare").is_some());
+        let mut all = app_chord('a');
+        all.mods.shift = false;
+        rt.key(all);
+        let question = format!(
+            "QUESTION_AFTER_MOVE_{}",
+            fixture.provider.to_ascii_uppercase()
+        );
+        rt.paste(&question);
+        std::fs::write(fixture.prefix.with_extension("prepare-follow"), b"")?;
+        wait(rt, |s| {
+            s.review_agent_route().is_some_and(|route| {
+                &route.target == destination && route.serial != previous.serial
+            }) && preview_contains(&s.snapshot.review.agent, "QUESTION_AGENT_FOLLOW")
+        })?;
+        tap(rt, "review-question-prepare")?;
+        ensure!(
+            !super::drafts::open(&rt.state)
+                && !preview_contains(&rt.state.snapshot.review.agent, &question),
+            "An open question should prepare in its moved conversation and wait for Enter"
+        );
+        rt.key(Key::Enter.into());
+        wait(rt, |s| {
+            s.review_agent_route()
+                .is_some_and(|route| &route.target == destination)
+                && preview_contains(&s.snapshot.review.agent, &question)
+        })?;
+        println!(
+            "PASS an open {} question prepares in the same conversation after it moves, and waits for Enter",
             fixture.provider
         );
     }

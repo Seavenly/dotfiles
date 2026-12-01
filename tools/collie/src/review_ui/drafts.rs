@@ -948,16 +948,17 @@ fn prepare(
     recipient: &agent::Request,
     prompt: &str,
 ) -> Option<&'static str> {
-    if let Some(owner) = recipient.owner() {
-        if !s
-            .live_review_conversation(owner)
-            .is_some_and(|agent| agent.target == recipient.target)
-            || !s.select_review_conversation(owner)
-        {
+    let target = if let Some(owner) = recipient.owner() {
+        if !s.select_review_conversation(owner) {
             return Some(
-                "The conversation moved or disconnected. Reopen the question to reconnect.",
+                "The original conversation is disconnected. You can save this question as a draft.",
             );
         }
+        s.review
+            .requested_agent
+            .as_ref()
+            .filter(|request| request.owner() == Some(owner))
+            .map(|request| &request.target)
     } else {
         if s.review_companion()
             .is_none_or(|candidate| !recipient.continues(&candidate.request()))
@@ -966,10 +967,11 @@ fn prepare(
         }
         s.review.show_agent = true;
         s.sync_review_previews();
-    }
+        Some(&recipient.target)
+    };
     let Some(route) = s
         .review_agent_route()
-        .filter(|route| route.target == recipient.target)
+        .filter(|route| Some(&route.target) == target)
         .cloned()
     else {
         return Some(

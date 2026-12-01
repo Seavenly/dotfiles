@@ -1197,7 +1197,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                 "initial_windows": [{"layout": {"block": {
                     "flavor": "com.superlogical.terminal.shell", "label": label,
                     "options": {"shell": "none", "cwd": str(work),
-                                "command": ["/bin/sh", "-c", "echo \"$1\"; exec /bin/cat", "fixture", marker]},
+                                "command": ["/bin/sh", "-c", "stty -echo; echo \"$1\"; exec /bin/cat", "fixture", marker]},
                 }}}]})
             return {"session": new["session_id"], "block": new["initial_windows"][0]["block_ids"][0]}
 
@@ -1212,10 +1212,12 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             follow = move_target(f"Moved live {provider}", "WORKTREE_AGENT_FOLLOW") if live_follow else None
             draft_follow = (move_target(f"Moved during Drafts {provider}", "DRAFTS_AGENT_FOLLOW")
                             if live_follow else None)
+            prepare_follow = (move_target(f"Moved during question {provider}", "QUESTION_AGENT_FOLLOW")
+                              if live_follow else None)
             signal_path = root / f"question-owner-{provider}"
             fixture = {"question": question_id, "original": original, "relocated": relocated,
                        "prefix": str(signal_path), "provider": provider, "checkout": str(work),
-                       "follow": follow, "draft_follow": draft_follow}
+                       "follow": follow, "draft_follow": draft_follow, "prepare_follow": prepare_follow}
             ui = subprocess.Popen([str(binary), "--profile", f"question-owner-{provider}",
                                    "--proof", str(artifacts / provider)], env=dict(
                 proof_env, COLLIE_REVIEW_RESTORE_PROOF="question-owner",
@@ -1247,6 +1249,9 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                 if draft_follow is not None:
                     eventually(lambda: ready(".draft-follow"))
                     registered(provider, conversations[provider], draft_follow, f"Moved during Drafts {provider}")
+                if prepare_follow is not None:
+                    eventually(lambda: ready(".prepare-follow"))
+                    registered(provider, conversations[provider], prepare_follow, f"Moved during question {provider}")
                 assert ui.wait(timeout=30) == 0, f"Review lost the {provider} question owner"
             finally:
                 stop(ui)

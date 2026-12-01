@@ -1413,7 +1413,8 @@ has moved to another terminal. Use **Up/Down** to choose a draft and **Enter**
 to open it. Use **E** to edit, **O** to go to its source, and **Y** to copy it
 with context. When you return to Drafts from the source or agent, the same
 draft stays selected. **P** prepares a saved question in its original
-conversation. Press **Enter** in the agent terminal to send it. To discuss
+conversation, even if it moves to another Rex terminal while you write.
+Press **Enter** in the agent terminal to send it. To discuss
 several questions at once, mark them with **Space** or **Mark**, then press
 **P** to preview one message for their shared conversation. Press **/** to
 filter by file, quote, note, type, or conversation.
