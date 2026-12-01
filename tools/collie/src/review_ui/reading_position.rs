@@ -312,8 +312,11 @@ struct ContextPosition {
 impl ReportPatchPosition {
     pub(super) fn capture(r: &ReviewState) -> Option<Self> {
         let patch = Position::capture(r)?;
-        let selected = r.context_cursor();
-        let cursor = selected.or_else(|| r.top_context().filter(|_| !patch.highlight));
+        let top = r.top_context();
+        let selected = r
+            .context_cursor()
+            .filter(|_| r.selection_visible() || top.is_none());
+        let cursor = selected.or_else(|| top.filter(|_| !patch.highlight));
         let context = cursor.map(|cursor| ContextPosition {
             cursor,
             revision: (r.patch_revision, r.gaps.revision()),
@@ -393,6 +396,7 @@ impl Position {
             r.highlight = None;
             r.visible_rows = 0..0;
             r.visible_context = None;
+            r.visible_patch = None;
             r.message = Some(if fallback.is_some() {
                 "The previously viewed file has no changes in this patch.".into()
             } else {

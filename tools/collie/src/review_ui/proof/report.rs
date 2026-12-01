@@ -1276,14 +1276,27 @@ fn prove_report_context_position(rt: &mut Runtime<State>, dir: &Path) -> Result<
         gap: 0,
         number,
     };
+    let offscreen = Cursor {
+        number: rt
+            .state
+            .review
+            .gaps
+            .line(file, 0, true, 19)
+            .and_then(|line| line.new)
+            .context("Last expanded line outside the laptop viewport")?,
+        ..cursor
+    };
     for selected in [false, true] {
         rt.update(|s, tx| {
             s.review.highlight = None;
-            s.review.gaps.cursor = selected.then_some(cursor);
+            s.review.gaps.cursor = Some(if selected { cursor } else { offscreen });
             tx.scroll_key_to(cursor.key(), 0.0);
         });
         step(rt);
-        ensure!(rt.state.review.top_context() == Some(cursor));
+        ensure!(
+            rt.state.review.top_context() == Some(cursor)
+                && rt.state.review.selection_visible() == selected
+        );
         rt.update(|s, tx| assert!(s.toggle_review_report(tx)));
         wait(rt, |s| s.html.in_review() && local_html::page_ready(s))?;
         rt.update(|s, tx| assert!(s.toggle_review_report(tx)));

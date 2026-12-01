@@ -1368,16 +1368,14 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
                             number: r.gaps.line(file, gap, tail, offset)?.new?,
                         })
                     });
+                    r.visible_patch = Some(patch_stream::Viewport {
+                        stream: Rc::clone(&visibility),
+                        rows: rows.clone(),
+                        split,
+                        revision: (revision, gaps_revision),
+                    });
                     // A resize can put the preceding file just above the highlighted line.
-                    if let Some((file, line)) = r.file().zip(r.highlight)
-                        && let Some(visible) = visibility.visible_file(r.file, rows.clone())
-                        && visible.contains(&file.row(line, split))
-                    {
-                        return r.update_viewport_file(r.file, visible, context);
-                    }
-                    if let Some(file) = r.file()
-                        && let Some(row) = r.context_position(&r.patch_rows(file))
-                        && visibility.contains_row(r.file, row, &rows)
+                    if r.selection_visible()
                         && let Some(visible) = visibility.visible_file(r.file, rows.clone())
                     {
                         return r.update_viewport_file(r.file, visible, context);

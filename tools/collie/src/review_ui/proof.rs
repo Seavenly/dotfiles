@@ -157,21 +157,21 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
         line(&rt.state, 2, false, 0, 134) && line(&rt.state, 2, false, 66, 200),
         "Trailing expansion did not finish at EOF"
     );
-    let reading_key = super::diff::context_line_key(index, 1, 107);
+    let reading_key = super::diff::context_line_key(index, 1, 64);
     let context_offset = |rt: &Runtime<State>| -> Option<f32> {
         let (patch, _) = rt.presented(super::diff::SCROLL)?;
         let (line, _) = rt.presented(&reading_key)?;
         Some(line[1] - patch[1])
     };
     rt.update(|s, tx| {
-        s.review.highlight = None;
+        s.review.highlight = Some(code);
         s.review.gaps.cursor = None;
         tx.scroll_key_to(&reading_key, 0.0);
     });
     step(rt);
     let before = context_offset(rt).context("Expanded line after scrolling")?;
     ensure!(
-        before.abs() < 3.0,
+        before.abs() < 3.0 && rt.state.review.highlight == Some(code),
         "The expanded line should start at the top: {before}"
     );
     tap_patch_option(rt, "diff-layout-split")?;
@@ -183,6 +183,16 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
         context_offset(rt)
     );
     screenshot(rt, &dir.join("context-reading-position-split.png"))?;
+    rt.update(|s, tx| {
+        s.review.highlight = None;
+        s.review.gaps.cursor = Some(super::context_gaps::Cursor {
+            file: index,
+            gap: 1,
+            number: 107,
+        });
+        tx.scroll_key_to(&reading_key, 0.0);
+    });
+    step(rt);
     tap_patch_option(rt, "diff-layout-stacked")?;
     ensure!(
         !rt.state.review.split()

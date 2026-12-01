@@ -413,6 +413,7 @@ pub struct ReviewState {
     highlight: Option<usize>,
     visible_rows: std::ops::Range<usize>,
     visible_context: Option<context_gaps::Cursor>,
+    visible_patch: Option<patch_stream::Viewport>,
     pub(crate) display: PatchDisplay,
     finder: diff::Finder,
     patch_options_open: bool,
@@ -529,6 +530,7 @@ impl Default for ReviewState {
             highlight: None,
             visible_rows: 0..0,
             visible_context: None,
+            visible_patch: None,
             display: PatchDisplay::default(),
             finder: diff::Finder::default(),
             patch_options_open: false,
@@ -1185,9 +1187,12 @@ impl ReviewState {
     }
 
     fn keep_patch_position(&self, line: Option<usize>, tx: &mut Tx) {
-        if self.highlight.is_some() || self.context_cursor().is_some() {
+        let top = self.top_context();
+        if (self.highlight.is_some() || self.context_cursor().is_some())
+            && (self.selection_visible() || top.is_none())
+        {
             self.reveal(tx);
-        } else if let Some(cursor) = self.top_context() {
+        } else if let Some(cursor) = top {
             tx.scroll_key_to(cursor.key(), 0.0);
         } else if self.has_continuous_files() {
             if let Some((file, line)) = self.file().zip(line) {
@@ -1196,6 +1201,12 @@ impl ReviewState {
                 self.align_file(tx);
             }
         }
+    }
+
+    fn selection_visible(&self) -> bool {
+        self.visible_patch
+            .as_ref()
+            .is_some_and(|viewport| viewport.selection_visible(self))
     }
 
     fn reveal_file(&self, tx: &mut Tx) {
@@ -1241,6 +1252,7 @@ impl ReviewState {
             self.local_comments.file_changed();
             self.visible_rows = 0..0;
             self.visible_context = None;
+            self.visible_patch = None;
             self.message = None;
             self.reveal_file(tx);
             self.poll_syntax();
@@ -3036,6 +3048,7 @@ impl State {
         self.review.highlight = None;
         self.review.visible_rows = 0..0;
         self.review.visible_context = None;
+        self.review.visible_patch = None;
         self.review.patch_revision = self.review.patch_revision.wrapping_add(1);
         thread_marks::sync(&mut self.review);
         if self.review.focus.is_none()
@@ -3065,6 +3078,7 @@ impl State {
         });
         self.review.visible_rows = 0..0;
         self.review.visible_context = None;
+        self.review.visible_patch = None;
         self.review.highlight = None;
         self.review.message = None;
         if let Some(focus) = self.review.focus.take() {

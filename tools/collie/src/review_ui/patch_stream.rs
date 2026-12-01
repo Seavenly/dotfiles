@@ -22,6 +22,32 @@ pub(super) struct Stream {
     pub longest: usize,
 }
 
+pub(super) struct Viewport {
+    pub(super) stream: Rc<Stream>,
+    pub(super) rows: Range<usize>,
+    pub(super) split: bool,
+    pub(super) revision: (u64, u64),
+}
+
+impl Viewport {
+    pub(super) fn selection_visible(&self, review: &ReviewState) -> bool {
+        if self.revision != (review.patch_revision, review.gaps.revision()) {
+            return false;
+        }
+        let Some((offset, rows)) = self.stream.file_section(review.file) else {
+            return false;
+        };
+        let position = if let Some((file, line)) = review.file().zip(review.highlight) {
+            let row = file.row(line, self.split);
+            let position = rows.before(row);
+            (rows.row(position) == Some(row)).then_some(position)
+        } else {
+            review.context_position(rows)
+        };
+        position.is_some_and(|position| self.rows.contains(&(offset + position)))
+    }
+}
+
 struct FileRows {
     file: usize,
     header: usize,
@@ -93,12 +119,6 @@ impl Stream {
             .ok()?;
         let section = &self.files[index];
         Some((section.header + 1, &section.rows))
-    }
-
-    pub(super) fn contains_row(&self, file: usize, row: usize, visible: &Range<usize>) -> bool {
-        self.file_section(file).is_some_and(|(offset, section)| {
-            row < section.len() && visible.contains(&(offset + row))
-        })
     }
 
     pub(super) fn visible_file(&self, file: usize, range: Range<usize>) -> Option<Range<usize>> {
