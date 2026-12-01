@@ -1208,7 +1208,7 @@ fn file_header(s: &State, index: usize) -> El {
         .gap(8.0)
         .items_center()
         .fill(color(theme::PANEL))
-        .child(path_caption(file))
+        .child(FileAddress::for_file(r, index).bind_caption(path_caption(file)))
         .children(metadata.map(label))
         .children(stats)
         .children(
@@ -1705,7 +1705,9 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
             .px(12.0)
             .gap(8.0)
             .items_center()
-            .children(show_current_file.then(|| path_caption(file).key("diff-current-path")))
+            .children(show_current_file.then(|| {
+                FileAddress::current(r).bind_caption(path_caption(file).key("diff-current-path"))
+            }))
             .children(status.into_iter().flatten())
             .children(
                 (!continuous && r.hunk_focus.is_none() && (file.added > 0 || file.removed > 0))

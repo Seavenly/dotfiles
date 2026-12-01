@@ -10397,6 +10397,35 @@ fn prove_continuous_scroll(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     wait(rt, |s| s.review.file > after_scroll)?;
     check_path(rt)?;
     screenshot(rt, &dir.join("review-current-file-hidden-rail-125.png"))?;
+    let active = rt.state.review.file;
+    let file = rt
+        .state
+        .review
+        .file()
+        .context("File in the sticky caption")?;
+    let (path, signature) = (file.path.clone(), file.signature.clone());
+    clipboard.set_text("");
+    context_line(rt, "diff-current-path")?;
+    rt.resolve_popup(Some("copy-file-path"))?;
+    step(rt);
+    ensure!(
+        clipboard.text().is_some_and(|value| value.as_str() == path),
+        "Copy path should use the file identified by the sticky caption"
+    );
+    let was_viewed =
+        super::progress::current(&rt.state).is_some_and(|marks| marks.contains(&signature));
+    for viewed in [!was_viewed, was_viewed] {
+        context_line(rt, "diff-current-path")?;
+        rt.resolve_popup(Some("toggle-file-viewed"))?;
+        step(rt);
+        ensure!(
+            rt.state.review.file == active
+                && super::progress::current(&rt.state)
+                    .is_some_and(|marks| marks.contains(&signature))
+                    == viewed,
+            "The caption menu should mark its file without moving the patch"
+        );
+    }
     rt.set_viewport(viewport, 1.0);
     crate::proof::laptop_scale(rt, false);
     step(rt);

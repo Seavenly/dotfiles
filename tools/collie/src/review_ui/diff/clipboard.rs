@@ -333,6 +333,36 @@ impl FileAddress {
         true
     }
 
+    pub(super) fn bind_caption(self, element: El) -> El {
+        element.on_secondary_press(move |s: &mut State, press, tx| {
+            let Some(file) = self.file(&s.review) else {
+                return;
+            };
+            let mut menu = PopupMenu::new().item(PopupItem::new("copy-file-path", "Copy path"));
+            if s.review.selection_key().is_some() {
+                let viewed = super::progress::current(s)
+                    .is_some_and(|files| files.contains(&file.signature));
+                menu = menu.item(PopupItem::new(
+                    "toggle-file-viewed",
+                    if viewed {
+                        "Mark unviewed"
+                    } else {
+                        "Mark viewed"
+                    },
+                ));
+            }
+            tx.popup_menu(menu, press, move |s, item, tx| match item {
+                Some("copy-file-path") => {
+                    self.copy_path(s, tx);
+                }
+                Some("toggle-file-viewed") if self.file(&s.review).is_some() => {
+                    super::progress::toggle(s, self.index);
+                }
+                _ => (),
+            });
+        })
+    }
+
     fn copy_hunk(self, index: usize, s: &mut State, tx: &mut Tx) -> bool {
         if !s.review.open || s.show_notifications {
             return false;

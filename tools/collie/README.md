@@ -1384,7 +1384,8 @@ file. **Unviewed only** in **Patch options** filters the file rail while keeping
 the open file in reach. **Go to file** still searches the entire patch.
 A wider file rail also shows additions and deletions beside each filename.
 When you hide the file rail, the current filename stays above the patch and
-follows the scroll.
+follows the scroll. Right-click a filename above the code to copy its path
+or change whether the PR file is marked viewed.
 The file list shows your drafts and open GitHub discussions tied to verified
 lines in the current patch. Use **[** and **]** in the diff, or **Previous
 thread** and **Next thread** in **Patch options**, to move between those
