@@ -694,8 +694,7 @@ pub fn local_fidelity(rt: &mut Runtime<State>, dir: &Path, block: &str) -> Resul
         "The mode-only patch should show the old and new Git modes"
     );
     screenshot(rt, &dir.join("permission-only-diff.png"))?;
-    tap_patch_option(rt, "diff-files-toggle")?;
-    tap_patch_option(rt, "diff-files-toggle")?;
+    tap_patch_option(rt, "diff-files-visible")?;
     ensure!(
         rt.find("diff-files").is_some(),
         "An explicit rail preference should still show the file"
@@ -2696,9 +2695,9 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         visible_file(rt),
         "Opening the patch from Command left its linked file outside the file rail"
     );
-    tap_patch_option(rt, "diff-files-toggle")?;
+    tap_patch_option(rt, "diff-files-hidden")?;
     ensure!(rt.find("diff-files").is_none(), "Hiding the file rail");
-    tap_patch_option(rt, "diff-files-toggle")?;
+    tap_patch_option(rt, "diff-files-visible")?;
     for _ in 0..8 {
         step(rt);
     }
@@ -2706,7 +2705,7 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         visible_file(rt),
         "Showing the file rail did not reveal the active file"
     );
-    tap_patch_option(rt, "diff-files-toggle")?;
+    tap_patch_option(rt, "diff-files-auto")?;
     rt.set_viewport((1040.0, 640.0), 1.0);
     for _ in 0..8 {
         step(rt);
@@ -4544,7 +4543,7 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
         let wide_title = box_for(&initial, &title_key).context("Wide PR title")?;
         let wide_badge = box_for(&initial, &badge_key).context("Wide linked provider badge")?;
         ensure!(
-            title[2] >= 190.0
+            title[2] >= wide_title[2]
                 && badge[1] >= title[1] + title[3]
                 && wide_badge[1] < wide_title[1] + wide_title[3],
             "A laptop PR should give its title the first line and keep the provider on the metadata line: {title:?}, {badge:?}, {wide_title:?}, {wide_badge:?}"
@@ -4592,7 +4591,9 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
             &[
                 "diff-file-picker",
                 "diff-find",
-                "diff-files-toggle",
+                "diff-files-auto",
+                "diff-files-hidden",
+                "diff-files-visible",
                 "diff-wrap",
                 "diff-copy-hunk-context",
             ],
@@ -4696,9 +4697,12 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
         "Viewing the agent's recommendation changed the linked terminal or patch anchor",
     );
     ensure!(
-        rt.elements()
-            .iter()
-            .any(|item| item.text.as_deref() == Some("b · recommended")),
+        rt.elements().iter().any(|item| {
+            item.key.as_deref() == Some(choice.as_str())
+                && item.label.as_deref().is_some_and(|label| {
+                    label.starts_with("b ") && label.ends_with("· recommended")
+                })
+        }),
         "Review discarded the agent's recommendation"
     );
     screenshot(rt, &dir.join("review-question-choices.png"))?;
@@ -4786,10 +4790,9 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
         .and_then(|frame| frame.as_ref().ok())
         .map(|frame| (frame.columns, frame.height()));
     let anchor = rt.state.review.highlight;
-    tap_patch_option(rt, "diff-files-toggle")?;
+    tap_patch_option(rt, "diff-files-hidden")?;
     wait(rt, agent_beside_patch)?;
     ensure!(rt.find("diff-files").is_none());
-    tap(rt, "diff-options")?;
     let input = super::agent::input_key(&route);
     tap(rt, &input)?;
 
@@ -4803,18 +4806,18 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
                 .any(|node| node.key.as_deref() == Some(&input) && node.focused),
         "Auto should preserve focused terminal input when it moves below the patch",
     );
-    tap_patch_option(rt, "diff-agent-side")?;
+    tap_patch_option(rt, "diff-agent-beside")?;
     wait(rt, agent_beside_patch)?;
     ensure!(rt.state.command.review_agent_placement() == AgentPlacement::Beside);
-    tap_patch_option(rt, "diff-agent-side")?;
+    tap_patch_option(rt, "diff-agent-below")?;
     wait(rt, |s| !agent_beside_patch(s))?;
     ensure!(rt.state.command.review_agent_placement() == AgentPlacement::Below);
 
     rt.set_viewport((1728.0, 1000.0), 1.0);
     step(rt);
     ensure!(!agent_beside_patch(&rt.state) && rt.find("resize-review-companion").is_some());
-    tap_patch_option(rt, "diff-files-toggle")?;
-    tap_patch_option(rt, "diff-agent-side")?;
+    tap_patch_option(rt, "diff-files-visible")?;
+    tap_patch_option(rt, "diff-agent-auto")?;
     wait(rt, agent_beside_patch)?;
     ensure!(
         rt.state.command.review_agent_placement() == AgentPlacement::Auto
@@ -4900,7 +4903,7 @@ fn prove_agent_side(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
             "A fresh client lost the selected Review queue sort"
         );
         tap(rt, "review-agent-toggle")?;
-        tap_patch_option(rt, "diff-files-toggle")?;
+        tap_patch_option(rt, "diff-files-visible")?;
         ensure!(
             rt.elements().iter().any(|node| {
                 node.key.as_deref() == Some("diff-files") && (node.rect[2] - 302.0).abs() < 0.5
@@ -5019,7 +5022,10 @@ fn prove_agent_side(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
     screenshot(rt, &dir.join("review-resized-file-rail.png"))?;
     rt.set_viewport((1360.0, 840.0), 1.0);
     step(rt);
-    tap_patch_option(rt, "diff-agent-side")?;
+    tap_patch_option(rt, "diff-agent-beside")?;
+    tap(rt, "diff-options")?;
+    rt.update(|_, tx| tx.focus("diff-agent-beside", true));
+    step(rt);
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(
@@ -5046,13 +5052,11 @@ fn prove_agent_side(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
         rt.find("diff-files").is_none(),
         "Auto should prioritize code when the user keeps an agent beside it",
     );
-    tap_patch_option(rt, "diff-files-toggle")?;
-    tap_patch_option(rt, "diff-files-toggle")?;
+    tap_patch_option(rt, "diff-files-visible")?;
     ensure!(
         rt.state.review.display.file_rail() == super::FileRail::Visible,
         "File rail override should preserve an explicit visible preference",
     );
-    tap(rt, "diff-options")?;
     let area = rt.elements();
     let rect = |key: &str| {
         area.iter()
@@ -5117,8 +5121,7 @@ fn prove_agent_side(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
     })?;
     tap_patch_option(rt, "diff-layout")?;
     tap_patch_option(rt, "diff-wrap")?;
-    tap_patch_option(rt, "diff-files-toggle")?;
-    tap_patch_option(rt, "diff-files-toggle")?;
+    tap_patch_option(rt, "diff-files-hidden")?;
     ensure!(
         rt.state.review.display.layout == Layout::Split
             && rt.state.review.display.wrap_lines
@@ -5269,11 +5272,13 @@ fn prove_patch_refresh(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let rotate = (file + 1) % diff.files.len();
     let row = file_key(rotate);
     let forced_rail = rt.find(&row).is_none();
+    let original_rail = match rt.state.review.display.file_rail() {
+        super::FileRail::Auto => "diff-files-auto",
+        super::FileRail::Hidden => "diff-files-hidden",
+        super::FileRail::Visible => "diff-files-visible",
+    };
     if forced_rail {
-        tap_patch_option(rt, "diff-files-toggle")?;
-        tap_patch_option(rt, "diff-files-toggle")?;
-        rt.key(Key::Escape.into());
-        step(rt);
+        tap_patch_option(rt, "diff-files-visible")?;
     }
     ensure!(
         rt.find(&row).is_some(),
@@ -5294,9 +5299,7 @@ fn prove_patch_refresh(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Return should open the focused changed file"
     );
     if forced_rail {
-        tap_patch_option(rt, "diff-files-toggle")?;
-        rt.key(Key::Escape.into());
-        step(rt);
+        tap_patch_option(rt, original_rail)?;
     }
     tap_patch_file(rt, file)?;
     tap_patch_option(rt, "diff-find")?;

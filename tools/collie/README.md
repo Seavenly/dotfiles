@@ -1296,7 +1296,7 @@ terminal more room. Collie remembers this choice for the profile. Choosing a
 question marker on a patch line reopens its card.
 **Agent · Auto** puts the agent and its questions to the right when the patch
 has room for an 80-column code line after allowing for the agent and file
-list. Under **Patch options**, cycle the agent placement to **Beside** or
+list. Under **Patch options**, set the agent placement to **Beside** or
 **Below** for that profile. Resize the right pane with its divider or the
 **Left**, **Right**, and **Home** keys. Smaller windows move the agent below
 the patch. A shorter reading layout gives more rows to the patch while
@@ -1319,7 +1319,8 @@ same Review item.
 The linked agent and tuicr terminals each have a scrollbar for their own
 output history.
 **Patch options** groups navigation, display, local drafts, and copying in
-one menu. Select **Split**, **Stacked**, or **Auto** directly under Display.
+one menu. Under Display, choose the code layout, file rail visibility, or
+agent placement directly.
 The menu opens over the patch and keeps your reading position. With
 **Patch options** focused, press **Space** to open it, use **Up** or **Down**
 to choose a command, and press **Return**.

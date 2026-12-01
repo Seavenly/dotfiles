@@ -239,8 +239,52 @@ fn navigation(s: &State) -> El {
     section("Navigation", controls)
 }
 
+fn choice_row(title: &str, choices: impl IntoIterator<Item = El>) -> El {
+    col()
+        .role("group")
+        .label(title)
+        .w_full()
+        .min_w(0.0)
+        .gap(3.0)
+        .px(6.0)
+        .py(2.0)
+        .child(
+            text(title)
+                .font(font(10.5, 550.0))
+                .color(color(theme::MUTED)),
+        )
+        .child(row().w_full().min_w(0.0).gap(3.0).children(choices))
+}
+
+fn choice(
+    key: &str,
+    caption: &str,
+    selected: bool,
+    apply: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    chrome_button(key, caption, selected, move |s, tx| {
+        s.review.patch_options_open = false;
+        apply(s, tx);
+        tx.focus_when_shown(OPTIONS, tx.by_keys());
+    })
+    .role("menuitemradio")
+    .checked(selected)
+    .focus_selected(selected)
+    .h(24.0)
+    .w(0.0)
+    .min_w(0.0)
+    .grow(1.0)
+    .px(2.0)
+    .fill(color(if selected {
+        theme::SELECTED
+    } else {
+        theme::FIELD
+    }))
+}
+
 fn layout_choices(s: &State) -> El {
-    row().min_w(0.0).gap(3.0).px(6.0).py(2.0).children(
+    choice_row(
+        "Layout",
         [
             ("diff-layout-auto", "Auto", Layout::Auto),
             ("diff-layout-split", "Split", Layout::Split),
@@ -248,30 +292,107 @@ fn layout_choices(s: &State) -> El {
         ]
         .into_iter()
         .map(|(key, caption, layout)| {
-            let selected = s.review.display.layout == layout;
-            chrome_button(key, caption, selected, move |s, tx| {
-                s.review.patch_options_open = false;
-                select_layout(s, layout, tx);
-                tx.focus_when_shown(OPTIONS, tx.by_keys());
-            })
-            .role("menuitemradio")
-            .focus_selected(selected)
-            .h(24.0)
-            .w(0.0)
-            .min_w(0.0)
-            .grow(1.0)
-            .px(2.0)
-            .fill(color(if selected {
-                theme::SELECTED
-            } else {
-                theme::FIELD
-            }))
+            choice(
+                key,
+                caption,
+                s.review.display.layout == layout,
+                move |s, tx| {
+                    select_layout(s, layout, tx);
+                },
+            )
             .help(match layout {
                 Layout::Auto if s.review.split() => "Automatic layout is currently split",
                 Layout::Auto => "Automatic layout is currently stacked",
                 Layout::Split => "Show old and new code side by side",
                 Layout::Stacked => "Show both sides in one column",
             })
+        }),
+    )
+}
+
+fn file_rail_choices(s: &State) -> El {
+    choice_row(
+        "File rail",
+        [
+            (
+                "diff-files-auto",
+                "Auto",
+                FileRail::Auto,
+                "Show the file rail when there is room",
+            ),
+            (
+                "diff-files-hidden",
+                "Hide",
+                FileRail::Hidden,
+                "Hide the file rail",
+            ),
+            (
+                "diff-files-visible",
+                "Show",
+                FileRail::Visible,
+                "Keep the file rail visible",
+            ),
+        ]
+        .into_iter()
+        .map(|(key, caption, mode, help)| {
+            choice(
+                key,
+                caption,
+                s.review.display.file_rail() == mode,
+                move |s, tx| {
+                    if s.review.display.file_rail() == mode {
+                        return;
+                    }
+                    let was_visible = s.review.show_file_rail();
+                    let top = s.review.top_patch_line();
+                    s.review.display.set_file_rail(mode);
+                    CommandView::save_patch_display(s);
+                    if !was_visible && s.review.show_file_rail() {
+                        s.review.reveal_file(tx);
+                    }
+                    s.review.keep_patch_position(top, tx);
+                },
+            )
+            .help(help)
+        }),
+    )
+}
+
+fn agent_choices(s: &State) -> El {
+    use sizing::AgentPlacement::{Auto, Below, Beside};
+    choice_row(
+        "Agent",
+        [
+            (
+                "diff-agent-auto",
+                "Auto",
+                Auto,
+                "Place the agent beside the patch when there is room",
+            ),
+            (
+                "diff-agent-beside",
+                "Beside",
+                Beside,
+                "Place the agent beside the patch",
+            ),
+            (
+                "diff-agent-below",
+                "Below",
+                Below,
+                "Place the agent below the patch",
+            ),
+        ]
+        .into_iter()
+        .map(|(key, caption, placement, help)| {
+            choice(
+                key,
+                caption,
+                s.command.review_agent_placement() == placement,
+                move |s, tx| {
+                    sizing::set_agent_placement(s, placement, tx);
+                },
+            )
+            .help(help)
         }),
     )
 }
@@ -284,25 +405,7 @@ fn display(s: &State) -> El {
             menu_control("diff-wrap", "Wrap lines", r.display.wrap_lines, toggle_wrap),
             Some("W"),
         ),
-        option(
-            menu_control(
-                "diff-files-toggle",
-                r.display.file_rail().caption(),
-                r.display.file_rail() != FileRail::Auto,
-                |s, tx| {
-                    let was_visible = s.review.show_file_rail();
-                    let top = s.review.top_patch_line();
-                    s.review.display.cycle_file_rail();
-                    CommandView::save_patch_display(s);
-                    if !was_visible && s.review.show_file_rail() {
-                        s.review.reveal_file(tx);
-                    }
-                    s.review.keep_patch_position(top, tx);
-                },
-            )
-            .help("Cycle automatic, hidden, and visible"),
-            None,
-        ),
+        file_rail_choices(s),
     ];
     if r.show_file_rail()
         && r.selection_key().is_some()
@@ -323,17 +426,7 @@ fn display(s: &State) -> El {
         ));
     }
     if r.show_agent && !s.review_companions().is_empty() {
-        let placement = s.command.review_agent_placement();
-        controls.push(option(
-            menu_control(
-                "diff-agent-side",
-                placement.caption(),
-                placement != sizing::AgentPlacement::Auto,
-                sizing::cycle_agent_placement,
-            )
-            .help("Cycle automatic, beside, and below"),
-            None,
-        ));
+        controls.push(agent_choices(s));
     }
     if matches!(r.selection, Some(Selection::Local { ref scope, .. }) if !scope.is_untracked()) {
         let context = r.local_context;

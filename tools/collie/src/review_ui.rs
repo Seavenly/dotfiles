@@ -133,24 +133,6 @@ enum FileRail {
     Visible,
 }
 
-impl FileRail {
-    fn caption(self) -> &'static str {
-        match self {
-            Self::Auto => "File rail · Auto",
-            Self::Hidden => "File rail · Hidden",
-            Self::Visible => "File rail · Visible",
-        }
-    }
-
-    fn next(self) -> Self {
-        match self {
-            Self::Auto => Self::Hidden,
-            Self::Hidden => Self::Visible,
-            Self::Visible => Self::Auto,
-        }
-    }
-}
-
 #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
 pub(crate) struct PatchDisplay {
@@ -185,8 +167,7 @@ impl PatchDisplay {
         })
     }
 
-    fn cycle_file_rail(&mut self) {
-        let mode = self.file_rail().next();
+    fn set_file_rail(&mut self, mode: FileRail) {
         self.file_rail = Some(mode);
         self.show_files = mode != FileRail::Hidden;
     }

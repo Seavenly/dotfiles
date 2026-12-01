@@ -110,24 +110,6 @@ pub(crate) enum AgentPlacement {
     Below,
 }
 
-impl AgentPlacement {
-    pub(super) fn caption(self) -> &'static str {
-        match self {
-            Self::Auto => "Agent · Auto",
-            Self::Beside => "Agent · Beside",
-            Self::Below => "Agent · Below",
-        }
-    }
-
-    fn next(self) -> Self {
-        match self {
-            Self::Auto => Self::Beside,
-            Self::Beside => Self::Below,
-            Self::Below => Self::Auto,
-        }
-    }
-}
-
 pub(crate) const DEFAULT_TUICR_WIDTH: u16 = 520;
 const TUICR: Limits = Limits {
     edge: Edge::Right,
@@ -227,11 +209,15 @@ pub(super) fn agent_beside_patch(s: &State) -> bool {
     }
 }
 
-pub(super) fn cycle_agent_placement(s: &mut State, tx: &mut Tx) {
-    CommandView::set_review_agent_placement(s, s.command.review_agent_placement().next());
+pub(super) fn set_agent_placement(s: &mut State, placement: AgentPlacement, tx: &mut Tx) {
+    if s.command.review_agent_placement() == placement {
+        return;
+    }
+    let top = s.review.top_patch_line();
+    CommandView::set_review_agent_placement(s, placement);
     s.review.agent_split.cancel();
     s.review.companion_size.cancel();
-    s.review.reveal(tx);
+    s.review.keep_patch_position(top, tx);
 }
 
 pub(super) fn agent_width(s: &State) -> f32 {
