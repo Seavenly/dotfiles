@@ -57,6 +57,15 @@ pub(in crate::review_ui) fn copy_for_agent(s: &mut State, tx: &mut Tx, value: St
     );
 }
 
+fn copy_report_href(s: &mut State, tx: &mut Tx, (href, verified): (String, bool)) {
+    let message = if verified {
+        "Copied a report link with line verification"
+    } else {
+        "Copied a line-number link for the report"
+    };
+    copied(s, tx, href, message);
+}
+
 fn patch_source(r: &ReviewState) -> Option<String> {
     match r.selection.as_ref()? {
         #[cfg(target_os = "macos")]
@@ -425,6 +434,17 @@ impl LineAddress {
         }
     }
 
+    fn report_href(self, r: &ReviewState) -> Option<(String, bool)> {
+        let (path, number, line) = self.line(r)?;
+        crate::reports::pull_line_href(
+            r.selection_key()?,
+            path,
+            number,
+            self.old,
+            line.source_text(),
+        )
+    }
+
     fn worktree_line(self, r: &ReviewState) -> Option<(&str, u32, &str)> {
         if self.old || r.worktree_editor_target().is_none() {
             return None;
@@ -543,6 +563,9 @@ impl LineAddress {
                 if s.review.can_copy_line_context() {
                     menu = menu.item(PopupItem::new("agent-context", "Copy line for agent"));
                 }
+                if self.report_href(&s.review).is_some() {
+                    menu = menu.item(PopupItem::new("copy-report-link", "Copy link for report"));
+                }
                 if self.worktree_line(&s.review).is_some() {
                     menu = menu.item(PopupItem::new("open-editor", "Open in editor"));
                 }
@@ -562,6 +585,11 @@ impl LineAddress {
                     }
                     Some("agent-context") => {
                         self.copy_context(s, tx);
+                    }
+                    Some("copy-report-link") => {
+                        if let Some(link) = self.report_href(&s.review) {
+                            copy_report_href(s, tx, link);
+                        }
                     }
                     Some("open-editor") => {
                         self.open_in_editor(s);
@@ -601,6 +629,22 @@ pub(in crate::review_ui) fn open_highlight_editor(s: &mut State) -> bool {
     s.review
         .highlight
         .is_some_and(|index| address.line(index, false).open_in_editor(s))
+}
+
+pub(in crate::review_ui) fn highlight_report_href(r: &ReviewState) -> Option<(String, bool)> {
+    let row = r.highlight?;
+    let file = FileAddress::current(r);
+    file.line(row, false)
+        .report_href(r)
+        .or_else(|| file.line(row, true).report_href(r))
+}
+
+pub(in crate::review_ui) fn copy_highlight_report_link(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(link) = highlight_report_href(&s.review) else {
+        return false;
+    };
+    copy_report_href(s, tx, link);
+    true
 }
 
 pub(in crate::review_ui) fn copy_highlight_hunk(s: &mut State, tx: &mut Tx) {

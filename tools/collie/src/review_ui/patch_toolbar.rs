@@ -540,6 +540,23 @@ fn copy(s: &State) -> Option<El> {
             Some("!"),
         ));
     }
+    if diff::highlight_report_href(r).is_some() {
+        controls.push(option(
+            menu_control(
+                "diff-copy-report-link",
+                "Copy link for report",
+                false,
+                |s, tx| {
+                    if diff::copy_highlight_report_link(s, tx) {
+                        s.review.patch_options_open = false;
+                        tx.focus_when_shown(s.review.patch_keyboard_target(), tx.by_keys());
+                    }
+                },
+            )
+            .help("Copy an HTML href to this PR line"),
+            None,
+        ));
+    }
     if diff::can_copy_linked_changes(r) {
         controls.push(option(
             menu_control("diff-copy-linked", "Copy linked changes", false, |s, tx| {

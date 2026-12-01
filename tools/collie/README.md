@@ -806,8 +806,13 @@ the same task report at your reading position. If the conversation moved,
 Collie follows the published report to its current terminal. Collie reloads
 the page if the source changed while you were in Review.
 
-Run `collie-hq report-patch-link` on the Rex host to generate the fragment.
-`--html` escapes it for an HTML `href` attribute.
+In a PR patch, right-click a line number and choose **Copy link for report**.
+The same action in **Patch options** uses the highlighted line. Paste the
+fragment into the report's HTML `href`. Collie includes short source lines
+for verification when the link opens. Longer lines use the line number.
+
+Run `collie-hq report-patch-link` on the Rex host to generate links for
+agents or scripts. `--html` escapes the fragment for an HTML `href` attribute.
 
 ```sh
 collie-hq report-patch-link 'owner/repository#42' 'src/parser.rs' \

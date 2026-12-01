@@ -8,7 +8,7 @@ use collie::{
     worker::Connection,
     worktree::{DiffScope, ReportPatch},
 };
-use percent_encoding::percent_decode_str;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use rune::Tx;
 
 use crate::State;
@@ -216,6 +216,44 @@ fn valid_line_text(text: &str) -> bool {
         && !text
             .chars()
             .any(|character| character.is_control() && character != '\t')
+}
+
+pub(super) fn pull_line_href(
+    pr: &str,
+    file: &str,
+    line: u32,
+    old: bool,
+    source: &str,
+) -> Option<(String, bool)> {
+    let pr = pull_reference(pr)?;
+    if line == 0 || !patch_path(file) {
+        return None;
+    }
+    const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+    let side = if old { "old" } else { "new" };
+    let mut fragment = format!(
+        "collie-review?pr={}&file={}&line={line}&side={side}",
+        utf8_percent_encode(&pr, COMPONENT),
+        utf8_percent_encode(file, COMPONENT),
+    );
+    if fragment.len() > PATCH_LINK_LIMIT {
+        return None;
+    }
+    let source = source.trim();
+    let verification = valid_line_text(source)
+        .then(|| utf8_percent_encode(source, COMPONENT).to_string())
+        .filter(|text| fragment.len() + "&text=".len() + text.len() <= PATCH_LINK_LIMIT);
+    let verified = verification.is_some();
+    if let Some(text) = verification {
+        fragment.push_str("&text=");
+        fragment.push_str(&text);
+    }
+    // The browser decodes the attribute's separators before parsing the fragment.
+    Some((format!("#{}", fragment.replace('&', "&amp;")), verified))
 }
 
 impl HunkLink {
@@ -432,6 +470,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(guarded.line_text.as_deref(), Some("a & b"));
+    }
+
+    #[test]
+    fn copied_pull_line_href_round_trips_through_the_report_parser() {
+        let (attribute, verified) =
+            super::pull_line_href("Org/Repo#42", "docs/café & v+%.md", 9, true, "\t a & b")
+                .unwrap();
+        assert!(verified);
+        assert!(attribute.contains("&amp;file=docs%2Fcaf%C3%A9%20%26%20v%2B%25.md"));
+        let fragment = attribute.trim_start_matches('#').replace("&amp;", "&");
+        let target = PatchLink::parse(&fragment).unwrap();
+        assert_eq!(target.patch, Patch::Pull("org/repo#42".into()));
+        assert_eq!(target.file, "docs/café & v+%.md");
+        assert_eq!(target.line, Some(9));
+        assert!(target.old);
+        assert_eq!(target.line_text.as_deref(), Some("a & b"));
+        let (long_line, verified) =
+            super::pull_line_href("org/repo#42", "src/example.rs", 1, false, &"x".repeat(321))
+                .unwrap();
+        assert!(!verified && !long_line.contains("&amp;text="));
+        assert!(super::pull_line_href("org/repo#42", "../outside", 1, false, "text").is_none());
     }
 
     #[test]

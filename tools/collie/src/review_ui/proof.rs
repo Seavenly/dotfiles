@@ -8562,6 +8562,15 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         copied("    12"),
         "Copy line text must preserve indentation and omit the diff sign"
     );
+    context_line(rt, "diff-old-line/2")?;
+    rt.resolve_popup(Some("copy-report-link"))
+        .context("Old-side line actions should offer a link for a report")?;
+    ensure!(
+        copied(
+            "#collie-review?pr=sample%2Falpha%231&amp;file=src%2Fa%20small%20b%20test.rs&amp;line=2&amp;side=old&amp;text=12"
+        ),
+        "The report link must preserve the PR, exact old side, line and verification text"
+    );
     screenshot(rt, &dir.join("03-review-native-split.png"))?;
     let action_reason = format!("review-status/{TEAM}/0");
     let reason_width = |rt: &Runtime<State>| {
