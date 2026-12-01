@@ -15,6 +15,10 @@ unsafe extern "C" {
     fn collie_html_hide();
     fn collie_html_set_covered(covered: c_int);
     fn collie_html_review_keys(active: c_int);
+    fn collie_html_request_outline(script: *const c_char) -> c_int;
+    fn collie_html_outline_ready() -> c_int;
+    fn collie_html_take_outline(buffer: *mut u8, capacity: usize) -> usize;
+    fn collie_html_show_section(script: *const c_char, heading: *const c_char);
     fn collie_html_capture_selection(script: *const c_char) -> c_int;
     fn collie_html_reveal_selection(
         script: *const c_char,
@@ -109,6 +113,7 @@ pub(super) enum Shortcut {
     ReviewFile,
     Shortcuts,
     ReportDrafts,
+    ReportOutline,
 }
 
 pub(super) fn shortcut() -> Option<Shortcut> {
@@ -123,6 +128,7 @@ pub(super) fn shortcut() -> Option<Shortcut> {
         8 => Some(Shortcut::ReviewFile),
         9 => Some(Shortcut::Shortcuts),
         10 => Some(Shortcut::ReportDrafts),
+        11 => Some(Shortcut::ReportOutline),
         _ => None,
     }
 }
@@ -210,6 +216,31 @@ fn selection_script() -> &'static CStr {
 
 pub(super) fn capture_selection() -> bool {
     unsafe { collie_html_capture_selection(selection_script().as_ptr()) != 0 }
+}
+
+pub(super) fn request_outline() -> bool {
+    unsafe { collie_html_request_outline(selection_script().as_ptr()) != 0 }
+}
+
+pub(super) fn take_outline() -> Option<Vec<super::outline::Heading>> {
+    if unsafe { collie_html_outline_ready() } == 0 {
+        return None;
+    }
+    let mut bytes = vec![0; 48 * 1024];
+    let length = unsafe { collie_html_take_outline(bytes.as_mut_ptr(), bytes.len()) };
+    let mut headings: Vec<super::outline::Heading> =
+        serde_json::from_slice(bytes.get(..length)?).unwrap_or_default();
+    headings.retain(super::outline::Heading::valid);
+    headings.truncate(64);
+    Some(headings)
+}
+
+pub(super) fn show_section(heading: &super::outline::Heading) {
+    if let Ok(json) = serde_json::to_vec(heading)
+        && let Ok(json) = CString::new(json)
+    {
+        unsafe { collie_html_show_section(selection_script().as_ptr(), json.as_ptr()) };
+    }
 }
 
 pub(super) fn take_selection() -> Option<ReportSelection> {

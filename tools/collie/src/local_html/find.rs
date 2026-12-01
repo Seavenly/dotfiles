@@ -16,6 +16,7 @@ pub(super) struct Find {
 }
 
 pub(super) fn open(s: &mut State, tx: &mut Tx) {
+    super::outline::close(s);
     let find = s.html.find.get_or_insert_with(Find::default);
     find.query.set_selection(0, find.query.text.len());
     tx.focus_when_shown(INPUT, true);

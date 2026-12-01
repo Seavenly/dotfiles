@@ -1776,6 +1776,83 @@ fn prove_report_browser_chain(
             }),
             "An untitled appendix needs a readable filename"
         );
+        let outline_json = receipt.with_extension("outline-json");
+        let outline_jump = receipt.with_extension("outline-jump");
+        std::fs::write(
+            &outline_json,
+            serde_json::to_vec(&serde_json::json!([
+                {"index": 0, "level": 1, "title": "Summary"},
+                {"index": 1, "level": 2, "title": "Changes to routes"},
+                {"index": 3, "level": 3, "title": "Test results"},
+                {"index": 17, "level": 2, "title": "Test results"},
+                {"index": 2050, "level": 2, "title": "Out-of-range heading"}
+            ]))?,
+        )?;
+        std::fs::write(receipt.with_extension("shortcut"), "11")?;
+        for _ in 0..5 {
+            step(rt);
+        }
+        ensure!(
+            rt.find("report-outline-query").is_some()
+                && rt.find("report-outline-heading/2050").is_none(),
+            "The native outline shortcut should open a bounded list of sections"
+        );
+        rt.paste("results");
+        step(rt);
+        ensure!(
+            rt.find("report-outline-heading/0").is_none()
+                && rt.find("report-outline-heading/3").is_some()
+                && rt.find("report-outline-heading/17").is_some()
+        );
+        rt.key(Key::Down.into());
+        step(rt);
+        let viewport = rt.window_viewport();
+        crate::proof::laptop_scale(rt, true);
+        crate::proof::visible_controls(
+            rt,
+            &[
+                "report-outline-query",
+                "report-outline-heading/17",
+                "report-outline-close",
+            ],
+        )?;
+        screenshot(rt, &dir.join("review-report-outline-laptop.png"))?;
+        rt.key(Key::Enter.into());
+        step(rt);
+        let selected: serde_json::Value = serde_json::from_slice(&std::fs::read(&outline_jump)?)?;
+        ensure!(
+            selected["index"] == 17
+                && selected["title"] == "Test results"
+                && rt.find("report-outline-query").is_none()
+                && crate::local_html::current_review_report_page(&rt.state).as_deref()
+                    == Some(APPENDIX),
+            "The outline should jump to the exact duplicate heading on the current page"
+        );
+        crate::proof::laptop_scale(rt, false);
+        rt.set_viewport(viewport, 1.0);
+        step(rt);
+        std::fs::write(receipt.with_extension("shortcut"), "3")?;
+        for _ in 0..3 {
+            step(rt);
+        }
+        rt.paste("report outline");
+        step(rt);
+        tap(rt, "palette-command/review-report-outline")?;
+        step(rt);
+        ensure!(rt.find("report-outline-query").is_some());
+        ensure!(open_page(rt, "index.html"));
+        wait(rt, crate::local_html::page_ready)?;
+        step(rt);
+        ensure!(
+            rt.find("report-outline-query").is_none(),
+            "Navigation should close the old outline"
+        );
+        ensure!(open_page(rt, APPENDIX));
+        wait(rt, crate::local_html::page_ready)?;
+        println!(
+            "PASS report outline searches and jumps to the exact heading, and closes on navigation"
+        );
+
         let quote = "The new route keeps the café parser deterministic.";
         let comment = "What does deterministic mean in this case?";
         let selection = receipt.with_extension("selection");

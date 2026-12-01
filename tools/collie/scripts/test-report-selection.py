@@ -19,7 +19,7 @@ def main(chromium, browser_flags):
 <p id="third">Keep this result.</p>
 <output id="result">WAITING</output>
 <script>
-const run = new Function("action", "span", "quote", "address", "marks", "paint", `SCRIPT_BODY`);
+const run = new Function("action", "span", "quote", "address", "marks", "paint", "heading", `SCRIPT_BODY`);
 const first = document.getElementById("first");
 const second = document.getElementById("second");
 const third = document.getElementById("third");
@@ -81,6 +81,22 @@ try {
     const shortened = JSON.parse(run("capture"));
     check(shortened.text.length === 8191 && shortened.span === null,
           "bound large selections without keeping a truncated surrogate or span");
+    document.body.insertAdjacentHTML("afterbegin",
+        '<h1>Report outline</h1><h2 hidden>Hidden heading</h2><h2>Common <b>finding</b></h2>');
+    document.body.insertAdjacentHTML("beforeend",
+        '<h2 id="other-heading">Common finding</h2><h3 aria-hidden="true">Decorative heading</h3>');
+    const headings = JSON.parse(run("outline", null, null, document.URL));
+    check(headings.map(({level, title}) => [level, title].join(" ")).join(",") ===
+          "1 Report outline,2 Common finding,2 Common finding", "scan visible document headings");
+    const target = document.getElementById("other-heading");
+    check(headings[1].index !== headings[2].index, "distinguish repeated headings");
+    check(!run("section", null, null, document.URL + "#old", null, null, headings[2]),
+          "ignore a stale document request");
+    check(!run("section", null, null, document.URL, null, null, {...headings[2], title: "Changed"}),
+          "check the selected heading");
+    window.scrollTo(0, 0);
+    check(run("section", null, null, document.URL, null, null, headings[2]), "jump to a heading");
+    check(target.getBoundingClientRect().top < window.innerHeight * 0.95, "show the correct heading");
     document.getElementById("result").textContent = "PASS";
 } catch (error) {
     document.getElementById("result").textContent = `FAIL ${error}`;
@@ -112,7 +128,7 @@ try {
         if result.returncode or '<output id="result">PASS</output>' not in result.stdout:
             rendered = next((line for line in result.stdout.splitlines() if "<output" in line), "")
             raise SystemExit(rendered or result.stderr)
-    print("PASS report ranges reopen the exact occurrence and preserve selection on mismatches")
+    print("PASS report ranges and heading jumps reopen the exact occurrence")
 
 
 if __name__ == "__main__":

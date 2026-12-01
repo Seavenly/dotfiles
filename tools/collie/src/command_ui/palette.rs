@@ -126,6 +126,9 @@ impl Visit {
         match command {
             BACK_TO_REPORT => return self.matches_report(s),
             OPEN_AGENT_REPORT => return self.matches_agent_report(s),
+            REPORT_OUTLINE => {
+                return self.matches_workspace(s) && crate::local_html::outline::available(s);
+            }
             _ => {}
         }
         if matches!(command, FIND_IN_PATCH | GO_TO_PATCH_FILE | REVIEW_DRAFTS) {
@@ -139,6 +142,8 @@ impl Visit {
 const BACK_TO_REPORT: &str = "review-back-report";
 #[cfg(target_os = "macos")]
 const OPEN_AGENT_REPORT: &str = "review-agent-report";
+#[cfg(target_os = "macos")]
+const REPORT_OUTLINE: &str = "review-report-outline";
 const FIND_IN_PATCH: &str = "review-find-patch";
 const GO_TO_PATCH_FILE: &str = "review-go-file";
 const REVIEW_DRAFTS: &str = "review-local-drafts";
@@ -395,6 +400,18 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
                 patch_toolbar::go_to_file,
             ),
         ]);
+    }
+    #[cfg(target_os = "macos")]
+    if !s.show_notifications
+        && visit.matches_workspace(s)
+        && crate::local_html::outline::available(s)
+    {
+        commands.push(command(
+            REPORT_OUTLINE,
+            "Open report outline",
+            "find section heading overview appendix",
+            crate::local_html::outline::open,
+        ));
     }
     if s.review.open && !s.show_notifications && visit.matches_workspace(s) && drafts::count(s) > 0
     {

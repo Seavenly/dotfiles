@@ -40,6 +40,36 @@ if (action === "capture") {
     return JSON.stringify({ text, span });
 }
 
+if (action === "outline" || action === "section") {
+    if (document.URL !== address) return null;
+    const nodes = document.querySelectorAll("h1,h2,h3,h4,h5,h6");
+    const describe = (element, index) => {
+        if (!element || element.closest("[hidden],[aria-hidden=true]")
+            || !element.getClientRects().length || getComputedStyle(element).visibility !== "visible") {
+            return null;
+        }
+        const title = element.innerText.replace(/\s+/g, " ").trim()
+            .slice(0, 160).replace(/[\uD800-\uDBFF]$/, "");
+        return title ? {index, title, level: Number(element.tagName[1])} : null;
+    };
+    if (action === "outline") {
+        const headings = [];
+        for (let index = 0; index < Math.min(nodes.length, 2048) && headings.length < 64; index++) {
+            const entry = describe(nodes[index], index);
+            if (entry) headings.push(entry);
+        }
+        return JSON.stringify(headings);
+    }
+    if (!Number.isSafeInteger(heading?.index) || heading.index < 0 || heading.index >= 2048) {
+        return false;
+    }
+    const target = nodes[heading.index];
+    const current = describe(target, heading.index);
+    if (!current || current.level !== heading.level || current.title !== heading.title) return false;
+    target.scrollIntoView({behavior: "instant", block: "start", inline: "nearest"});
+    return true;
+}
+
 function savedRange(span) {
     const start = resolve(span?.start);
     const end = resolve(span?.end);

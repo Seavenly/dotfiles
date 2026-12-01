@@ -14,7 +14,8 @@ typedef NS_ENUM(int, HTMLStatus) {
 
 typedef NS_ENUM(int, BrowserShortcut) {
     BrowserNoShortcut, BrowserClose, BrowserBack, BrowserPalette, BrowserReload, BrowserFind,
-    BrowserReviewDiff, BrowserReviewComment, BrowserReviewFile, BrowserShortcuts, BrowserReportDrafts
+    BrowserReviewDiff, BrowserReviewComment, BrowserReviewFile, BrowserShortcuts, BrowserReportDrafts,
+    BrowserReportOutline
 };
 
 typedef NS_ENUM(int, FindStatus) {
@@ -47,6 +48,9 @@ static BOOL reviewKeys;
 static BOOL reviewPrefix;
 static BOOL proofReloaded;
 static NSUInteger generation;
+static NSUInteger outlineRequest;
+static NSData *pendingOutline;
+static BOOL outlineReady;
 static HTMLStatus status;
 static NSUInteger findRequest;
 static FindStatus findStatus;
@@ -92,13 +96,18 @@ static NSEvent *handleBrowserKey(NSEvent *event) {
     } else if (reportID && mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift) &&
                [key.lowercaseString isEqualToString:@"d"]) {
         shortcut = BrowserReportDrafts;
+    } else if (reviewKeys && reportID &&
+               mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift) &&
+               [key.lowercaseString isEqualToString:@"o"]) {
+        shortcut = BrowserReportOutline;
     } else if (reviewKeys && mods == NSEventModifierFlagCommand &&
                [key.lowercaseString isEqualToString:@"p"]) {
         shortcut = BrowserReviewFile;
     }
     if (shortcut == BrowserNoShortcut) return event;
     if (!event.isARepeat) {
-        if (shortcut == BrowserFind || shortcut == BrowserPalette || shortcut == BrowserReportDrafts) {
+        if (shortcut == BrowserFind || shortcut == BrowserPalette || shortcut == BrowserReportDrafts ||
+            shortcut == BrowserReportOutline) {
             [event.window makeFirstResponder:host];
         }
         pendingShortcut = shortcut;
@@ -146,6 +155,9 @@ static void present(HTMLStatus next) {
         pendingMarkedDraft = -1;
         paintedDraftCount = 0;
         draftPaintToken = nil;
+        outlineRequest++;
+        outlineReady = NO;
+        pendingOutline = nil;
     }
     BOOL changed = status != next;
     status = next;
@@ -596,6 +608,60 @@ int collie_html_take_selection(uint8_t *buffer, size_t capacity) {
 static id selectionJSON(const char *value) {
     NSData *encoded = [NSData dataWithBytes:value length:strlen(value)];
     return [NSJSONSerialization JSONObjectWithData:encoded options:0 error:NULL];
+}
+
+int collie_html_request_outline(const char *source) {
+    if (!source || status != HTMLReady || !reportID || !reviewKeys || !isAllowedPage(web.URL)) {
+        return 0;
+    }
+    NSString *script = [NSString stringWithUTF8String:source];
+    if (!script) return 0;
+    NSUInteger request = ++outlineRequest;
+    pendingOutline = nil;
+    outlineReady = NO;
+    WKWebView *requestedView = web;
+    NSURL *expectedPage = web.URL;
+    [requestedView callAsyncJavaScript:script
+                            arguments:@{@"action": @"outline", @"address": expectedPage.absoluteString}
+                              inFrame:nil
+                       inContentWorld:WKContentWorld.defaultClientWorld
+                    completionHandler:^(id result, NSError *error) {
+        if (request != outlineRequest || web != requestedView || status != HTMLReady ||
+            !reportID || !reviewKeys || !samePage(web.URL, expectedPage)) return;
+        if (!error && [result isKindOfClass:NSString.class]) {
+            pendingOutline = [result dataUsingEncoding:NSUTF8StringEncoding];
+        }
+        outlineReady = YES;
+        if (wakeCollie) wakeCollie();
+    }];
+    return 1;
+}
+
+int collie_html_outline_ready(void) {
+    return outlineReady;
+}
+
+size_t collie_html_take_outline(uint8_t *buffer, size_t capacity) {
+    if (!outlineReady) return 0;
+    outlineReady = NO;
+    size_t count = pendingOutline.length <= capacity ? pendingOutline.length : 0;
+    if (count) [pendingOutline getBytes:buffer length:count];
+    pendingOutline = nil;
+    return count;
+}
+
+void collie_html_show_section(const char *source, const char *headingJSON) {
+    if (!source || !headingJSON || status != HTMLReady || !reportID || !reviewKeys ||
+        !visible || covered || !isAllowedPage(web.URL)) return;
+    NSString *script = [NSString stringWithUTF8String:source];
+    id heading = selectionJSON(headingJSON);
+    if (!script || ![heading isKindOfClass:NSDictionary.class]) return;
+    [web callAsyncJavaScript:script
+                  arguments:@{@"action": @"section", @"heading": heading,
+                              @"address": web.URL.absoluteString}
+                    inFrame:nil
+             inContentWorld:WKContentWorld.defaultClientWorld
+          completionHandler:nil];
 }
 
 void collie_html_reveal_selection(const char *source, const char *spanJSON, const char *quoted) {

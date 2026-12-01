@@ -1397,7 +1397,8 @@ draft stays selected. **P** prepares a saved question in its original
 conversation. Press **Enter** in the agent terminal to send it. Press **/** to filter by
 file, quote, note, type, or conversation.
 Use **Drafts** or **Command-Shift-D** in the report to return to an existing
-comment.
+comment. **Command-Shift-O** opens the report outline. Type to filter the
+headings, then use **Up/Down** and **Enter** to jump to a section.
 **Open Review drafts** in the command palette also works from either view.
 **Go to quote** brings the original highlighted passage back into view in
 the patch or its report page. In split view, Collie scrolls the quoted line

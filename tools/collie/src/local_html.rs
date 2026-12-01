@@ -13,6 +13,7 @@ use crate::{
 
 mod find;
 mod native;
+pub(crate) mod outline;
 pub(crate) use native::ReportSelection;
 use native::{Shortcut, Status};
 
@@ -28,6 +29,7 @@ pub(super) struct View {
     status: Status,
     link_error: Option<PatchLinkError>,
     find: Option<find::Find>,
+    outline: Option<outline::Outline>,
     focus_request: Option<FocusRequest>,
     selection_request: Option<ReportSelectionRequest>,
     quote_jump: Option<QuoteJump>,
@@ -147,6 +149,7 @@ impl View {
             self.status = Status::Empty;
             self.link_error = None;
             self.find = None;
+            self.outline = None;
             self.focus_request = None;
             self.selection_request = None;
             self.quote_jump = None;
@@ -165,6 +168,7 @@ impl View {
                 self.parked_report = Some(report);
                 self.link_error = None;
                 self.find = None;
+                self.outline = None;
                 self.focus_request = None;
                 self.selection_request = None;
                 self.quote_jump = None;
@@ -240,7 +244,7 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if event.key == Key::Escape && event.mods == Default::default() {
-        if !tx.key_repeat() {
+        if !tx.key_repeat() && !outline::dismiss(s, tx) {
             find::escape(s, tx);
         }
         return true;
@@ -252,6 +256,8 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             Some(comment_selection)
         } else if pressed('d') {
             Some(open_report_drafts)
+        } else if s.html.in_review() && pressed('o') {
+            Some(outline::open)
         } else {
             None
         };
@@ -658,6 +664,7 @@ fn show_bound_report(s: &mut State, binding: Binding, placement: Placement) {
         source
     };
     find::close(s);
+    outline::close(s);
     s.html.mode = Mode::Task(Report {
         binding,
         title,
@@ -832,7 +839,9 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     match native::shortcut() {
         Some(Shortcut::Close) => {
-            find::escape(s, tx);
+            if !outline::dismiss(s, tx) {
+                find::escape(s, tx);
+            }
             return true;
         }
         Some(Shortcut::Back) => {
@@ -847,6 +856,10 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         Some(Shortcut::ReviewFile) => return crate::review_ui::files::toggle(s, tx),
         Some(Shortcut::ReportDrafts) => {
             open_report_drafts(s, tx);
+            return true;
+        }
+        Some(Shortcut::ReportOutline) => {
+            outline::open(s, tx);
             return true;
         }
         Some(Shortcut::Shortcuts) => {
@@ -887,6 +900,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.html.link_error = None;
     }
     let find_changed = find::poll(s);
+    let outline_changed = outline::poll(s);
     let marked_draft = poll_marked_draft(s, tx);
     let selected = poll_selection(s, tx);
     let jumped = poll_quote_jump(s, tx);
@@ -896,6 +910,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         || status_changed
         || caption_changed
         || find_changed
+        || outline_changed
         || link_available
         || selected
         || marked_draft
@@ -1165,6 +1180,7 @@ pub(super) fn view(s: &State) -> El {
                 ),
         )
         .children(view.find.as_ref().map(find::bar))
+        .children(view.outline.as_ref().map(outline::view))
         .children(view.link_error.map(|error| {
             text(error.message())
                 .font(font(12.0, 500.0))
