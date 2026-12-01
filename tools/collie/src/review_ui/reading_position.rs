@@ -340,6 +340,7 @@ impl Position {
             };
             r.highlight = None;
             r.visible_rows = 0..0;
+            r.visible_context = None;
             r.message = Some(if fallback.is_some() {
                 "The previously viewed file has no changes in this patch.".into()
             } else {

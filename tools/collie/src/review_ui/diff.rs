@@ -1200,6 +1200,7 @@ fn file_header(s: &State, index: usize) -> El {
 fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
     let r = &s.review;
     let revision = r.patch_revision;
+    let gaps_revision = r.gaps.revision();
     let split = r.split();
     let sideways = fit(r) == Fit::Scroll;
     let cell = if sideways {
@@ -1331,29 +1332,40 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
                 .on_visible_rows(move |s: &mut State, rows| {
                     let r = &mut s.review;
                     if r.patch_revision != revision
+                        || r.gaps.revision() != gaps_revision
                         || r.patch_scroll_height == 0.0
                         || r.split() != split
                     {
                         return false;
                     }
+                    let context = visibility.row(rows.start).and_then(|(file, display)| {
+                        let DisplayRow::Context { gap, tail, offset } = display? else {
+                            return None;
+                        };
+                        Some(context_gaps::Cursor {
+                            file,
+                            gap,
+                            number: r.gaps.line(file, gap, tail, offset)?.new?,
+                        })
+                    });
                     // A resize can put the preceding file just above the highlighted line.
                     if let Some((file, line)) = r.file().zip(r.highlight)
                         && let Some(visible) = visibility.visible_file(r.file, rows.clone())
                         && visible.contains(&file.row(line, split))
                     {
-                        return r.update_viewport_file(r.file, visible);
+                        return r.update_viewport_file(r.file, visible, context);
                     }
                     if let Some(file) = r.file()
                         && let Some(row) = r.context_position(&r.patch_rows(file))
                         && visibility.contains_row(r.file, row, &rows)
                         && let Some(visible) = visibility.visible_file(r.file, rows.clone())
                     {
-                        return r.update_viewport_file(r.file, visible);
+                        return r.update_viewport_file(r.file, visible, context);
                     }
                     let Some((file, visible)) = visibility.visible(rows) else {
                         return false;
                     };
-                    r.update_viewport_file(file, visible)
+                    r.update_viewport_file(file, visible, context)
                 }),
         ),
     )

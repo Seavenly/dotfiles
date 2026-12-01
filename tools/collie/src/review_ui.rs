@@ -412,6 +412,7 @@ pub struct ReviewState {
     file_epoch: u64,
     highlight: Option<usize>,
     visible_rows: std::ops::Range<usize>,
+    visible_context: Option<context_gaps::Cursor>,
     pub(crate) display: PatchDisplay,
     finder: diff::Finder,
     patch_options_open: bool,
@@ -527,6 +528,7 @@ impl Default for ReviewState {
             file_epoch: 0,
             highlight: None,
             visible_rows: 0..0,
+            visible_context: None,
             display: PatchDisplay::default(),
             finder: diff::Finder::default(),
             patch_options_open: false,
@@ -1171,9 +1173,22 @@ impl ReviewState {
             .flatten()
     }
 
+    fn top_context(&self) -> Option<context_gaps::Cursor> {
+        self.visible_context.filter(|cursor| {
+            cursor.file == self.file
+                && self.shows_patch_context(cursor.file)
+                && self
+                    .gaps
+                    .line_by_number(cursor.file, cursor.gap, cursor.number)
+                    .is_some()
+        })
+    }
+
     fn keep_patch_position(&self, line: Option<usize>, tx: &mut Tx) {
         if self.highlight.is_some() || self.context_cursor().is_some() {
             self.reveal(tx);
+        } else if let Some(cursor) = self.top_context() {
+            tx.scroll_key_to(cursor.key(), 0.0);
         } else if self.has_continuous_files() {
             if let Some((file, line)) = self.file().zip(line) {
                 tx.scroll_key_to(diff_key(self.file, file.row(line, self.split())), 0.0);
@@ -1189,7 +1204,12 @@ impl ReviewState {
         }
     }
 
-    fn update_viewport_file(&mut self, index: usize, visible: std::ops::Range<usize>) -> bool {
+    fn update_viewport_file(
+        &mut self,
+        index: usize,
+        visible: std::ops::Range<usize>,
+        context: Option<context_gaps::Cursor>,
+    ) -> bool {
         let changed = self.file != index;
         if changed {
             self.file = index;
@@ -1202,6 +1222,7 @@ impl ReviewState {
             self.poll_syntax();
         }
         self.visible_rows = visible;
+        self.visible_context = context.filter(|cursor| cursor.file == index);
         changed
     }
 
@@ -1219,6 +1240,7 @@ impl ReviewState {
             self.thread_preview = None;
             self.local_comments.file_changed();
             self.visible_rows = 0..0;
+            self.visible_context = None;
             self.message = None;
             self.reveal_file(tx);
             self.poll_syntax();
@@ -3000,6 +3022,7 @@ impl State {
         self.review.thread_preview = None;
         self.review.highlight = None;
         self.review.visible_rows = 0..0;
+        self.review.visible_context = None;
         self.review.patch_revision = self.review.patch_revision.wrapping_add(1);
         thread_marks::sync(&mut self.review);
         if self.review.focus.is_none()
@@ -3028,6 +3051,7 @@ impl State {
             group.indices.first().copied().unwrap_or(diff.files.len())
         });
         self.review.visible_rows = 0..0;
+        self.review.visible_context = None;
         self.review.highlight = None;
         self.review.message = None;
         if let Some(focus) = self.review.focus.take() {

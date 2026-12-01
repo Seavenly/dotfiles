@@ -157,6 +157,39 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
         line(&rt.state, 2, false, 0, 134) && line(&rt.state, 2, false, 66, 200),
         "Trailing expansion did not finish at EOF"
     );
+    let reading_key = super::diff::context_line_key(index, 1, 107);
+    let context_offset = |rt: &Runtime<State>| -> Option<f32> {
+        let (patch, _) = rt.presented(super::diff::SCROLL)?;
+        let (line, _) = rt.presented(&reading_key)?;
+        Some(line[1] - patch[1])
+    };
+    rt.update(|s, tx| {
+        s.review.highlight = None;
+        s.review.gaps.cursor = None;
+        tx.scroll_key_to(&reading_key, 0.0);
+    });
+    step(rt);
+    let before = context_offset(rt).context("Expanded line after scrolling")?;
+    ensure!(
+        before.abs() < 3.0,
+        "The expanded line should start at the top: {before}"
+    );
+    tap_patch_option(rt, "diff-layout-split")?;
+    ensure!(
+        rt.state.review.split()
+            && rt.state.review.context_cursor().is_none()
+            && context_offset(rt).is_some_and(|after| (after - before).abs() < 3.0),
+        "Choosing Split should keep the same expanded line under the top of the viewport: {before} to {:?}",
+        context_offset(rt)
+    );
+    screenshot(rt, &dir.join("context-reading-position-split.png"))?;
+    tap_patch_option(rt, "diff-layout-stacked")?;
+    ensure!(
+        !rt.state.review.split()
+            && context_offset(rt).is_some_and(|after| (after - before).abs() < 3.0),
+        "Returning to Stacked should restore the same expanded reading position"
+    );
+    println!("PASS changing patch layout keeps the first visible expanded context line");
     let last_before_gap = rt
         .state
         .review
