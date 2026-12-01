@@ -22,6 +22,7 @@ unsafe extern "C" {
         quote: *const c_char,
     );
     fn collie_html_mark_drafts(script: *const c_char, marks: *const c_char);
+    fn collie_html_take_marked_draft() -> c_int;
     fn collie_html_selection_ready() -> c_int;
     fn collie_html_take_selection(buffer: *mut u8, capacity: usize) -> c_int;
     fn collie_html_park();
@@ -235,6 +236,19 @@ pub(super) fn reveal_selection(span: &crate::reports::Span, quote: &str) {
         unsafe {
             collie_html_reveal_selection(selection_script().as_ptr(), span.as_ptr(), quote.as_ptr())
         };
+    }
+}
+
+pub(super) enum MarkedDraft {
+    One(usize),
+    Overlap,
+}
+
+pub(super) fn take_marked_draft() -> Option<MarkedDraft> {
+    match unsafe { collie_html_take_marked_draft() } {
+        -2 => Some(MarkedDraft::Overlap),
+        index @ 0..=127 => Some(MarkedDraft::One(index as usize)),
+        _ => None,
     }
 }
 

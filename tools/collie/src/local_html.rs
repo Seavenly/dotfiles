@@ -779,6 +779,7 @@ fn mark_report_drafts(s: &mut State) {
         page,
         &page_revision,
     ));
+    s.html.marked_drafts = Some(revision);
 }
 
 fn refresh_page_caption(s: &mut State) -> bool {
@@ -878,6 +879,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.html.link_error = None;
     }
     let find_changed = find::poll(s);
+    let marked_draft = poll_marked_draft(s, tx);
     let selected = poll_selection(s, tx);
     let jumped = poll_quote_jump(s, tx);
     mark_report_drafts(s);
@@ -888,6 +890,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         || find_changed
         || link_available
         || selected
+        || marked_draft
         || jumped
 }
 
@@ -899,20 +902,74 @@ pub(crate) fn close_report_label(s: &State) -> &'static str {
     }
 }
 
-fn open_report_drafts(s: &mut State, tx: &mut Tx) {
-    if s.html.in_review() {
-        crate::review_ui::drafts::list(s, tx);
-        return;
-    }
-    if let Some(binding) = s.html.task_binding().cloned()
-        && let Some(destination) = comment_destination(s, &binding)
-    {
-        if let CommentDestination::Command { key, owner, .. } = destination
-            && !s.open_report_for_comment(&binding, key, owner.as_deref(), tx)
-        {
-            return;
+fn enter_report_for_drafts(s: &mut State, binding: &Binding, tx: &mut Tx) -> bool {
+    match comment_destination(s, binding) {
+        Some(CommentDestination::Review { .. }) => true,
+        Some(CommentDestination::Command { key, owner, .. }) => {
+            s.open_report_for_comment(binding, key, owner.as_deref(), tx)
         }
+        None => false,
+    }
+}
+
+fn open_report_drafts(s: &mut State, tx: &mut Tx) {
+    if s.html.in_review()
+        || s.html
+            .task_binding()
+            .cloned()
+            .is_some_and(|binding| enter_report_for_drafts(s, &binding, tx))
+    {
         crate::review_ui::drafts::list(s, tx);
+    }
+}
+
+fn poll_marked_draft(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(mark) = native::take_marked_draft() else {
+        return false;
+    };
+    if covered(s)
+        || !page_ready(s)
+        || s.html.marked_drafts != Some((page_epoch(), s.review.draft_revision()))
+    {
+        return false;
+    }
+    let Some(binding) = s
+        .html
+        .task_binding()
+        .filter(|binding| binding.current(s))
+        .cloned()
+    else {
+        return false;
+    };
+    let (Some(report), Some(url), Some(revision)) = (
+        reports::published(s, &binding.target),
+        native::page_url(),
+        native::page_revision(),
+    ) else {
+        return false;
+    };
+    let Some(page) = report_page(&binding, &url) else {
+        return false;
+    };
+    let anchor =
+        |index| crate::review_ui::drafts::report_mark_anchor(s, report, page, &revision, index);
+    let picked = match mark {
+        native::MarkedDraft::One(index) => anchor(index),
+        native::MarkedDraft::Overlap => anchor(1),
+    };
+    let Some(picked) = picked else {
+        return false;
+    };
+    if !enter_report_for_drafts(s, &binding, tx) {
+        return false;
+    }
+    s.html.selection_request = None;
+    match mark {
+        native::MarkedDraft::One(_) => crate::review_ui::drafts::edit_report_mark(s, picked, tx),
+        native::MarkedDraft::Overlap => {
+            crate::review_ui::drafts::list(s, tx);
+            true
+        }
     }
 }
 
@@ -1063,6 +1120,7 @@ pub(super) fn view(s: &State) -> El {
         controls = controls.child(
             button("report-notes", "Drafts", open_report_drafts)
                 .press_on_return()
+                .help("Option-click a marked passage to open its saved draft")
                 .shortcut_hint("Command-Shift-D")
                 .h(28.0),
         );

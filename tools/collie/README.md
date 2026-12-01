@@ -1402,8 +1402,10 @@ comment.
 **Open Review drafts** in the command palette also works from either view.
 **Go to quote** brings the original highlighted passage back into view in
 the patch or its report page. Older drafts offer **Open report** to return to their source page.
-Current report drafts also mark the quoted passages on the page. If the
-page has changed, the local draft keeps your original quote and comment.
+Current report drafts mark the quoted passages on the page. **Option-click**
+a marked passage to open its saved draft. If marks overlap, Collie opens
+Drafts so you can choose. If the page has changed, the local draft keeps
+your original quote and comment.
 Working-tree drafts follow the task that opened the patch.
 Choose **Resume conversation** on an archived question to reopen its agent
 alongside the diff. **R** resumes the selected archived question from the

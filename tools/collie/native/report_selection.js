@@ -50,16 +50,40 @@ function savedRange(span) {
     return !range.collapsed && range.getClientRects().length ? range : null;
 }
 
+function trackDraftClicks(entries, paint) {
+    const channel = window.webkit?.messageHandlers?.collieDraft;
+    if (!channel) return;
+    const state = globalThis.collieDraftClickState ??= { listening: false };
+    state.entries = entries;
+    state.paint = paint;
+    if (state.listening) return;
+    state.listening = true;
+    document.addEventListener("click", event => {
+        if (!event.isTrusted || event.button !== 0 || !event.altKey || event.ctrlKey ||
+            event.metaKey || event.shiftKey || event.target.closest?.("a, button, input, select, textarea, summary")) {
+            return;
+        }
+        const { clientX: x, clientY: y } = event;
+        const hits = state.entries.filter(({ range }) => Array.from(range.getClientRects()).some(
+            rect => rect.left <= x && x < rect.right && rect.top <= y && y < rect.bottom
+        ));
+        if (!hits.length) return;
+        event.preventDefault();
+        channel.postMessage({ paint: state.paint, index: hits.length === 1 ? hits[0].index : null });
+    }, true);
+}
+
 if (new URL(address).href !== document.URL) return false;
 if (action === "mark") {
     if (!CSS.highlights || typeof Highlight !== "function" || !Array.isArray(marks)) return false;
     const name = "collie-review-drafts";
     const unspaced = text => text.replace(/\s+/g, "");
-    const ranges = marks.slice(0, 128).flatMap(({ span, quote }) => {
+    const entries = marks.slice(0, 128).flatMap(({ span, quote }, index) => {
         const range = savedRange(span);
-        return range && unspaced(range.toString()) === unspaced(quote) ? [range] : [];
+        return range && unspaced(range.toString()) === unspaced(quote) ? [{ index, range }] : [];
     });
-    if (!ranges.length) {
+    trackDraftClicks(entries, paint);
+    if (!entries.length) {
         CSS.highlights.delete(name);
         return true;
     }
@@ -72,7 +96,7 @@ if (action === "mark") {
         }`;
         document.head.append(style);
     }
-    CSS.highlights.set(name, new Highlight(...ranges));
+    CSS.highlights.set(name, new Highlight(...entries.map(mark => mark.range)));
     return true;
 }
 if (action !== "reveal") return false;

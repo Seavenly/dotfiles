@@ -19,7 +19,7 @@ def main(chromium, browser_flags):
 <p id="third">Keep this result.</p>
 <output id="result">WAITING</output>
 <script>
-const run = new Function("action", "span", "quote", "address", "marks", `SCRIPT_BODY`);
+const run = new Function("action", "span", "quote", "address", "marks", "paint", `SCRIPT_BODY`);
 const first = document.getElementById("first");
 const second = document.getElementById("second");
 const third = document.getElementById("third");

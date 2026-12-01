@@ -29,6 +29,10 @@ static NSString *reportID;
 static NSURL *localDocument;
 static NSMutableArray<NSURL *> *backPages;
 static WKNavigation *navigation;
+static int pendingMarkedDraft = -1;
+static NSUInteger paintedDraftCount;
+static uint64_t draftPaintEpoch;
+static NSString *draftPaintToken;
 static uint64_t pageEpoch;
 static NSData *pendingReviewLink;
 static BrowserShortcut pendingShortcut;
@@ -137,7 +141,12 @@ int collie_html_find_status(void) {
 }
 
 static void present(HTMLStatus next) {
-    if (next != HTMLReady) collie_html_cancel_find();
+    if (next != HTMLReady) {
+        collie_html_cancel_find();
+        pendingMarkedDraft = -1;
+        paintedDraftCount = 0;
+        draftPaintToken = nil;
+    }
     BOOL changed = status != next;
     status = next;
     updateVisibility();
@@ -208,10 +217,30 @@ static NSURL *reportAddress(NSURL *origin, NSURL *old) {
     return fresh.URL;
 }
 
-@interface LocalHTML : NSObject <WKNavigationDelegate>
+@interface LocalHTML : NSObject <WKNavigationDelegate, WKScriptMessageHandler>
 @end
 
 @implementation LocalHTML
+- (void)userContentController:(WKUserContentController *)controller
+      didReceiveScriptMessage:(WKScriptMessage *)message {
+    if (message.webView != web || !message.frameInfo.isMainFrame || !visible || covered ||
+        status != HTMLReady || !reportID || !paintedDraftCount || !isAllowedPage(web.URL) ||
+        !samePage(web.URL, page) || ![message.body isKindOfClass:NSDictionary.class]) return;
+    NSDictionary *body = message.body;
+    id token = body[@"paint"];
+    if (![token isKindOfClass:NSString.class] || ![token isEqualToString:draftPaintToken]) return;
+    id index = body[@"index"];
+    if (index == NSNull.null) {
+        pendingMarkedDraft = -2;
+    } else if ([index isKindOfClass:NSNumber.class] && [index integerValue] >= 0 &&
+               [index unsignedIntegerValue] < paintedDraftCount) {
+        pendingMarkedDraft = (int)[index unsignedIntegerValue];
+    } else {
+        return;
+    }
+    if (wakeCollie) wakeCollie();
+}
+
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
 decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     NSURL *url = action.request.URL;
@@ -429,13 +458,16 @@ void collie_html_attach(void *nativeView) {
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
     config.defaultWebpagePreferences.allowsContentJavaScript = NO;
+    delegate = [LocalHTML new];
+    [config.userContentController addScriptMessageHandler:delegate
+                                              contentWorld:WKContentWorld.defaultClientWorld
+                                                       name:@"collieDraft"];
     WKWebView *view = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:config];
     web = view;
     visible = NO;
     localView = NO;
     localDocument = nil;
     clearDocument();
-    delegate = [LocalHTML new];
     web.navigationDelegate = delegate;
     [host addSubview:web positioned:NSWindowAbove relativeTo:nil];
     if (keyMonitor) [NSEvent removeMonitor:keyMonitor];
@@ -463,6 +495,7 @@ void collie_html_set_covered(int value) {
     updateVisibility();
     if (covered) {
         pendingReviewLink = nil;
+        pendingMarkedDraft = -1;
         pendingShortcut = BrowserNoShortcut;
         if (visible) [host.window makeFirstResponder:host];
     }
@@ -475,6 +508,7 @@ void collie_html_park(void) {
     selectionReady = NO;
     visible = NO;
     pendingReviewLink = nil;
+    pendingMarkedDraft = -1;
     pendingShortcut = BrowserNoShortcut;
     web.hidden = YES;
     [host.window makeFirstResponder:host];
@@ -587,11 +621,21 @@ void collie_html_mark_drafts(const char *source, const char *marksJSON) {
     if (!script) return;
     id marks = selectionJSON(marksJSON);
     if (![marks isKindOfClass:NSArray.class]) return;
+    paintedDraftCount = MIN([(NSArray *)marks count], 128);
+    pendingMarkedDraft = -1;
+    draftPaintToken = [NSString stringWithFormat:@"%llu", (unsigned long long)++draftPaintEpoch];
     [web callAsyncJavaScript:script
-                  arguments:@{@"action": @"mark", @"address": web.URL.absoluteString, @"marks": marks}
+                  arguments:@{@"action": @"mark", @"address": web.URL.absoluteString,
+                              @"marks": marks, @"paint": draftPaintToken}
                     inFrame:nil
              inContentWorld:WKContentWorld.defaultClientWorld
           completionHandler:nil];
+}
+
+int collie_html_take_marked_draft(void) {
+    int index = pendingMarkedDraft;
+    pendingMarkedDraft = -1;
+    return index;
 }
 
 static size_t copyPageText(NSString *text, uint8_t *buffer, size_t capacity) {

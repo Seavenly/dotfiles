@@ -1836,6 +1836,49 @@ fn prove_report_browser_chain(
         wait(rt, |_| marked(APPENDIX, 1)).context("The saved quote was not marked on its page")?;
         let mark = std::fs::read_to_string(&draft_marks)?;
         ensure!(mark.contains(&serde_json::to_string(quote)?));
+        let mark_hit = receipt.with_extension("draft-hit");
+        std::fs::write(&mark_hit, "0")?;
+        wait(rt, crate::review_ui::drafts::open)
+            .context("The saved marker did not open its draft")?;
+        ensure!(
+            has_text(rt, quote)
+                && has_text(rt, comment)
+                && rt.find("review-draft-delete").is_some(),
+            "Selecting a marker should open the existing question at that exact quote"
+        );
+        tap(rt, "review-draft-cancel")?;
+
+        let another_quote = "The new route keeps the parser explicit.";
+        let another_comment = "Is the explicit route important here?";
+        std::fs::write(
+            receipt.with_extension("selection-json"),
+            serde_json::to_vec(&serde_json::json!({
+                "text": another_quote,
+                "span": {
+                    "start": {"path": [13, 0], "offset": 12},
+                    "end": {"path": [13, 2], "offset": 28},
+                },
+            }))?,
+        )?;
+        tap(rt, "report-comment")?;
+        wait(rt, crate::review_ui::drafts::open)?;
+        rt.paste(another_comment);
+        tap(rt, "review-draft-save")?;
+        wait(rt, |_| marked(APPENDIX, 2))?;
+        std::fs::write(&mark_hit, "-2")?;
+        wait(rt, crate::review_ui::drafts::open)
+            .context("Overlapping saved markers did not open Drafts")?;
+        ensure!(
+            has_text(rt, comment)
+                && has_text(rt, another_comment)
+                && rt.find("review-draft-input").is_none(),
+            "Overlapping marks should open the list so the user can pick either note"
+        );
+        tap(rt, "review-draft-edit/0")?;
+        tap(rt, "review-draft-delete")?;
+        tap(rt, "review-draft-close")?;
+        wait(rt, |_| marked(APPENDIX, 1))?;
+
         let layout = rt.state.command.review_agent_placement();
         let viewport = rt.window_viewport();
         let can_back = receipt.with_extension("can-go-back");
@@ -1907,6 +1950,13 @@ fn prove_report_browser_chain(
         ensure!(open_page(rt, "index.html"));
         wait(rt, crate::local_html::page_ready)?;
         wait(rt, |_| marked("index.html", 0)).context("Draft marks followed us to another page")?;
+        std::fs::write(&mark_hit, "0")?;
+        wait(rt, |_| !mark_hit.exists())?;
+        ensure!(!crate::review_ui::drafts::open(&rt.state));
+        println!(
+            "PASS report marker actions open the exact draft, show overlaps as a list, and stay scoped to their page"
+        );
+
         tap(rt, "report-notes")?;
         tap(rt, "review-draft-jump/0")?;
         wait(rt, crate::local_html::page_ready)?;

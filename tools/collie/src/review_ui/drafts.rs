@@ -305,40 +305,69 @@ pub(crate) fn has_report_notes(s: &State, id: &str) -> bool {
 }
 
 #[cfg(target_os = "macos")]
+fn report_notes_at<'a>(
+    s: &'a State,
+    report: &collie::hq::Report,
+    page: &str,
+    page_revision: &str,
+) -> impl Iterator<Item = (&'a Note, crate::reports::DraftMark<'a>)> {
+    s.command.review_drafts().0.iter().filter_map(move |note| {
+        if note.anchor.path != page {
+            return None;
+        }
+        let Excerpt::Report {
+            id,
+            text,
+            page_revision: saved,
+            modified,
+            revision,
+            span: Some(span),
+        } = note.anchor.excerpt.as_ref()?
+        else {
+            return None;
+        };
+        (id == &report.id
+            && saved.as_deref() == Some(page_revision)
+            && *modified == report.modified
+            && *revision == report.revision
+            && text.len() <= excerpt::MAX_EXCERPT
+            && span.bounded())
+        .then_some((note, crate::reports::DraftMark { span, quote: text }))
+    })
+}
+
+#[cfg(target_os = "macos")]
 pub(crate) fn report_marks<'a>(
     s: &'a State,
     report: &collie::hq::Report,
     page: &str,
     page_revision: &str,
 ) -> Vec<crate::reports::DraftMark<'a>> {
-    s.command
-        .review_drafts()
-        .0
-        .iter()
-        .filter_map(|note| {
-            if note.anchor.path != page {
-                return None;
-            }
-            let Excerpt::Report {
-                id,
-                text,
-                page_revision: saved,
-                modified,
-                revision,
-                span: Some(span),
-            } = note.anchor.excerpt.as_ref()?
-            else {
-                return None;
-            };
-            (id == &report.id
-                && saved.as_deref() == Some(page_revision)
-                && *modified == report.modified
-                && *revision == report.revision
-                && text.len() <= excerpt::MAX_EXCERPT
-                && span.bounded())
-            .then_some(crate::reports::DraftMark { span, quote: text })
-        })
+    report_notes_at(s, report, page, page_revision)
+        .map(|(_, mark)| mark)
         .collect()
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn report_mark_anchor(
+    s: &State,
+    report: &collie::hq::Report,
+    page: &str,
+    page_revision: &str,
+    index: usize,
+) -> Option<Anchor> {
+    report_notes_at(s, report, page, page_revision)
+        .nth(index)
+        .map(|(note, _)| note.anchor.clone())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn edit_report_mark(s: &mut State, anchor: Anchor, tx: &mut Tx) -> bool {
+    if !current_source(s, &anchor) {
+        return false;
+    }
+    edit(s, anchor, false, tx);
+    open(s)
 }
 
 pub(crate) fn open(s: &State) -> bool {
