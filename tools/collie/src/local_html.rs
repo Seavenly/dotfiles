@@ -579,6 +579,14 @@ pub(crate) fn visit_review_report_page(s: &mut State, path: &str) -> bool {
     true
 }
 
+pub(crate) fn find_in_review_page(s: &mut State, path: &str, query: &str, tx: &mut Tx) -> bool {
+    if !visit_review_report_page(s, path) {
+        return false;
+    }
+    find::open_query(s, query, tx);
+    true
+}
+
 pub(crate) fn reveal_report_selection(
     s: &mut State,
     path: &str,

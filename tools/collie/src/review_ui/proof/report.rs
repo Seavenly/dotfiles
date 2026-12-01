@@ -2028,7 +2028,26 @@ fn prove_report_browser_chain(
             "Preparing an earlier draft should keep its original quote and explain why it cannot be prepared"
         );
         tap(rt, "review-draft-cancel")?;
-        tap(rt, "review-draft-close")?;
+        ensure!(
+            rt.find("review-draft-find-report/0").is_some(),
+            "An earlier report quote should offer a search in the current page"
+        );
+        rt.key(Key::Text("o".into()).into());
+        step(rt);
+        let find_query = receipt.with_extension("find-query");
+        wait(rt, |_| {
+            std::fs::read_to_string(&find_query).ok().as_deref() == Some(quote)
+        })
+        .context("The current report search should use the exact earlier quotation")?;
+        ensure!(
+            crate::local_html::current_review_report_page(&rt.state).as_deref() == Some(APPENDIX)
+                && !crate::review_ui::drafts::open(&rt.state)
+                && rt.find("browser-find-input").is_some()
+                && !revealed_selection.exists(),
+            "The search should stay on the original appendix and avoid reviving the old mark"
+        );
+        screenshot(rt, &dir.join("report-search-earlier-draft.png"))?;
+        tap(rt, "browser-find-close")?;
         std::fs::write(&page_version, ORIGINAL)?;
         println!(
             "PASS saved quote markers belong to the exact report page and disappear when that page changes"

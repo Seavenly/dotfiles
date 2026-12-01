@@ -149,11 +149,16 @@ fn clipboard(note: &Note) -> String {
 }
 
 fn source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
-    if !jump(s, anchor, tx) {
-        let message = "The original source is unavailable. The draft keeps its text.";
-        navigation::set_feedback(s, message.into(), tx);
-        tx.announce(message, rune::LiveRegion::Polite);
+    if jump(s, anchor, tx) {
+        return;
     }
+    #[cfg(target_os = "macos")]
+    if super::find_in_current_report(s, anchor, tx) {
+        return;
+    }
+    let message = "The original source is unavailable. The draft keeps its text.";
+    navigation::set_feedback(s, message.into(), tx);
+    tx.announce(message, rune::LiveRegion::Polite);
 }
 
 fn run_action(s: &mut State, note: Note, action: ListKey, tx: &mut Tx) -> bool {
@@ -274,6 +279,23 @@ fn actions(s: &State, note: &Note, index: usize) -> El {
             .shortcut_hint("O"),
         );
     } else {
+        #[cfg(target_os = "macos")]
+        if anchor
+            .excerpt
+            .as_ref()
+            .and_then(|excerpt| excerpt.latest_report(s))
+            .is_some()
+        {
+            let anchor = anchor.clone();
+            controls = controls.child(
+                button(
+                    &format!("review-draft-find-report/{index}"),
+                    "Find in current report",
+                    move |s, tx| source(s, &anchor, tx),
+                )
+                .shortcut_hint("O"),
+            );
+        }
         if note.code_fingerprint.is_some() {
             let jump_anchor = anchor.clone();
             let (action, title, failure) = if anchor.hunk {

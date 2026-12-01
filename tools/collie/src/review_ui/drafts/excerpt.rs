@@ -119,9 +119,18 @@ impl Excerpt {
     }
 
     #[cfg(target_os = "macos")]
+    pub(super) fn latest_report(&self, s: &State) -> Option<crate::reports::Binding> {
+        let id = self.report_id()?;
+        let binding = crate::reports::Binding {
+            target: crate::reports::live_report_target(s, id)?.clone(),
+            id: id.to_owned(),
+        };
+        s.owns_review_report(&binding).then_some(binding)
+    }
+
+    #[cfg(target_os = "macos")]
     pub(super) fn report_binding(&self, s: &State, path: &str) -> Option<crate::reports::Binding> {
         let Self::Report {
-            id,
             modified,
             revision,
             page_revision,
@@ -130,13 +139,9 @@ impl Excerpt {
         else {
             return None;
         };
-        let binding = crate::reports::Binding {
-            target: crate::reports::live_report_target(s, id)?.clone(),
-            id: id.clone(),
-        };
-        (s.owns_review_report(&binding)
-            && crate::reports::published(s, &binding.target)
-                .is_some_and(|report| report.modified == *modified && report.revision == *revision)
+        let binding = self.latest_report(s)?;
+        (crate::reports::published(s, &binding.target)
+            .is_some_and(|report| report.modified == *modified && report.revision == *revision)
             && page_revision.as_ref().is_none_or(|saved| {
                 crate::local_html::displayed_report_page_revision(&binding, path)
                     .is_none_or(|shown| &shown == saved)

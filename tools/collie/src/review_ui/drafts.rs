@@ -1049,6 +1049,32 @@ fn reveal_report(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
         && excerpt.reveal(s, &anchor.path)
 }
 
+#[cfg(target_os = "macos")]
+fn find_in_current_report(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
+    let Some(excerpt) = anchor.excerpt.as_ref().filter(|_| matches_draft(s, anchor)) else {
+        return false;
+    };
+    let Some(binding) = excerpt.latest_report(s) else {
+        return false;
+    };
+    let query = excerpt
+        .text()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if query.is_empty() {
+        return false;
+    }
+    let position = SourcePosition::capture(s, anchor);
+    if (s.html.review_binding() != Some(&binding) && !s.show_report_in_review(binding, tx))
+        || !crate::local_html::find_in_review_page(s, &anchor.path, &query, tx)
+    {
+        return false;
+    }
+    SourcePosition::close_panel(s, position);
+    true
+}
+
 fn open_conversation(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
     if !matches_draft(s, anchor) {
         return;

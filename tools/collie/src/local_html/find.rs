@@ -21,6 +21,14 @@ pub(super) fn open(s: &mut State, tx: &mut Tx) {
     tx.focus_when_shown(INPUT, true);
 }
 
+pub(super) fn open_query(s: &mut State, query: &str, tx: &mut Tx) {
+    s.html.find = Some(Find {
+        query: TextEdit::new(query),
+        ..Find::default()
+    });
+    open(s, tx);
+}
+
 pub(super) fn close(s: &mut State) -> bool {
     if s.html.find.take().is_none() {
         return false;
