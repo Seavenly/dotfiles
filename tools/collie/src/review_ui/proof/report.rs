@@ -1854,6 +1854,32 @@ fn prove_report_browser_chain(
                     == Some(APPENDIX),
             "The outline should jump to the exact duplicate heading on the current page"
         );
+        let toggle_report = |rt: &mut Runtime<State>| {
+            let mut toggled = false;
+            rt.update(|s, tx| toggled = s.toggle_review_report(tx));
+            step(rt);
+            toggled
+        };
+        ensure!(toggle_report(rt) && !rt.state.html.in_review());
+        ensure!(toggle_report(rt));
+        wait(rt, crate::local_html::page_ready)?;
+        ensure!(
+            crate::local_html::current_review_report_page(&rt.state).as_deref() == Some(APPENDIX)
+        );
+        std::fs::write(receipt.with_extension("shortcut"), "11")?;
+        for _ in 0..4 {
+            step(rt);
+        }
+        ensure!(
+            rt.find("report-outline-heading/0").is_none()
+                && rt.elements().iter().any(|element| {
+                    element.key.as_deref() == Some("report-outline-heading/17")
+                        && element.item_selected
+                }),
+            "Reopening the same report outline should keep its filter and selected section"
+        );
+        rt.key(Key::Escape.into());
+        step(rt);
         crate::proof::laptop_scale(rt, false);
         rt.set_viewport(viewport, 1.0);
         step(rt);
@@ -1873,6 +1899,16 @@ fn prove_report_browser_chain(
             rt.find("report-outline-query").is_none(),
             "Navigation should close the old outline"
         );
+        std::fs::write(receipt.with_extension("shortcut"), "11")?;
+        for _ in 0..4 {
+            step(rt);
+        }
+        ensure!(
+            rt.find("report-outline-heading/0").is_some(),
+            "A new report page should start with its own unfiltered outline"
+        );
+        rt.key(Key::Escape.into());
+        step(rt);
         ensure!(open_page(rt, APPENDIX));
         wait(rt, crate::local_html::page_ready)?;
         println!(

@@ -30,6 +30,7 @@ pub(super) struct View {
     link_error: Option<PatchLinkError>,
     find: Option<find::Find>,
     outline: Option<outline::Outline>,
+    outline_memory: Option<outline::Memory>,
     focus_request: Option<FocusRequest>,
     selection_request: Option<ReportSelectionRequest>,
     quote_jump: Option<QuoteJump>,
@@ -150,6 +151,7 @@ impl View {
             self.link_error = None;
             self.find = None;
             self.outline = None;
+            self.outline_memory = None;
             self.focus_request = None;
             self.selection_request = None;
             self.quote_jump = None;
@@ -168,7 +170,9 @@ impl View {
                 self.parked_report = Some(report);
                 self.link_error = None;
                 self.find = None;
-                self.outline = None;
+                if let Some(outline) = self.outline.take() {
+                    self.outline_memory = Some(outline.memory(None));
+                }
                 self.focus_request = None;
                 self.selection_request = None;
                 self.quote_jump = None;
@@ -183,6 +187,7 @@ impl View {
 
     pub(super) fn discard_parked_report(&mut self) {
         if self.parked_report.take().is_some() {
+            self.outline_memory = None;
             native::clear();
         }
     }
@@ -900,7 +905,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.html.link_error = None;
     }
     let find_changed = find::poll(s);
-    let outline_changed = outline::poll(s);
+    let outline_changed = outline::poll(s, tx);
     let marked_draft = poll_marked_draft(s, tx);
     let selected = poll_selection(s, tx);
     let jumped = poll_quote_jump(s, tx);

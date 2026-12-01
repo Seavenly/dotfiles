@@ -1412,6 +1412,7 @@ filter by file, quote, note, type, or conversation.
 Use **Drafts** or **Command-Shift-D** in the report to return to an existing
 comment. **Command-Shift-O** opens the report outline. Filter by a heading
 or its parent, then use **Up/Down** and **Enter** to jump to a section.
+Reopening the outline on the same report page restores your filter and selection.
 **Open Review drafts** in the command palette also works from either view.
 **Go to quote** brings the original highlighted passage back into view in
 the patch or its report page. In split view, Collie scrolls the quoted line

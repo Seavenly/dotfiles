@@ -35,9 +35,31 @@ pub(super) struct Outline {
     headings: Option<Vec<Heading>>,
     query: TextEdit,
     selected: usize,
+    resume_heading: Option<u16>,
+}
+
+pub(super) struct Memory {
+    epoch: u64,
+    query: String,
+    heading: Option<u16>,
 }
 
 impl Outline {
+    pub(super) fn memory(&self, heading: Option<u16>) -> Memory {
+        let query = if self.query.text.len() <= 4096 {
+            self.query.text.clone()
+        } else {
+            String::new()
+        };
+        Memory {
+            epoch: self.epoch,
+            query,
+            heading: heading
+                .or_else(|| self.matches().nth(self.selected).map(|entry| entry.index))
+                .or(self.resume_heading),
+        }
+    }
+
     fn parent(&self, heading: &Heading) -> Option<&str> {
         self.headings
             .as_ref()?
@@ -116,11 +138,22 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
         return;
     }
     super::find::close(s);
+    let epoch = super::page_epoch();
+    let memory = s
+        .html
+        .outline_memory
+        .take()
+        .filter(|saved| saved.epoch == epoch);
+    let (query, resume_heading) = memory.map_or_else(
+        || (TextEdit::new(""), None),
+        |saved| (TextEdit::new(saved.query), saved.heading),
+    );
     s.html.outline = Some(Outline {
-        epoch: super::page_epoch(),
+        epoch,
         headings: None,
-        query: TextEdit::new(""),
+        query,
         selected: 0,
+        resume_heading,
     });
     tx.focus_when_shown(INPUT, true);
 }
@@ -130,14 +163,15 @@ pub(super) fn close(s: &mut State) -> bool {
 }
 
 pub(super) fn dismiss(s: &mut State, tx: &mut Tx) -> bool {
-    if !close(s) {
+    let Some(outline) = s.html.outline.take() else {
         return false;
-    }
+    };
+    s.html.outline_memory = Some(outline.memory(None));
     super::focus_returned_report(s, tx);
     true
 }
 
-pub(super) fn poll(s: &mut State) -> bool {
+pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(outline) = &s.html.outline else {
         return false;
     };
@@ -149,6 +183,17 @@ pub(super) fn poll(s: &mut State) -> bool {
         && let Some(headings) = native::take_outline()
     {
         outline.headings = Some(headings);
+        if let Some(index) = outline.resume_heading.take() {
+            let position = outline
+                .matches()
+                .enumerate()
+                .find(|(_, heading)| heading.index == index)
+                .map(|(position, heading)| (position, heading.key()));
+            if let Some((position, key)) = position {
+                outline.selected = position;
+                tx.scroll_into_view_in(LIST, key);
+            }
+        }
         return true;
     }
     false
@@ -167,7 +212,9 @@ fn jump(s: &mut State, index: u16, tx: &mut Tx) {
         return;
     };
     native::show_section(heading);
-    dismiss(s, tx);
+    s.html.outline_memory = Some(outline.memory(Some(index)));
+    close(s);
+    super::focus_returned_report(s, tx);
 }
 
 fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -226,6 +273,7 @@ pub(super) fn view(outline: &Outline) -> El {
         .on_input_change(|s: &mut State, tx| {
             if let Some(outline) = &mut s.html.outline {
                 outline.selected = 0;
+                outline.resume_heading = None;
                 tx.scroll_to_y(LIST, 0.0);
             }
         })
