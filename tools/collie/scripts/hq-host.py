@@ -3249,7 +3249,7 @@ def serve(root, port):
         server.next_reconcile = 0
         server.review = hq_review.Review(executable, root, observe_review)
         server.diff_context = hq_diff_context.Sources()
-        server.epic = hq_epic.Workspace(executable=executable)
+        server.epic = hq_epic.Workspace(executable=executable, state=root)
         server.repos = hq_repos.Repositories()
         server.background = hq_conversations.BackgroundInventory(
             lambda: read_claude_jobs(hq_conversations.config_dir("claude"))

@@ -38,6 +38,32 @@ def issue(value):
     return value if isinstance(value, str) and ISSUE.fullmatch(value) else None
 
 
+def frozen(value):
+    """A value read back from JSON as the tuples it was built from, so a saved signature
+    compares equal to the one a request makes."""
+    return tuple(frozen(item) for item in value) if isinstance(value, list) else value
+
+
+def load_json(path):
+    try:
+        data = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+    return data
+
+
+def save_json(path, data):
+    """Replace `path` whole, readable only by its owner, so a crash mid-write leaves the
+    previous copy and a cache of tracker titles stays private."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as handle:
+        json.dump(data, handle, separators=(",", ":"))
+    os.replace(temporary, path)
+
+
 @dataclass
 class Entry:
     evidence: object = None
@@ -47,17 +73,56 @@ class Entry:
 
 
 class Cache:
-    """One reader per source. Requests return the prior evidence while a read is in flight."""
+    """One reader per source. Requests return the prior evidence while a read is in flight.
 
-    def __init__(self, label, reader, ttl):
+    With a `store`, the evidence outlives HQ: a restart shows the last read at once and
+    refreshes it in the background, instead of waiting on a cold read."""
+
+    LIMIT = 16
+
+    def __init__(self, label, reader, ttl, store=None):
         self.label = label
         self.reader = reader
         self.ttl = ttl
+        self.store = store
         self.lock = threading.Lock()
         self.records = OrderedDict()
         self.jobs = OrderedDict()
         self.running = None
         self.thread = None
+        if store:
+            self.load()
+
+    def load(self):
+        rows = load_json(self.store)
+        now, wall = time.monotonic(), time.time()
+        for row in map(obj, rows if isinstance(rows, list) else []):
+            saved = row.get("at")
+            if type(saved) not in (int, float) or row.get("evidence") is None:
+                continue
+            warning = row.get("issue")
+            self.records[frozen(row.get("key"))] = Entry(
+                row["evidence"], warning if isinstance(warning, str) else None,
+                now - max(0.0, wall - saved), frozen(row.get("signature")),
+            )
+        while len(self.records) > self.LIMIT:
+            self.records.popitem(last=False)
+
+    def save(self):
+        """Write the records; the caller holds the lock."""
+        offset = time.time() - time.monotonic()
+        rows = [{"key": key, "evidence": entry.evidence, "issue": entry.issue,
+                 "at": entry.at + offset, "signature": entry.signature}
+                for key, entry in self.records.items() if entry.evidence is not None]
+        try:
+            save_json(self.store, rows)
+        except (OSError, TypeError, ValueError):
+            pass
+
+    def peek(self, key):
+        """The last evidence read for `key`, without asking for a newer read."""
+        with self.lock:
+            return self.records.get(key, Entry()).evidence
 
     def current(self, key, signature, force=False):
         with self.lock:
@@ -96,8 +161,10 @@ class Cache:
             with self.lock:
                 self.records[key] = Entry(evidence, warning, time.monotonic(), signature)
                 self.records.move_to_end(key)
-                while len(self.records) > 16:
+                while len(self.records) > self.LIMIT:
                     self.records.popitem(last=False)
+                if self.store:
+                    self.save()
                 self.running = None
 
 
@@ -273,6 +340,27 @@ class Jira:
             cursors.add(next_page)
             params["nextPageToken"] = next_page
 
+    def summaries(self, jql, deadline):
+        result = self.get("/rest/api/3/search/jql", {"jql": jql, "fields": "summary", "maxResults": 100},
+                          deadline)
+        rows = result.get("issues")
+        return {key: row for row in map(obj, rows if isinstance(rows, list) else [])
+                if (key := issue(row.get("key")))}
+
+    def titles(self, signature, _previous):
+        """Each epic's summary, in one search per 45 epics: what the Epic list names them by
+        before any of them is opened."""
+        keys = [key for key in signature if issue(key)]
+        deadline = time.monotonic() + 20
+        found = {}
+        for start in range(0, len(keys), 45):
+            rows = self.summaries(f"key in ({', '.join(keys[start:start + 45])})", deadline)
+            for key, row in rows.items():
+                summary = obj(row.get("fields")).get("summary")
+                if isinstance(summary, str) and summary.strip():
+                    found[key] = summary.strip()[:512]
+        return found, None
+
     def read(self, signature, _previous):
         key, recorded = signature
         if not issue(key) or any(not issue(story) for story in recorded):
@@ -309,19 +397,32 @@ class Jira:
 class AcliJira(Jira):
     """Jira through `acli`, the Atlassian CLI, on its own sign-in, as Herdr reads it: no
     token file to keep. `acli` searches return Jira's REST issue JSON but can't include
-    issue links, so each story's links come from a view of it, kept for LINKS_SECONDS."""
+    issue links, or the time an issue last changed, so each story's links come from a view
+    of it, which takes seconds. A view is kept until a JQL search on `updated` says the
+    story changed, since adding or removing a link changes it; with a `store` the views
+    outlive HQ."""
 
+    # How long a story's links are kept when the search for changed stories fails, and at
+    # most when it says the story hasn't changed.
     LINKS_SECONDS = 600
+    LINKS_KEEP_SECONDS = 7 * 86400
+    LINKS_LIMIT = 4000
     TIMEOUT_SECONDS = 45
 
-    def __init__(self, origin, executable="acli"):
+    def __init__(self, origin, executable="acli", store=None):
         super().__init__(origin, "", os.devnull)
         self.executable = executable
+        self.store = store
         self.links = {}
         self.links_lock = threading.Lock()
+        rows = load_json(store) if store else None
+        for key, row in (rows if isinstance(rows, dict) else {}).items():
+            row = obj(row)
+            if issue(key) and type(row.get("at")) in (int, float) and isinstance(row.get("links"), list):
+                self.links[key] = (row["at"], row["links"])
 
     @classmethod
-    def configured(cls):
+    def configured(cls, store=None):
         """An `acli` signed in to a Jira Cloud site, when `epic.json` in Collie's
         configuration directory says `{"jira": "acli"}`; else None."""
         try:
@@ -339,7 +440,7 @@ class AcliJira(Jira):
         except (OSError, subprocess.SubprocessError):
             return None
         site = re.search(r"Site:\s*([a-z0-9][a-z0-9-]*\.atlassian\.net)", result.stdout)
-        return cls(f"https://{site.group(1)}", executable) if result.returncode == 0 and site else None
+        return cls(f"https://{site.group(1)}", executable, store) if result.returncode == 0 and site else None
 
     def acli(self, *args):
         result = subprocess.run([self.executable, "jira", "workitem", *args, "--json"],
@@ -348,11 +449,12 @@ class AcliJira(Jira):
             raise ValueError(f"acli: {(result.stderr or result.stdout).strip()[:200]}")
         return json.loads(result.stdout)
 
-    def issue_links(self, key):
-        now = time.monotonic()
+    def issue_links(self, key, keep):
+        """The story's links: the kept view when `keep` says it still holds, else a new one."""
+        now = time.time()
         with self.links_lock:
             kept = self.links.get(key)
-        if kept and now - kept[0] < self.LINKS_SECONDS:
+        if kept and keep(now - kept[0]):
             return kept[1]
         try:
             links = obj(obj(self.acli("view", key, "--fields", "key,issuelinks")).get("fields")).get("issuelinks")
@@ -363,16 +465,64 @@ class AcliJira(Jira):
             self.links[key] = (now, links)
         return links
 
+    def changed(self, keys):
+        """The stories among `keys` that changed since their kept link views were read, from
+        one JQL search per 45 stories; None when Jira couldn't say."""
+        now = time.time()
+        with self.links_lock:
+            ages = [now - self.links[key][0] for key in keys if key in self.links]
+        if not ages:
+            return set()
+        # Relative minutes, so Jira's time zone for the user doesn't matter, with a margin
+        # for clocks and Jira's own indexing.
+        since = int(max(ages) // 60) + 2
+        found = set()
+        try:
+            for start in range(0, len(keys), 45):
+                batch = ", ".join(keys[start:start + 45])
+                # `--fields key` alone gives null rows, so ask for the summary too.
+                rows = self.acli("search", "--jql", f"key in ({batch}) AND updated >= -{since}m",
+                                 "--fields", "key,summary", "--paginate")
+                found |= {key for row in map(obj, rows if isinstance(rows, list) else [])
+                          if (key := issue(row.get("key")))}
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+        return found
+
+    def save_links(self):
+        with self.links_lock:
+            kept = sorted(self.links.items(), key=lambda item: item[1][0])[-self.LINKS_LIMIT:]
+            self.links = dict(kept)
+            rows = {key: {"at": at, "links": links} for key, (at, links) in kept}
+        try:
+            save_json(self.store, rows)
+        except (OSError, TypeError, ValueError):
+            pass
+
     def search(self, jql, deadline):
         found = self.acli("search", "--jql", jql, "--fields", "key,summary,status,labels", "--paginate")
         rows = {key: row for row in map(obj, found if isinstance(found, list) else [])
                 if (key := issue(row.get("key")))}
         if len(rows) > 500:
             raise ValueError("Jira returned more than 500 issues.")
+        changed = self.changed(list(rows))
+
+        def links(key):
+            if changed is None:
+                return self.issue_links(key, lambda age: age < self.LINKS_SECONDS)
+            return self.issue_links(key, lambda age: key not in changed and age < self.LINKS_KEEP_SECONDS)
+
         with ThreadPoolExecutor(6) as pool:
-            for key, links in zip(rows, pool.map(self.issue_links, rows)):
-                rows[key] = {**rows[key], "fields": {**obj(rows[key].get("fields")), "issuelinks": links}}
+            for key, found_links in zip(rows, pool.map(links, rows)):
+                rows[key] = {**rows[key], "fields": {**obj(rows[key].get("fields")), "issuelinks": found_links}}
+        if self.store:
+            self.save_links()
         return rows
+
+    def summaries(self, jql, _deadline):
+        found = self.acli("search", "--jql", jql, "--fields", "key,summary", "--paginate")
+        return {key: row for row in map(obj, found if isinstance(found, list) else [])
+                if (key := issue(row.get("key")))}
 
     def get(self, path, params, deadline):
         # Only the epic's own summary is read this way.

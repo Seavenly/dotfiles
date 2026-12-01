@@ -1744,6 +1744,13 @@ sign in on the Rex host (`acli jira auth login`) and put `{"jira": "acli"}` in
 `epic.json` in its Collie configuration directory. Epic only
 uses read operations against Jira and GitHub. [Jira issue search API](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/)
 
+HQ keeps what it last read from Jira and GitHub in its state directory
+(`epic-*.json`, readable only by you), so after a restart an epic shows at once
+and refreshes in the background. `acli` can't search for links between stories,
+so the first read of an epic views each story, which takes about a minute for
+twenty stories. Later reads view only the stories a Jira search says changed
+since. The Epic list names each epic by its Jira summary, unless its run names it.
+
 ```sh
 python3 scripts/test-epic.py ./target/debug/collie artifacts/epic
 ```

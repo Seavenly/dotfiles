@@ -340,16 +340,21 @@ def derive(data, repo, runs, pulls, reviews, tracker=None, outside_issues=None):
 
 
 class Workspace:
-    def __init__(self, root=None, executable=None):
-        self.github = Cache("GitHub", GitHub(executable).read, 90) if executable else None
+    def __init__(self, root=None, executable=None, state=None):
+        # With HQ's state folder, what GitHub and Jira said outlives a restart.
+        def store(name):
+            return Path(state) / name if state else None
+
+        self.github = Cache("GitHub", GitHub(executable).read, 90, store("epic-github.json")) if executable else None
         self.jira_config_error = None
         try:
             # A token file when one is configured; else the Atlassian CLI's own sign-in.
-            self.jira = Jira.configured() or AcliJira.configured()
+            self.jira = Jira.configured() or AcliJira.configured(store("epic-jira-links.json"))
         except ValueError as error:
             self.jira = None
             self.jira_config_error = str(error)
-        self.tracker = Cache("Jira", self.jira.read, 120) if self.jira else None
+        self.tracker = Cache("Jira", self.jira.read, 120, store("epic-jira.json")) if self.jira else None
+        self.titles = Cache("Jira titles", self.jira.titles, 3600, store("epic-titles.json")) if self.jira else None
         self.root = Path(root or os.environ.get("COLLIE_EPIC_ROOT")
                          or Path.home() / ".agent-teams" / "runs").expanduser().resolve()
 
@@ -378,9 +383,27 @@ class Workspace:
                 continue
         return records
 
+    def tracker_titles(self, keys):
+        """Jira's name for each epic: one search for the whole list, then any newer title an
+        epic's own read brought back."""
+        if not self.titles or not keys:
+            return {}
+        found = dict(obj(self.titles.current("epics", tuple(keys))[0]))
+        for key in keys:
+            if title := label(obj(self.tracker.peek(key)).get("title")):
+                found[key] = title
+        return found
+
     def list(self, agents):
         records = self.records(agents)
-        entries = sorted((entry for entry, _ in records.values()), key=lambda entry: (-entry["updated"], natural(entry["key"])))
+        titles = self.tracker_titles(sorted(records, key=natural))
+        entries = []
+        for entry, _ in records.values():
+            # A run that names its epic keeps that name; otherwise Jira's replaces the bare key.
+            if entry["title"] == entry["key"] and (title := label(titles.get(entry["key"]))):
+                entry = {**entry, "title": title}
+            entries.append(entry)
+        entries.sort(key=lambda entry: (-entry["updated"], natural(entry["key"])))
         return {"entries": entries}
 
     def detail(self, key, agents, pulls, reviews, force=False):
