@@ -5364,6 +5364,56 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
     );
     let narrow = (rt.state.review.file, rt.state.review.highlight);
     screenshot(rt, &dir.join("review-laptop-file-picker-mode.png"))?;
+    rt.key(Key::Text("h".into()).into());
+    step(rt);
+    ensure!(
+        rt.find("diff-hunk-focus-exit").is_some()
+            && rt.find("diff-next-unviewed").is_none()
+            && (rt.state.review.file, rt.state.review.highlight) == narrow
+            && rt.state.review_agent_route() == linked.as_ref(),
+        "H should isolate the active hunk and preserve its terminal and anchor"
+    );
+    let selected = rt.state.review.file().context("Focused file")?;
+    let range = selected
+        .hunk_at(narrow.1.context("Focused hunk line")?)
+        .context("Active hunk")?;
+    let Detail::Diff(patch) = &rt.state.review.detail else {
+        anyhow::bail!("Expected the native patch");
+    };
+    let stream = super::patch_stream::current(&rt.state.review, patch);
+    let (_, rows) = stream.file_section(narrow.0).context("Focused rows")?;
+    let expected = selected.row(range.end - 1, rt.state.review.split())
+        - selected.row(range.start, rt.state.review.split())
+        + 1;
+    ensure!(stream.file_count() == 1 && rows.len() == expected);
+    crate::proof::laptop_scale(rt, true);
+    step(rt);
+    crate::proof::visible_controls(rt, &["diff-hunk-focus-exit", "diff-options"])?;
+    screenshot(rt, &dir.join("review-focused-hunk-125.png"))?;
+    rt.key(app_chord('f'));
+    step(rt);
+    rt.paste("42");
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|entry| entry.text.as_deref() == Some("No matches"))
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.find("diff-hunk-focus-exit").is_none()
+            && rt.find("diff-next-unviewed").is_some()
+            && (rt.state.review.file, rt.state.review.highlight) == narrow,
+        "Escape should restore the full patch on the same hunk"
+    );
+    crate::proof::laptop_scale(rt, false);
+    println!(
+        "PASS one focused hunk scopes search without losing the linked agent or reading position"
+    );
     rt.set_viewport((1492.0, 933.0), 1.0);
     wait(rt, |s| {
         s.review

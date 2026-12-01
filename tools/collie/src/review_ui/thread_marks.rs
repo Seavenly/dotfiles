@@ -95,10 +95,10 @@ pub(super) fn file_counts(r: &ReviewState) -> BTreeMap<usize, usize> {
 }
 
 pub(super) fn available(r: &ReviewState) -> bool {
-    if r.scoped_report_files().is_some() {
+    if r.patch_file_scope().is_some() {
         r.thread_anchors
             .values()
-            .any(|position| r.includes_report_line(position.file, position.index))
+            .any(|position| r.includes_patch_line(position.file, position.index))
     } else {
         !r.thread_anchors.is_empty()
     }
@@ -121,7 +121,7 @@ pub(super) fn navigate(s: &mut State, tx: &mut Tx, forward: bool) -> bool {
         .thread_anchors
         .values()
         .copied()
-        .filter(|position| r.includes_report_line(position.file, position.index))
+        .filter(|position| r.includes_patch_line(position.file, position.index))
         .collect();
     positions.sort_unstable_by_key(|position| position.order());
     if !forward {
@@ -230,7 +230,7 @@ pub(super) fn button(
 
 impl Location {
     fn file(self, r: &ReviewState) -> Option<&FileDiff> {
-        if self.revision != r.patch_revision || !r.includes_report_line(self.file, self.index) {
+        if self.revision != r.patch_revision || !r.includes_patch_line(self.file, self.index) {
             return None;
         }
         let file = r.patch_file(self.file)?;

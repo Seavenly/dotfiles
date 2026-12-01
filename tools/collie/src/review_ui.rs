@@ -1,4 +1,4 @@
-use std::{borrow::Cow, collections::VecDeque, rc::Rc, sync::Arc, time::Duration};
+use std::{borrow::Cow, collections::VecDeque, ops::Range, rc::Rc, sync::Arc, time::Duration};
 
 mod anchor_marks;
 mod authoring;
@@ -21,7 +21,7 @@ pub(super) mod proof;
 mod queue;
 mod reading_position;
 mod report_scope;
-use report_scope::{DisplayRow, PatchRows, ReportFile, ReportFiles};
+use report_scope::{DisplayRow, HunkFocus, PatchRows, ReportFile, ReportFiles};
 mod sizing;
 mod status;
 mod syntax;
@@ -365,6 +365,7 @@ pub struct ReviewState {
     #[cfg(target_os = "macos")]
     report_patch_position: Option<reading_position::Position>,
     report_files: Option<ReportFiles>,
+    hunk_focus: Option<HunkFocus>,
     epic_origin: bool,
     epic_story: Option<crate::epic_ui::StoryReview>,
     today_origin: Option<crate::today_ui::ReviewReturn>,
@@ -479,6 +480,7 @@ impl Default for ReviewState {
             #[cfg(target_os = "macos")]
             report_patch_position: None,
             report_files: None,
+            hunk_focus: None,
             epic_origin: false,
             epic_story: None,
             today_origin: None,
@@ -690,6 +692,90 @@ impl ReviewState {
         self.scoped_report_files()?.file(index)
     }
 
+    fn patch_file_scope(&self) -> Option<&Rc<[usize]>> {
+        self.hunk_focus
+            .as_ref()
+            .map(|focus| &focus.files)
+            .or_else(|| self.scoped_report_files().map(|group| &group.rail))
+    }
+
+    fn patch_hunk_scope(&self, file: usize) -> Option<&[Range<usize>]> {
+        if let Some(focus) = &self.hunk_focus
+            && focus.files[0] == file
+        {
+            return Some(std::slice::from_ref(&focus.hunk));
+        }
+        self.report_file(file)
+            .map(|selection| selection.hunks.as_slice())
+    }
+
+    fn includes_patch_file(&self, index: usize) -> bool {
+        self.patch_file_scope()
+            .is_none_or(|scope| scope.binary_search(&index).is_ok())
+    }
+
+    fn includes_patch_line(&self, file: usize, line: usize) -> bool {
+        self.hunk_focus.as_ref().map_or_else(
+            || self.includes_report_line(file, line),
+            |focus| focus.files[0] == file && focus.hunk.contains(&line),
+        )
+    }
+
+    fn shows_patch_context(&self, file: usize) -> bool {
+        self.includes_patch_file(file)
+            && self
+                .patch_hunk_scope(file)
+                .is_none_or(<[Range<usize>]>::is_empty)
+    }
+
+    fn focusable_hunk(&self) -> Option<(usize, Range<usize>)> {
+        let file = self.file().filter(|_| !self.pending)?;
+        let line = self
+            .highlight
+            .or_else(|| self.top_patch_line())
+            .filter(|&line| self.includes_report_line(self.file, line))
+            .or_else(|| {
+                file.hunks
+                    .iter()
+                    .copied()
+                    .find(|&line| self.includes_report_line(self.file, line))
+            })?;
+        Some((line, file.hunk_at(line)?))
+    }
+
+    fn can_toggle_hunk_focus(&self) -> bool {
+        self.hunk_focus.is_some() || self.focusable_hunk().is_some()
+    }
+
+    fn clear_hunk_focus(&mut self) -> bool {
+        if self.hunk_focus.take().is_none() {
+            return false;
+        }
+        self.finder.invalidate();
+        true
+    }
+
+    fn toggle_hunk_focus(&mut self, tx: &mut Tx) -> bool {
+        if !self.clear_hunk_focus() {
+            let Some((line, hunk)) = self.focusable_hunk() else {
+                return false;
+            };
+            self.hunk_focus = Some(HunkFocus {
+                files: Rc::from([self.file]),
+                hunk,
+            });
+            self.highlight = Some(line);
+            self.gaps.cursor = None;
+            self.thread_preview = None;
+            self.finder.invalidate();
+        }
+        tx.clear_text_selection();
+        self.reveal_file(tx);
+        self.reveal(tx);
+        tx.focus_when_shown(self.patch_keyboard_target(), tx.by_keys());
+        true
+    }
+
     fn includes_report_line(&self, file: usize, line: usize) -> bool {
         self.includes_report_file(file)
             && self.report_file(file).is_none_or(|selection| {
@@ -711,8 +797,7 @@ impl ReviewState {
         PatchRows::new(
             file,
             self.split(),
-            self.report_file(index)
-                .map(|selection| selection.hunks.as_slice()),
+            self.patch_hunk_scope(index),
             gaps.iter()
                 .copied()
                 .enumerate()
@@ -739,6 +824,7 @@ impl ReviewState {
     }
 
     fn toggle_report_scope(&mut self, tx: &mut Tx) {
+        self.clear_hunk_focus();
         let Some(group) = &mut self.report_files else {
             return;
         };
@@ -767,6 +853,9 @@ impl ReviewState {
     }
 
     fn reveal_report_line(&mut self, line: usize) {
+        if !self.includes_patch_line(self.file, line) {
+            self.clear_hunk_focus();
+        }
         if !self.includes_report_line(self.file, line)
             && let Some(group) = &mut self.report_files
         {
@@ -775,10 +864,8 @@ impl ReviewState {
         }
     }
 
-    fn linked_file_rail(&self) -> Option<&Rc<[usize]>> {
-        self.scoped_report_files()
-            .filter(|group| !group.rail.is_empty())
-            .map(|group| &group.rail)
+    fn scoped_file_rail(&self) -> Option<&Rc<[usize]>> {
+        self.patch_file_scope().filter(|files| !files.is_empty())
     }
 
     fn show_open_file_in_rail(&mut self) {
@@ -805,9 +892,9 @@ impl ReviewState {
     }
 
     fn has_continuous_files(&self) -> bool {
-        self.scoped_report_files().map_or_else(
+        self.patch_file_scope().map_or_else(
             || matches!(&self.detail, Detail::Diff(diff) if diff.files.len() > 1),
-            |group| group.rail.len() > 1,
+            |files| files.len() > 1,
         )
     }
 
@@ -830,9 +917,7 @@ impl ReviewState {
         match self.display.file_rail() {
             FileRail::Auto => {
                 matches!(&self.detail, Detail::Diff(diff) if diff.files.len() > 1)
-                    && self
-                        .scoped_report_files()
-                        .is_none_or(|group| group.indices.len() > 1)
+                    && self.patch_file_scope().is_none_or(|files| files.len() > 1)
                     && sizing::code_column_width(self, width, true)
                         >= diff::minimum_reading_width(self.display.layout == Layout::Split)
             }
@@ -995,9 +1080,7 @@ impl ReviewState {
         self.gaps.cursor.filter(|cursor| {
             self.highlight.is_none()
                 && cursor.file == self.file
-                && self
-                    .report_file(cursor.file)
-                    .is_none_or(|scope| scope.hunks.is_empty())
+                && self.shows_patch_context(cursor.file)
                 && self
                     .gaps
                     .line_by_number(cursor.file, cursor.gap, cursor.number)
@@ -1096,6 +1179,9 @@ impl ReviewState {
         if let Detail::Diff(diff) = &self.detail
             && diff.files.get(index).is_some()
         {
+            if self.file != index {
+                self.clear_hunk_focus();
+            }
             self.file = index;
             self.file_epoch = self.file_epoch.wrapping_add(1);
             self.show_open_file_in_rail();
@@ -1137,8 +1223,8 @@ impl ReviewState {
     }
 
     fn step_file(&mut self, next: bool, tx: &mut Tx) -> bool {
-        let index = if let Some(group) = self.scoped_report_files() {
-            let mut files = group.rail.iter().copied();
+        let index = if let Some(scope) = self.patch_file_scope() {
+            let mut files = scope.iter().copied();
             if next {
                 files.find(|&index| index > self.file)
             } else {
@@ -1250,11 +1336,11 @@ impl ReviewState {
         let current = self.highlight.or(visible);
         let target = if next {
             file.hunks.iter().copied().find(|&i| {
-                self.includes_report_line(self.file, i) && current.is_none_or(|start| i > start)
+                self.includes_patch_line(self.file, i) && current.is_none_or(|start| i > start)
             })
         } else {
             file.hunks.iter().rev().copied().find(|&i| {
-                self.includes_report_line(self.file, i) && current.is_none_or(|start| i < start)
+                self.includes_patch_line(self.file, i) && current.is_none_or(|start| i < start)
             })
         };
         let destination = target
@@ -1277,14 +1363,14 @@ impl ReviewState {
             return None;
         };
         let linked_hunk = |index: usize| {
-            if !self.includes_report_file(index) {
+            if !self.includes_patch_file(index) {
                 return None;
             }
             let mut hunks = diff.files[index]
                 .hunks
                 .iter()
                 .copied()
-                .filter(|&line| self.includes_report_line(index, line));
+                .filter(|&line| self.includes_patch_line(index, line));
             let line = if next && index > self.file {
                 hunks.next()
             } else if !next && index < self.file {
@@ -2081,6 +2167,7 @@ impl State {
                 .recent_visits
                 .remember_position(selection, position);
         }
+        self.review.clear_hunk_focus();
         self.review.detail = Detail::Overview;
         self.review.code_quote.reset();
         self.review.tuicr_pin = None;
@@ -2857,6 +2944,7 @@ impl State {
                 .eq(diff.files.iter().map(|file| &file.signature))
         {
             if self.review.focus.is_some() {
+                self.review.clear_hunk_focus();
                 self.apply_diff_focus(tx);
             }
             return;
@@ -2875,6 +2963,7 @@ impl State {
         if let Some(group) = &mut self.review.report_files {
             group.resolve(&diff);
         }
+        self.review.clear_hunk_focus();
         self.review.detail = Detail::Diff(Arc::new(diff));
         self.review.code_quote.reset();
         self.review.gaps.reset();

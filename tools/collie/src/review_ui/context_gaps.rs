@@ -203,7 +203,7 @@ pub(super) fn containing_gap(file: &FileDiff, number: u32, old: bool) -> Option<
 
 pub(super) fn collapse(s: &mut State, file: usize, gap: usize, tx: &mut Tx) -> bool {
     let r = &mut s.review;
-    if r.pending || !r.includes_report_file(file) {
+    if r.pending || !r.shows_patch_context(file) {
         return false;
     }
     let had_cursor = r
@@ -246,6 +246,9 @@ fn request_lines(
     focus_expanded: bool,
 ) {
     let r = &mut s.review;
+    if !r.shows_patch_context(file_index) {
+        return;
+    }
     let (Detail::Diff(diff), Some(worker), Some(source)) = (&r.detail, &r.worker, &r.gaps.source)
     else {
         return;
@@ -418,7 +421,7 @@ pub(super) fn receive(
     } else {
         expanded.front.append(&mut lines);
     }
-    if r.open && r.file == file {
+    if r.open && r.file == file && r.shows_patch_context(file) {
         if let Some(number) = reveal_line {
             if r.gaps.line_by_number(file, gap, number).is_some() {
                 let cursor = Cursor { file, gap, number };

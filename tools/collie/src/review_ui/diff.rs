@@ -145,7 +145,9 @@ impl ReviewState {
         if wanted.trim().is_empty() {
             self.finder.applied.clear();
             self.finder.matches.clear();
-            self.highlight = None;
+            if self.hunk_focus.is_none() {
+                self.highlight = None;
+            }
             return;
         }
         let scope = (!self.finder.all_files).then_some(self.file);
@@ -166,7 +168,7 @@ impl ReviewState {
             self.finder.matches = files
                 .iter()
                 .enumerate()
-                .filter(|(file, _)| review.includes_report_file(start + file))
+                .filter(|(file, _)| review.includes_patch_file(start + file))
                 .flat_map(|(file, patch)| {
                     let needle = &needle;
                     patch
@@ -174,7 +176,7 @@ impl ReviewState {
                         .iter()
                         .enumerate()
                         .filter_map(move |(line, change)| {
-                            (review.includes_report_line(start + file, line)
+                            (review.includes_patch_line(start + file, line)
                                 && !matches!(change.kind, Kind::Hunk | Kind::Note)
                                 && change.source_text().to_lowercase().contains(needle))
                             .then_some((start + file, line))
@@ -187,7 +189,9 @@ impl ReviewState {
         }
         let matches = &self.finder.matches;
         if matches.is_empty() {
-            self.highlight = None;
+            if self.hunk_focus.is_none() {
+                self.highlight = None;
+            }
             return;
         }
         let count = matches.len();
@@ -212,7 +216,10 @@ impl ReviewState {
 }
 
 fn search_panel(r: &ReviewState) -> El {
-    let scope = if r.finder.all_files && r.scoped_report_files().is_some() {
+    let focused = r.hunk_focus.is_some();
+    let scope = if focused {
+        "Find in focused hunk"
+    } else if r.finder.all_files && r.scoped_report_files().is_some() {
         "Find in linked changes"
     } else if r.finder.all_files {
         "Find in all files"
@@ -259,7 +266,7 @@ fn search_panel(r: &ReviewState) -> El {
                     true
                 }),
         )
-        .child(
+        .children((!focused).then(|| {
             chip(
                 "diff-find-scope",
                 if r.finder.all_files {
@@ -270,8 +277,8 @@ fn search_panel(r: &ReviewState) -> El {
                 r.finder.all_files,
                 |s, tx| s.review.switch_search_scope(tx),
             )
-            .label("Switch search scope"),
-        )
+            .label("Switch search scope")
+        }))
         .child(
             label(r.finder.status(r.patch_revision, r.file, r.highlight))
                 .role("status")
@@ -901,9 +908,7 @@ fn focus_context_gap(s: &State, tx: &mut Tx) -> bool {
     else {
         return false;
     };
-    if r.report_file(r.file)
-        .is_some_and(|scope| !scope.hunks.is_empty())
-    {
+    if !r.shows_patch_context(r.file) {
         return false;
     }
     let prefix = format!("review-gap/{}/", r.file);
@@ -1236,7 +1241,7 @@ pub(super) fn copy_path_action(r: &ReviewState) -> Option<El> {
 fn file_progress(s: &State, diff: &Diff) -> Option<El> {
     s.review.selection_key()?;
     let count = progress::file_count(s, diff);
-    if count == 1 && s.review.scoped_report_files().is_some() {
+    if count == 1 && s.review.patch_file_scope().is_some() {
         return None;
     }
     let viewed = progress::viewed_count(s, diff);
@@ -1263,6 +1268,9 @@ fn file_progress(s: &State, diff: &Diff) -> Option<El> {
 }
 
 fn linked_file_picker(r: &ReviewState) -> Option<El> {
+    if r.hunk_focus.is_some() {
+        return None;
+    }
     let group = r.scoped_report_files()?;
     let count = group.indices.len();
     if count == 1 && group.missing.is_empty() {
@@ -1293,7 +1301,7 @@ fn diff_files(s: &State, diff: &Diff) -> El {
         s.review.patch_revision,
         s.review.unviewed_only.then_some(s.review.viewed_revision),
         rows.filter_key(),
-        s.review.linked_file_rail().map(Rc::clone),
+        s.review.scoped_file_rail().map(Rc::clone),
         show_counts,
     );
     let title = if s.review.unviewed_only {
@@ -1303,7 +1311,7 @@ fn diff_files(s: &State, diff: &Diff) -> El {
     } else {
         format!("{count} files")
     };
-    let linked_picker = (!s.review.unviewed_only && s.review.linked_file_rail().is_some())
+    let linked_picker = (!s.review.unviewed_only && s.review.scoped_file_rail().is_some())
         .then(|| linked_file_picker(&s.review))
         .flatten();
     let heading = linked_picker.map_or_else(
@@ -1674,6 +1682,13 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     match &event.key {
         Key::Escape if s.review.thread_preview.is_some() => thread_marks::close(s, tx),
         Key::Escape if s.review.local_comments.open => local_comments::close(s, tx),
+        Key::Escape if s.review.hunk_focus.is_some() => {
+            if tx.key_repeat() {
+                tx.live_only();
+            } else {
+                s.review.toggle_hunk_focus(tx);
+            }
+        }
         Key::Enter if !tx.key_repeat() => {
             return thread_marks::open_highlight(s, tx) || local_comments::open_highlight(s, tx);
         }
@@ -1696,6 +1711,13 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             "l" if s.review.linked_patch_expanded().is_some() => {
                 if !tx.key_repeat() {
                     s.review.toggle_report_scope(tx);
+                }
+            }
+            "h" if s.review.can_toggle_hunk_focus() => {
+                if tx.key_repeat() {
+                    tx.live_only();
+                } else {
+                    s.review.toggle_hunk_focus(tx);
                 }
             }
             "z" => {
@@ -1850,7 +1872,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
         return empty("No patch to display.");
     };
     let show_file_rail = r.show_file_rail();
-    let picker_in_rail = show_file_rail && !r.unviewed_only && r.linked_file_rail().is_some();
+    let picker_in_rail = show_file_rail && !r.unviewed_only && r.scoped_file_rail().is_some();
     let stream = patch_stream::current(r, diff);
     let continuous = stream.file_count() > 1;
     let selection = r.report_file(r.file);
@@ -1862,6 +1884,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
     });
     let picker = (!picker_in_rail).then(|| linked_file_picker(r)).flatten();
     let hunks = selection
+        .filter(|_| r.hunk_focus.is_none())
         .filter(|selection| !selection.hunks.is_empty() && selection.hunks.len() < file.hunks.len())
         .map(|selection| {
             let count = selection.hunks.len();
@@ -1873,6 +1896,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
             .key("diff-linked-hunk")
         });
     let missing = selection
+        .filter(|_| r.hunk_focus.is_none())
         .filter(|selection| selection.missing_hunks > 0)
         .map(|selection| {
             label(format!("{} unavailable", selection.missing_hunks))
@@ -1887,7 +1911,8 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
         && hunks.is_none()
         && missing.is_none())
     .then(|| label("Linked changes"));
-    let status = [refresh, picker, hunks, missing, linked];
+    let focused = r.hunk_focus.is_some().then(|| label("Focused hunk"));
+    let status = [refresh, picker, hunks, missing, linked, focused];
     let header =
         (!continuous || progress.is_some() || status.iter().any(Option::is_some)).then(|| {
             row()
@@ -1899,11 +1924,11 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
                 .children((!continuous).then(|| path_caption(file)))
                 .children(status.into_iter().flatten())
                 .children(
-                    (!continuous && (file.added > 0 || file.removed > 0))
+                    (!continuous && r.hunk_focus.is_none() && (file.added > 0 || file.removed > 0))
                         .then(|| label(format!("+{} −{}", file.added, file.removed))),
                 )
                 .children(
-                    (!continuous && r.selection_key().is_some())
+                    (!continuous && r.hunk_focus.is_none() && r.selection_key().is_some())
                         .then(|| viewed_button(s, "diff-mark-viewed", r.file, file)),
                 )
                 .children(progress)

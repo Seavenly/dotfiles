@@ -1101,6 +1101,7 @@ fn reveal_code(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
                     .map(|(gap, number)| (index, gap, number))
             })
     {
+        s.review.clear_hunk_focus();
         s.review.select_file(file, tx);
         s.review.code_quote = CodeQuote::capture(&s.review, anchor);
         super::context_gaps::reveal(s, file, gap, number, tx);

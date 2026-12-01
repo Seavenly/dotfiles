@@ -123,7 +123,7 @@ impl Stream {
 
 pub(super) fn current(r: &ReviewState, diff: &Diff) -> Rc<Stream> {
     let revision = (r.patch_revision, r.gaps.revision(), r.split());
-    let scope = r.scoped_report_files().map(|group| &group.rail);
+    let scope = r.patch_file_scope();
     let mut cache = r.patch_stream.0.borrow_mut();
     if let Some(entry) = cache.as_ref()
         && entry.revision == revision

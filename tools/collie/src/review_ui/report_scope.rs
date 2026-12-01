@@ -5,6 +5,11 @@ use collie::review_diff::{Diff, FileDiff};
 use super::{Anchor, Detail, LineText, linked_file};
 use crate::reports::HunkLink;
 
+pub(super) struct HunkFocus {
+    pub(super) files: Rc<[usize]>,
+    pub(super) hunk: Range<usize>,
+}
+
 pub(super) struct ReportFiles {
     pub(super) primary: Anchor,
     pub(super) paths: Vec<String>,

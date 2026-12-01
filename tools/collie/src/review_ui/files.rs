@@ -283,16 +283,17 @@ impl Choice {
             return;
         }
         match self.scope {
-            Scope::Files => review.set_file(selection, tx),
-            Scope::Report
-                if review
-                    .report_files
-                    .as_ref()
-                    .is_some_and(|group| group.indices.contains(&selection)) =>
+            Scope::Files | Scope::Report
+                if self.scope == Scope::Files
+                    || review
+                        .report_files
+                        .as_ref()
+                        .is_some_and(|group| group.indices.contains(&selection)) =>
             {
-                review.set_file(selection, tx)
+                review.clear_hunk_focus();
+                review.set_file(selection, tx);
             }
-            Scope::Report => return,
+            Scope::Files | Scope::Report => return,
             Scope::Hunks
                 if review.file == self.file
                     && review.includes_report_line(self.file, selection)
@@ -300,6 +301,7 @@ impl Choice {
                         .file()
                         .is_some_and(|file| file.hunks.binary_search(&selection).is_ok()) =>
             {
+                review.reveal_report_line(selection);
                 review.highlight = Some(selection);
                 review.thread_preview = None;
                 review.reveal(tx);

@@ -46,7 +46,7 @@ fn unviewed(s: &State, diff: &Diff) -> Option<Rc<[usize]>> {
 
 fn unviewed_in_scope(s: &State, diff: &Diff) -> Option<Rc<[usize]>> {
     let unviewed = unviewed(s, diff);
-    match (s.review.linked_file_rail(), unviewed) {
+    match (s.review.scoped_file_rail(), unviewed) {
         (None, files) => files,
         (Some(linked), None) => Some(Rc::clone(linked)),
         (Some(linked), Some(unviewed)) => Some(
@@ -62,7 +62,7 @@ fn unviewed_in_scope(s: &State, diff: &Diff) -> Option<Rc<[usize]>> {
 
 pub(super) fn file_count(s: &State, diff: &Diff) -> usize {
     s.review
-        .linked_file_rail()
+        .scoped_file_rail()
         .map_or(diff.files.len(), |files| files.len())
 }
 
@@ -81,7 +81,7 @@ impl FileRows {
         let filtered = if s.review.unviewed_only {
             unviewed_in_scope(s, diff)
         } else {
-            s.review.linked_file_rail().map(Rc::clone)
+            s.review.scoped_file_rail().map(Rc::clone)
         };
         // Keep an explicitly opened viewed file in the rail, in patch order.
         let index = s.review.file;

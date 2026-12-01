@@ -114,7 +114,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         let file = s.review.file().expect("The report opened a file");
         file.hunks.len() > 1
             && s.review
-                .linked_file_rail()
+                .scoped_file_rail()
                 .is_some_and(|rail| rail.as_ref() == [s.review.file])
             && s.review
                 .report_file(s.review.file)
@@ -180,7 +180,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.update(|_, tx| tx.focus(review_ui::diff::SCROLL, true));
     rt.key(Key::Text("l".into()).into());
     step(rt);
-    ensure!(rt.state.review.linked_file_rail().is_none());
+    ensure!(rt.state.review.scoped_file_rail().is_none());
     let file = rt.state.review.file().unwrap();
     ensure!(rt.state.review.patch_rows(file).len() == file.split.len());
     rt.key(Key::Text("l".into()).into());
@@ -284,7 +284,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(
         rt.state
             .review
-            .linked_file_rail()
+            .scoped_file_rail()
             .is_some_and(|files| files.len() == 2)
             && rt.find(&review_ui::diff::file_key(untouched)).is_none(),
         "Opening a report finding should show only its linked files in the rail"
@@ -324,7 +324,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .review
             .file()
             .is_some_and(|file| file.path == "src/a small b test.rs")
-            && rt.state.review.linked_file_rail().is_some(),
+            && rt.state.review.scoped_file_rail().is_some(),
         "Previous file should skip unrelated files in a report's patch"
     );
     wait(rt, |s| s.review.thread_anchors.contains_key("deep-thread"))?;
@@ -338,7 +338,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                     .review
                     .file()
                     .is_some_and(|file| file.path == "src/a small b test.rs")
-                && rt.state.review.linked_file_rail().is_some(),
+                && rt.state.review.scoped_file_rail().is_some(),
             "Thread navigation should stay inside the linked files"
         );
     }
@@ -417,7 +417,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .review
             .file()
             .is_some_and(|file| file.path == "src/large.txt")
-            && rt.state.review.linked_file_rail().is_none(),
+            && rt.state.review.scoped_file_rail().is_none(),
         "Choosing an unlinked file should reopen the full patch rail"
     );
     tap(rt, "diff-scope-linked")?;
@@ -430,7 +430,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                     .highlight
                     .and_then(|row| file.lines.get(row))
                     .is_some_and(|line| line.old == Some(1) && line.new.is_none())
-        }) && rt.state.review.linked_file_rail().is_some(),
+        }) && rt.state.review.scoped_file_rail().is_some(),
         "Returning to linked files should restore the original deletion, including its old-side line"
     );
     screenshot(rt, &dir.join("report-patch-return-to-deletion.png"))?;
@@ -1251,7 +1251,7 @@ fn prove_multiple_hunks(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         .context("First hunk must end with a code line")?;
     ensure!(
         review
-            .linked_file_rail()
+            .scoped_file_rail()
             .is_some_and(|rail| rail.len() == 2)
     );
     let selection = review.report_file(review.file).context("No linked hunks")?;
@@ -1275,6 +1275,52 @@ fn prove_multiple_hunks(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && copied.contains("Some linked references are unavailable")
             && !copied.contains("    27"),
         "Copying linked changes must include each resolved hunk and omit unrelated code",
+    );
+    let (file, line) = (rt.state.review.file, rt.state.review.highlight);
+    let route = rt.state.review_agent_route().cloned();
+    tap_patch_option(rt, "diff-hunk-focus")?;
+    ensure!(
+        rt.state
+            .review
+            .patch_file_scope()
+            .is_some_and(|files| files.as_ref() == [file])
+            && rt
+                .state
+                .review
+                .patch_hunk_scope(file)
+                .is_some_and(|hunks| hunks.len() == 1)
+            && rt.state.review_agent_route() == route.as_ref(),
+        "Focusing a hunk from a report should keep its linked agent"
+    );
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("COLLIE_REPORT_BRIDGE_FIXTURE").is_some() {
+        rt.update(|s, tx| assert!(s.toggle_review_report(tx)));
+        wait(rt, |s| {
+            s.html.in_review() && crate::local_html::page_ready(s)
+        })?;
+        rt.update(|s, tx| assert!(s.toggle_review_report(tx)));
+        step(rt);
+        ensure!(
+            rt.find("diff-hunk-focus-exit").is_some()
+                && (rt.state.review.file, rt.state.review.highlight) == (file, line)
+                && rt.state.review_agent_route() == route.as_ref(),
+            "Swapping back from the report should restore the focused hunk and the same line"
+        );
+    }
+    tap(rt, "diff-hunk-focus-exit")?;
+    ensure!(
+        rt.state
+            .review
+            .patch_file_scope()
+            .is_some_and(|files| files.len() == 2)
+            && rt
+                .state
+                .review
+                .patch_hunk_scope(file)
+                .is_some_and(|hunks| hunks.len() == 2)
+            && (rt.state.review.file, rt.state.review.highlight) == (file, line)
+            && rt.find("diff-unavailable-hunks").is_some(),
+        "Exiting hunk focus should restore just the original report scope and its warnings"
     );
     rt.key(Key::Text("j".into()).into());
     step(rt);
@@ -1380,7 +1426,7 @@ fn prove_linked_rail_refresh(rt: &mut Runtime<State>) -> Result<()> {
             && rt
                 .state
                 .review
-                .linked_file_rail()
+                .scoped_file_rail()
                 .is_some_and(|files| files.len() == 1),
         "If the open report file drops out of the patch, refreshing should stay on a remaining linked file"
     );
@@ -1401,7 +1447,7 @@ fn prove_linked_rail_refresh(rt: &mut Runtime<State>) -> Result<()> {
     ensure!(
         rt.state
             .review
-            .linked_file_rail()
+            .scoped_file_rail()
             .is_some_and(|files| files.len() == 2)
             && rt.state.review.file().is_some()
     );

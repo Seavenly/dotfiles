@@ -363,6 +363,7 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                 shortcut("Find in patch", format!("{PRIMARY}F")),
                 shortcut("Jump to a changed file", format!("{PRIMARY}P")),
                 shortcut("Open Patch options", "O in diff"),
+                shortcut("Focus the current hunk or restore the patch", "H in diff"),
                 shortcut("Move between code lines", "↑ ↓ in diff"),
                 shortcut("Focus the next collapsed context gap", "X in diff"),
                 shortcut(
@@ -440,6 +441,7 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                 ),
                 shortcut("Open the focused changed file", "Return in the file rail"),
                 shortcut("Open Patch options", "O in diff"),
+                shortcut("Focus the current hunk or restore the patch", "H in diff"),
                 shortcut("Move between code lines", "↑ ↓ in diff"),
                 shortcut("Focus the next collapsed context gap", "X in diff"),
                 shortcut(

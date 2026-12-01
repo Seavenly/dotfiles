@@ -108,6 +108,16 @@ pub(super) fn view(s: &State) -> El {
 }
 
 fn report_scope_button(r: &super::ReviewState, height: f32) -> Option<El> {
+    if r.hunk_focus.is_some() {
+        return Some(
+            chrome_button("diff-hunk-focus-exit", "Exit focus", false, |s, tx| {
+                s.review.toggle_hunk_focus(tx);
+            })
+            .h(height)
+            .label("Exit hunk focus")
+            .shortcut_hint("H or Escape"),
+        );
+    }
     let title = if r.linked_patch_expanded()? {
         "Show linked changes"
     } else if r.is_local_diff() {
@@ -249,6 +259,22 @@ fn navigation(s: &State) -> El {
         option(hunk_button(false), Some("K")),
         option(hunk_button(true), Some("J")),
     ];
+    if r.can_toggle_hunk_focus() {
+        let title = if r.hunk_focus.is_some() {
+            "Exit hunk focus"
+        } else {
+            "Focus current hunk"
+        };
+        controls.push(option(
+            menu_control("diff-hunk-focus", title, false, |s, tx| {
+                if s.review.toggle_hunk_focus(tx) {
+                    s.review.patch_options_open = false;
+                }
+            })
+            .help("Show one hunk while keeping the same linked agent"),
+            Some("H"),
+        ));
+    }
     if thread_marks::available(r) {
         controls.extend([
             option(discussion_button(false).disabled(r.pending), Some("[")),
@@ -426,7 +452,8 @@ fn display(s: &State) -> El {
         ),
         file_rail_choices(s),
     ];
-    if r.show_file_rail()
+    if r.hunk_focus.is_none()
+        && r.show_file_rail()
         && r.selection_key().is_some()
         && matches!(&r.detail, Detail::Diff(diff) if diff.files.len() > 1)
     {
