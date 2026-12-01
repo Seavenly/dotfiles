@@ -365,6 +365,10 @@ pub struct Overview {
     #[serde(flatten)]
     pub labels: Labels,
     pub excerpt: String,
+    /// The whole description as Markdown, without its HTML comments; an older HQ sends
+    /// only `excerpt`.
+    #[serde(default)]
+    pub description: String,
     pub discussion: Option<Discussion>,
     pub discussion_error: Option<String>,
 }

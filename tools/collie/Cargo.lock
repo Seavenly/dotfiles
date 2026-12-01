@@ -392,6 +392,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "collie"
+version = "0.508.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "blake3",
+ "futures-util",
+ "ghostty-vt",
+ "percent-encoding",
+ "pulldown-cmark",
+ "rune",
+ "rune-kit",
+ "serde",
+ "serde_json",
+ "syntect",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-tungstenite",
+ "unicode-segmentation",
+ "ureq",
+ "vt100",
+]
+
+[[package]]
 name = "color_quant"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2761,6 +2786,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-highlights"
+version = "0.0.1"
+dependencies = [
+ "unicode-ident",
+ "wasmparser",
+]
+
+[[package]]
 name = "rune-image"
 version = "0.0.1"
 dependencies = [
@@ -2774,6 +2807,18 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rune-kit"
+version = "0.0.1"
+dependencies = [
+ "icu_normalizer",
+ "pulldown-cmark",
+ "rune",
+ "rune-highlights",
+ "rune-motion",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2807,30 +2852,6 @@ dependencies = [
 [[package]]
 name = "rune-motion"
 version = "0.1.0"
-
-[[package]]
-name = "collie"
-version = "0.508.0"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "blake3",
- "futures-util",
- "ghostty-vt",
- "percent-encoding",
- "pulldown-cmark",
- "rune",
- "serde",
- "serde_json",
- "syntect",
- "tempfile",
- "time",
- "tokio",
- "tokio-tungstenite",
- "unicode-segmentation",
- "ureq",
- "vt100",
-]
 
 [[package]]
 name = "rune-spell"
@@ -3831,6 +3852,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "wasmparser"
+version = "0.245.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f08c9adee0428b7bddf3890fc27e015ac4b761cc608c822667102b8bfd6995e"
+dependencies = [
+ "bitflags 2.13.2",
+ "indexmap",
 ]
 
 [[package]]

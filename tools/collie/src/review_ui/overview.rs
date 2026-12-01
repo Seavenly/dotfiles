@@ -653,17 +653,47 @@ fn review_summary(pr: &Overview, pull: Option<&Pull>) -> El {
     if !pr.labels.names.is_empty() {
         card = card.child(label_badges(pr));
     }
-    if !pr.excerpt.trim().is_empty() {
-        card = card.child(
-            text(&pr.excerpt)
-                .font(font(13.0, 400.0))
-                .color(color(theme::TEXT))
-                .max_w(720.0)
-                .wrap()
-                .selectable(true),
-        );
+    card.children(description(pr))
+}
+
+/// The PR's description rendered as Markdown (headings, lists, task boxes, tables, quotes,
+/// highlighted code), in Collie's colours; its links open in the browser.
+fn description(pr: &Overview) -> Option<El> {
+    let source = if pr.description.trim().is_empty() {
+        &pr.excerpt
+    } else {
+        &pr.description
+    };
+    if source.trim().is_empty() {
+        return None;
     }
-    card
+    let style = rune_kit::MarkdownStyle::neutral(true)
+        .text(color(theme::TEXT))
+        .muted(color(theme::MUTED))
+        .heading_color(color(theme::TEXT))
+        .link(color(theme::LINK))
+        .link_hover(color(theme::INFO))
+        .inline_code_bg(color(theme::FIELD))
+        .code_block(color(theme::FIELD), color(theme::BORDER))
+        .quote(color(theme::BORDER), 2.0, 10.0, color(theme::MUTED))
+        .rule(color(theme::BORDER))
+        .body_font(font(13.0, 400.0).lh(19.0));
+    Some(
+        col()
+            .key("review-description")
+            .max_w(720.0)
+            .min_w(0.0)
+            .child(
+                rune_kit::Markdown::new(source.as_str())
+                    .selectable(true)
+                    .on_link_tx(|s: &mut State, url: &str, tx: &mut Tx| {
+                        if let Err(error) = tx.open_url(url) {
+                            s.review.message = Some(error.to_string());
+                        }
+                    })
+                    .render(&style),
+            ),
+    )
 }
 
 fn label_badges(pr: &Overview) -> El {

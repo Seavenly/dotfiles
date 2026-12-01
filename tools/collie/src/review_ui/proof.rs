@@ -6463,9 +6463,10 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     ] {
         let half = |part: &str, expected| {
             let key = format!("{row}/{part}");
+            // Each half is a circle drawn by one thick side border (review_ui::status).
             elements.iter().any(|item| {
                 item.key.as_deref() == Some(&key)
-                    && item.fill == crate::ui::color(expected)
+                    && item.border_color == Some(crate::ui::color(expected))
                     && item.visible[2] > 0.0
             })
         };
@@ -6821,7 +6822,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     }
     tap(rt, "review-agent-input")?;
     rt.key(terminal_prefix_chord());
-    rt.key(Key::Text("a".into()).into());
+    rt.key(Key::Text("i".into()).into());
     step(rt);
     ensure!(
         rt.state.show_notifications,

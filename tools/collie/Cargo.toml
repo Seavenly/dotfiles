@@ -6,7 +6,7 @@ default-run = "collie"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:pulldown-cmark", "dep:rune", "dep:syntect", "dep:tempfile", "dep:time"]
+desktop = ["dep:pulldown-cmark", "dep:rune", "dep:rune-kit", "dep:syntect", "dep:tempfile", "dep:time"]
 
 [dependencies]
 anyhow = "1"
@@ -24,6 +24,8 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["h
 ureq = { version = "3.5.2", default-features = false, features = ["json"] }
 vt100 = "0.16"
 rune = { path = ".deps/rune/crates/rune", optional = true, default-features = false, features = ["embedded-fonts", "metal-backend", "png", "tooling"] }
+# Markdown for PR descriptions in Review.
+rune-kit = { path = ".deps/rune/crates/rune-kit", optional = true, default-features = false, features = ["markdown"] }
 tempfile = { version = "3", optional = true }
 time = { version = "=0.3.55", features = ["formatting", "local-offset", "parsing"], optional = true }
 unicode-segmentation = "1.13.3"

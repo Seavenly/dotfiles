@@ -28,6 +28,8 @@ COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 LOGIN = re.compile(r"[a-z0-9][a-z0-9-]{0,99}(?:\[bot\])?")
 LABEL_COLOR = re.compile(r"[0-9a-fA-F]{6}")
 POLL_SECONDS = 300
+# The most of a PR description Review renders; GitHub allows 65,536 characters.
+DESCRIPTION_LIMIT = 65536
 REGISTRY_SECONDS = 60
 DIFF_LIMIT = 8 * 1024 * 1024
 FEED_LIMIT = 2 * 1024 * 1024
@@ -844,7 +846,9 @@ def github_overview(run, repo, number):
     pending -= failed
     successful -= failed | pending
     body = raw.get("body") or ""
-    excerpt = re.sub(r"<!--.*?(?:-->|$)", "", body, flags=re.DOTALL).lstrip()[:1200]
+    # The whole description, for Review to render as Markdown; excerpt stays for older apps.
+    description = re.sub(r"<!--.*?(?:-->|$)", "", body, flags=re.DOTALL).strip()[:DESCRIPTION_LIMIT]
+    excerpt = description[:1200]
     return {
         "key": f"{repo}#{number}", "title": raw["title"],
         "author": (raw.get("author") or {}).get("login") or "",
@@ -854,7 +858,7 @@ def github_overview(run, repo, number):
         "added": raw["additions"], "removed": raw["deletions"], "files": raw["changedFiles"],
         "checks": {"passing": len(successful), "pending": len(pending), "failed": len(failed),
                    "failures": sorted(failed)[:4]},
-        "excerpt": excerpt, **label_fields(raw.get("labels") or []),
+        "excerpt": excerpt, "description": description, **label_fields(raw.get("labels") or []),
     }
 
 
