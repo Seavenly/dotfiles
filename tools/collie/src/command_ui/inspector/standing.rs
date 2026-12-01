@@ -69,16 +69,27 @@ pub(super) fn active(s: &State, now: u64) -> Option<El> {
                 .wrap(),
         );
     if !standing.decisions.is_empty() {
-        contents = contents.child(heading("Decided on its own").pt(8.0));
-        for (index, decision) in standing.decisions.iter().enumerate() {
-            contents = contents.child(
+        // Each decision is its own item: more space between them than between the lines
+        // of one, so a list of wrapped sentences doesn't read as one paragraph.
+        let decisions = standing
+            .decisions
+            .iter()
+            .enumerate()
+            .map(|(index, decision)| {
                 text(decision)
                     .key(format!("standing-decision/{index}"))
                     .font(font(12.0, 400.0))
                     .color(color(theme::TEXT))
-                    .wrap(),
-            );
-        }
+                    .wrap()
+            });
+        contents = contents.child(heading("Decided on its own").pt(8.0)).child(
+            col()
+                .key("standing-decisions")
+                .w_full()
+                .min_w(0.0)
+                .gap(10.0)
+                .children(decisions),
+        );
     }
     Some(
         card(contents)
