@@ -1666,6 +1666,11 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
             .key("diff-refresh-status")
             .role("status")
             .help("Refreshing the patch while showing the last loaded version")
+            .pin(None, Some(12.0), Some(5.0), None)
+            .px(7.0)
+            .py(3.0)
+            .radius(4.0)
+            .fill(color(theme::PANEL))
     });
     let picker = (!picker_in_rail).then(|| linked_file_picker(r)).flatten();
     let hunks = selection
@@ -1697,7 +1702,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
         && missing.is_none())
     .then(|| label("Linked changes"));
     let focused = r.hunk_focus.is_some().then(|| label("Focused hunk"));
-    let status = [refresh, picker, hunks, missing, linked, focused];
+    let status = [picker, hunks, missing, linked, focused];
     let header = (show_current_file || status.iter().any(Option::is_some)).then(|| {
         row()
             .key("diff-patch-summary")
@@ -1759,6 +1764,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
     } else {
         detail = detail.child(divider()).child(patch_stream_view(s, stream));
     }
+    let detail = detail.children(refresh);
     let mut layout = row()
         .key("review-patch-layout")
         .min_h(0.0)

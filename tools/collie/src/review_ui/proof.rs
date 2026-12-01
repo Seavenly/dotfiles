@@ -6315,7 +6315,12 @@ fn prove_patch_refresh(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 .map(|_| format!("review-question/{}", question.id))
         })
     };
-    wait(rt, |s| jump(s).is_some())?;
+    wait(rt, |s| {
+        jump(s).is_some() && super::review_questions(s).next().is_some()
+    })?;
+    if !rt.state.review.questions_visible() {
+        tap(rt, super::agent::QUESTIONS_TOGGLE)?;
+    }
     tap(
         rt,
         &jump(&rt.state).context("Question linked to a different file")?,
