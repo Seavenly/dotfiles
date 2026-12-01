@@ -5362,6 +5362,12 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
         };
         let reading_bounds = panel_bounds(rt);
         tap(rt, "diff-options")?;
+        ensure!(
+            rt.elements()
+                .iter()
+                .any(|node| { node.key.as_deref() == Some("diff-options") && node.help.is_none() }),
+            "The trigger tooltip must stay out of the open Patch options"
+        );
         screenshot(rt, &dir.join("review-laptop-125-options.png"))?;
         ensure!(
             reading_bounds.iter().all(Option::is_some) && panel_bounds(rt) == reading_bounds,

@@ -87,6 +87,19 @@ pub(super) fn view(s: &State) -> El {
     } else {
         "Patch options"
     };
+    let trigger = chrome_button(OPTIONS, caption, options, |s, tx| {
+        toggle_options(s, tx, false);
+    })
+    .h(height)
+    .press_on_return()
+    .shortcut_hint("O in diff")
+    .expanded(options)
+    .on_key(dismiss_options);
+    let trigger = if options {
+        trigger
+    } else {
+        trigger.help("Navigate the patch, open drafts, or adjust the display")
+    };
     row()
         .key("review-patch-toolbar")
         .min_w(0.0)
@@ -94,17 +107,7 @@ pub(super) fn view(s: &State) -> El {
         .gap(4.0)
         .children(local_comments::button(r))
         .children(report_scope_button(r, height))
-        .child(
-            chrome_button(OPTIONS, caption, options, |s, tx| {
-                toggle_options(s, tx, false);
-            })
-            .h(height)
-            .press_on_return()
-            .shortcut_hint("O in diff")
-            .help("Navigate the patch, open drafts, or adjust the display")
-            .expanded(options)
-            .on_key(dismiss_options),
-        )
+        .child(trigger)
 }
 
 fn report_scope_button(r: &super::ReviewState, height: f32) -> Option<El> {
