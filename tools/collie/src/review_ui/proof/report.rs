@@ -1428,6 +1428,51 @@ fn prove_report_browser_chain(
             });
         });
         ensure!(retained, "Rebuilding the catalog reloaded the open preview");
+
+        ensure!(!rt.state.review.open, "The report should start in Command");
+        let selection = receipt.with_extension("selection");
+        tap(rt, "report-comment")?;
+        std::fs::write(&selection, "A selection whose linked PR is about to change")?;
+        rt.update(|s, tx| {
+            let owner = s.active_terminal_agent(&report.target).unwrap().id.clone();
+            s.attention.review_links.push(collie::review::Link {
+                key: "sample/alpha#2".into(),
+                agent: owner,
+            });
+            crate::local_html::poll(s, tx);
+            s.attention.review_links.pop();
+        });
+        ensure!(
+            !selection.exists()
+                && !rt.state.review.open
+                && !crate::review_ui::drafts::open(&rt.state)
+        );
+        ensure!(rt.find("local-html-surface").is_some());
+
+        let direct_quote = "The report explains this change before showing the patch.";
+        std::fs::write(&selection, direct_quote)?;
+        tap(rt, "report-comment")?;
+        wait(rt, |s| {
+            s.html.review_binding() == Some(report)
+                && s.review.selection_key() == Some("sample/alpha#1")
+                && crate::review_ui::drafts::open(s)
+                && s.review_agent_route().is_some_and(|route| route.target == report.target)
+        })
+        .context("Commenting in Command should open the linked Review and retain the same report and owner")?;
+        ensure!(
+            rt.elements()
+                .iter()
+                .any(|node| node.text.as_deref() == Some(direct_quote))
+        );
+        ensure!(
+            crate::local_html::current_review_report_page(&rt.state).as_deref()
+                == Some("index.html")
+        );
+        screenshot(rt, &dir.join("report-command-comment.png"))?;
+        tap(rt, "review-draft-cancel")?;
+        println!(
+            "PASS a report selection in Command opens the exact linked review draft and rejects a changed PR link"
+        );
     }
     let open_patch = |rt: &mut Runtime<State>| -> Result<()> {
         let staged = receipt.with_extension("ready");

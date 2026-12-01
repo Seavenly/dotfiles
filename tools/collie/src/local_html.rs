@@ -33,11 +33,21 @@ pub(super) struct View {
 
 struct ReportSelectionRequest {
     binding: Binding,
-    review: u64,
+    destination: CommentDestination,
     modified: Option<u64>,
     revision: Option<String>,
     page_revision: Option<String>,
     url: String,
+}
+
+#[derive(PartialEq, Eq)]
+enum CommentDestination {
+    Review(u64),
+    LinkedPull {
+        selection: u64,
+        key: String,
+        owner: String,
+    },
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -94,10 +104,19 @@ impl View {
         self.review_binding().is_some()
     }
 
+    fn task_binding(&self) -> Option<&Binding> {
+        if let Mode::Task(report) = &self.mode {
+            Some(&report.binding)
+        } else {
+            None
+        }
+    }
+
     pub(super) fn review_binding(&self) -> Option<&Binding> {
-        match (&self.mode, self.placement) {
-            (Mode::Task(report), Placement::Review) => Some(&report.binding),
-            _ => None,
+        if self.placement == Placement::Review {
+            self.task_binding()
+        } else {
+            None
         }
     }
 
@@ -205,7 +224,7 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     let mods = event.mods;
-    if s.html.in_review()
+    if s.html.task_binding().is_some()
         && mods.cmd
         && mods.shift
         && !mods.alt
@@ -271,13 +290,34 @@ fn reload(s: &mut State, tx: &mut Tx) {
     }
 }
 
+fn comment_destination(s: &State, binding: &Binding) -> Option<CommentDestination> {
+    if s.html.in_review() {
+        return Some(CommentDestination::Review(s.review.selection_revision));
+    }
+    s.review.worker.as_ref()?;
+    let (key, owner) = reports::sole_linked_review(s, &binding.target)?;
+    Some(CommentDestination::LinkedPull {
+        selection: s.selection_request,
+        key: key.to_owned(),
+        owner: owner.to_owned(),
+    })
+}
+
 fn comment_selection(s: &mut State, tx: &mut Tx) {
     let Some(binding) = s
         .html
-        .review_binding()
+        .task_binding()
         .filter(|binding| binding.current(s))
         .cloned()
     else {
+        return;
+    };
+    let Some(destination) = comment_destination(s, &binding) else {
+        crate::command_ui::navigation::set_feedback(
+            s,
+            "Open the report from a linked review to comment.".into(),
+            tx,
+        );
         return;
     };
     let Some((report, url)) = reports::published(s, &binding.target).zip(native::page_url()) else {
@@ -285,7 +325,7 @@ fn comment_selection(s: &mut State, tx: &mut Tx) {
     };
     let request = ReportSelectionRequest {
         binding,
-        review: s.review.selection_revision,
+        destination,
         modified: report.modified,
         revision: report.revision.clone(),
         page_revision: native::page_revision(),
@@ -309,8 +349,9 @@ fn poll_selection(s: &mut State, tx: &mut Tx) -> bool {
     let Some(request) = s.html.selection_request.take() else {
         return false;
     };
-    if s.review.selection_revision != request.review
-        || s.html.review_binding() != Some(&request.binding)
+    if s.html.task_binding() != Some(&request.binding)
+        || !request.binding.current(s)
+        || comment_destination(s, &request.binding).as_ref() != Some(&request.destination)
         || native::page_url().as_ref() != Some(&request.url)
         || native::page_revision() != request.page_revision
         || !reports::published(s, &request.binding.target).is_some_and(|report| {
@@ -323,21 +364,27 @@ fn poll_selection(s: &mut State, tx: &mut Tx) -> bool {
     let Some(page) = report_page(&request.binding, &request.url) else {
         return false;
     };
-    if !crate::review_ui::drafts::report_selection(
+    if text.trim().is_empty() {
+        crate::command_ui::navigation::set_feedback(
+            s,
+            "Select report text to comment on.".into(),
+            tx,
+        );
+        return true;
+    }
+    if let CommentDestination::LinkedPull { key, owner, .. } = request.destination
+        && !s.open_report_for_comment(&request.binding, key, &owner, tx)
+    {
+        return true;
+    }
+    crate::review_ui::drafts::report_selection(
         s,
         &request.binding,
         page,
         &text,
         request.page_revision,
         tx,
-    ) {
-        crate::command_ui::navigation::set_feedback(
-            s,
-            "Select report text to comment on.".into(),
-            tx,
-        );
-    }
-    true
+    )
 }
 
 fn report_page<'a>(binding: &Binding, url: &'a str) -> Option<&'a str> {
@@ -776,18 +823,25 @@ pub(super) fn view(s: &State) -> El {
             can_reload(s),
         ));
     }
-    if view.in_review() {
+    if view
+        .task_binding()
+        .is_some_and(|binding| comment_destination(s, binding).is_some())
+    {
         controls = controls.child(
             button("report-comment", "Comment", comment_selection)
                 .shortcut_hint("Command-Shift-M")
-                .help("Comment on selected report text")
+                .help(if view.in_review() {
+                    "Comment on selected report text"
+                } else {
+                    "Open a draft in the linked review for selected report text"
+                })
                 .h(28.0)
                 .disabled(!page_ready(s)),
         );
-        if crate::review_ui::drafts::count(s) > 0 {
-            controls = controls
-                .child(button("report-notes", "Drafts", crate::review_ui::drafts::list).h(28.0));
-        }
+    }
+    if view.in_review() && crate::review_ui::drafts::count(s) > 0 {
+        controls = controls
+            .child(button("report-notes", "Drafts", crate::review_ui::drafts::list).h(28.0));
     }
     col()
         .grow(1.0)

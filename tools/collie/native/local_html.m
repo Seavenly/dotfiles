@@ -81,7 +81,7 @@ static NSEvent *handleBrowserKey(NSEvent *event) {
     } else if (mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift) &&
                [key.lowercaseString isEqualToString:@"p"]) {
         shortcut = BrowserPalette;
-    } else if (reviewKeys && mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift) &&
+    } else if (reportID && mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift) &&
                [key.lowercaseString isEqualToString:@"m"]) {
         shortcut = BrowserReviewComment;
     } else if (reviewKeys && mods == NSEventModifierFlagCommand &&
@@ -519,7 +519,7 @@ int collie_html_capture_selection(void) {
     NSUInteger request = ++selectionRequest;
     pendingSelection = nil;
     selectionReady = NO;
-    if (!reviewKeys || !visible || covered || status != HTMLReady || !reportID) return 0;
+    if (!visible || covered || status != HTMLReady || !reportID) return 0;
     NSUInteger expectedDocument = generation;
     NSURL *expectedPage = web.URL;
     [web evaluateJavaScript:@"String(window.getSelection() || '').slice(0, 8192)"

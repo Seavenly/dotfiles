@@ -21,6 +21,23 @@ pub(super) fn published<'a>(s: &'a State, target: &Target) -> Option<&'a Report>
 }
 
 #[cfg(target_os = "macos")]
+pub(super) fn sole_linked_review<'a>(s: &'a State, target: &Target) -> Option<(&'a str, &'a str)> {
+    let owner = s
+        .active_terminal_agent(target)
+        .filter(|agent| !agent.background_viewer)?;
+    let mut reviews = s
+        .attention
+        .review_links
+        .iter()
+        .filter(|link| link.agent == owner.id)
+        .map(|link| link.key.as_str());
+    let review = reviews.next()?;
+    reviews
+        .all(|key| key == review)
+        .then_some((review, &owner.id))
+}
+
+#[cfg(target_os = "macos")]
 pub(super) fn live_report_target<'a>(s: &'a State, id: &str) -> Option<&'a Target> {
     if s.hq_worker.is_none()
         || s.hq_error.is_some()

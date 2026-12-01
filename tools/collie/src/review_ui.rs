@@ -1640,6 +1640,27 @@ impl State {
     }
 
     #[cfg(target_os = "macos")]
+    pub(crate) fn open_report_for_comment(
+        &mut self,
+        report: &crate::reports::Binding,
+        key: String,
+        owner: &str,
+        tx: &mut Tx,
+    ) -> bool {
+        if !self
+            .live_review_conversation(owner)
+            .is_some_and(|agent| agent.target == report.target)
+        {
+            return false;
+        }
+        self.html.park_report(report);
+        self.open_review_pr(key, tx);
+        self.review.report_origin = Some(report.clone());
+        self.review.report_selection_request = self.selection_request;
+        self.select_review_conversation(owner) && self.show_report_in_review(report.clone(), tx)
+    }
+
+    #[cfg(target_os = "macos")]
     pub(crate) fn show_review_diff(&mut self, tx: &mut Tx) -> bool {
         let Some(binding) = self.html.review_binding().cloned() else {
             return false;
