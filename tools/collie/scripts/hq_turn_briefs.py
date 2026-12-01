@@ -270,6 +270,16 @@ def excerpt(recent, limit=EXCERPT_MAX):
     return "\n\n".join(lines)
 
 
+def locate(path, conversation):
+    """The conversation's transcript: where the hook said, else wherever Claude Code keeps
+    it now (a conversation resumed from another folder lives under that folder's project)."""
+    if Path(path).is_file():
+        return path
+    found = sorted((Path.home() / ".claude" / "projects").glob(f"*/{conversation}.jsonl"),
+                   key=lambda candidate: candidate.stat().st_mtime, reverse=True)
+    return str(found[0]) if found else None
+
+
 def transcript_tail(path):
     with open(path, "rb") as handle:
         handle.seek(0, os.SEEK_END)
@@ -419,8 +429,16 @@ class Service:
             if job is None:
                 return False
             job = dict(job)
+        transcript = locate(job["transcript"], job["conversation"])
+        if transcript is None:
+            # Nothing to read: drop the job rather than retry it every ten minutes.
+            with self.open_db() as db:
+                self._finish(db, job)
+            logging.warning("Turn briefs: %s: no transcript for conversation %s", job["title"],
+                            job["conversation"])
+            return True
         try:
-            reply, recent = read_turn(transcript_tail(job["transcript"]))
+            reply, recent = read_turn(transcript_tail(transcript))
             if reply is None:
                 with self.open_db() as db:
                     self._finish(db, job)
