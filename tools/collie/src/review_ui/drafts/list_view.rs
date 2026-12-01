@@ -3,7 +3,7 @@ use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_inp
 use super::{
     Anchor, Excerpt, FILTER, LIST, Note, Panel, archived_conversation, count, current_anchor,
     current_source, draft_preview, earlier_source, edit, find_draft, jump, move_draft,
-    open_conversation, resume_conversation, selected_report,
+    open_conversation, prepare_saved, resume_conversation, selected_report,
 };
 use crate::{
     State,
@@ -70,6 +70,7 @@ fn activate_list(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             let action = match key.as_str() {
                 "e" => ListKey::Edit,
                 "o" => ListKey::Source,
+                "p" => ListKey::Prepare,
                 "y" => ListKey::Copy,
                 "r" => ListKey::Resume,
                 _ => return false,
@@ -87,6 +88,7 @@ enum ListKey {
     Enter,
     Edit,
     Source,
+    Prepare,
     Copy,
     Resume,
 }
@@ -165,6 +167,8 @@ fn run_action(s: &mut State, note: Note, action: ListKey, tx: &mut Tx) -> bool {
         }
         ListKey::Edit => edit(s, note.anchor, true, tx),
         ListKey::Source => source(s, anchor, tx),
+        ListKey::Prepare if connected(s, &note) => prepare_saved(s, note.anchor, tx),
+        ListKey::Prepare => return false,
         ListKey::Copy => copy(tx, &clipboard(&note)),
         ListKey::Resume => {
             let Some(archived_at) = archive(s, &note) else {
@@ -311,11 +315,15 @@ fn actions(s: &State, note: &Note, index: usize) -> El {
     }
     if connected(s, note) {
         let anchor = anchor.clone();
-        controls = controls.child(button(
-            &format!("review-draft-conversation/{index}"),
-            "Open conversation",
-            move |s, tx| open_conversation(s, &anchor, tx),
-        ));
+        controls = controls.child(
+            button(
+                &format!("review-draft-conversation/{index}"),
+                "Open conversation",
+                move |s, tx| open_conversation(s, &anchor, tx),
+            )
+            .help("Press P in Drafts to prepare the saved question in this conversation")
+            .shortcut_hint("Enter"),
+        );
     } else if let Some(archived_at) = archive(s, note) {
         let anchor = anchor.clone();
         controls = controls.child(

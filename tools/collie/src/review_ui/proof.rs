@@ -2696,7 +2696,14 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     let selected_prompt = format!("SELECTED_{}_COMMENT", fixture.provider.to_ascii_uppercase());
     rt.paste(&selected_prompt);
-    tap(rt, "review-question-prepare")?;
+    tap(rt, "review-draft-save")?;
+    rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+    rt.key(Key::Text("d".into()).into());
+    step(rt);
+    ensure!(rt.find("review-draft-conversation/0").is_some());
+    rt.key(Key::Text("p".into()).into());
+    step(rt);
+    ensure!(!super::drafts::open(&rt.state));
     ensure!(
         rt.state
             .review_agent_route()
@@ -2717,7 +2724,7 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     })
     .context("The exact provider should receive the prepared selection after Enter")?;
     println!(
-        "PASS a selected code quote reaches the exact {} conversation after Enter",
+        "PASS a saved code question prepares by keyboard for {} and sends only after Enter",
         fixture.provider
     );
     rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));

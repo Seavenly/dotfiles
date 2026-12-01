@@ -1886,7 +1886,9 @@ fn prove_report_browser_chain(
         ensure!(has_text(rt, comment));
         tap(rt, "review-draft-edit/0")?;
         ensure!(has_text(rt, quote));
-        tap(rt, "review-question-prepare")?;
+        tap(rt, "review-draft-cancel")?;
+        rt.key(Key::Text("p".into()).into());
+        step(rt);
         ensure!(!crate::review_ui::drafts::open(&rt.state));
         ensure!(
             rt.state
@@ -1969,10 +1971,12 @@ fn prove_report_browser_chain(
             .context("The revised page still has the earlier draft mark")?;
         tap(rt, "report-notes")?;
         ensure!(has_text(rt, "Earlier report") && rt.find("review-draft-jump/0").is_none());
-        tap(rt, "review-draft-edit/0")?;
-        ensure!(has_text(rt, quote));
-        tap(rt, "review-question-prepare")?;
-        ensure!(has_text(rt, "The report changed."));
+        rt.key(Key::Text("p".into()).into());
+        step(rt);
+        ensure!(
+            has_text(rt, quote) && has_text(rt, "The report changed."),
+            "Preparing an earlier draft should keep its original quote and explain why it cannot be prepared"
+        );
         tap(rt, "review-draft-cancel")?;
         tap(rt, "review-draft-close")?;
         std::fs::write(&page_version, ORIGINAL)?;

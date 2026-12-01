@@ -370,6 +370,7 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                     "C in diff",
                 ),
                 shortcut("Open local review drafts", "D in diff"),
+                shortcut("Prepare a saved question for its agent", "P in drafts"),
                 shortcut("Refresh the Git patch", "G in diff"),
             ];
             if s.review.worktree_editor_target().is_some() {
@@ -447,6 +448,7 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                     "C in diff",
                 ),
                 shortcut("Open local review drafts", "D in diff"),
+                shortcut("Prepare a saved question for its agent", "P in drafts"),
                 shortcut("Resume an archived conversation", "R in drafts"),
                 shortcut("Ask about the selected line or hunk", "A in diff"),
                 shortcut("Show or hide agent questions", "Q in diff"),

@@ -629,6 +629,11 @@ fn editor_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
+fn prepare_saved(s: &mut State, anchor: Anchor, tx: &mut Tx) {
+    edit(s, anchor, true, tx);
+    save_with(s, tx, Save::PrepareQuestion);
+}
+
 fn set_editor_error(s: &mut State, error: &'static str) {
     if let Some(Panel {
         page: Page::Editor(editor),
@@ -1319,8 +1324,16 @@ pub(crate) fn view(s: &State, height: f32) -> Option<El> {
                                 else {
                                     unreachable!("A draft editor owns the visible input")
                                 };
-                                editor.error = None;
                                 &mut editor.value
+                            })
+                            .on_input_change(|s: &mut State, _| {
+                                if let Some(Panel {
+                                    page: Page::Editor(editor),
+                                    ..
+                                }) = &mut s.review.draft_panel
+                                {
+                                    editor.error = None;
+                                }
                             })
                             .on_input_key(editor_key),
                         4,
