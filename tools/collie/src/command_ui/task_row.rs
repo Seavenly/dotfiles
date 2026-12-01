@@ -12,7 +12,7 @@ use crate::{
     State,
     review_ui::PullStatus,
     theme,
-    ui::{color, font, relative_age},
+    ui::{color, font},
 };
 
 pub(in crate::command_ui) const AGE_WIDTH: f32 = pt(28.0);
@@ -469,7 +469,6 @@ pub(super) fn view(
     tab: &Tab<'_>,
     peers: Option<Rc<[String]>>,
     shortcut: Option<usize>,
-    now: u64,
     row_title: &str,
     inline_pulls: bool,
 ) -> El {
@@ -493,11 +492,6 @@ pub(super) fn view(
         text(marker(tab.group)).font(font(pt(12.0), 500.0).mono()),
     )
     .w(MARK_WIDTH);
-    let age = approval
-        .or(tab.questions.oldest)
-        .map(|question| question.created)
-        .or(tab.phase_changed_at)
-        .and_then(|changed| relative_age(changed, now));
     let pull = pull_ref(&tab.pulls);
     let detail = description(tab, signal.as_deref(), pull.as_ref());
     let title = text(row_title)
@@ -522,8 +516,9 @@ pub(super) fn view(
     let mut indicator = Some(indicator);
     if tab.group.is_some() {
         // An agent row reads as Herdr's does. The first line is its number, its mark,
-        // its title, and what belongs to the task: questions, pull requests, its epic
-        // and its age. The second line, under the title, says what it is doing.
+        // its title, and what belongs to the task: questions, pull requests and its epic.
+        // It leaves out how long the task has been in its state, which took room and
+        // said little. The second line, under the title, says what it is doing.
         let mut status = row().w(0.0).grow(1.0).min_w(0.0).gap(6.0).items_center();
         let reason = signal.as_deref().filter(|_| tab.questions.oldest.is_none());
         let waiting = waiting_note(tab);
@@ -593,15 +588,6 @@ pub(super) fn view(
         let pulls = (!inline_pulls && !direct_review && !prioritize_request)
             .then(|| pull_cue(&target, tab))
             .flatten();
-        let age = age.filter(|_| !prioritize_request).map(|age| {
-            let state = tab.group.map_or("Agent", Group::name);
-            text(&age)
-                .key(format!("task-age/{target_id}"))
-                .label(format!("{state} · {age}"))
-                .font(font(pt(10.0), 450.0).mono())
-                .color(color(theme::MUTED))
-        });
-        let columns = sidebar_width >= 230.0 && !prioritize_request;
         let column =
             |width, child: Option<El>| row().w(width).justify_end().items_center().children(child);
         let first = row()
@@ -614,12 +600,7 @@ pub(super) fn view(
             .child(contents.w(0.0).grow(1.0))
             .children(question_cue(&target, tab, pt(10.5)))
             .children(pulls)
-            .children(link.take())
-            .children(if columns {
-                Some(column(AGE_WIDTH, age))
-            } else {
-                age
-            });
+            .children(link.take());
         contents = col()
             .w_full()
             .min_w(0.0)

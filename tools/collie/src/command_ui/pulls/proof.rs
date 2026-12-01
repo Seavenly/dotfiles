@@ -63,20 +63,14 @@ fn prove_sidebar_age_alignment(
     });
     rt.frame(1.0 / 60.0);
     let elements = rt.elements();
-    let trailing_age = |target: &Target| {
-        let key = format!("task-age/{}", target.block);
-        elements
-            .iter()
-            .find(|el| el.key.as_deref() == Some(key.as_str()) && el.visible[2] > 0.0)
-            .map(|el| el.rect[0] + el.rect[2])
-    };
-    let a = trailing_age(claude);
-    let b = trailing_age(codex);
     ensure!(
         rt.find(&format!("task-review/{}", claude.block)).is_some()
             && rt.find(&format!("task-review/{}", codex.block)).is_none()
-            && a.zip(b).is_some_and(|(a, b)| (a - b).abs() < 1.0),
-        "Agent ages should line up with or without a Review marker, got {a:?} and {b:?}"
+            && !elements.iter().any(|el| el
+                .key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("task-age/"))),
+        "Agent rows should mark the review and leave out how long they have been working"
     );
     screenshot(rt, &dir.join("command-sidebar-age-alignment.png"))?;
     rt.update(|s, _| {

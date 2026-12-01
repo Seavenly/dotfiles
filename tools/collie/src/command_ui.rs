@@ -655,7 +655,6 @@ struct Tab<'a> {
     provider: Option<Provider>,
     group: Option<Group>,
     reason: &'a str,
-    phase_changed_at: Option<u64>,
     wait: Option<&'a hq::Wait>,
     questions: Questions<'a>,
     pulls: LinkedPulls<'a>,
@@ -878,21 +877,6 @@ impl<'a> Catalog<'a> {
                         _ => (None, ""),
                     }
                 };
-                let phase_changed_at = agent.and_then(|agent| match (group, phase) {
-                    (Some(Group::Working), hq::AgentPhase::Working)
-                        if reason.is_empty()
-                            && background.is_none()
-                            && !agent.background_viewer =>
-                    {
-                        agent.phase_changed_at
-                    }
-                    (Some(Group::Done), hq::AgentPhase::Done)
-                        if !wait.is_some_and(|wait| wait.ready) =>
-                    {
-                        agent.phase_changed_at
-                    }
-                    _ => None,
-                });
                 tabs.push(Tab {
                     space,
                     block,
@@ -900,7 +884,6 @@ impl<'a> Catalog<'a> {
                     provider,
                     group,
                     reason,
-                    phase_changed_at,
                     wait,
                     questions,
                     review_pr,
@@ -1174,7 +1157,6 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
     if let Some(rail) = sidebar::compact(s, catalog) {
         return rail;
     }
-    let now = crate::ui::unix_time();
     let mut spaces = col().w_full().gap(2.0);
     let mut space_rows = 0;
     let mut shell_rows = 0;
@@ -1257,7 +1239,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
         if !folded {
             for tab in plain {
                 shell_rows += 1;
-                let element = task_row::view(s, tab.target, None, None, now, tab.title, false)
+                let element = task_row::view(s, tab.target, None, None, tab.title, false)
                     .key(format!("block/{}", tab.anchor));
                 spaces = spaces.child(tab.sidebar_actions(element, s, space));
             }
@@ -1309,7 +1291,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
         }
         agents = agents.child(heading);
         if !section.folded {
-            agents = task_rows(s, agents, section.tabs, &mut ordinal, now);
+            agents = task_rows(s, agents, section.tabs, &mut ordinal);
         }
     }
 
@@ -1417,7 +1399,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
         .child(actions)
 }
 
-fn task_rows(s: &State, mut section: El, tabs: Vec<&Tab<'_>>, ordinal: &mut usize, now: u64) -> El {
+fn task_rows(s: &State, mut section: El, tabs: Vec<&Tab<'_>>, ordinal: &mut usize) -> El {
     // The status view keeps timed waits in deadline order after manually ordered holds.
     let ids = order::peers(s, &tabs);
     for tab in tabs {
@@ -1434,7 +1416,6 @@ fn task_rows(s: &State, mut section: El, tabs: Vec<&Tab<'_>>, ordinal: &mut usiz
             tab,
             reorder.then(|| ids.clone()),
             shortcut,
-            now,
             tab.title(),
             inline_pulls.is_some(),
         );
