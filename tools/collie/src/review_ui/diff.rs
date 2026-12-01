@@ -1973,10 +1973,13 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
             {
                 if !rail_after
                     && tx.focused().is_some_and(|key| {
-                        key.starts_with("diff-file-") || key == sizing::FILE_RAIL_DIVIDER
+                        key == sizing::FILE_RAIL_DIVIDER
+                            || key
+                                .strip_prefix("diff-file-")
+                                .is_some_and(|index| index.parse::<usize>().is_ok())
                     })
                 {
-                    tx.focus_when_shown("diff-file-picker", false);
+                    tx.focus_when_shown(s.review.patch_keyboard_target(), tx.focus_visible());
                 }
                 if split_changed {
                     s.review.keep_patch_position(top, tx);

@@ -90,7 +90,7 @@ fn show(s: &mut State, tx: &mut Tx, scope: Scope) {
     } else {
         tx.focused().map(|key| {
             let key = if key == "diff-file-picker" {
-                super::patch_toolbar::OPTIONS
+                super::patch_toolbar::options_origin(review)
             } else {
                 key
             };

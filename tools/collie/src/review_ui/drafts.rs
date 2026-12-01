@@ -299,10 +299,11 @@ impl Origin {
                 .unwrap_or("report-comment");
             return Self::Control(key.to_owned());
         }
-        let key = tx
-            .focused()
-            .filter(|&key| key != "diff-drafts")
-            .unwrap_or(super::patch_toolbar::OPTIONS);
+        let key = match tx.focused() {
+            Some("diff-drafts") => super::patch_toolbar::options_origin(&s.review),
+            Some(key) => key,
+            None => super::patch_toolbar::OPTIONS,
+        };
         Self::Control(key.to_owned())
     }
 

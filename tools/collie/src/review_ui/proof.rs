@@ -5235,6 +5235,41 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
                 && (rt.state.review.file, rt.state.review.highlight) == anchor,
             "Escape from Find should return to the originating diff without reopening the menu"
         );
+        for (launcher, expected) in [("diff", super::diff::SCROLL), ("button", "diff-options")] {
+            if launcher == "diff" {
+                rt.key(Key::Text("o".into()).into());
+                step(rt);
+            } else {
+                tap(rt, "diff-options")?;
+            }
+            rt.key(Key::Enter.into());
+            step(rt);
+            ensure!(rt.find("diff-file-query").is_some());
+            rt.key(Key::Escape.into());
+            step(rt);
+            ensure!(
+                rt.find("diff-option-controls").is_none()
+                    && rt
+                        .elements()
+                        .iter()
+                        .any(|node| { node.key.as_deref() == Some(expected) && node.focused })
+                    && (rt.state.review.file, rt.state.review.highlight) == anchor,
+                "Canceling Go to file should return to its {launcher} origin"
+            );
+        }
+        rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+        rt.key(Key::Text("o".into()).into());
+        step(rt);
+        tap(rt, "diff-drafts")?;
+        rt.key(Key::Escape.into());
+        step(rt);
+        ensure!(
+            !super::drafts::open(&rt.state)
+                && rt.elements().iter().any(|node| {
+                    node.key.as_deref() == Some(super::diff::SCROLL) && node.focused
+                }),
+            "Canceling Drafts from Patch options should return to the originating diff"
+        );
         let target = agent.as_ref().context("Linked agent at 125%")?;
         tap(rt, &super::agent::input_key(target))?;
         rt.paste("NARROW_REVIEW_AGENT_INPUT");
@@ -5276,6 +5311,14 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
         rt.find(&choice).is_none(),
         "Closing details should restore the compact question"
     );
+    let file = file_key(rt.state.review.file);
+    rt.update(|_, tx| tx.focus(&file, true));
+    step(rt);
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| { node.key.as_deref() == Some(&file) && node.focused })
+    );
     rt.set_viewport((1040.0, 640.0), 1.0);
     wait(rt, |s| {
         s.review
@@ -5289,9 +5332,9 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
             && rt.state.review_agent_route() == linked.as_ref()
             && (rt.state.review.file, rt.state.review.highlight) == reading
             && rt.elements().iter().any(|node| {
-                node.key.as_deref() == Some("diff-scroll") && node.rect[2] >= 772.0
+                node.key.as_deref() == Some("diff-scroll") && node.rect[2] >= 772.0 && node.focused
             }),
-        "At 1040 points Review should keep about 80 code columns for the same file and linked agent (reading pane {:.0}pt)",
+        "At 1040 points Review should move focus from the hidden file rail to the same patch line (reading pane {:.0}pt)",
         rt.state.review.patch_width(),
     );
     rt.key(app_chord('p'));
