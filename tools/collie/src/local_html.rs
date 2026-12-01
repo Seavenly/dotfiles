@@ -157,10 +157,30 @@ impl View {
 
 pub(super) fn sync_cover(s: &State) {
     native::review_keys(s.html.in_review(), s.command.terminal_prefix_enabled());
-    native::set_covered(
-        crate::command_ui::workspace_overlay_open(s)
-            || (s.html.in_review() && s.review_report_covered()),
-    );
+    native::set_covered(covered(s));
+}
+
+fn covered(s: &State) -> bool {
+    crate::command_ui::workspace_overlay_open(s)
+        || (s.html.in_review() && s.review_report_covered())
+}
+
+pub(super) fn cover_watch(s: &State) -> Option<El> {
+    s.html.open().then(|| {
+        // The native web view sits above Rune even when a modal leaves the layout intact.
+        rune::el()
+            .key(if covered(s) {
+                "browser-covered"
+            } else {
+                "browser-uncovered"
+            })
+            .pin(Some(0.0), None, Some(0.0), None)
+            .size(0.0, 0.0)
+            .on_mount(|s: &mut State, tx| {
+                sync_cover(s);
+                tx.live_only();
+            })
+    })
 }
 
 pub(super) fn return_to_terminal(s: &mut State, tx: &mut Tx) {
@@ -296,8 +316,7 @@ fn poll_selection(s: &mut State, tx: &mut Tx) -> bool {
         || !reports::published(s, &request.binding.target).is_some_and(|report| {
             report.modified == request.modified && report.revision == request.revision
         })
-        || crate::command_ui::workspace_overlay_open(s)
-        || s.review_report_covered()
+        || covered(s)
     {
         return false;
     }
@@ -608,6 +627,10 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             return true;
         }
         Some(Shortcut::ReviewFile) => return crate::review_ui::files::toggle(s, tx),
+        Some(Shortcut::Shortcuts) => {
+            crate::command_ui::shortcuts::toggle(s, tx);
+            return true;
+        }
         Some(Shortcut::Palette) => return crate::command_ui::palette::toggle(s, tx),
         Some(Shortcut::Reload) => {
             reload(s, tx);

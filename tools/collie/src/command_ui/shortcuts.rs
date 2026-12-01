@@ -16,9 +16,14 @@ pub(super) struct Dialog {
     displayed_query: String,
 }
 
-pub(super) fn toggle(s: &mut State, tx: &mut Tx) {
+pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
     if let Some(dialog) = s.command.shortcuts.take() {
         crate::journal::close_overlay(s, crate::journal::Overlay::Shortcuts, false);
+        #[cfg(target_os = "macos")]
+        if dialog.origin.is_none() && s.html.open() {
+            crate::local_html::sync_cover(s);
+            crate::local_html::focus_page(s, tx);
+        }
         if let Some((origin, ring)) = dialog.origin {
             tx.focus(origin, ring);
         }
@@ -41,7 +46,6 @@ pub(super) fn toggle(s: &mut State, tx: &mut Tx) {
             query: TextEdit::new(""),
             displayed_query: String::new(),
         });
-        s.hide_report();
         tx.focus(INPUT, false);
         tx.scroll_to_instant(RESULTS, 0.0, 0.0);
     }
@@ -332,6 +336,19 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                 ],
             );
         }
+        #[cfg(target_os = "macos")]
+        if s.html.in_review() {
+            return (
+                "Report in Review",
+                vec![
+                    shortcut("Find in the report", format!("{PRIMARY}F")),
+                    shortcut("Comment on selected report text", format!("{PRIMARY}⇧M")),
+                    shortcut("Go to a file in the patch", format!("{PRIMARY}P")),
+                    shortcut("Swap the report and patch", format!("{PRIMARY}[")),
+                    focus(),
+                ],
+            );
+        }
         if s.review.is_local_diff() {
             let mut rows = vec![
                 focus(),
@@ -345,6 +362,11 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                 shortcut("Copy highlighted location or file path", "Y in diff"),
                 shortcut("Copy the line with its Git context", "? in diff"),
                 shortcut("Copy the selected hunk for an agent", "! in diff"),
+                shortcut(
+                    "Draft a note for selected text or the highlighted line",
+                    "C in diff",
+                ),
+                shortcut("Open local review drafts", "D in diff"),
                 shortcut("Refresh the Git patch", "G in diff"),
             ];
             if s.review.worktree_editor_target().is_some() {
@@ -415,7 +437,10 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                 shortcut("Mark the PR file viewed or unviewed", "V in diff"),
                 shortcut("Move to the next unviewed PR file", "U in diff"),
                 shortcut("Jump between open discussions", "[ and ] in diff"),
-                shortcut("Draft a note for the highlighted line", "C in diff"),
+                shortcut(
+                    "Draft a note for selected text or the highlighted line",
+                    "C in diff",
+                ),
                 shortcut("Open local review drafts", "D in diff"),
                 shortcut("Resume an archived conversation", "R in drafts"),
                 shortcut("Ask about the selected line or hunk", "A in diff"),

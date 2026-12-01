@@ -128,7 +128,7 @@ impl Visit {
             OPEN_AGENT_REPORT => return self.matches_agent_report(s),
             _ => {}
         }
-        if matches!(command, FIND_IN_PATCH | GO_TO_PATCH_FILE) {
+        if matches!(command, FIND_IN_PATCH | GO_TO_PATCH_FILE | REVIEW_DRAFTS) {
             return self.matches_workspace(s);
         }
         self.matches_view(s)
@@ -141,6 +141,7 @@ const BACK_TO_REPORT: &str = "review-back-report";
 const OPEN_AGENT_REPORT: &str = "review-agent-report";
 const FIND_IN_PATCH: &str = "review-find-patch";
 const GO_TO_PATCH_FILE: &str = "review-go-file";
+const REVIEW_DRAFTS: &str = "review-local-drafts";
 
 #[derive(Clone, Copy)]
 struct Command {
@@ -162,7 +163,7 @@ fn command(id: &'static str, title: &'static str, terms: &'static str, run: Hand
 }
 
 fn available(s: &State, visit: &Visit) -> Vec<Command> {
-    use crate::review_ui::patch_toolbar;
+    use crate::review_ui::{drafts, patch_toolbar};
     use pane_sizes::Pane;
 
     let terminal_commands = visit.matches_view(s);
@@ -390,6 +391,15 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
                 patch_toolbar::go_to_file,
             ),
         ]);
+    }
+    if s.review.open && !s.show_notifications && visit.matches_workspace(s) && drafts::count(s) > 0
+    {
+        commands.push(command(
+            REVIEW_DRAFTS,
+            "Open Review drafts",
+            "local comments notes selection patch report",
+            drafts::list,
+        ));
     }
     if terminal_commands && s.review.open && !s.show_notifications {
         use crate::review_ui::detail_tools::Tool;

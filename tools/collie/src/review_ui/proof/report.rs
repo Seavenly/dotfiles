@@ -1524,12 +1524,18 @@ fn prove_report_browser_chain(
         let quote = "The new route keeps the café parser deterministic.";
         let comment = "What does deterministic mean in this case?";
         let selection = receipt.with_extension("selection");
+        let coverage = receipt.with_extension("covered");
+        let covered = || std::fs::read_to_string(&coverage).ok().as_deref() == Some("1");
         let page_version = receipt.with_extension("page-version");
         const ORIGINAL: &str = "\"0123456789abcdef01234567\"";
         std::fs::write(&page_version, ORIGINAL)?;
         std::fs::write(&selection, quote)?;
         tap(rt, "report-comment")?;
         wait(rt, |s| crate::review_ui::drafts::open(s))?;
+        ensure!(
+            covered(),
+            "The report draft needs to cover the native browser"
+        );
         let has_text = |rt: &Runtime<State>, text: &str| {
             rt.elements().iter().any(|element| {
                 element
@@ -1550,6 +1556,7 @@ fn prove_report_browser_chain(
         rt.paste(comment);
         screenshot(rt, &dir.join("report-comment-editor.png"))?;
         tap(rt, "review-draft-save")?;
+        ensure!(!covered(), "Saving should uncover the report");
         tap(rt, "report-notes")?;
         ensure!(has_text(rt, comment));
         tap(rt, "review-draft-edit/0")?;
@@ -1578,6 +1585,34 @@ fn prove_report_browser_chain(
         ensure!(rt.state.html.review_binding() == Some(report));
         ensure!(
             crate::local_html::current_review_report_page(&rt.state).as_deref() == Some(APPENDIX)
+        );
+        tap(rt, "show-shortcuts")?;
+        ensure!(covered() && rt.state.html.review_binding() == Some(report));
+        tap(rt, "close-shortcuts")?;
+        ensure!(
+            !covered()
+                && crate::local_html::current_review_report_page(&rt.state).as_deref()
+                    == Some(APPENDIX)
+        );
+        rt.update(|s, tx| {
+            let route = s.snapshot.review.agent_route.take();
+            crate::command_ui::palette::toggle(s, tx);
+            s.snapshot.review.agent_route = route;
+        });
+        step(rt);
+        rt.paste("open review drafts");
+        step(rt);
+        tap(rt, "palette-command/review-local-drafts")?;
+        wait(rt, crate::review_ui::drafts::open)?;
+        ensure!(covered() && has_text(rt, comment));
+        tap(rt, "review-draft-close")?;
+        ensure!(
+            !covered()
+                && crate::local_html::current_review_report_page(&rt.state).as_deref()
+                    == Some(APPENDIX)
+        );
+        println!(
+            "PASS Review drafts and keyboard help cover the web view and return to the same report page"
         );
 
         // The appendix can change while index.html and its catalog revision stay put.

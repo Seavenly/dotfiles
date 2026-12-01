@@ -771,7 +771,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         0.5
     };
-    app(s, width, workspace_inset, cx.titlebar_inset())
+    let view = app(s, width, workspace_inset, cx.titlebar_inset())
         // Ctrl-A starts the prefix from any focus, before the focused element sees it.
         .on_key_preview(crate::command_ui::leader::preview)
         .on_layout_tx(crate::command_ui::pane_sizes::layout)
@@ -812,7 +812,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::command_ui::shortcuts::view(s, cx))
         .children(crate::connection_ui::dialog(s, height))
         .children(crate::task_cleanup_ui::view(s))
-        .children(crate::archive_retention_ui::view(s))
+        .children(crate::archive_retention_ui::view(s));
+    #[cfg(target_os = "macos")]
+    let view = view.children(crate::local_html::cover_watch(s));
+    view
 }
 
 const WORKSPACE_TAB_HEIGHT: f32 = 30.0;

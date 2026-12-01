@@ -1385,6 +1385,7 @@ Claude or Codex conversation and reveal its code, even if the conversation
 has moved to another terminal. Use **Up/Down** to select a draft and **Enter**
 to open it. Press **/** to filter drafts by file, text, type, or conversation.
 Use **Drafts** in the report toolbar to return to an existing comment.
+**Open Review drafts** in the command palette also works from either view.
 **Open report** takes you to the page the comment came from.
 If a reloaded page has changed, its earlier draft still keeps the original
 quote and your comment.
