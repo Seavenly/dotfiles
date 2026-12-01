@@ -1579,17 +1579,27 @@ class Review:
         finally:
             self.registry_lock.release()
 
-    def diff(self, key):
+    def diff(self, key, checkout):
+        from hq_diff_context import pull_patch
+
         repo, number = coordinate(key)
         if not self.diff_slots.acquire(blocking=False):
             raise ValueError("Two diffs are already loading. Try again shortly.")
         try:
-            patch = read_command([self.executable("gh"), "pr", "diff", str(number),
-                                  "--repo", repo, "--color", "never"], DIFF_LIMIT, timeout=25)
+            gh = self.executable("gh")
+            try:
+                git = self.executable("git")
+                return pull_patch(gh, git, checkout(git, repo), repo, number)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
+                # A clone is optional. A failed fetch, shallow history or no
+                # local checkout should still leave a readable GitHub patch.
+                pass
+            patch = read_command([gh, "pr", "diff", str(number), "--repo", repo,
+                                  "--color", "never"], DIFF_LIMIT, timeout=25)
             encoded = patch.encode("utf-8")
             if len(encoded) > DIFF_LIMIT:
                 raise ValueError("Decoded diff exceeds 8 MiB.")
-            return encoded
+            return encoded, None
         except (OSError, subprocess.SubprocessError) as error:
             raise ValueError("Could not read the pull request diff.") from error
         finally:
@@ -1608,13 +1618,17 @@ class Review:
         return review
 
     def pinned_diff(self, slug, base, head):
-        from hq_git import read_pinned_patch
+        from hq_diff_context import Source
+        from hq_git import branch_point, git_command, read_pinned_patch
 
         if not self.diff_slots.acquire(blocking=False):
             raise ValueError("Two diffs are already loading. Try again shortly.")
         try:
             review = self.pinned_entry(slug, base, head)
-            return read_pinned_patch(review["worktree"], self.executable("git"), base, head)
+            git = self.executable("git")
+            patch = read_pinned_patch(review["worktree"], git, base, head)
+            common = branch_point(git_command(git, fixed_objects=True), review["worktree"], base, head)
+            return patch, Source.committed(review["worktree"], git, common, head)
         finally:
             self.diff_slots.release()
 

@@ -1318,6 +1318,11 @@ the available width. The controls open over the patch without moving your
 reading position. With **Patch options** focused, press **Space** to open the
 menu, use **Up** or **Down** to choose a command, and press **Return**.
 **Escape** closes the menu. **Wrap lines** shows long lines within each column.
+In patches backed by an exact Git range on the Rex host, expand the unchanged
+lines above, between, or below hunks. The gap controls reveal 20 lines from
+either adjacent hunk or all the remaining lines in that gap. Expanded lines
+stay open when you switch files or layouts. For pull requests without a
+matching checkout, Review can still show the patch from GitHub.
 When a refresh moves the highlighted code to a unique line on the same side
 of the patch, Review follows it.
 If the full-width patch has room for a file rail, automatic agent placement

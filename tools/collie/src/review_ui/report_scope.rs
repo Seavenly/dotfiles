@@ -173,18 +173,66 @@ impl ReportFiles {
 pub(super) struct PatchRows {
     len: usize,
     ranges: Option<Rc<[Range<usize>]>>,
+    gaps: Rc<[PlacedGap]>,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+struct PlacedGap {
+    patch: usize,
+    start: usize,
+    end: usize,
+    rows: super::context_gaps::Rows,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum DisplayRow {
+    Patch(usize),
+    Gap(usize),
+    Context {
+        gap: usize,
+        tail: bool,
+        offset: usize,
+    },
 }
 
 impl PatchRows {
-    pub(super) fn new(file: &FileDiff, split: bool, hunks: Option<&[Range<usize>]>) -> Self {
+    pub(super) fn new(
+        file: &FileDiff,
+        split: bool,
+        hunks: Option<&[Range<usize>]>,
+        gaps: impl IntoIterator<Item = super::context_gaps::Rows>,
+    ) -> Self {
         let Some(hunks) = hunks.filter(|hunks| !hunks.is_empty()) else {
+            let count = if split {
+                file.split.len()
+            } else {
+                file.lines.len()
+            };
+            let mut added = 0;
+            let gaps = gaps
+                .into_iter()
+                .filter_map(|rows| {
+                    let before = file.gaps[rows.gap].before;
+                    let patch = if before == file.lines.len() {
+                        count
+                    } else {
+                        file.row(before, split)
+                    };
+                    let start = patch + added;
+                    let size = rows.front + rows.back + usize::from(rows.hidden != Some(0));
+                    added += size;
+                    (size > 0).then_some(PlacedGap {
+                        patch,
+                        start,
+                        end: start + size,
+                        rows,
+                    })
+                })
+                .collect();
             return Self {
-                len: if split {
-                    file.split.len()
-                } else {
-                    file.lines.len()
-                },
+                len: count + added,
                 ranges: None,
+                gaps,
             };
         };
         let ranges: Rc<[_]> = hunks
@@ -194,6 +242,7 @@ impl PatchRows {
         Self {
             len: ranges.iter().map(Range::len).sum(),
             ranges: Some(ranges),
+            gaps: Rc::from([]),
         }
     }
 
@@ -201,41 +250,85 @@ impl PatchRows {
         self.len
     }
 
-    pub(super) fn row(&self, mut index: usize) -> Option<usize> {
-        if let Some(ranges) = &self.ranges {
-            for range in ranges.as_ref() {
-                if index < range.len() {
-                    return Some(range.start + index);
-                }
-                index -= range.len();
-            }
-            None
-        } else {
-            (index < self.len).then_some(index)
+    pub(super) fn row(&self, index: usize) -> Option<usize> {
+        match self.display(index)? {
+            DisplayRow::Patch(row) => Some(row),
+            _ => None,
         }
     }
 
-    pub(super) fn before(&self, row: usize) -> usize {
-        self.ranges.as_ref().map_or(row.min(self.len), |ranges| {
-            ranges
-                .iter()
-                .map(|range| row.clamp(range.start, range.end) - range.start)
-                .sum()
+    pub(super) fn display(&self, mut index: usize) -> Option<DisplayRow> {
+        if index >= self.len {
+            return None;
+        }
+        if let Some(ranges) = &self.ranges {
+            for range in ranges.as_ref() {
+                if index < range.len() {
+                    return Some(DisplayRow::Patch(range.start + index));
+                }
+                index -= range.len();
+            }
+            return None;
+        }
+        let next = self.gaps.partition_point(|gap| gap.start <= index);
+        let Some(gap) = next.checked_sub(1).and_then(|i| self.gaps.get(i)) else {
+            return Some(DisplayRow::Patch(index));
+        };
+        if index >= gap.end {
+            return Some(DisplayRow::Patch(index - (gap.end - gap.patch)));
+        }
+        let mut offset = index - gap.start;
+        if offset < gap.rows.front {
+            return Some(DisplayRow::Context {
+                gap: gap.rows.gap,
+                tail: false,
+                offset,
+            });
+        }
+        offset -= gap.rows.front;
+        if gap.rows.hidden != Some(0) {
+            if offset == 0 {
+                return Some(DisplayRow::Gap(gap.rows.gap));
+            }
+            offset -= 1;
+        }
+        Some(DisplayRow::Context {
+            gap: gap.rows.gap,
+            tail: true,
+            offset,
         })
+    }
+
+    pub(super) fn before(&self, row: usize) -> usize {
+        let next = self.gaps.partition_point(|gap| gap.patch <= row);
+        let displacement = next
+            .checked_sub(1)
+            .map_or(0, |i| self.gaps[i].end - self.gaps[i].patch);
+        self.ranges
+            .as_ref()
+            .map_or((row + displacement).min(self.len), |ranges| {
+                ranges
+                    .iter()
+                    .map(|range| row.clamp(range.start, range.end) - range.start)
+                    .sum()
+            })
     }
 
     pub(super) fn visible(&self, range: Range<usize>) -> Range<usize> {
         if range.is_empty() {
             return 0..0;
         }
-        self.row(range.start)
-            .zip(
-                range
-                    .end
-                    .min(self.len)
-                    .checked_sub(1)
-                    .and_then(|end| self.row(end)),
-            )
-            .map_or(0..0, |(first, last)| first..last + 1)
+        let visible = range.start..range.end.min(self.len);
+        let first = visible.clone().find_map(|i| self.row(i));
+        let last = visible.rev().find_map(|i| self.row(i));
+        first.zip(last).map_or_else(
+            || {
+                let next = self.gaps.partition_point(|gap| gap.start <= range.start);
+                next.checked_sub(1)
+                    .and_then(|i| self.gaps.get(i))
+                    .map_or(0..0, |gap| gap.patch.saturating_sub(1)..gap.patch)
+            },
+            |(first, last)| first..last + 1,
+        )
     }
 }

@@ -2,6 +2,7 @@ use std::{borrow::Cow, collections::VecDeque, rc::Rc, sync::Arc, time::Duration}
 
 mod anchor_marks;
 mod authoring;
+mod context_gaps;
 pub(crate) mod detail_tools;
 mod diff;
 pub(crate) mod drafts;
@@ -388,6 +389,7 @@ pub struct ReviewState {
     thread_preview: Option<thread_marks::Location>,
     thread_anchors: thread_marks::Anchors,
     local_comments: local_comments::Comments,
+    gaps: context_gaps::ContextGaps,
     viewed_revision: u64,
     file_progress: progress::Cache,
     unviewed_only: bool,
@@ -488,6 +490,7 @@ impl Default for ReviewState {
             thread_preview: None,
             thread_anchors: thread_marks::Anchors::default(),
             local_comments: local_comments::Comments::default(),
+            gaps: context_gaps::ContextGaps::default(),
             viewed_revision: 0,
             file_progress: progress::Cache::default(),
             unviewed_only: false,
@@ -583,6 +586,7 @@ impl ReviewState {
 
     pub(super) fn replace_reader(&mut self, worker: Option<Worker>) {
         local_comments::interrupted(self);
+        self.gaps.interrupted();
         self.worker = worker;
         self.feed_interval = None;
         if self.pending && self.worker.is_none() {
@@ -673,11 +677,20 @@ impl ReviewState {
     }
 
     fn patch_rows(&self, file: &FileDiff) -> PatchRows {
+        let gaps = if self.gaps.enabled() {
+            file.gaps.as_slice()
+        } else {
+            &[]
+        };
         PatchRows::new(
             file,
             self.split(),
             self.report_file(self.file)
                 .map(|selection| selection.hunks.as_slice()),
+            gaps.iter()
+                .copied()
+                .enumerate()
+                .map(|(index, gap)| self.gaps.rows(self.file, index, gap)),
         )
     }
 
@@ -2426,6 +2439,7 @@ impl State {
                     match result {
                         Ok(patch) => {
                             self.review.local_range = patch.local_range;
+                            self.review.gaps.set_ticket(patch.context_ticket);
                             self.load_diff(patch.diff, tx);
                             if browse_files && !files::open(self) {
                                 files::toggle(self, tx);
@@ -2448,6 +2462,7 @@ impl State {
                         }
                     }
                 }
+                Update::Context(serial, result) => context_gaps::receive(self, serial, result, tx),
                 Update::WorktreeEditor(request, result) => {
                     worktree_editor::receive(self, request, result, tx)
                 }
@@ -2541,6 +2556,7 @@ impl State {
             group.resolve(&diff);
         }
         self.review.detail = Detail::Diff(Arc::new(diff));
+        self.review.gaps.reset();
         self.review.thread_preview = None;
         self.review.highlight = None;
         self.review.visible_rows = 0..0;

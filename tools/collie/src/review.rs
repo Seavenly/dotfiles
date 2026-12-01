@@ -233,6 +233,31 @@ pub fn commit_id(value: &str) -> bool {
 pub struct LoadedPatch {
     pub diff: Diff,
     pub local_range: Option<PinnedRange>,
+    pub context_ticket: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextTake {
+    First,
+    Last,
+    All,
+}
+
+#[derive(Debug)]
+pub struct ContextRequest {
+    pub ticket: String,
+    pub path: String,
+    pub old: bool,
+    pub start: u32,
+    pub end: Option<u32>,
+    pub take: ContextTake,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ContextLines {
+    pub start: u32,
+    pub total: u32,
+    pub lines: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -536,6 +561,7 @@ pub enum Action {
         request: u64,
         key: String,
     },
+    Context(u64, ContextRequest),
     PinnedComments(CommentScope),
     PinnedDiff {
         request: u64,
@@ -565,6 +591,7 @@ pub enum Update {
     Feed(Result<Feed, String>),
     AgentReview(String, Result<Feed, String>),
     Diff(u64, Result<LoadedPatch, String>),
+    Context(u64, Result<ContextLines, String>),
     WorktreeEditor(u64, Result<Target, String>),
     PinnedComments(CommentScope, Result<PinnedComments, String>),
     Tuicr(u64, Result<Target, String>),
@@ -747,6 +774,10 @@ impl Worker {
                         Action::Diff { request, key } => {
                             Update::Diff(request, fetch_diff(&client, &key).map_err(message))
                         }
+                        Action::Context(request, context) => Update::Context(
+                            request,
+                            fetch_context(&client, &context).map_err(message),
+                        ),
                         Action::PinnedDiff {
                             request,
                             slug,
@@ -935,13 +966,78 @@ fn fetch_diff(client: &Client, key: &str) -> Result<LoadedPatch> {
         .agent
         .get(format!("{}/v1/review/diff?{query}", client.origin))
         .config()
-        .timeout_global(Some(Duration::from_secs(30)))
+        .timeout_global(Some(Duration::from_secs(65)))
         .http_status_as_error(false)
         .build()
         .header("Authorization", &client.authorization)
         .call()
         .context("Could not fetch the pull request diff")?;
     read_patch(response).context("Could not read the pull request patch")
+}
+
+fn fetch_context(client: &Client, request: &ContextRequest) -> Result<ContextLines> {
+    let mut query = vec![
+        ("ticket", request.ticket.as_str()),
+        ("path", request.path.as_str()),
+        ("side", if request.old { "old" } else { "new" }),
+        (
+            "take",
+            match request.take {
+                ContextTake::First => "first",
+                ContextTake::Last => "last",
+                ContextTake::All => "all",
+            },
+        ),
+    ];
+    let start = request.start.to_string();
+    query.push(("start", &start));
+    let end = request.end.map(|line| line.to_string());
+    if let Some(end) = &end {
+        query.push(("end", end));
+    }
+    let response = client
+        .agent
+        .get(format!("{}/v1/review/diff-context", client.origin))
+        .query_pairs(query)
+        .config()
+        .timeout_global(Some(Duration::from_secs(9)))
+        .http_status_as_error(false)
+        .build()
+        .header("Authorization", &client.authorization)
+        .call()
+        .context("Could not load unchanged lines")?;
+    let reply: ContextLines = checked(response)?
+        .body_mut()
+        .with_config()
+        .limit(2 * 1024 * 1024)
+        .read_json()?;
+    let len = u32::try_from(reply.lines.len())?;
+    let last = reply
+        .start
+        .checked_add(len)
+        .and_then(|line| line.checked_sub(1));
+    ensure!(
+        len <= 8192
+            && reply.total < 10_000_000
+            && if len == 0 {
+                reply.start == reply.total + 1 && request.start > reply.total
+            } else {
+                reply.start >= request.start
+                    && last.is_some_and(|last| {
+                        last <= reply.total.min(request.end.unwrap_or(u32::MAX))
+                    })
+                    && match request.take {
+                        ContextTake::Last => {
+                            len <= 20
+                                && last == Some(reply.total.min(request.end.unwrap_or(u32::MAX)))
+                        }
+                        ContextTake::First => len <= 20 && reply.start == request.start,
+                        ContextTake::All => reply.start == request.start,
+                    }
+            },
+        "HQ returned unchanged lines for a different range."
+    );
+    Ok(reply)
 }
 
 fn fetch_pinned_diff(client: &Client, slug: &str, range: &PinnedRange) -> Result<LoadedPatch> {
@@ -1113,6 +1209,12 @@ fn read_patch(response: Response<ureq::Body>) -> Result<LoadedPatch> {
         }
         _ => bail!("HQ returned an incomplete Git commit range."),
     };
+    let context_ticket = response
+        .headers()
+        .get("x-collie-diff-context")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map(str::to_owned);
     let patch = response
         .body_mut()
         .with_config()
@@ -1121,6 +1223,7 @@ fn read_patch(response: Response<ureq::Body>) -> Result<LoadedPatch> {
     Ok(LoadedPatch {
         diff: Diff::parse(&patch)?,
         local_range,
+        context_ticket,
     })
 }
 

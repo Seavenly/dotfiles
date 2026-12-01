@@ -49,6 +49,10 @@ impl Line {
         }
     }
 
+    pub fn unchanged(old: u32, new: u32, raw: &str) -> Self {
+        Self::from_source(Kind::Context, Some(old), Some(new), raw)
+    }
+
     pub fn source_text(&self) -> &str {
         self.source.as_deref().unwrap_or(&self.text)
     }
@@ -96,10 +100,21 @@ pub struct FileDiff {
     pub split: Vec<SplitRow>,
     split_row_by_line: Vec<u32>,
     pub hunks: Vec<usize>,
+    pub gaps: Vec<Gap>,
     pub binary: bool,
     old_mode: Option<u32>,
     new_mode: Option<u32>,
     pub signature: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gap {
+    /// Insert the omitted lines immediately before this original patch line.
+    pub before: usize,
+    pub old_start: u32,
+    pub new_start: u32,
+    /// The last gap's length is known only after reading the file.
+    pub len: Option<u32>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -417,8 +432,44 @@ impl Diff {
         }
         for file in &mut files {
             file.index();
+            file.index_gaps();
         }
         Ok(Self { files })
+    }
+}
+
+impl FileDiff {
+    fn index_gaps(&mut self) {
+        if self.hunks.is_empty()
+            || self.binary
+            || matches!(self.status, Status::Added | Status::Deleted)
+        {
+            return;
+        }
+        let (mut old_start, mut new_start) = (1_u32, 1_u32);
+        for &before in &self.hunks {
+            let header =
+                Hunk::parse(self.lines[before].source_text()).expect("a parsed hunk header");
+            let len = header.old.first().checked_sub(old_start);
+            if let Some(len) = len.filter(|&count| count > 0)
+                && header.new.first().checked_sub(new_start) == Some(len)
+            {
+                self.gaps.push(Gap {
+                    before,
+                    old_start,
+                    new_start,
+                    len: Some(len),
+                });
+            }
+            old_start = header.old.after();
+            new_start = header.new.after();
+        }
+        self.gaps.push(Gap {
+            before: self.lines.len(),
+            old_start,
+            new_start,
+            len: None,
+        });
     }
 }
 
@@ -567,6 +618,15 @@ impl Range {
         let line = self.start;
         self.start += 1;
         Ok(line)
+    }
+
+    // At a zero-width edit, Git gives the number of the preceding line.
+    fn first(&self) -> u32 {
+        self.start.saturating_add(u32::from(self.remaining == 0))
+    }
+
+    fn after(&self) -> u32 {
+        self.start.saturating_add(self.remaining.max(1))
     }
 }
 

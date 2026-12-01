@@ -1,12 +1,15 @@
 use super::{
-    DIFF_ROWS, Detail, LINE_HEIGHT, ReviewState, Selection, chip, drafts, empty, local_comments,
+    DIFF_ROWS, Detail, LINE_HEIGHT, ReviewState, Selection, chip, context_gaps, drafts, empty,
+    local_comments,
     progress::{self, FileRows},
+    report_scope::DisplayRow,
     sizing, subhead, thread_marks, vertical_rule,
 };
 use crate::{
     State, theme,
     ui::{color, divider, font, form_field, label},
 };
+use collie::review::ContextTake;
 use collie::review_diff::{Diff, FileDiff, Kind, Line, SplitRow, Status, escaped_path};
 use collie::worktree::DiffScope;
 use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, Span, TextEdit, Tx, col, el, row, text};
@@ -355,7 +358,7 @@ fn fit(r: &ReviewState) -> Fit {
 
 /// How wide the stacked rows are when the diff scrolls sideways: the file's longest line in
 /// the monospace font, plus the gutters before it.
-fn scroll_width(lines: &[Line]) -> f32 {
+fn scroll_width(lines: &[Line], context_chars: usize) -> f32 {
     const GUTTERS: f32 = 160.0;
     let cell = rune::text::measure("M", &[], crate::ui::mono(), None).0;
     let longest = lines
@@ -363,7 +366,7 @@ fn scroll_width(lines: &[Line]) -> f32 {
         .map(|line| line.text.chars().take(8192).count())
         .max()
         .unwrap_or(0);
-    longest as f32 * cell + GUTTERS
+    longest.max(context_chars) as f32 * cell + GUTTERS
 }
 
 /// The diff's scroll area, scrolling both ways when `on` (`Fit::Scroll`). Its content then
@@ -651,6 +654,128 @@ fn line_row(
 
 pub(super) fn diff_key(index: usize) -> String {
     format!("review-line-{index}")
+}
+
+pub(super) fn context_line_key(gap: usize, number: u32) -> String {
+    format!("review-context-{gap}-{number}")
+}
+
+fn gap_key(index: usize) -> String {
+    format!("review-gap/{index}")
+}
+
+fn gap_row(s: &State, index: usize) -> El {
+    let r = &s.review;
+    let Some(file) = r.file() else { return el() };
+    let Some(&gap) = file.gaps.get(index) else {
+        return el();
+    };
+    let file_index = r.file;
+    let rows = r.gaps.rows(file_index, index, gap);
+    let loading = r.gaps.loading(file_index, index);
+    let ready = !r.gaps.busy() && !r.pending && r.worker.is_some();
+    let control = |suffix: &str, title: &str, help: &str, take| {
+        chip(
+            &format!("{}/{suffix}", gap_key(index)),
+            title,
+            false,
+            move |s, _| {
+                context_gaps::request(s, file_index, index, take);
+            },
+        )
+        .h(line_height(r) - 2.0)
+        .label(help)
+        .help(help)
+        .disabled(!ready)
+    };
+    let title = if loading {
+        "Loading context…".to_owned()
+    } else {
+        rows.hidden.map_or_else(
+            || "Show remaining lines".to_owned(),
+            |n| {
+                if n == 1 {
+                    "Show 1 unchanged line".to_owned()
+                } else {
+                    format!("Show {n} unchanged lines")
+                }
+            },
+        )
+    };
+    let many = rows.hidden.is_none_or(|count| count > 20);
+    row()
+        .min_h(line_height(r))
+        .w_full()
+        .items_center()
+        .px(LINE_PADDING)
+        .gap(4.0)
+        .fill(color(theme::CHROME))
+        .children((many && gap.len.is_some()).then(|| {
+            control(
+                "up",
+                "↑ 20",
+                "Show 20 lines above the next hunk",
+                ContextTake::Last,
+            )
+        }))
+        .child(control("all", &title, &title, ContextTake::All))
+        .children((many && gap.before > 0).then(|| {
+            control(
+                "down",
+                "↓ 20",
+                "Show 20 lines below the previous hunk",
+                ContextTake::First,
+            )
+        }))
+}
+
+fn context_row(s: &State, line: &Line) -> El {
+    let r = &s.review;
+    let gutter = |number: Option<u32>| {
+        text(number.map_or_else(String::new, |line| line.to_string()))
+            .font(crate::ui::mono())
+            .color(color(theme::MUTED))
+            .w(LINE_NUMBER_WIDTH)
+    };
+    let cell = |split: bool| {
+        let cell = row()
+            .min_h(line_height(r))
+            .items_start()
+            .py(if r.compact_patch { 1.0 } else { 2.0 })
+            .px(LINE_PADDING)
+            .fill(color(theme::FIELD));
+        if split {
+            cell.w(0.0).min_w(0.0).grow(1.0)
+        } else {
+            cell.w_full()
+        }
+    };
+    let code = || line_content(line, theme::TEXT, fit(r), std::iter::empty());
+    let sign = || el().w(LINE_SIGN_WIDTH);
+    if r.split() {
+        row()
+            .w_full()
+            .items_stretch()
+            .child(
+                cell(true)
+                    .child(gutter(line.old))
+                    .child(sign())
+                    .child(code()),
+            )
+            .child(vertical_rule())
+            .child(
+                cell(true)
+                    .child(gutter(line.new))
+                    .child(sign())
+                    .child(code()),
+            )
+    } else {
+        cell(false)
+            .child(gutter(line.old))
+            .child(gutter(line.new))
+            .child(sign())
+            .child(code())
+    }
 }
 
 fn focus_file_row(index: usize, tx: &mut Tx) {
@@ -1280,11 +1405,13 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
                     // At least the code column's width, so short lines' rows still
                     // reach its edge.
                     .min_w(if sideways {
-                        scroll_width(&file.lines).max(super::sizing::code_column_width(
-                            r,
-                            r.patch_width(),
-                            r.show_file_rail(),
-                        ))
+                        scroll_width(&file.lines, r.gaps.longest(r.file)).max(
+                            super::sizing::code_column_width(
+                                r,
+                                r.patch_width(),
+                                r.show_file_rail(),
+                            ),
+                        )
                     } else {
                         0.0
                     })
@@ -1292,19 +1419,40 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
                     .virtual_rows(
                         count,
                         line_height(r),
-                        move |_: &State, i| {
-                            diff_key(row_keys.row(i).expect("virtual patch row is in bounds"))
-                                .into()
-                        },
                         move |s: &State, i| {
-                            line_row(
-                                s,
-                                rows.row(i).expect("virtual patch row is in bounds"),
-                                &marks,
-                                &drafts,
-                                &threads,
-                                &notes,
-                            )
+                            match row_keys.display(i).expect("virtual patch row is in bounds") {
+                                DisplayRow::Patch(index) => diff_key(index),
+                                DisplayRow::Gap(gap) => gap_key(gap),
+                                DisplayRow::Context { gap, tail, offset } => {
+                                    let line = s
+                                        .review
+                                        .gaps
+                                        .line(s.review.file, gap, tail, offset)
+                                        .expect("expanded context is in bounds");
+                                    context_line_key(
+                                        gap,
+                                        line.new.expect("new context line number"),
+                                    )
+                                }
+                            }
+                            .into()
+                        },
+                        move |s: &State, i| match rows
+                            .display(i)
+                            .expect("virtual patch row is in bounds")
+                        {
+                            DisplayRow::Patch(index) => {
+                                line_row(s, index, &marks, &drafts, &threads, &notes)
+                            }
+                            DisplayRow::Gap(gap) => gap_row(s, gap),
+                            DisplayRow::Context { gap, tail, offset } => {
+                                let line = s
+                                    .review
+                                    .gaps
+                                    .line(s.review.file, gap, tail, offset)
+                                    .expect("expanded context is in bounds");
+                                context_row(s, line)
+                            }
                         },
                     )
                     .virtual_rows_version((

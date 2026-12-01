@@ -40,6 +40,117 @@ fn tap_patch_option(rt: &mut Runtime<State>, key: &str) -> Result<()> {
     tap(rt, key)
 }
 
+pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> Result<()> {
+    wait(rt, |s| s.review.worker.is_some())?;
+    rt.update(|s, tx| s.open_review_pr(key.to_owned(), tx));
+    step(rt);
+    tap_review_tool(rt, "review-native")?;
+    wait(rt, |s| s.review.gaps.enabled() && s.review.file().is_some())?;
+    rt.set_viewport((1460.0, 850.0), 1.0);
+    step(rt);
+    let Detail::Diff(diff) = &rt.state.review.detail else {
+        anyhow::bail!("Expected the fetched native patch");
+    };
+    let index = diff
+        .files
+        .iter()
+        .position(|file| file.path == "src/café notes.txt")
+        .context("Fixture file is missing")?;
+    let other = usize::from(index == 0);
+    rt.update(|s, tx| {
+        s.review.display.layout = Layout::Stacked;
+        s.review.set_file(index, tx);
+    });
+    step(rt);
+    let select_gap = |rt: &mut Runtime<State>, gap: usize, action: &str| -> Result<()> {
+        rt.update(|_, tx| tx.scroll_into_view_in(super::diff::SCROLL, format!("review-gap/{gap}")));
+        step(rt);
+        tap(rt, &format!("review-gap/{gap}/{action}"))
+    };
+    let hidden = |s: &State, gap: usize| {
+        let review = &s.review;
+        Some(
+            review
+                .gaps
+                .rows(review.file, gap, *review.file()?.gaps.get(gap)?),
+        )
+    };
+    let line = |s: &State, gap: usize, tail: bool, offset: usize, number: u32| {
+        s.review
+            .gaps
+            .line(s.review.file, gap, tail, offset)
+            .is_some_and(|line| {
+                line.new == Some(number)
+                    && line.old == Some(number)
+                    && line.source_text() == format!("context {number:03}")
+            })
+    };
+    let code = rt
+        .state
+        .review
+        .file()
+        .and_then(|file| {
+            file.lines
+                .iter()
+                .position(|line| line.new == Some(130) && line.source_text() == "second change")
+        })
+        .context("Missing change at the original Git line")?;
+    rt.update(|s, _| s.review.highlight = Some(code));
+    screenshot(rt, &dir.join("context-collapsed.png"))?;
+    select_gap(rt, 1, "down")?;
+    wait(rt, |s| line(s, 1, false, 0, 64))?;
+    ensure!(hidden(&rt.state, 1).is_some_and(|gap| gap.hidden == Some(43)));
+    select_gap(rt, 1, "up")?;
+    wait(rt, |s| line(s, 1, true, 0, 107))?;
+    ensure!(
+        hidden(&rt.state, 1).is_some_and(|gap| gap.hidden == Some(23))
+            && hidden(&rt.state, 0).is_some_and(|gap| gap.hidden == Some(56))
+            && hidden(&rt.state, 2).is_some_and(|gap| gap.hidden.is_none()),
+        "Opening context in the middle changed another gap"
+    );
+    screenshot(rt, &dir.join("context-open-both-directions.png"))?;
+    select_gap(rt, 1, "all")?;
+    wait(rt, |s| {
+        hidden(s, 1).is_some_and(|gap| gap.hidden == Some(0))
+    })?;
+    ensure!(
+        line(&rt.state, 1, false, 42, 106)
+            && rt.state.review.highlight == Some(code)
+            && rt
+                .state
+                .review
+                .file()
+                .is_some_and(|file| file.lines[code].new == Some(130)),
+        "Showing the entire gap moved the anchored change"
+    );
+    select_gap(rt, 0, "up")?;
+    wait(rt, |s| line(s, 0, true, 0, 37))?;
+    select_gap(rt, 2, "all")?;
+    wait(rt, |s| {
+        hidden(s, 2).is_some_and(|gap| gap.hidden == Some(0))
+    })?;
+    ensure!(
+        line(&rt.state, 2, false, 0, 134) && line(&rt.state, 2, false, 66, 200),
+        "Trailing expansion did not finish at EOF"
+    );
+    rt.update(|s, tx| s.review.set_file(other, tx));
+    step(rt);
+    ensure!(
+        hidden(&rt.state, 1).is_some_and(|gap| gap.front == 0),
+        "An expansion followed us to a different file"
+    );
+    rt.update(|s, tx| {
+        s.review.display.layout = Layout::Split;
+        s.review.set_file(index, tx);
+        tx.scroll_into_view_in(super::diff::SCROLL, super::diff::context_line_key(1, 107));
+    });
+    step(rt);
+    ensure!(rt.state.review.split() && line(&rt.state, 1, true, 0, 107));
+    screenshot(rt, &dir.join("context-split.png"))?;
+    println!("PASS independent leading, middle and trailing context in stacked and split layouts");
+    Ok(())
+}
+
 fn tap_patch_file(rt: &mut Runtime<State>, index: usize) -> Result<()> {
     let row = file_key(index);
     if rt.find(&row).is_some() {

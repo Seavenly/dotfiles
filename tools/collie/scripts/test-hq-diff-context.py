@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Serve one synthetic pull request through disposable HQ and Git checkouts."""
+
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+
+REPO = "sample/context"
+FILE = "src/café notes.txt"
+TICKET = "X-Collie-Diff-Context"
+
+
+def fixture_program(path, source):
+    path.write_text(f"#!{sys.executable}\n" + source)
+    path.chmod(0o700)
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        process.wait(timeout=6)
+
+
+def verify(root, stack, binary, screenshots):
+    real_git = shutil.which("git")
+    real_rex = shutil.which("rex")
+    assert real_git and real_rex, "Git and Rex are required."
+    project, upstream, writer = root / "projects" / "sample", root / "upstream.git", root / "writer"
+    home = root / "home"
+    home.mkdir()
+    env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(root / "config"),
+               XDG_STATE_HOME=str(root / "state"), COLLIE_PROJECTS_DIR=str(project.parent),
+               COLLIE_HQ_STATE=str(root / "hq"), GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.test",
+               GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.test")
+    for name in ("COLLIE_HQ_TOKEN", "COLLIE_DEMO", "REX_BLOCK", "REX_SESSION"):
+        env.pop(name, None)
+
+    def git(directory, *args):
+        return subprocess.check_output([real_git, "-C", str(directory), *args], text=True, env=env).rstrip("\n")
+
+    git(root, "init", "-q", "--bare", "-b", "main", str(upstream))
+    git(root, "init", "-q", "-b", "main", str(writer))
+    source = writer / FILE
+    source.parent.mkdir()
+    lines = [f"context {number:03}" for number in range(1, 201)]
+    long_file = [f"long gap {number}" for number in range(1, 8501)]
+    source.write_text("\n".join(lines) + "\n")
+    (writer / "untouched.txt").write_text("not in the patch\n")
+    (writer / "second.txt").write_text("\n".join(long_file) + "\n")
+    git(writer, "add", ".")
+    git(writer, "commit", "-qm", "Base of the comparison")
+    git(writer, "push", "-q", str(upstream), "main")
+    git(writer, "checkout", "-qb", "review")
+    changed = lines.copy()
+    changed[59] = "first change"
+    changed[129] = "second change"
+    source.write_text("\n".join(changed) + "\n")
+    (writer / "second.txt").write_text("\n".join([*long_file[:89], "another file", *long_file[90:]]) + "\n")
+    git(writer, "commit", "-qam", "Two changes with separate gaps")
+    head = git(writer, "rev-parse", "HEAD")
+    git(writer, "push", "-q", str(upstream), "HEAD:refs/pull/7/head")
+    git(writer, "checkout", "-q", "main")
+    (writer / "untouched.txt").write_text("new on the base branch\n")
+    git(writer, "commit", "-qam", "Advance the base branch")
+    base = git(writer, "rev-parse", "HEAD")
+    git(writer, "push", "-q", str(upstream), "main")
+    project.parent.mkdir()
+    git(root, "clone", "-q", "--single-branch", str(upstream), str(project))
+    git(project, "remote", "set-url", "origin", f"https://github.com/{REPO}.git")
+    (project / FILE).write_text("edited independently in the checkout\n")
+    local_status = git(project, "status", "--porcelain=v1")
+    public_refs = git(project, "show-ref")
+    index = (project / ".git/index").read_bytes()
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    fixture_program(bin_dir / "git", f"""
+import os, sys
+args = sys.argv[1:]
+if "fetch" in args and "--refmap=" in args:
+    remote = args.index("--") + 1
+    assert args[remote] == "origin", args
+    args[remote] = {str(upstream)!r}
+os.execv({real_git!r}, [{real_git!r}, *args])
+""")
+    detail = json.dumps({"number": 7, "head": {"sha": head},
+                         "base": {"sha": base, "repo": {"full_name": REPO}}})
+    fixture_program(bin_dir / "gh", f"""
+import sys
+args = sys.argv[1:]
+if args[-1] == "repos/{REPO}/pulls/7":
+    print({detail!r})
+elif args[:3] == ["pr", "diff", "8"]:
+    print("GitHub fallback fixture")
+elif args[-1] == "user":
+    print('{{"login":"fixture"}}')
+elif args[:2] == ["pr", "list"]:
+    print("[]")
+else:
+    sys.exit(1)
+""")
+    socket = root / "rex.sock"
+    env.update(PATH=f"{bin_dir}{os.pathsep}{env['PATH']}", REX_SERVER=str(socket), COLLIE_SOCKET=str(socket))
+    config = root / "rex.lua"
+    config.touch()
+    rex = subprocess.Popen([real_rex, "server", "run", "--listen", f"unix://{socket}", "--state-dir",
+                            str(root / "rex"), "--config", str(config), "--restore=false"],
+                           env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    stack.callback(stop, rex)
+    deadline = time.monotonic() + 5
+    while not socket.is_socket():
+        assert rex.poll() is None and time.monotonic() < deadline, "Fixture Rex did not start."
+        time.sleep(.02)
+    host = str(Path(__file__).with_name("hq-host.py"))
+    service = subprocess.Popen([sys.executable, host, "serve", "--port", "0"], env=env,
+                               stdout=subprocess.PIPE, text=True)
+    stack.callback(stop, service)
+    address = service.stdout.readline().split()[-1]
+    origin = f"http://{address}"
+    token = root / "hq" / "token"
+    authorization = {"Authorization": "Bearer " + token.read_text().strip()}
+
+    def read(route, authorized=True):
+        with urlopen(Request(origin + route, headers=authorization if authorized else {}), timeout=25) as reply:
+            return reply.read(), reply.headers
+
+    def reject(route, status, authorized=True):
+        try:
+            read(route, authorized)
+        except HTTPError as error:
+            assert error.code == status, error.read()
+        else:
+            raise AssertionError(f"Expected HTTP {status} from {route}")
+
+    raw, headers = read("/v1/review/diff?sample%2Fcontext%237")
+    patch = raw.decode()
+    assert "+first change" in patch and "+second change" in patch
+    assert "untouched.txt" not in patch and "edited independently" not in patch
+    ticket = headers[TICKET]
+    assert ticket and re.fullmatch(r"[0-9a-f]{32}", ticket)
+    assert (project / ".git/index").read_bytes() == index, "Review wrote the index."
+    assert git(project, "status", "--porcelain=v1") == local_status, "Review edited the working tree."
+    assert git(project, "show-ref").replace(f"{head} refs/collie/review/{REPO}/7/head\n", "") == public_refs
+    assert not (project / ".git/FETCH_HEAD").exists()
+
+    def route(path=FILE, side="new", start=64, end=126, take="all", source=ticket):
+        arguments = dict(ticket=source, path=path, side=side, start=start, take=take)
+        if end is not None:
+            arguments["end"] = end
+        return "/v1/review/diff-context?" + urlencode(arguments)
+
+    def context(**args):
+        return json.loads(read(route(**args))[0])
+
+    assert context() == {"start": 64, "total": 200, "lines": lines[63:126]}
+    assert context(take="first")["lines"] == lines[63:83]
+    assert context(take="last") == {"start": 107, "total": 200, "lines": lines[106:126]}
+    assert context(start=1, end=56, side="old", take="last")["lines"] == lines[36:56]
+    assert context(start=197, end=None)["lines"] == lines[196:]
+    assert context(start=201, end=None) == {"start": 201, "total": 200, "lines": []}
+    large = context(path="second.txt", start=94, end=None)
+    assert large["start"] == 94 and large["total"] == 8500 and len(large["lines"]) == 8192
+    assert context(path="second.txt", start=8286, end=None)["lines"] == long_file[8285:]
+    reject(route(path="untouched.txt"), 409)
+    reject(route(path="../writer/src/café notes.txt"), 409)
+    reject(route(start=100, end=65), 409)
+    reject(route(source="a" * 32), 409)
+    reject(route(), 404, authorized=False)
+    fallback, headers = read("/v1/review/diff?sample%2Fcontext%238")
+    assert fallback == b"GitHub fallback fixture\n" and TICKET not in headers
+    print("PASS exact PR commits, private fetch, bounded context and authenticated GitHub fallback")
+
+    if binary:
+        env.update(COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token),
+                   COLLIE_DIFF_CONTEXT_PROOF=f"{REPO}#7")
+        subprocess.run([binary, "--proof", screenshots], env=env, timeout=40, check=True)
+
+
+if __name__ == "__main__":
+    binary = str(Path(sys.argv[1]).resolve()) if len(sys.argv) > 1 else None
+    screenshots = str(Path(sys.argv[2]).resolve()) if len(sys.argv) > 2 else "artifacts/review-context"
+    with TemporaryDirectory(prefix="collie-gap-") as directory, ExitStack() as resources:
+        verify(Path(directory), resources, binary, screenshots)

@@ -118,6 +118,8 @@ if args[:2] == ["api","graphql"]:
                 entry.pop("viewerReview", None)
         print(json.dumps(payload))
 elif args[:1] == ["api"]:
+    if args[-1].startswith("repos/"):
+        sys.exit(1)
     with (root / "github-account-requests").open("a") as log:
         print("user", file=log)
     print(json.dumps({"login":"dev"}))

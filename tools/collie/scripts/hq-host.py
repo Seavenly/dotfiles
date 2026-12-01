@@ -45,6 +45,7 @@ import hq_cleanup
 import hq_cleanup_git
 import hq_codex_permissions
 import hq_codex_turns
+import hq_diff_context
 import hq_git
 import hq_review
 import hq_wait
@@ -2682,18 +2683,31 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({"message": str(error)}, status=409)
             else:
                 self.send_json(comments)
+        elif path == "/v1/review/diff-context" and self.authorized():
+            query = parse_qs(url.query)
+            try:
+                context = self.server.diff_context.read(
+                    *(query.get(key, [None])[0] for key in ("ticket", "path", "side", "start", "end", "take"))
+                )
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                self.send_json({"message": str(error)}, status=409)
+            else:
+                self.send_json(context)
         elif path in ("/v1/review/diff", "/v1/review/agent-patch") and self.authorized():
             try:
                 if path.endswith("/agent-patch"):
                     query = parse_qs(url.query)
-                    patch = self.server.review.pinned_diff(*(query.get(key, [None])[0]
-                                                           for key in ("slug", "base", "head")))
+                    patch, source = self.server.review.pinned_diff(*(query.get(key, [None])[0]
+                                                                   for key in ("slug", "base", "head")))
                 else:
-                    patch = self.server.review.diff(unquote(url.query))
+                    patch, source = self.server.review.diff(
+                        unquote(url.query), lambda git, repo: pr_checkout(self.server.repos, hq_git.git_command(git), repo)
+                    )
             except ValueError as error:
                 self.send_json({"message": str(error)}, status=409)
             else:
-                self.respond("text/plain; charset=utf-8", len(patch))
+                headers = [(hq_diff_context.HEADER, self.server.diff_context.register(source))] if source else ()
+                self.respond("text/plain; charset=utf-8", len(patch), headers=headers)
                 self.wfile.write(patch)
         else:
             self.send_error(404)
@@ -2723,14 +2737,19 @@ class Handler(BaseHTTPRequestHandler):
             path = terminal_directory(self.server.root, session, block, live_only=assess_close)
             git = executable("git")
             if patch:
+                root = query.get("root", [None])[0]
+                scope = query.get("scope", [None])[0]
                 value, pinned = hq_git.read_patch(
-                    path, git, query.get("root", [None])[0],
-                    query.get("scope", [None])[0], query.get("base", [None])[0],
+                    path, git, root, scope, query.get("base", [None])[0],
                     query.get("path", [None])[0], query.get("side", [None])[0],
                     query.get("context", [None])[0], query.get("original", [None])[0],
                     head=query.get("head", [None])[0], topic=query.get("topic", [None])[0],
                     pinned_base=query.get("merge_base", [None])[0], paths=query.get("path", []),
                 )
+                revisions = pinned
+                if scope in ("committed-file", "committed-files"):
+                    revisions = (query.get("base", [None])[0], query.get("head", [None])[0])
+                source = hq_diff_context.Source.committed(root, git, *revisions) if revisions and value else None
             else:
                 value = hq_git.read_worktree(
                     path, git, include_branches=query.get("branches", ["0"])[0] == "1",
@@ -2746,7 +2765,9 @@ class Handler(BaseHTTPRequestHandler):
                 body = value.encode("utf-8")
                 # Older apps read the X-Rune names; send both until they are gone.
                 headers = [header for prefix in ("X-Collie-Git", "X-Rune-Git")
-                           for header in zip((f"{prefix}-Base", f"{prefix}-Head"), pinned)] if pinned else ()
+                           for header in zip((f"{prefix}-Base", f"{prefix}-Head"), pinned)] if pinned else []
+                if source is not None:
+                    headers.append((hq_diff_context.HEADER, self.server.diff_context.register(source)))
                 self.respond("text/plain; charset=utf-8", len(body), headers=headers)
                 self.wfile.write(body)
             else:
@@ -3221,6 +3242,7 @@ def serve(root, port):
         server.reconcile_lock = threading.Lock()
         server.next_reconcile = 0
         server.review = hq_review.Review(executable, root, observe_review)
+        server.diff_context = hq_diff_context.Sources()
         server.epic = hq_epic.Workspace(executable=executable)
         server.repos = hq_repos.Repositories()
         server.background = hq_conversations.BackgroundInventory(

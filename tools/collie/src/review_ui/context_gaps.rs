@@ -1,0 +1,242 @@
+use std::collections::HashMap;
+
+use collie::{
+    review::{Action, ContextLines, ContextRequest, ContextTake},
+    review_diff::{Gap, Line},
+};
+use rune::Tx;
+
+use super::{Detail, diff};
+use crate::State;
+
+const MAX_OPEN_BYTES: usize = 16 * 1024 * 1024;
+const MAX_OPEN_LINES: usize = 64_000;
+
+#[derive(Default)]
+pub(super) struct ContextGaps {
+    ticket: Option<String>,
+    expanded: HashMap<(usize, usize), Expanded>,
+    longest: HashMap<usize, usize>,
+    pending: Option<Pending>,
+    serial: u64,
+    bytes: usize,
+    lines: usize,
+}
+
+#[derive(Default)]
+struct Expanded {
+    front: Vec<Line>,
+    back: Vec<Line>,
+    len: Option<u32>,
+}
+
+struct Pending {
+    patch: u64,
+    file: usize,
+    gap: usize,
+    take: ContextTake,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Rows {
+    pub gap: usize,
+    pub front: usize,
+    pub hidden: Option<u32>,
+    pub back: usize,
+}
+
+impl ContextGaps {
+    pub fn set_ticket(&mut self, ticket: Option<String>) {
+        self.pending = None;
+        self.ticket = ticket;
+    }
+
+    pub fn interrupted(&mut self) {
+        self.pending = None;
+    }
+
+    pub fn reset(&mut self) {
+        self.expanded.clear();
+        self.longest.clear();
+        self.pending = None;
+        self.bytes = 0;
+        self.lines = 0;
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.ticket.is_some()
+    }
+
+    pub fn loading(&self, file: usize, gap: usize) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|pending| pending.file == file && pending.gap == gap)
+    }
+
+    pub fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn longest(&self, file: usize) -> usize {
+        self.longest.get(&file).copied().unwrap_or_default()
+    }
+
+    pub fn rows(&self, file: usize, gap: usize, spec: Gap) -> Rows {
+        let expanded = self.expanded.get(&(file, gap));
+        let front = expanded.map_or(0, |gap| gap.front.len());
+        let back = expanded.map_or(0, |gap| gap.back.len());
+        let len = expanded.and_then(|gap| gap.len).or(spec.len);
+        Rows {
+            gap,
+            front,
+            hidden: len.map(|len| len.saturating_sub((front + back) as u32)),
+            back,
+        }
+    }
+
+    pub fn line(&self, file: usize, gap: usize, tail: bool, offset: usize) -> Option<&Line> {
+        let gap = self.expanded.get(&(file, gap))?;
+        (if tail { &gap.back } else { &gap.front }).get(offset)
+    }
+}
+
+pub(super) fn request(s: &mut State, file_index: usize, gap: usize, take: ContextTake) {
+    let r = &mut s.review;
+    let (Detail::Diff(diff), Some(worker), Some(ticket)) = (&r.detail, &r.worker, &r.gaps.ticket)
+    else {
+        return;
+    };
+    let Some(file) = diff.files.get(file_index).filter(|_| !r.pending) else {
+        return;
+    };
+    let Some(&spec) = file.gaps.get(gap) else {
+        return;
+    };
+    let rows = r.gaps.rows(file_index, gap, spec);
+    if rows.hidden == Some(0) || r.gaps.pending.is_some() {
+        return;
+    }
+    let start = spec.new_start + rows.front as u32;
+    let end = rows.hidden.map(|count| start + count - 1);
+    let serial = r.gaps.serial.wrapping_add(1);
+    let result = worker.send(Action::Context(
+        serial,
+        ContextRequest {
+            ticket: ticket.clone(),
+            path: file.path.clone(),
+            old: false,
+            start,
+            end,
+            take,
+        },
+    ));
+    match result {
+        Ok(()) => {
+            r.gaps.serial = serial;
+            r.gaps.pending = Some(Pending {
+                patch: r.patch_revision,
+                file: file_index,
+                gap,
+                take,
+            });
+            r.message = None;
+        }
+        Err(error) => r.message = Some(error.to_string()),
+    }
+}
+
+pub(super) fn receive(
+    s: &mut State,
+    serial: u64,
+    result: Result<ContextLines, String>,
+    tx: &mut Tx,
+) {
+    let r = &mut s.review;
+    if r.gaps.serial != serial {
+        return;
+    }
+    let Some(Pending {
+        patch,
+        file,
+        gap,
+        take,
+    }) = r.gaps.pending.take()
+    else {
+        return;
+    };
+    let Detail::Diff(diff) = &r.detail else {
+        return;
+    };
+    let Some(spec) = diff
+        .files
+        .get(file)
+        .and_then(|f| f.gaps.get(gap))
+        .copied()
+        .filter(|_| patch == r.patch_revision)
+    else {
+        return;
+    };
+    let reply = match result {
+        Ok(reply) => reply,
+        Err(error) => {
+            r.message = Some(error);
+            return;
+        }
+    };
+    let bytes: usize = reply.lines.iter().map(String::len).sum();
+    if r.gaps.lines + reply.lines.len() > MAX_OPEN_LINES || r.gaps.bytes + bytes > MAX_OPEN_BYTES {
+        r.message = Some("This patch has reached its limit for open unchanged lines.".into());
+        return;
+    }
+    r.gaps.lines += reply.lines.len();
+    r.gaps.bytes += bytes;
+    let expanded = r.gaps.expanded.entry((file, gap)).or_default();
+    expanded.len = Some(
+        spec.len
+            .unwrap_or_else(|| (reply.total + 1).saturating_sub(spec.new_start)),
+    );
+    let old_front = expanded.front.len();
+    let mut lines = reply
+        .lines
+        .iter()
+        .enumerate()
+        .map(|(index, text)| {
+            let new = reply.start + index as u32;
+            let old = spec.old_start + (new - spec.new_start);
+            Line::unchanged(old, new, text)
+        })
+        .collect::<Vec<_>>();
+    let widest = lines
+        .iter()
+        .map(|line| line.text.chars().take(8192).count())
+        .max()
+        .unwrap_or(0);
+    let longest = r.gaps.longest.entry(file).or_default();
+    *longest = (*longest).max(widest);
+    let empties = lines.is_empty();
+    if take == ContextTake::Last {
+        lines.append(&mut expanded.back);
+        expanded.back = lines;
+    } else {
+        expanded.front.append(&mut lines);
+    }
+    if r.open && r.file == file {
+        if !empties {
+            let key = diff::context_line_key(
+                gap,
+                if take == ContextTake::Last {
+                    reply.start
+                } else {
+                    spec.new_start + old_front as u32
+                },
+            );
+            tx.scroll_into_view_in(diff::SCROLL, key);
+        }
+        if tx
+            .focused()
+            .is_some_and(|key| key.starts_with("review-gap/"))
+        {
+            tx.focus_when_shown(diff::SCROLL, tx.by_keys());
+        }
+    }
+}
