@@ -172,16 +172,19 @@ pub(super) fn toggle_wrap(s: &mut State, tx: &mut Tx) {
     tx.announce(message, rune::LiveRegion::Polite);
 }
 
-fn hunk_button(forward: bool) -> El {
+fn hunk_button(r: &super::ReviewState, forward: bool) -> El {
     let (key, label, help) = if forward {
         ("diff-next-hunk", "Next hunk", "Next hunk (J)")
     } else {
         ("diff-prev-hunk", "Previous hunk", "Previous hunk (K)")
     };
     menu_control(key, label, false, move |s, tx| {
-        s.review.patch_options_open = false;
-        s.review.step_hunk(forward, tx);
+        if s.review.step_hunk(forward, tx) {
+            s.review.patch_options_open = false;
+            tx.focus_when_shown(s.review.patch_keyboard_target(), tx.by_keys());
+        }
     })
+    .disabled(r.hunk_destination(forward).is_none())
     .help(help)
 }
 
@@ -256,8 +259,8 @@ fn navigation(s: &State) -> El {
                 .help("Search the current file or the entire patch"),
             Some(&find),
         ),
-        option(hunk_button(false), Some("K")),
-        option(hunk_button(true), Some("J")),
+        option(hunk_button(r, false), Some("K")),
+        option(hunk_button(r, true), Some("J")),
     ];
     if r.can_toggle_hunk_focus() {
         let title = if r.hunk_focus.is_some() {

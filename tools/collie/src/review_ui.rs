@@ -1381,26 +1381,16 @@ impl ReviewState {
     }
 
     fn step_hunk(&mut self, next: bool, tx: &mut Tx) -> bool {
-        let Some(file) = self.file() else {
+        let Some((file, line)) = self.hunk_destination(next) else {
             return false;
         };
-        let visible = file.patch_line_at(self.visible_rows.start, self.split());
-        let current = self.highlight.or(visible);
-        let target = if next {
-            file.hunks.iter().copied().find(|&i| {
-                self.includes_patch_line(self.file, i) && current.is_none_or(|start| i > start)
-            })
-        } else {
-            file.hunks.iter().rev().copied().find(|&i| {
-                self.includes_patch_line(self.file, i) && current.is_none_or(|start| i < start)
-            })
-        };
-        let destination = target
-            .map(|line| (self.file, line))
-            .or_else(|| self.neighboring_hunk(next));
-        let Some((file, line)) = destination else {
-            return false;
-        };
+        if self.hunk_focus.is_some() {
+            let Some(hunk) = self.patch_file(file).and_then(|file| file.hunk_at(line)) else {
+                return false;
+            };
+            self.set_hunk_focus(file, line, hunk, tx);
+            return true;
+        }
         if file != self.file {
             self.select_file(file, tx);
         }
@@ -1410,25 +1400,46 @@ impl ReviewState {
         true
     }
 
+    fn hunk_destination(&self, next: bool) -> Option<(usize, usize)> {
+        let file = self.file()?;
+        let current = self
+            .hunk_focus
+            .as_ref()
+            .map(|focus| focus.hunk.start)
+            .or(self.highlight)
+            .or_else(|| file.patch_line_at(self.visible_rows.start, self.split()));
+        let mut hunks = file
+            .hunks
+            .iter()
+            .copied()
+            .filter(|&line| self.includes_report_line(self.file, line));
+        let target = if next {
+            hunks.find(|&line| current.is_none_or(|start| line > start))
+        } else {
+            hunks.rfind(|&line| current.is_none_or(|start| line < start))
+        };
+        target
+            .map(|line| (self.file, line))
+            .or_else(|| self.neighboring_hunk(next))
+    }
+
     fn neighboring_hunk(&self, next: bool) -> Option<(usize, usize)> {
         let Detail::Diff(diff) = &self.detail else {
             return None;
         };
         let linked_hunk = |index: usize| {
-            if !self.includes_patch_file(index) {
+            if !self.includes_report_file(index) {
                 return None;
             }
             let mut hunks = diff.files[index]
                 .hunks
                 .iter()
                 .copied()
-                .filter(|&line| self.includes_patch_line(index, line));
-            let line = if next && index > self.file {
+                .filter(|&line| self.includes_report_line(index, line));
+            let line = if next {
                 hunks.next()
-            } else if !next && index < self.file {
-                hunks.next_back()
             } else {
-                None
+                hunks.next_back()
             };
             line.map(|line| (index, line))
         };

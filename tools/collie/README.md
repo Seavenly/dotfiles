@@ -1361,6 +1361,7 @@ continues across file boundaries.
 Press **H**, choose **Focus current hunk** in Patch options, or right-click
 a hunk header to read and search just one hunk beside its agent. Press
 **H** or **Escape** to restore the previous patch scope on the same line.
+While focused, **J/K** move through that scope one hunk at a time.
 Drag the changed-file divider to widen or narrow the rail. With the divider
 focused, **Left/Right** resize it and **Home** restores the automatic width.
 Press **S** in the diff to cycle automatic, split, and stacked layouts.

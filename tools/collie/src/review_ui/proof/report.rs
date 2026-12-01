@@ -1390,6 +1390,59 @@ fn prove_multiple_hunks(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && rt.find("diff-unavailable-hunks").is_some(),
         "Exiting hunk focus should restore just the original report scope and its warnings"
     );
+    let related = rt
+        .state
+        .review
+        .scoped_file_rail()
+        .unwrap()
+        .iter()
+        .copied()
+        .find(|&index| index != file)
+        .context("The second linked file")?;
+    rt.key(Key::Text("h".into()).into());
+    step(rt);
+    let related_hunk = rt.state.review.patch_file(related).unwrap().hunks[0];
+    for (direction, expected_file, expected_line) in [
+        ("j", file, third),
+        ("j", related, related_hunk),
+        ("k", file, third),
+        ("k", file, first),
+    ] {
+        rt.key(Key::Text(direction.into()).into());
+        step(rt);
+        ensure!(
+            rt.state.review.file == expected_file
+                && rt.state.review.highlight == Some(expected_line)
+                && rt
+                    .state
+                    .review
+                    .patch_file_scope()
+                    .is_some_and(|files| files.as_ref() == [expected_file])
+                && rt
+                    .state
+                    .review
+                    .patch_hunk_scope(expected_file)
+                    .is_some_and(|hunks| { hunks.len() == 1 && hunks[0].start == expected_line })
+                && rt.state.review_agent_route() == route.as_ref(),
+            "Hunk focus should move {direction} only within the original linked changes"
+        );
+    }
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.state
+            .review
+            .patch_file_scope()
+            .is_some_and(|files| files.len() == 2)
+    );
+    rt.update(|s, tx| {
+        s.review.highlight = line;
+        s.review.reveal(tx);
+    });
+    step(rt);
+    println!(
+        "PASS focused hunk navigation walks the original linked changes and skips unrelated hunks"
+    );
     rt.key(Key::Text("j".into()).into());
     step(rt);
     ensure!(
