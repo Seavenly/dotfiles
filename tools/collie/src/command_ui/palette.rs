@@ -345,8 +345,12 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
         if s.html.in_review() {
             commands.push(command(
                 "review-close-report",
-                "Return to patch",
-                "close web report diff",
+                if s.review.report_only() {
+                    "Return to terminal"
+                } else {
+                    "Return to patch"
+                },
+                "close web report diff terminal",
                 crate::local_html::return_to_terminal,
             ));
             if crate::local_html::page_ready(s) {

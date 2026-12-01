@@ -221,12 +221,14 @@ impl Notes {
     fn for_review<'a>(
         &'a self,
         review: &'a super::ReviewState,
+        report: Option<&'a str>,
     ) -> impl Iterator<Item = &'a Note> + 'a {
         let scope = review.draft_scope();
         self.0.iter().filter(move |note| {
-            scope
-                .as_ref()
-                .is_some_and(|scope| scope.contains(&note.anchor.pr))
+            matches_report(&note.anchor, report)
+                || scope
+                    .as_ref()
+                    .is_some_and(|scope| scope.contains(&note.anchor.pr))
         })
     }
 }
@@ -264,12 +266,49 @@ pub(super) struct Panel {
     filter: Option<TextEdit>,
 }
 
+pub(super) fn report_scope(id: &str) -> String {
+    format!("report/{id}")
+}
+
+fn matches_report(anchor: &Anchor, report: Option<&str>) -> bool {
+    report.is_some_and(|id| anchor.excerpt.as_ref().and_then(Excerpt::report_id) == Some(id))
+}
+
+fn selected_report(s: &State) -> Option<&str> {
+    #[cfg(target_os = "macos")]
+    {
+        s.review.draft_report_id.as_deref().or_else(|| {
+            s.review
+                .report_origin
+                .as_ref()
+                .map(|report| report.id.as_str())
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = s;
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn has_report_notes(s: &State, id: &str) -> bool {
+    s.command
+        .review_drafts()
+        .0
+        .iter()
+        .any(|note| matches_report(&note.anchor, Some(id)))
+}
+
 pub(crate) fn open(s: &State) -> bool {
     s.review.draft_panel.is_some()
 }
 
 pub(crate) fn count(s: &State) -> usize {
-    s.command.review_drafts().for_review(&s.review).count()
+    s.command
+        .review_drafts()
+        .for_review(&s.review, selected_report(s))
+        .count()
 }
 
 pub(super) struct Preview {
@@ -341,7 +380,7 @@ pub(super) fn inline(draft: &Preview, old: bool, line: u32) -> El {
 fn for_file<'a>(s: &'a State, file: &'a FileDiff) -> impl Iterator<Item = &'a Note> + 'a {
     s.command
         .review_drafts()
-        .for_review(&s.review)
+        .for_review(&s.review, selected_report(s))
         .filter(move |note| note.anchor.matches(file))
 }
 
@@ -432,7 +471,7 @@ fn find_draft<'a>(s: &'a State, anchor: &Anchor) -> Option<&'a Note> {
     let notes = s.command.review_drafts();
     notes.get(anchor).or_else(|| {
         notes
-            .for_review(&s.review)
+            .for_review(&s.review, selected_report(s))
             .find(|note| note.anchor.same_location(anchor))
     })
 }
@@ -448,7 +487,7 @@ fn open_editor(
     question: Option<Question>,
     tx: &mut Tx,
 ) {
-    if !matches_scope(&s.review, &anchor) {
+    if !matches_draft(s, &anchor) {
         return;
     }
     let anchor = matching_anchor(s, anchor);
@@ -482,6 +521,10 @@ fn open_editor(
 fn matches_scope(r: &super::ReviewState, anchor: &Anchor) -> bool {
     r.draft_scope()
         .is_some_and(|scope| scope.contains(&anchor.pr))
+}
+
+fn matches_draft(s: &State, anchor: &Anchor) -> bool {
+    matches_scope(&s.review, anchor) || matches_report(anchor, selected_report(s))
 }
 
 fn close(s: &mut State, tx: &mut Tx) {
@@ -585,12 +628,14 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
         return;
     }
     let anchor = anchor.clone();
-    let Some(scope_key) = s
-        .review
-        .draft_scope()
-        .filter(|scope| scope.contains(&anchor.pr))
-        .map(|scope| scope.key.into_owned())
-    else {
+    if !matches_draft(s, &anchor) {
+        return;
+    }
+    let scope_key = if let Some(id) = anchor.excerpt.as_ref().and_then(Excerpt::report_id) {
+        report_scope(id)
+    } else if let Some(scope) = s.review.draft_scope() {
+        scope.key.into_owned()
+    } else {
         return;
     };
     let body = body.to_owned();
@@ -870,7 +915,7 @@ fn reveal_report(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
 }
 
 fn open_conversation(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
-    if !matches_scope(&s.review, anchor) {
+    if !matches_draft(s, anchor) {
         return;
     }
     let Some(owner) = s
@@ -910,7 +955,7 @@ fn archived_conversation(s: &State, owner: &str) -> Option<u64> {
 }
 
 fn resume_conversation(s: &mut State, anchor: &Anchor, archived_at: u64, tx: &mut Tx) {
-    if !matches_scope(&s.review, anchor) {
+    if !matches_draft(s, anchor) {
         return;
     }
     let Some(owner) = s
@@ -1027,7 +1072,11 @@ fn copy_review_notes(s: &mut State, tx: &mut Tx) {
         markdown.push_str(&format!(" for {key}"));
         markdown.push_str(&format!("\n\n{url}"));
     }
-    for note in s.command.review_drafts().for_review(&s.review) {
+    for note in s
+        .command
+        .review_drafts()
+        .for_review(&s.review, selected_report(s))
+    {
         let current = current_source(s, &note.anchor);
         let heading = note.heading();
         let heading = if current {
@@ -1107,7 +1156,7 @@ fn listed_notes<'a>(s: &'a State, panel: &Panel) -> impl Iterator<Item = &'a Not
     });
     s.command
         .review_drafts()
-        .for_review(&s.review)
+        .for_review(&s.review, selected_report(s))
         .filter(move |note| {
             if terms.is_empty() {
                 return true;
@@ -1428,7 +1477,7 @@ fn list_view(s: &State, panel: &Panel) -> El {
 }
 
 pub(crate) fn view(s: &State, height: f32) -> Option<El> {
-    let scope = s.review.draft_scope()?;
+    s.review.draft_scope()?;
     let panel = s.review.draft_panel.as_ref()?;
     if !s.review.open {
         return None;
@@ -1503,7 +1552,7 @@ pub(crate) fn view(s: &State, height: f32) -> Option<El> {
                 question,
                 ..
             } = editor.as_ref();
-            if !scope.contains(&anchor.pr) {
+            if !matches_draft(s, anchor) {
                 return None;
             }
             let delete_button = s
@@ -1686,16 +1735,16 @@ mod tests {
             draft_owner: Some("conversation".into()),
             ..ReviewState::default()
         };
-        assert_eq!(notes.for_review(&review).count(), 1);
+        assert_eq!(notes.for_review(&review, None).count(), 1);
         let mut migrated = original.clone();
         migrated.anchor.pr = review.draft_scope().unwrap().key.into_owned();
         notes.set(&original.anchor, Some(migrated));
         review.selection = Some(selection("block:new"));
-        let current: Vec<_> = notes.for_review(&review).collect();
+        let current: Vec<_> = notes.for_review(&review, None).collect();
         assert_eq!(current.len(), 1);
         assert_eq!(current[0].body, original.body);
         review.draft_owner = Some("replacement".into());
-        assert_eq!(notes.for_review(&review).count(), 0);
+        assert_eq!(notes.for_review(&review, None).count(), 0);
     }
 
     #[test]

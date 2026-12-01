@@ -279,11 +279,7 @@ pub(crate) fn report_selection(
     if s.html.review_binding() != Some(binding) || !binding.current(s) {
         return false;
     }
-    let Some((scope, report)) = s
-        .review
-        .draft_scope()
-        .zip(crate::reports::published(s, &binding.target))
-    else {
+    let Some(report) = crate::reports::published(s, &binding.target) else {
         return false;
     };
     let Some(text) = bounded(text, false) else {
@@ -297,7 +293,7 @@ pub(crate) fn report_selection(
         page_revision,
     };
     let anchor = Anchor {
-        pr: scope.key.into_owned(),
+        pr: super::report_scope(&binding.id),
         signature: format!("report/{}", binding.id),
         path: page.to_owned(),
         left: false,

@@ -1379,10 +1379,11 @@ To discuss specific text, select it in the diff and press **C** or choose
 **Comment on selection** from its context menu. In a task report open in
 Review on macOS, select text and choose **Comment** or press
 **Command-Shift-M**. Collie keeps the quote and source with the local draft.
-If a task report in Command has one linked PR, **Comment** opens the draft
-in that review with the same report and agent.
-You can save it for later, copy it with context, or prepare it in the linked
-agent terminal.
+You can also comment from Command. The report opens beside its tracked agent
+when available. With one linked PR, you can swap between the report and its
+patch. With several PRs or no PR yet, the report stays open on its own.
+Drafts follow the report even when its PR links change. Save them for later,
+copy them with context, or prepare them in the linked agent terminal.
 After selecting expanded unchanged lines, you can reopen the draft from its
 pencil on the old or new side. **Go to line** in Drafts can reopen the context.
 Press **D** in the diff to open **Drafts**. A question can reopen its original

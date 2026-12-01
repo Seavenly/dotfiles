@@ -565,6 +565,14 @@ fn prefix_keys(s: &State, terminal: Terminal) -> (Keys, Keys) {
     let hq = s.hq_worker.is_some();
     #[cfg(target_os = "macos")]
     let report = s.review.open && s.can_toggle_review_report();
+    #[cfg(target_os = "macos")]
+    let report_close = if s.review.report_only() {
+        "Return to the terminal"
+    } else {
+        "Return to the patch"
+    };
+    #[cfg(not(target_os = "macos"))]
+    let report_close = "Return to the patch";
     #[cfg(not(target_os = "macos"))]
     let report = false;
     #[cfg(target_os = "macos")]
@@ -588,7 +596,7 @@ fn prefix_keys(s: &State, terminal: Terminal) -> (Keys, Keys) {
         (true, "1–9", "Go to that agent"),
         (!command_view, "A", "Open Command"),
         (s.today.worker.is_some(), "T", "Open Today"),
-        (in_report, "R", "Return to the patch"),
+        (in_report, "R", report_close),
         (s.review.worker.is_some() && !in_report, "R", "Open Review"),
         (s.epic.worker.is_some(), "E", "Open Epic"),
         (report && !in_report, "V", "Open the task report"),

@@ -1449,6 +1449,98 @@ fn prove_report_browser_chain(
         );
         ensure!(rt.find("local-html-surface").is_some());
 
+        let stored_quote = "The report covers this work before a PR exists.";
+        let body = "Can you explain the design tradeoff in this report?";
+        let mut original_links = None;
+        rt.update(|s, _| original_links = Some(std::mem::take(&mut s.attention.review_links)));
+        std::fs::write(&selection, stored_quote)?;
+        tap(rt, "report-comment")?;
+        wait(rt, |s| {
+            s.html.review_binding() == Some(report)
+                && s.review.report_only()
+                && crate::review_ui::drafts::open(s)
+                && s.review_agent_route()
+                    .is_some_and(|route| route.target == report.target)
+        })
+        .context("A report without any PR should open a draft next to the original agent")?;
+        ensure!(
+            rt.elements()
+                .iter()
+                .any(|node| node.text.as_deref() == Some(stored_quote))
+                && rt.find("review-question-prepare").is_some(),
+            "The standalone report draft should retain the quote and exact recipient"
+        );
+        rt.paste(body);
+        tap(rt, "review-draft-save")?;
+        ensure!(
+            rt.find("review-search").is_none(),
+            "Hide the unrelated queue in a report-only visit"
+        );
+        tap(rt, "review-queue-toggle")?;
+        ensure!(
+            rt.find("review-search").is_some(),
+            "The queue remains available on demand"
+        );
+        tap(rt, "review-queue-toggle")?;
+        screenshot(rt, &dir.join("report-before-pr.png"))?;
+        tap(rt, "show-terminal")?;
+        ensure!(!rt.state.review.open && !rt.state.html.open());
+        rt.update(|s, _| {
+            s.attention.review_links = original_links.take().unwrap();
+            let owner = s.active_terminal_agent(&report.target).unwrap().id.clone();
+            s.attention.review_links.push(collie::review::Link {
+                key: "sample/alpha#2".into(),
+                agent: owner,
+            });
+            crate::local_html::show_linked_report(s, &report.target, &report.id);
+        });
+        step(rt);
+        wait(rt, crate::local_html::page_ready)?;
+        tap(rt, "report-notes")?;
+        wait(rt, |s| {
+            s.review.report_only() && crate::review_ui::drafts::open(s)
+        })?;
+        tap(rt, "review-draft-edit/0")?;
+        ensure!(
+            rt.elements()
+                .iter()
+                .any(|node| node.text.as_deref() == Some(stored_quote))
+                && rt.find("review-question-prepare").is_some(),
+            "Multiple PRs should keep the original report quote and agent"
+        );
+        tap(rt, "review-draft-cancel")?;
+        tap(rt, "review-draft-close")?;
+        tap(rt, "show-terminal")?;
+        rt.update(|s, _| {
+            s.attention.review_links.pop();
+            crate::local_html::show_linked_report(s, &report.target, &report.id);
+        });
+        step(rt);
+        wait(rt, crate::local_html::page_ready)?;
+        tap(rt, "report-notes")?;
+        wait(rt, |s| {
+            s.review.selection_key() == Some("sample/alpha#1") && crate::review_ui::drafts::open(s)
+        })?;
+        ensure!(
+            rt.elements()
+                .iter()
+                .any(|node| node.text.as_deref() == Some(body)),
+            "Linking the report to a single PR should keep its saved comments"
+        );
+        tap(rt, "review-draft-edit/0")?;
+        tap(rt, "review-draft-delete")?;
+        tap(rt, "review-draft-close")?;
+        // Return explicitly to the Command report to exercise the selection entry point.
+        rt.update(|s, tx| {
+            s.hide_review(tx);
+            crate::local_html::show_linked_report(s, &report.target, &report.id);
+        });
+        step(rt);
+        wait(rt, crate::local_html::page_ready)?;
+        println!(
+            "PASS report notes keep their page and agent before a PR, with several PRs, and after one PR is linked"
+        );
+
         let direct_quote = "The report explains this change before showing the patch.";
         std::fs::write(&selection, direct_quote)?;
         tap(rt, "report-comment")?;

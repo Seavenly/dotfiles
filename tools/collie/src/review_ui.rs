@@ -88,6 +88,8 @@ enum Filter {
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 enum Selection {
+    #[cfg(target_os = "macos")]
+    Report(String),
     Pull(String),
     Saved {
         slug: String,
@@ -106,6 +108,8 @@ impl Selection {
         match self {
             Self::Pull(key) | Self::Saved { key, .. } => Some(key),
             Self::Worktree(_) | Self::Local { .. } => None,
+            #[cfg(target_os = "macos")]
+            Self::Report(_) => None,
         }
     }
 }
@@ -354,6 +358,8 @@ pub struct ReviewState {
     focus: Option<Anchor>,
     report_origin: Option<crate::reports::Binding>,
     #[cfg(target_os = "macos")]
+    draft_report_id: Option<String>,
+    #[cfg(target_os = "macos")]
     report_selection_request: u64,
     #[cfg(target_os = "macos")]
     report_patch_position: Option<reading_position::Position>,
@@ -415,6 +421,8 @@ pub struct ReviewState {
     pub(super) show_queue: bool,
     queue_size: PaneSize,
     show_local_queue: bool,
+    #[cfg(target_os = "macos")]
+    show_report_queue: bool,
     pub(super) show_agent: bool,
     pub(super) show_questions: bool,
     show_pr_context: bool,
@@ -459,6 +467,8 @@ impl Default for ReviewState {
             tuicr_scroll_points: 0.0,
             focus: None,
             report_origin: None,
+            #[cfg(target_os = "macos")]
+            draft_report_id: None,
             #[cfg(target_os = "macos")]
             report_selection_request: 0,
             #[cfg(target_os = "macos")]
@@ -521,6 +531,8 @@ impl Default for ReviewState {
             show_queue: true,
             queue_size: PaneSize::default(),
             show_local_queue: false,
+            #[cfg(target_os = "macos")]
+            show_report_queue: false,
             show_agent: true,
             show_questions: false,
             show_pr_context: false,
@@ -819,11 +831,21 @@ impl ReviewState {
         self.selection.as_ref().and_then(Selection::key)
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn report_only(&self) -> bool {
+        matches!(self.selection, Some(Selection::Report(_)))
+    }
+
     fn draft_scope(&self) -> Option<drafts::Scope<'_>> {
         if let Some(key) = self.selection_key() {
             return Some(drafts::Scope::new(Cow::Borrowed(key), None));
         }
         match self.selection.as_ref()? {
+            #[cfg(target_os = "macos")]
+            Selection::Report(id) => Some(drafts::Scope::new(
+                Cow::Owned(drafts::report_scope(id)),
+                None,
+            )),
             Selection::Local { target, root, .. } => {
                 let terminal_key = format!("worktree:{}:{root}", target.block);
                 if let Some(owner) = &self.draft_owner {
@@ -873,6 +895,10 @@ impl ReviewState {
     }
 
     fn queue_visible(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.report_only() {
+            return self.show_report_queue;
+        }
         if let Some(group) = &self.report_files {
             group.show_queue
         } else if self.is_local_diff() {
@@ -946,6 +972,8 @@ impl ReviewState {
                 .filter(|row| row.health == "current")
                 .map(|row| row.slug.as_str()),
             Selection::Local { .. } => None,
+            #[cfg(target_os = "macos")]
+            Selection::Report(_) => None,
         }
     }
 
@@ -1283,6 +1311,12 @@ impl State {
         self.review.epic_story = None;
         self.review.today_origin = None;
         self.clear_review_report();
+        #[cfg(target_os = "macos")]
+        if self.review.report_only() {
+            self.review.selection = None;
+            self.review.question_agent = None;
+            self.review.preferred_agent = None;
+        }
         self.review.thread_preview = None;
         self.review.draft_panel = None;
         self.review.show_agent_picker = false;
@@ -1631,6 +1665,7 @@ impl State {
             return false;
         }
         self.take_active_menu_trigger();
+        self.review.draft_report_id = Some(report.id);
         self.review.report_patch_position = reading_position::Position::capture(&self.review);
         if !self.review.pending && matches!(self.review.detail, Detail::Overview) {
             self.request_review();
@@ -1643,21 +1678,29 @@ impl State {
     pub(crate) fn open_report_for_comment(
         &mut self,
         report: &crate::reports::Binding,
-        key: String,
-        owner: &str,
+        key: Option<String>,
+        owner: Option<&str>,
         tx: &mut Tx,
     ) -> bool {
-        if !self
-            .live_review_conversation(owner)
-            .is_some_and(|agent| agent.target == report.target)
-        {
+        if owner.is_some_and(|owner| {
+            self.live_review_conversation(owner)
+                .is_none_or(|agent| agent.target != report.target)
+        }) {
             return false;
         }
         self.html.park_report(report);
-        self.open_review_pr(key, tx);
+        self.enter_review(tx);
+        self.select_review(match key {
+            Some(key) => Selection::Pull(key),
+            None => Selection::Report(report.id.clone()),
+        });
         self.review.report_origin = Some(report.clone());
         self.review.report_selection_request = self.selection_request;
-        self.select_review_conversation(owner) && self.show_report_in_review(report.clone(), tx)
+        self.review.show_report_queue = false;
+        if let Some(owner) = owner {
+            self.select_review_conversation(owner);
+        }
+        self.show_report_in_review(report.clone(), tx)
     }
 
     #[cfg(target_os = "macos")]
@@ -1665,6 +1708,11 @@ impl State {
         let Some(binding) = self.html.review_binding().cloned() else {
             return false;
         };
+        if self.review.report_only() {
+            self.hide_review(tx);
+            tx.focus_when_shown("terminal", tx.by_keys());
+            return true;
+        }
         self.html.park_report(&binding);
         if self.html.in_review() {
             self.html.hide();
@@ -1688,6 +1736,7 @@ impl State {
                 self.html.hide();
             }
             self.review.report_patch_position = None;
+            self.review.draft_report_id = None;
         }
         self.review.report_origin = None;
         self.review.report_files = None;
@@ -3155,6 +3204,15 @@ fn detail(s: &State) -> El {
         return empty("Select a pull request or a saved review.");
     }
     let key = r.selection_key();
+    #[cfg(target_os = "macos")]
+    if r.report_only() && s.html.in_review() {
+        return workspace::view(
+            s,
+            None,
+            false,
+            r.show_agent && s.review_companion().is_some(),
+        );
+    }
     let has_companion = !s.review_companions().is_empty();
     let linked = r.show_agent && has_companion;
     let worktree = r.worktree();
@@ -3477,6 +3535,11 @@ fn set_queue_visible(s: &mut State, visible: bool) {
     let review = &mut s.review;
     review.queue_size.cancel();
     review.picker = None;
+    #[cfg(target_os = "macos")]
+    if review.report_only() {
+        review.show_report_queue = visible;
+        return;
+    }
     if let Some(group) = &mut review.report_files {
         group.show_queue = visible;
     } else if review.is_local_diff() {

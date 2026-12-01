@@ -59,6 +59,8 @@ pub(in crate::review_ui) fn copy_for_agent(s: &mut State, tx: &mut Tx, value: St
 
 fn patch_source(r: &ReviewState) -> Option<String> {
     match r.selection.as_ref()? {
+        #[cfg(target_os = "macos")]
+        Selection::Report(_) => None,
         Selection::Pull(key) | Selection::Saved { key, .. } => pull_url(key),
         Selection::Worktree(_) => {
             let worktree = r.worktree()?;

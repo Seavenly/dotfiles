@@ -42,11 +42,14 @@ struct ReportSelectionRequest {
 
 #[derive(PartialEq, Eq)]
 enum CommentDestination {
-    Review(u64),
-    LinkedPull {
+    Review {
         selection: u64,
-        key: String,
-        owner: String,
+        owner: Option<String>,
+    },
+    Command {
+        selection: u64,
+        key: Option<String>,
+        owner: Option<String>,
     },
 }
 
@@ -291,33 +294,33 @@ fn reload(s: &mut State, tx: &mut Tx) {
 }
 
 fn comment_destination(s: &State, binding: &Binding) -> Option<CommentDestination> {
-    if s.html.in_review() {
-        return Some(CommentDestination::Review(s.review.selection_revision));
+    if !binding.current(s) {
+        return None;
     }
-    s.review.worker.as_ref()?;
-    let (key, owner) = reports::sole_linked_review(s, &binding.target)?;
-    Some(CommentDestination::LinkedPull {
+    let owner = reports::report_agent(s, &binding.target);
+    if s.html.in_review() {
+        return Some(CommentDestination::Review {
+            selection: s.review.selection_revision,
+            owner: owner.map(str::to_owned),
+        });
+    }
+    let key = s
+        .review
+        .worker
+        .as_ref()
+        .and_then(|_| reports::sole_linked_review(s, owner?));
+    Some(CommentDestination::Command {
         selection: s.selection_request,
-        key: key.to_owned(),
-        owner: owner.to_owned(),
+        key: key.map(str::to_owned),
+        owner: owner.map(str::to_owned),
     })
 }
 
 fn comment_selection(s: &mut State, tx: &mut Tx) {
-    let Some(binding) = s
-        .html
-        .task_binding()
-        .filter(|binding| binding.current(s))
-        .cloned()
-    else {
+    let Some(binding) = s.html.task_binding().cloned() else {
         return;
     };
     let Some(destination) = comment_destination(s, &binding) else {
-        crate::command_ui::navigation::set_feedback(
-            s,
-            "Open the report from a linked review to comment.".into(),
-            tx,
-        );
         return;
     };
     let Some((report, url)) = reports::published(s, &binding.target).zip(native::page_url()) else {
@@ -372,8 +375,8 @@ fn poll_selection(s: &mut State, tx: &mut Tx) -> bool {
         );
         return true;
     }
-    if let CommentDestination::LinkedPull { key, owner, .. } = request.destination
-        && !s.open_report_for_comment(&request.binding, key, &owner, tx)
+    if let CommentDestination::Command { key, owner, .. } = request.destination
+        && !s.open_report_for_comment(&request.binding, key, owner.as_deref(), tx)
     {
         return true;
     }
@@ -715,6 +718,31 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     source_changed || status_changed || find_changed || link_available || selected
 }
 
+pub(crate) fn close_report_label(s: &State) -> &'static str {
+    if s.html.in_review() && !s.review.report_only() {
+        "Diff"
+    } else {
+        "Terminal"
+    }
+}
+
+fn open_report_drafts(s: &mut State, tx: &mut Tx) {
+    if s.html.in_review() {
+        crate::review_ui::drafts::list(s, tx);
+        return;
+    }
+    if let Some(binding) = s.html.task_binding().cloned()
+        && let Some(destination) = comment_destination(s, &binding)
+    {
+        if let CommentDestination::Command { key, owner, .. } = destination
+            && !s.open_report_for_comment(&binding, key, owner.as_deref(), tx)
+        {
+            return;
+        }
+        crate::review_ui::drafts::list(s, tx);
+    }
+}
+
 pub(super) fn view(s: &State) -> El {
     let view = &s.html;
     let placement = view.placement;
@@ -830,18 +858,19 @@ pub(super) fn view(s: &State) -> El {
         controls = controls.child(
             button("report-comment", "Comment", comment_selection)
                 .shortcut_hint("Command-Shift-M")
-                .help(if view.in_review() {
-                    "Comment on selected report text"
-                } else {
-                    "Open a draft in the linked review for selected report text"
-                })
+                .help("Comment on selected report text")
                 .h(28.0)
                 .disabled(!page_ready(s)),
         );
     }
-    if view.in_review() && crate::review_ui::drafts::count(s) > 0 {
-        controls = controls
-            .child(button("report-notes", "Drafts", crate::review_ui::drafts::list).h(28.0));
+    if view.task_binding().is_some_and(|binding| {
+        if view.in_review() {
+            crate::review_ui::drafts::count(s) > 0
+        } else {
+            binding.current(s) && crate::review_ui::drafts::has_report_notes(s, &binding.id)
+        }
+    }) {
+        controls = controls.child(button("report-notes", "Drafts", open_report_drafts).h(28.0));
     }
     col()
         .grow(1.0)
@@ -850,17 +879,13 @@ pub(super) fn view(s: &State) -> El {
         .min_w(0.0)
         .child(
             controls.child(
-                button(
-                    "show-terminal",
-                    if view.in_review() { "Diff" } else { "Terminal" },
-                    return_to_terminal,
-                )
-                .shortcut_hint(if view.in_review() {
-                    "Command-[ or Escape"
-                } else {
-                    "Escape"
-                })
-                .h(28.0),
+                button("show-terminal", close_report_label(s), return_to_terminal)
+                    .shortcut_hint(if view.in_review() {
+                        "Command-[ or Escape"
+                    } else {
+                        "Escape"
+                    })
+                    .h(28.0),
             ),
         )
         .children(view.find.as_ref().map(find::bar))
