@@ -3,7 +3,7 @@
 
 use rune::{Waker, WindowHandle, raw_window_handle::RawWindowHandle};
 use std::{
-    ffi::{CString, c_char, c_int, c_void},
+    ffi::{CStr, CString, c_char, c_int, c_void},
     os::unix::ffi::OsStrExt,
     path::Path,
     sync::OnceLock,
@@ -15,7 +15,13 @@ unsafe extern "C" {
     fn collie_html_hide();
     fn collie_html_set_covered(covered: c_int);
     fn collie_html_review_keys(active: c_int);
-    fn collie_html_capture_selection() -> c_int;
+    fn collie_html_capture_selection(script: *const c_char) -> c_int;
+    fn collie_html_reveal_selection(
+        script: *const c_char,
+        span: *const c_char,
+        quote: *const c_char,
+    );
+    fn collie_html_selection_ready() -> c_int;
     fn collie_html_take_selection(buffer: *mut u8, capacity: usize) -> c_int;
     fn collie_html_park();
     fn collie_html_clear();
@@ -180,27 +186,50 @@ pub(super) fn review_keys(active: bool, prefix: bool) {
     unsafe { collie_html_review_keys(flags) };
 }
 
-pub(super) fn capture_selection() -> bool {
-    unsafe { collie_html_capture_selection() != 0 }
+#[derive(serde::Deserialize)]
+pub(crate) struct ReportSelection {
+    pub(crate) text: String,
+    pub(crate) span: Option<crate::reports::Span>,
 }
 
-pub(super) fn take_selection() -> Option<String> {
-    // The native side cuts at this byte limit. Drop an incomplete final code point.
-    let mut bytes = [0; 8192];
+fn selection_script() -> &'static CStr {
+    CStr::from_bytes_with_nul(
+        concat!(include_str!("../../native/report_selection.js"), "\0").as_bytes(),
+    )
+    .expect("The bundled report selection script contains no null bytes")
+}
+
+pub(super) fn capture_selection() -> bool {
+    unsafe { collie_html_capture_selection(selection_script().as_ptr()) != 0 }
+}
+
+pub(super) fn take_selection() -> Option<ReportSelection> {
+    if unsafe { collie_html_selection_ready() } == 0 {
+        return None;
+    }
+    let mut bytes = vec![0; 64 * 1024];
     let length =
         usize::try_from(unsafe { collie_html_take_selection(bytes.as_mut_ptr(), bytes.len()) })
             .ok()?;
-    let bytes = bytes.get(..length)?;
-    match std::str::from_utf8(bytes) {
-        Ok(text) => Some(text.to_owned()),
-        Err(error) if error.error_len().is_none() => Some(
-            std::str::from_utf8(&bytes[..error.valid_up_to()])
-                .ok()?
-                .to_owned(),
-        ),
-        Err(_) => Some(String::new()),
+    Some(
+        serde_json::from_slice(bytes.get(..length)?).unwrap_or(ReportSelection {
+            text: String::new(),
+            span: None,
+        }),
+    )
+}
+
+pub(super) fn reveal_selection(span: &crate::reports::Span, quote: &str) {
+    if span.bounded()
+        && let Ok(span) = serde_json::to_vec(span)
+        && let (Ok(span), Ok(quote)) = (CString::new(span), CString::new(quote))
+    {
+        unsafe {
+            collie_html_reveal_selection(selection_script().as_ptr(), span.as_ptr(), quote.as_ptr())
+        };
     }
 }
+
 pub(super) fn hide() {
     unsafe { collie_html_hide() };
 }

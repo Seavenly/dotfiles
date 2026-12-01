@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Exercise the report selection script against real browser ranges."""
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def main(chromium, browser_flags):
+    script = (Path(__file__).resolve().parents[1] / "native/report_selection.js").read_text()
+    html = r"""
+<!doctype html>
+<meta charset="utf-8">
+<body>
+<p id="first">The café uses a safe <b>parser</b>.</p>
+<div style="height:150vh"></div>
+<p id="second">The café uses a safe <b>parser</b>.</p>
+<p id="third">Keep this result.</p>
+<output id="result">WAITING</output>
+<script>
+const run = new Function("action", "span", "quote", "address", `SCRIPT_BODY`);
+const first = document.getElementById("first");
+const second = document.getElementById("second");
+const third = document.getElementById("third");
+const selection = getSelection();
+function select(a, from, b, to) {
+    const range = new Range();
+    range.setStart(a, from);
+    range.setEnd(b, to);
+    selection.removeAllRanges();
+    selection.addRange(range);
+}
+function check(value, description) {
+    if (!value) throw new Error(description);
+}
+try {
+    select(second.firstChild, 4, third.firstChild, 4);
+    const saved = JSON.parse(run("capture"));
+    check(saved.text.includes("café uses a safe parser."), "include nested inline text");
+    check(saved.text.endsWith("Keep"), "bound a quote across block elements");
+    select(first.firstChild, 4, first.firstChild, 8);
+    check(run("reveal", saved.span, saved.text, document.URL), "restore the saved range");
+    check(selection.anchorNode === second.firstChild, "select the second occurrence");
+    check(selection.focusNode === third.firstChild, "restore the end across blocks");
+    check(second.getBoundingClientRect().top < window.innerHeight, "scroll to the quote");
+    const selected = selection.toString();
+    check(!run("reveal", saved.span, "a changed quote", document.URL), "check the text");
+    check(selection.toString() === selected, "keep existing selection on mismatch");
+    check(!run("reveal", saved.span, saved.text, document.URL + "#another"),
+          "reject selection on a different route");
+    check(!run("reveal", {start: {path: [99999], offset: 0}, end: saved.span.end},
+               saved.text, document.URL), "fall back when the DOM path is missing");
+    const pre = document.createElement("pre");
+    pre.style.cssText = "height:100px; width:300px; overflow:auto";
+    const prefix = "1234567890".repeat(30) + "\n" + "Before\n".repeat(140);
+    pre.textContent = prefix + " ".repeat(150) + "Inspect this code";
+    document.body.append(pre);
+    select(pre.firstChild, prefix.length + 150, pre.firstChild, pre.textContent.length);
+    const code = JSON.parse(run("capture"));
+    selection.removeAllRanges();
+    check(run("reveal", code.span, code.text, document.URL), "restore a quote inside scrollable code");
+    check(pre.scrollTop > 0 && pre.scrollLeft > 0, "scroll both axes inside the code pane");
+    const codeRect = selection.getRangeAt(0).getBoundingClientRect();
+    const pane = pre.getBoundingClientRect();
+    check(codeRect.top >= pane.top && codeRect.bottom <= pane.bottom, "reveal code inside the pane");
+    const long = document.createTextNode("x".repeat(8191) + "🐕".repeat(30));
+    document.body.append(long);
+    select(long, 0, long, long.length);
+    const shortened = JSON.parse(run("capture"));
+    check(shortened.text.length === 8191 && shortened.span === null,
+          "bound large selections without keeping a truncated surrogate or span");
+    document.getElementById("result").textContent = "PASS";
+} catch (error) {
+    document.getElementById("result").textContent = `FAIL ${error}`;
+}
+</script>
+</body>
+"""
+    # Embed the JavaScript source as a string without changing its escapes.
+    html = html.replace("`SCRIPT_BODY`", json.dumps(script))
+    with tempfile.TemporaryDirectory(prefix="collie-report-selection-") as directory:
+        fixture = Path(directory) / "report.html"
+        fixture.write_text(html, encoding="utf-8")
+        result = subprocess.run(
+            [
+                chromium,
+                "--headless",
+                "--disable-gpu",
+                "--disable-dev-shm-usage",
+                *browser_flags,
+                f"--user-data-dir={directory}/profile",
+                "--dump-dom",
+                fixture.as_uri(),
+            ],
+            text=True,
+            capture_output=True,
+            timeout=25,
+            check=False,
+        )
+        if result.returncode or '<output id="result">PASS</output>' not in result.stdout:
+            rendered = next((line for line in result.stdout.splitlines() if "<output" in line), "")
+            raise SystemExit(rendered or result.stderr)
+    print("PASS report ranges reopen the exact occurrence and preserve selection on mismatches")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        raise SystemExit("Usage: test-report-selection.py /path/to/chromium [BROWSER_FLAGS ...]")
+    main(sys.argv[1], sys.argv[2:])

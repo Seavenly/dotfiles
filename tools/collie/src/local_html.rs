@@ -13,6 +13,7 @@ use crate::{
 
 mod find;
 mod native;
+pub(crate) use native::ReportSelection;
 use native::{Shortcut, Status};
 
 pub(super) fn setup(wake: Waker) {
@@ -29,6 +30,14 @@ pub(super) struct View {
     find: Option<find::Find>,
     focus_report_on_layout: bool,
     selection_request: Option<ReportSelectionRequest>,
+    quote_jump: Option<QuoteJump>,
+}
+
+struct QuoteJump {
+    path: String,
+    span: reports::Span,
+    quote: String,
+    revision: Option<String>,
 }
 
 struct ReportSelectionRequest {
@@ -132,6 +141,7 @@ impl View {
             self.find = None;
             self.focus_report_on_layout = false;
             self.selection_request = None;
+            self.quote_jump = None;
             native::review_keys(false, false);
             native::hide();
         }
@@ -149,6 +159,7 @@ impl View {
                 self.find = None;
                 self.focus_report_on_layout = false;
                 self.selection_request = None;
+                self.quote_jump = None;
                 self.placement = Placement::Command;
                 native::review_keys(false, false);
                 native::park();
@@ -285,6 +296,7 @@ fn can_reload(s: &State) -> bool {
 fn reload(s: &mut State, tx: &mut Tx) {
     if can_reload(s) {
         s.html.selection_request = None;
+        s.html.quote_jump = None;
         if !refresh_task(s, tx) {
             native::reload();
         }
@@ -346,7 +358,7 @@ fn comment_selection(s: &mut State, tx: &mut Tx) {
 }
 
 fn poll_selection(s: &mut State, tx: &mut Tx) -> bool {
-    let Some(text) = native::take_selection() else {
+    let Some(selection) = native::take_selection() else {
         return false;
     };
     let Some(request) = s.html.selection_request.take() else {
@@ -367,7 +379,7 @@ fn poll_selection(s: &mut State, tx: &mut Tx) -> bool {
     let Some(page) = report_page(&request.binding, &request.url) else {
         return false;
     };
-    if text.trim().is_empty() {
+    if selection.text.trim().is_empty() {
         crate::command_ui::navigation::set_feedback(
             s,
             "Select report text to comment on.".into(),
@@ -384,7 +396,7 @@ fn poll_selection(s: &mut State, tx: &mut Tx) -> bool {
         s,
         &request.binding,
         page,
-        &text,
+        selection,
         request.page_revision,
         tx,
     )
@@ -531,8 +543,52 @@ pub(crate) fn visit_review_report_page(s: &mut State, path: &str) -> bool {
     s.html.status = native::status();
     s.html.link_error = None;
     s.html.selection_request = None;
+    s.html.quote_jump = None;
     find::close(s);
     true
+}
+
+pub(crate) fn reveal_report_selection(
+    s: &mut State,
+    path: &str,
+    span: &reports::Span,
+    quote: &str,
+    revision: Option<&str>,
+) -> bool {
+    if !visit_review_report_page(s, path) {
+        return false;
+    }
+    s.html.quote_jump = Some(QuoteJump {
+        path: path.to_owned(),
+        span: span.clone(),
+        quote: quote.to_owned(),
+        revision: revision.map(str::to_owned),
+    });
+    true
+}
+
+fn poll_quote_jump(s: &mut State, tx: &mut Tx) -> bool {
+    if s.html.status == Status::Loading || covered(s) {
+        return false;
+    }
+    let Some(jump) = s.html.quote_jump.take() else {
+        return false;
+    };
+    if s.html.status == Status::Ready
+        && current_review_report_page(s).as_deref() == Some(&jump.path)
+    {
+        if jump.revision.is_none() || jump.revision == native::page_revision() {
+            native::reveal_selection(&jump.span, &jump.quote);
+        } else {
+            crate::command_ui::navigation::set_feedback(
+                s,
+                "The report page changed. Your draft keeps the original quote.".into(),
+                tx,
+            );
+            return true;
+        }
+    }
+    false
 }
 
 pub(crate) fn current_review_report_page(s: &State) -> Option<String> {
@@ -568,6 +624,7 @@ fn show_bound_report(s: &mut State, binding: Binding, placement: Placement) {
     });
     s.html.placement = placement;
     s.html.selection_request = None;
+    s.html.quote_jump = None;
     native::review_keys(
         placement == Placement::Review,
         s.command.terminal_prefix_enabled(),
@@ -649,6 +706,7 @@ fn refresh_task(s: &mut State, tx: &mut Tx) -> bool {
         current.source = source;
     }
     s.html.selection_request = None;
+    s.html.quote_jump = None;
     s.html.link_error = None;
     true
 }
@@ -715,7 +773,8 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     let find_changed = find::poll(s);
     let selected = poll_selection(s, tx);
-    source_changed || status_changed || find_changed || link_available || selected
+    let jumped = poll_quote_jump(s, tx);
+    source_changed || status_changed || find_changed || link_available || selected || jumped
 }
 
 pub(crate) fn close_report_label(s: &State) -> &'static str {

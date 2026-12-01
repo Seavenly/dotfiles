@@ -515,14 +515,18 @@ void collie_html_review_keys(int flags) {
     reviewPrefix = (flags & 2) != 0;
 }
 
-int collie_html_capture_selection(void) {
+int collie_html_capture_selection(const char *source) {
     NSUInteger request = ++selectionRequest;
     pendingSelection = nil;
     selectionReady = NO;
-    if (!visible || covered || status != HTMLReady || !reportID) return 0;
+    if (!source || !visible || covered || status != HTMLReady || !reportID ||
+        !isAllowedPage(web.URL)) return 0;
+    NSString *script = [NSString stringWithUTF8String:source];
+    if (!script) return 0;
     NSUInteger expectedDocument = generation;
     NSURL *expectedPage = web.URL;
-    [web evaluateJavaScript:@"String(window.getSelection() || '').slice(0, 8192)"
+    [web callAsyncJavaScript:script
+                  arguments:@{@"action": @"capture"}
                     inFrame:nil
              inContentWorld:WKContentWorld.defaultClientWorld
           completionHandler:^(id result, NSError *error) {
@@ -537,13 +541,34 @@ int collie_html_capture_selection(void) {
     return 1;
 }
 
+int collie_html_selection_ready(void) {
+    return selectionReady;
+}
+
 int collie_html_take_selection(uint8_t *buffer, size_t capacity) {
     if (!selectionReady) return -1;
     selectionReady = NO;
-    size_t count = MIN(pendingSelection.length, capacity);
+    size_t count = pendingSelection.length <= capacity ? pendingSelection.length : 0;
     if (count) [pendingSelection getBytes:buffer length:count];
     pendingSelection = nil;
     return (int)count;
+}
+
+void collie_html_reveal_selection(const char *source, const char *spanJSON, const char *quoted) {
+    if (!source || !spanJSON || !quoted || status != HTMLReady || !reportID ||
+        !isAllowedPage(web.URL)) return;
+    NSString *script = [NSString stringWithUTF8String:source];
+    NSString *quote = [NSString stringWithUTF8String:quoted];
+    if (!script || !quote.length) return;
+    NSData *encoded = [NSData dataWithBytes:spanJSON length:strlen(spanJSON)];
+    id span = [NSJSONSerialization JSONObjectWithData:encoded options:0 error:NULL];
+    if (![span isKindOfClass:NSDictionary.class]) return;
+    [web callAsyncJavaScript:script
+                  arguments:@{@"action": @"reveal", @"address": web.URL.absoluteString,
+                              @"span": span, @"quote": quote}
+                    inFrame:nil
+             inContentWorld:WKContentWorld.defaultClientWorld
+          completionHandler:nil];
 }
 
 static size_t copyPageText(NSString *text, uint8_t *buffer, size_t capacity) {

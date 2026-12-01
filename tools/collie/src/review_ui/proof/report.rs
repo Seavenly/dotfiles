@@ -1666,7 +1666,14 @@ fn prove_report_browser_chain(
         let page_version = receipt.with_extension("page-version");
         const ORIGINAL: &str = "\"0123456789abcdef01234567\"";
         std::fs::write(&page_version, ORIGINAL)?;
-        std::fs::write(&selection, quote)?;
+        let span = serde_json::json!({
+            "start": {"path": [13, 0], "offset": 12},
+            "end": {"path": [13, 2], "offset": 20},
+        });
+        std::fs::write(
+            receipt.with_extension("selection-json"),
+            serde_json::to_vec(&serde_json::json!({"text": quote, "span": span}))?,
+        )?;
         tap(rt, "report-comment")?;
         wait(rt, crate::review_ui::drafts::open)?;
         ensure!(
@@ -1723,6 +1730,17 @@ fn prove_report_browser_chain(
         ensure!(
             crate::local_html::current_review_report_page(&rt.state).as_deref() == Some(APPENDIX)
         );
+        let revealed_selection = receipt.with_extension("revealed-selection");
+        wait(rt, |_| revealed_selection.exists())?;
+        let reveal = std::fs::read_to_string(&revealed_selection)?;
+        let mut lines = reveal.lines();
+        ensure!(lines.next().is_some_and(|url| url.ends_with(APPENDIX)));
+        let revealed_span: serde_json::Value =
+            serde_json::from_str(lines.next().context("Missing saved passage location")?)?;
+        ensure!(revealed_span == span && lines.next() == Some(quote));
+        println!(
+            "PASS a saved report draft restores the exact selected occurrence on its source page"
+        );
         tap(rt, "show-shortcuts")?;
         ensure!(covered() && rt.state.html.review_binding() == Some(report));
         tap(rt, "close-shortcuts")?;
@@ -1753,9 +1771,18 @@ fn prove_report_browser_chain(
         );
 
         // The appendix can change while index.html and its catalog revision stay put.
-        std::fs::write(&page_version, "\"89abcdef0123456789abcdef\"")?;
-        tap(rt, "reload-html")?;
+        std::fs::remove_file(&revealed_selection)?;
+        ensure!(open_page(rt, "index.html"));
         wait(rt, crate::local_html::page_ready)?;
+        std::fs::write(&page_version, "\"89abcdef0123456789abcdef\"")?;
+        tap(rt, "report-notes")?;
+        tap(rt, "review-draft-jump/0")?;
+        wait(rt, crate::local_html::page_ready)?;
+        ensure!(
+            crate::local_html::current_review_report_page(&rt.state).as_deref() == Some(APPENDIX)
+                && !revealed_selection.exists(),
+            "Show the revised appendix without highlighting a stale selection"
+        );
         tap(rt, "report-notes")?;
         ensure!(has_text(rt, "Earlier report") && rt.find("review-draft-jump/0").is_none());
         tap(rt, "review-draft-edit/0")?;

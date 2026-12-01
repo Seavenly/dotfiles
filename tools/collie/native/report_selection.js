@@ -1,0 +1,88 @@
+// This is the function body passed to WebKit's isolated report world.
+const selection = window.getSelection();
+if (!selection || !document.body) return null;
+
+function point(node, offset) {
+    const path = [];
+    while (node !== document.body) {
+        const parent = node.parentNode;
+        if (!parent || path.length === 32) return null;
+        path.push(Array.prototype.indexOf.call(parent.childNodes, node));
+        node = parent;
+    }
+    return { path: path.reverse(), offset };
+}
+
+function resolve(point) {
+    if (!point || !Array.isArray(point.path) || point.path.length > 32) return null;
+    let node = document.body;
+    for (const index of point.path) {
+        if (!Number.isSafeInteger(index) || index < 0) return null;
+        node = node.childNodes[index];
+        if (!node) return null;
+    }
+    const length = node.nodeType === Node.TEXT_NODE ? node.length : node.childNodes.length;
+    if (!Number.isSafeInteger(point.offset) || point.offset < 0 || point.offset > length) {
+        return null;
+    }
+    return node;
+}
+
+if (action === "capture") {
+    if (!selection.rangeCount || selection.isCollapsed) return null;
+    const quote = String(selection);
+    if (!quote) return null;
+    const range = selection.getRangeAt(0);
+    const start = point(range.startContainer, range.startOffset);
+    const end = point(range.endContainer, range.endOffset);
+    const text = quote.slice(0, 8192).replace(/[\uD800-\uDBFF]$/, "");
+    const span = start && end && text === quote ? { start, end } : null;
+    return JSON.stringify({ text, span });
+}
+
+if (action !== "reveal" || new URL(address).href !== document.URL) return false;
+const start = resolve(span.start);
+const end = resolve(span.end);
+if (!start || !end) return false;
+
+const range = document.createRange();
+range.setStart(start, span.start.offset);
+range.setEnd(end, span.end.offset);
+if (range.collapsed || !range.getClientRects().length) return false;
+
+const previous = Array.from(
+    { length: selection.rangeCount },
+    (_, index) => selection.getRangeAt(index).cloneRange()
+);
+selection.removeAllRanges();
+selection.addRange(range);
+// Selection text includes visual line breaks that Range.toString() can omit.
+if (String(selection) !== quote) {
+    selection.removeAllRanges();
+    for (const saved of previous) selection.addRange(saved);
+    return false;
+}
+const scrollable = /^(auto|scroll|hidden)$/;
+const first = start.nodeType === Node.ELEMENT_NODE ? start : start.parentElement;
+for (let element = first; element && element !== document.scrollingElement;
+     element = element.parentElement) {
+    const style = getComputedStyle(element);
+    const rect = range.getClientRects()[0];
+    const bounds = element.getBoundingClientRect();
+    const top = bounds.top + element.clientTop;
+    const left = bounds.left + element.clientLeft;
+    if (element.scrollHeight > element.clientHeight && scrollable.test(style.overflowY)
+        && (rect.top < top || rect.bottom > top + element.clientHeight)) {
+        element.scrollTop += rect.top - top - element.clientHeight / 3;
+    }
+    if (element.scrollWidth > element.clientWidth && scrollable.test(style.overflowX)
+        && (rect.left < left || rect.left >= left + element.clientWidth)) {
+        element.scrollLeft += rect.left - left - element.clientWidth / 3;
+    }
+}
+const rect = range.getClientRects()[0];
+window.scrollBy(
+    rect.left < 0 || rect.left >= window.innerWidth ? rect.left - window.innerWidth / 3 : 0,
+    rect.top - window.innerHeight / 3
+);
+return true;

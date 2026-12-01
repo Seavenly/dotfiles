@@ -30,6 +30,8 @@ pub(crate) enum Excerpt {
         revision: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         page_revision: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        span: Option<crate::reports::Span>,
     },
 }
 
@@ -130,6 +132,27 @@ impl Excerpt {
                     .is_none_or(|shown| &shown == saved)
             }))
         .then_some(binding)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn reveal(&self, s: &mut State, path: &str) -> bool {
+        if let Self::Report {
+            span: Some(span),
+            page_revision,
+            text,
+            ..
+        } = self
+        {
+            crate::local_html::reveal_report_selection(
+                s,
+                path,
+                span,
+                text,
+                page_revision.as_deref(),
+            )
+        } else {
+            crate::local_html::visit_review_report_page(s, path)
+        }
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -272,7 +295,7 @@ pub(crate) fn report_selection(
     s: &mut State,
     binding: &crate::reports::Binding,
     page: &str,
-    text: &str,
+    selection: crate::local_html::ReportSelection,
     page_revision: Option<String>,
     tx: &mut Tx,
 ) -> bool {
@@ -282,15 +305,19 @@ pub(crate) fn report_selection(
     let Some(report) = crate::reports::published(s, &binding.target) else {
         return false;
     };
-    let Some(text) = bounded(text, false) else {
+    let Some(text) = bounded(&selection.text, false) else {
         return false;
     };
+    let span = selection
+        .span
+        .filter(|span| span.bounded() && text == selection.text);
     let excerpt = Excerpt::Report {
         text,
         id: binding.id.clone(),
         modified: report.modified,
         revision: report.revision.clone(),
         page_revision,
+        span,
     };
     let anchor = Anchor {
         pr: super::report_scope(&binding.id),

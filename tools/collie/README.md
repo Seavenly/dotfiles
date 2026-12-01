@@ -1392,9 +1392,10 @@ has moved to another terminal. Use **Up/Down** to select a draft and **Enter**
 to open it. Press **/** to filter drafts by file, quote, note, type, or conversation.
 Use **Drafts** in the report toolbar to return to an existing comment.
 **Open Review drafts** in the command palette also works from either view.
-**Open report** takes you to the page the comment came from.
-If a reloaded page has changed, its earlier draft still keeps the original
-quote and your comment.
+**Go to quote** scrolls to and selects the original passage on its report
+page. Older drafts offer **Open report** to return to their source page.
+If the page has changed, the local draft keeps your original quote and
+comment.
 Working-tree drafts follow the task that opened the patch.
 Choose **Resume conversation** on an archived question to reopen its agent
 alongside the diff. **R** resumes the selected archived question from the

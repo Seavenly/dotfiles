@@ -153,6 +153,25 @@ impl Binding {
     }
 }
 
+#[derive(Clone, Debug, serde::Deserialize, Eq, PartialEq, serde::Serialize)]
+pub(crate) struct Span {
+    start: Point,
+    end: Point,
+}
+
+#[derive(Clone, Debug, serde::Deserialize, Eq, PartialEq, serde::Serialize)]
+struct Point {
+    path: Vec<u32>,
+    offset: u32,
+}
+
+#[cfg(target_os = "macos")]
+impl Span {
+    pub(super) fn bounded(&self) -> bool {
+        self.start.path.len() <= 32 && self.end.path.len() <= 32 && self.start != self.end
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Patch {
     Pull(String),

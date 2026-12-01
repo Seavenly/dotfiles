@@ -903,15 +903,14 @@ fn show_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
 
 #[cfg(target_os = "macos")]
 fn reveal_report(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
-    let Some(binding) = anchor
-        .excerpt
-        .as_ref()
-        .and_then(|excerpt| excerpt.report_binding(s, &anchor.path))
-    else {
+    let Some(excerpt) = &anchor.excerpt else {
+        return false;
+    };
+    let Some(binding) = excerpt.report_binding(s, &anchor.path) else {
         return false;
     };
     (s.html.review_binding() == Some(&binding) || s.show_report_in_review(binding, tx))
-        && crate::local_html::visit_review_report_page(s, &anchor.path)
+        && excerpt.reveal(s, &anchor.path)
 }
 
 fn open_conversation(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
@@ -1333,12 +1332,9 @@ fn list_view(s: &State, panel: &Panel) -> El {
         if current {
             controls = controls.child(button(
                 &format!("review-draft-jump/{index}"),
-                if anchor
-                    .excerpt
-                    .as_ref()
-                    .and_then(Excerpt::report_id)
-                    .is_some()
-                {
+                if matches!(anchor.excerpt, Some(Excerpt::Report { span: Some(_), .. })) {
+                    "Go to quote"
+                } else if matches!(anchor.excerpt, Some(Excerpt::Report { .. })) {
                     "Open report"
                 } else if anchor.hunk {
                     "Go to hunk"
