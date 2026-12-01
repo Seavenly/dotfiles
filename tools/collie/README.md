@@ -805,6 +805,7 @@ Use `&amp;side=old` for a removed or original line. **Back to report** opens
 the same task report at your reading position. If the conversation moved,
 Collie follows the published report to its current terminal. Collie reloads
 the page if the source changed while you were in Review.
+Swapping back to the diff also keeps your place in expanded unchanged lines.
 
 In a PR patch, right-click a line number or hunk header and choose **Copy
 link for report**. The same action in **Patch options** uses the highlighted

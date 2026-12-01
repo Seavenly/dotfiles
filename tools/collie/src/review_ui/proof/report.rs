@@ -767,6 +767,14 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("COLLIE_REPORT_BRIDGE_FIXTURE").is_some() {
+        rt.update(|s, tx| {
+            open_patch_link(s, &report, fragment("staged-context").unwrap(), tx).unwrap()
+        });
+        prove_report_context_position(rt, dir)?;
+    }
+
     let missing_group = fragment("missing-group")?;
     rt.update(|s, tx| open_patch_link(s, &report, missing_group, tx).unwrap());
     wait(rt, |s| {
@@ -1237,6 +1245,65 @@ fn copy_report_context(rt: &mut Runtime<State>) -> Result<String> {
         .text()
         .map(|value| value.to_string())
         .context("Shift-C should copy linked changes")
+}
+
+#[cfg(target_os = "macos")]
+fn prove_report_context_position(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    use crate::{local_html, review_ui::context_gaps::Cursor};
+
+    wait(rt, |s| {
+        !s.review.pending
+            && s.review.gaps.enabled()
+            && s.review.file().is_some()
+            && s.review_agent_route().is_some()
+    })?;
+    let viewport = rt.window_viewport();
+    crate::proof::laptop_scale(rt, true);
+    let file = rt.state.review.file;
+    let agent = rt.state.review_agent_route().cloned();
+    tap(rt, &format!("review-gap/{file}/0/up"))?;
+    wait(rt, |s| s.review.gaps.line(file, 0, true, 0).is_some())?;
+    let number = rt
+        .state
+        .review
+        .gaps
+        .line(file, 0, true, 0)
+        .and_then(|line| line.new)
+        .context("First expanded line before the staged change")?;
+    let cursor = Cursor {
+        file,
+        gap: 0,
+        number,
+    };
+    for selected in [false, true] {
+        rt.update(|s, tx| {
+            s.review.highlight = None;
+            s.review.gaps.cursor = selected.then_some(cursor);
+            tx.scroll_key_to(cursor.key(), 0.0);
+        });
+        step(rt);
+        ensure!(rt.state.review.top_context() == Some(cursor));
+        rt.update(|s, tx| assert!(s.toggle_review_report(tx)));
+        wait(rt, |s| s.html.in_review() && local_html::page_ready(s))?;
+        rt.update(|s, tx| assert!(s.toggle_review_report(tx)));
+        step(rt);
+        ensure!(
+            rt.state.review_agent_route() == agent.as_ref()
+                && rt.state.review.context_cursor() == selected.then_some(cursor)
+                && if selected {
+                    rt.presented(&cursor.key()).is_some()
+                } else {
+                    rt.state.review.top_context() == Some(cursor)
+                },
+            "A report round trip should keep the expanded line and its selection state (selected={selected})"
+        );
+    }
+    screenshot(rt, &dir.join("report-return-expanded-context.png"))?;
+    crate::proof::laptop_scale(rt, false);
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
+    println!("PASS switching to the report preserves passive and selected expanded context lines");
+    Ok(())
 }
 
 fn prove_multiple_hunks(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {

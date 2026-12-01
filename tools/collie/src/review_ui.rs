@@ -363,7 +363,7 @@ pub struct ReviewState {
     #[cfg(target_os = "macos")]
     report_selection_request: u64,
     #[cfg(target_os = "macos")]
-    report_patch_position: Option<reading_position::Position>,
+    report_patch_position: Option<reading_position::ReportPatchPosition>,
     report_files: Option<ReportFiles>,
     hunk_focus: Option<HunkFocus>,
     epic_origin: bool,
@@ -1921,7 +1921,8 @@ impl State {
         }
         self.take_active_menu_trigger();
         self.review.draft_report_id = Some(report.id);
-        self.review.report_patch_position = reading_position::Position::capture(&self.review);
+        self.review.report_patch_position =
+            reading_position::ReportPatchPosition::capture(&self.review);
         if !self.review.pending && matches!(self.review.detail, Detail::Overview) {
             self.request_review();
         }

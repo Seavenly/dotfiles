@@ -1328,6 +1328,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             "wrong-side": patch_link("sample/alpha#1", "src/a small b test.rs", "--line", "3",
                                      "--side", "old", "--line-text", "42"),
             "staged": worktree_link("staged", tracked, "--line", "3", "--side", "old", "--line-text", "42"),
+            "staged-context": worktree_link("staged", "src/large.txt"),
             "unstaged": worktree_link("unstaged", tracked, "--line", "3", "--line-text", "65",
                                       directory=work / "src"),
             "untracked": worktree_link("untracked", added, "--line", "2", "--line-text", "A new file reference"),

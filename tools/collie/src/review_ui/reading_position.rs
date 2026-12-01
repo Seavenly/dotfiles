@@ -295,6 +295,58 @@ pub(super) struct Position {
     line_digest: Option<[u8; 32]>,
 }
 
+#[cfg(target_os = "macos")]
+pub(super) struct ReportPatchPosition {
+    patch: Position,
+    context: Option<ContextPosition>,
+}
+
+#[cfg(target_os = "macos")]
+struct ContextPosition {
+    cursor: super::context_gaps::Cursor,
+    revision: (u64, u64),
+    selected: bool,
+}
+
+#[cfg(target_os = "macos")]
+impl ReportPatchPosition {
+    pub(super) fn capture(r: &ReviewState) -> Option<Self> {
+        let patch = Position::capture(r)?;
+        let selected = r.context_cursor();
+        let cursor = selected.or_else(|| r.top_context().filter(|_| !patch.highlight));
+        let context = cursor.map(|cursor| ContextPosition {
+            cursor,
+            revision: (r.patch_revision, r.gaps.revision()),
+            selected: selected.is_some(),
+        });
+        Some(Self { patch, context })
+    }
+
+    pub(super) fn restore(self, r: &mut ReviewState, tx: &mut Tx) {
+        let Some(context) = self.context.filter(|saved| {
+            let cursor = saved.cursor;
+            saved.revision == (r.patch_revision, r.gaps.revision())
+                && r.shows_patch_context(cursor.file)
+                && r.gaps
+                    .line_by_number(cursor.file, cursor.gap, cursor.number)
+                    .is_some()
+        }) else {
+            self.patch.restore(r, tx);
+            return;
+        };
+        if r.file != context.cursor.file {
+            r.select_file(context.cursor.file, tx);
+        }
+        r.highlight = None;
+        r.gaps.cursor = context.selected.then_some(context.cursor);
+        if context.selected {
+            r.reveal(tx);
+        } else {
+            tx.scroll_key_to(context.cursor.key(), 0.0);
+        }
+    }
+}
+
 fn line_digest(line: &Line) -> [u8; 32] {
     *blake3::hash(line.text.trim().as_bytes()).as_bytes()
 }
