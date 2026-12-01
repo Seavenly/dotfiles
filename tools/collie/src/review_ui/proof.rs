@@ -7127,8 +7127,7 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
         rt.key(Key::Up.into());
         step(rt);
         ensure!(rt.find("review-draft-filter").is_none());
-        rt.key(Key::Text("/".into()).into());
-        step(rt);
+        tap(rt, "review-draft-filter-toggle")?;
         ensure!(rt.find("review-draft-filter").is_some());
         rt.paste("Rollback src/a");
         step(rt);
@@ -7155,7 +7154,14 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
         crate::proof::laptop_scale(rt, true);
         rt.set_viewport((1040.0, 640.0), 1.0);
         step(rt);
-        crate::proof::visible_controls(rt, &["review-draft-filter", "review-draft-close"])?;
+        crate::proof::visible_controls(
+            rt,
+            &[
+                "review-draft-filter",
+                "review-draft-filter-toggle",
+                "review-draft-close",
+            ],
+        )?;
         screenshot(rt, &dir.join("review-drafts-filter-laptop-125.png"))?;
         rt.set_viewport((1360.0, 840.0), 1.0);
         crate::proof::laptop_scale(rt, false);
@@ -7195,6 +7201,17 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
                 && listed(rt, NOTE_NEW)
                 && listed(rt, NOTE_OLD),
             "Escape should clear the filter and keep the drafts open"
+        );
+        tap(rt, "review-draft-filter-toggle")?;
+        rt.paste("Rollback");
+        step(rt);
+        ensure!(listed(rt, NOTE_NEW) && !listed(rt, NOTE_OLD));
+        tap(rt, "review-draft-filter-toggle")?;
+        ensure!(
+            rt.find("review-draft-filter").is_none()
+                && listed(rt, NOTE_NEW)
+                && listed(rt, NOTE_OLD),
+            "Clear filter should restore the list and close the filter field"
         );
         rt.key(Key::Escape.into());
         step(rt);

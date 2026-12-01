@@ -1425,8 +1425,8 @@ you write.
 Press **Enter** in the agent terminal to send it. To discuss
 several questions at once, mark them with **Space** or **Mark**, then press
 **P** to preview one message for their shared conversation. Marks stay
-selected when you go to a source from Drafts and come back. Press **/** to
-filter by file, quote, note, type, or conversation.
+selected when you go to a source from Drafts and come back. Choose
+**Filter** or press **/** to search by file, quote, note, type, or conversation.
 Drafts offers **Undo delete** or **Command-Z** (**Ctrl-Z** on Linux) for the
 last deleted draft in the current review while Collie is open.
 Use **Drafts** or **Command-Shift-D** in the report to return to an existing

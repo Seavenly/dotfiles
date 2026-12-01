@@ -68,13 +68,7 @@ fn activate_list(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     match &event.key {
-        Key::Text(key) if key == "/" && count(s) > 0 => {
-            if let Some(panel) = &mut s.review.draft_panel {
-                panel.filter.get_or_insert_with(|| TextEdit::new(""));
-                tx.focus_when_shown(FILTER, true);
-                return true;
-            }
-        }
+        Key::Text(key) if key == "/" && count(s) > 0 => return focus_filter(s, tx),
         Key::Text(key) => {
             let action = match key.as_str() {
                 "e" => ListKey::Edit,
@@ -205,6 +199,24 @@ fn run_action(s: &mut State, note: Note, action: ListKey, tx: &mut Tx) -> bool {
     true
 }
 
+fn focus_filter(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(panel) = &mut s.review.draft_panel else {
+        return false;
+    };
+    panel.filter.get_or_insert_with(|| TextEdit::new(""));
+    tx.focus_when_shown(FILTER, tx.by_keys());
+    true
+}
+
+fn clear_filter(s: &mut State, tx: &mut Tx) {
+    if let Some(panel) = &mut s.review.draft_panel {
+        panel.filter = None;
+        panel.selected = 0;
+    }
+    tx.focus_when_shown(LIST, tx.by_keys());
+    tx.scroll_to_y(LIST, 0.0);
+}
+
 fn filter_field(value: &TextEdit) -> El {
     text_input(value, font(13.0, 500.0))
         .key(FILTER)
@@ -231,12 +243,7 @@ fn filter_field(value: &TextEdit) -> El {
         })
         .on_input_key(|s: &mut State, event, tx| {
             if event.key == Key::Escape && event.mods == Default::default() {
-                if let Some(panel) = &mut s.review.draft_panel {
-                    panel.filter = None;
-                    panel.selected = 0;
-                }
-                tx.focus_when_shown(LIST, true);
-                tx.scroll_to_y(LIST, 0.0);
+                clear_filter(s, tx);
                 true
             } else {
                 arrow_key(s, event, tx)
@@ -471,15 +478,30 @@ fn entry(s: &State, note: &Note, index: usize, selected: bool, marked: bool) -> 
 
 pub(super) fn footer(s: &State, panel: &Panel) -> El {
     let mut actions = row().items_center().flex_wrap().gap(7.0);
-    if panel.marked.is_empty() && count(s) > 0 {
-        actions = actions
-            .child(label("/ Filter   ↑↓ Select   E Edit   O Source   Y Copy"))
-            .child(button(
+    let has_notes = count(s) > 0;
+    if panel.filter.is_some() {
+        actions = actions.child(
+            button("review-draft-filter-toggle", "Clear filter", clear_filter)
+                .help("Clear the search and show every draft"),
+        );
+    } else if has_notes {
+        actions = actions.child(
+            button("review-draft-filter-toggle", "Filter", |s, tx| {
+                focus_filter(s, tx);
+            })
+            .shortcut_hint("/")
+            .help("Filter drafts by file, note, quote, type, or conversation"),
+        );
+    }
+    if panel.marked.is_empty() {
+        if has_notes {
+            actions = actions.child(button(
                 "review-draft-copy-all",
                 "Copy all",
                 copy_review_notes,
             ));
-    } else if !panel.marked.is_empty() {
+        }
+    } else {
         let title = format!("Preview {}", panel.marked.len());
         actions = actions
             .child(button("review-draft-batch-clear", "Clear", batch::clear))
