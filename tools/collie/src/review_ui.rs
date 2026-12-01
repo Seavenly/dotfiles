@@ -14,6 +14,7 @@ mod local;
 mod local_comments;
 pub(crate) use focus::next as focus_next;
 mod overview;
+mod patch_stream;
 pub(crate) mod patch_toolbar;
 pub(crate) mod progress;
 pub(super) mod proof;
@@ -390,6 +391,8 @@ pub struct ReviewState {
     thread_anchors: thread_marks::Anchors,
     local_comments: local_comments::Comments,
     gaps: context_gaps::ContextGaps,
+    patch_stream: patch_stream::Cache,
+    patch_scroll_height: f32,
     viewed_revision: u64,
     file_progress: progress::Cache,
     unviewed_only: bool,
@@ -412,6 +415,7 @@ pub struct ReviewState {
     discussion_exposure: overview::Exposure,
     overview_thread: Option<String>,
     file: usize,
+    file_epoch: u64,
     highlight: Option<usize>,
     visible_rows: std::ops::Range<usize>,
     pub(crate) display: PatchDisplay,
@@ -491,6 +495,8 @@ impl Default for ReviewState {
             thread_anchors: thread_marks::Anchors::default(),
             local_comments: local_comments::Comments::default(),
             gaps: context_gaps::ContextGaps::default(),
+            patch_stream: patch_stream::Cache::default(),
+            patch_scroll_height: 0.0,
             viewed_revision: 0,
             file_progress: progress::Cache::default(),
             unviewed_only: false,
@@ -513,6 +519,7 @@ impl Default for ReviewState {
             discussion_exposure: overview::Exposure::default(),
             overview_thread: None,
             file: 0,
+            file_epoch: 0,
             highlight: None,
             visible_rows: 0..0,
             display: PatchDisplay::default(),
@@ -626,8 +633,12 @@ impl ReviewState {
     }
 
     pub(super) fn file(&self) -> Option<&FileDiff> {
+        self.patch_file(self.file)
+    }
+
+    fn patch_file(&self, index: usize) -> Option<&FileDiff> {
         match &self.detail {
-            Detail::Diff(diff) => diff.files.get(self.file),
+            Detail::Diff(diff) => diff.files.get(index),
             _ => None,
         }
     }
@@ -677,6 +688,10 @@ impl ReviewState {
     }
 
     fn patch_rows(&self, file: &FileDiff) -> PatchRows {
+        self.file_patch_rows(self.file, file)
+    }
+
+    fn file_patch_rows(&self, index: usize, file: &FileDiff) -> PatchRows {
         let gaps = if self.gaps.enabled() {
             file.gaps.as_slice()
         } else {
@@ -685,12 +700,12 @@ impl ReviewState {
         PatchRows::new(
             file,
             self.split(),
-            self.report_file(self.file)
+            self.report_file(index)
                 .map(|selection| selection.hunks.as_slice()),
             gaps.iter()
                 .copied()
                 .enumerate()
-                .map(|(index, gap)| self.gaps.rows(self.file, index, gap)),
+                .map(|(gap_index, gap)| self.gaps.rows(index, gap_index, gap)),
         )
     }
 
@@ -732,7 +747,11 @@ impl ReviewState {
             self.message = message.map(str::to_owned);
         }
         self.reveal_file(tx);
-        self.reveal(tx);
+        if self.highlight.is_some() {
+            self.reveal(tx);
+        } else {
+            self.align_file(tx);
+        }
         tx.focus_when_shown(self.patch_keyboard_target(), tx.by_keys());
     }
 
@@ -765,11 +784,20 @@ impl ReviewState {
             diff::REPORT_FILE_PICKER
         } else {
             match self.file() {
-                Some(file) if file.lines.is_empty() => diff::METADATA,
+                Some(file) if file.lines.is_empty() && !self.has_continuous_files() => {
+                    diff::METADATA
+                }
                 Some(_) => diff::SCROLL,
                 None => patch_toolbar::OPTIONS,
             }
         }
+    }
+
+    fn has_continuous_files(&self) -> bool {
+        self.scoped_report_files().map_or_else(
+            || matches!(&self.detail, Detail::Diff(diff) if diff.files.len() > 1),
+            |group| group.rail.len() > 1,
+        )
     }
 
     fn split(&self) -> bool {
@@ -938,7 +966,44 @@ impl ReviewState {
 
     fn reveal(&self, tx: &mut Tx) {
         if let (Some(file), Some(line)) = (self.file(), self.highlight) {
-            tx.scroll_center_in_instant(diff::SCROLL, diff_key(file.row(line, self.split())));
+            self.align_line(file, line, tx);
+        }
+    }
+
+    fn align_line(&self, file: &FileDiff, line: usize, tx: &mut Tx) {
+        let row = file.row(line, self.split());
+        if self.has_continuous_files() {
+            let preceding = self.patch_rows(file).before(row);
+            let inset = ((preceding + 1) as f32 * diff::line_height(self))
+                .min(self.patch_scroll_height / 3.0);
+            tx.scroll_key_to(diff_key(self.file, row), inset);
+        } else {
+            tx.scroll_center_in_instant(diff::SCROLL, diff_key(self.file, row));
+        }
+    }
+
+    fn align_file(&self, tx: &mut Tx) {
+        if self.file().is_some() {
+            tx.scroll_key_to(diff::patch_header_key(self.file), 0.0);
+        }
+    }
+
+    fn top_patch_line(&self) -> Option<usize> {
+        let row = self.visible_rows.start;
+        (row > 0)
+            .then(|| self.file()?.patch_line_at(row, self.split()))
+            .flatten()
+    }
+
+    fn keep_patch_position(&self, line: Option<usize>, tx: &mut Tx) {
+        if self.highlight.is_some() {
+            self.reveal(tx);
+        } else if self.has_continuous_files() {
+            if let Some((file, line)) = self.file().zip(line) {
+                tx.scroll_key_to(diff_key(self.file, file.row(line, self.split())), 0.0);
+            } else {
+                self.align_file(tx);
+            }
         }
     }
 
@@ -948,11 +1013,26 @@ impl ReviewState {
         }
     }
 
+    fn update_viewport_file(&mut self, index: usize, visible: std::ops::Range<usize>) -> bool {
+        let changed = self.file != index;
+        if changed {
+            self.file = index;
+            self.file_epoch = self.file_epoch.wrapping_add(1);
+            self.highlight = None;
+            self.thread_preview = None;
+            self.local_comments.file_changed();
+            self.poll_syntax();
+        }
+        self.visible_rows = visible;
+        changed
+    }
+
     fn select_file(&mut self, index: usize, tx: &mut Tx) -> bool {
         if let Detail::Diff(diff) = &self.detail
             && diff.files.get(index).is_some()
         {
             self.file = index;
+            self.file_epoch = self.file_epoch.wrapping_add(1);
             self.show_open_file_in_rail();
             self.highlight = None;
             self.thread_preview = None;
@@ -982,7 +1062,7 @@ impl ReviewState {
                 self.reveal(tx);
             }
             if self.highlight.is_none() {
-                tx.scroll_to_y("diff-scroll", 0.0);
+                self.align_file(tx);
             }
             let next = self.patch_keyboard_target();
             if focused && previous != next {
@@ -1033,7 +1113,7 @@ impl ReviewState {
         if let Some(line) = next_line {
             let row = file.row(line, split);
             self.highlight = Some(line);
-            tx.scroll_into_view_in(diff::SCROLL, diff_key(row));
+            tx.scroll_into_view_in(diff::SCROLL, diff_key(self.file, row));
         }
     }
 
@@ -1052,7 +1132,7 @@ impl ReviewState {
         };
         let destination = target
             .map(|line| (self.file, line))
-            .or_else(|| self.neighboring_report_hunk(next));
+            .or_else(|| self.neighboring_hunk(next));
         if let Some((file, line)) = destination {
             if file != self.file {
                 self.select_file(file, tx);
@@ -1062,12 +1142,14 @@ impl ReviewState {
         }
     }
 
-    fn neighboring_report_hunk(&self, next: bool) -> Option<(usize, usize)> {
-        let group = self.scoped_report_files()?;
+    fn neighboring_hunk(&self, next: bool) -> Option<(usize, usize)> {
         let Detail::Diff(diff) = &self.detail else {
             return None;
         };
-        let linked_hunk = |&index: &usize| {
+        let linked_hunk = |index: usize| {
+            if !self.includes_report_file(index) {
+                return None;
+            }
             let mut hunks = diff.files[index]
                 .hunks
                 .iter()
@@ -1083,9 +1165,11 @@ impl ReviewState {
             line.map(|line| (index, line))
         };
         if next {
-            group.rail.iter().find_map(linked_hunk)
+            (self.file.saturating_add(1)..diff.files.len()).find_map(linked_hunk)
         } else {
-            group.rail.iter().rev().find_map(linked_hunk)
+            (0..self.file.min(diff.files.len()))
+                .rev()
+                .find_map(linked_hunk)
         }
     }
 }
@@ -2583,6 +2667,7 @@ impl State {
             return;
         };
         self.review.finder.invalidate();
+        self.review.file_epoch = self.review.file_epoch.wrapping_add(1);
         self.review.file = self.review.scoped_report_files().map_or(0, |group| {
             group.indices.first().copied().unwrap_or(diff.files.len())
         });
@@ -2627,7 +2712,7 @@ impl State {
         if self.review.highlight.is_some() {
             self.review.reveal(tx);
         } else {
-            tx.scroll_to_y("diff-scroll", 0.0);
+            self.review.align_file(tx);
         }
     }
 }

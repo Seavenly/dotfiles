@@ -9,7 +9,7 @@ use collie::{
 use rune::Tx;
 use serde::{Deserialize, Serialize};
 
-use super::{Detail, LineMatch, PatchContext, ReviewState, Selection, diff, diff_key, match_line};
+use super::{Detail, LineMatch, PatchContext, ReviewState, Selection, match_line};
 
 const RECENT_LIMIT: usize = 64;
 
@@ -298,7 +298,7 @@ impl Position {
             } else {
                 "The linked files are absent from this patch.".into()
             });
-            tx.scroll_to_y("diff-scroll", 0.0);
+            r.align_file(tx);
             return;
         };
         r.select_file(index, tx);
@@ -336,18 +336,17 @@ impl Position {
             .or(nearest)
             .filter(|(line, _)| r.includes_report_line(index, *line))
         {
-            let displayed = file.row(line, r.split());
+            r.align_line(file, line, tx);
             if self.highlight && verified && distance == 0 {
                 r.highlight = Some(line);
             }
-            tx.scroll_center_in_instant(diff::SCROLL, diff_key(displayed));
         } else if let Some(hunk) = r
             .report_file(index)
             .and_then(|selection| selection.hunks.first())
         {
-            tx.scroll_center_in_instant(diff::SCROLL, diff_key(file.row(hunk.start, r.split())));
+            r.align_line(file, hunk.start, tx);
         } else {
-            tx.scroll_to_y("diff-scroll", 0.0);
+            r.align_file(tx);
         }
         if self.highlight && !verified {
             r.message = Some("Couldn't match the saved line in this patch.".into());

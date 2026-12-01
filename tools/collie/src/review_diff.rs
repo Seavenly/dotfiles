@@ -101,6 +101,7 @@ pub struct FileDiff {
     split_row_by_line: Vec<u32>,
     pub hunks: Vec<usize>,
     pub gaps: Vec<Gap>,
+    pub longest_line_chars: usize,
     pub binary: bool,
     old_mode: Option<u32>,
     new_mode: Option<u32>,
@@ -433,6 +434,12 @@ impl Diff {
         for file in &mut files {
             file.index();
             file.index_gaps();
+            file.longest_line_chars = file
+                .lines
+                .iter()
+                .map(|line| line.text.chars().take(8192).count())
+                .max()
+                .unwrap_or_default();
         }
         Ok(Self { files })
     }

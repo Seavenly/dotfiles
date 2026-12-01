@@ -78,8 +78,12 @@ pub(super) fn sync(r: &mut ReviewState) {
 }
 
 fn anchor(r: &ReviewState, id: &str) -> Option<(bool, u32)> {
+    anchor_in(r, r.file, id)
+}
+
+fn anchor_in(r: &ReviewState, file: usize, id: &str) -> Option<(bool, u32)> {
     let position = r.thread_anchors.get(id)?;
-    (position.file == r.file).then_some((position.old, position.number))
+    (position.file == file).then_some((position.old, position.number))
 }
 
 pub(super) fn file_counts(r: &ReviewState) -> BTreeMap<usize, usize> {
@@ -176,12 +180,12 @@ pub(super) struct Mark {
 
 pub(super) type Marks = BTreeMap<(bool, u32), Mark>;
 
-pub(super) fn for_file(r: &ReviewState) -> Marks {
+pub(super) fn for_file(r: &ReviewState, file: usize) -> Marks {
     let mut marks = Marks::new();
     if let Some(discussion) = current_discussion(r) {
         let seen = seen_mark(r);
         for thread in &discussion.threads {
-            if let Some(anchor) = anchor(r, &thread.id) {
+            if let Some(anchor) = anchor_in(r, file, &thread.id) {
                 let mark = marks.entry(anchor).or_default();
                 mark.count += 1;
                 mark.unseen += thread.new_feedback(seen);
@@ -191,10 +195,17 @@ pub(super) fn for_file(r: &ReviewState) -> Marks {
     marks
 }
 
-pub(super) fn button(r: &ReviewState, index: usize, old: bool, number: u32, mark: &Mark) -> El {
+pub(super) fn button(
+    r: &ReviewState,
+    file: usize,
+    index: usize,
+    old: bool,
+    number: u32,
+    mark: &Mark,
+) -> El {
     let location = Location {
         revision: r.patch_revision,
-        file: r.file,
+        file,
         index,
         old,
         number,
@@ -219,10 +230,10 @@ pub(super) fn button(r: &ReviewState, index: usize, old: bool, number: u32, mark
 
 impl Location {
     fn file(self, r: &ReviewState) -> Option<&FileDiff> {
-        if self.revision != r.patch_revision || self.file != r.file {
+        if self.revision != r.patch_revision || !r.includes_report_line(self.file, self.index) {
             return None;
         }
-        let file = r.file()?;
+        let file = r.patch_file(self.file)?;
         let line = file.lines.get(self.index)?;
         let current = if self.old { line.old } else { line.new };
         (current == Some(self.number)).then_some(file)
@@ -231,6 +242,9 @@ impl Location {
     fn open(self, s: &mut State, tx: &mut Tx) {
         if !s.review.open || self.file(&s.review).is_none() {
             return;
+        }
+        if s.review.file != self.file {
+            s.review.select_file(self.file, tx);
         }
         s.review.thread_preview = Some(self);
         s.review.highlight = Some(self.index);
@@ -247,7 +261,7 @@ pub(super) fn open_highlight(s: &mut State, tx: &mut Tx) -> bool {
     let Some(line) = file.lines.get(index) else {
         return false;
     };
-    let marks = for_file(r);
+    let marks = for_file(r, r.file);
     let location = [(false, line.new), (true, line.old)]
         .into_iter()
         .filter_map(|(old, number)| Some((old, number?)))

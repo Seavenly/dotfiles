@@ -102,6 +102,7 @@ fn report_scope_button(r: &super::ReviewState, height: f32) -> Option<El> {
 }
 
 pub(super) fn cycle_layout(s: &mut State, tx: &mut Tx) {
+    let top = s.review.top_patch_line();
     let (layout, message) = match s.review.display.layout {
         Layout::Auto => (Layout::Split, "Side-by-side patch"),
         Layout::Split => (Layout::Stacked, "Stacked patch"),
@@ -109,14 +110,15 @@ pub(super) fn cycle_layout(s: &mut State, tx: &mut Tx) {
     };
     s.review.display.layout = layout;
     CommandView::save_patch_display(s);
-    s.review.reveal(tx);
+    s.review.keep_patch_position(top, tx);
     tx.announce(message, rune::LiveRegion::Polite);
 }
 
 pub(super) fn toggle_wrap(s: &mut State, tx: &mut Tx) {
+    let top = s.review.top_patch_line();
     s.review.display.wrap_lines = !s.review.display.wrap_lines;
     CommandView::save_patch_display(s);
-    s.review.reveal(tx);
+    s.review.keep_patch_position(top, tx);
     let message = if s.review.display.wrap_lines {
         "Line wrapping on"
     } else {
@@ -239,12 +241,13 @@ pub(crate) fn popover(s: &State) -> Option<El> {
             r.display.file_rail() != FileRail::Auto,
             |s, tx| {
                 let was_visible = s.review.show_file_rail();
+                let top = s.review.top_patch_line();
                 s.review.display.cycle_file_rail();
                 CommandView::save_patch_display(s);
                 if !was_visible && s.review.show_file_rail() {
                     s.review.reveal_file(tx);
                 }
-                s.review.reveal(tx);
+                s.review.keep_patch_position(top, tx);
             },
         ).help("Cycle automatic, hidden, and visible. Go to file also works with the rail hidden."))
         .children((r.show_file_rail()

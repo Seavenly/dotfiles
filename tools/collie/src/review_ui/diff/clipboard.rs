@@ -252,22 +252,36 @@ pub(in crate::review_ui) fn copy_linked_changes(s: &mut State, tx: &mut Tx) -> b
 #[derive(Clone, Copy)]
 pub(super) struct FileAddress {
     patch_revision: u64,
+    file_epoch: u64,
     index: usize,
 }
 
 impl FileAddress {
     pub(super) fn current(r: &ReviewState) -> Self {
+        Self::for_file(r, r.file)
+    }
+
+    pub(super) fn for_file(r: &ReviewState, index: usize) -> Self {
         Self {
             patch_revision: r.patch_revision,
-            index: r.file,
+            file_epoch: r.file_epoch,
+            index,
         }
     }
 
+    pub(super) fn index(self) -> usize {
+        self.index
+    }
+
     fn file(self, r: &ReviewState) -> Option<&FileDiff> {
-        if self.patch_revision != r.patch_revision || self.index != r.file || r.pending {
+        if self.patch_revision != r.patch_revision
+            || self.file_epoch != r.file_epoch
+            || !r.includes_report_file(self.index)
+            || r.pending
+        {
             return None;
         }
-        r.file()
+        r.patch_file(self.index)
     }
 
     pub(super) fn copy_path(self, s: &mut State, tx: &mut Tx) -> bool {
@@ -344,6 +358,9 @@ impl FileAddress {
         else {
             return false;
         };
+        if s.review.file != self.index {
+            s.review.select_file(self.index, tx);
+        }
         drafts::ask(s, anchor, context, tx);
         true
     }
@@ -426,6 +443,9 @@ impl LineAddress {
         let Some(anchor) = self.draft_anchor(&s.review) else {
             return false;
         };
+        if s.review.file != self.file.index {
+            s.review.select_file(self.file.index, tx);
+        }
         if s.review.highlight != Some(self.index) {
             s.review.highlight = Some(self.index);
             s.review.reveal(tx);
@@ -441,6 +461,9 @@ impl LineAddress {
         let Some(context) = self.context(&s.review) else {
             return false;
         };
+        if s.review.file != self.file.index {
+            s.review.select_file(self.file.index, tx);
+        }
         s.review.highlight = Some(self.index);
         s.review.reveal(tx);
         drafts::ask(s, anchor, context, tx);

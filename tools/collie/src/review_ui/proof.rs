@@ -62,10 +62,18 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
         s.review.set_file(index, tx);
     });
     step(rt);
+    if rt.state.review.file != index {
+        screenshot(rt, &dir.join("context-file-navigation-failed.png"))?;
+        anyhow::bail!(
+            "Expected context file {index}, viewport selected {}",
+            rt.state.review.file
+        );
+    }
     let select_gap = |rt: &mut Runtime<State>, gap: usize, action: &str| -> Result<()> {
-        rt.update(|_, tx| tx.scroll_into_view_in(super::diff::SCROLL, format!("review-gap/{gap}")));
+        let key = format!("review-gap/{index}/{gap}");
+        rt.update(|_, tx| tx.scroll_into_view_in(super::diff::SCROLL, &key));
         step(rt);
-        tap(rt, &format!("review-gap/{gap}/{action}"))
+        tap(rt, &format!("{key}/{action}"))
     };
     let hidden = |s: &State, gap: usize| {
         let review = &s.review;
@@ -142,7 +150,10 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
     rt.update(|s, tx| {
         s.review.display.layout = Layout::Split;
         s.review.set_file(index, tx);
-        tx.scroll_into_view_in(super::diff::SCROLL, super::diff::context_line_key(1, 107));
+        tx.scroll_into_view_in(
+            super::diff::SCROLL,
+            super::diff::context_line_key(index, 1, 107),
+        );
     });
     step(rt);
     ensure!(rt.state.review.split() && line(&rt.state, 1, true, 0, 107));
@@ -602,7 +613,7 @@ pub fn local_fidelity(rt: &mut Runtime<State>, dir: &Path, block: &str) -> Resul
         clipboard.text()
     );
     clipboard.set_text("unchanged");
-    context_line(rt, &super::diff::diff_key(0))?;
+    context_line(rt, &super::diff::diff_key(rt.state.review.file, 0))?;
     rt.resolve_popup(Some("hunk-context"))?;
     ensure!(
         clipboard.text().as_deref() == Some(&expected),
@@ -7717,7 +7728,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         .highlight
         .context("deep link did not highlight a changed line")?;
     ensure!(file.lines[line].new == Some(23981), "wrong linked line");
-    let key = diff_key(file.row(line, state.split()));
+    let key = diff_key(state.file, file.row(line, state.split()));
     for _ in 0..5 {
         step(rt);
     }
@@ -7773,7 +7784,10 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         "Find matched the wrong line"
     );
     let (_, y) = rt
-        .find(&diff_key(file.row(found, rt.state.review.split())))
+        .find(&diff_key(
+            rt.state.review.file,
+            file.row(found, rt.state.review.split()),
+        ))
         .context("Find did not reveal its result")?;
     ensure!((253.0..675.0).contains(&y), "Find result is not visible");
     screenshot(rt, &dir.join("09-review-find.png"))?;
@@ -8682,8 +8696,127 @@ fn prove_wide_patch(rt: &mut Runtime<State>, dir: &Path, question: &str) -> Resu
         rt.find(&file_key(112)).is_some(),
         "The file picker did not reveal its selection in the list"
     );
+    prove_continuous_scroll(rt, dir)?;
     println!("PASS jump to a changed file by a fuzzy path without mounting its complete file list");
     println!("PASS file navigation windows a 1,200-file Git diff and reveals an offscreen file");
+    Ok(())
+}
+
+fn prove_continuous_scroll(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let current = rt.state.review.file;
+    let header = |index| super::diff::patch_header_key(index);
+    let rect = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|row| row.key.as_deref() == Some(key))
+            .map(|row| row.rect)
+            .with_context(|| format!("Missing stream control {key}"))
+    };
+    let [x, y, width, height] = rect(rt, super::diff::SCROLL)?;
+    let header_y = rect(rt, &header(current))?[1];
+    ensure!(
+        (header_y - y).abs() < 3.0,
+        "A file jump left its header at {header_y}, viewport at {y}"
+    );
+    let next_header = rect(rt, &header(current + 1))?[1];
+    ensure!(
+        next_header > header_y && next_header < y + height,
+        "The next file is not visible under this one"
+    );
+
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let next_line = diff_key(current + 1, 1);
+    let [left, top, w, h] = rt
+        .elements()
+        .into_iter()
+        .find(|row| row.key.as_deref() == Some("diff-new-line/1") && row.path.contains(&next_line))
+        .context("The second visible file has no line action")?
+        .rect;
+    rt.pointer_down(left + w / 2.0, top + h / 2.0);
+    rt.pointer_up(left + w / 2.0, top + h / 2.0);
+    step(rt);
+    let coordinate = format!("changes/file-{:04}.txt:1", current + 1);
+    ensure!(
+        clipboard
+            .text()
+            .is_some_and(|text| text.as_str() == coordinate)
+    );
+    ensure!(
+        rt.state.review.file == current,
+        "Copying from the next file moved the viewport selection"
+    );
+    let viewed = format!("diff-file-viewed/{}", current + 1);
+    let signature = rt
+        .state
+        .review
+        .patch_file(current + 1)
+        .context("Next file")?
+        .signature
+        .clone();
+    tap(rt, &viewed)?;
+    ensure!(
+        super::progress::current(&rt.state).is_some_and(|marks| marks.contains(&signature))
+            && rt.state.review.file == current,
+        "A file heading must mark its own file without selecting or scrolling it"
+    );
+    tap(rt, &viewed)?;
+
+    rt.wheel(x + width / 2.0, y + height / 2.0, -98.0);
+    wait(rt, |s| s.review.file > current)
+        .context("A wheel scroll did not advance the active file")?;
+    let after_scroll = rt.state.review.file;
+    let rail = file_key(after_scroll);
+    ensure!(
+        rt.elements().iter().any(|row| {
+            row.key.as_deref() == Some(&rail) && row.item_selected && row.visible[3] > 0.0
+        }),
+        "The file rail did not reveal the file at the top of the patch"
+    );
+    let mounted = rt
+        .elements()
+        .iter()
+        .filter(|row| {
+            row.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("review-patch-file-"))
+        })
+        .count();
+    ensure!(
+        mounted < 75,
+        "The patch mounted {mounted} of 1,200 file sections"
+    );
+    rt.frame(0.25);
+    screenshot(rt, &dir.join("13-review-continuous-scroll.png"))?;
+    rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+    step(rt);
+    rt.key(Key::Text("n".into()).into());
+    step(rt);
+    ensure!(
+        rt.state.review.file == after_scroll + 1,
+        "N did not advance to the next file header"
+    );
+    rt.key(Key::Text("p".into()).into());
+    step(rt);
+    ensure!(
+        rt.state.review.file == after_scroll,
+        "P did not return to the previous file header"
+    );
+    rt.key(Key::Text("j".into()).into());
+    step(rt);
+    ensure!(
+        rt.state.review.file == after_scroll + 1,
+        "J did not cross files to the next hunk"
+    );
+    rt.key(Key::Text("k".into()).into());
+    step(rt);
+    ensure!(
+        rt.state.review.file == after_scroll,
+        "K did not return to the previous file's hunk"
+    );
+    println!(
+        "PASS a 1,200-file patch scrolls, stays virtualized, and keeps file actions and the rail exact"
+    );
     Ok(())
 }
 

@@ -144,8 +144,7 @@ pub(super) fn marks(r: &ReviewState, file: &FileDiff) -> Marks {
     marks
 }
 
-pub(super) fn marker(r: &ReviewState, old: bool, line: u32, count: usize) -> El {
-    let file = r.file;
+pub(super) fn marker(r: &ReviewState, file: usize, old: bool, line: u32, count: usize) -> El {
     let revision = r.patch_revision;
     let side = if old { "old" } else { "new" };
     let caption = if count == 1 {
@@ -158,7 +157,13 @@ pub(super) fn marker(r: &ReviewState, old: bool, line: u32, count: usize) -> El 
         &caption,
         r.local_comments.open && r.local_comments.anchor == Some((file, old, line)),
         move |s, tx| {
-            if current(&s.review) && s.review.patch_revision == revision && s.review.file == file {
+            if current(&s.review)
+                && s.review.patch_revision == revision
+                && s.review.includes_report_file(file)
+            {
+                if s.review.file != file && !s.review.select_file(file, tx) {
+                    return;
+                }
                 show_anchor(s, tx, old, line);
             }
         },

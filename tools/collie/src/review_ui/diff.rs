@@ -1,6 +1,6 @@
 use super::{
     DIFF_ROWS, Detail, LINE_HEIGHT, ReviewState, Selection, chip, context_gaps, drafts, empty,
-    local_comments,
+    local_comments, patch_stream,
     progress::{self, FileRows},
     report_scope::DisplayRow,
     sizing, subhead, thread_marks, vertical_rule,
@@ -13,7 +13,7 @@ use collie::review::ContextTake;
 use collie::review_diff::{Diff, FileDiff, Kind, Line, SplitRow, Status, escaped_path};
 use collie::worktree::DiffScope;
 use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, Span, TextEdit, Tx, col, el, row, text};
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 mod clipboard;
 use clipboard::{FileAddress, LineAddress};
@@ -118,7 +118,9 @@ impl ReviewState {
         if let Some(trigger) = origin.filter(|_| restore_origin) {
             tx.focus_when_shown(trigger, tx.by_keys());
         } else {
-            let fallback = if self.file().is_some_and(|file| file.lines.is_empty()) {
+            let fallback = if !self.has_continuous_files()
+                && self.file().is_some_and(|file| file.lines.is_empty())
+            {
                 super::patch_toolbar::OPTIONS
             } else {
                 SCROLL
@@ -311,7 +313,7 @@ fn old_new(line: &Line, old: bool) -> Option<u32> {
     if old { line.old } else { line.new }
 }
 
-fn line_height(review: &ReviewState) -> f32 {
+pub(super) fn line_height(review: &ReviewState) -> f32 {
     if review.compact_patch {
         21.0
     } else {
@@ -358,15 +360,9 @@ fn fit(r: &ReviewState) -> Fit {
 
 /// How wide the stacked rows are when the diff scrolls sideways: the file's longest line in
 /// the monospace font, plus the gutters before it.
-fn scroll_width(lines: &[Line], context_chars: usize) -> f32 {
+fn scroll_width(longest_chars: usize, cell: f32) -> f32 {
     const GUTTERS: f32 = 160.0;
-    let cell = rune::text::measure("M", &[], crate::ui::mono(), None).0;
-    let longest = lines
-        .iter()
-        .map(|line| line.text.chars().take(8192).count())
-        .max()
-        .unwrap_or(0);
-    longest.max(context_chars) as f32 * cell + GUTTERS
+    longest_chars as f32 * cell + GUTTERS
 }
 
 /// The diff's scroll area, scrolling both ways when `on` (`Fit::Scroll`). Its content then
@@ -448,7 +444,7 @@ fn split_cell(
     let line = &file.lines[index];
     base.fill(color(line_background(
         line.kind,
-        r.highlight == Some(index),
+        r.file == address.index() && r.highlight == Some(index),
     )))
     .child(line_number(
         old_new(line, old),
@@ -469,30 +465,42 @@ fn split_cell(
         } else {
             Fit::Clip
         },
-        r.syntax.spans((r.patch_revision, r.file), index),
+        r.syntax.spans((r.patch_revision, address.index()), index),
     ))
     .children(marks.into_iter().flatten())
 }
 
-fn line_row(
-    s: &State,
-    index: usize,
-    marks: &super::anchor_marks::Marks,
-    drafts: &drafts::Marks,
-    threads: &thread_marks::Marks,
-    notes: &local_comments::Marks,
-) -> El {
+struct Decorations {
+    marks: Rc<super::anchor_marks::Marks>,
+    drafts: drafts::Marks,
+    threads: thread_marks::Marks,
+    notes: local_comments::Marks,
+}
+
+impl Decorations {
+    fn new(s: &State, file_index: usize, file: &FileDiff) -> Self {
+        Self {
+            marks: super::anchor_marks::for_file(s, file_index, file),
+            drafts: drafts::marked_lines(s, file),
+            threads: thread_marks::for_file(&s.review, file_index),
+            notes: local_comments::marks(&s.review, file),
+        }
+    }
+}
+
+fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decorations) -> El {
     let r = &s.review;
-    let file = r.file().expect("visible file has a diff");
-    let address = FileAddress::current(r);
+    let file = r.patch_file(file_index).expect("visible file has a diff");
+    let address = FileAddress::for_file(r, file_index);
     let question = |line: usize| {
-        marks
+        decorations
+            .marks
             .get(&line)
-            .map(|mark| super::anchor_marks::badge(r, mark, line))
+            .map(|mark| super::anchor_marks::badge(r, file_index, mark, line))
     };
     let draft = |line: usize, old: bool| {
         let number = old_new(&file.lines[line], old)?;
-        if !drafts.contains_key(&(old, number)) {
+        if !decorations.drafts.contains_key(&(old, number)) {
             return None;
         }
         let side = if old { "old" } else { "new" };
@@ -513,17 +521,18 @@ fn line_row(
     };
     let draft_preview = |line: usize, old: bool| {
         let number = old_new(&file.lines[line], old)?;
-        let draft = drafts.get(&(old, number))?;
+        let draft = decorations.drafts.get(&(old, number))?;
         Some(drafts::inline(draft, old, number))
     };
     let thread = |line: usize, old: bool| {
         let number = old_new(&file.lines[line], old)?;
-        if let Some(mark) = threads.get(&(old, number)) {
-            Some(thread_marks::button(r, line, old, number, mark))
+        if let Some(mark) = decorations.threads.get(&(old, number)) {
+            Some(thread_marks::button(r, file_index, line, old, number, mark))
         } else {
-            notes
+            decorations
+                .notes
                 .get(&(old, number))
-                .map(|&count| local_comments::marker(r, old, number, count))
+                .map(|&count| local_comments::marker(r, file_index, old, number, count))
         }
     };
     if r.split()
@@ -591,7 +600,10 @@ fn line_row(
         .items_start()
         .py(if r.compact_patch { 1.0 } else { 2.0 })
         .px(LINE_PADDING)
-        .fill(color(line_background(line.kind, r.highlight == Some(i))));
+        .fill(color(line_background(
+            line.kind,
+            r.file == file_index && r.highlight == Some(i),
+        )));
     if matches!(line.kind, Kind::Hunk | Kind::Note) {
         let base = if line.kind == Kind::Hunk {
             address.bind_hunk(i, base)
@@ -631,7 +643,7 @@ fn line_row(
                 line,
                 theme::TEXT,
                 fit(r),
-                r.syntax.spans((r.patch_revision, r.file), i),
+                r.syntax.spans((r.patch_revision, file_index), i),
             ))
             .children(question(i))
             .children(draft(i, true))
@@ -652,31 +664,36 @@ fn line_row(
     }
 }
 
-pub(super) fn diff_key(index: usize) -> String {
-    format!("review-line-{index}")
+pub(super) fn diff_key(file: usize, index: usize) -> String {
+    format!("review-line-{file}-{index}")
 }
 
-pub(super) fn context_line_key(gap: usize, number: u32) -> String {
-    format!("review-context-{gap}-{number}")
+pub(super) fn patch_header_key(file: usize) -> String {
+    format!("review-patch-file-{file}")
 }
 
-fn gap_key(index: usize) -> String {
-    format!("review-gap/{index}")
+pub(super) fn context_line_key(file: usize, gap: usize, number: u32) -> String {
+    format!("review-context-{file}-{gap}-{number}")
 }
 
-fn gap_row(s: &State, index: usize) -> El {
+fn gap_key(file: usize, index: usize) -> String {
+    format!("review-gap/{file}/{index}")
+}
+
+fn gap_row(s: &State, file_index: usize, index: usize) -> El {
     let r = &s.review;
-    let Some(file) = r.file() else { return el() };
+    let Some(file) = r.patch_file(file_index) else {
+        return el();
+    };
     let Some(&gap) = file.gaps.get(index) else {
         return el();
     };
-    let file_index = r.file;
     let rows = r.gaps.rows(file_index, index, gap);
     let loading = r.gaps.loading(file_index, index);
     let ready = !r.gaps.busy() && !r.pending && r.worker.is_some();
     let control = |suffix: &str, title: &str, help: &str, take| {
         chip(
-            &format!("{}/{suffix}", gap_key(index)),
+            &format!("{}/{suffix}", gap_key(file_index, index)),
             title,
             false,
             move |s, _| {
@@ -1032,6 +1049,8 @@ fn diff_files(s: &State, diff: &Diff) -> El {
         .role("list")
         .label("Changed files")
         .focus_group()
+        .reveal_selected(true)
+        .virtual_selected_row(Some(&file_key(s.review.file)))
         .w_full()
         .gap(3.0)
         .padding(8.0)
@@ -1086,6 +1105,222 @@ fn diff_files(s: &State, diff: &Diff) -> El {
                 })
                 .child(files),
         )
+}
+
+fn path_caption(file: &FileDiff) -> El {
+    let current_name = escaped_path(&file.path);
+    let (name, offset) = if let Some(old) = &file.old_path {
+        let prefix = format!("{} → ", escaped_path(old));
+        let offset = prefix.len();
+        (format!("{prefix}{current_name}").into(), offset)
+    } else {
+        (current_name.clone(), 0)
+    };
+    text(name.as_ref())
+        .color(color(theme::TEXT))
+        .font(crate::ui::mono())
+        .spans(
+            (offset > 0)
+                .then(|| Span::new(0, offset).color(color(theme::MUTED)))
+                .into_iter()
+                .chain(parent_path_span(&current_name, offset))
+                .collect::<Vec<_>>(),
+        )
+        .grow(1.0)
+        .min_w(0.0)
+        .help_when_truncated(name.as_ref())
+        .truncate_head()
+}
+
+fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff) -> El {
+    let viewed = progress::current(s).is_some_and(|files| files.contains(&file.signature));
+    chip(
+        key,
+        if viewed { "Viewed ✓" } else { "Mark viewed" },
+        viewed,
+        move |s, _| {
+            progress::toggle(s, index);
+        },
+    )
+    .h(if s.review.compact_patch { 21.0 } else { 23.0 })
+    .disabled(s.review.pending)
+    .help(if viewed {
+        "Mark this file unviewed (V)"
+    } else {
+        "Mark this file viewed (V)"
+    })
+}
+
+fn file_header(s: &State, index: usize) -> El {
+    let r = &s.review;
+    let file = r.patch_file(index).expect("stream header has a diff");
+    if !r.has_continuous_files() {
+        return el().h(0.0);
+    }
+    let stats = (file.added > 0 || file.removed > 0)
+        .then(|| label(format!("+{} −{}", file.added, file.removed)));
+    let metadata = file.mode_change().or_else(|| {
+        file.lines.is_empty().then(|| {
+            if file.binary {
+                "Binary file".into()
+            } else {
+                "Metadata change".into()
+            }
+        })
+    });
+    row()
+        .role("heading")
+        .label(escaped_path(&file.path).as_ref())
+        .min_h(line_height(r) + 7.0)
+        .w_full()
+        .px(10.0)
+        .gap(8.0)
+        .items_center()
+        .fill(color(theme::PANEL))
+        .child(path_caption(file))
+        .children(metadata.map(label))
+        .children(stats)
+        .children(
+            r.selection_key()
+                .map(|_| viewed_button(s, &format!("diff-file-viewed/{index}"), index, file)),
+        )
+}
+
+fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
+    let r = &s.review;
+    let revision = r.patch_revision;
+    let sideways = fit(r) == Fit::Scroll;
+    let cell = if sideways {
+        rune::text::measure("M", &[], crate::ui::mono(), None).0
+    } else {
+        0.0
+    };
+    let viewport_width = sizing::code_column_width(r, r.patch_width(), r.show_file_rail());
+    let width = if sideways {
+        scroll_width(stream.longest, cell).max(viewport_width)
+    } else {
+        0.0
+    };
+    let tail = if stream.file_count() > 1 {
+        // A short last file can still put its own heading at the top.
+        (r.patch_scroll_height - stream.last_section_len() as f32 * line_height(r)).max(0.0)
+    } else {
+        0.0
+    };
+    let decorations = RefCell::new(None);
+    let row_keys = Rc::clone(&stream);
+    let visibility = Rc::clone(&stream);
+    let count = stream.len();
+    let version = Rc::as_ptr(&stream);
+    scrolls_sideways(
+        col()
+            .key(SCROLL)
+            .focusable(true)
+            .label("Diff text")
+            .on_key(patch_key)
+            .grow(1.0)
+            .w_full()
+            .min_h(0.0)
+            .on_layout_tx(|s: &mut State, [_, _, _, height], tx| {
+                if (s.review.patch_scroll_height - height).abs() < 1.0 {
+                    tx.live_only();
+                } else {
+                    s.review.patch_scroll_height = height;
+                    if !s.review.has_continuous_files() {
+                        tx.live_only();
+                    }
+                }
+            })
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            }),
+        sideways,
+    )
+    .child(
+        col().min_w(width).w_full().child(
+            col()
+                .key(DIFF_ROWS)
+                .w_full()
+                .pb(tail)
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    count,
+                    line_height(r),
+                    move |s: &State, i| {
+                        let (file, row) = row_keys.row(i).expect("virtual patch row is in bounds");
+                        match row {
+                            None => patch_header_key(file),
+                            Some(DisplayRow::Patch(index)) => diff_key(file, index),
+                            Some(DisplayRow::Gap(gap)) => gap_key(file, gap),
+                            Some(DisplayRow::Context { gap, tail, offset }) => {
+                                let line = s
+                                    .review
+                                    .gaps
+                                    .line(file, gap, tail, offset)
+                                    .expect("expanded context is in bounds");
+                                context_line_key(file, gap, line.new.expect("context line number"))
+                            }
+                        }
+                        .into()
+                    },
+                    move |s: &State, i| {
+                        let (file, row) = stream.row(i).expect("virtual patch row is in bounds");
+                        let section = s.review.patch_file(file).expect("mounted file has a patch");
+                        let own_width = if sideways {
+                            let longest =
+                                section.longest_line_chars.max(s.review.gaps.longest(file));
+                            scroll_width(longest, cell).max(viewport_width)
+                        } else {
+                            0.0
+                        };
+                        let element = match row {
+                            None => file_header(s, file),
+                            Some(DisplayRow::Patch(index)) => {
+                                let mut stored = decorations.borrow_mut();
+                                if stored.as_ref().is_none_or(|(current, _)| *current != file) {
+                                    *stored = Some((file, Decorations::new(s, file, section)));
+                                }
+                                line_row(
+                                    s,
+                                    file,
+                                    index,
+                                    &stored.as_ref().expect("row decorations").1,
+                                )
+                            }
+                            Some(DisplayRow::Gap(gap)) => gap_row(s, file, gap),
+                            Some(DisplayRow::Context { gap, tail, offset }) => {
+                                let line = s
+                                    .review
+                                    .gaps
+                                    .line(file, gap, tail, offset)
+                                    .expect("expanded context is in bounds");
+                                context_row(s, line)
+                            }
+                        };
+                        if sideways {
+                            let width = if row.is_none() {
+                                viewport_width
+                            } else {
+                                own_width
+                            };
+                            element.w(width)
+                        } else {
+                            element
+                        }
+                    },
+                )
+                .virtual_rows_version(version)
+                .on_visible_rows(move |s: &mut State, rows| {
+                    if s.review.patch_revision != revision {
+                        return false;
+                    }
+                    let Some((file, visible)) = visibility.visible(rows) else {
+                        return false;
+                    };
+                    s.review.update_viewport_file(file, visible)
+                }),
+        ),
+    )
 }
 
 fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -1257,29 +1492,9 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
     };
     let show_file_rail = r.show_file_rail();
     let picker_in_rail = show_file_rail && !r.unviewed_only && r.linked_file_rail().is_some();
-    let viewed = super::progress::current(s).is_some_and(|files| files.contains(&file.signature));
-    let marks = super::anchor_marks::for_file(s, file);
-    let drafts = drafts::marked_lines(s, file);
-    let threads = thread_marks::for_file(r);
-    let notes = local_comments::marks(r, file);
-    let rows = r.patch_rows(file);
-    let count = rows.len();
-    let sideways = fit(r) == Fit::Scroll;
-    let row_keys = rows.clone();
-    let visible_rows = rows.clone();
-    let rows_version = rows.clone();
+    let stream = patch_stream::current(r, diff);
+    let continuous = stream.file_count() > 1;
     let selection = r.report_file(r.file);
-    let current_name = escaped_path(&file.path);
-    let mut path_spans = Vec::new();
-    let (name, offset) = if let Some(old) = &file.old_path {
-        let prefix = format!("{} → ", escaped_path(old));
-        let offset = prefix.len();
-        path_spans.push(Span::new(0, offset).color(color(theme::MUTED)));
-        (format!("{prefix}{current_name}").into(), offset)
-    } else {
-        (current_name.clone(), 0)
-    };
-    path_spans.extend(parent_path_span(&current_name, offset));
     let mut detail = col()
         .on_key(thread_marks::key)
         .grow(1.0)
@@ -1292,16 +1507,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
                 .px(12.0)
                 .gap(8.0)
                 .items_center()
-                .child(
-                    text(name.as_ref())
-                        .color(color(theme::TEXT))
-                        .font(crate::ui::mono())
-                        .spans(path_spans)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .help_when_truncated(name.as_ref())
-                        .truncate_head(),
-                )
+                .child(path_caption(file))
                 .children(r.pending.then(|| {
                     label("Refreshing…")
                         .key("diff-refresh-status")
@@ -1309,7 +1515,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
                         .help("Refreshing the patch while showing the last loaded version")
                 }))
                 .children(
-                    (file.added > 0 || file.removed > 0)
+                    (!continuous && (file.added > 0 || file.removed > 0))
                         .then(|| label(format!("+{} −{}", file.added, file.removed))),
                 )
                 .children((!picker_in_rail).then(|| linked_file_picker(r)).flatten())
@@ -1338,35 +1544,27 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
                                 .color(color(theme::WORKING))
                         }),
                 )
-                .children(r.selection_key().map(|_| {
-                    chip(
-                        "diff-mark-viewed",
-                        if viewed { "Viewed ✓" } else { "Mark viewed" },
-                        viewed,
-                        |s, _| {
-                            super::progress::toggle(s, s.review.file);
-                        },
-                    )
-                    .h(if r.compact_patch { 23.0 } else { 25.0 })
-                    .disabled(r.pending)
-                    .help(if viewed {
-                        "Mark this file unviewed (V)"
-                    } else {
-                        "Mark this file viewed (V)"
-                    })
-                }))
+                .children(
+                    r.selection_key()
+                        .map(|_| viewed_button(s, "diff-mark-viewed", r.file, file)),
+                )
                 .children((!show_file_rail).then(|| file_progress(s, diff)).flatten()),
         )
-        .children(file.mode_change().map(|change| {
-            row()
-                .h(25.0)
-                .px(12.0)
-                .items_center()
-                .child(label(change).key("diff-file-mode"))
-        }))
+        .children(
+            (!continuous)
+                .then(|| file.mode_change())
+                .flatten()
+                .map(|change| {
+                    row()
+                        .h(25.0)
+                        .px(12.0)
+                        .items_center()
+                        .child(label(change).key("diff-file-mode"))
+                }),
+        )
         .children(thread_marks::view(r))
         .children(local_comments::view(r));
-    if count == 0 {
+    if file.lines.is_empty() && !continuous {
         let message = if file.binary {
             "Binary file. No text diff."
         } else if matches!(r.selection, Some(Selection::Local { ref scope, .. }) if scope.is_untracked())
@@ -1383,93 +1581,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
                 .on_key(patch_key),
         );
     } else {
-        detail = detail.child(divider()).child(
-            scrolls_sideways(
-                col()
-                    .key(SCROLL)
-                    .focusable(true)
-                    .label("Diff text")
-                    .on_key(patch_key)
-                    .grow(1.0)
-                    .w_full()
-                    .min_h(0.0)
-                    .scroll(ScrollSpec {
-                        stick_bottom: false,
-                    }),
-                sideways,
-            )
-            .child(
-                col()
-                    .key(DIFF_ROWS)
-                    .w_full()
-                    // At least the code column's width, so short lines' rows still
-                    // reach its edge.
-                    .min_w(if sideways {
-                        scroll_width(&file.lines, r.gaps.longest(r.file)).max(
-                            super::sizing::code_column_width(
-                                r,
-                                r.patch_width(),
-                                r.show_file_rail(),
-                            ),
-                        )
-                    } else {
-                        0.0
-                    })
-                    .growth(GrowthSpec::default())
-                    .virtual_rows(
-                        count,
-                        line_height(r),
-                        move |s: &State, i| {
-                            match row_keys.display(i).expect("virtual patch row is in bounds") {
-                                DisplayRow::Patch(index) => diff_key(index),
-                                DisplayRow::Gap(gap) => gap_key(gap),
-                                DisplayRow::Context { gap, tail, offset } => {
-                                    let line = s
-                                        .review
-                                        .gaps
-                                        .line(s.review.file, gap, tail, offset)
-                                        .expect("expanded context is in bounds");
-                                    context_line_key(
-                                        gap,
-                                        line.new.expect("new context line number"),
-                                    )
-                                }
-                            }
-                            .into()
-                        },
-                        move |s: &State, i| match rows
-                            .display(i)
-                            .expect("virtual patch row is in bounds")
-                        {
-                            DisplayRow::Patch(index) => {
-                                line_row(s, index, &marks, &drafts, &threads, &notes)
-                            }
-                            DisplayRow::Gap(gap) => gap_row(s, gap),
-                            DisplayRow::Context { gap, tail, offset } => {
-                                let line = s
-                                    .review
-                                    .gaps
-                                    .line(s.review.file, gap, tail, offset)
-                                    .expect("expanded context is in bounds");
-                                context_row(s, line)
-                            }
-                        },
-                    )
-                    .virtual_rows_version((
-                        r.patch_revision,
-                        r.file,
-                        r.split(),
-                        r.display.wrap_lines,
-                        r.draft_revision,
-                        r.compact_patch,
-                        rows_version,
-                    ))
-                    .on_visible_rows(move |s: &mut State, visible| {
-                        s.review.visible_rows = visible_rows.visible(visible);
-                        false
-                    }),
-            ),
-        );
+        detail = detail.child(divider()).child(patch_stream_view(s, stream));
     }
     let mut layout = row()
         .key("review-patch-layout")
@@ -1479,17 +1591,19 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
         .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
             let rail_before = s.review.show_file_rail();
             let split_before = s.review.split();
+            let top = s.review.top_patch_line();
             let files_before = sizing::file_rail_width(&s.review);
             if !s.review.file_rail_size.layout(width) {
                 tx.live_only();
                 return;
             }
             let rail_after = s.review.show_file_rail();
+            let split_changed = split_before != s.review.split();
             if rail_after && !rail_before {
                 s.review.reveal_file(tx);
             }
             if rail_before != rail_after
-                || split_before != s.review.split()
+                || split_changed
                 || (rail_after && files_before != sizing::file_rail_width(&s.review))
             {
                 if !rail_after
@@ -1499,7 +1613,11 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
                 {
                     tx.focus_when_shown("diff-file-picker", false);
                 }
-                s.review.reveal(tx);
+                if split_changed {
+                    s.review.keep_patch_position(top, tx);
+                } else {
+                    s.review.reveal(tx);
+                }
             } else {
                 tx.live_only();
             }

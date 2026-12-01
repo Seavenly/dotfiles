@@ -19,6 +19,7 @@ pub(super) struct ContextGaps {
     longest: HashMap<usize, usize>,
     pending: Option<Pending>,
     serial: u64,
+    revision: u64,
     bytes: usize,
     lines: usize,
 }
@@ -48,6 +49,9 @@ pub(super) struct Rows {
 impl ContextGaps {
     pub fn set_ticket(&mut self, ticket: Option<String>) {
         self.pending = None;
+        if self.enabled() != ticket.is_some() {
+            self.revision = self.revision.wrapping_add(1);
+        }
         self.ticket = ticket;
     }
 
@@ -61,10 +65,15 @@ impl ContextGaps {
         self.pending = None;
         self.bytes = 0;
         self.lines = 0;
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub fn enabled(&self) -> bool {
         self.ticket.is_some()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn loading(&self, file: usize, gap: usize) -> bool {
@@ -190,6 +199,7 @@ pub(super) fn receive(
     }
     r.gaps.lines += reply.lines.len();
     r.gaps.bytes += bytes;
+    r.gaps.revision = r.gaps.revision.wrapping_add(1);
     let expanded = r.gaps.expanded.entry((file, gap)).or_default();
     expanded.len = Some(
         spec.len
@@ -223,6 +233,7 @@ pub(super) fn receive(
     if r.open && r.file == file {
         if !empties {
             let key = diff::context_line_key(
+                file,
                 gap,
                 if take == ContextTake::Last {
                     reply.start

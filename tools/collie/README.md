@@ -1328,6 +1328,10 @@ of the patch, Review follows it.
 If the full-width patch has room for a file rail, automatic agent placement
 keeps the rail visible and moves the agent below when space is tight.
 The rail reveals the active file when it appears or when you follow a link to a patch.
+Scroll through a patch in one view. Each file has a heading with its change
+counts and Viewed control. The rail follows the file at the top of the patch.
+Selecting a file in the rail jumps to its heading, and hunk navigation
+continues across file boundaries.
 Drag the changed-file divider to widen or narrow the rail. With the divider
 focused, **Left/Right** resize it and **Home** restores the automatic width.
 Press **S** in the diff to cycle automatic, split, and stacked layouts.

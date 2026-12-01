@@ -35,7 +35,7 @@ struct Entry {
     marks: Rc<Marks>,
 }
 
-pub(super) fn for_file(s: &State, file: &FileDiff) -> Rc<Marks> {
+pub(super) fn for_file(s: &State, index: usize, file: &FileDiff) -> Rc<Marks> {
     let r = &s.review;
     let asks: Vec<_> = review_questions(s)
         .filter_map(|question| {
@@ -51,7 +51,7 @@ pub(super) fn for_file(s: &State, file: &FileDiff) -> Rc<Marks> {
     let mut cached = r.question_marks.0.borrow_mut();
     if let Some(entry) = cached.as_ref()
         && entry.revision == r.patch_revision
-        && entry.file == r.file
+        && entry.file == index
         && entry.asks == asks
     {
         return Rc::clone(&entry.marks);
@@ -73,7 +73,7 @@ pub(super) fn for_file(s: &State, file: &FileDiff) -> Rc<Marks> {
     let marks = Rc::new(marks);
     *cached = Some(Entry {
         revision: r.patch_revision,
-        file: r.file,
+        file: index,
         asks,
         marks: Rc::clone(&marks),
     });
@@ -84,10 +84,9 @@ pub(super) fn card_key(id: &str) -> String {
     format!("review-ask/{id}")
 }
 
-pub(super) fn badge(review: &ReviewState, mark: &Mark, line: usize) -> El {
+pub(super) fn badge(review: &ReviewState, file: usize, mark: &Mark, line: usize) -> El {
     let id = mark.id.clone();
     let revision = review.patch_revision;
-    let file = review.file;
     let multiple = mark.count > 1;
     let text = if multiple {
         format!("? {}", mark.count)
@@ -117,10 +116,14 @@ pub(super) fn badge(review: &ReviewState, mark: &Mark, line: usize) -> El {
 
 fn open(s: &mut State, tx: &mut Tx, revision: u64, file: usize, line: usize, id: &str) {
     if s.review.patch_revision != revision
-        || s.review.file != file
+        || !s.review.includes_report_line(file, line)
+        || s.review.patch_file(file).is_none()
         || !review_questions(s).any(|question| question.id == id)
     {
         return;
+    }
+    if s.review.file != file {
+        s.review.select_file(file, tx);
     }
     s.review.show_agent = true;
     s.review.set_questions_visible(true);
