@@ -7121,7 +7121,16 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
             visible_text(rt, NOTE_OLD) && visible_text(rt, NOTE_NEW),
             "Draft list should show both notes"
         );
-        rt.key(Key::Down.into());
+        rt.key(Key::End.into());
+        step(rt);
+        ensure!(
+            rt.find("review-draft-jump/1").is_some(),
+            "End should select the last draft"
+        );
+        rt.key(Key::Home.into());
+        step(rt);
+        ensure!(rt.find("review-draft-jump/0").is_some());
+        rt.key(Key::End.into());
         step(rt);
         ensure!(rt.find("review-draft-jump/1").is_some());
         rt.key(Key::Text("o".into()).into());

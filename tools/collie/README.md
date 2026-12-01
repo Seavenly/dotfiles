@@ -1421,8 +1421,9 @@ Press **D** in the diff to open **Drafts**. From the linked agent terminal,
 use **Command-Shift-D** on Mac or **Ctrl-Shift-D** on Linux. **Escape**
 returns focus to the agent. A question can reopen its original Claude or
 Codex conversation and reveal its code, even if the conversation
-has moved to another terminal. Use **Up/Down** to choose a draft and **Enter**
-to open it. Use **E** to edit, **O** to go to its source, and **Y** to copy it
+has moved to another terminal. Use **Up/Down** to choose a draft, **Home/End**
+to go to the first or last, and **Enter** to open it. Use **E** to edit, **O**
+to go to its source, and **Y** to copy it
 with context. When you return to Drafts from the source or agent, Collie
 restores the selected draft and your filter. **P** prepares a saved question
 in its original conversation, even if it moves to another Rex terminal while

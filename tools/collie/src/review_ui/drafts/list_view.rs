@@ -68,6 +68,8 @@ fn activate_list(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     match &event.key {
+        Key::Home => return navigate(s, ListKey::First, tx),
+        Key::End => return navigate(s, ListKey::Last, tx),
         Key::Text(key) if key == "/" && count(s) > 0 => return focus_filter(s, tx),
         Key::Text(key) => {
             let action = match key.as_str() {
@@ -87,6 +89,8 @@ fn activate_list(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 enum ListKey {
+    First,
+    Last,
     Up,
     Down,
     Enter,
@@ -122,6 +126,8 @@ fn navigate(s: &mut State, action: ListKey, tx: &mut Tx) -> bool {
     let index = panel.selected.min(last);
     let note = notes[index];
     let next = match action {
+        ListKey::First => 0,
+        ListKey::Last => last,
         ListKey::Up => index.saturating_sub(1),
         ListKey::Down => (index + 1).min(last),
         _ if tx.key_repeat() => return true,
@@ -194,7 +200,7 @@ fn run_action(s: &mut State, note: Note, action: ListKey, tx: &mut Tx) -> bool {
             };
             resume_conversation(s, anchor, archived_at, tx);
         }
-        ListKey::Up | ListKey::Down => unreachable!(),
+        ListKey::First | ListKey::Last | ListKey::Up | ListKey::Down => unreachable!(),
     }
     true
 }
