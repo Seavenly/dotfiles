@@ -1643,10 +1643,16 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
         }
         Key::Text(key) => match key.as_str() {
-            "n" => s.review.step_file(true, tx),
-            "p" => s.review.step_file(false, tx),
-            "j" => s.review.step_hunk(true, tx),
-            "k" => s.review.step_hunk(false, tx),
+            "n" | "p" => {
+                if !s.review.step_file(key == "n", tx) {
+                    tx.live_only();
+                }
+            }
+            "j" | "k" => {
+                if !s.review.step_hunk(key == "j", tx) {
+                    tx.live_only();
+                }
+            }
             "l" if s.review.linked_patch_expanded().is_some() => {
                 if !tx.key_repeat() {
                     s.review.toggle_report_scope(tx);

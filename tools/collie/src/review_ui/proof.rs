@@ -9597,9 +9597,39 @@ fn prove_continuous_scroll(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Arrow navigation should reveal and select its destination in the file rail"
     );
     screenshot(rt, &dir.join("review-keyboard-last-file.png"))?;
-    println!(
-        "PASS arrow keys cross file boundaries and keep the final code line focused without extra commits"
-    );
+    rt.check_live_only(false);
+    let check_edge_key = |rt: &mut Runtime<State>, key: &str| -> Result<()> {
+        for _ in 0..4 {
+            rt.frame(0.0);
+        }
+        let prior = (rt.state.review.file, rt.state.review.highlight);
+        let actions = rt.live_only_events();
+        let commits = rt.stats.commits;
+        rt.key(Key::Text(key.into()).into());
+        rt.frame(0.0);
+        let current = (rt.state.review.file, rt.state.review.highlight);
+        ensure!(
+            current == prior && rt.live_only_events() > actions && rt.stats.commits == commits,
+            "{key} should keep anchor {prior:?} instead of {current:?} with no rebuild, observed {} additional commits and {} live-only events",
+            rt.stats.commits - commits,
+            rt.live_only_events() - actions,
+        );
+        step(rt);
+        Ok(())
+    };
+    check_edge_key(rt, "n")?;
+    check_edge_key(rt, "j")?;
+    rt.update(|s, tx| s.review.set_file(0, tx));
+    step(rt);
+    rt.key(Key::Down.into());
+    wait(rt, |s| line_at(s, 0))?;
+    check_edge_key(rt, "p")?;
+    rt.key(Key::Text("k".into()).into());
+    step(rt);
+    ensure!(rt.state.review.highlight == Some(0));
+    check_edge_key(rt, "k")?;
+    rt.check_live_only(true);
+    println!("PASS arrow, file and hunk keys preserve the patch boundaries without extra commits");
     println!(
         "PASS a 1,200-file patch scrolls, stays virtualized, and keeps file actions and the rail exact"
     );

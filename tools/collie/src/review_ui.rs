@@ -1134,7 +1134,7 @@ impl ReviewState {
         }
     }
 
-    fn step_file(&mut self, next: bool, tx: &mut Tx) {
+    fn step_file(&mut self, next: bool, tx: &mut Tx) -> bool {
         let index = if let Some(group) = self.scoped_report_files() {
             let mut files = group.rail.iter().copied();
             if next {
@@ -1143,13 +1143,15 @@ impl ReviewState {
                 files.rfind(|&index| index < self.file)
             }
         } else if next {
-            Some(self.file.saturating_add(1))
+            self.file.checked_add(1)
         } else {
-            Some(self.file.saturating_sub(1))
+            self.file.checked_sub(1)
         };
-        if let Some(index) = index {
-            self.set_file(index, tx);
-        }
+        let Some(index) = index.filter(|&index| self.patch_file(index).is_some()) else {
+            return false;
+        };
+        self.set_file(index, tx);
+        true
     }
 
     fn step_line(&mut self, next: bool, tx: &mut Tx) -> bool {
@@ -1238,8 +1240,10 @@ impl ReviewState {
         true
     }
 
-    fn step_hunk(&mut self, next: bool, tx: &mut Tx) {
-        let Some(file) = self.file() else { return };
+    fn step_hunk(&mut self, next: bool, tx: &mut Tx) -> bool {
+        let Some(file) = self.file() else {
+            return false;
+        };
         let visible = file.patch_line_at(self.visible_rows.start, self.split());
         let current = self.highlight.or(visible);
         let target = if next {
@@ -1254,14 +1258,16 @@ impl ReviewState {
         let destination = target
             .map(|line| (self.file, line))
             .or_else(|| self.neighboring_hunk(next));
-        if let Some((file, line)) = destination {
-            if file != self.file {
-                self.select_file(file, tx);
-            }
-            self.highlight = Some(line);
-            self.gaps.cursor = None;
-            self.reveal(tx);
+        let Some((file, line)) = destination else {
+            return false;
+        };
+        if file != self.file {
+            self.select_file(file, tx);
         }
+        self.highlight = Some(line);
+        self.gaps.cursor = None;
+        self.reveal(tx);
+        true
     }
 
     fn neighboring_hunk(&self, next: bool) -> Option<(usize, usize)> {
