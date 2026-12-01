@@ -3099,6 +3099,28 @@ fn prove_terminal_report_link(
 ) -> Result<()> {
     let url = format!("collie://report/{id}");
     let (x, y) = terminal_link_point(rt, &url, false)?;
+    if cfg!(target_os = "macos") {
+        // A plain click opens a report, so it shows the pointing hand, and nothing else does.
+        rt.pointer_move(x, y);
+        step(rt);
+        ensure!(
+            rt.cursor() == rune::Cursor::Pointer,
+            "A task report link should show the pointing hand, got {:?}",
+            rt.cursor()
+        );
+        let [left, top, width, height] = rt
+            .elements()
+            .into_iter()
+            .find(|item| item.key.as_deref() == Some("terminal-grid"))
+            .context("Terminal grid")?
+            .rect;
+        rt.pointer_move(left + width - 4.0, top + height - 4.0);
+        step(rt);
+        ensure!(
+            rt.cursor() != rune::Cursor::Pointer,
+            "The pointing hand should go when the pointer leaves the link"
+        );
+    }
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
     rt.secondary_down(x, y);

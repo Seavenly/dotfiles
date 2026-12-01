@@ -20,6 +20,7 @@ mod context_menu;
 pub(crate) mod cursor;
 mod grid_rows;
 pub(crate) mod ime;
+pub(crate) mod link_hover;
 mod routes;
 mod scrollbar;
 pub(crate) mod search;
@@ -244,7 +245,24 @@ pub fn view(s: &State) -> El {
                 }
             })
             .on_drag(move |s: &mut State, event, tx| selection_drag(s, event, tx, cells))
-            .on_wheel(move |s: &mut State, event, tx| wheel(s, event, tx, cells));
+            .on_wheel(move |s: &mut State, event, tx| wheel(s, event, tx, cells))
+            .on_pointer_move_local({
+                let target = frame.target.clone();
+                move |s: &mut State, event, tx| {
+                    let terminal =
+                        routes::RoutedTerminal::Main(TerminalVisit::capture(s, target.clone()));
+                    link_hover::track(s, &terminal, event, cells, tx);
+                }
+            })
+            .on_hover_change({
+                let target = frame.target.clone();
+                move |s: &mut State, inside, _| {
+                    if !inside {
+                        link_hover::leave(s, &target);
+                    }
+                }
+            });
+        canvas = link_hover::cursor(s, &frame.target, canvas);
         if let Some(caret) = frame.cursor {
             content = content.grid_caret(caret.x, caret.y);
             canvas = canvas.child(ime::cursor(
@@ -765,7 +783,21 @@ fn preview_window(
                     PREVIEW_PADDING,
                 )
             });
-            content = content
+            let hover_visit = visit.clone();
+            let target = routes::RoutedTerminal::Review(visit.clone())
+                .target()
+                .clone();
+            let left = target.clone();
+            content = link_hover::cursor(s, &target, content)
+                .on_pointer_move_local(move |s: &mut State, event, tx| {
+                    let terminal = routes::RoutedTerminal::Review(hover_visit.clone());
+                    link_hover::track(s, &terminal, event, cells, tx);
+                })
+                .on_hover_change(move |s: &mut State, inside, _| {
+                    if !inside {
+                        link_hover::leave(s, &left);
+                    }
+                })
                 .on_drag(move |s, event, tx| {
                     selection::review_drag(s, &drag_visit, event, tx, cells);
                 })

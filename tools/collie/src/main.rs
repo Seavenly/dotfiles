@@ -105,6 +105,7 @@ pub struct State {
     follow_terminal_cursor: bool,
     terminal_copy: Option<terminal::CopyRequest>,
     terminal_drag: Option<terminal::DragVisit>,
+    link_hover: terminal::link_hover::LinkHover,
     terminal_search: terminal::search::Bar,
     terminal_ime: terminal::ime::Composition,
     clipboard_image: terminal::clipboard_image::Paste,
@@ -1421,6 +1422,7 @@ fn init() -> State {
         follow_terminal_cursor: true,
         terminal_copy: None,
         terminal_drag: None,
+        link_hover: Default::default(),
         terminal_search: terminal::search::Bar::default(),
         terminal_ime: terminal::ime::Composition::default(),
         clipboard_image: terminal::clipboard_image::Paste::default(),
@@ -1939,6 +1941,7 @@ fn main() {
     let app = rune::App::new(spec)
         .args(args)
         .on_ime(terminal::ime::event)
+        .on_modifiers(terminal::link_hover::modifiers)
         .init(move || desktop_init(profile))
         .on_close(|s, _| {
             s.save_review_bookmark();
