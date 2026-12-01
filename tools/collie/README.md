@@ -1399,10 +1399,10 @@ write a local review draft. Choose **Issue**, **Suggestion**, or **Nit** to
 carry the type into the preview and copied handoff. **Note** keeps the standard
 draft. A preview appears below its code on the same side
 of the patch. Select the pencil on that line to edit the full note.
-To discuss specific text, select it in the diff and press **C** or choose
-**Comment on selection** from its context menu. In a task report open in
-Review on macOS, select text and choose **Comment** or press
-**Command-Shift-M**. Collie keeps the quote and source with the local draft.
+Select text in the diff or a task report and press **Command-Shift-M** to
+comment on it. In a Linux diff, use **Ctrl-Shift-M**. You can also press **C**
+or choose **Comment on selection** in a diff, and choose **Comment** in a
+report. Collie keeps the quote and source with the local draft.
 You can also comment from Command. The report opens beside its tracked agent
 when available. With one linked PR, you can swap between the report and its
 patch. With several PRs or no PR yet, the report stays open on its own.

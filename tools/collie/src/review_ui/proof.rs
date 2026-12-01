@@ -6920,9 +6920,14 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
         ensure!(visible_text(rt, "Comment on selection") && visible_text(rt, &quote));
         tap(rt, "review-draft-cancel")?;
         select_quote(rt);
-        rt.key(Key::Text("c".into()).into());
+        let mut comment = crate::proof::app_chord('m');
+        comment.mods.shift = true;
+        rt.key(comment);
         step(rt);
-        ensure!(visible_text(rt, "Comment on selection") && visible_text(rt, &quote));
+        ensure!(
+            visible_text(rt, "Comment on selection") && visible_text(rt, &quote),
+            "The report comment shortcut should also open the exact selected code"
+        );
         rt.paste("What guarantees this value?");
         screenshot(rt, &dir.join("review-draft-excerpt.png"))?;
         tap(rt, "review-draft-save")?;

@@ -1407,12 +1407,16 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    if event.mods == Default::default()
-        && matches!(&event.key, Key::Text(key) if key == "c" || key == "a")
+    let comment_shortcut = event.is_command('m') && event.mods.shift && !event.mods.alt;
+    let plain_comment_key = event.mods == Default::default()
+        && matches!(&event.key, Key::Text(key) if key == "c" || key == "a");
+    if (comment_shortcut || plain_comment_key)
         && let Some(selection) = tx.text_selection()
         && let Some(anchor) = drafts::code_selection(s, selection)
     {
-        if !tx.key_repeat() {
+        if tx.key_repeat() {
+            tx.live_only();
+        } else {
             drafts::open_excerpt(s, anchor, tx);
         }
         return true;
