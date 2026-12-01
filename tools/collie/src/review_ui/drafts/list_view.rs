@@ -220,6 +220,7 @@ fn source_label(note: &Note) -> &'static str {
     match &note.anchor.excerpt {
         Some(Excerpt::Report { span: Some(_), .. }) => "Go to quote",
         Some(Excerpt::Report { .. }) => "Open report",
+        Some(Excerpt::Code { segments, .. }) if !segments.is_empty() => "Go to quote",
         _ if note.anchor.hunk => "Go to hunk",
         _ => "Go to line",
     }

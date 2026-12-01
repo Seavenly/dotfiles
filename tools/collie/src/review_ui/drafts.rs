@@ -22,11 +22,13 @@ use super::{Detail, agent, diff};
 mod code_match;
 mod excerpt;
 mod list_view;
+mod quote;
 pub(crate) use excerpt::Excerpt;
 #[cfg(target_os = "macos")]
 pub(crate) use excerpt::report_selection;
 pub(super) use excerpt::{code_at, code_selection, open_excerpt};
 use list_view::listed_notes;
+pub(super) use quote::CodeQuote;
 
 const MAX_DRAFTS: usize = 128;
 const MAX_BODY: usize = 4096;
@@ -842,6 +844,7 @@ fn reveal_code(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
             })
     {
         s.review.select_file(file, tx);
+        s.review.code_quote = CodeQuote::capture(&s.review, anchor);
         super::context_gaps::reveal(s, file, gap, number, tx);
         return true;
     }
@@ -855,6 +858,9 @@ fn reveal_code(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
     s.review.select_file(file, tx);
     s.review.reveal_report_line(line);
     s.review.highlight = Some(line);
+    if exact.is_some() && current_source(s, anchor) {
+        s.review.code_quote = CodeQuote::capture(&s.review, anchor);
+    }
     if exact.is_none() {
         s.review.message = Some(
             if anchor.hunk {

@@ -386,6 +386,7 @@ pub struct ReviewState {
     file_progress: progress::Cache,
     unviewed_only: bool,
     draft_revision: u64,
+    code_quote: drafts::CodeQuote,
     draft_panel: Option<drafts::Panel>,
     draft_owner: Option<String>,
     recent_visits: reading_position::Recent,
@@ -496,6 +497,7 @@ impl Default for ReviewState {
             file_progress: progress::Cache::default(),
             unviewed_only: false,
             draft_revision: 0,
+            code_quote: drafts::CodeQuote::default(),
             draft_panel: None,
             draft_owner: None,
             recent_visits: reading_position::Recent::default(),
@@ -1032,6 +1034,7 @@ impl ReviewState {
             self.file = index;
             self.file_epoch = self.file_epoch.wrapping_add(1);
             self.highlight = None;
+            self.code_quote.reset();
             self.thread_preview = None;
             self.local_comments.file_changed();
             self.poll_syntax();
@@ -1955,6 +1958,7 @@ impl State {
                 .remember_position(selection, position);
         }
         self.review.detail = Detail::Overview;
+        self.review.code_quote.reset();
         self.review.tuicr_pin = None;
         self.review.pinned_restore_position = None;
         self.review.thread_preview = None;
@@ -2748,6 +2752,7 @@ impl State {
             group.resolve(&diff);
         }
         self.review.detail = Detail::Diff(Arc::new(diff));
+        self.review.code_quote.reset();
         self.review.gaps.reset();
         self.review.thread_preview = None;
         self.review.highlight = None;

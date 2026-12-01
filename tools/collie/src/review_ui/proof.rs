@@ -5713,6 +5713,109 @@ fn prove_patch_refresh(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn prove_multiline_quote(rt: &mut Runtime<State>, dir: &Path, file: usize) -> Result<()> {
+    let layout = rt.state.review.display.layout;
+    rt.update(|s, tx| {
+        s.review.display.layout = super::Layout::Stacked;
+        s.review.select_file(file, tx);
+    });
+    step(rt);
+    let key = |rt: &Runtime<State>, number, old| {
+        let index = rt
+            .state
+            .review
+            .patch_file(file)
+            .unwrap()
+            .lines
+            .iter()
+            .position(|line| {
+                if old {
+                    line.old == Some(number)
+                } else {
+                    line.new == Some(number)
+                }
+            })
+            .unwrap();
+        super::diff::code_text_key(&rt.state.review, file, index, old)
+    };
+    let points = [key(rt, 1, false), key(rt, 2, true)].map(|key| rt.presented(&key).unwrap().0);
+    let [x, y, _, h] = points[0];
+    let [other_x, other_y, _, other_h] = points[1];
+    rt.pointer_down(x + 14.0, y + h / 2.0);
+    step(rt);
+    rt.pointer_move(other_x + 53.0, other_y + other_h / 2.0);
+    step(rt);
+    rt.pointer_up(other_x + 53.0, other_y + other_h / 2.0);
+    step(rt);
+    let text = rt
+        .selected_text()
+        .context("A drag across patch rows should select text")?;
+    ensure!(
+        text.contains("example") && text.contains("12") && text.contains('\n'),
+        "Unexpected selected text {text:?}"
+    );
+    rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+    rt.key(Key::Text("c".into()).into());
+    step(rt);
+    rt.paste("What happened across these two lines?");
+    tap(rt, "review-draft-save")?;
+    rt.update(|_, tx| {
+        tx.clear_text_selection();
+        tx.focus(super::diff::SCROLL, true);
+    });
+    rt.key(Key::Text("d".into()).into());
+    step(rt);
+    tap(rt, "review-draft-jump/0")?;
+    let marked = |s: &State, number, old, both| {
+        let line = s
+            .review
+            .patch_file(file)
+            .unwrap()
+            .lines
+            .iter()
+            .find(|line| {
+                if old {
+                    line.old == Some(number)
+                } else {
+                    line.new == Some(number)
+                }
+            })
+            .unwrap();
+        s.review
+            .code_quote
+            .range_on(file, line, old, both)
+            .and_then(|range| line.text.get(range))
+            .map(str::to_owned)
+    };
+    ensure!(marked(&rt.state, 1, false, false).is_some_and(|quote| quote.contains("example")));
+    ensure!(marked(&rt.state, 2, true, false).is_some_and(|quote| quote.contains("12")));
+    ensure!(marked(&rt.state, 2, false, false).is_none());
+    screenshot(rt, &dir.join("review-draft-multiline-source.png"))?;
+    rt.update(|s, tx| {
+        s.review.display.layout = super::Layout::Split;
+        s.review.reveal(tx);
+    });
+    step(rt);
+    ensure!(
+        marked(&rt.state, 1, true, false).is_none(),
+        "Keep the originally selected side in split view"
+    );
+    ensure!(marked(&rt.state, 2, true, false).is_some());
+    screenshot(rt, &dir.join("review-draft-multiline-split-source.png"))?;
+    rt.update(super::drafts::list);
+    step(rt);
+    tap(rt, "review-draft-edit/0")?;
+    tap(rt, "review-draft-delete")?;
+    tap(rt, "review-draft-close")?;
+    rt.update(|s, _| {
+        s.review.code_quote.reset();
+        s.review.display.layout = layout;
+    });
+    step(rt);
+    println!("PASS saved code quotes restore exact characters on both sides of the patch");
+    Ok(())
+}
+
 fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     const NOTE_OLD: &str = "Keep the old behavior as a fallback.";
     const NOTE_NEW: &str = "Check rollback when the writer fails.";
@@ -5814,9 +5917,38 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
             }),
             "Filtering by quote and copying the draft should preserve the source and comment"
         );
+        tap(rt, "review-draft-jump/0")?;
+        let active_line = rt
+            .state
+            .review
+            .patch_file(file)
+            .unwrap()
+            .lines
+            .iter()
+            .find(|line| line.new == Some(3))
+            .unwrap();
+        ensure!(
+            rt.state
+                .review
+                .code_quote
+                .range_on(file, active_line, false, false)
+                == Some(range.clone()),
+            "Returning to a quote should highlight the exact saved bytes"
+        );
+        ensure!(
+            rt.state
+                .review
+                .code_quote
+                .range_on(file, active_line, true, false)
+                .is_none()
+        );
+        screenshot(rt, &dir.join("review-draft-quote-source.png"))?;
+        rt.key(Key::Text("d".into()).into());
+        step(rt);
         tap(rt, "review-draft-edit/0")?;
         tap(rt, "review-draft-delete")?;
         tap(rt, "review-draft-close")?;
+        prove_multiline_quote(rt, dir, file)?;
         println!(
             "PASS a code selection can be commented on by pointer and keyboard, reopened from its line, found by quote, and copied with source"
         );

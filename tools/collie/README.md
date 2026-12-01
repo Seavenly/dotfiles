@@ -1393,8 +1393,8 @@ to open it. Use **E** to edit, **O** to go to its source, and **Y** to copy it
 with context. Press **/** to filter by file, quote, note, type, or conversation.
 Use **Drafts** in the report toolbar to return to an existing comment.
 **Open Review drafts** in the command palette also works from either view.
-**Go to quote** scrolls to and selects the original passage on its report
-page. Older drafts offer **Open report** to return to their source page.
+**Go to quote** brings the original highlighted passage back into view in
+the patch or its report page. Older drafts offer **Open report** to return to their source page.
 If the page has changed, the local draft keeps your original quote and
 comment.
 Working-tree drafts follow the task that opened the patch.

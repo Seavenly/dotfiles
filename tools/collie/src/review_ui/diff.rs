@@ -374,7 +374,13 @@ fn scrolls_sideways(area: El, on: bool) -> El {
     if on { area.scroll_xy() } else { area }
 }
 
-fn line_content(line: &Line, ink: &str, fit: Fit, syntax: impl Iterator<Item = Span>) -> El {
+fn line_content(
+    line: &Line,
+    ink: &str,
+    fit: Fit,
+    syntax: impl Iterator<Item = Span>,
+    quote: impl Iterator<Item = Span>,
+) -> El {
     let end = line.text.floor_char_boundary(8192);
     let content = if end < line.text.len() {
         format!("{}…", &line.text[..end])
@@ -397,6 +403,7 @@ fn line_content(line: &Line, ink: &str, fit: Fit, syntax: impl Iterator<Item = S
         };
         spans.push(Span::new(change.start, change.end.min(end)).bg(color(tint), 0.5));
     }
+    spans.extend(quote);
     let text = text.spans(spans);
     match fit {
         Fit::Wrap => text.wrap(),
@@ -511,6 +518,7 @@ fn split_cell(
                 Fit::Clip
             },
             r.syntax.spans((r.patch_revision, address.index()), index),
+            r.code_quote.paint(address.index(), line, old, false),
         ),
         code_text_key(r, address.index(), index, old),
     ))
@@ -655,21 +663,27 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
         } else {
             base
         };
-        base.child(line_content(line, theme::LINK, fit(r), std::iter::empty()))
-            .children(
-                (line.kind == Kind::Hunk && address.has_hunk_draft(s, i)).then(|| {
-                    chip(
-                        &format!("diff-draft-hunk/{i}"),
-                        "✎",
-                        false,
-                        move |s, tx| {
-                            address.ask_hunk(i, s, tx);
-                        },
-                    )
-                    .h(20.0)
-                    .label("Edit question on this hunk")
-                }),
-            )
+        base.child(line_content(
+            line,
+            theme::LINK,
+            fit(r),
+            std::iter::empty(),
+            std::iter::empty(),
+        ))
+        .children(
+            (line.kind == Kind::Hunk && address.has_hunk_draft(s, i)).then(|| {
+                chip(
+                    &format!("diff-draft-hunk/{i}"),
+                    "✎",
+                    false,
+                    move |s, tx| {
+                        address.ask_hunk(i, s, tx);
+                    },
+                )
+                .h(20.0)
+                .label("Edit question on this hunk")
+            }),
+        )
     } else {
         let code = base
             .child(line_number(line.old, address.line(i, true), line_height(r)))
@@ -690,6 +704,8 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
                     theme::TEXT,
                     fit(r),
                     r.syntax.spans((r.patch_revision, file_index), i),
+                    r.code_quote
+                        .paint(file_index, line, line.new.is_none(), true),
                 ),
                 code_text_key(r, file_index, i, line.new.is_none()),
             ))
@@ -832,7 +848,13 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &De
     };
     let code = |old| {
         code_menu(
-            line_content(line, theme::TEXT, fit(r), std::iter::empty()),
+            line_content(
+                line,
+                theme::TEXT,
+                fit(r),
+                std::iter::empty(),
+                r.code_quote.paint(file, line, old, !r.split()),
+            ),
             context_code_key(r, file, gap, new_number, old),
         )
     };
@@ -1317,6 +1339,11 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
             .focusable(true)
             .label("Diff text")
             .selection_group(true)
+            .on_selection_change(|s: &mut State, change, tx| {
+                if !change.started() || !s.review.code_quote.reset() {
+                    tx.live_only();
+                }
+            })
             .on_key(patch_key)
             .grow(1.0)
             .w_full()

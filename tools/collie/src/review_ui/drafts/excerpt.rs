@@ -7,7 +7,10 @@ use collie::{
 use rune::{TextSelection, Tx};
 use serde::{Deserialize, Serialize};
 
-use super::{Anchor, ask};
+use super::{
+    Anchor, ask,
+    quote::{CodeRange, MAX_SEGMENTS},
+};
 use crate::State;
 
 const MAX_EXCERPT: usize = 6 * 1024;
@@ -20,6 +23,8 @@ pub(crate) enum Excerpt {
         end: Option<LineCitation>,
         bytes: [usize; 2],
         files: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        segments: BTreeMap<String, Vec<CodeRange>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         context_revision: Option<String>,
     },
@@ -249,6 +254,16 @@ pub(in crate::review_ui) fn code_selection(s: &State, selection: &TextSelection)
     let signature = file.signature.clone();
     let mut files = BTreeMap::from([(file.path.clone(), signature.clone())]);
     let mut quote = text.to_owned();
+    let mut segments = BTreeMap::from([(
+        file.path.clone(),
+        vec![CodeRange::new(
+            first.old,
+            first.number,
+            first_range.clone(),
+            text,
+        )],
+    )]);
+    let mut line_count = 1;
     let mut end = None;
     let mut last_byte = first_range.end;
     let mut truncated = selection.truncated();
@@ -263,10 +278,20 @@ pub(in crate::review_ui) fn code_selection(s: &State, selection: &TextSelection)
             .or_insert_with(|| file.signature.clone());
         quote.push('\n');
         quote.push_str(text);
+        if line_count < MAX_SEGMENTS {
+            segments
+                .entry(file.path.clone())
+                .or_default()
+                .push(CodeRange::new(line.old, line.number, range.clone(), text));
+        }
+        line_count += 1;
         end = (line != first).then_some(line);
         last_byte = range.end;
     }
     let text = bounded(&quote, truncated)?;
+    if truncated || text != quote || line_count > MAX_SEGMENTS {
+        segments.clear();
+    }
     Some(Anchor {
         pr: r.draft_scope()?.key.into_owned(),
         signature,
@@ -279,6 +304,7 @@ pub(in crate::review_ui) fn code_selection(s: &State, selection: &TextSelection)
             end,
             bytes: [first_range.start, last_byte],
             files,
+            segments,
             context_revision: includes_context
                 .then(|| r.gaps.source_revision())
                 .flatten()
