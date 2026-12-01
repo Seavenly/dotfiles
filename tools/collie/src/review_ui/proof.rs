@@ -4780,7 +4780,7 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
         tap(rt, "diff-options")?;
         rt.update(|_, tx| tx.focus("diff-options", true));
         step(rt);
-        rt.key(Key::Text(" ".into()).into());
+        rt.key(Key::Enter.into());
         step(rt);
         ensure!(
             rt.elements()
@@ -4809,8 +4809,15 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
                 && panel_bounds(rt) == reading_bounds,
             "Escape should restore focus and leave the highlighted patch geometry in place"
         );
-        rt.key(Key::Text(" ".into()).into());
+        rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+        rt.key(Key::Text("o".into()).into());
         step(rt);
+        ensure!(
+            rt.elements()
+                .iter()
+                .any(|node| node.key.as_deref() == Some("diff-file-picker") && node.focused),
+            "O directly opens Patch options without leaving the patch"
+        );
         rt.key(Key::Down.into());
         step(rt);
         rt.key(Key::Enter.into());
@@ -4831,9 +4838,9 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
                 && rt
                     .elements()
                     .iter()
-                    .any(|node| node.key.as_deref() == Some("diff-options") && node.focused)
+                    .any(|node| node.key.as_deref() == Some(super::diff::SCROLL) && node.focused)
                 && (rt.state.review.file, rt.state.review.highlight) == anchor,
-            "Escape from Find should return to its Options trigger without reopening the menu"
+            "Escape from Find should return to the originating diff without reopening the menu"
         );
         let target = agent.as_ref().context("Linked agent at 125%")?;
         tap(rt, &super::agent::input_key(target))?;

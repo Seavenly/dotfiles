@@ -1431,7 +1431,10 @@ fn prove_report_browser_chain(
 
         ensure!(!rt.state.review.open, "The report should start in Command");
         let selection = receipt.with_extension("selection");
-        tap(rt, "report-comment")?;
+        let mut comment_shortcut = app_chord('m');
+        comment_shortcut.mods.shift = true;
+        rt.key(comment_shortcut);
+        step(rt);
         std::fs::write(&selection, "A selection whose linked PR is about to change")?;
         rt.update(|s, tx| {
             let owner = s.active_terminal_agent(&report.target).unwrap().id.clone();
@@ -1496,10 +1499,13 @@ fn prove_report_browser_chain(
         });
         step(rt);
         wait(rt, crate::local_html::page_ready)?;
-        tap(rt, "report-notes")?;
+        let mut drafts_shortcut = app_chord('d');
+        drafts_shortcut.mods.shift = true;
+        rt.key(drafts_shortcut);
         wait(rt, |s| {
             s.review.report_only() && crate::review_ui::drafts::open(s)
-        })?;
+        })
+        .context("The macOS report drafts chord should work from Command")?;
         tap(rt, "review-draft-edit/0")?;
         ensure!(
             rt.elements()
@@ -1718,7 +1724,8 @@ fn prove_report_browser_chain(
         wait(rt, |_| marked(APPENDIX, 1)).context("The saved quote was not marked on its page")?;
         let mark = std::fs::read_to_string(&draft_marks)?;
         ensure!(mark.contains(&serde_json::to_string(quote)?));
-        tap(rt, "report-notes")?;
+        std::fs::write(receipt.with_extension("shortcut"), "10")?;
+        wait(rt, crate::review_ui::drafts::open)?;
         ensure!(has_text(rt, comment));
         tap(rt, "review-draft-edit/0")?;
         ensure!(has_text(rt, quote));

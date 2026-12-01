@@ -776,15 +776,7 @@ fn gap_row(s: &State, file_index: usize, index: usize) -> El {
             false,
             move |s, tx| expand_context(s, tx, file_index, index, take, tx.by_keys()),
         )
-        .on_key(move |s: &mut State, event, tx| {
-            if event.key != Key::Enter || event.mods != Default::default() {
-                return false;
-            }
-            if !tx.key_repeat() {
-                expand_context(s, tx, file_index, index, take, true);
-            }
-            true
-        })
+        .press_on_return()
         .h(line_height(r) - 2.0)
         .label(help)
         .help(help)
@@ -1632,6 +1624,13 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             "s" if !tx.key_repeat() => super::patch_toolbar::cycle_layout(s, tx),
             "w" if !tx.key_repeat() => super::patch_toolbar::toggle_wrap(s, tx),
             "s" | "w" => (),
+            "o" => {
+                if tx.key_repeat() {
+                    tx.live_only();
+                } else {
+                    super::patch_toolbar::toggle_options(s, tx, true);
+                }
+            }
             "x" if !tx.key_repeat() && focus_context_gap(s, tx) => {}
             "y" => {
                 if let Some(cursor) = s.review.context_cursor()

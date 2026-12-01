@@ -67,7 +67,8 @@ use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row, text};
 pub(crate) fn take_menu_focus_trigger(s: &mut State) -> Option<&'static str> {
     let queue = s.review.picker.take().map(|picker| picker.button());
     let tools = std::mem::take(&mut s.review.tools_open).then_some(detail_tools::BUTTON);
-    let patch = std::mem::take(&mut s.review.patch_options_open).then_some(patch_toolbar::OPTIONS);
+    let patch = std::mem::take(&mut s.review.patch_options_open)
+        .then_some(patch_toolbar::options_origin(&s.review));
     queue.or(tools).or(patch)
 }
 
@@ -411,6 +412,7 @@ pub struct ReviewState {
     pub(crate) display: PatchDisplay,
     finder: diff::Finder,
     patch_options_open: bool,
+    patch_options_from_patch: bool,
     file_picker: Option<files::Picker>,
     file_picker_request: Option<u64>,
     file_rail_size: PaneSize,
@@ -522,6 +524,7 @@ impl Default for ReviewState {
             display: PatchDisplay::default(),
             finder: diff::Finder::default(),
             patch_options_open: false,
+            patch_options_from_patch: false,
             file_picker: None,
             file_picker_request: None,
             file_rail_size: PaneSize::default(),

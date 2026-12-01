@@ -239,21 +239,23 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     let mods = event.mods;
-    if s.html.task_binding().is_some()
-        && mods.cmd
-        && mods.shift
-        && !mods.alt
-        && !mods.ctrl
-        && !mods.logo
-        && (event.is_command('m') || tx.key_base() == Some('m'))
-    {
-        if !tx.key_repeat() {
-            comment_selection(s, tx);
+    let pressed = |key| event.is_command(key) || tx.key_base() == Some(key);
+    if s.html.task_binding().is_some() && mods.cmd && mods.shift && !mods.alt && !mods.ctrl {
+        let action: Option<fn(&mut State, &mut Tx)> = if pressed('m') {
+            Some(comment_selection)
+        } else if pressed('d') {
+            Some(open_report_drafts)
+        } else {
+            None
+        };
+        if let Some(action) = action {
+            if !tx.key_repeat() {
+                action(s, tx);
+            }
+            return true;
         }
-        return true;
     }
     if mods.cmd && !mods.alt && !mods.ctrl && !mods.shift {
-        let pressed = |key| event.is_command(key) || tx.key_base() == Some(key);
         let action: Option<fn(&mut State, &mut Tx)> = if pressed('[') && s.html.in_review() {
             Some(return_to_terminal)
         } else if pressed('[') && can_go_back(&s.html) {
@@ -767,6 +769,10 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             return true;
         }
         Some(Shortcut::ReviewFile) => return crate::review_ui::files::toggle(s, tx),
+        Some(Shortcut::ReportDrafts) => {
+            open_report_drafts(s, tx);
+            return true;
+        }
         Some(Shortcut::Shortcuts) => {
             crate::command_ui::shortcuts::toggle(s, tx);
             return true;
@@ -962,7 +968,11 @@ pub(super) fn view(s: &State) -> El {
             binding.current(s) && crate::review_ui::drafts::has_report_notes(s, &binding.id)
         }
     }) {
-        controls = controls.child(button("report-notes", "Drafts", open_report_drafts).h(28.0));
+        controls = controls.child(
+            button("report-notes", "Drafts", open_report_drafts)
+                .shortcut_hint("Command-Shift-D")
+                .h(28.0),
+        );
     }
     col()
         .grow(1.0)

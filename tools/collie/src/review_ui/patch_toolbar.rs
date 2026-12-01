@@ -14,13 +14,31 @@ use crate::{
 
 pub(super) const OPTIONS: &str = "diff-options";
 
+pub(super) fn toggle_options(s: &mut State, tx: &mut Tx, from_patch: bool) {
+    s.review.patch_options_open = !s.review.patch_options_open;
+    if s.review.patch_options_open {
+        s.review.patch_options_from_patch = from_patch;
+        tx.focus_when_shown("diff-file-picker", from_patch || tx.by_keys());
+    } else {
+        tx.focus_when_shown(options_origin(&s.review), tx.by_keys());
+    }
+}
+
+pub(super) fn options_origin(review: &super::ReviewState) -> &'static str {
+    if review.patch_options_from_patch {
+        review.patch_keyboard_target()
+    } else {
+        OPTIONS
+    }
+}
+
 fn dismiss_options(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.key != Key::Escape || event.mods != Default::default() || !s.review.patch_options_open
     {
         return false;
     }
     s.review.patch_options_open = false;
-    tx.focus(OPTIONS, true);
+    tx.focus_when_shown(options_origin(&s.review), true);
     true
 }
 
@@ -41,8 +59,11 @@ pub(crate) fn find_in_patch(s: &mut State, tx: &mut Tx) {
         let returned_to_patch = s.show_review_diff(tx);
         #[cfg(not(target_os = "macos"))]
         let returned_to_patch = false;
-        let origin =
-            (s.review.patch_options_open || tx.focused() == Some(OPTIONS)).then_some(OPTIONS);
+        let origin = if s.review.patch_options_open {
+            Some(options_origin(&s.review))
+        } else {
+            (tx.focused() == Some(OPTIONS)).then_some(OPTIONS)
+        };
         s.review.patch_options_open = false;
         if s.review.finder.open && !returned_to_patch {
             s.review.close_find(tx, false);
@@ -76,12 +97,11 @@ pub(super) fn view(s: &State) -> El {
         .children(report_scope_button(r, height))
         .child(
             chrome_button(OPTIONS, &options_label, options, |s, tx| {
-                s.review.patch_options_open = !s.review.patch_options_open;
-                if s.review.patch_options_open {
-                    tx.focus_when_shown("diff-file-picker", tx.by_keys());
-                }
+                toggle_options(s, tx, false);
             })
             .h(height)
+            .press_on_return()
+            .shortcut_hint("O in diff")
             .help("Go to a file, search or change the patch display")
             .expanded(options)
             .on_key(dismiss_options),
@@ -265,7 +285,7 @@ fn choice(
     chrome_button(key, caption, selected, move |s, tx| {
         s.review.patch_options_open = false;
         apply(s, tx);
-        tx.focus_when_shown(OPTIONS, tx.by_keys());
+        tx.focus_when_shown(options_origin(&s.review), tx.by_keys());
     })
     .role("menuitemradio")
     .checked(selected)
@@ -562,7 +582,7 @@ fn working_copy(s: &State) -> Option<El> {
                     menu_control(key, label, selected, move |s, tx| {
                         s.review.patch_options_open = false;
                         if selected {
-                            tx.focus_when_shown(OPTIONS, tx.by_keys());
+                            tx.focus_when_shown(options_origin(&s.review), tx.by_keys());
                         } else {
                             s.change_local_scope(choice.clone(), tx);
                         }
@@ -647,7 +667,7 @@ pub(crate) fn popover(s: &State) -> Option<El> {
             .focus_group()
             .label("Patch options")
             .anchored(OPTIONS, Side::Bottom, Align::End, 5.0)
-            .focus_return(OPTIONS)
+            .focus_return(options_origin(r))
             .w(width)
             .max_h(height)
             .min_w(0.0)

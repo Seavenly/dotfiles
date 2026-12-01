@@ -1321,10 +1321,9 @@ output history.
 **Patch options** groups navigation, display, local drafts, and copying in
 one menu. Under Display, choose the code layout, file rail visibility, or
 agent placement directly.
-The menu opens over the patch and keeps your reading position. With
-**Patch options** focused, press **Space** to open it, use **Up** or **Down**
-to choose a command, and press **Return**.
-**Escape** closes the menu. **Wrap lines** shows long lines within each column.
+Press **O** from the diff, or **Return** or **Space** on **Patch options**.
+Use **Up/Down** to choose a command and **Return** to run it. **Escape**
+returns you to the diff or the button you opened it from. **Wrap lines** shows long lines within each column.
 In patches backed by an exact Git range on the Rex host, expand the unchanged
 lines above, between, or below hunks. The gap controls reveal 20 lines from
 either adjacent hunk or all the remaining lines in that gap. Expanded lines
@@ -1350,7 +1349,7 @@ visibility. In **Patch options**, **Find in patch** (**Command-F** on Mac)
 searches the selected file or all files in the patch.
 Paste a line to search its source, including leading spaces and tabs.
 **Return** and **Shift-Return** move forward and backward through matches.
-Press **Escape** to return focus to **Patch options** when you opened Find there. In
+Press **Escape** to return focus to the patch or button you opened Find from. In
 the diff, **Up/Down** highlight one code line at a time. **N/P** change files,
 and **J/K** move between hunks.
 Press **V** or select **Mark viewed** to track a PR file in this profile.
@@ -1393,7 +1392,8 @@ Claude or Codex conversation and reveal its code, even if the conversation
 has moved to another terminal. Use **Up/Down** to choose a draft and **Enter**
 to open it. Use **E** to edit, **O** to go to its source, and **Y** to copy it
 with context. Press **/** to filter by file, quote, note, type, or conversation.
-Use **Drafts** in the report toolbar to return to an existing comment.
+Use **Drafts** or **Command-Shift-D** in the report to return to an existing
+comment.
 **Open Review drafts** in the command palette also works from either view.
 **Go to quote** brings the original highlighted passage back into view in
 the patch or its report page. Older drafts offer **Open report** to return to their source page.
