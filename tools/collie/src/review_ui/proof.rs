@@ -3063,7 +3063,15 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     let selected_prompt = format!("SELECTED_{}_COMMENT", fixture.provider.to_ascii_uppercase());
     rt.paste(&selected_prompt);
-    tap(rt, "review-draft-save")?;
+    let mut save_draft = app_chord('s');
+    save_draft.mods.shift = false;
+    rt.key(save_draft);
+    step(rt);
+    ensure!(
+        !super::drafts::open(&rt.state)
+            && !preview_contains(&rt.state.snapshot.review.agent, &selected_prompt),
+        "Save from the draft editor should keep the question local"
+    );
     rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
     rt.key(Key::Text("d".into()).into());
     step(rt);

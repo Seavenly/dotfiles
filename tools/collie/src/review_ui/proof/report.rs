@@ -2254,7 +2254,10 @@ fn prove_report_browser_chain(
         );
         rt.paste(comment);
         screenshot(rt, &dir.join("report-comment-editor.png"))?;
-        tap(rt, "review-draft-save")?;
+        let mut save_draft = app_chord('s');
+        save_draft.mods.shift = false;
+        rt.key(save_draft);
+        step(rt);
         ensure!(!covered(), "Saving should uncover the report");
         wait(rt, |_| marked(APPENDIX, 1)).context("The saved quote was not marked on its page")?;
         let mark = std::fs::read_to_string(&draft_marks)?;

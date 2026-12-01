@@ -1452,6 +1452,7 @@ code when it has one match on the same side of the file's patch, including
 Git-detected renames. **Find current hunk** matches the same additions and
 deletions if the hunk moved. Use **Move to selected line…** to confirm a new
 line anchor.
+Use **Command-S** (**Ctrl-S** on Linux) in the editor to save a draft locally.
 Press **?** or choose **Copy line** in **Patch options** to copy the highlighted PR line and
 focus the linked agent. Use the line number's context menu for a specific
 old or new side.

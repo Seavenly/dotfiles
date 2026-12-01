@@ -761,6 +761,14 @@ fn save(s: &mut State, tx: &mut Tx) {
 }
 
 fn editor_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.is_command('s') && !event.mods.shift && !event.mods.alt {
+        if tx.key_repeat() {
+            tx.live_only();
+        } else {
+            save(s, tx);
+        }
+        return true;
+    }
     if event.key != Key::Enter || !(event.mods.cmd || event.mods.ctrl) || event.mods.alt {
         return false;
     }
@@ -914,6 +922,9 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
     }
     CommandView::write_review_draft(s, anchor, Some(note));
     s.review.draft_revision = s.review.draft_revision.wrapping_add(1);
+    if matches!(action, Save::Draft) {
+        tx.announce("Draft saved", rune::LiveRegion::Polite);
+    }
     if matches!(action, Save::PrepareQuestion) {
         SourcePosition::close_panel(s, position);
     } else {
@@ -1590,7 +1601,15 @@ pub(crate) fn view(s: &State, height: f32) -> Option<El> {
                 .gap(7.0)
                 .children(delete_button)
                 .child(button("review-draft-cancel", "Cancel", close))
-                .child(button("review-draft-save", "Save draft", save))
+                .child(
+                    button("review-draft-save", "Save draft", save).shortcut_hint(
+                        if cfg!(target_os = "macos") {
+                            "Command-S"
+                        } else {
+                            "Ctrl-S"
+                        },
+                    ),
+                )
                 .children(question.is_some().then(|| {
                     button("review-question-copy", "Copy with context", |s, tx| {
                         save_with(s, tx, Save::CopyQuestion)
