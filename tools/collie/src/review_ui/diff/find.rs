@@ -92,20 +92,43 @@ impl Finder {
     }
 }
 
+struct Query {
+    needle: String,
+    ascii: String,
+}
+
+impl Query {
+    fn new(text: &str) -> Self {
+        Self {
+            needle: text.to_lowercase(),
+            ascii: String::new(),
+        }
+    }
+
+    fn matches(&mut self, source: &str) -> bool {
+        if !source.is_ascii() {
+            return source.to_lowercase().contains(&self.needle);
+        }
+        self.ascii.clear();
+        self.ascii.push_str(source);
+        self.ascii.make_ascii_lowercase();
+        self.ascii.contains(&self.needle)
+    }
+}
+
 fn append_patch_matches(
     matches: &mut Vec<Match>,
     file: usize,
     rows: &[Line],
     first: usize,
-    needle: &str,
+    query: &mut Query,
 ) {
     matches.extend(rows.iter().enumerate().filter_map(|(offset, change)| {
-        (!matches!(change.kind, Kind::Hunk | Kind::Note)
-            && change.source_text().to_lowercase().contains(needle))
-        .then_some(Match::Patch {
-            file,
-            line: first + offset,
-        })
+        (!matches!(change.kind, Kind::Hunk | Kind::Note) && query.matches(change.source_text()))
+            .then_some(Match::Patch {
+                file,
+                line: first + offset,
+            })
     }));
 }
 
@@ -114,20 +137,14 @@ fn append_file_matches(
     review: &ReviewState,
     file: usize,
     patch: &FileDiff,
-    needle: &str,
+    query: &mut Query,
 ) {
     if let Some(hunks) = review
         .patch_hunk_scope(file)
         .filter(|hunks| !hunks.is_empty())
     {
         for hunk in hunks {
-            append_patch_matches(
-                matches,
-                file,
-                &patch.lines[hunk.clone()],
-                hunk.start,
-                needle,
-            );
+            append_patch_matches(matches, file, &patch.lines[hunk.clone()], hunk.start, query);
         }
         return;
     }
@@ -138,11 +155,10 @@ fn append_file_matches(
                 continue;
             };
             let before = spec.before;
-            append_patch_matches(matches, file, &patch.lines[from..before], from, needle);
+            append_patch_matches(matches, file, &patch.lines[from..before], from, query);
             matches.extend(lines.filter_map(|line| {
-                line.source_text()
-                    .to_lowercase()
-                    .contains(needle)
+                query
+                    .matches(line.source_text())
                     .then_some(Match::Context(Cursor {
                         file,
                         gap,
@@ -152,7 +168,7 @@ fn append_file_matches(
             from = before;
         }
     }
-    append_patch_matches(matches, file, &patch.lines[from..], from, needle);
+    append_patch_matches(matches, file, &patch.lines[from..], from, query);
 }
 
 impl ReviewState {
@@ -204,7 +220,7 @@ impl ReviewState {
         let scope = (!self.finder.all_files).then_some(self.file);
         let rescanning = !self.finder.current(self);
         if rescanning {
-            let needle = wanted.to_lowercase();
+            let mut query = Query::new(wanted);
             let Detail::Diff(diff) = &self.detail else {
                 return;
             };
@@ -217,7 +233,7 @@ impl ReviewState {
             for (offset, patch) in files.iter().enumerate() {
                 let file = start + offset;
                 if self.includes_patch_file(file) {
-                    append_file_matches(&mut matches, self, file, patch, &needle);
+                    append_file_matches(&mut matches, self, file, patch, &mut query);
                 }
             }
             self.finder.matches = matches;
@@ -389,4 +405,31 @@ pub(crate) fn focus_find(s: &mut State, tx: &mut Tx) -> bool {
         tx.focus(FIND, false);
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Query;
+
+    #[test]
+    fn reused_search_buffer_preserves_case_folding_and_literal_whitespace() {
+        for pattern in ["token_", "τελος", "İST", "résumé", "  a", "\t"] {
+            let mut query = Query::new(pattern);
+            for source in [
+                "TOKEN_42",
+                "ΤΕΛΟΣ",
+                "İstanbul",
+                "SYS Résumé",
+                "   a",
+                "\ta",
+                "empty",
+            ] {
+                assert_eq!(
+                    query.matches(source),
+                    source.to_lowercase().contains(&pattern.to_lowercase()),
+                    "{pattern:?} in {source:?}"
+                );
+            }
+        }
+    }
 }
