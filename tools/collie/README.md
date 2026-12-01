@@ -187,9 +187,10 @@ HQ token and Rex CLI enable agent, Review, Today, and Epic features.
 
 Pass `--binary /absolute/path/to/collie` to package a native build of this
 source version. The packager checks the executable before creating the bundle.
-Every bundle gets the icon in `assets/Collie.icns`. It is rendered from
-`assets/icon.svg`: after editing the SVG, run `./scripts/make-icon.sh`, which
-needs Google Chrome or `CHROME` set to a Chromium binary, and commit both files.
+Every bundle gets `assets/Collie.icns` for the Dock and Finder. Run
+`./scripts/make-icon.sh` on a Mac after updating `assets/icon.png`. The source
+is a 1024 × 1024 RGBA PNG with an 824-pixel tile centered on it. Commit the
+source alongside the regenerated icon and `assets/logo.png`.
 Run `target/debug/collie --version` to identify a build without opening it.
 From a Mac terminal, `open -na "/absolute/path/to/Collie VERSION.app"`
 launches that version in a new window even if an older version is open.

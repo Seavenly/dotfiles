@@ -1,7 +1,7 @@
 //! Collie's logo, drawn beside its name at the start of the window's top row.
 use rune::{El, Image, ImageCache, SurfaceFit, Waker, el};
 
-// Rendered from assets/icon.svg by scripts/make-icon.sh.
+// Rendered from assets/icon.png by scripts/make-icon.sh.
 const ICON: &[u8] = include_bytes!("../../assets/logo.png");
 const SIZE: f32 = 26.0;
 
