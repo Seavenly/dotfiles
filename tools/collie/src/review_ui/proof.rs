@@ -6366,6 +6366,31 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
             visible_text(rt, NOTE_OLD) && visible_text(rt, NOTE_NEW),
             "Draft list should show both notes"
         );
+        rt.key(Key::Down.into());
+        step(rt);
+        ensure!(rt.find("review-draft-jump/1").is_some());
+        rt.key(Key::Text("o".into()).into());
+        step(rt);
+        ensure!(
+            rt.find("review-draft-overlay").is_none()
+                && rt.state.review.file().is_some_and(|file| {
+                    rt.state
+                        .review
+                        .highlight
+                        .and_then(|row| file.lines.get(row))
+                        .is_some_and(|line| line.old == Some(2))
+                }),
+            "Source should open the selected old-side draft"
+        );
+        rt.key(Key::Text("d".into()).into());
+        step(rt);
+        ensure!(
+            rt.find("review-draft-edit/1").is_some() && rt.find("review-draft-edit/0").is_none(),
+            "Returning from a source should select that draft, even when it is not the newest"
+        );
+        screenshot(rt, &dir.join("review-drafts-return-to-source.png"))?;
+        rt.key(Key::Up.into());
+        step(rt);
         ensure!(rt.find("review-draft-filter").is_none());
         rt.key(Key::Text("/".into()).into());
         step(rt);

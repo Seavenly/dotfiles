@@ -12,7 +12,7 @@ use crate::{
     ui::{button, color, divider, font, label},
 };
 
-fn row_key(index: usize) -> String {
+pub(super) fn row_key(index: usize) -> String {
     format!("review-draft-row/{index}")
 }
 

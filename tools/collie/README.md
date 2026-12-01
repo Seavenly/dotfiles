@@ -1392,8 +1392,9 @@ Press **D** in the diff to open **Drafts**. A question can reopen its original
 Claude or Codex conversation and reveal its code, even if the conversation
 has moved to another terminal. Use **Up/Down** to choose a draft and **Enter**
 to open it. Use **E** to edit, **O** to go to its source, and **Y** to copy it
-with context. **P** prepares a saved question in its original conversation.
-Press **Enter** in the agent terminal to send it. Press **/** to filter by
+with context. When you return to Drafts from the source or agent, the same
+draft stays selected. **P** prepares a saved question in its original
+conversation. Press **Enter** in the agent terminal to send it. Press **/** to filter by
 file, quote, note, type, or conversation.
 Use **Drafts** or **Command-Shift-D** in the report to return to an existing
 comment.

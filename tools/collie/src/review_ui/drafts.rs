@@ -271,6 +271,35 @@ pub(super) struct Panel {
     filter: Option<TextEdit>,
 }
 
+pub(super) struct SourcePosition {
+    scope: String,
+    report: Option<String>,
+    anchor: Anchor,
+}
+
+impl SourcePosition {
+    fn capture(s: &State, anchor: &Anchor) -> Option<Self> {
+        let panel = s.review.draft_panel.as_ref()?;
+        match &panel.page {
+            Page::List => {}
+            Page::Editor(editor) if editor.from_list => {}
+            _ => return None,
+        }
+        Some(Self {
+            scope: s.review.draft_scope()?.key.into_owned(),
+            report: selected_report(s).map(str::to_owned),
+            anchor: anchor.clone(),
+        })
+    }
+
+    fn close_panel(s: &mut State, position: Option<Self>) {
+        if let Some(position) = position {
+            s.review.draft_source_position = Some(position);
+        }
+        s.review.draft_panel = None;
+    }
+}
+
 pub(super) fn report_scope(id: &str) -> String {
     format!("report/{id}")
 }
@@ -476,15 +505,31 @@ fn origin(s: &State, tx: &Tx) -> String {
 }
 
 pub(crate) fn list(s: &mut State, tx: &mut Tx) {
-    if s.review.draft_scope().is_none() {
+    let Some(scope) = s.review.draft_scope() else {
         return;
-    }
+    };
+    let report = selected_report(s);
+    let selected = s
+        .review
+        .draft_source_position
+        .as_ref()
+        .filter(|position| position.scope == scope.key && position.report.as_deref() == report)
+        .and_then(|position| {
+            s.command
+                .review_drafts()
+                .for_review(&s.review, report)
+                .position(|note| note.anchor == position.anchor)
+        })
+        .unwrap_or(0);
     s.review.draft_panel = Some(Panel {
         page: Page::List,
         origin: origin(s, tx),
-        selected: 0,
+        selected,
         filter: None,
     });
+    if selected > 0 {
+        tx.scroll_into_view_in(LIST, list_view::row_key(selected));
+    }
     tx.focus_when_shown(LIST, false);
 }
 
@@ -715,6 +760,9 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
     } else {
         return;
     };
+    let mut position = matches!(action, Save::PrepareQuestion)
+        .then(|| SourcePosition::capture(s, &anchor))
+        .flatten();
     let body = body.to_owned();
     let kind = *kind;
     let previous = saved.get(&anchor);
@@ -776,10 +824,13 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
         conversation: (kind == Kind::Question).then_some(conversation).flatten(),
         code_fingerprint,
     };
+    if let Some(position) = &mut position {
+        position.anchor.pr.clone_from(&note.anchor.pr);
+    }
     CommandView::write_review_draft(s, anchor, Some(note));
     s.review.draft_revision = s.review.draft_revision.wrapping_add(1);
     if matches!(action, Save::PrepareQuestion) {
-        s.review.draft_panel = None;
+        SourcePosition::close_panel(s, position);
     } else {
         if from_list && let Some(panel) = &mut s.review.draft_panel {
             panel.selected = 0;
@@ -948,16 +999,17 @@ fn reveal_code(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
 }
 
 fn jump(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
+    let position = SourcePosition::capture(s, anchor);
     #[cfg(target_os = "macos")]
     if reveal_report(s, anchor, tx) {
-        s.review.draft_panel = None;
+        SourcePosition::close_panel(s, position);
         crate::local_html::focus_returned_report(s, tx);
         return true;
     }
     if !reveal_code(s, anchor, tx) {
         return false;
     }
-    s.review.draft_panel = None;
+    SourcePosition::close_panel(s, position);
     tx.focus_when_shown(diff::SCROLL, true);
     true
 }
@@ -1016,12 +1068,13 @@ fn open_conversation(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
     else {
         return;
     };
+    let position = SourcePosition::capture(s, anchor);
     s.rebind_local_review_conversation(&owner, &target);
     if !s.select_review_conversation(&owner) {
         return;
     }
     show_source(s, anchor, tx);
-    s.review.draft_panel = None;
+    SourcePosition::close_panel(s, position);
     if let Some(route) = s.review_agent_route() {
         tx.focus_when_shown(agent::input_key(route), true);
     } else {
@@ -1053,9 +1106,10 @@ fn resume_conversation(s: &mut State, anchor: &Anchor, archived_at: u64, tx: &mu
     if archived_conversation(s, &owner) != Some(archived_at) {
         return;
     }
+    let position = SourcePosition::capture(s, anchor);
     show_source(s, anchor, tx);
     if s.resume_review_agent(&owner, archived_at, tx) {
-        s.review.draft_panel = None;
+        SourcePosition::close_panel(s, position);
         tx.focus_when_shown(diff::SCROLL, true);
     }
 }
