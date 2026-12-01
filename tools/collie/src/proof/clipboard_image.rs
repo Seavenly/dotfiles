@@ -86,7 +86,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()
     clipboard.set_content(ClipboardContent::default().with_image(png));
     rt.key(terminal_control_key('v'));
     wait(rt, |s| {
-        terminal_has(s, &first, "rune-image-") && terminal_has(s, &first, ".png")
+        terminal_has(s, &first, "collie-image-") && terminal_has(s, &first, ".png")
     })
     .context("Ctrl-V should paste the staged host path into its original terminal")?;
     let first_path_count = rt
@@ -96,7 +96,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()
         .as_ref()
         .context("First terminal")?
         .contents()
-        .matches("rune-image-")
+        .matches("collie-image-")
         .count();
     ensure!(first_path_count == 1);
 
@@ -131,7 +131,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()
                     entry
                         .file_name()
                         .to_string_lossy()
-                        .starts_with("rune-image-")
+                        .starts_with("collie-image-")
                 })
                 .count()
                 == 2
@@ -140,7 +140,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()
     for _ in 0..14 {
         step(rt);
         ensure!(
-            !terminal_has(&rt.state, &second, "rune-image-"),
+            !terminal_has(&rt.state, &second, "collie-image-"),
             "A completed paste went to the replacement terminal"
         );
         std::thread::sleep(Duration::from_millis(20));
@@ -154,7 +154,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()
             .as_ref()
             .context("Returning to first terminal")?
             .contents()
-            .matches("rune-image-")
+            .matches("collie-image-")
             .count()
             == first_path_count,
         "A completed paste wrote into a terminal the user had left"
@@ -178,7 +178,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()
                 && frame
                     .contents()
                     .replace('\n', "")
-                    .matches("rune-image-")
+                    .matches("collie-image-")
                     .count()
                     == first_path_count + 1
         })

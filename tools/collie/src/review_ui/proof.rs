@@ -4955,7 +4955,7 @@ fn prove_review_clipboard_image(rt: &mut Runtime<State>) -> Result<()> {
             .and_then(|result| result.as_ref().ok())
             .is_some_and(|frame| {
                 let contents = frame.contents().replace('\n', "");
-                contents.contains("rune-image-") && contents.contains(".png")
+                contents.contains("collie-image-") && contents.contains(".png")
             })
     };
     tap(rt, "show-review")?;

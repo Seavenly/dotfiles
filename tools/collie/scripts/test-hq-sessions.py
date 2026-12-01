@@ -117,7 +117,7 @@ def verify_clipboard_images(root, binary, rpc, origin, token, proof_env, gate):
                    env=dict(proof_env, COLLIE_CLIPBOARD_IMAGE_PROOF=scenario),
                    check=True, timeout=35)
     assert not staged.exists() and unrelated.read_text() == "Leave this alone."
-    assert all(path.read_bytes() == png for path in directory.glob("rune-image-*.png"))
+    assert all(path.read_bytes() == png for path in directory.glob("collie-image-*.png"))
     print("PASS HQ accepts clipboard PNGs only for live Rex terminals, verifies authorization and prunes its expired files")
 
 

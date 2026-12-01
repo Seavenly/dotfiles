@@ -1028,7 +1028,12 @@ impl ImageDestination {
                 && file
                     .file_name()
                     .and_then(|name| name.to_str())
-                    .and_then(|name| name.strip_prefix("rune-image-")?.strip_suffix(".png"))
+                    // HQ names them collie-image-; an HQ from before the rename, rune-image-.
+                    .and_then(|name| {
+                        name.strip_prefix("collie-image-")
+                            .or_else(|| name.strip_prefix("rune-image-"))?
+                            .strip_suffix(".png")
+                    })
                     .is_some_and(
                         |id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
                     ),
