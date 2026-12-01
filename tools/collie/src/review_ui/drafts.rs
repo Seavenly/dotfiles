@@ -19,6 +19,7 @@ use crate::{
 
 use super::{Detail, agent, diff};
 
+mod batch;
 mod code_match;
 mod excerpt;
 mod list_view;
@@ -240,6 +241,7 @@ impl Notes {
 
 enum Page {
     List,
+    Batch(batch::Preview),
     Editor(Box<Editor>),
     Move(Box<Relocation>),
 }
@@ -269,6 +271,7 @@ pub(super) struct Panel {
     origin: String,
     selected: usize,
     filter: Option<TextEdit>,
+    marked: Vec<Anchor>,
 }
 
 pub(super) struct SourcePosition {
@@ -281,7 +284,7 @@ impl SourcePosition {
     fn capture(s: &State, anchor: &Anchor) -> Option<Self> {
         let panel = s.review.draft_panel.as_ref()?;
         match &panel.page {
-            Page::List => {}
+            Page::List | Page::Batch(_) => {}
             Page::Editor(editor) if editor.from_list => {}
             _ => return None,
         }
@@ -526,6 +529,7 @@ pub(crate) fn list(s: &mut State, tx: &mut Tx) {
         origin: origin(s, tx),
         selected,
         filter: None,
+        marked: Vec::new(),
     });
     if selected > 0 {
         tx.scroll_into_view_in(LIST, list_view::row_key(selected));
@@ -625,9 +629,9 @@ fn open_editor(
     } else {
         note.map_or(Kind::default(), |note| note.kind)
     };
-    let (origin, selected, filter) = s.review.draft_panel.take().map_or_else(
-        || (origin(s, tx), 0, None),
-        |panel| (panel.origin, panel.selected, panel.filter),
+    let (origin, selected, filter, marked) = s.review.draft_panel.take().map_or_else(
+        || (origin(s, tx), 0, None, Vec::new()),
+        |panel| (panel.origin, panel.selected, panel.filter, panel.marked),
     );
     s.review.draft_panel = Some(Panel {
         page: Page::Editor(Box::new(Editor {
@@ -641,6 +645,7 @@ fn open_editor(
         origin,
         selected,
         filter,
+        marked,
     });
     tx.focus_when_shown(INPUT, false);
 }
@@ -660,7 +665,7 @@ fn close(s: &mut State, tx: &mut Tx) {
     };
     let return_to_list = match &panel.page {
         Page::Editor(editor) => editor.from_list,
-        Page::Move(_) => true,
+        Page::Move(_) | Page::Batch(_) => true,
         Page::List => false,
     };
     if return_to_list {
@@ -672,6 +677,7 @@ fn close(s: &mut State, tx: &mut Tx) {
             origin: panel.origin,
             selected,
             filter: panel.filter,
+            marked: panel.marked,
         });
         tx.focus_when_shown(LIST, false);
     } else {
@@ -916,7 +922,7 @@ fn prepare(
     tx.focus_when_shown(agent::input_key(&route), false);
     crate::command_ui::navigation::set_feedback(
         s,
-        "Question ready in the agent terminal. Press Enter there to send.".into(),
+        "Draft ready in the agent terminal. Press Enter there to send.".into(),
         tx,
     );
     None
@@ -935,6 +941,9 @@ fn delete(s: &mut State, tx: &mut Tx) {
     let removed_marker = !editor.from_list && origin.starts_with("diff-draft-");
     if removed_marker {
         *origin = diff::SCROLL.into();
+    }
+    if let Some(panel) = &mut s.review.draft_panel {
+        panel.marked.retain(|marked| marked != &anchor);
     }
     CommandView::write_review_draft(s, anchor, None);
     s.review.draft_revision = s.review.draft_revision.wrapping_add(1);
@@ -1330,21 +1339,9 @@ pub(crate) fn view(s: &State, height: f32) -> Option<El> {
         Page::List => (
             "Review drafts",
             list_view::view(s, panel),
-            row()
-                .gap(7.0)
-                .children((count(s) > 0).then(|| {
-                    row()
-                        .items_center()
-                        .gap(8.0)
-                        .child(label("/ Filter   ↑↓ Select   E Edit   O Source   Y Copy"))
-                        .child(button(
-                            "review-draft-copy-all",
-                            "Copy all",
-                            copy_review_notes,
-                        ))
-                }))
-                .child(button("review-draft-close", "Done", close)),
+            list_view::footer(s, panel),
         ),
+        Page::Batch(preview) => batch::view(preview),
         Page::Move(movement) => {
             let available = can_confirm_move(s, movement);
             let mut content = col()

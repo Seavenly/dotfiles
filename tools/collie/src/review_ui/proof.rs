@@ -2686,6 +2686,114 @@ fn prove_saved_line_or_hunk_question(
     Ok(())
 }
 
+fn prove_question_batch(
+    rt: &mut Runtime<State>,
+    dir: &Path,
+    provider: &str,
+    original: &Target,
+    selected_prompt: &str,
+) -> Result<()> {
+    rt.update(|_, tx| {
+        tx.clear_text_selection();
+        tx.focus(super::diff::SCROLL, true);
+    });
+    rt.key(Key::Text("a".into()).into());
+    step(rt);
+    let new_prompt = format!("BATCH_QUESTION_{provider}");
+    rt.paste(&new_prompt);
+    tap(rt, "review-draft-save")?;
+    rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+    rt.key(Key::Text("d".into()).into());
+    step(rt);
+    tap(rt, "review-draft-row/0")?;
+    rt.key(Key::Text(" ".into()).into());
+    step(rt);
+    rt.key(Key::Down.into());
+    step(rt);
+    rt.key(Key::Text(" ".into()).into());
+    step(rt);
+    rt.key(Key::Text("p".into()).into());
+    step(rt);
+    ensure!(
+        rt.find("review-draft-batch-prepare").is_some(),
+        "P should preview both marked questions before preparing anything"
+    );
+    ensure!(!preview_contains(
+        &rt.state.snapshot.review.agent,
+        &new_prompt
+    ));
+    let viewport = rt.window_viewport();
+    crate::proof::laptop_scale(rt, true);
+    crate::proof::visible_controls(
+        rt,
+        &["review-draft-batch-prepare", "review-draft-batch-back"],
+    )?;
+    screenshot(
+        rt,
+        &dir.join(format!("review-question-batch-{provider}.png")),
+    )?;
+    let mut previous_archive = None;
+    rt.update(|s, _| {
+        let agent = s
+            .attention
+            .agents
+            .iter_mut()
+            .find(|agent| &agent.target == original)
+            .expect("Original conversation for the batch");
+        previous_archive = agent.archived_at.replace(1);
+    });
+    tap(rt, "review-draft-batch-prepare")?;
+    ensure!(
+        super::drafts::open(&rt.state)
+            && rt.elements().iter().any(|element| {
+                element.text.as_deref() == Some("A selected conversation is disconnected.")
+            })
+            && !preview_contains(&rt.state.snapshot.review.agent, &new_prompt),
+        "A conversation archived between preview and prepare must keep the draft local"
+    );
+    rt.update(|s, _| {
+        s.attention
+            .agents
+            .iter_mut()
+            .find(|agent| &agent.target == original)
+            .expect("Archived conversation for the batch")
+            .archived_at = previous_archive;
+    });
+    step(rt);
+    tap(rt, "review-draft-batch-prepare")?;
+    ensure!(
+        !super::drafts::open(&rt.state)
+            && rt
+                .state
+                .review_agent_route()
+                .is_some_and(|route| &route.target == original)
+            && !preview_contains(&rt.state.snapshot.review.agent, &new_prompt),
+        "Preparing both should keep the exact conversation and wait for Enter"
+    );
+    rt.key(Key::Enter.into());
+    wait(rt, |s| {
+        preview_contents(&s.snapshot.review.agent).is_some_and(|frame| {
+            let frame = frame.split_whitespace().collect::<String>();
+            frame.contains(&format!("1.{new_prompt}"))
+                && frame.contains(&format!("2.{selected_prompt}"))
+                && frame.contains("file-1199.txt:1(new)")
+        })
+    })
+    .context("Both questions and their code should appear together after Enter")?;
+    crate::proof::laptop_scale(rt, false);
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
+    rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+    rt.key(Key::Text("d".into()).into());
+    step(rt);
+    tap(rt, "review-draft-row/0")?;
+    tap(rt, "review-draft-edit/0")?;
+    tap(rt, "review-draft-delete")?;
+    tap(rt, "review-draft-close")?;
+    println!("PASS marked questions for {provider} preview together and wait for Enter");
+    Ok(())
+}
+
 fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     use collie::{
         backend::Target,
@@ -2800,6 +2908,7 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "PASS a saved code question prepares by keyboard for {} and sends only after Enter",
         fixture.provider
     );
+    prove_question_batch(rt, dir, &fixture.provider, original, &selected_prompt)?;
     rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
     rt.key(Key::Text("d".into()).into());
     step(rt);

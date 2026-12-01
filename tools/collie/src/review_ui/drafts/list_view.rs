@@ -1,9 +1,10 @@
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
 
 use super::{
-    Anchor, Excerpt, FILTER, LIST, Note, Panel, archived_conversation, count, current_anchor,
-    current_source, draft_preview, earlier_source, edit, find_draft, jump, move_draft,
-    open_conversation, prepare_saved, resume_conversation, selected_report,
+    Anchor, Excerpt, FILTER, LIST, Note, Panel, archived_conversation, batch, close,
+    copy_review_notes, count, current_anchor, current_source, draft_preview, earlier_source, edit,
+    find_draft, jump, move_draft, open_conversation, prepare_saved, resume_conversation,
+    selected_report,
 };
 use crate::{
     State,
@@ -69,6 +70,7 @@ fn activate_list(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(key) => {
             let action = match key.as_str() {
                 "e" => ListKey::Edit,
+                " " => ListKey::Mark,
                 "o" => ListKey::Source,
                 "p" => ListKey::Prepare,
                 "y" => ListKey::Copy,
@@ -87,6 +89,7 @@ enum ListKey {
     Down,
     Enter,
     Edit,
+    Mark,
     Source,
     Prepare,
     Copy,
@@ -172,8 +175,16 @@ fn run_action(s: &mut State, note: Note, action: ListKey, tx: &mut Tx) -> bool {
         }
         ListKey::Edit => edit(s, note.anchor, true, tx),
         ListKey::Source => source(s, anchor, tx),
-        ListKey::Prepare if connected(s, &note) => prepare_saved(s, note.anchor, tx),
-        ListKey::Prepare => return false,
+        ListKey::Mark => return batch::toggle(s, anchor, tx),
+        ListKey::Prepare => {
+            if batch::preview(s, tx) {
+                return true;
+            }
+            if !connected(s, &note) {
+                return false;
+            }
+            prepare_saved(s, note.anchor, tx);
+        }
         ListKey::Copy => copy(tx, &clipboard(&note)),
         ListKey::Resume => {
             let Some(archived_at) = archive(s, &note) else {
@@ -358,10 +369,27 @@ fn actions(s: &State, note: &Note, index: usize) -> El {
             .disabled(s.hq_worker.is_none()),
         );
     }
+    if let Some(panel) = &s.review.draft_panel {
+        let marked = panel.marked.contains(anchor);
+        if marked || (count(s) > 1 && batch::can_mark(s, note)) {
+            let anchor = anchor.clone();
+            controls = controls.child(
+                button(
+                    &format!("review-draft-batch-mark/{index}"),
+                    if marked { "Unmark" } else { "Mark" },
+                    move |s, tx| {
+                        batch::toggle(s, &anchor, tx);
+                        tx.focus_when_shown(LIST, tx.by_keys());
+                    },
+                )
+                .shortcut_hint("Space"),
+            );
+        }
+    }
     controls
 }
 
-fn entry(s: &State, note: &Note, index: usize, selected: bool) -> El {
+fn entry(s: &State, note: &Note, index: usize, selected: bool, marked: bool) -> El {
     let heading = note.heading();
     let body = draft_preview(&note.body, 320);
     let destination = note.conversation.as_ref().map(|conversation| {
@@ -377,7 +405,11 @@ fn entry(s: &State, note: &Note, index: usize, selected: bool) -> El {
     col()
         .key(row_key(index))
         .role("option")
-        .label(format!("{heading}, {body}"))
+        .label(if marked {
+            format!("Marked for agent, {heading}, {body}")
+        } else {
+            format!("{heading}, {body}")
+        })
         .focus_selected(selected)
         .w_full()
         .min_w(0.0)
@@ -413,7 +445,8 @@ fn entry(s: &State, note: &Note, index: usize, selected: bool) -> El {
                 .children(
                     (!current_source(s, &note.anchor))
                         .then(|| label(earlier_source(&note.anchor)).wrap()),
-                ),
+                )
+                .children(marked.then(|| label("Marked").color(color(theme::LINK)))),
         )
         .child(
             text(body)
@@ -426,6 +459,30 @@ fn entry(s: &State, note: &Note, index: usize, selected: bool) -> El {
                 .key(format!("review-draft-destination/{index}"))
                 .wrap()
         }))
+}
+
+pub(super) fn footer(s: &State, panel: &Panel) -> El {
+    let mut actions = row().items_center().flex_wrap().gap(7.0);
+    if panel.marked.is_empty() && count(s) > 0 {
+        actions = actions
+            .child(label("/ Filter   ↑↓ Select   E Edit   O Source   Y Copy"))
+            .child(button(
+                "review-draft-copy-all",
+                "Copy all",
+                copy_review_notes,
+            ));
+    } else if !panel.marked.is_empty() {
+        let title = format!("Preview {}", panel.marked.len());
+        actions = actions
+            .child(button("review-draft-batch-clear", "Clear", batch::clear))
+            .child(
+                button("review-draft-batch-preview", &title, |s, tx| {
+                    batch::preview(s, tx);
+                })
+                .shortcut_hint("P"),
+            );
+    }
+    actions.child(button("review-draft-close", "Done", close))
 }
 
 pub(super) fn view(s: &State, panel: &Panel) -> El {
@@ -460,12 +517,16 @@ pub(super) fn view(s: &State, panel: &Panel) -> El {
         };
         list.child(label(message).wrap().padding(6.0))
     } else {
-        list.active_descendant(row_key(selected)).children(
-            notes
-                .iter()
-                .enumerate()
-                .map(|(index, note)| entry(s, note, index, index == selected)),
-        )
+        list.active_descendant(row_key(selected))
+            .children(notes.iter().enumerate().map(|(index, note)| {
+                entry(
+                    s,
+                    note,
+                    index,
+                    index == selected,
+                    panel.marked.contains(&note.anchor),
+                )
+            }))
     };
     col()
         .w_full()

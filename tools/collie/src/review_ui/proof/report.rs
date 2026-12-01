@@ -1951,6 +1951,26 @@ fn prove_report_browser_chain(
                 && rt.find("review-draft-input").is_none(),
             "Overlapping marks should open the list so the user can pick either note"
         );
+        tap(rt, "review-draft-row/0")?;
+        rt.key(Key::Text(" ".into()).into());
+        step(rt);
+        rt.key(Key::Down.into());
+        step(rt);
+        rt.key(Key::Text(" ".into()).into());
+        step(rt);
+        rt.key(Key::Text("p".into()).into());
+        step(rt);
+        ensure!(
+            covered()
+                && rt.find("review-draft-batch-prepare").is_some()
+                && has_text(rt, quote)
+                && has_text(rt, another_quote)
+                && !preview_contains(&rt.state.snapshot.review.agent, another_comment),
+            "A batch of current report notes should preview the exact quotations with the web view covered"
+        );
+        tap(rt, "review-draft-batch-back")?;
+        tap(rt, "review-draft-batch-clear")?;
+        tap(rt, "review-draft-row/0")?;
         tap(rt, "review-draft-edit/0")?;
         tap(rt, "review-draft-delete")?;
         tap(rt, "review-draft-close")?;
