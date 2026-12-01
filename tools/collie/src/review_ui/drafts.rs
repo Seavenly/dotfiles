@@ -29,6 +29,7 @@ pub(crate) use excerpt::report_selection;
 pub(super) use excerpt::{code_at, code_selection, context_line, open_excerpt};
 use list_view::listed_notes;
 pub(super) use quote::CodeQuote;
+pub(super) use quote::KEY as SAVED_CODE_QUOTE;
 
 const MAX_DRAFTS: usize = 128;
 const MAX_BODY: usize = 4096;

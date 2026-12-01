@@ -379,7 +379,7 @@ fn line_content(
     ink: &str,
     fit: Fit,
     syntax: impl Iterator<Item = Span>,
-    quote: impl Iterator<Item = Span>,
+    quote: Option<rune::TextHighlight>,
 ) -> El {
     let end = line.text.floor_char_boundary(8192);
     let content = if end < line.text.len() {
@@ -403,8 +403,7 @@ fn line_content(
         };
         spans.push(Span::new(change.start, change.end.min(end)).bg(color(tint), 0.5));
     }
-    spans.extend(quote);
-    let text = text.spans(spans);
+    let text = text.spans(spans).text_highlights(quote);
     match fit {
         Fit::Wrap => text.wrap(),
         Fit::Clip => text.truncate(),
@@ -415,6 +414,32 @@ fn line_content(
 pub(super) fn code_text_key(r: &ReviewState, file: usize, index: usize, old: bool) -> String {
     let side = if old { "old" } else { "new" };
     format!("diff-code/{}/{file}/{index}/{side}", r.patch_revision)
+}
+
+fn code_cell(
+    line: &Line,
+    fit: Fit,
+    syntax: impl Iterator<Item = Span>,
+    quote: Option<rune::TextHighlight>,
+    key: String,
+) -> El {
+    // Pan only the quoted split cell. Give it a code-sized child so Rune can
+    // measure its scrollable extent without changing the surrounding row.
+    let pan = fit == Fit::Clip && quote.is_some();
+    let fit = if pan { Fit::Scroll } else { fit };
+    let code = code_menu(line_content(line, theme::TEXT, fit, syntax, quote), key);
+    if !pan {
+        return code;
+    }
+    let end = line.text.floor_char_boundary(8192);
+    let (width, height) = rune::text::measure(&line.text[..end], &[], crate::ui::mono(), None);
+    col()
+        .w(0.0)
+        .grow(1.0)
+        .min_w(0.0)
+        .scroll_x()
+        .scroll_margin(8.0)
+        .child(row().size(width + 16.0, height).child(code.w_full()))
 }
 
 fn code_menu(element: El, key: String) -> El {
@@ -508,18 +533,11 @@ fn split_cell(
             .color(color(theme::MUTED))
             .w(LINE_SIGN_WIDTH),
     )
-    .child(code_menu(
-        line_content(
-            line,
-            theme::TEXT,
-            if r.display.wrap_lines {
-                Fit::Wrap
-            } else {
-                Fit::Clip
-            },
-            r.syntax.spans((r.patch_revision, address.index()), index),
-            r.code_quote.paint(address.index(), line, old, false),
-        ),
+    .child(code_cell(
+        line,
+        fit(r),
+        r.syntax.spans((r.patch_revision, address.index()), index),
+        r.code_quote.paint(address.index(), line, old, false),
         code_text_key(r, address.index(), index, old),
     ))
     .children(marks.into_iter().flatten())
@@ -668,7 +686,7 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
             theme::LINK,
             fit(r),
             std::iter::empty(),
-            std::iter::empty(),
+            None,
         ))
         .children(
             (line.kind == Kind::Hunk && address.has_hunk_draft(s, i)).then(|| {
@@ -698,15 +716,12 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
                     .color(color(theme::MUTED))
                     .w(LINE_SIGN_WIDTH),
             )
-            .child(code_menu(
-                line_content(
-                    line,
-                    theme::TEXT,
-                    fit(r),
-                    r.syntax.spans((r.patch_revision, file_index), i),
-                    r.code_quote
-                        .paint(file_index, line, line.new.is_none(), true),
-                ),
+            .child(code_cell(
+                line,
+                fit(r),
+                r.syntax.spans((r.patch_revision, file_index), i),
+                r.code_quote
+                    .paint(file_index, line, line.new.is_none(), true),
                 code_text_key(r, file_index, i, line.new.is_none()),
             ))
             .children(question(i))
@@ -726,6 +741,22 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
                 .children(new_note)
         }
     }
+}
+
+pub(super) fn reveal_code_quote(
+    r: &ReviewState,
+    file: usize,
+    row: &str,
+    line: &Line,
+    tx: &mut Tx,
+) -> bool {
+    if !r.code_quote.primary_in(file, line) {
+        return false;
+    }
+    // Mount the virtual row before Rune looks for the mark inside its code cell.
+    tx.scroll_into_view_in(SCROLL, row);
+    tx.scroll_center_in_instant(SCROLL, drafts::SAVED_CODE_QUOTE);
+    true
 }
 
 pub(super) fn diff_key(file: usize, index: usize) -> String {
@@ -929,14 +960,11 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &De
         }
     };
     let code = |old| {
-        code_menu(
-            line_content(
-                line,
-                theme::TEXT,
-                fit(r),
-                std::iter::empty(),
-                r.code_quote.paint(file, line, old, !r.split()),
-            ),
+        code_cell(
+            line,
+            fit(r),
+            std::iter::empty(),
+            r.code_quote.paint(file, line, old, !r.split()),
             context_code_key(r, file, gap, new_number, old),
         )
     };
@@ -1420,6 +1448,7 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
             .key(SCROLL)
             .focusable(true)
             .label("Diff text")
+            .scroll_margin(8.0)
             .selection_group(true)
             .on_selection_change(|s: &mut State, change, tx| {
                 if !change.started() || !s.review.code_quote.reset() {

@@ -1009,9 +1009,23 @@ impl ReviewState {
 
     fn reveal(&self, tx: &mut Tx) {
         if let (Some(file), Some(line)) = (self.file(), self.highlight) {
-            self.align_line(file, line, tx);
+            let row = diff_key(self.file, file.row(line, self.split()));
+            if !file
+                .lines
+                .get(line)
+                .is_some_and(|line| diff::reveal_code_quote(self, self.file, &row, line, tx))
+            {
+                self.align_line(file, line, tx);
+            }
         } else if let Some(cursor) = self.context_cursor() {
-            tx.scroll_into_view_in(diff::SCROLL, cursor.key());
+            let row = cursor.key();
+            if !self
+                .gaps
+                .line_by_number(cursor.file, cursor.gap, cursor.number)
+                .is_some_and(|line| diff::reveal_code_quote(self, cursor.file, &row, line, tx))
+            {
+                tx.scroll_into_view_in(diff::SCROLL, row);
+            }
         }
     }
 

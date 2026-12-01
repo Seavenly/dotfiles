@@ -230,10 +230,23 @@ fn request_lines(
     }
 }
 
+fn align_revealed(r: &super::ReviewState, cursor: Cursor, tx: &mut Tx) {
+    let row = cursor.key();
+    if !r
+        .gaps
+        .line_by_number(cursor.file, cursor.gap, cursor.number)
+        .is_some_and(|line| diff::reveal_code_quote(r, cursor.file, &row, line, tx))
+    {
+        tx.scroll_key_to(row, 0.0);
+    }
+}
+
 pub(super) fn reveal(s: &mut State, file: usize, gap: usize, number: u32, tx: &mut Tx) {
     let r = &s.review;
     if r.gaps.line_by_number(file, gap, number).is_some() {
-        tx.scroll_key_to(diff::context_line_key(file, gap, number), 0.0);
+        let cursor = Cursor { file, gap, number };
+        align_revealed(r, cursor, tx);
+        s.review.gaps.cursor = Some(cursor);
         return;
     }
     let Some(spec) = r
@@ -348,7 +361,7 @@ pub(super) fn receive(
                 let cursor = Cursor { file, gap, number };
                 r.highlight = None;
                 r.gaps.cursor = Some(cursor);
-                tx.scroll_key_to(cursor.key(), 0.0);
+                align_revealed(r, cursor, tx);
             } else {
                 r.message = Some("Expand more unchanged lines to see this draft’s source.".into());
             }

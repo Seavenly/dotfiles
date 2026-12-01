@@ -5995,6 +5995,133 @@ fn prove_multiline_quote(rt: &mut Runtime<State>, dir: &Path, file: usize) -> Re
     Ok(())
 }
 
+fn prove_long_code_quote(rt: &mut Runtime<State>, dir: &Path, file: usize) -> Result<()> {
+    let display = rt.state.review.display;
+    rt.update(|s, tx| {
+        s.review.display.layout = super::Layout::Stacked;
+        s.review.display.wrap_lines = false;
+        s.review.select_file(file, tx);
+    });
+    step(rt);
+    let (key, range, quote, left, right) = {
+        let (index, line) = rt
+            .state
+            .review
+            .patch_file(file)
+            .context("Patch for long quote")?
+            .lines
+            .iter()
+            .enumerate()
+            .find(|(_, line)| line.new == Some(2))
+            .context("Very long added line")?;
+        let body = line.source_text();
+        let quote = "line of Rust documentation";
+        let start = body
+            .rfind(quote)
+            .context("Quote near the end of the line")?;
+        let end = start + quote.len();
+        let width = |end| rune::text::measure(&body[..end], &[], crate::ui::mono(), None).0;
+        (
+            super::diff::code_text_key(&rt.state.review, file, index, false),
+            start..end,
+            quote,
+            width(start),
+            width(end),
+        )
+    };
+    rt.update(|_, tx| {
+        tx.focus(super::diff::SCROLL, true);
+        tx.scroll_to_x(super::diff::SCROLL, left);
+    });
+    step(rt);
+    rt.update(|_, tx| tx.select_text(&key, range.clone()));
+    step(rt);
+    ensure!(rt.selected_text().as_deref() == Some(quote));
+    rt.key(Key::Text("c".into()).into());
+    step(rt);
+    rt.paste("Is this wording intentional at the end of the line?");
+    tap(rt, "review-draft-save")?;
+    rt.update(|_, tx| {
+        tx.clear_text_selection();
+        tx.scroll_to_x(super::diff::SCROLL, 0.0);
+        tx.focus(super::diff::SCROLL, true);
+    });
+    step(rt);
+    let code = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|node| node.key.as_deref() == Some(key.as_str()))
+            .context("Mounted code line")
+    };
+    let before = code(rt)?;
+    ensure!(
+        before.rect[0] + left > before.visible[0] + before.visible[2],
+        "The end of the long line should be outside the viewport before the jump"
+    );
+    rt.key(Key::Text("d".into()).into());
+    step(rt);
+    tap(rt, "review-draft-jump/0")?;
+    let after = code(rt)?;
+    ensure!(
+        after.rect[0] + left >= after.visible[0] - 1.0
+            && after.rect[0] + right <= after.visible[0] + after.visible[2] + 1.0,
+        "Go to source left the quote outside the horizontal viewport: line at {:?}, visible {:?}, quote x={left}..{right}",
+        after.rect,
+        after.visible,
+    );
+    crate::proof::visible_controls(rt, &[super::drafts::SAVED_CODE_QUOTE])?;
+    screenshot(rt, &dir.join("review-long-quote-stacked.png"))?;
+
+    let viewport = rt.window_viewport();
+    crate::proof::laptop_scale(rt, true);
+    rt.set_viewport((1150.0, 640.0), 1.0);
+    rt.update(|s, tx| {
+        s.review.display.layout = super::Layout::Split;
+        super::drafts::list(s, tx);
+    });
+    step(rt);
+    tap(rt, "review-draft-jump/0")?;
+    ensure!(
+        !rt.state.review.display.wrap_lines && rt.state.review.split(),
+        "Revealing the quote should preserve the existing split and wrap choices"
+    );
+    for _ in 0..20 {
+        step(rt);
+    }
+    crate::proof::visible_controls(rt, &[super::drafts::SAVED_CODE_QUOTE])?;
+    let pane = rt
+        .presented(super::diff::SCROLL)
+        .context("Split patch pane")?
+        .0;
+    let mark = rt
+        .elements()
+        .into_iter()
+        .find(|node| node.key.as_deref() == Some(super::drafts::SAVED_CODE_QUOTE))
+        .context("Exact saved quote in split view")?
+        .rect;
+    ensure!(
+        mark[1] >= pane[1] + 4.0 && mark[1] + mark[3] <= pane[1] + pane[3] - 4.0,
+        "The quote must land inside the visible patch and stay there: {mark:?}, {pane:?}"
+    );
+    screenshot(rt, &dir.join("review-long-quote-split-laptop.png"))?;
+    crate::proof::laptop_scale(rt, false);
+    rt.set_viewport(viewport, 1.0);
+    rt.update(super::drafts::list);
+    step(rt);
+    tap(rt, "review-draft-edit/0")?;
+    tap(rt, "review-draft-delete")?;
+    tap(rt, "review-draft-close")?;
+    rt.update(|s, _| {
+        s.review.code_quote.reset();
+        s.review.display = display;
+    });
+    step(rt);
+    println!(
+        "PASS saved code quotes remain visible far across a long line and in clipped split view at laptop scale"
+    );
+    Ok(())
+}
+
 fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     const NOTE_OLD: &str = "Keep the old behavior as a fallback.";
     const NOTE_NEW: &str = "Check rollback when the writer fails.";
@@ -6128,6 +6255,7 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
         tap(rt, "review-draft-delete")?;
         tap(rt, "review-draft-close")?;
         prove_multiline_quote(rt, dir, file)?;
+        prove_long_code_quote(rt, dir, file)?;
         println!(
             "PASS a code selection can be commented on by pointer and keyboard, reopened from its line, found by quote, and copied with source"
         );

@@ -1318,8 +1318,6 @@ They stay out of the Command space list and shell tabs and reopen on the
 same Review item.
 The linked agent and tuicr terminals each have a scrollbar for their own
 output history.
-Collie remembers the file and line you were reading in recent PRs across
-app restarts.
 **Patch options** groups navigation, display, local drafts, and copying in
 one menu. Under Display, choose the code layout, file rail visibility, or
 agent placement directly.
@@ -1401,7 +1399,9 @@ Use **Drafts** or **Command-Shift-D** in the report to return to an existing
 comment.
 **Open Review drafts** in the command palette also works from either view.
 **Go to quote** brings the original highlighted passage back into view in
-the patch or its report page. Older drafts offer **Open report** to return to their source page.
+the patch or its report page. In split view, Collie scrolls the quoted line
+within its own column. Older drafts offer **Open report** to return to their
+source page.
 Current report drafts mark the quoted passages on the page. **Option-click**
 a marked passage to open its saved draft. If marks overlap, Collie opens
 Drafts so you can choose. If the page has changed, the local draft keeps
