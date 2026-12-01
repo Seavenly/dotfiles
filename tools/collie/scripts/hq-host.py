@@ -1966,13 +1966,35 @@ def review_authoring_agents(server, key):
 
 
 def pr_checkout(repositories, git, repo):
+    started = time.monotonic()
     paths, scanning = repositories.for_lookup()
     deadline = time.monotonic() + 6
+    spent = {}
 
     def rank(path):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
+            spent[path] = None
             return None
+        began = time.monotonic()
+        try:
+            return ranked(path, remaining)
+        finally:
+            spent[path] = time.monotonic() - began
+
+    def report(outcome):
+        # Says where a slow lookup spent its time, for a host where it overruns.
+        elapsed = time.monotonic() - started
+        if elapsed >= 1 or outcome != "found":
+            slowest = sorted(((seconds if seconds is not None else float("inf"), Path(path).name)
+                              for path, seconds in spent.items()), reverse=True)[:5]
+            logging.warning("Checkout lookup for %s: %s in %.1fs (index %.1fs, %d projects, %s): %s",
+                            repo, outcome, elapsed, deadline - 6 - started, len(paths),
+                            "scanning" if scanning else "indexed",
+                            ", ".join(f"{name} {'skipped' if seconds == float('inf') else f'{seconds:.1f}s'}"
+                                      for seconds, name in slowest))
+
+    def ranked(path, remaining):
         directory = Path(path)
         # A removed discovered root must not fall through to its parent repository.
         if not (directory / ".git").exists():
@@ -1998,9 +2020,12 @@ def pr_checkout(repositories, git, repo):
                       if result]
     # A checkout found before the deadline is the answer, even if others ran out of time.
     if found:
+        report("found")
         return min(found)[2]
     if time.monotonic() >= deadline:
+        report("timed out")
         raise ValueError("The Rex host's checkout lookup timed out. Try again shortly.")
+    report("not found")
     if scanning:
         raise ValueError("The Rex host is scanning its projects. Try again shortly.")
     raise ValueError(f"{repo} isn't cloned in the Rex host's projects directory.")
@@ -3039,6 +3064,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(launch_agent(self.server.root, self.read_object(), self.server.repos,
                                             split=path.endswith("/split")))
             except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
+                logging.warning("Agent launch refused: %s", error)
                 self.send_json({"message": str(error)}, status=409)
             return
         elif agent_route:

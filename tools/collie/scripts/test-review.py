@@ -1681,7 +1681,9 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         assert "without changing files or posting to GitHub" in prompt
         assert ("Walk me through" if provider == "claude" else "in depth") in prompt
     first_review = json.loads((root / "launched-codex-7.json").read_text())
-    assert first_review["review"] == "sample/alpha#7" and first_review["cwd"] == str(canonical)
+    # macOS reports the temporary folder as /private/var or /var depending on who asks.
+    assert first_review["review"] == "sample/alpha#7" and Path(first_review["cwd"]).resolve() == canonical.resolve(), \
+        first_review["cwd"]
     assert "Do a quick review" in first_review["argv"][-1]
     print("PASS Review launch selects the exact checkout or returns an actionable missing-checkout error")
     print("PASS Review API authorization, response limit, process reopen, concurrent reuse, and stable agent placements")
@@ -1870,7 +1872,7 @@ def verify_my_pr_feedback(root, binary, artifacts, env, host, target, canonical)
     client_env.pop("COLLIE_REVIEW_PROOF")
     subprocess.run([str(binary), "--proof", str(artifacts)], env=client_env, check=True, timeout=30)
     launched = json.loads((root / "launched-claude-2.json").read_text())
-    assert launched["review"] == "sample/alpha#2" and launched["cwd"] == str(canonical)
+    assert launched["review"] == "sample/alpha#2" and Path(launched["cwd"]).resolve() == canonical.resolve()
     prompt = launched["argv"][-1]
     assert "Draft a response to the new feedback" in prompt
     assert "https://github.com/sample/alpha/pull/2" in prompt
@@ -2182,7 +2184,7 @@ def verify_review_intents(root, request, expect_error, canonical):
                     return None
 
             launched = eventually(get_launch)
-            assert launched["cwd"] == str(canonical) and launched["review"] == "sample/alpha#13"
+            assert Path(launched["cwd"]).resolve() == canonical.resolve() and launched["review"] == "sample/alpha#13"
             prompt = launched["argv"][-1]
             assert "https://github.com/sample/alpha/pull/13" in prompt and wording in prompt
             assert "without changing files or posting to GitHub" in prompt
