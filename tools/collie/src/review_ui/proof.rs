@@ -7123,8 +7123,16 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
             "Enter should open the filtered draft on its exact line"
         );
         tap_patch_option(rt, "diff-drafts")?;
+        ensure!(
+            rt.find("review-draft-filter").is_some()
+                && listed(rt, NOTE_NEW)
+                && !listed(rt, NOTE_OLD)
+                && rt.find("review-draft-edit/0").is_some(),
+            "Returning from the source should restore the filter and select its matching draft"
+        );
         rt.key(Key::Text("/".into()).into());
         step(rt);
+        rt.key(crate::proof::app_chord('a'));
         rt.paste("no matching draft");
         rt.key(Key::Enter.into());
         step(rt);
@@ -7136,6 +7144,15 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
                 && listed(rt, NOTE_NEW)
                 && listed(rt, NOTE_OLD),
             "Escape should clear the filter and keep the drafts open"
+        );
+        rt.key(Key::Escape.into());
+        step(rt);
+        tap_patch_option(rt, "diff-drafts")?;
+        ensure!(
+            rt.find("review-draft-filter").is_none()
+                && listed(rt, NOTE_NEW)
+                && listed(rt, NOTE_OLD),
+            "The filter should stay cleared after closing and reopening drafts"
         );
         tap(rt, "review-draft-copy-all")?;
         let together = clipboard

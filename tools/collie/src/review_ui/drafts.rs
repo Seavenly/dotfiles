@@ -368,6 +368,7 @@ pub(super) struct SourcePosition {
     scope: String,
     report: Option<String>,
     anchor: Anchor,
+    filter: Option<String>,
 }
 
 impl SourcePosition {
@@ -382,6 +383,11 @@ impl SourcePosition {
             scope: s.review.draft_scope()?.key.into_owned(),
             report: selected_report(s).map(str::to_owned),
             anchor: anchor.clone(),
+            filter: panel
+                .filter
+                .as_ref()
+                .filter(|input| !input.text.trim().is_empty())
+                .map(|input| input.text.clone()),
         })
     }
 
@@ -603,32 +609,30 @@ pub(crate) fn agent_shortcut(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn list(s: &mut State, tx: &mut Tx) {
+    let position = s.review.draft_source_position.take();
     let Some(scope) = s.review.draft_scope() else {
         return;
     };
     let report = selected_report(s);
-    let selected = s
-        .review
-        .draft_source_position
-        .as_ref()
-        .filter(|position| position.scope == scope.key && position.report.as_deref() == report)
-        .and_then(|position| {
-            s.command
-                .review_drafts()
-                .for_review(&s.review, report)
-                .position(|note| note.anchor == position.anchor)
-        })
-        .unwrap_or(0);
-    s.review.draft_panel = Some(Panel {
+    let mut panel = Panel {
         page: Page::List,
         origin: Origin::capture(s, tx),
-        selected,
+        selected: 0,
         filter: None,
         marked: Vec::new(),
-    });
-    if selected > 0 {
-        tx.scroll_into_view_in(LIST, list_view::row_key(selected));
+    };
+    if let Some(position) = position
+        .filter(|position| position.scope == scope.key && position.report.as_deref() == report)
+    {
+        panel.filter = position.filter.map(|text| TextEdit::new(&text));
+        panel.selected = listed_notes(s, &panel)
+            .position(|note| note.anchor == position.anchor)
+            .unwrap_or(0);
     }
+    if panel.selected > 0 {
+        tx.scroll_into_view_in(LIST, list_view::row_key(panel.selected));
+    }
+    s.review.draft_panel = Some(panel);
     tx.focus_when_shown(LIST, false);
 }
 
