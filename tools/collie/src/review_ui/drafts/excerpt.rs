@@ -76,7 +76,7 @@ impl Excerpt {
         }
     }
 
-    pub(super) fn context(&self, anchor: &Anchor) -> String {
+    pub(in crate::review_ui) fn context(&self, anchor: &Anchor) -> String {
         let source = match self {
             Self::Code { .. } => {
                 pull_url(&anchor.pr).unwrap_or_else(|| "Local Git patch".to_owned())
@@ -228,6 +228,43 @@ fn citation<'a>(s: &'a State, key: &str) -> Option<(LineCitation, &'a FileDiff, 
 
 pub(in crate::review_ui) fn code_at<'a>(s: &'a State, key: &str) -> Option<&'a str> {
     citation(s, key).map(|(_, _, line)| line.source_text())
+}
+
+pub(in crate::review_ui) fn context_line(s: &State, key: &str) -> Option<Anchor> {
+    if s.review.pending || !key.starts_with("diff-context-code/") {
+        return None;
+    }
+    let (first, file, line) = citation(s, key)?;
+    let text = bounded(&line.text, false).unwrap_or_default();
+    let mut segments = BTreeMap::new();
+    if !text.is_empty() && text == line.text && text.len() <= 8192 {
+        segments.insert(
+            file.path.clone(),
+            vec![CodeRange::new(
+                first.old,
+                first.number,
+                0..text.len(),
+                &text,
+            )],
+        );
+    }
+    let bytes = [0, text.len()];
+    Some(Anchor {
+        pr: s.review.draft_scope()?.key.into_owned(),
+        signature: file.signature.clone(),
+        path: first.path,
+        left: first.old,
+        line: first.number,
+        hunk: false,
+        excerpt: Some(Excerpt::Code {
+            text,
+            end: None,
+            bytes,
+            files: BTreeMap::from([(file.path.clone(), file.signature.clone())]),
+            segments,
+            context_revision: s.review.gaps.source_revision().map(str::to_owned),
+        }),
+    })
 }
 
 pub(in crate::review_ui) fn code_selection(s: &State, selection: &TextSelection) -> Option<Anchor> {

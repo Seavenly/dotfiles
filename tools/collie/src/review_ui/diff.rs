@@ -744,6 +744,20 @@ pub(super) fn gap_key(file: usize, index: usize) -> String {
     format!("review-gap/{file}/{index}")
 }
 
+fn expand_context(
+    s: &mut State,
+    tx: &mut Tx,
+    file: usize,
+    gap: usize,
+    take: ContextTake,
+    keyboard: bool,
+) {
+    context_gaps::request(s, file, gap, take, keyboard);
+    if keyboard && s.review.gaps.loading(file, gap) {
+        tx.focus_when_shown(SCROLL, true);
+    }
+}
+
 fn gap_row(s: &State, file_index: usize, index: usize) -> El {
     let r = &s.review;
     let Some(file) = r.patch_file(file_index) else {
@@ -760,10 +774,17 @@ fn gap_row(s: &State, file_index: usize, index: usize) -> El {
             &format!("{}/{suffix}", gap_key(file_index, index)),
             title,
             false,
-            move |s, _| {
-                context_gaps::request(s, file_index, index, take);
-            },
+            move |s, tx| expand_context(s, tx, file_index, index, take, tx.by_keys()),
         )
+        .on_key(move |s: &mut State, event, tx| {
+            if event.key != Key::Enter || event.mods != Default::default() {
+                return false;
+            }
+            if !tx.key_repeat() {
+                expand_context(s, tx, file_index, index, take, true);
+            }
+            true
+        })
         .h(line_height(r) - 2.0)
         .label(help)
         .help(help)
@@ -810,6 +831,65 @@ fn gap_row(s: &State, file_index: usize, index: usize) -> El {
         }))
 }
 
+fn focus_context_gap(s: &State, tx: &mut Tx) -> bool {
+    let r = &s.review;
+    let Some(file) = r
+        .file()
+        .filter(|_| r.gaps.enabled() && !r.gaps.busy() && !r.pending)
+    else {
+        return false;
+    };
+    if r.report_file(r.file)
+        .is_some_and(|scope| !scope.hunks.is_empty())
+    {
+        return false;
+    }
+    let prefix = format!("review-gap/{}/", r.file);
+    let focused = tx.focused().and_then(|key| {
+        key.strip_prefix(&prefix)?
+            .split_once('/')?
+            .0
+            .parse::<usize>()
+            .ok()
+    });
+    let cursor = r.context_cursor();
+    let gaps = || {
+        file.gaps
+            .iter()
+            .enumerate()
+            .filter(|(index, gap)| r.gaps.rows(r.file, *index, **gap).hidden != Some(0))
+    };
+    let next = gaps()
+        .find(|(index, gap)| {
+            if let Some(focused) = focused {
+                *index > focused
+            } else if let Some(cursor) = cursor {
+                *index >= cursor.gap
+            } else {
+                r.highlight.is_none_or(|line| gap.before > line)
+            }
+        })
+        .or_else(|| gaps().next());
+    let Some((index, _)) = next else {
+        return false;
+    };
+    let key = gap_key(r.file, index);
+    tx.scroll_into_view_in(SCROLL, &key);
+    tx.focus_when_shown(format!("{key}/all"), true);
+    true
+}
+
+fn focused_context_key(r: &ReviewState) -> Option<String> {
+    let cursor = r.context_cursor()?;
+    Some(context_code_key(
+        r,
+        cursor.file,
+        cursor.gap,
+        cursor.number,
+        false,
+    ))
+}
+
 pub(super) fn context_code_key(
     r: &ReviewState,
     file: usize,
@@ -827,6 +907,12 @@ pub(super) fn context_code_key(
 fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &Decorations) -> El {
     let r = &s.review;
     let new_number = line.new.expect("unchanged code has a new line number");
+    let highlighted = r.context_cursor()
+        == Some(context_gaps::Cursor {
+            file,
+            gap,
+            number: new_number,
+        });
     let gutter = |number: Option<u32>| {
         text(number.map_or_else(String::new, |line| line.to_string()))
             .font(crate::ui::mono())
@@ -839,7 +925,11 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &De
             .items_start()
             .py(if r.compact_patch { 1.0 } else { 2.0 })
             .px(LINE_PADDING)
-            .fill(color(theme::FIELD));
+            .fill(color(if highlighted {
+                theme::SELECTED
+            } else {
+                theme::FIELD
+            }));
         if split {
             cell.w(0.0).min_w(0.0).grow(1.0)
         } else {
@@ -1451,6 +1541,13 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
                     {
                         return r.update_viewport_file(r.file, visible);
                     }
+                    if let Some(file) = r.file()
+                        && let Some(row) = r.context_position(&r.patch_rows(file))
+                        && visibility.contains_row(r.file, row, &rows)
+                        && let Some(visible) = visibility.visible_file(r.file, rows.clone())
+                    {
+                        return r.update_viewport_file(r.file, visible);
+                    }
                     let Some((file, visible)) = visibility.visible(rows) else {
                         return false;
                     };
@@ -1493,6 +1590,16 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             if !tx.key_repeat() {
                 if hunk {
                     copy_highlight_hunk(s, tx);
+                } else if let Some(anchor) =
+                    focused_context_key(&s.review).and_then(|key| drafts::context_line(s, &key))
+                {
+                    let quote = anchor
+                        .excerpt
+                        .as_ref()
+                        .map(|excerpt| excerpt.context(&anchor));
+                    if let Some(quote) = quote {
+                        clipboard::copy_for_agent(s, tx, quote, "line context");
+                    }
                 } else {
                     copy_highlight_context(s, tx);
                 }
@@ -1525,7 +1632,17 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             "s" if !tx.key_repeat() => super::patch_toolbar::cycle_layout(s, tx),
             "w" if !tx.key_repeat() => super::patch_toolbar::toggle_wrap(s, tx),
             "s" | "w" => (),
-            "y" => clipboard::copy_highlight(s, tx),
+            "x" if !tx.key_repeat() && focus_context_gap(s, tx) => {}
+            "y" => {
+                if let Some(cursor) = s.review.context_cursor()
+                    && let Some(file) = s.review.file()
+                {
+                    tx.copy(format!("{}:{}", file.path, cursor.number));
+                    tx.announce("Copied line location", rune::LiveRegion::Polite);
+                } else {
+                    clipboard::copy_highlight(s, tx);
+                }
+            }
             "g" => return tx.key_repeat() || s.refresh_patch(),
             "u" => return tx.key_repeat() || super::progress::next_unviewed(s, tx),
             "v" => {
@@ -1540,6 +1657,16 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                     s.review.message = Some("Select a working-copy line with Up or Down.".into());
                 }
                 return true;
+            }
+            "a" | "c"
+                if s.review.context_cursor().is_some() && s.review.draft_scope().is_some() =>
+            {
+                if !tx.key_repeat()
+                    && let Some(anchor) =
+                        focused_context_key(&s.review).and_then(|key| drafts::context_line(s, &key))
+                {
+                    drafts::open_excerpt(s, anchor, tx);
+                }
             }
             "a" if s.review.draft_scope().is_some() => {
                 if !tx.key_repeat() {

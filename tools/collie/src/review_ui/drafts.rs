@@ -26,7 +26,7 @@ mod quote;
 pub(crate) use excerpt::Excerpt;
 #[cfg(target_os = "macos")]
 pub(crate) use excerpt::report_selection;
-pub(super) use excerpt::{code_at, code_selection, open_excerpt};
+pub(super) use excerpt::{code_at, code_selection, context_line, open_excerpt};
 use list_view::listed_notes;
 pub(super) use quote::CodeQuote;
 

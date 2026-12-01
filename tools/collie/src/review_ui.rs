@@ -21,7 +21,7 @@ pub(super) mod proof;
 mod queue;
 mod reading_position;
 mod report_scope;
-use report_scope::{PatchRows, ReportFile, ReportFiles};
+use report_scope::{DisplayRow, PatchRows, ReportFile, ReportFiles};
 mod sizing;
 mod status;
 mod syntax;
@@ -979,9 +979,31 @@ impl ReviewState {
         }
     }
 
+    fn context_cursor(&self) -> Option<context_gaps::Cursor> {
+        self.gaps.cursor.filter(|cursor| {
+            self.highlight.is_none()
+                && cursor.file == self.file
+                && self
+                    .report_file(cursor.file)
+                    .is_none_or(|scope| scope.hunks.is_empty())
+                && self
+                    .gaps
+                    .line_by_number(cursor.file, cursor.gap, cursor.number)
+                    .is_some()
+        })
+    }
+
+    fn context_position(&self, rows: &PatchRows) -> Option<usize> {
+        let cursor = self.context_cursor()?;
+        let (tail, offset) = self.gaps.locate(cursor.file, cursor.gap, cursor.number)?;
+        rows.context_position(cursor.gap, tail, offset)
+    }
+
     fn reveal(&self, tx: &mut Tx) {
         if let (Some(file), Some(line)) = (self.file(), self.highlight) {
             self.align_line(file, line, tx);
+        } else if let Some(cursor) = self.context_cursor() {
+            tx.scroll_into_view_in(diff::SCROLL, cursor.key());
         }
     }
 
@@ -1011,7 +1033,7 @@ impl ReviewState {
     }
 
     fn keep_patch_position(&self, line: Option<usize>, tx: &mut Tx) {
-        if self.highlight.is_some() {
+        if self.highlight.is_some() || self.context_cursor().is_some() {
             self.reveal(tx);
         } else if self.has_continuous_files() {
             if let Some((file, line)) = self.file().zip(line) {
@@ -1034,6 +1056,7 @@ impl ReviewState {
             self.file = index;
             self.file_epoch = self.file_epoch.wrapping_add(1);
             self.highlight = None;
+            self.gaps.cursor = None;
             self.code_quote.reset();
             self.thread_preview = None;
             self.local_comments.file_changed();
@@ -1106,30 +1129,58 @@ impl ReviewState {
     }
 
     fn step_line(&mut self, next: bool, tx: &mut Tx) {
+        enum LineCursor {
+            Patch(usize),
+            Context(context_gaps::Cursor),
+        }
+
         let Some(file) = self.file() else { return };
         let split = self.split();
         let rows = self.patch_rows(file);
         if rows.len() == 0 {
             return;
         }
-        let current = self.highlight.map(|line| file.row(line, split));
+        let current = self.context_position(&rows).or_else(|| {
+            self.highlight
+                .map(|line| rows.before(file.row(line, split)))
+        });
         let start = match (current, next) {
-            (Some(row), true) => Some(rows.before(row + 1)),
-            (Some(row), false) => rows.before(row).checked_sub(1),
+            (Some(row), true) => Some(row + 1),
+            (Some(row), false) => row.checked_sub(1),
+            (None, true) if self.visible_rows.start == 0 => Some(0),
             (None, true) => Some(rows.before(self.visible_rows.start).min(rows.len() - 1)),
             (None, false) => Some(rows.before(self.visible_rows.end).saturating_sub(1)),
         };
         let Some(start) = start else { return };
-        let code = |index| file.code_line_at(rows.row(index)?, split);
+        let code = |index| match rows.display(index)? {
+            DisplayRow::Patch(row) => file.code_line_at(row, split).map(LineCursor::Patch),
+            DisplayRow::Context { gap, tail, offset } => {
+                Some(LineCursor::Context(context_gaps::Cursor {
+                    file: self.file,
+                    gap,
+                    number: self.gaps.line(self.file, gap, tail, offset)?.new?,
+                }))
+            }
+            DisplayRow::Gap(_) => None,
+        };
         let next_line = if next {
             (start..rows.len()).find_map(code)
         } else {
             (0..=start).rev().find_map(code)
         };
-        if let Some(line) = next_line {
-            let row = file.row(line, split);
-            self.highlight = Some(line);
-            tx.scroll_into_view_in(diff::SCROLL, diff_key(self.file, row));
+        match next_line {
+            Some(LineCursor::Patch(line)) => {
+                let row = file.row(line, split);
+                self.highlight = Some(line);
+                self.gaps.cursor = None;
+                tx.scroll_into_view_in(diff::SCROLL, diff_key(self.file, row));
+            }
+            Some(LineCursor::Context(cursor)) => {
+                self.highlight = None;
+                self.gaps.cursor = Some(cursor);
+                tx.scroll_into_view_in(diff::SCROLL, cursor.key());
+            }
+            None => {}
         }
     }
 
@@ -1154,6 +1205,7 @@ impl ReviewState {
                 self.select_file(file, tx);
             }
             self.highlight = Some(line);
+            self.gaps.cursor = None;
             self.reveal(tx);
         }
     }

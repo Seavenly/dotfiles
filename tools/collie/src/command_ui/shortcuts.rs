@@ -355,6 +355,7 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                 shortcut("Find in patch", format!("{PRIMARY}F")),
                 shortcut("Jump to a changed file", format!("{PRIMARY}P")),
                 shortcut("Move between code lines", "↑ ↓ in diff"),
+                shortcut("Focus the next collapsed context gap", "X in diff"),
                 shortcut(
                     "Move between hunks or files",
                     "J K for hunks · N P for files",

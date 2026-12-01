@@ -299,6 +299,26 @@ impl PatchRows {
         })
     }
 
+    pub(super) fn context_position(
+        &self,
+        index: usize,
+        tail: bool,
+        offset: usize,
+    ) -> Option<usize> {
+        let position = self
+            .gaps
+            .binary_search_by_key(&index, |gap| gap.rows.gap)
+            .ok()?;
+        let gap = &self.gaps[position];
+        if tail {
+            (offset < gap.rows.back).then_some(
+                gap.start + gap.rows.front + usize::from(gap.rows.hidden != Some(0)) + offset,
+            )
+        } else {
+            (offset < gap.rows.front).then_some(gap.start + offset)
+        }
+    }
+
     pub(super) fn before(&self, row: usize) -> usize {
         let next = self.gaps.partition_point(|gap| gap.patch <= row);
         let displacement = next

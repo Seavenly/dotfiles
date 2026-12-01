@@ -86,6 +86,13 @@ impl Stream {
         Some((section.file, Self::visible_in(section, range)))
     }
 
+    pub(super) fn contains_row(&self, file: usize, row: usize, visible: &Range<usize>) -> bool {
+        self.files
+            .binary_search_by_key(&file, |section| section.file)
+            .ok()
+            .is_some_and(|index| visible.contains(&(self.files[index].header + 1 + row)))
+    }
+
     pub(super) fn visible_file(&self, file: usize, range: Range<usize>) -> Option<Range<usize>> {
         let index = self
             .files

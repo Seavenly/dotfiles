@@ -22,6 +22,20 @@ pub(super) struct ContextGaps {
     revision: u64,
     bytes: usize,
     lines: usize,
+    pub(super) cursor: Option<Cursor>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Cursor {
+    pub file: usize,
+    pub gap: usize,
+    pub number: u32,
+}
+
+impl Cursor {
+    pub fn key(self) -> String {
+        diff::context_line_key(self.file, self.gap, self.number)
+    }
 }
 
 #[derive(Default)]
@@ -38,6 +52,7 @@ struct Pending {
     take: ContextTake,
     old: bool,
     reveal_line: Option<u32>,
+    focus_expanded: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -73,6 +88,7 @@ impl ContextGaps {
         self.pending = None;
         self.bytes = 0;
         self.lines = 0;
+        self.cursor = None;
         self.revision = self.revision.wrapping_add(1);
     }
 
@@ -121,13 +137,20 @@ impl ContextGaps {
     }
 
     pub fn line_by_number(&self, file: usize, gap: usize, number: u32) -> Option<&Line> {
-        let gap = self.expanded.get(&(file, gap))?;
-        for lines in [&gap.front, &gap.back] {
-            if let Ok(index) = lines.binary_search_by_key(&Some(number), |line| line.new) {
-                return lines.get(index);
-            }
-        }
-        None
+        let (tail, index) = self.locate(file, gap, number)?;
+        self.line(file, gap, tail, index)
+    }
+
+    pub fn locate(&self, file: usize, index: usize, number: u32) -> Option<(bool, usize)> {
+        let gap = self.expanded.get(&(file, index))?;
+        [(false, &gap.front), (true, &gap.back)]
+            .into_iter()
+            .find_map(|(tail, lines)| {
+                lines
+                    .binary_search_by_key(&Some(number), |line| line.new)
+                    .ok()
+                    .map(|index| (tail, index))
+            })
     }
 }
 
@@ -141,8 +164,14 @@ pub(super) fn containing_gap(file: &FileDiff, number: u32, old: bool) -> Option<
     })
 }
 
-pub(super) fn request(s: &mut State, file_index: usize, gap: usize, take: ContextTake) {
-    request_lines(s, file_index, gap, take, None);
+pub(super) fn request(
+    s: &mut State,
+    file_index: usize,
+    gap: usize,
+    take: ContextTake,
+    focus_expanded: bool,
+) {
+    request_lines(s, file_index, gap, take, None, focus_expanded);
 }
 
 fn request_lines(
@@ -151,6 +180,7 @@ fn request_lines(
     gap: usize,
     take: ContextTake,
     reveal_line: Option<u32>,
+    focus_expanded: bool,
 ) {
     let r = &mut s.review;
     let (Detail::Diff(diff), Some(worker), Some(source)) = (&r.detail, &r.worker, &r.gaps.source)
@@ -192,6 +222,7 @@ fn request_lines(
                 take,
                 old,
                 reveal_line,
+                focus_expanded,
             });
             r.message = None;
         }
@@ -226,7 +257,7 @@ pub(super) fn reveal(s: &mut State, file: usize, gap: usize, number: u32, tx: &m
         ContextTake::All
     };
     tx.scroll_key_to(diff::gap_key(file, gap), 0.0);
-    request_lines(s, file, gap, take, Some(number));
+    request_lines(s, file, gap, take, Some(number), false);
 }
 
 pub(super) fn receive(
@@ -246,6 +277,7 @@ pub(super) fn receive(
         take,
         old,
         reveal_line,
+        focus_expanded,
     }) = r.gaps.pending.take()
     else {
         return;
@@ -313,26 +345,31 @@ pub(super) fn receive(
     if r.open && r.file == file {
         if let Some(number) = reveal_line {
             if r.gaps.line_by_number(file, gap, number).is_some() {
-                tx.scroll_key_to(diff::context_line_key(file, gap, number), 0.0);
+                let cursor = Cursor { file, gap, number };
+                r.highlight = None;
+                r.gaps.cursor = Some(cursor);
+                tx.scroll_key_to(cursor.key(), 0.0);
             } else {
                 r.message = Some("Expand more unchanged lines to see this draft’s source.".into());
             }
         } else if !empties {
-            let key = diff::context_line_key(
-                file,
-                gap,
-                if take == ContextTake::Last {
-                    new_start
-                } else {
-                    spec.new_start + old_front as u32
-                },
-            );
-            tx.scroll_into_view_in(diff::SCROLL, key);
+            let number = if take == ContextTake::Last {
+                new_start
+            } else {
+                spec.new_start + old_front as u32
+            };
+            let cursor = Cursor { file, gap, number };
+            if focus_expanded && tx.focused() == Some(diff::SCROLL) {
+                r.highlight = None;
+                r.gaps.cursor = Some(cursor);
+            }
+            tx.scroll_into_view_in(diff::SCROLL, cursor.key());
         }
-        if tx
-            .focused()
-            .is_some_and(|key| key.starts_with("review-gap/"))
-        {
+        let gap_key = diff::gap_key(file, gap);
+        if tx.focused().is_some_and(|key| {
+            key.strip_prefix(&gap_key)
+                .is_some_and(|suffix| suffix.starts_with('/'))
+        }) {
             tx.focus_when_shown(diff::SCROLL, tx.by_keys());
         }
     }

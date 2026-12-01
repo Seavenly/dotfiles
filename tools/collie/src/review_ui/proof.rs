@@ -150,6 +150,37 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
         line(&rt.state, 2, false, 0, 134) && line(&rt.state, 2, false, 66, 200),
         "Trailing expansion did not finish at EOF"
     );
+    let last_before_gap = rt
+        .state
+        .review
+        .file()
+        .unwrap()
+        .lines
+        .iter()
+        .position(|line| line.new == Some(63))
+        .context("Last code line before the gap")?;
+    rt.update(|s, tx| {
+        s.review.highlight = Some(last_before_gap);
+        s.review.reveal(tx);
+        tx.focus(super::diff::SCROLL, true);
+    });
+    step(rt);
+    rt.key(Key::Down.into());
+    step(rt);
+    ensure!(
+        rt.state
+            .review
+            .context_cursor()
+            .is_some_and(|cursor| cursor.number == 64),
+        "Arrow navigation should go from the diff into the expanded context"
+    );
+    rt.key(Key::Up.into());
+    step(rt);
+    ensure!(
+        rt.state.review.context_cursor().is_none()
+            && rt.state.review.highlight == Some(last_before_gap),
+        "Arrow navigation should return from the context to the original diff line"
+    );
     rt.update(|s, tx| s.review.set_file(other, tx));
     step(rt);
     ensure!(
@@ -215,6 +246,69 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
         "The saved draft did not reveal the exact old context line"
     );
     println!("PASS an old-side context draft reopens its unchanged line after the gap is closed");
+
+    rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+    rt.key(Key::Down.into());
+    step(rt);
+    ensure!(
+        rt.state
+            .review
+            .context_cursor()
+            .is_some_and(|cursor| cursor.number == 108),
+        "Down from a saved context anchor should move to the next unchanged line"
+    );
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.key(Key::Text("y".into()).into());
+    step(rt);
+    ensure!(clipboard.text().as_deref().map(String::as_str) == Some("src/café notes.txt:108"));
+    rt.key(Key::Text("c".into()).into());
+    step(rt);
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| node.text.as_deref() == Some("context 108")),
+        "A context cursor should let a keyboard reviewer comment on the exact line"
+    );
+    tap(rt, "review-draft-cancel")?;
+    screenshot(rt, &dir.join("context-keyboard-cursor.png"))?;
+    rt.update(|s, tx| {
+        s.review.highlight = None;
+        s.review.gaps.cursor = None;
+        tx.focus(super::diff::SCROLL, true);
+    });
+    rt.key(Key::Text("x".into()).into());
+    step(rt);
+    let expected_focus = format!("review-gap/{index}/0/all");
+    let mut focused = false;
+    rt.update(|_, tx| {
+        focused = tx.focused() == Some(expected_focus.as_str());
+        tx.live_only();
+    });
+    ensure!(focused, "X should focus the first collapsed gap");
+    rt.key(Key::Enter.into());
+    wait(rt, |s| {
+        s.review
+            .context_cursor()
+            .is_some_and(|cursor| cursor.gap == 0 && cursor.number == 1)
+    })
+    .with_context(|| {
+        format!(
+            "Keyboard expansion did not focus the first line: file {}, cursor {:?}, message {:?}",
+            rt.state.review.file, rt.state.review.gaps.cursor, rt.state.review.message
+        )
+    })?;
+    rt.key(Key::Down.into());
+    step(rt);
+    ensure!(
+        rt.state
+            .review
+            .context_cursor()
+            .is_some_and(|cursor| cursor.number == 2)
+    );
+    println!(
+        "PASS keyboard expansion focuses the unchanged lines and allows copying their locations and drafting from them"
+    );
     Ok(())
 }
 
