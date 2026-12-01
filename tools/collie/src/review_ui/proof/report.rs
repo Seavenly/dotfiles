@@ -1782,9 +1782,10 @@ fn prove_report_browser_chain(
             &outline_json,
             serde_json::to_vec(&serde_json::json!([
                 {"index": 0, "level": 1, "title": "Summary"},
-                {"index": 1, "level": 2, "title": "Changes to routes"},
+                {"index": 1, "level": 2, "title": "Backend"},
                 {"index": 3, "level": 3, "title": "Test results"},
-                {"index": 17, "level": 2, "title": "Test results"},
+                {"index": 8, "level": 2, "title": "Command UI"},
+                {"index": 17, "level": 3, "title": "Test results"},
                 {"index": 2050, "level": 2, "title": "Out-of-range heading"}
             ]))?,
         )?;
@@ -1804,6 +1805,31 @@ fn prove_report_browser_chain(
                 && rt.find("report-outline-heading/3").is_some()
                 && rt.find("report-outline-heading/17").is_some()
         );
+        let labels = rt.elements();
+        for label in ["Test results · Backend", "Test results · Command UI"] {
+            ensure!(
+                labels
+                    .iter()
+                    .any(|element| element.text.as_deref() == Some(label)),
+                "Repeated headings should show their parent: {label}"
+            );
+        }
+        let replace_query = |rt: &mut Runtime<State>, query: &str| {
+            rt.key(Key::Home.into());
+            let mut selected: rune::KeyEvent = Key::End.into();
+            selected.mods.shift = true;
+            rt.key(selected);
+            step(rt);
+            rt.paste(query);
+            step(rt);
+        };
+        replace_query(rt, "command ui results");
+        ensure!(
+            rt.find("report-outline-heading/17").is_some()
+                && rt.find("report-outline-heading/3").is_none(),
+            "The query should match words from the heading and its parent"
+        );
+        replace_query(rt, "results");
         rt.key(Key::Down.into());
         step(rt);
         let viewport = rt.window_viewport();

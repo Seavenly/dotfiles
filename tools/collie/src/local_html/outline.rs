@@ -38,12 +38,61 @@ pub(super) struct Outline {
 }
 
 impl Outline {
-    fn matches(&self) -> impl Iterator<Item = &Heading> {
-        let query = self.query.text.to_lowercase();
+    fn parent(&self, heading: &Heading) -> Option<&str> {
         self.headings
+            .as_ref()?
+            .iter()
+            .rev()
+            .find(|entry| entry.index < heading.index && entry.level < heading.level)
+            .map(|entry| entry.title.as_str())
+    }
+
+    fn matches(&self) -> impl Iterator<Item = &Heading> {
+        let terms: Vec<_> = self
+            .query
+            .text
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect();
+        self.headings.iter().flatten().filter(move |entry| {
+            if terms.is_empty() {
+                return true;
+            }
+            let title = entry.title.to_lowercase();
+            let parent = self.parent(entry).map(str::to_lowercase);
+            terms.iter().all(|term| {
+                title.contains(term) || parent.as_ref().is_some_and(|text| text.contains(term))
+            })
+        })
+    }
+
+    fn display_title(&self, heading: &Heading) -> String {
+        let parent = self.parent(heading);
+        let mut repeated = false;
+        let mut same_parent = 0;
+        let mut ordinal = 0;
+        for entry in self
+            .headings
             .iter()
             .flatten()
-            .filter(move |entry| entry.title.to_lowercase().contains(&query))
+            .filter(|entry| entry.title == heading.title)
+        {
+            repeated |= entry.index != heading.index;
+            if self.parent(entry) == parent {
+                same_parent += 1;
+                if entry.index <= heading.index {
+                    ordinal += 1;
+                }
+            }
+        }
+        let mut title = heading.title.clone();
+        if repeated && let Some(parent) = parent {
+            title = format!("{title} · {parent}");
+        }
+        if same_parent > 1 {
+            title = format!("{title} ({ordinal} of {same_parent})");
+        }
+        title
     }
 }
 
@@ -227,23 +276,23 @@ pub(super) fn view(outline: &Outline) -> El {
             .fold(list, |list, (row, heading)| {
                 let index = heading.index;
                 let selected = row == outline.selected;
-                let label = format!("Heading level {} · {}", heading.level, heading.title);
+                let title = outline.display_title(heading);
+                let label = format!("Heading level {} · {title}", heading.level);
                 list.child(
-                    button(&heading.key(), &heading.title, move |s, tx| {
-                        jump(s, index, tx)
-                    })
-                    .label(label)
-                    .focus_selected(selected)
-                    .fill(color(if selected {
-                        theme::SELECTED
-                    } else {
-                        theme::PANEL
-                    }))
-                    .h(26.0)
-                    .w_full()
-                    .min_w(0.0)
-                    .px(6.0 + f32::from(heading.level - 1) * 10.0)
-                    .justify_start(),
+                    button(&heading.key(), &title, move |s, tx| jump(s, index, tx))
+                        .label(label)
+                        .help_when_truncated(&title)
+                        .focus_selected(selected)
+                        .fill(color(if selected {
+                            theme::SELECTED
+                        } else {
+                            theme::PANEL
+                        }))
+                        .h(26.0)
+                        .w_full()
+                        .min_w(0.0)
+                        .px(6.0 + f32::from(heading.level - 1) * 10.0)
+                        .justify_start(),
                 )
             })
     };
