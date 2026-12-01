@@ -8130,6 +8130,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     }
     let original = rt.state.snapshot.selected.clone();
     prove_link_editor(rt)?;
+    prove_task_links(rt, dir)?;
     if let Some(target) = &original {
         tap(rt, &format!("block/{}", target.block))?;
         wait(rt, |s| {
@@ -9650,6 +9651,79 @@ fn prove_slow_provider(rt: &mut Runtime<State>) -> Result<()> {
     std::fs::remove_file(slow)?;
     tap(rt, "show-review")?;
     println!("PASS a pending provider diff leaves the Command terminal responsive");
+    Ok(())
+}
+
+fn prove_task_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    const THREAD: &str = "https://example.slack.com/archives/C0123ABCD/p1764600000123456";
+    let agent = rt
+        .state
+        .attention
+        .agents
+        .iter()
+        .find(|agent| agent.title == "Codex fixture")
+        .context("Codex fixture is missing")?
+        .clone();
+    crate::proof::select_inspector_panel(rt, "inspector-activity")?;
+    rt.update(|_, tx| tx.scroll_into_view_in("inspector-activity-scroll", "task-links"));
+    step(rt);
+    ensure!(
+        rt.find("task-links").is_some()
+            && rt
+                .elements()
+                .iter()
+                .any(|node| node.text.as_deref() == Some("Add link")),
+        "A task without links should offer Add link in the Activity footer"
+    );
+    tap(rt, "task-links")?;
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| node.focused && node.key.as_deref() == Some("task-link-url")),
+        "Add link should focus the link field"
+    );
+    rt.paste(THREAD);
+    rt.key(Key::Enter.into());
+    step(rt);
+    wait(rt, |s| {
+        s.attention
+            .task_links
+            .iter()
+            .any(|link| link.agent == agent.id && link.url == THREAD)
+    })
+    .context("Saving a Slack thread on the selected task")?;
+    let link = rt
+        .state
+        .attention
+        .task_links
+        .iter()
+        .find(|link| link.url == THREAD)
+        .context("Saved link")?
+        .clone();
+    ensure!(
+        link.title.starts_with("Slack thread · "),
+        "An unlabelled Slack thread should be named by its date, got {:?}",
+        link.title
+    );
+    step(rt);
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| node.text.as_deref() == Some(link.title.as_str()))
+            && rt
+                .elements()
+                .iter()
+                .any(|node| node.text.as_deref() == Some("1 link")),
+        "The open list should show the thread by name and the footer should count it"
+    );
+    screenshot(rt, &dir.join("command-task-links.png"))?;
+    tap(rt, &format!("task-link-remove/{}", link.id))?;
+    wait(rt, |s| {
+        s.attention.task_links.iter().all(|kept| kept.id != link.id)
+    })
+    .context("Removing the task's link")?;
+    tap(rt, "task-links")?;
+    println!("PASS a task keeps a pasted Slack thread by name in Activity and removes it");
     Ok(())
 }
 

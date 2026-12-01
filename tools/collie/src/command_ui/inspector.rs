@@ -6,6 +6,7 @@ use super::{Catalog, CommandView, Tab, rename};
 
 mod archive;
 mod attention;
+pub(crate) mod links;
 mod recent;
 mod standing;
 use crate::{
@@ -25,6 +26,7 @@ pub(crate) fn owns_focus(key: &str) -> bool {
         "wait-return/",
         "wait-review/",
         "standing-agent/",
+        "task-link",
     ]
     .iter()
     .any(|prefix| key.starts_with(prefix))
@@ -138,6 +140,7 @@ pub(super) struct Inspector {
     expanded_question: Option<String>,
     expanded_notes: Option<String>,
     expanded_closed_requests: Option<String>,
+    links: links::Links,
     terminal_details: Option<Target>,
     activity_hint: attention::HintFocus,
 }
@@ -292,6 +295,9 @@ pub(super) fn footer_keys(s: &State) -> Vec<&'static str> {
     {
         keys.push(super::pulls::footer_key(s, agent));
     }
+    if s.hq_expected() && tab.agent.is_some() {
+        keys.push(links::LINK);
+    }
     if tab.provider.is_some() {
         keys.push(DETAILS_LINK);
     }
@@ -330,6 +336,11 @@ fn footer(s: &State, tab: &Tab<'_>, online: bool) -> El {
         && let Some(agent) = tab.agent
     {
         links.push(super::pulls::footer_link(s, agent));
+    }
+    if s.hq_expected()
+        && let Some(agent) = tab.agent
+    {
+        links.push(self::links::footer_link(s, agent));
     }
     let details_open =
         tab.provider.is_none() || s.command.inspector.terminal_details.as_ref() == Some(&target);
@@ -370,6 +381,11 @@ fn footer(s: &State, tab: &Tab<'_>, online: bool) -> El {
         .child(line)
         .children(recent::notes(s, now))
         .children(recent::closed_requests(s, now))
+        .children(
+            tab.agent
+                .filter(|_| s.hq_expected())
+                .and_then(|agent| self::links::body(s, agent)),
+        )
         .children(details_open.then(|| terminal_details(tab, online)))
 }
 

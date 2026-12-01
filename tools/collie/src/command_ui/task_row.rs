@@ -132,6 +132,11 @@ fn second_line(tab: &Tab<'_>) -> bool {
 }
 
 /// A wait's note and, for a timed wait, when it ends.
+/// A wait's note with a link the task keeps shown by its name ("Slack thread · Dec 1").
+fn shown_note<'a>(s: &State, tab: &Tab<'_>, note: &'a str) -> std::borrow::Cow<'a, str> {
+    super::inspector::links::note_text(s, tab.agent.map(|agent| agent.id.as_str()), note)
+}
+
 fn until_text(note: &str, wait: &Wait) -> String {
     match wait.until_label.as_deref() {
         Some(until) => format!("{note} · until {until}"),
@@ -527,12 +532,12 @@ pub(super) fn view(
         } else if let Some((line, labelled)) = match (reason, waiting) {
             // A wait's line ends with when it ends, as Herdr's says it: "· until 9:00".
             (Some(reason), Some(wait)) if tab.group == Some(Group::Waiting) => {
-                Some((until_text(reason, wait), true))
+                Some((until_text(&shown_note(s, tab, reason), wait), true))
             }
             (Some(reason), _) => Some((reason.to_owned(), false)),
             // A task that needs you for a question can wait on something too: the question
             // shows on the title line, so the wait keeps this one, as in Herdr.
-            (None, Some(wait)) => Some((until_text(&wait.note, wait), true)),
+            (None, Some(wait)) => Some((until_text(&shown_note(s, tab, &wait.note), wait), true)),
             (None, None) => None,
         } {
             let tone = if tab.group == Some(Group::NeedsYou) && !labelled {

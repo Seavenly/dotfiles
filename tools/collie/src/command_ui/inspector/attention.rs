@@ -717,6 +717,14 @@ fn repeats_timed_wait(wait: &Wait, result: &str) -> bool {
 fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
     let target = &wait.target;
     let origin = terminal_for(s, target);
+    let owner = s
+        .attention
+        .agents
+        .iter()
+        .find(|agent| &agent.target == target && agent.archived_at.is_none())
+        .map(|agent| agent.id.as_str());
+    let shown = super::links::note_text(s, owner, &wait.note);
+    let linked = super::links::in_note(s, owner, &wait.note);
     let name = origin_name(s, target, origin);
     let current = s.snapshot.selected.as_ref() == Some(target);
     let compact_deadline = wait.deadline_label.as_deref().filter(|_| {
@@ -746,7 +754,7 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
                 .then(|| text("Ready").font(font(11.0, 650.0)).color(color(emphasis))),
         );
     let note = || {
-        text(&wait.note)
+        text(shown.as_ref())
             .font(font(12.0, 500.0))
             .color(color(theme::TEXT))
     };
@@ -818,6 +826,24 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
             wait_deadline(wait, deadline, narrow_activity(s) && !wait.ready, now)
         };
         controls = controls.child(summary.w(0.0).min_w(0.0).grow(1.0).truncate());
+    }
+    if let Some(link) = linked {
+        let url = link.url.clone();
+        controls = controls.child(
+            button(
+                &format!("wait-link/{}", wait.id),
+                "Open link",
+                move |s, tx| {
+                    if let Err(error) = tx.open_url(&url) {
+                        navigation::set_feedback(s, error.to_string(), tx);
+                    }
+                },
+            )
+            .h(25.0)
+            .px(6.0)
+            .label(format!("Open {}", link.title))
+            .help(&link.url),
+        );
     }
     if !wait.id.is_empty() {
         let id = wait.id.clone();

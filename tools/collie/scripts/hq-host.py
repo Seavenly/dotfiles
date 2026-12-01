@@ -57,6 +57,7 @@ import hq_conversations
 import hq_epic
 import hq_pins
 import hq_task_attention
+import hq_task_links
 import hq_turn_briefs
 
 REVIEW_DEPTHS = ("walkthrough", "quick", "detailed", "feedback")
@@ -230,6 +231,7 @@ def initialize_db(connection):
                     )
                 """)
         hq_wait.migrate(connection)
+        hq_task_links.migrate(connection)
         if connection.execute("PRAGMA user_version").fetchone()[0] < 1:
             if not connection.in_transaction:
                 connection.execute("BEGIN IMMEDIATE")
@@ -435,6 +437,10 @@ def link_review(db, key, *, address=None, agent=None, unlink=False, reviewing=Fa
 
 def save_agent_wait(db, address, note, **options):
     hq_wait.save(db, address, note, **options)
+    # A link in the note, such as the Slack thread the task waits on, stays with the
+    # conversation, so it can be opened from Collie after the wait ends.
+    if (url := hq_task_links.found_in(note)) and (agent := hq_task_attention.owner_id(db, address)):
+        hq_task_links.add(db, agent, url)
     if pr := options.get("pr"):
         db.execute("""
             INSERT OR IGNORE INTO review_links (pr, agent)
@@ -2595,6 +2601,7 @@ def attention(root, db, background, *, live=False):
         "reports": list(hq_reports.ready(root, db)),
         "agents": agents,
         "review_links": [dict(row) for row in db.execute(links)],
+        "task_links": hq_task_links.listed(db, live=live),
         "review_launches": [dict(row) for row in db.execute("""
             SELECT pr AS key, provider, session, block FROM review_launches ORDER BY rowid DESC
         """)],
@@ -2824,6 +2831,7 @@ class Handler(BaseHTTPRequestHandler):
         agent_name = re.fullmatch(r"/v1/agents/([0-9a-f]{32})/name", path)
         archive_visibility = re.fullmatch(r"/v1/agents/([0-9a-f]{32})/archive-visibility", path)
         link_route = re.fullmatch(r"/v1/agents/([0-9a-f]{32})/pulls", path)
+        task_link_route = re.fullmatch(r"/v1/agents/([0-9a-f]{32})/links", path)
         if path == "/v1/review/refresh":
             self.send_review_feed(refresh=True)
             return
@@ -3111,6 +3119,17 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as error:
                 self.send_json({"message": str(error)}, status=409)
                 return
+        elif task_link_route:
+            try:
+                data = self.read_object()
+                with open_db(self.server.root) as db:
+                    if data.get("remove") is True:
+                        hq_task_links.remove(db, task_link_route.group(1), link=data.get("id"))
+                    else:
+                        hq_task_links.add(db, task_link_route.group(1), data.get("url"), data.get("label", ""))
+            except ValueError as error:
+                self.send_json({"message": str(error)}, status=409)
+                return
         else:
             self.send_error(404)
             return
@@ -3331,6 +3350,13 @@ def main():
     link.add_argument("--conversation", metavar="ID", help="the tracked conversation, not this terminal's")
     link.add_argument("--review", action="store_true",
                       help="also mark the session as reviewing the PR, so Collie shows its Review chip")
+    task_link = commands.add_parser("link", help="keep a link, such as a Slack thread, with this agent session")
+    task_link.add_argument("url")
+    task_link.add_argument("--label", default="", help="what Collie calls it; a Slack thread says its date")
+    task_link.add_argument("--remove", action="store_true")
+    task_link.add_argument("--conversation", metavar="ID", help="the tracked conversation, not this terminal's")
+    task_links = commands.add_parser("links", help="list the links kept with this agent session")
+    task_links.add_argument("--conversation", metavar="ID", help="the tracked conversation, not this terminal's")
     rename = commands.add_parser("rename", help="name this agent session in Collie")
     rename.add_argument("name")
     rename.add_argument("--conversation", metavar="ID", help="the tracked conversation, not this terminal's")
@@ -3507,6 +3533,18 @@ def main():
             else:
                 link_review(db, args.pr, address=terminal_address(), unlink=args.remove,
                             reviewing=args.review)
+        elif args.command in ("link", "links"):
+            agent = (tracked_agent(db, args.conversation) if args.conversation
+                     else hq_task_attention.owner_id(db, terminal_address()))
+            if agent is None:
+                raise ValueError("This terminal has no live Claude or Codex session.")
+            if args.command == "links":
+                for item in hq_task_links.of_agent(db, agent):
+                    print(f"{item['title']}\t{item['url']}")
+            elif args.remove:
+                hq_task_links.remove(db, agent, url=args.url)
+            else:
+                hq_task_links.add(db, agent, args.url, args.label)
         elif args.command == "rename":
             agent = (tracked_agent(db, args.conversation) if args.conversation
                      else hq_task_attention.owner_id(db, terminal_address()))

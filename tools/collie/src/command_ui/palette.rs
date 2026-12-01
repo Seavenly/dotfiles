@@ -755,6 +755,7 @@ fn blocked(s: &State) -> bool {
         || s.command.shortcuts.is_some()
         || s.command.repositories.dialog.is_some()
         || super::pulls::link_editor::editing(s)
+        || super::inspector::links::editing(s)
         || crate::review_ui::drafts::open(s)
         || crate::review_ui::files::open(s)
 }

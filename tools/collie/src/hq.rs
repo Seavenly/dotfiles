@@ -34,6 +34,9 @@ pub struct Attention {
     pub agents: Vec<Agent>,
     #[serde(default)]
     pub review_links: Vec<crate::review::Link>,
+    /// Links kept with each conversation, such as the Slack threads its task waits on.
+    #[serde(default)]
+    pub task_links: Vec<TaskLink>,
     #[serde(default)]
     pub review_launches: Vec<ReviewLaunch>,
     #[serde(default)]
@@ -50,6 +53,16 @@ impl Attention {
             .collect();
         archive::Archive::new(agents, std::mem::take(&mut self.archived_waits))
     }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct TaskLink {
+    pub id: String,
+    /// The conversation it is kept with.
+    pub agent: String,
+    pub url: String,
+    /// Its label, or a name HQ gives it from the URL ("Slack thread · Dec 1").
+    pub title: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -399,7 +412,17 @@ enum Action {
         remove: bool,
         reply: Option<oneshot::Sender<Result<(), String>>>,
     },
+    TaskLink {
+        id: String,
+        change: TaskLinkChange,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
     Launch(Launch),
+}
+
+pub enum TaskLinkChange {
+    Add { url: String, label: String },
+    Remove { link: String },
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -617,6 +640,7 @@ impl Worker {
                             | Action::ReviewBranch { .. }
                             | Action::OpenLazygit { .. }
                             | Action::LinkReview { reply: Some(_), .. }
+                            | Action::TaskLink { .. }
                     );
                     let result = action_client.apply(action);
                     if launched {
@@ -870,6 +894,29 @@ impl Worker {
                 reply,
             })
             .context("Could not update the agent's pull request link")
+    }
+
+    /// Keeps a link with the conversation, or removes one, answering on `reply`.
+    pub fn change_task_link(
+        &self,
+        id: &str,
+        change: TaskLinkChange,
+        reply: oneshot::Sender<Result<(), String>>,
+    ) -> Result<()> {
+        ensure!(token_valid(id, 32), "Invalid agent session ID");
+        if let TaskLinkChange::Add { url, label } = &change {
+            ensure!(
+                !url.trim().is_empty() && url.len() <= 2048 && label.len() <= 200,
+                "Enter a link of up to 2,048 characters and a label of up to 200."
+            );
+        }
+        self.commands
+            .try_send(Action::TaskLink {
+                id: id.into(),
+                change,
+                reply,
+            })
+            .context("Could not update the task's links")
     }
 
     pub fn find_branch_pulls(
@@ -1325,6 +1372,20 @@ impl Client {
                 })()
                 .map_err(|error| error.to_string());
                 let _ = reply.send(result);
+                return Ok(None);
+            }
+            Action::TaskLink { id, change, reply } => {
+                let body = match change {
+                    TaskLinkChange::Add { url, label } => {
+                        serde_json::json!({"url": url, "label": label})
+                    }
+                    TaskLinkChange::Remove { link } => {
+                        serde_json::json!({"id": link, "remove": true})
+                    }
+                };
+                let result = self
+                    .post_json::<serde_json::Value>(&format!("/v1/agents/{id}/links"), Some(body));
+                let _ = reply.send(result.map(|_| ()).map_err(|error| error.to_string()));
                 return Ok(None);
             }
             Action::LinkReview {

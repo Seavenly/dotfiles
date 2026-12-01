@@ -201,6 +201,7 @@ pub(super) fn toasts(s: &State) -> Option<El> {
         || s.launch.open
         || s.wait_target.is_some()
         || crate::command_ui::pulls::link_editor::editing(s)
+        || crate::command_ui::inspector::links::editing(s)
         || s.confirm_close.is_some()
     {
         return None;

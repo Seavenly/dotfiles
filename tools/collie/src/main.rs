@@ -1780,6 +1780,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= wait_clock_ui::poll(s, tx);
     changed |= wait_editor_ui::poll_branch(s);
     changed |= command_ui::pulls::link_editor::poll(s, tx);
+    changed |= command_ui::inspector::links::poll(s);
     if let Some(result) = s.hq_worker.as_ref().and_then(hq::Worker::take_wait_result)
         && s.wait_pending.take().is_some()
     {

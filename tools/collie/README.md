@@ -1300,6 +1300,27 @@ collie-hq ask --review 'owner/repository#42' --file 'src/cache.rs' \
   --find 'cache.insert(key, result)' 'Should this entry expire?'
 ```
 
+### Task links
+
+A task keeps links with its conversation, such as the Slack threads it waits
+on, so they can be opened from Collie instead of hunted for. In Activity, the
+footer's **Add link** (or **N links**) opens the list: paste a link, give it an
+optional label, and press **Return**. A Slack thread without a label is named
+by the day it started ("Slack thread · Dec 1"). Choose a link to open it in the
+browser, which hands Slack links to Slack. The links follow the conversation
+through archive and resume.
+
+A link pasted into a wait's note is kept too. The wait then shows it by name,
+on its sidebar row and in Activity, where **Open link** opens it. Agents can
+keep links themselves:
+
+```sh
+collie-hq link 'https://example.slack.com/archives/C0123/p1764600000123456'
+collie-hq link --label 'Rollout plan' 'https://docs.example.test/rollout'
+collie-hq link --remove 'https://docs.example.test/rollout'
+collie-hq links   # the links this conversation keeps
+```
+
 A question with a review link has a **View diff** button in Command. It selects
 the file and centers a unique matching line. Repeated matches open the file
 with a message. The linked agent's open questions
