@@ -82,16 +82,10 @@ pub(super) fn view(s: &State) -> El {
     let r = &s.review;
     let options = r.patch_options_open;
     let height = if r.compact_patch { 24.0 } else { 28.0 };
-    let draft_count = drafts::count(s);
     let caption = if r.compact_patch {
         "Options"
     } else {
         "Patch options"
-    };
-    let options_label = if draft_count == 0 {
-        caption.to_owned()
-    } else {
-        format!("{caption} · {draft_count}")
     };
     row()
         .key("review-patch-toolbar")
@@ -101,13 +95,13 @@ pub(super) fn view(s: &State) -> El {
         .children(local_comments::button(r))
         .children(report_scope_button(r, height))
         .child(
-            chrome_button(OPTIONS, &options_label, options, |s, tx| {
+            chrome_button(OPTIONS, caption, options, |s, tx| {
                 toggle_options(s, tx, false);
             })
             .h(height)
             .press_on_return()
             .shortcut_hint("O in diff")
-            .help("Go to a file, search or change the patch display")
+            .help("Navigate the patch, open drafts, or adjust the display")
             .expanded(options)
             .on_key(dismiss_options),
         )

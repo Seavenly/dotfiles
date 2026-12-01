@@ -6376,6 +6376,12 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
             .context("Draft proof file")?;
         tap_patch_file(rt, file)?;
         wait(rt, ready)?;
+        let options_width = |rt: &Runtime<State>| {
+            rt.presented("diff-options")
+                .map(|(rect, _)| rect[2])
+                .context("Patch options")
+        };
+        let initial_options_width = options_width(rt)?;
 
         let (key, range, quote) = {
             let patch = rt
@@ -6581,7 +6587,16 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
             "Editing a line marker selected another side"
         );
         tap(rt, "review-draft-cancel")?;
-        tap_patch_option(rt, "diff-drafts")?;
+        ensure!(
+            (options_width(rt)? - initial_options_width).abs() < 1.0,
+            "Adding local drafts should keep Patch options the same width"
+        );
+        tap(rt, "diff-options")?;
+        ensure!(
+            visible_text(rt, "Local drafts (2)"),
+            "The drafts command should show the count within Patch options"
+        );
+        tap(rt, "diff-drafts")?;
         ensure!(
             visible_text(rt, NOTE_OLD) && visible_text(rt, NOTE_NEW),
             "Draft list should show both notes"
