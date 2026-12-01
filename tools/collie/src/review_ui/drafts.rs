@@ -493,7 +493,7 @@ pub(super) fn count_on_file(s: &State, file: &FileDiff) -> usize {
 
 fn origin(s: &State, tx: &Tx) -> String {
     #[cfg(target_os = "macos")]
-    if s.html.in_review() {
+    if s.html.in_review() && s.focused_review_agent(tx).is_none() {
         return tx
             .focused()
             .filter(|key| key.starts_with("report-"))
@@ -505,6 +505,21 @@ fn origin(s: &State, tx: &Tx) -> String {
         Some(key) if key != "diff-drafts" => key.to_owned(),
         _ => super::patch_toolbar::OPTIONS.to_owned(),
     }
+}
+
+pub(crate) fn agent_shortcut(s: &mut State, tx: &mut Tx) -> bool {
+    if s.focused_review_agent(tx).is_none()
+        || s.review.draft_scope().is_none()
+        || crate::command_ui::workspace_overlay_open(s)
+    {
+        return false;
+    }
+    if tx.key_repeat() {
+        tx.live_only();
+    } else {
+        list(s, tx);
+    }
+    true
 }
 
 pub(crate) fn list(s: &mut State, tx: &mut Tx) {

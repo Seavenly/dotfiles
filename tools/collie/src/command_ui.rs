@@ -1601,12 +1601,20 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    let shifted_split = cfg!(target_os = "macos")
-        && mods.cmd
+    let primary_modifiers = if cfg!(target_os = "macos") {
+        !mods.ctrl
+    } else {
+        !mods.logo
+    };
+    let shifted_d = mods.cmd
         && mods.shift
-        && !mods.ctrl
         && !mods.alt
+        && primary_modifiers
         && (event.is_command('d') || tx.key_base() == Some('d'));
+    if shifted_d && crate::review_ui::drafts::agent_shortcut(s, tx) {
+        return true;
+    }
+    let shifted_split = cfg!(target_os = "macos") && shifted_d;
     let shifted_font = cfg!(target_os = "macos")
         && mods.cmd
         && mods.shift

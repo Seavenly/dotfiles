@@ -1390,8 +1390,10 @@ pencil on the old or new side. Press **X** to focus the next collapsed gap and
 file when you reach a boundary. Press **C** on an expanded line to comment.
 Press **Z** or choose **Collapse unchanged lines** from its context menu to
 fold that gap. **Go to quote** in Drafts can reopen the context.
-Press **D** in the diff to open **Drafts**. A question can reopen its original
-Claude or Codex conversation and reveal its code, even if the conversation
+Press **D** in the diff to open **Drafts**. From the linked agent terminal,
+use **Command-Shift-D** on Mac or **Ctrl-Shift-D** on Linux. **Escape**
+returns focus to the agent. A question can reopen its original Claude or
+Codex conversation and reveal its code, even if the conversation
 has moved to another terminal. Use **Up/Down** to choose a draft and **Enter**
 to open it. Use **E** to edit, **O** to go to its source, and **Y** to copy it
 with context. When you return to Drafts from the source or agent, the same

@@ -2070,6 +2070,28 @@ fn prove_report_browser_chain(
             preview_contains(&s.snapshot.review.agent, "What does deterministic mean")
                 && preview_contains(&s.snapshot.review.agent, "café parser deterministic")
         })?;
+        let agent_key = super::super::agent::input_key(
+            rt.state
+                .review_agent_route()
+                .context("Agent beside the report")?,
+        );
+        let mut draft_key = crate::proof::app_chord('d');
+        draft_key.mods.shift = true;
+        rt.key(draft_key);
+        step(rt);
+        ensure!(covered() && crate::review_ui::drafts::open(&rt.state) && has_text(rt, comment));
+        rt.key(Key::Escape.into());
+        step(rt);
+        ensure!(
+            !covered()
+                && rt
+                    .elements()
+                    .iter()
+                    .any(|node| { node.key.as_deref() == Some(&agent_key) && node.focused })
+                && crate::local_html::current_review_report_page(&rt.state).as_deref()
+                    == Some(APPENDIX),
+            "Closing Drafts should return focus to the linked agent beside the same report"
+        );
         ensure!(open_page(rt, "index.html"));
         wait(rt, crate::local_html::page_ready)?;
         wait(rt, |_| marked("index.html", 0)).context("Draft marks followed us to another page")?;

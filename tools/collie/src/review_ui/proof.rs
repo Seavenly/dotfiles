@@ -2934,6 +2934,29 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "PASS a saved code question prepares by keyboard for {} and sends only after Enter",
         fixture.provider
     );
+    let agent_input = super::agent::input_key(
+        rt.state
+            .review_agent_route()
+            .context("Linked agent after preparing a draft")?,
+    );
+    let mut drafts_key = crate::proof::app_chord('d');
+    drafts_key.mods.shift = true;
+    rt.key(drafts_key);
+    step(rt);
+    ensure!(
+        super::drafts::open(&rt.state) && rt.find("review-draft-conversation/0").is_some(),
+        "The Drafts shortcut should work directly from the linked agent input"
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        !super::drafts::open(&rt.state)
+            && rt
+                .elements()
+                .iter()
+                .any(|element| { element.key.as_deref() == Some(&agent_input) && element.focused }),
+        "Closing Drafts should return to the same linked input"
+    );
     prove_question_batch(rt, dir, &fixture.provider, original, &selected_prompt)?;
     rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
     rt.key(Key::Text("d".into()).into());

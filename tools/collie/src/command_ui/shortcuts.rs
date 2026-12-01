@@ -322,19 +322,25 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
     }
     if s.review.open {
         if origin == "review-tuicr-input" || origin.starts_with("review-agent-terminal/") {
-            return (
-                "Review · Terminal",
-                vec![
-                    find(),
-                    shortcut("Copy selected terminal text", format!("{PRIMARY}C")),
-                    shortcut("Paste into the focused terminal", format!("{PRIMARY}V")),
-                    shortcut(
-                        "Cycle focus through visible Review panes",
-                        format!("{PRIMARY}\\"),
-                    ),
-                    back(),
-                ],
-            );
+            let mut rows = vec![
+                find(),
+                shortcut("Copy selected terminal text", format!("{PRIMARY}C")),
+                shortcut("Paste into the focused terminal", format!("{PRIMARY}V")),
+                shortcut(
+                    "Cycle focus through visible Review panes",
+                    format!("{PRIMARY}\\"),
+                ),
+                back(),
+            ];
+            if origin.starts_with("review-agent-terminal/") {
+                let key = if cfg!(target_os = "macos") {
+                    format!("{PRIMARY}⇧D")
+                } else {
+                    format!("{PRIMARY}D")
+                };
+                rows.insert(1, shortcut("Open Review drafts", key));
+            }
+            return ("Review · Terminal", rows);
         }
         #[cfg(target_os = "macos")]
         if s.html.in_review() {
