@@ -5574,6 +5574,60 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
         tap_patch_file(rt, file)?;
         wait(rt, ready)?;
 
+        let (key, range, quote) = {
+            let patch = rt
+                .state
+                .review
+                .patch_file(file)
+                .context("Selection patch")?;
+            let (index, line) = patch
+                .lines
+                .iter()
+                .enumerate()
+                .find(|(_, line)| line.new == Some(3))
+                .context("Selection line")?;
+            let body = line.source_text();
+            let start = body.len() - body.trim_start().len();
+            let end = body.floor_char_boundary((start + 4).min(body.len()));
+            ensure!(end > start);
+            (
+                super::diff::code_text_key(&rt.state.review, file, index, false),
+                start..end,
+                body[start..end].to_owned(),
+            )
+        };
+        let select_quote = |rt: &mut Runtime<State>| {
+            rt.update(|_, tx| {
+                tx.focus(super::diff::SCROLL, true);
+                tx.select_text(&key, range.clone());
+            });
+            step(rt);
+        };
+        select_quote(rt);
+        ensure!(rt.selected_text().as_deref() == Some(quote.as_str()));
+        context_line(rt, &key)?;
+        rt.resolve_popup(Some("comment-selection"))?;
+        step(rt);
+        ensure!(visible_text(rt, "Comment on selection") && visible_text(rt, &quote));
+        tap(rt, "review-draft-cancel")?;
+        select_quote(rt);
+        rt.key(Key::Text("c".into()).into());
+        step(rt);
+        ensure!(visible_text(rt, "Comment on selection") && visible_text(rt, &quote));
+        rt.paste("What guarantees this value?");
+        screenshot(rt, &dir.join("review-draft-excerpt.png"))?;
+        tap(rt, "review-draft-save")?;
+        tap(rt, "diff-draft-new/3")?;
+        ensure!(visible_text(rt, "Comment on selection") && visible_text(rt, &quote));
+        ensure!(
+            rt.find("review-draft-delete").is_some(),
+            "Reopened a blank draft"
+        );
+        tap(rt, "review-draft-delete")?;
+        println!(
+            "PASS a code selection can be commented on by pointer and keyboard, and reopened from its line"
+        );
+
         context_line(rt, "diff-old-line/2")?;
         rt.resolve_popup(Some("draft"))?;
         step(rt);

@@ -20,6 +20,11 @@ use crate::{
 use super::{Detail, agent, diff};
 
 mod code_match;
+mod excerpt;
+pub(crate) use excerpt::Excerpt;
+#[cfg(target_os = "macos")]
+pub(crate) use excerpt::report_selection;
+pub(super) use excerpt::{code_at, code_selection, open_excerpt};
 
 const MAX_DRAFTS: usize = 128;
 const MAX_BODY: usize = 4096;
@@ -51,6 +56,8 @@ pub(crate) struct Anchor {
     pub(crate) line: u32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) hunk: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) excerpt: Option<Excerpt>,
 }
 
 impl Anchor {
@@ -60,9 +67,17 @@ impl Anchor {
             && self.line == other.line
             && self.left == other.left
             && self.hunk == other.hunk
+            && self.excerpt == other.excerpt
     }
 
     fn location(&self) -> String {
+        if let Some(excerpt) = &self.excerpt {
+            return excerpt.location(self);
+        }
+        self.code_location()
+    }
+
+    fn code_location(&self) -> String {
         let side = if self.left { "old" } else { "new" };
         let prefix = if self.hunk { "Hunk at " } else { "" };
         format!(
@@ -240,11 +255,12 @@ pub(crate) fn open(s: &State) -> bool {
     s.review.draft_panel.is_some()
 }
 
-pub(super) fn count(s: &State) -> usize {
+pub(crate) fn count(s: &State) -> usize {
     s.command.review_drafts().for_review(&s.review).count()
 }
 
 pub(super) struct Preview {
+    pub(super) anchor: Anchor,
     body: String,
     kind: Kind,
 }
@@ -252,18 +268,17 @@ pub(super) struct Preview {
 pub(super) type Marks = BTreeMap<(bool, u32), Preview>;
 
 pub(super) fn marked_lines(s: &State, file: &FileDiff) -> Marks {
-    for_file(s, file)
-        .filter(|note| !note.anchor.hunk)
-        .map(|note| {
-            (
-                (note.anchor.left, note.anchor.line),
-                Preview {
-                    body: draft_preview(&note.body, 320),
-                    kind: note.kind,
-                },
-            )
-        })
-        .collect()
+    let mut marks = Marks::new();
+    for note in for_file(s, file).filter(|note| !note.anchor.hunk) {
+        marks
+            .entry((note.anchor.left, note.anchor.line))
+            .or_insert_with(|| Preview {
+                anchor: note.anchor.clone(),
+                body: draft_preview(&note.body, 320),
+                kind: note.kind,
+            });
+    }
+    marks
 }
 
 pub(super) fn inline(draft: &Preview, old: bool, line: u32) -> El {
@@ -321,20 +336,29 @@ pub(super) fn count_on_file(s: &State, file: &FileDiff) -> usize {
     for_file(s, file).count()
 }
 
-fn origin(tx: &Tx) -> String {
+fn origin(s: &State, tx: &Tx) -> String {
+    #[cfg(target_os = "macos")]
+    if s.html.in_review() {
+        return tx
+            .focused()
+            .filter(|key| key.starts_with("report-"))
+            .unwrap_or("report-comment")
+            .to_owned();
+    }
+    let _ = s;
     match tx.focused() {
         Some(key) if key != "diff-drafts" => key.to_owned(),
         _ => super::patch_toolbar::OPTIONS.to_owned(),
     }
 }
 
-pub(super) fn list(s: &mut State, tx: &mut Tx) {
+pub(crate) fn list(s: &mut State, tx: &mut Tx) {
     if s.review.draft_scope().is_none() {
         return;
     }
     s.review.draft_panel = Some(Panel {
         page: Page::List,
-        origin: origin(tx),
+        origin: origin(s, tx),
         selected: 0,
         filter: None,
     });
@@ -342,15 +366,24 @@ pub(super) fn list(s: &mut State, tx: &mut Tx) {
 }
 
 pub(super) fn edit(s: &mut State, anchor: Anchor, from_list: bool, tx: &mut Tx) {
-    open_editor(s, anchor, from_list, None, tx);
+    let question = anchor
+        .excerpt
+        .as_ref()
+        .map(|excerpt| question(s, &anchor, excerpt.context(&anchor)));
+    open_editor(s, anchor, from_list, question, tx);
 }
 
 pub(super) fn ask(s: &mut State, anchor: Anchor, context: String, tx: &mut Tx) {
     let anchor = matching_anchor(s, anchor);
+    let question = question(s, &anchor, context);
+    open_editor(s, anchor, false, Some(question), tx);
+}
+
+fn question(s: &State, anchor: &Anchor, context: String) -> Question {
     let saved = s
         .command
         .review_drafts()
-        .get(&anchor)
+        .get(anchor)
         .and_then(|note| note.conversation.as_ref());
     let companion = if let Some(saved) = saved {
         s.live_review_conversation(&saved.owner)
@@ -363,8 +396,19 @@ pub(super) fn ask(s: &mut State, anchor: Anchor, context: String, tx: &mut Tx) {
             })
         })
     };
-    let recipient = companion.map(|candidate| (candidate.request(), candidate.label()));
-    open_editor(s, anchor, false, Some(Question { context, recipient }), tx);
+    let recipient = companion
+        .filter(|candidate| {
+            anchor
+                .excerpt
+                .as_ref()
+                .and_then(Excerpt::report_id)
+                .is_none_or(|id| {
+                    crate::reports::published(s, candidate.target())
+                        .is_some_and(|report| report.id == id)
+                })
+        })
+        .map(|candidate| (candidate.request(), candidate.label()));
+    Question { context, recipient }
 }
 
 pub(super) fn has_draft(s: &State, anchor: &Anchor) -> bool {
@@ -403,7 +447,7 @@ fn open_editor(
         note.map_or(Kind::default(), |note| note.kind)
     };
     let (origin, selected, filter) = s.review.draft_panel.take().map_or_else(
-        || (origin(tx), 0, None),
+        || (origin(s, tx), 0, None),
         |panel| (panel.origin, panel.selected, panel.filter),
     );
     s.review.draft_panel = Some(Panel {
@@ -562,8 +606,13 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
             .recipient
             .as_ref()
             .map(|(request, _)| request.clone());
-        let error = if s.review.pending || !current_patch(&s.review, &anchor) {
-            Some("The patch changed. Reopen the question on the current code.")
+        let report = anchor.excerpt.as_ref().and_then(Excerpt::report_id);
+        let error = if !current_source(s, &anchor) || (report.is_none() && s.review.pending) {
+            Some(if report.is_some() {
+                "The report changed. Reopen the question on the current report."
+            } else {
+                "The patch changed. Reopen the question on the current code."
+            })
         } else if matches!(action, Save::PrepareQuestion) {
             match recipient.as_ref() {
                 Some(recipient) => prepare(s, tx, recipient, &prompt),
@@ -571,7 +620,10 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
             }
         } else {
             tx.copy(prompt);
-            tx.announce("Copied question and code context", rune::LiveRegion::Polite);
+            tx.announce(
+                "Copied question and source context",
+                rune::LiveRegion::Polite,
+            );
             None
         };
         if let Some(error) = error {
@@ -732,6 +784,19 @@ fn reveal_code(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
 }
 
 fn jump(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
+    #[cfg(target_os = "macos")]
+    if let Some(binding) = anchor
+        .excerpt
+        .as_ref()
+        .and_then(|excerpt| excerpt.report_binding(s))
+    {
+        if s.html.review_binding() != Some(&binding) && !s.show_report_in_review(binding, tx) {
+            return false;
+        }
+        s.review.draft_panel = None;
+        crate::local_html::focus_returned_report(s, tx);
+        return true;
+    }
     if !reveal_code(s, anchor, tx) {
         return false;
     }
@@ -741,6 +806,17 @@ fn jump(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
 }
 
 fn show_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
+    #[cfg(target_os = "macos")]
+    if let Some(binding) = anchor
+        .excerpt
+        .as_ref()
+        .and_then(|excerpt| excerpt.report_binding(s))
+    {
+        if s.html.review_binding() != Some(&binding) {
+            s.show_report_in_review(binding, tx);
+        }
+        return;
+    }
     if !reveal_code(s, anchor, tx) && !s.review.pending {
         s.review.message = Some("The draft is anchored to an earlier patch.".into());
     }
@@ -808,6 +884,9 @@ fn resume_conversation(s: &mut State, anchor: &Anchor, archived_at: u64, tx: &mu
 }
 
 fn current_anchor(r: &super::ReviewState, source: &Anchor) -> Option<Anchor> {
+    if source.excerpt.is_some() {
+        return None;
+    }
     if r.pending || source.hunk || !matches_scope(r, source) {
         return None;
     }
@@ -835,6 +914,7 @@ fn current_anchor(r: &super::ReviewState, source: &Anchor) -> Option<Anchor> {
         left,
         line: number,
         hunk: false,
+        excerpt: None,
     })
 }
 
@@ -899,20 +979,44 @@ fn copy_review_notes(s: &mut State, tx: &mut Tx) {
         markdown.push_str(&format!("\n\n{url}"));
     }
     for note in s.command.review_drafts().for_review(&s.review) {
-        let current = current_patch(&s.review, &note.anchor);
-        let version = if current { "" } else { " · Earlier patch" };
-        markdown.push_str(&format!(
-            "\n\n## {}{version}\n\n{}",
-            note.heading(),
-            note.body
-        ));
+        let current = current_source(s, &note.anchor);
+        let heading = note.heading();
+        let heading = if current {
+            heading
+        } else {
+            format!("{heading} · {}", earlier_source(&note.anchor))
+        };
+        markdown.push_str(&format!("\n\n## {heading}\n\n{}", note.body,));
+        if let Some(excerpt) = &note.anchor.excerpt {
+            markdown.push_str("\n\n");
+            markdown.push_str(&excerpt.context(&note.anchor));
+        }
     }
     tx.copy(markdown);
     tx.announce("Copied review drafts", rune::LiveRegion::Polite);
 }
 
-fn current_patch(r: &super::ReviewState, anchor: &Anchor) -> bool {
-    matches!(&r.detail, Detail::Diff(diff) if diff.files.iter().any(|file| anchor.matches(file)))
+fn earlier_source(anchor: &Anchor) -> &'static str {
+    if anchor
+        .excerpt
+        .as_ref()
+        .and_then(Excerpt::report_id)
+        .is_some()
+    {
+        "Earlier report"
+    } else {
+        "Earlier patch"
+    }
+}
+
+fn current_source(s: &State, anchor: &Anchor) -> bool {
+    if let Some(excerpt) = &anchor.excerpt
+        && excerpt.report_id().is_some()
+    {
+        return excerpt.current_report(s);
+    }
+    matches!(&s.review.detail, Detail::Diff(diff) if diff.files.iter().any(|file| anchor.matches(file))
+        && anchor.excerpt.as_ref().is_none_or(|excerpt| excerpt.current_code(diff)))
 }
 
 fn draft_preview(value: &str, limit: usize) -> String {
@@ -1108,7 +1212,7 @@ fn list_view(s: &State, panel: &Panel) -> El {
         let heading = note.heading();
         let clipboard = format!("{heading}\n\n{}", note.body);
         let excerpt = draft_preview(&note.body, 320);
-        let current = current_patch(&s.review, &note.anchor);
+        let current = current_source(s, &note.anchor);
         let move_target = (!current)
             .then(|| current_anchor(&s.review, &note.anchor))
             .flatten();
@@ -1134,7 +1238,14 @@ fn list_view(s: &State, panel: &Panel) -> El {
         if current {
             controls = controls.child(button(
                 &format!("review-draft-jump/{index}"),
-                if anchor.hunk {
+                if anchor
+                    .excerpt
+                    .as_ref()
+                    .and_then(Excerpt::report_id)
+                    .is_some()
+                {
+                    "Open report"
+                } else if anchor.hunk {
                     "Go to hunk"
                 } else {
                     "Go to line"
@@ -1144,7 +1255,7 @@ fn list_view(s: &State, panel: &Panel) -> El {
                 },
             ));
         } else {
-            controls = controls.child(label("Earlier patch").wrap());
+            controls = controls.child(label(earlier_source(&anchor)).wrap());
             if note.code_fingerprint.is_some() {
                 let (action, title, failure) = if anchor.hunk {
                     (
@@ -1437,7 +1548,9 @@ pub(crate) fn view(s: &State, height: f32) -> Option<El> {
                     }
                 }));
             (
-                if question.is_some() {
+                if anchor.excerpt.is_some() {
+                    "Comment on selection"
+                } else if question.is_some() {
                     "Ask agent"
                 } else {
                     "Review draft"

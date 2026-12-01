@@ -3,6 +3,7 @@
 #import <WebKit/WebKit.h>
 #import <WebKit/WKFindConfiguration.h>
 #import <WebKit/WKFindResult.h>
+#import <WebKit/WKContentWorld.h>
 #include "report_paths.h"
 #include <stdint.h>
 
@@ -13,7 +14,7 @@ typedef NS_ENUM(int, HTMLStatus) {
 
 typedef NS_ENUM(int, BrowserShortcut) {
     BrowserNoShortcut, BrowserClose, BrowserBack, BrowserPalette, BrowserReload, BrowserFind,
-    BrowserReviewDiff
+    BrowserReviewDiff, BrowserReviewComment
 };
 
 typedef NS_ENUM(int, FindStatus) {
@@ -44,6 +45,9 @@ static NSUInteger generation;
 static HTMLStatus status;
 static NSUInteger findRequest;
 static FindStatus findStatus;
+static NSUInteger selectionRequest;
+static NSData *pendingSelection;
+static BOOL selectionReady;
 static void (*wakeCollie)(void);
 static void loadDocument(void);
 
@@ -74,6 +78,9 @@ static NSEvent *handleBrowserKey(NSEvent *event) {
     } else if (mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift) &&
                [key.lowercaseString isEqualToString:@"p"]) {
         shortcut = BrowserPalette;
+    } else if (reviewKeys && mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift) &&
+               [key.lowercaseString isEqualToString:@"m"]) {
+        shortcut = BrowserReviewComment;
     }
     if (shortcut == BrowserNoShortcut) return event;
     if (!event.isARepeat) {
@@ -448,6 +455,9 @@ void collie_html_set_covered(int value) {
 
 void collie_html_park(void) {
     collie_html_cancel_find();
+    selectionRequest++;
+    pendingSelection = nil;
+    selectionReady = NO;
     visible = NO;
     pendingReviewLink = nil;
     pendingShortcut = BrowserNoShortcut;
@@ -493,6 +503,37 @@ void collie_html_review_keys(int flags) {
     if (active != reviewKeys) pendingShortcut = BrowserNoShortcut;
     reviewKeys = active;
     reviewPrefix = (flags & 2) != 0;
+}
+
+int collie_html_capture_selection(void) {
+    NSUInteger request = ++selectionRequest;
+    pendingSelection = nil;
+    selectionReady = NO;
+    if (!reviewKeys || !visible || covered || status != HTMLReady || !reportID) return 0;
+    NSUInteger expectedDocument = generation;
+    NSURL *expectedPage = web.URL;
+    [web evaluateJavaScript:@"String(window.getSelection() || '').slice(0, 8192)"
+                    inFrame:nil
+             inContentWorld:WKContentWorld.defaultClientWorld
+          completionHandler:^(id result, NSError *error) {
+        if (request != selectionRequest || generation != expectedDocument ||
+            !samePage(web.URL, expectedPage)) return;
+        if (!error && [result isKindOfClass:NSString.class]) {
+            pendingSelection = [result dataUsingEncoding:NSUTF8StringEncoding];
+        }
+        selectionReady = YES;
+        if (wakeCollie) wakeCollie();
+    }];
+    return 1;
+}
+
+int collie_html_take_selection(uint8_t *buffer, size_t capacity) {
+    if (!selectionReady) return -1;
+    selectionReady = NO;
+    size_t count = MIN(pendingSelection.length, capacity);
+    if (count) [pendingSelection getBytes:buffer length:count];
+    pendingSelection = nil;
+    return (int)count;
 }
 
 static size_t copyPageText(NSString *text, uint8_t *buffer, size_t capacity) {

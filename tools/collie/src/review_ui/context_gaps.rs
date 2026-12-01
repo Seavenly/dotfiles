@@ -107,6 +107,16 @@ impl ContextGaps {
         let gap = self.expanded.get(&(file, gap))?;
         (if tail { &gap.back } else { &gap.front }).get(offset)
     }
+
+    pub fn line_by_number(&self, file: usize, gap: usize, number: u32) -> Option<&Line> {
+        let gap = self.expanded.get(&(file, gap))?;
+        for lines in [&gap.front, &gap.back] {
+            if let Ok(index) = lines.binary_search_by_key(&Some(number), |line| line.new) {
+                return lines.get(index);
+            }
+        }
+        None
+    }
 }
 
 pub(super) fn request(s: &mut State, file_index: usize, gap: usize, take: ContextTake) {

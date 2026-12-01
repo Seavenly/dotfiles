@@ -1,0 +1,275 @@
+use std::collections::BTreeMap;
+
+use collie::{
+    review::pull_url,
+    review_diff::{Diff, FileDiff, Line, escaped_path},
+};
+use rune::{TextSelection, Tx};
+use serde::{Deserialize, Serialize};
+
+use super::{Anchor, ask};
+use crate::State;
+
+const MAX_EXCERPT: usize = 6 * 1024;
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "source", rename_all = "kebab-case")]
+pub(crate) enum Excerpt {
+    Code {
+        text: String,
+        end: Option<LineCitation>,
+        bytes: [usize; 2],
+        files: BTreeMap<String, String>,
+    },
+    Report {
+        text: String,
+        id: String,
+        modified: Option<u64>,
+        revision: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct LineCitation {
+    path: String,
+    number: u32,
+    old: bool,
+}
+
+impl LineCitation {
+    fn location(&self) -> String {
+        let side = if self.old { "old" } else { "new" };
+        format!("{}:{} ({side})", escaped_path(&self.path), self.number)
+    }
+}
+
+impl Excerpt {
+    pub(super) fn location(&self, anchor: &Anchor) -> String {
+        match self {
+            Self::Code { end: Some(end), .. } => {
+                format!("{} to {}", anchor.code_location(), end.location())
+            }
+            Self::Code { .. } => anchor.code_location(),
+            Self::Report { .. } => format!("Report · {}", escaped_path(&anchor.path)),
+        }
+    }
+
+    pub(super) fn context(&self, anchor: &Anchor) -> String {
+        let (source, text) = match self {
+            Self::Code { text, .. } => (
+                pull_url(&anchor.pr).unwrap_or_else(|| "Local Git patch".to_owned()),
+                text,
+            ),
+            Self::Report { text, id, .. } => (format!("collie://report/{id}"), text),
+        };
+        format!("{source}\n{}\n\n{text}", self.location(anchor))
+    }
+
+    pub(super) fn report_id(&self) -> Option<&str> {
+        match self {
+            Self::Code { .. } => None,
+            Self::Report { id, .. } => Some(id),
+        }
+    }
+
+    pub(super) fn current_code(&self, patch: &Diff) -> bool {
+        let Self::Code { files, .. } = self else {
+            return false;
+        };
+        files.iter().all(|(path, signature)| {
+            patch
+                .files
+                .iter()
+                .any(|file| &file.path == path && &file.signature == signature)
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn current_report(&self, s: &State) -> bool {
+        self.report_binding(s).is_some()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn report_binding(&self, s: &State) -> Option<crate::reports::Binding> {
+        let Self::Report {
+            id,
+            modified,
+            revision,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let binding = crate::reports::Binding {
+            target: crate::reports::live_report_target(s, id)?.clone(),
+            id: id.clone(),
+        };
+        (s.owns_review_report(&binding)
+            && crate::reports::published(s, &binding.target)
+                .is_some_and(|report| report.modified == *modified && report.revision == *revision))
+        .then_some(binding)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn current_report(&self, _: &State) -> bool {
+        false
+    }
+}
+
+fn bounded(text: &str, truncated: bool) -> Option<String> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    let end = text.floor_char_boundary(MAX_EXCERPT);
+    let mut result = text[..end].to_owned();
+    if end < text.len() || truncated {
+        result.push('…');
+    }
+    Some(result)
+}
+
+fn citation<'a>(s: &'a State, key: &str) -> Option<(LineCitation, &'a FileDiff, &'a Line)> {
+    let mut fields = key.split('/');
+    let kind = fields.next()?;
+    let revision: u64 = fields.next()?.parse().ok()?;
+    let file: usize = fields.next()?.parse().ok()?;
+    let r = &s.review;
+    if revision != r.patch_revision {
+        return None;
+    }
+    let patch = r
+        .patch_file(file)
+        .filter(|_| r.includes_report_file(file))?;
+    let position: usize = fields.next()?.parse().ok()?;
+    let code = match kind {
+        "diff-code" if r.includes_report_line(file, position) => patch.lines.get(position)?,
+        "diff-context-code" => {
+            if r.report_file(file)
+                .is_some_and(|selection| !selection.hunks.is_empty())
+            {
+                return None;
+            }
+            let number = fields.next()?.parse().ok()?;
+            r.gaps.line_by_number(file, position, number)?
+        }
+        _ => return None,
+    };
+    let old = match fields.next()? {
+        "old" => true,
+        "new" => false,
+        _ => return None,
+    };
+    if fields.next().is_some() {
+        return None;
+    }
+    let number = if old { code.old? } else { code.new? };
+    let path = if old {
+        patch.old_path.as_ref().unwrap_or(&patch.path).clone()
+    } else {
+        patch.path.clone()
+    };
+    Some((LineCitation { path, number, old }, patch, code))
+}
+
+pub(in crate::review_ui) fn code_at<'a>(s: &'a State, key: &str) -> Option<&'a str> {
+    citation(s, key).map(|(_, _, line)| line.source_text())
+}
+
+pub(in crate::review_ui) fn code_selection(s: &State, selection: &TextSelection) -> Option<Anchor> {
+    let r = &s.review;
+    if !r.open || r.pending {
+        return None;
+    }
+    let mut excerpts = selection
+        .texts()
+        .iter()
+        .filter(|text| text.is_selected())
+        .filter_map(|text| {
+            let (line, file, _) = citation(s, text.key()?)?;
+            Some((line, file, text.range(), text.text()))
+        });
+    let (first, file, first_range, text) = excerpts.next()?;
+    let signature = file.signature.clone();
+    let mut files = BTreeMap::from([(file.path.clone(), signature.clone())]);
+    let mut quote = text.to_owned();
+    let mut end = None;
+    let mut last_byte = first_range.end;
+    let mut truncated = selection.truncated();
+    for (line, file, range, text) in excerpts {
+        if quote.len() > MAX_EXCERPT {
+            truncated = true;
+            break;
+        }
+        files
+            .entry(file.path.clone())
+            .or_insert_with(|| file.signature.clone());
+        quote.push('\n');
+        quote.push_str(text);
+        end = (line != first).then_some(line);
+        last_byte = range.end;
+    }
+    let text = bounded(&quote, truncated)?;
+    Some(Anchor {
+        pr: r.draft_scope()?.key.into_owned(),
+        signature,
+        path: first.path,
+        left: first.old,
+        line: first.number,
+        hunk: false,
+        excerpt: Some(Excerpt::Code {
+            text,
+            end,
+            bytes: [first_range.start, last_byte],
+            files,
+        }),
+    })
+}
+
+pub(in crate::review_ui) fn open_excerpt(s: &mut State, anchor: Anchor, tx: &mut Tx) {
+    let Some(excerpt) = anchor.excerpt.as_ref() else {
+        return;
+    };
+    let context = excerpt.context(&anchor);
+    ask(s, anchor, context, tx);
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn report_selection(
+    s: &mut State,
+    binding: &crate::reports::Binding,
+    page: &str,
+    text: &str,
+    truncated: bool,
+    tx: &mut Tx,
+) -> bool {
+    if s.html.review_binding() != Some(binding) || !binding.current(s) {
+        return false;
+    }
+    let Some((scope, report)) = s
+        .review
+        .draft_scope()
+        .zip(crate::reports::published(s, &binding.target))
+    else {
+        return false;
+    };
+    let Some(text) = bounded(text, truncated) else {
+        return false;
+    };
+    let excerpt = Excerpt::Report {
+        text,
+        id: binding.id.clone(),
+        modified: report.modified,
+        revision: report.revision.clone(),
+    };
+    let anchor = Anchor {
+        pr: scope.key.into_owned(),
+        signature: format!("report/{}", binding.id),
+        path: page.to_owned(),
+        left: false,
+        line: 0,
+        hunk: false,
+        excerpt: Some(excerpt),
+    };
+    open_excerpt(s, anchor, tx);
+    true
+}

@@ -12,7 +12,10 @@ use crate::{
 use collie::review::ContextTake;
 use collie::review_diff::{Diff, FileDiff, Kind, Line, SplitRow, Status, escaped_path};
 use collie::worktree::DiffScope;
-use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, Span, TextEdit, Tx, col, el, row, text};
+use rune::{
+    El, GrowthSpec, Key, KeyEvent, PopupItem, PopupMenu, ScrollSpec, Span, TextEdit, Tx, col, el,
+    row, text,
+};
 use std::{cell::RefCell, rc::Rc};
 
 mod clipboard;
@@ -402,6 +405,47 @@ fn line_content(line: &Line, ink: &str, fit: Fit, syntax: impl Iterator<Item = S
     }
 }
 
+pub(super) fn code_text_key(r: &ReviewState, file: usize, index: usize, old: bool) -> String {
+    let side = if old { "old" } else { "new" };
+    format!("diff-code/{}/{file}/{index}/{side}", r.patch_revision)
+}
+
+fn code_menu(element: El, key: String) -> El {
+    element
+        .key(&key)
+        .on_secondary_press(move |s: &mut State, press, tx| {
+            let selection = tx.text_selection().and_then(|selection| {
+                Some((
+                    drafts::code_selection(s, selection)?,
+                    selection.text().to_owned(),
+                ))
+            });
+            let Some((anchor, copied)) = selection else {
+                let Some(line) = drafts::code_at(s, &key).map(str::to_owned) else {
+                    return;
+                };
+                let menu = PopupMenu::new().item(PopupItem::new("copy-line", "Copy line text"));
+                tx.popup_menu(menu, press, move |_: &mut State, item, tx| {
+                    if item == Some("copy-line") {
+                        tx.copy(line);
+                    }
+                });
+                return;
+            };
+            let revision = s.review.patch_revision;
+            let menu = PopupMenu::new()
+                .item(PopupItem::new("comment-selection", "Comment on selection"))
+                .item(PopupItem::new("copy-selection", "Copy selection"));
+            tx.popup_menu(menu, press, move |s: &mut State, item, tx| match item {
+                Some("comment-selection") if s.review.patch_revision == revision => {
+                    drafts::open_excerpt(s, anchor, tx);
+                }
+                Some("copy-selection") => tx.copy(copied),
+                _ => (),
+            });
+        })
+}
+
 fn line_background(kind: Kind, highlight: bool) -> &'static str {
     match (kind, highlight) {
         (Kind::Hunk, false) => theme::CHROME,
@@ -457,15 +501,18 @@ fn split_cell(
             .color(color(theme::MUTED))
             .w(LINE_SIGN_WIDTH),
     )
-    .child(line_content(
-        line,
-        theme::TEXT,
-        if r.display.wrap_lines {
-            Fit::Wrap
-        } else {
-            Fit::Clip
-        },
-        r.syntax.spans((r.patch_revision, address.index()), index),
+    .child(code_menu(
+        line_content(
+            line,
+            theme::TEXT,
+            if r.display.wrap_lines {
+                Fit::Wrap
+            } else {
+                Fit::Clip
+            },
+            r.syntax.spans((r.patch_revision, address.index()), index),
+        ),
+        code_text_key(r, address.index(), index, old),
     ))
     .children(marks.into_iter().flatten())
 }
@@ -500,9 +547,7 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
     };
     let draft = |line: usize, old: bool| {
         let number = old_new(&file.lines[line], old)?;
-        if !decorations.drafts.contains_key(&(old, number)) {
-            return None;
-        }
+        let anchor = decorations.drafts.get(&(old, number))?.anchor.clone();
         let side = if old { "old" } else { "new" };
         let location = address.line(line, old);
         Some(
@@ -511,7 +556,7 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
                 "✎",
                 false,
                 move |s, tx| {
-                    location.edit_draft(s, tx);
+                    location.edit_saved_draft(s, tx, anchor.clone());
                 },
             )
             .h(20.0)
@@ -639,11 +684,14 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
                     .color(color(theme::MUTED))
                     .w(LINE_SIGN_WIDTH),
             )
-            .child(line_content(
-                line,
-                theme::TEXT,
-                fit(r),
-                r.syntax.spans((r.patch_revision, file_index), i),
+            .child(code_menu(
+                line_content(
+                    line,
+                    theme::TEXT,
+                    fit(r),
+                    r.syntax.spans((r.patch_revision, file_index), i),
+                ),
+                code_text_key(r, file_index, i, line.new.is_none()),
             ))
             .children(question(i))
             .children(draft(i, true))
@@ -746,7 +794,7 @@ fn gap_row(s: &State, file_index: usize, index: usize) -> El {
         }))
 }
 
-fn context_row(s: &State, line: &Line) -> El {
+fn context_row(s: &State, file: usize, gap: usize, line: &Line) -> El {
     let r = &s.review;
     let gutter = |number: Option<u32>| {
         text(number.map_or_else(String::new, |line| line.to_string()))
@@ -767,7 +815,17 @@ fn context_row(s: &State, line: &Line) -> El {
             cell.w_full()
         }
     };
-    let code = || line_content(line, theme::TEXT, fit(r), std::iter::empty());
+    let code = |old: bool| {
+        let side = if old { "old" } else { "new" };
+        let number = line.new.expect("unchanged code has a new line number");
+        code_menu(
+            line_content(line, theme::TEXT, fit(r), std::iter::empty()),
+            format!(
+                "diff-context-code/{}/{file}/{gap}/{number}/{side}",
+                r.patch_revision
+            ),
+        )
+    };
     let sign = || el().w(LINE_SIGN_WIDTH);
     if r.split() {
         row()
@@ -777,21 +835,21 @@ fn context_row(s: &State, line: &Line) -> El {
                 cell(true)
                     .child(gutter(line.old))
                     .child(sign())
-                    .child(code()),
+                    .child(code(true)),
             )
             .child(vertical_rule())
             .child(
                 cell(true)
                     .child(gutter(line.new))
                     .child(sign())
-                    .child(code()),
+                    .child(code(false)),
             )
     } else {
         cell(false)
             .child(gutter(line.old))
             .child(gutter(line.new))
             .child(sign())
-            .child(code())
+            .child(code(false))
     }
 }
 
@@ -1217,6 +1275,7 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
             .key(SCROLL)
             .focusable(true)
             .label("Diff text")
+            .selection_group(true)
             .on_key(patch_key)
             .grow(1.0)
             .w_full()
@@ -1295,7 +1354,7 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
                                 if sideways {
                                     line_chars = line.text.chars().take(8192).count();
                                 }
-                                context_row(s, line)
+                                context_row(s, file, gap, line)
                             }
                         };
                         if sideways {
@@ -1320,6 +1379,16 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
 }
 
 fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.mods == Default::default()
+        && matches!(&event.key, Key::Text(key) if key == "c" || key == "a")
+        && let Some(selection) = tx.text_selection()
+        && let Some(anchor) = drafts::code_selection(s, selection)
+    {
+        if !tx.key_repeat() {
+            drafts::open_excerpt(s, anchor, tx);
+        }
+        return true;
+    }
     if event.mods.shift
         && !event.mods.cmd
         && !event.mods.ctrl

@@ -1507,6 +1507,79 @@ fn prove_report_browser_chain(
     screenshot(rt, &dir.join("report-in-review.png"))?;
     rt.set_viewport(original, 1.0);
     step(rt);
+    #[cfg(target_os = "macos")]
+    {
+        let quote = "The new route keeps the café parser deterministic.";
+        let comment = "What does deterministic mean in this case?";
+        let selection = receipt.with_extension("selection");
+        std::fs::write(&selection, quote)?;
+        tap(rt, "report-comment")?;
+        wait(rt, |s| crate::review_ui::drafts::open(s))?;
+        let has_text = |rt: &Runtime<State>, text: &str| {
+            rt.elements().iter().any(|element| {
+                element
+                    .text
+                    .as_deref()
+                    .is_some_and(|body| body.contains(text))
+            })
+        };
+        ensure!(has_text(rt, "Comment on selection") && has_text(rt, quote));
+        ensure!(
+            has_text(rt, "Report · index.html"),
+            "The source page was lost"
+        );
+        ensure!(
+            rt.find("review-question-prepare").is_some(),
+            "No linked report recipient"
+        );
+        rt.paste(comment);
+        screenshot(rt, &dir.join("report-comment-editor.png"))?;
+        tap(rt, "review-draft-save")?;
+        tap(rt, "report-notes")?;
+        ensure!(has_text(rt, comment));
+        tap(rt, "review-draft-edit/0")?;
+        ensure!(has_text(rt, quote));
+        tap(rt, "review-question-prepare")?;
+        ensure!(!crate::review_ui::drafts::open(&rt.state));
+        ensure!(
+            rt.state
+                .review_agent_route()
+                .is_some_and(|route| route.target == report.target)
+        );
+        ensure!(!preview_contains(
+            &rt.state.snapshot.review.agent,
+            "What does deterministic mean"
+        ));
+        rt.key(Key::Enter.into());
+        wait(rt, |s| {
+            preview_contains(&s.snapshot.review.agent, "What does deterministic mean")
+                && preview_contains(&s.snapshot.review.agent, "café parser deterministic")
+        })?;
+        tap(rt, "report-notes")?;
+        tap(rt, "review-draft-jump/0")?;
+        ensure!(rt.state.html.review_binding() == Some(report));
+
+        // Deliver a selection after the source's revision has changed.
+        tap(rt, "report-comment")?;
+        rt.update(|s, _| {
+            s.attention
+                .reports
+                .iter_mut()
+                .find(|item| item.id == report.id)
+                .unwrap()
+                .revision = Some("updated while selecting text".to_owned());
+        });
+        std::fs::write(&selection, "late selection from the older report")?;
+        wait(rt, |s| {
+            crate::reports::published(s, &report.target).is_some_and(|report| {
+                report.revision.as_deref() == Some("updated while selecting text")
+            }) && !selection.exists()
+        })?;
+        ensure!(!crate::review_ui::drafts::open(&rt.state));
+        println!(
+            "PASS report selection notes preserve quotation, source and recipient, and reject a stale capture"
+        );
+    }
     rt.key(terminal_prefix_chord());
     step(rt);
     rt.key(Key::Text("r".into()).into());

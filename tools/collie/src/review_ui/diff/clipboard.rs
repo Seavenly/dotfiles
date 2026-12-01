@@ -436,6 +436,7 @@ impl LineAddress {
             left: self.old,
             line,
             hunk: false,
+            excerpt: None,
         })
     }
 
@@ -443,6 +444,17 @@ impl LineAddress {
         let Some(anchor) = self.draft_anchor(&s.review) else {
             return false;
         };
+        self.open_draft(s, tx, anchor);
+        true
+    }
+
+    pub(super) fn edit_saved_draft(self, s: &mut State, tx: &mut Tx, anchor: Anchor) {
+        if self.draft_anchor(&s.review).is_some() {
+            self.open_draft(s, tx, anchor);
+        }
+    }
+
+    fn open_draft(self, s: &mut State, tx: &mut Tx, anchor: Anchor) {
         if s.review.file != self.file.index {
             s.review.select_file(self.file.index, tx);
         }
@@ -451,7 +463,6 @@ impl LineAddress {
             s.review.reveal(tx);
         }
         drafts::edit(s, anchor, false, tx);
-        true
     }
 
     fn ask(self, s: &mut State, tx: &mut Tx) -> bool {

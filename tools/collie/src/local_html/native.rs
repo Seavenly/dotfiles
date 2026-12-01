@@ -15,6 +15,8 @@ unsafe extern "C" {
     fn collie_html_hide();
     fn collie_html_set_covered(covered: c_int);
     fn collie_html_review_keys(active: c_int);
+    fn collie_html_capture_selection() -> c_int;
+    fn collie_html_take_selection(buffer: *mut u8, capacity: usize) -> c_int;
     fn collie_html_park();
     fn collie_html_clear();
     fn collie_html_status() -> c_int;
@@ -92,6 +94,7 @@ pub(super) enum Shortcut {
     Reload,
     Find,
     ReviewDiff,
+    ReviewComment,
 }
 
 pub(super) fn shortcut() -> Option<Shortcut> {
@@ -102,6 +105,7 @@ pub(super) fn shortcut() -> Option<Shortcut> {
         4 => Some(Shortcut::Reload),
         5 => Some(Shortcut::Find),
         6 => Some(Shortcut::ReviewDiff),
+        7 => Some(Shortcut::ReviewComment),
         _ => None,
     }
 }
@@ -164,6 +168,27 @@ pub(super) fn review_keys(active: bool, prefix: bool) {
     unsafe { collie_html_review_keys(flags) };
 }
 
+pub(super) fn capture_selection() -> bool {
+    unsafe { collie_html_capture_selection() != 0 }
+}
+
+pub(super) fn take_selection() -> Option<String> {
+    // The native side cuts at this byte limit. Drop an incomplete final code point.
+    let mut bytes = [0; 8192];
+    let length =
+        usize::try_from(unsafe { collie_html_take_selection(bytes.as_mut_ptr(), bytes.len()) })
+            .ok()?;
+    let bytes = bytes.get(..length)?;
+    match std::str::from_utf8(bytes) {
+        Ok(text) => Some(text.to_owned()),
+        Err(error) if error.error_len().is_none() => Some(
+            std::str::from_utf8(&bytes[..error.valid_up_to()])
+                .ok()?
+                .to_owned(),
+        ),
+        Err(_) => Some(String::new()),
+    }
+}
 pub(super) fn hide() {
     unsafe { collie_html_hide() };
 }

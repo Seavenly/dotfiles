@@ -1368,10 +1368,17 @@ write a local review draft. Choose **Issue**, **Suggestion**, or **Nit** to
 carry the type into the preview and copied handoff. **Note** keeps the standard
 draft. A preview appears below its code on the same side
 of the patch. Select the pencil on that line to edit the full note.
+To discuss specific text, select it in the diff and press **C** or choose
+**Comment on selection** from its context menu. In a task report open in
+Review on macOS, select text and choose **Comment** or press
+**Command-Shift-M**. Collie keeps the quote and source with the local draft.
+You can save it for later, copy it with context, or prepare it in the linked
+agent terminal.
 Press **D** in the diff to open **Drafts**. A question can reopen its original
 Claude or Codex conversation and reveal its code, even if the conversation
 has moved to another terminal. Use **Up/Down** to select a draft and **Enter**
 to open it. Press **/** to filter drafts by file, text, type, or conversation.
+Use **Drafts** in the report toolbar to return to an existing comment.
 Working-tree drafts follow the task that opened the patch.
 Choose **Resume conversation** on an archived question to reopen its agent
 alongside the diff. **R** resumes the selected archived question from the

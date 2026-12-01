@@ -28,6 +28,15 @@ pub(super) struct View {
     link_error: Option<PatchLinkError>,
     find: Option<find::Find>,
     focus_report_on_layout: bool,
+    selection_request: Option<ReportSelectionRequest>,
+}
+
+struct ReportSelectionRequest {
+    binding: Binding,
+    review: u64,
+    modified: Option<u64>,
+    revision: Option<String>,
+    url: String,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -99,6 +108,7 @@ impl View {
             self.link_error = None;
             self.find = None;
             self.focus_report_on_layout = false;
+            self.selection_request = None;
             native::review_keys(false, false);
             native::hide();
         }
@@ -115,6 +125,7 @@ impl View {
                 self.link_error = None;
                 self.find = None;
                 self.focus_report_on_layout = false;
+                self.selection_request = None;
                 self.placement = Placement::Command;
                 native::review_keys(false, false);
                 native::park();
@@ -173,6 +184,19 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     let mods = event.mods;
+    if s.html.in_review()
+        && mods.cmd
+        && mods.shift
+        && !mods.alt
+        && !mods.ctrl
+        && !mods.logo
+        && (event.is_command('m') || tx.key_base() == Some('m'))
+    {
+        if !tx.key_repeat() {
+            comment_selection(s, tx);
+        }
+        return true;
+    }
     if mods.cmd && !mods.alt && !mods.ctrl && !mods.shift {
         let pressed = |key| event.is_command(key) || tx.key_base() == Some(key);
         let action: Option<fn(&mut State, &mut Tx)> = if pressed('[') && s.html.in_review() {
@@ -217,12 +241,81 @@ fn can_reload(s: &State) -> bool {
 
 fn reload(s: &mut State, tx: &mut Tx) {
     if can_reload(s) {
+        s.html.selection_request = None;
         if !refresh_task(s, tx) {
             native::reload();
         }
         s.html.status = native::status();
         s.html.link_error = None;
     }
+}
+
+fn comment_selection(s: &mut State, tx: &mut Tx) {
+    let Some(binding) = s
+        .html
+        .review_binding()
+        .filter(|binding| binding.current(s))
+        .cloned()
+    else {
+        return;
+    };
+    let Some((report, url)) = reports::published(s, &binding.target).zip(native::page_url()) else {
+        return;
+    };
+    let request = ReportSelectionRequest {
+        binding,
+        review: s.review.selection_revision,
+        modified: report.modified,
+        revision: report.revision.clone(),
+        url,
+    };
+    if native::capture_selection() {
+        s.html.selection_request = Some(request);
+    } else {
+        crate::command_ui::navigation::set_feedback(
+            s,
+            "Open the report before commenting.".into(),
+            tx,
+        );
+    }
+}
+
+fn poll_selection(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(text) = native::take_selection() else {
+        return false;
+    };
+    let Some(request) = s.html.selection_request.take() else {
+        return false;
+    };
+    if s.review.selection_revision != request.review
+        || s.html.review_binding() != Some(&request.binding)
+        || native::page_url().as_ref() != Some(&request.url)
+        || !reports::published(s, &request.binding.target).is_some_and(|report| {
+            report.modified == request.modified && report.revision == request.revision
+        })
+        || crate::command_ui::workspace_overlay_open(s)
+        || s.review_report_covered()
+    {
+        return false;
+    }
+    let prefix = format!("/reports/{}/", request.binding.id);
+    let Some((_, page)) = request.url.split_once(&prefix) else {
+        return false;
+    };
+    let page = page
+        .split(['?', '#'])
+        .next()
+        .filter(|page| !page.is_empty())
+        .unwrap_or("index.html");
+    let page = &page[..page.floor_char_boundary(2048)];
+    if !crate::review_ui::drafts::report_selection(s, &request.binding, page, &text, false, tx) {
+        crate::command_ui::navigation::set_feedback(
+            s,
+            "Select report text to comment on.".into(),
+            tx,
+        );
+    }
+    true
 }
 
 pub(super) fn copy_link_title(s: &State) -> Option<&'static str> {
@@ -371,6 +464,7 @@ fn show_bound_report(s: &mut State, binding: Binding, placement: Placement) {
         source,
     });
     s.html.placement = placement;
+    s.html.selection_request = None;
     native::review_keys(
         placement == Placement::Review,
         s.command.terminal_prefix_enabled(),
@@ -451,6 +545,7 @@ fn refresh_task(s: &mut State, tx: &mut Tx) -> bool {
         load(&source);
         current.source = source;
     }
+    s.html.selection_request = None;
     s.html.link_error = None;
     true
 }
@@ -474,6 +569,10 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             return true;
         }
         Some(Shortcut::ReviewDiff) => return s.show_review_diff(tx),
+        Some(Shortcut::ReviewComment) => {
+            comment_selection(s, tx);
+            return true;
+        }
         Some(Shortcut::Palette) => return crate::command_ui::palette::toggle(s, tx),
         Some(Shortcut::Reload) => {
             reload(s, tx);
@@ -507,7 +606,8 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.html.link_error = None;
     }
     let find_changed = find::poll(s);
-    source_changed || status_changed || find_changed || link_available
+    let selected = poll_selection(s, tx);
+    source_changed || status_changed || find_changed || link_available || selected
 }
 
 pub(super) fn view(s: &State) -> El {
@@ -617,6 +717,19 @@ pub(super) fn view(s: &State) -> El {
             .h(28.0),
             can_reload(s),
         ));
+    }
+    if view.in_review() {
+        controls = controls.child(
+            button("report-comment", "Comment", comment_selection)
+                .shortcut_hint("Command-Shift-M")
+                .help("Comment on selected report text")
+                .h(28.0)
+                .disabled(!page_ready(s)),
+        );
+        if crate::review_ui::drafts::count(s) > 0 {
+            controls = controls
+                .child(button("report-notes", "Drafts", crate::review_ui::drafts::list).h(28.0));
+        }
     }
     col()
         .grow(1.0)

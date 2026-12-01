@@ -110,6 +110,7 @@ mod tests {
             left: false,
             line: 4,
             hunk: false,
+            excerpt: None,
         }
     }
 
