@@ -1371,11 +1371,15 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             error = subprocess.run(host + ["report-patch-link", *args], cwd=work, env=env,
                                    text=True, capture_output=True)
             assert error.returncode != 0 and not error.stdout, args
-        page.write_text(f'<a href="{href}">Open patch</a>\n<a href="{working_href}">Open working-copy patch</a>')
+        page.write_text(f'<a href="{href}">Open patch</a>\n<a href="{working_href}">Open working-copy patch</a>'
+                        '\n<a href="appendix/route%20notes.html">Read the route notes</a>')
         for provider, target in first.items():
-            output = subprocess.check_output(host + ["publish-report", str(page)], env=dict(
-                env, REX_SESSION=target["session"], REX_BLOCK=target["block"],
-            ))
+            report_env = dict(env, REX_SESSION=target["session"], REX_BLOCK=target["block"])
+            folder = Path(subprocess.check_output(host + ["report-dir"], env=report_env, text=True).strip())
+            appendix = folder / "appendix" / "route notes.html"
+            appendix.parent.mkdir()
+            appendix.write_text("<p>The new route keeps the café parser deterministic.</p>")
+            output = subprocess.check_output(host + ["publish-report", str(page)], env=report_env)
             if bridge_stub and provider == "claude":
                 ready = terminal_report.with_suffix(".ready")
                 ready.write_bytes(output)

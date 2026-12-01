@@ -1382,6 +1382,7 @@ Claude or Codex conversation and reveal its code, even if the conversation
 has moved to another terminal. Use **Up/Down** to select a draft and **Enter**
 to open it. Press **/** to filter drafts by file, text, type, or conversation.
 Use **Drafts** in the report toolbar to return to an existing comment.
+**Open report** takes you to the page the comment came from.
 Working-tree drafts follow the task that opened the patch.
 Choose **Resume conversation** on an archived question to reopen its agent
 alongside the diff. **R** resumes the selected archived question from the

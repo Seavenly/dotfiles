@@ -298,16 +298,9 @@ fn poll_selection(s: &mut State, tx: &mut Tx) -> bool {
     {
         return false;
     }
-    let prefix = format!("/reports/{}/", request.binding.id);
-    let Some((_, page)) = request.url.split_once(&prefix) else {
+    let Some(page) = report_page(&request.binding, &request.url) else {
         return false;
     };
-    let page = page
-        .split(['?', '#'])
-        .next()
-        .filter(|page| !page.is_empty())
-        .unwrap_or("index.html");
-    let page = &page[..page.floor_char_boundary(2048)];
     if !crate::review_ui::drafts::report_selection(s, &request.binding, page, &text, false, tx) {
         crate::command_ui::navigation::set_feedback(
             s,
@@ -316,6 +309,14 @@ fn poll_selection(s: &mut State, tx: &mut Tx) -> bool {
         );
     }
     true
+}
+
+fn report_page<'a>(binding: &Binding, url: &'a str) -> Option<&'a str> {
+    let prefix = format!("/reports/{}/", binding.id);
+    let (_, page) = url.split_once(&prefix)?;
+    page.split(['?', '#'])
+        .next()
+        .filter(|page| !page.is_empty())
 }
 
 pub(super) fn copy_link_title(s: &State) -> Option<&'static str> {
@@ -435,6 +436,22 @@ pub(super) fn show_review_binding(s: &mut State, binding: &Binding) -> bool {
     }
     show_bound_report(s, binding.clone(), Placement::Review);
     true
+}
+
+pub(crate) fn visit_review_report_page(s: &mut State, path: &str) -> bool {
+    if !s.html.in_review() || !native::visit_report_page(path) {
+        return false;
+    }
+    s.html.status = native::status();
+    s.html.link_error = None;
+    s.html.selection_request = None;
+    find::close(s);
+    true
+}
+
+pub(crate) fn current_review_report_page(s: &State) -> Option<String> {
+    let url = native::page_url()?;
+    report_page(s.html.review_binding()?, &url).map(str::to_owned)
 }
 
 fn show_bound_report(s: &mut State, binding: Binding, placement: Placement) {

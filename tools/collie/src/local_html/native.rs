@@ -33,6 +33,7 @@ unsafe extern "C" {
     fn collie_html_choose();
     fn collie_html_reload();
     fn collie_html_showing_subpage() -> c_int;
+    fn collie_html_visit_report_page(path: *const c_char) -> c_int;
     fn collie_html_show_overview();
     fn collie_html_can_go_back() -> c_int;
     fn collie_html_go_back();
@@ -217,6 +218,12 @@ pub(super) fn reload() {
 
 pub(super) fn showing_subpage() -> bool {
     unsafe { collie_html_showing_subpage() != 0 }
+}
+
+pub(super) fn visit_report_page(path: &str) -> bool {
+    CString::new(path)
+        .ok()
+        .is_some_and(|path| unsafe { collie_html_visit_report_page(path.as_ptr()) != 0 })
 }
 
 pub(super) fn show_overview() {

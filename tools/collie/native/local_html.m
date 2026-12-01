@@ -655,6 +655,22 @@ int collie_html_showing_subpage(void) {
     return reportID && page && !samePage(page, document);
 }
 
+int collie_html_visit_report_page(const char *value) {
+    if (!reportID || !document || !value || strpbrk(value, "?#")) return 0;
+    NSString *path = [NSString stringWithUTF8String:value];
+    if (!path.length) return 0;
+    NSString *encodedPath = [NSString stringWithFormat:@"/reports/%@/%@", reportID, path];
+    if (!report_html_path(encodedPath.UTF8String, reportID.UTF8String)) return 0;
+    NSString *address = [NSString stringWithFormat:@"http://127.0.0.1:%@%@", document.port, encodedPath];
+    NSURL *destination = [NSURL URLWithString:address];
+    if (!isAllowedPage(destination)) return 0;
+    if (samePage(page, destination)) return 1;
+    if (status == HTMLReady) rememberBackPage(web.URL);
+    page = destination;
+    if (configured) loadDocument();
+    return 1;
+}
+
 void collie_html_show_overview(void) {
     if (!configured || !collie_html_showing_subpage()) return;
     if (status == HTMLReady) rememberBackPage(web.URL);

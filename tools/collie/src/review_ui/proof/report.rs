@@ -1509,6 +1509,18 @@ fn prove_report_browser_chain(
     step(rt);
     #[cfg(target_os = "macos")]
     {
+        const APPENDIX: &str = "appendix/route%20notes.html";
+        let open_page = |rt: &mut Runtime<State>, path: &str| {
+            let mut opened = false;
+            rt.update(|s, _| opened = crate::local_html::visit_review_report_page(s, path));
+            step(rt);
+            opened
+        };
+        ensure!(
+            !open_page(rt, "../index.html") && !open_page(rt, "https://example.com/report.html")
+        );
+        ensure!(open_page(rt, APPENDIX));
+        wait(rt, crate::local_html::page_ready)?;
         let quote = "The new route keeps the café parser deterministic.";
         let comment = "What does deterministic mean in this case?";
         let selection = receipt.with_extension("selection");
@@ -1525,7 +1537,7 @@ fn prove_report_browser_chain(
         };
         ensure!(has_text(rt, "Comment on selection") && has_text(rt, quote));
         ensure!(
-            has_text(rt, "Report · index.html"),
+            has_text(rt, &format!("Report · {APPENDIX}")),
             "The source page was lost"
         );
         ensure!(
@@ -1555,9 +1567,15 @@ fn prove_report_browser_chain(
             preview_contains(&s.snapshot.review.agent, "What does deterministic mean")
                 && preview_contains(&s.snapshot.review.agent, "café parser deterministic")
         })?;
+        ensure!(open_page(rt, "index.html"));
+        wait(rt, crate::local_html::page_ready)?;
         tap(rt, "report-notes")?;
         tap(rt, "review-draft-jump/0")?;
+        wait(rt, crate::local_html::page_ready)?;
         ensure!(rt.state.html.review_binding() == Some(report));
+        ensure!(
+            crate::local_html::current_review_report_page(&rt.state).as_deref() == Some(APPENDIX)
+        );
 
         // Deliver a selection after the source's revision has changed.
         tap(rt, "report-comment")?;
@@ -1577,7 +1595,7 @@ fn prove_report_browser_chain(
         })?;
         ensure!(!crate::review_ui::drafts::open(&rt.state));
         println!(
-            "PASS report selection notes preserve quotation, source and recipient, and reject a stale capture"
+            "PASS report selection notes reopen the exact subpage, preserve quotation and recipient, and reject a stale capture"
         );
     }
     rt.key(terminal_prefix_chord());

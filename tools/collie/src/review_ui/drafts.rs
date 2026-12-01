@@ -785,14 +785,7 @@ fn reveal_code(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
 
 fn jump(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
     #[cfg(target_os = "macos")]
-    if let Some(binding) = anchor
-        .excerpt
-        .as_ref()
-        .and_then(|excerpt| excerpt.report_binding(s))
-    {
-        if s.html.review_binding() != Some(&binding) && !s.show_report_in_review(binding, tx) {
-            return false;
-        }
+    if reveal_report(s, anchor, tx) {
         s.review.draft_panel = None;
         crate::local_html::focus_returned_report(s, tx);
         return true;
@@ -806,20 +799,35 @@ fn jump(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
 }
 
 fn show_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
-    #[cfg(target_os = "macos")]
-    if let Some(binding) = anchor
+    if anchor
         .excerpt
         .as_ref()
-        .and_then(|excerpt| excerpt.report_binding(s))
+        .and_then(Excerpt::report_id)
+        .is_some()
     {
-        if s.html.review_binding() != Some(&binding) {
-            s.show_report_in_review(binding, tx);
+        #[cfg(target_os = "macos")]
+        if reveal_report(s, anchor, tx) {
+            return;
         }
+        s.review.message = Some("The draft is anchored to an earlier report.".into());
         return;
     }
     if !reveal_code(s, anchor, tx) && !s.review.pending {
         s.review.message = Some("The draft is anchored to an earlier patch.".into());
     }
+}
+
+#[cfg(target_os = "macos")]
+fn reveal_report(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
+    let Some(binding) = anchor
+        .excerpt
+        .as_ref()
+        .and_then(|excerpt| excerpt.report_binding(s))
+    else {
+        return false;
+    };
+    (s.html.review_binding() == Some(&binding) || s.show_report_in_review(binding, tx))
+        && crate::local_html::visit_review_report_page(s, &anchor.path)
 }
 
 fn open_conversation(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
