@@ -1,5 +1,5 @@
 use collie::worktree::DiffScope;
-use rune::{Align, El, Key, KeyEvent, Side, Tx, row};
+use rune::{Align, El, Key, KeyEvent, ScrollSpec, Side, Tx, col, el, row, text};
 
 use super::{
     Detail, FileRail, Layout, PatchContext, Selection, diff, drafts, files, local_comments, sizing,
@@ -9,7 +9,7 @@ use crate::{
     State,
     command_ui::CommandView,
     theme,
-    ui::{chrome_button, color, menu_control},
+    ui::{chrome_button, color, divider, font, menu_control},
 };
 
 pub(super) const OPTIONS: &str = "diff-options";
@@ -102,15 +102,27 @@ fn report_scope_button(r: &super::ReviewState, height: f32) -> Option<El> {
 }
 
 pub(super) fn cycle_layout(s: &mut State, tx: &mut Tx) {
-    let top = s.review.top_patch_line();
-    let (layout, message) = match s.review.display.layout {
-        Layout::Auto => (Layout::Split, "Side-by-side patch"),
-        Layout::Split => (Layout::Stacked, "Stacked patch"),
-        Layout::Stacked => (Layout::Auto, "Automatic patch layout"),
+    let next = match s.review.display.layout {
+        Layout::Auto => Layout::Split,
+        Layout::Split => Layout::Stacked,
+        Layout::Stacked => Layout::Auto,
     };
+    select_layout(s, next, tx);
+}
+
+fn select_layout(s: &mut State, layout: Layout, tx: &mut Tx) {
+    if s.review.display.layout == layout {
+        return;
+    }
+    let top = s.review.top_patch_line();
     s.review.display.layout = layout;
     CommandView::save_patch_display(s);
     s.review.keep_patch_position(top, tx);
+    let message = match layout {
+        Layout::Auto => "Automatic patch layout",
+        Layout::Split => "Side-by-side patch",
+        Layout::Stacked => "Stacked patch",
+    };
     tx.announce(message, rune::LiveRegion::Polite);
 }
 
@@ -162,6 +174,309 @@ fn discussion_button(forward: bool) -> El {
     .help(help)
 }
 
+fn option(control: El, shortcut: Option<&str>) -> El {
+    let control = control.w_full().min_w(0.0).h(25.0).px(7.0).gap(6.0);
+    if let Some(shortcut) = shortcut {
+        control.shortcut_hint(shortcut).child(el().grow(1.0)).child(
+            text(shortcut)
+                .font(font(10.5, 550.0).mono())
+                .color(color(theme::MUTED)),
+        )
+    } else {
+        control
+    }
+}
+
+fn section(title: &str, controls: impl IntoIterator<Item = El>) -> El {
+    col()
+        .w_full()
+        .min_w(0.0)
+        .gap(1.0)
+        .child(
+            text(title)
+                .font(font(10.5, 650.0))
+                .color(color(theme::MUTED))
+                .px(7.0)
+                .pt(3.0)
+                .pb(2.0),
+        )
+        .children(controls)
+}
+
+fn navigation(s: &State) -> El {
+    let r = &s.review;
+    let primary = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl+"
+    };
+    let go = format!("{primary}P");
+    let find = format!("{primary}F");
+    let mut controls = vec![
+        option(
+            menu_control("diff-file-picker", "Go to file", false, go_to_file)
+                .help("Jump to a changed file by name or path"),
+            Some(&go),
+        ),
+        option(
+            menu_control("diff-find", "Find in patch", r.finder.open, find_in_patch)
+                .help("Search the current file or the entire patch"),
+            Some(&find),
+        ),
+        option(hunk_button(false), Some("K")),
+        option(hunk_button(true), Some("J")),
+    ];
+    if thread_marks::available(r) {
+        controls.extend([
+            option(discussion_button(false).disabled(r.pending), Some("[")),
+            option(discussion_button(true).disabled(r.pending), Some("]")),
+        ]);
+    }
+    section("Navigation", controls)
+}
+
+fn layout_choices(s: &State) -> El {
+    row().min_w(0.0).gap(3.0).px(6.0).py(2.0).children(
+        [
+            ("diff-layout-auto", "Auto", Layout::Auto),
+            ("diff-layout-split", "Split", Layout::Split),
+            ("diff-layout-stacked", "Stacked", Layout::Stacked),
+        ]
+        .into_iter()
+        .map(|(key, caption, layout)| {
+            let selected = s.review.display.layout == layout;
+            chrome_button(key, caption, selected, move |s, tx| {
+                s.review.patch_options_open = false;
+                select_layout(s, layout, tx);
+                tx.focus_when_shown(OPTIONS, tx.by_keys());
+            })
+            .role("menuitemradio")
+            .focus_selected(selected)
+            .h(24.0)
+            .w(0.0)
+            .min_w(0.0)
+            .grow(1.0)
+            .px(2.0)
+            .fill(color(if selected {
+                theme::SELECTED
+            } else {
+                theme::FIELD
+            }))
+            .help(match layout {
+                Layout::Auto if s.review.split() => "Automatic layout is currently split",
+                Layout::Auto => "Automatic layout is currently stacked",
+                Layout::Split => "Show old and new code side by side",
+                Layout::Stacked => "Show both sides in one column",
+            })
+        }),
+    )
+}
+
+fn display(s: &State) -> El {
+    let r = &s.review;
+    let mut controls = vec![
+        layout_choices(s),
+        option(
+            menu_control("diff-wrap", "Wrap lines", r.display.wrap_lines, toggle_wrap),
+            Some("W"),
+        ),
+        option(
+            menu_control(
+                "diff-files-toggle",
+                r.display.file_rail().caption(),
+                r.display.file_rail() != FileRail::Auto,
+                |s, tx| {
+                    let was_visible = s.review.show_file_rail();
+                    let top = s.review.top_patch_line();
+                    s.review.display.cycle_file_rail();
+                    CommandView::save_patch_display(s);
+                    if !was_visible && s.review.show_file_rail() {
+                        s.review.reveal_file(tx);
+                    }
+                    s.review.keep_patch_position(top, tx);
+                },
+            )
+            .help("Cycle automatic, hidden, and visible"),
+            None,
+        ),
+    ];
+    if r.show_file_rail()
+        && r.selection_key().is_some()
+        && matches!(&r.detail, Detail::Diff(diff) if diff.files.len() > 1)
+    {
+        controls.push(option(
+            menu_control(
+                "diff-unviewed-only",
+                "Unviewed files",
+                r.unviewed_only,
+                |s, tx| {
+                    s.review.unviewed_only = !s.review.unviewed_only;
+                    s.review.reveal_file(tx);
+                },
+            )
+            .help("Keep the current file and unviewed files in the file rail"),
+            None,
+        ));
+    }
+    if r.show_agent && !s.review_companions().is_empty() {
+        let placement = s.command.review_agent_placement();
+        controls.push(option(
+            menu_control(
+                "diff-agent-side",
+                placement.caption(),
+                placement != sizing::AgentPlacement::Auto,
+                sizing::cycle_agent_placement,
+            )
+            .help("Cycle automatic, beside, and below"),
+            None,
+        ));
+    }
+    if matches!(r.selection, Some(Selection::Local { ref scope, .. }) if !scope.is_untracked()) {
+        let context = r.local_context;
+        controls.push(option(
+            menu_control(
+                "local-diff-context",
+                context.label(),
+                context != PatchContext::GitDefault,
+                move |s, tx| {
+                    if s.reload_local_diff(context.next(), true) {
+                        s.review.patch_options_open = false;
+                        tx.focus_when_shown(s.review.patch_keyboard_target(), tx.by_keys());
+                    }
+                },
+            )
+            .help(context.help())
+            .disabled(r.pending),
+            None,
+        ));
+    }
+    section("Display", controls)
+}
+
+fn review(s: &State) -> Option<El> {
+    let r = &s.review;
+    let mut controls = Vec::new();
+    if r.draft_scope().is_some() {
+        let count = drafts::count(s);
+        let title = if count == 0 {
+            "Local drafts".to_owned()
+        } else {
+            format!("Local drafts ({count})")
+        };
+        controls.extend([
+            option(
+                menu_control("diff-drafts", &title, false, |s, tx| {
+                    s.review.patch_options_open = false;
+                    drafts::list(s, tx);
+                })
+                .help("Read or edit local notes for this patch"),
+                None,
+            ),
+            option(
+                menu_control("diff-ask-agent", "Ask agent about line", false, |s, tx| {
+                    s.review.patch_options_open = false;
+                    diff::ask_highlight(s, tx);
+                })
+                .disabled(r.pending || r.highlight.is_none()),
+                Some("A"),
+            ),
+        ]);
+    }
+    if r.worktree_editor_target().is_some() {
+        controls.push(option(
+            menu_control("diff-open-editor", "Open line in editor", false, |s, _| {
+                if diff::open_highlight_editor(s) {
+                    s.review.patch_options_open = false;
+                }
+            })
+            .disabled(!diff::has_editor_line(r)),
+            Some("E"),
+        ));
+    }
+    (!controls.is_empty()).then(|| section("Review", controls))
+}
+
+fn copy(s: &State) -> Option<El> {
+    let r = &s.review;
+    let mut controls: Vec<_> = diff::copy_path_action(r)
+        .map(|control| option(control, None))
+        .into_iter()
+        .collect();
+    if r.can_copy_line_context() {
+        controls.push(option(
+            menu_control("diff-copy-agent-context", "Copy line", false, |s, tx| {
+                s.review.patch_options_open = false;
+                diff::copy_highlight_context(s, tx);
+            })
+            .help("Copy the selected line with its patch context")
+            .disabled(r.pending || r.highlight.is_none()),
+            Some("?"),
+        ));
+    }
+    if r.file().is_some_and(|file| !file.hunks.is_empty()) {
+        controls.push(option(
+            menu_control("diff-copy-hunk-context", "Copy hunk", false, |s, tx| {
+                s.review.patch_options_open = false;
+                diff::copy_highlight_hunk(s, tx);
+            })
+            .help("Copy the selected hunk for an agent")
+            .disabled(r.pending),
+            Some("!"),
+        ));
+    }
+    if diff::can_copy_linked_changes(r) {
+        controls.push(option(
+            menu_control("diff-copy-linked", "Copy linked changes", false, |s, tx| {
+                if diff::copy_linked_changes(s, tx) {
+                    s.review.patch_options_open = false;
+                    tx.focus_when_shown(s.review.patch_keyboard_target(), tx.by_keys());
+                }
+            }),
+            Some("Shift+C"),
+        ));
+    }
+    (!controls.is_empty()).then(|| section("Copy", controls))
+}
+
+fn working_copy(s: &State) -> Option<El> {
+    let r = &s.review;
+    let Some(Selection::Local { scope, .. }) = r.selection.as_ref() else {
+        return None;
+    };
+    if r.report_origin.is_none()
+        || !matches!(
+            scope,
+            DiffScope::Tracked { .. }
+                | DiffScope::Staged
+                | DiffScope::Unstaged
+                | DiffScope::Untracked(_)
+                | DiffScope::CommittedFile { .. }
+        )
+    {
+        return None;
+    }
+    let controls = working_copy_scopes(r, scope);
+    (!controls.is_empty()).then(|| {
+        section(
+            "Compare",
+            controls.into_iter().map(|(key, label, choice)| {
+                let selected = scope == &choice;
+                option(
+                    menu_control(key, label, selected, move |s, tx| {
+                        s.review.patch_options_open = false;
+                        if selected {
+                            tx.focus_when_shown(OPTIONS, tx.by_keys());
+                        } else {
+                            s.change_local_scope(choice.clone(), tx);
+                        }
+                    }),
+                    None,
+                )
+            }),
+        )
+    })
+}
+
 pub(crate) fn popover(s: &State) -> Option<El> {
     let r = &s.review;
     if !r.open
@@ -173,38 +488,7 @@ pub(crate) fn popover(s: &State) -> Option<El> {
     {
         return None;
     }
-    let linked = r.show_agent && !s.review_companions().is_empty();
-    let has_discussion = thread_marks::available(r);
-    let working_copy = match &r.selection {
-        Some(Selection::Local { scope, .. })
-            if r.report_origin.is_some()
-                && matches!(
-                    scope,
-                    DiffScope::Tracked { .. }
-                        | DiffScope::Staged
-                        | DiffScope::Unstaged
-                        | DiffScope::Untracked(_)
-                        | DiffScope::CommittedFile { .. }
-                ) =>
-        {
-            working_copy_scopes(r, scope)
-                .into_iter()
-                .map(|(key, label, choice)| {
-                    let selected = scope == &choice;
-                    menu_control(key, label, selected, move |s, tx| {
-                        s.review.patch_options_open = false;
-                        if selected {
-                            tx.focus_when_shown(OPTIONS, tx.by_keys());
-                        } else {
-                            s.change_local_scope(choice.clone(), tx);
-                        }
-                    })
-                })
-                .collect()
-        }
-        _ => Vec::new(),
-    };
-    let preferred: f32 = if r.compact_patch { 364.0 } else { 470.0 };
+    let preferred: f32 = if r.compact_patch { 376.0 } else { 426.0 };
     let width = r.queue_size.viewport().map_or(preferred, |viewport| {
         let queue = if r.queue_visible() {
             sizing::width(s) + f32::from(crate::pane_resize::DIVIDER_THICKNESS)
@@ -213,168 +497,73 @@ pub(crate) fn popover(s: &State) -> Option<El> {
         };
         preferred.min((f32::from(viewport) - queue - 12.0).max(0.0))
     });
-    Some(row()
-        .key("diff-option-controls")
-        .role("menu")
-        .focus_group()
-        .label("Patch options")
-        .anchored(OPTIONS, Side::Bottom, Align::Start, 5.0)
-        .focus_return(OPTIONS)
-        .w(width)
+    let height = r.companion_size.viewport().map_or(360.0, |viewport| {
+        (f32::from(viewport) - 12.0).clamp(150.0, 400.0)
+    });
+    let left = col()
         .min_w(0.0)
-        .flex_wrap()
-        .items_center()
-        .gap(4.0)
-        .padding(7.0)
-        .radius(6.0)
-        .border(1.0, color(theme::BORDER))
-        .fill(color(theme::PANEL))
-        .on_key(dismiss_options)
-        .child(menu_control("diff-file-picker", "Go to file", false, go_to_file)
-            .help("Jump to a changed file by name or path"))
-        .child(menu_control("diff-find", "Find in patch", r.finder.open, find_in_patch)
-            .help("Search the current file or the entire patch"))
-        .children(working_copy)
-        .child(menu_control(
-            "diff-files-toggle",
-            r.display.file_rail().caption(),
-            r.display.file_rail() != FileRail::Auto,
-            |s, tx| {
-                let was_visible = s.review.show_file_rail();
-                let top = s.review.top_patch_line();
-                s.review.display.cycle_file_rail();
-                CommandView::save_patch_display(s);
-                if !was_visible && s.review.show_file_rail() {
-                    s.review.reveal_file(tx);
-                }
-                s.review.keep_patch_position(top, tx);
-            },
-        ).help("Cycle automatic, hidden, and visible. Go to file also works with the rail hidden."))
-        .children((r.show_file_rail()
-            && r.selection_key().is_some()
-            && matches!(&r.detail, Detail::Diff(diff) if diff.files.len() > 1)).then(|| {
-            menu_control("diff-unviewed-only", "Unviewed only", r.unviewed_only, |s, tx| {
-                s.review.unviewed_only = !s.review.unviewed_only;
-                s.review.reveal_file(tx);
-            })
-            .help("Show the open file and files you have not marked viewed.")
-        }))
-        .child(
-            menu_control(
-                "diff-layout",
-                match r.display.layout {
-                    Layout::Auto if r.split() => "Auto: split",
-                    Layout::Auto => "Auto: stacked",
-                    Layout::Split => "Split",
-                    Layout::Stacked => "Stacked",
-                },
-                false,
-                cycle_layout,
-            )
-            .help("Cycle between automatic, split, and stacked layouts.")
-            .shortcut_hint("s in diff"),
-        )
-        .child(menu_control(
-            "diff-wrap",
-            "Wrap lines",
-            r.display.wrap_lines,
-            toggle_wrap,
-        ).shortcut_hint("W in diff"))
-        .child(hunk_button(false))
-        .child(hunk_button(true))
-        .children(diff::can_copy_linked_changes(r).then(|| {
-            menu_control("diff-copy-linked", "Copy linked changes", false, |s, tx| {
-                if diff::copy_linked_changes(s, tx) {
-                    s.review.patch_options_open = false;
-                    tx.focus_when_shown(s.review.patch_keyboard_target(), tx.by_keys());
-                }
-            })
-            .shortcut_hint("Shift-C in diff")
-        }))
-        .children(r.draft_scope().is_some().then(|| {
-            let count = drafts::count(s);
-            let title = if count == 0 { "Drafts".to_owned() } else { format!("Drafts ({count})") };
-            menu_control("diff-drafts", &title, false, |s, tx| {
-                s.review.patch_options_open = false;
-                drafts::list(s, tx);
-            })
-            .help("Local notes for this patch. Press C on a code line to write one.")
-        }))
-        .children(r.draft_scope().is_some().then(|| {
-            menu_control("diff-ask-agent", "Ask agent", false, |s, tx| {
-                s.review.patch_options_open = false;
-                diff::ask_highlight(s, tx);
-            }).help("Ask about the selected line or hunk (A).")
-            .disabled(r.pending || r.highlight.is_none())
-        }))
-        .children(has_discussion.then(|| discussion_button(false).disabled(r.pending)))
-        .children(has_discussion.then(|| discussion_button(true).disabled(r.pending)))
-        .children(r.worktree_editor_target().is_some().then(|| {
-            menu_control("diff-open-editor", "Open in editor", false, |s, _| {
-                if diff::open_highlight_editor(s) {
-                    s.review.patch_options_open = false;
-                }
-            })
-            .help("Open the selected working-copy line in a Rex editor tab (E).")
-            .disabled(!diff::has_editor_line(r))
-        }))
-        .children(linked.then(|| {
-            let placement = s.command.review_agent_placement();
-            menu_control(
-                "diff-agent-side",
-                placement.caption(),
-                placement != sizing::AgentPlacement::Auto,
-                sizing::cycle_agent_placement,
-            )
-            .help("Cycle automatic, beside, and below. Narrow windows place the agent below the patch.")
-        }))
-        .children(diff::copy_path_action(r))
-        .children(r.can_copy_line_context().then(|| {
-            menu_control(
-                "diff-copy-agent-context",
-                "Copy line",
-                false,
-                |s, tx| {
-                    s.review.patch_options_open = false;
-                    diff::copy_highlight_context(s, tx);
-                },
-            )
-            .help("Copy the selected line with its patch context (?).")
-            .disabled(r.pending || r.highlight.is_none())
-        }))
-        .children(r.file().filter(|file| !file.hunks.is_empty()).map(|_| {
-            menu_control(
-                "diff-copy-hunk-context",
-                "Copy hunk",
-                false,
-                |s, tx| {
-                    s.review.patch_options_open = false;
-                    diff::copy_highlight_hunk(s, tx);
-                },
-            )
-            .help("Copy the selected hunk for an agent (!). Select a hunk with J or K.")
-            .disabled(r.pending)
-        }))
-        .children(matches!(r.selection, Some(Selection::Local { ref scope, .. }) if !scope.is_untracked()).then(|| {
-            let context = r.local_context;
-            menu_control("local-diff-context", context.label(), context != PatchContext::GitDefault, move |s, tx| {
-                if s.reload_local_diff(context.next(), true) {
-                    s.review.patch_options_open = false;
-                    tx.focus_when_shown(s.review.patch_keyboard_target(), tx.by_keys());
-                }
-            })
-            .help(context.help())
-            .disabled(r.pending)
-        }))
-        .children((r.has_native_patch() || r.is_local_diff()).then(|| {
-            let key = if r.is_local_diff() { "local-diff-refresh" } else { "diff-refresh" };
+        .gap(8.0)
+        .child(navigation(s))
+        .children(review(s));
+    let right = col()
+        .min_w(0.0)
+        .gap(8.0)
+        .child(display(s))
+        .children(working_copy(s))
+        .children(copy(s));
+    let body = if width >= 338.0 {
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .child(left.w(0.0).grow(1.0))
+            .child(super::vertical_rule())
+            .child(right.w(0.0).grow(1.0))
+    } else {
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(left.w_full())
+            .child(right.w_full())
+    };
+    let refresh = (r.has_native_patch() || r.is_local_diff()).then(|| {
+        let key = if r.is_local_diff() {
+            "local-diff-refresh"
+        } else {
+            "diff-refresh"
+        };
+        option(
             menu_control(key, "Refresh patch", false, |s, tx| {
                 if s.refresh_patch() {
                     s.review.patch_options_open = false;
                     tx.focus_when_shown(s.review.patch_keyboard_target(), tx.by_keys());
                 }
             })
-            .disabled(r.pending || r.worker.is_none())
-            .help("Reload the patch (G).")
-        })))
+            .disabled(r.pending || r.worker.is_none()),
+            Some("G"),
+        )
+    });
+    Some(
+        col()
+            .key("diff-option-controls")
+            .role("menu")
+            .focus_group()
+            .label("Patch options")
+            .anchored(OPTIONS, Side::Bottom, Align::End, 5.0)
+            .focus_return(OPTIONS)
+            .w(width)
+            .max_h(height)
+            .min_w(0.0)
+            .padding(8.0)
+            .radius(8.0)
+            .border(1.0, color(theme::BORDER))
+            .fill(color(theme::PANEL))
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .on_key(dismiss_options)
+            .child(col().w_full().gap(7.0).child(body).children(
+                refresh.map(|refresh| col().w_full().gap(5.0).child(divider()).child(refresh)),
+            )),
+    )
 }

@@ -37,7 +37,16 @@ fn tap_patch_option(rt: &mut Runtime<State>, key: &str) -> Result<()> {
     if rt.find("diff-option-controls").is_none() {
         tap(rt, "diff-options")?;
     }
-    tap(rt, key)
+    let control = if key == "diff-layout" {
+        match rt.state.review.display.layout {
+            Layout::Auto => "diff-layout-split",
+            Layout::Split => "diff-layout-stacked",
+            Layout::Stacked => "diff-layout-auto",
+        }
+    } else {
+        key
+    };
+    tap(rt, control)
 }
 
 pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> Result<()> {

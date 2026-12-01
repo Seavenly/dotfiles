@@ -1314,10 +1314,11 @@ They stay out of the Command space list and shell tabs and reopen on the
 same Review item.
 The linked agent and tuicr terminals each have a scrollbar for their own
 output history.
-In **Patch options**, choose **Split** or **Stacked**, or let **Auto** use
-the available width. The controls open over the patch without moving your
-reading position. With **Patch options** focused, press **Space** to open the
-menu, use **Up** or **Down** to choose a command, and press **Return**.
+**Patch options** groups navigation, display, local drafts, and copying in
+one menu. Select **Split**, **Stacked**, or **Auto** directly under Display.
+The menu opens over the patch and keeps your reading position. With
+**Patch options** focused, press **Space** to open it, use **Up** or **Down**
+to choose a command, and press **Return**.
 **Escape** closes the menu. **Wrap lines** shows long lines within each column.
 In patches backed by an exact Git range on the Rex host, expand the unchanged
 lines above, between, or below hunks. The gap controls reveal 20 lines from
