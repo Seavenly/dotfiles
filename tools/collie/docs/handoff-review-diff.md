@@ -1,8 +1,8 @@
-# Handoff: Review's native diff, more context and one continuous scroll
+# Handoff: Review's native diff: more context, one continuous scroll, the report in place
 
-Two pieces of work on Collie's native diff (Review → a PR or local review → the
+Three pieces of work on Collie's native diff (Review → a PR or local review → the
 patch). Build each in its own worktree and branch off `feat/collie`, one at a
-time, the first first. Leave both for local review in tuicr. Don't push or open
+time, in order. Leave each for local review in tuicr. Don't push or open
 pull requests.
 
 ## Where the diff is today
@@ -79,6 +79,28 @@ the rail scrolls to it.
 - Keep virtualization: a PR can have thousands of files (a proof uses 1,200).
 
 Rough size: a few days. Land it as a branch of its own for review.
+
+## 3. Swap the diff for the task report, in place
+
+Goal: the review agent's task report (the HTML overview its agent published)
+shows in the diff's place inside Review, and one key flips between the two,
+so the overview, the diff and the agent chat are a key apart without adding a
+panel. Build it after 1 and 2: it changes the same pane.
+
+- Today the report opens in Command, not Review: `back_to_task_report` and
+  `agent_report` in `src/review_ui.rs` find it (the report Review came from,
+  or the review agent's published one) and hand it to `local_html`
+  (`show_linked_report`), which draws it in a native web view
+  (`src/local_html.rs`, `native/local_html.m`). Command-[ and Ctrl-A then v
+  open it; from it, Ctrl-A then r returns to the PR.
+- Make the diff pane hold either the diff or the report, with Command-[ (or a
+  new key) flipping them in place, and the report's code links switching back
+  to the diff at their line. The web view is a native overlay positioned from
+  a laid-out rect, so it must follow the pane's rect and hide while the diff
+  shows.
+- Keyboard-first: the owner means to remove the header's Report button once
+  the keys are in. Keep the Ctrl-A hint, the focus layers
+  (`src/command_ui/layers.rs`) and Shortcuts listing the keys.
 
 ## Build, check and test
 
