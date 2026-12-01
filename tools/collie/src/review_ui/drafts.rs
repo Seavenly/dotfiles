@@ -369,6 +369,7 @@ pub(super) struct SourcePosition {
     report: Option<String>,
     anchor: Anchor,
     filter: Option<String>,
+    marked: Vec<Anchor>,
 }
 
 impl SourcePosition {
@@ -388,6 +389,13 @@ impl SourcePosition {
                 .as_ref()
                 .filter(|input| !input.text.trim().is_empty())
                 .map(|input| input.text.clone()),
+            // Leaving the list to read a source keeps its marks. Preparing a
+            // message leaves the editor or preview and clears that selection.
+            marked: if matches!(panel.page, Page::List) {
+                panel.marked.clone()
+            } else {
+                Vec::new()
+            },
         })
     }
 
@@ -628,6 +636,13 @@ pub(crate) fn list(s: &mut State, tx: &mut Tx) {
         panel.selected = listed_notes(s, &panel)
             .position(|note| note.anchor == position.anchor)
             .unwrap_or(0);
+        panel.marked = position
+            .marked
+            .into_iter()
+            .filter(|anchor| {
+                matches_draft(s, anchor) && s.command.review_drafts().get(anchor).is_some()
+            })
+            .collect();
     }
     if panel.selected > 0 {
         tx.scroll_into_view_in(LIST, list_view::row_key(panel.selected));

@@ -2937,6 +2937,18 @@ fn prove_question_batch(
     tap(rt, "review-draft-row/0")?;
     rt.key(Key::Text(" ".into()).into());
     step(rt);
+    rt.key(Key::Text("o".into()).into());
+    step(rt);
+    ensure!(
+        rt.find("review-draft-overlay").is_none(),
+        "Go to source should close Drafts"
+    );
+    rt.key(Key::Text("d".into()).into());
+    step(rt);
+    ensure!(
+        rt.find("review-draft-batch-preview").is_some(),
+        "The first question should stay marked after checking its exact source"
+    );
     rt.key(Key::Down.into());
     step(rt);
     rt.key(Key::Text(" ".into()).into());
@@ -3015,6 +3027,10 @@ fn prove_question_batch(
     rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
     rt.key(Key::Text("d".into()).into());
     step(rt);
+    ensure!(
+        rt.find("review-draft-batch-preview").is_none(),
+        "A prepared batch should clear its marks"
+    );
     tap(rt, "review-draft-row/0")?;
     tap(rt, "review-draft-edit/0")?;
     tap(rt, "review-draft-delete")?;
