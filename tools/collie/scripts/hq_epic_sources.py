@@ -1,11 +1,13 @@
 """Bounded, background reads of GitHub and Jira evidence for Epic."""
 import base64
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -301,6 +303,74 @@ class Jira:
             pass
         outside = {key: value for key, value in related.items() if key not in stories}
         return {"stories": stories, "outside": outside, "title": title, "origin": self.origin}, None
+
+
+class AcliJira(Jira):
+    """Jira through `acli`, the Atlassian CLI, on its own sign-in, as Herdr reads it: no
+    token file to keep. `acli` searches return Jira's REST issue JSON but can't include
+    issue links, so each story's links come from a view of it, kept for LINKS_SECONDS."""
+
+    LINKS_SECONDS = 600
+    TIMEOUT_SECONDS = 45
+
+    def __init__(self, origin, executable="acli"):
+        super().__init__(origin, "", os.devnull)
+        self.executable = executable
+        self.links = {}
+        self.links_lock = threading.Lock()
+
+    @classmethod
+    def configured(cls):
+        """An `acli` signed in to a Jira Cloud site, or None."""
+        executable = shutil.which("acli")
+        if executable is None:
+            return None
+        try:
+            result = subprocess.run([executable, "jira", "auth", "status"], capture_output=True,
+                                    text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        site = re.search(r"Site:\s*([a-z0-9][a-z0-9-]*\.atlassian\.net)", result.stdout)
+        return cls(f"https://{site.group(1)}", executable) if result.returncode == 0 and site else None
+
+    def acli(self, *args):
+        result = subprocess.run([self.executable, "jira", "workitem", *args, "--json"],
+                                capture_output=True, text=True, timeout=self.TIMEOUT_SECONDS)
+        if result.returncode != 0:
+            raise ValueError(f"acli: {(result.stderr or result.stdout).strip()[:200]}")
+        return json.loads(result.stdout)
+
+    def issue_links(self, key):
+        now = time.monotonic()
+        with self.links_lock:
+            kept = self.links.get(key)
+        if kept and now - kept[0] < self.LINKS_SECONDS:
+            return kept[1]
+        try:
+            links = obj(obj(self.acli("view", key, "--fields", "key,issuelinks")).get("fields")).get("issuelinks")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return kept[1] if kept else []
+        links = links if isinstance(links, list) else []
+        with self.links_lock:
+            self.links[key] = (now, links)
+        return links
+
+    def search(self, jql, deadline):
+        found = self.acli("search", "--jql", jql, "--fields", "key,summary,status,labels", "--paginate")
+        rows = {key: row for row in map(obj, found if isinstance(found, list) else [])
+                if (key := issue(row.get("key")))}
+        if len(rows) > 500:
+            raise ValueError("Jira returned more than 500 issues.")
+        with ThreadPoolExecutor(6) as pool:
+            for key, links in zip(rows, pool.map(self.issue_links, rows)):
+                rows[key] = {**rows[key], "fields": {**obj(rows[key].get("fields")), "issuelinks": links}}
+        return rows
+
+    def get(self, path, params, deadline):
+        # Only the epic's own summary is read this way.
+        if not (match := re.fullmatch(r"/rest/api/3/issue/([A-Z][A-Z0-9_]*-\d+)", path)):
+            raise ValueError("acli reads only issues.")
+        return obj(self.acli("view", match.group(1), "--fields", "key,summary"))
 
 
 def issue_facts(item):

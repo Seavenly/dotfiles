@@ -1634,8 +1634,10 @@ unavailable. [GitHub pull request fields](https://docs.github.com/en/graphql/ref
 Set `COLLIE_EPIC_JIRA_URL`, `COLLIE_EPIC_JIRA_EMAIL`, and
 `COLLIE_EPIC_JIRA_TOKEN_FILE` in the HQ service environment to add Jira Cloud
 story and dependency evidence. The URL is the HTTPS site origin, such as
-`https://example.atlassian.net`. The token file stays on the Rex host. Epic
-only uses read operations against Jira and GitHub. [Jira issue search API](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/)
+`https://example.atlassian.net`. The token file stays on the Rex host. Without
+those settings, Epic reads Jira through the Atlassian CLI (`acli`) when it's
+signed in on the Rex host (`acli jira auth login`), as Herdr does. Epic only
+uses read operations against Jira and GitHub. [Jira issue search API](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/)
 
 ```sh
 python3 scripts/test-epic.py ./target/debug/collie artifacts/epic

@@ -10,7 +10,7 @@ import time
 
 from hq_wait import git_origin
 from hq_review import REPO
-from hq_epic_sources import Cache, GitHub, Jira
+from hq_epic_sources import AcliJira, Cache, GitHub, Jira
 
 ISSUE = re.compile(r"[A-Z][A-Z0-9_]{0,31}-[1-9][0-9]{0,11}")
 STATUSES = ("done", "pr", "built", "building", "stuck", "you", "jira", "ready", "blocked")
@@ -344,7 +344,8 @@ class Workspace:
         self.github = Cache("GitHub", GitHub(executable).read, 90) if executable else None
         self.jira_config_error = None
         try:
-            self.jira = Jira.configured()
+            # A token file when one is configured; else the Atlassian CLI's own sign-in.
+            self.jira = Jira.configured() or AcliJira.configured()
         except ValueError as error:
             self.jira = None
             self.jira_config_error = str(error)
