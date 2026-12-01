@@ -100,6 +100,7 @@ pub(crate) fn next(s: &mut State, tx: &mut Tx) -> bool {
         .focused()
         .and_then(|key| panes.iter().position(|pane| pane.owns(key)))
         .map_or(0, |index| (index + 1) % panes.len());
+    super::take_menu_focus_trigger(s);
     panes[index].focus(s, tx);
     true
 }

@@ -5494,6 +5494,21 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
         );
         rt.key(Key::Text("o".into()).into());
         step(rt);
+        rt.key(app_chord('\\'));
+        step(rt);
+        ensure!(
+            rt.find("diff-option-controls").is_none()
+                && rt
+                    .presented_focus_key()
+                    .is_some_and(super::agent::owns_focus)
+                && rt.state.review_agent_route() == agent.as_ref()
+                && (rt.state.review.file, rt.state.review.highlight) == anchor,
+            "Cycling to the linked agent should leave the menu and preserve the same patch line"
+        );
+        rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+        step(rt);
+        rt.key(Key::Text("o".into()).into());
+        step(rt);
         rt.key(Key::Down.into());
         step(rt);
         rt.key(Key::Enter.into());

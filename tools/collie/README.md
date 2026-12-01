@@ -1339,7 +1339,7 @@ Press **O** in the diff to open Patch options, or **Return** or **Space**
 on the button. Use **Up/Down** to choose a command and **Return** to run it.
 Use **Left/Right** within the Layout, File rail, and Agent choice rows.
 **O** or **Escape** closes the menu and returns you to where you opened it.
-Clicking elsewhere also closes the menu.
+Click elsewhere or switch panes to close the menu.
 **Wrap lines** shows long lines within each column.
 In patches backed by an exact Git range on the Rex host, expand the unchanged
 lines above, between, or below hunks. The gap controls reveal 20 lines from

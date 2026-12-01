@@ -3850,6 +3850,7 @@ fn set_queue_visible(s: &mut State, visible: bool) {
 }
 
 pub(crate) fn focus_queue(s: &mut State, tx: &mut Tx) {
+    take_menu_focus_trigger(s);
     if !s.review.queue_visible() {
         set_queue_visible(s, true);
     }
