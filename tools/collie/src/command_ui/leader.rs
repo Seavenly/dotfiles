@@ -24,6 +24,9 @@ pub(crate) enum Terminal {
     Main,
     ReviewAgent,
     Tuicr,
+    /// No terminal: the prefix began from any other focus (a sidebar row, Epic, a text
+    /// field). The keys that act on a terminal don't apply; the rest do.
+    Anywhere,
 }
 
 pub(super) struct Prefix {
@@ -44,7 +47,17 @@ pub(super) enum RepeatKey {
 }
 
 fn target(s: &State, terminal: Terminal) -> Option<(Target, u64)> {
-    if !matches!(s.snapshot.connection, Connection::Online(_)) || s.command.shortcuts.is_some() {
+    if s.command.shortcuts.is_some() {
+        return None;
+    }
+    if terminal == Terminal::Anywhere {
+        let nowhere = Target {
+            session: String::new(),
+            block: String::new(),
+        };
+        return Some((nowhere, 0));
+    }
+    if !matches!(s.snapshot.connection, Connection::Online(_)) {
         return None;
     }
     match terminal {
@@ -191,7 +204,12 @@ fn control_action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Termin
     else {
         return false;
     };
-    if letter == 'b' && (terminal != Terminal::Main || s.today.open) {
+    if letter == 'b'
+        && (!matches!(terminal, Terminal::Main | Terminal::Anywhere)
+            || s.today.open
+            || s.review.open
+            || s.epic.open)
+    {
         return false;
     }
     s.command.prefix_repeat = Some(RepeatKey::Control(letter));
@@ -251,6 +269,15 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
         }
         return true;
     }
+    // Without a terminal, Left and Right (or h and l) move between the view's panes.
+    if terminal == Terminal::Anywhere
+        && plain_or_shifted(event)
+        && !event.mods.shift
+        && matches!(event.key, Key::Left | Key::Right)
+    {
+        navigation::cycle_workspace_focus(s, tx);
+        return true;
+    }
     let Some(key) = text_key(event) else {
         return false;
     };
@@ -289,7 +316,9 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             "today"
         }
         b'e' if s.epic.worker.is_some() => {
-            let origin = target(s, terminal).map(|(target, _)| target);
+            let origin = (terminal != Terminal::Anywhere)
+                .then(|| target(s, terminal).map(|(target, _)| target))
+                .flatten();
             s.show_epic_for(origin.as_ref(), tx);
             "epic"
         }
@@ -297,6 +326,10 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             let next = key == b'n';
             navigation::step_agent(s, next, None, tx);
             if next { "next_agent" } else { "previous_agent" }
+        }
+        b'h' | b'l' if terminal == Terminal::Anywhere => {
+            navigation::cycle_workspace_focus(s, tx);
+            "focus_pane"
         }
         b'h' | b'j' | b'k' | b'l' if terminal == Terminal::Main => {
             let direction = match key {
@@ -348,6 +381,18 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             crate::review_ui::focus_queue(s, tx);
             "focus_review_queue"
         }
+        b'o' if s.today.open => {
+            s.focus_today_pane(tx);
+            "focus_today"
+        }
+        b'o' if s.epic.open => {
+            navigation::cycle_workspace_focus(s, tx);
+            "focus_pane"
+        }
+        b'o' => {
+            sidebar::focus_main(s, tx);
+            "focus_sidebar"
+        }
         b'b' if terminal == Terminal::Main && !s.today.open => {
             super::worktrees::review_branch(s, tx);
             "branch_review"
@@ -368,7 +413,7 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             s.begin_shell_launch(tx);
             "new_shell"
         }
-        b',' if terminal != Terminal::Tuicr => {
+        b',' if !matches!(terminal, Terminal::Tuicr | Terminal::Anywhere) => {
             if !target(s, terminal)
                 .is_some_and(|(target, _)| rename::exact_terminal(s, &target, tx))
             {
@@ -429,6 +474,22 @@ fn focus_pane(s: &mut State, direction: split::Direction, tx: &mut Tx) {
     }
 }
 
+/// Ctrl-A from any focus but a terminal, which runs the prefix through its own key handler
+/// (so a second Ctrl-A reaches the program). Called before the focused element sees the
+/// key, so a text field's Ctrl-A starts the prefix too; a second one goes on to the field.
+/// With a terminal showing, the prefix is the main terminal's, as it was from the sidebar.
+pub(crate) fn preview(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if super::layers::terminal(tx.focused().unwrap_or_default()) {
+        return false;
+    }
+    let terminal = if target(s, Terminal::Main).is_some() {
+        Terminal::Main
+    } else {
+        Terminal::Anywhere
+    };
+    key(s, event, tx, terminal)
+}
+
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let Some(prefix) = &s.command.prefix else {
         return false;
@@ -455,6 +516,8 @@ pub(crate) fn cancel(s: &mut State) {
 pub(super) fn navigation_keys(s: &State) -> [(&'static str, &'static str); 6] {
     let panel = if s.review.open {
         "Focus the Review queue"
+    } else if s.epic.open {
+        "Focus another pane"
     } else if s.today.open {
         "Focus Triage or Brief"
     } else {
@@ -470,60 +533,95 @@ pub(super) fn navigation_keys(s: &State) -> [(&'static str, &'static str); 6] {
     ]
 }
 
+/// The prefix's own keys for this view: where to go, what to open, then how to stop.
+fn prefix_keys(s: &State, terminal: Terminal) -> Vec<(String, &'static str)> {
+    let mut keys: Vec<(String, &'static str)> = navigation_keys(s)
+        .into_iter()
+        .map(|(key, action)| (key.to_owned(), action))
+        .collect();
+    match terminal {
+        Terminal::Main => keys.push(("H J K L".into(), "Move between panes")),
+        Terminal::Anywhere => keys.push(("← →".into(), "Move between panes")),
+        Terminal::ReviewAgent | Terminal::Tuicr => {}
+    }
+    keys.push(("N / P".into(), "Next or previous agent"));
+    for (available, key, action) in [
+        (s.today.worker.is_some(), "T", "Open Today"),
+        (s.review.worker.is_some(), "R", "Open Review"),
+        (s.epic.worker.is_some(), "E", "Open Epic"),
+    ] {
+        if available {
+            keys.push((key.into(), action));
+        }
+    }
+    if matches!(terminal, Terminal::Main | Terminal::Anywhere)
+        && !(s.today.open || s.review.open || s.epic.open)
+    {
+        keys.push(("Ctrl-B".into(), "Toggle Spaces and Agents"));
+    }
+    keys.push(("Esc".into(), "Cancel the prefix"));
+    keys
+}
+
+/// The keys at hand while the prefix waits, in layers from the most specific: the focused
+/// item, its panel, then the prefix's own keys.
 pub(crate) fn hint(s: &State) -> Option<El> {
     let prefix = s.command.prefix.as_ref().filter(|prefix| prefix.hinted)?;
-    let render = |(key, title): (&str, &str)| {
+    let render = |id: String, key: &str, title: &str| {
         row()
-            .key(format!("terminal-prefix-choice/{key}"))
+            .key(id)
             .h(20.0)
             .items_center()
-            .gap(5.0)
+            .gap(8.0)
             .child(
                 text(crate::ui::keycap(key).into_owned())
-                    .w(42.0)
-                    .font(font(11.0, 650.0).mono())
+                    .w(78.0)
+                    .font(font(11.0, 600.0).mono())
                     .color(color(theme::TEXT)),
             )
             .child(label(title).truncate())
     };
-    let keys = navigation_keys(s);
-    let (navigation, app) = keys.split_at(4);
-    let sidebar = (prefix.terminal == Terminal::Main && !s.today.open)
-        .then_some(("Ctrl-B", "Toggle Spaces and Agents"));
-    Some(
+    let heading = |title: &str, tone: &str| {
+        text(title.to_owned())
+            .font(font(11.0, 600.0))
+            .color(color(tone))
+            .pb(2.0)
+    };
+    let layers = super::layers::for_focus(s, prefix.focus.as_deref().unwrap_or_default());
+    let here = (!layers.is_empty()).then(|| {
         col()
+            .w(300.0)
+            .gap(10.0)
+            .children(layers.iter().map(|layer| {
+                col().children(std::iter::once(heading(layer.title, theme::MUTED)).chain(
+                    layer.keys.iter().enumerate().map(|(index, (key, action))| {
+                        render(format!("prefix-layer/{}/{index}", layer.title), key, action)
+                    }),
+                ))
+            }))
+    });
+    let own = col()
+        .w(270.0)
+        .child(heading("Ctrl-A", theme::ACCENT))
+        .children(
+            prefix_keys(s, prefix.terminal)
+                .iter()
+                .map(|(key, action)| render(format!("terminal-prefix-choice/{key}"), key, action)),
+        );
+    Some(
+        row()
             .key("terminal-prefix-hint")
             .role("status")
             .label("Ctrl-A prefix is active. Press question mark for Shortcuts.")
             .pin(None, None, Some(16.0), Some(46.0))
             .radius(6.0)
             .padding(12.0)
-            .gap(6.0)
+            .gap(18.0)
+            .items_start()
             .border(1.0, color(theme::BORDER))
             .fill(color(theme::CHROME))
-            .child(
-                text("Ctrl-A")
-                    .font(font(12.0, 650.0).mono())
-                    .color(color(theme::ACCENT)),
-            )
-            .child(
-                row()
-                    .gap(12.0)
-                    .child(
-                        col()
-                            .w(192.0)
-                            .children(navigation.iter().copied().map(render)),
-                    )
-                    .child(
-                        col().w(210.0).children(
-                            app.iter()
-                                .copied()
-                                .chain(sidebar)
-                                .chain([("Esc", "Cancel the prefix")])
-                                .map(render),
-                        ),
-                    ),
-            ),
+            .children(here)
+            .child(own),
     )
 }
 

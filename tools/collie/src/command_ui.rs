@@ -23,6 +23,7 @@ pub(crate) mod finder;
 pub(crate) use finder::match_words;
 pub(crate) mod inspector;
 pub(crate) mod launch;
+mod layers;
 pub(crate) mod leader;
 pub(crate) mod navigation;
 pub(crate) mod order;
@@ -1574,6 +1575,10 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if s.wait_target.is_some() {
         return false;
+    }
+    // With nothing focused, no element previews the key: the prefix starts here instead.
+    if tx.focused().is_none() && leader::preview(s, event, tx) {
+        return true;
     }
     let mods = event.mods;
     if s.launch.open && s.command.repositories.dialog.is_none() {

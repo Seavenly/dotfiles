@@ -321,9 +321,14 @@ the connection indicator. Repeated failures show **HQ recovering**.
    local summary and your last two retrospectives, presents evidence and
    cost for each suggestion, and saves your explicit choices in the profile
    only after you respond.
-   Enable **Ctrl-A prefix** there to use two-key shortcuts inside a terminal.
-   Pause after **Ctrl-A** to see common shortcuts for the current workspace.
+   Enable **Ctrl-A prefix** there to use two-key shortcuts from any focus in
+   every view: a terminal, the sidebar, Epic, Review, a text field.
+   Pause after **Ctrl-A** to see what you can do from there, in layers from
+   the most specific: the focused item (an agent row, a story, a pull
+   request), the panel it's in, then the prefix's own keys.
    They stay up until you press a shortcut, or **Esc** to close them.
+   Away from a terminal, **Ctrl-A** then **Left** or **Right** moves between
+   the view's panes.
    Press **Ctrl-A** then **S** for Finder, **F** for Repos, or **?** for help.
    Press **Ctrl-A** then **N** or **P** to move between agents in sidebar order.
    Press **Ctrl-A** then **O** to focus the Command sidebar, the selected PR in
@@ -343,7 +348,7 @@ the connection indicator. Repeated failures show **HQ recovering**.
    center to swap or to an edge to dock there. **Esc** cancels the drag.
    Press **Ctrl-A** then **Ctrl-L** to return to the last view or **Ctrl-P** for
    the last space. **Esc** or **Ctrl-G** cancels the prefix.
-   Press **Ctrl-A** twice to send it to the shell.
+   Press **Ctrl-A** twice to send it to the shell, or to a text field.
    **Sidebar** (**Command-Option-S**) hides or restores Spaces and Agents.
    Its visibility and width are saved independently of the inspector. On a
    narrower sidebar, Spaces and Agents become a compact rail. Drag the divider

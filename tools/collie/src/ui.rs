@@ -772,6 +772,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         0.5
     };
     app(s, width, workspace_inset, cx.titlebar_inset())
+        // Ctrl-A starts the prefix from any focus, before the focused element sees it.
+        .on_key_preview(crate::command_ui::leader::preview)
         .on_layout_tx(crate::command_ui::pane_sizes::layout)
         .on_window_focus(|s: &mut State, focused, tx| {
             s.window_focused = Some(focused);

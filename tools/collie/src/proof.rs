@@ -8284,6 +8284,33 @@ fn prove_terminal_prefix(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .is_some_and(|key| key.starts_with("block/") || key.starts_with("space/")),
         "Ctrl-A then Left from the only pane focused {focused:?}, not the sidebar"
     );
+    // The prefix starts from the sidebar too, and its hint leads with the focused row's
+    // and the sidebar's own keys.
+    rt.key(ctrl_a.clone());
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while rt.find("terminal-prefix-hint").is_none() && Instant::now() < deadline {
+        step(rt);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let layers: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|node| node.key)
+        .filter(|key| key.starts_with("prefix-layer/"))
+        .collect();
+    ensure!(
+        layers
+            .iter()
+            .any(|key| key.starts_with("prefix-layer/Sidebar/"))
+            && rt.find("terminal-prefix-choice/O").is_some(),
+        "Ctrl-A from the sidebar should show the sidebar's keys above the prefix's, found {layers:?}"
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.find("terminal-prefix-hint").is_none(),
+        "Escape should close the prefix started from the sidebar"
+    );
     rt.key(Key::Escape.into());
     step(rt);
     tap(rt, "terminal")?;
