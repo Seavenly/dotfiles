@@ -90,6 +90,7 @@ function main() {
   const block = readJson(path.join(outDir, "review-block.json"));
   const check = readJson(path.join(outDir, "page-check.json"));
   const ok = items && errors.length === 0;
+  reviewLink = reviewLinker({ brief, diff, repoDir });
   const html = ok ? renderPage(items, block, brief, diff, ledger, check) : renderFallback(brief, diff, block, errors);
   const overviewPath = path.join(outDir, "overview.html");
   fs.writeFileSync(overviewPath, html);
@@ -137,11 +138,19 @@ function parseDiff(text) {
   let cur = null;
   for (const line of text.split("\n")) {
     if (line.startsWith("diff --git ")) {
-      cur = { oldPath: null, newPath: null, added: 0, removed: 0 };
+      cur = { oldPath: null, newPath: null, added: 0, removed: 0, oldHunks: [], newHunks: [] };
       files.push(cur);
     } else if (!cur) continue;
     else if (line.startsWith("--- ")) cur.oldPath = line === "--- /dev/null" ? null : line.replace(/^--- (a\/)?/, "");
     else if (line.startsWith("+++ ")) cur.newPath = line === "+++ /dev/null" ? null : line.replace(/^\+\+\+ (b\/)?/, "");
+    else if (line.startsWith("@@ ")) {
+      const h = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+      if (h) {
+        const span = (start, count) => [Number(start), Number(start) + (count === undefined ? 1 : Number(count)) - 1];
+        cur.oldHunks.push(span(h[1], h[2]));
+        cur.newHunks.push(span(h[3], h[4]));
+      }
+    }
     else if (line.startsWith("+") && !line.startsWith("+++")) cur.added++;
     else if (line.startsWith("-") && !line.startsWith("---")) cur.removed++;
   }
@@ -417,10 +426,64 @@ function fmt(s) {
     .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
 }
 
+// Set by renderPage for the page it renders: a ref's Collie review link, or null.
+let reviewLink = () => null;
+
+// A ref into a file the PR changes links to Collie's Review diff
+// (`#collie-review?...`, the fragment `collie-hq report-patch-link` writes).
+// A line inside a hunk opens that hunk, verified by the line's text on its
+// side when that line is unique in its file; any other line opens the whole file. A file outside the diff has no
+// patch to open, so its ref stays a label. Outside Collie the link is inert.
+function reviewLinker({ brief, diff, repoDir }) {
+  const number = Number(brief.pr_number);
+  if (!brief.repo || !/^[\w.-]+\/[\w.-]+$/.test(brief.repo) || !Number.isInteger(number) || number < 1) return () => null;
+  const byPath = { new: new Map(), old: new Map() };
+  for (const f of diff.files) {
+    if (f.newPath) byPath.new.set(f.newPath, f.newHunks || []);
+    if (f.oldPath) byPath.old.set(f.oldPath, f.oldHunks || []);
+  }
+  const sources = new Map();
+  const lineText = (side, file, n) => {
+    const rev = side === "new" ? brief.head_sha : brief.base_sha;
+    if (!repoDir || !rev) return null;
+    const key = `${rev}:${file}`;
+    if (!sources.has(key)) {
+      const show = spawnSync("git", ["-C", repoDir, "show", key], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+      sources.set(key, show.status === 0 ? show.stdout.split("\n") : null);
+    }
+    const lines = sources.get(key) || [];
+    const t = (lines[n - 1] || "").trim();
+    if (!t || Buffer.byteLength(t) > 320 || /[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/.test(t)) return null;
+    // Review follows a moved line by a unique match, so only a unique line verifies.
+    return lines.filter((l) => l.trim() === t).length === 1 ? t : null;
+  };
+  const enc = (v) => encodeURIComponent(v).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return (r) => {
+    const side = r.side === "old" ? "old" : "new";
+    const hunks = byPath[side].get(r.path);
+    if (!hunks) return null;
+    const fields = [["pr", `${brief.repo}#${number}`], ["file", r.path]];
+    const range = parseLines(r.lines);
+    if (range) {
+      let line = null;
+      for (let n = range[0]; n <= range[1] && line === null; n++) if (hunks.some(([lo, hi]) => n >= lo && n <= hi)) line = n;
+      if (line !== null) {
+        fields.push(["line", String(line)], ["side", side]);
+        const text = lineText(side, r.path, line);
+        if (text) fields.push(["text", text]);
+      }
+    }
+    return `#collie-review?${fields.map(([k, v]) => `${k}=${enc(v)}`).join("&")}`;
+  };
+}
+
 function refHtml(r) {
   const short = r.path.split("/").slice(-2).join("/");
   const text = `${short}${r.lines ? `:${r.lines}` : ""}`;
-  return `<span class="ref${r.side === "old" ? " old" : ""}" data-path="${esc(r.path)}" data-side="${esc(r.side)}" data-lines="${esc(r.lines || "")}" title="${esc(r.path)}">${esc(text)}</span>`;
+  const href = reviewLink(r);
+  const tag = href ? "a" : "span";
+  const attrs = `class="ref${r.side === "old" ? " old" : ""}"${href ? ` href="${esc(href)}"` : ""} data-path="${esc(r.path)}" data-side="${esc(r.side)}" data-lines="${esc(r.lines || "")}" title="${esc(href ? `${r.path} - open in Collie's Review` : r.path)}"`;
+  return `<${tag} ${attrs}>${esc(text)}</${tag}>`;
 }
 function refsHtml(refs) {
   return refs && refs.length ? `<span class="refs">${refs.map(refHtml).join("")}</span>` : "";

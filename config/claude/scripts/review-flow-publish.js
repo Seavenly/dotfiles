@@ -3,7 +3,9 @@
 //
 //   node review-flow-publish.js <run_dir>
 //
-// Runs `collie-hq publish-report` on out/overview.html, which replaces the
+// Links the task to the run's PR (`collie-hq link-pr`, additive and
+// idempotent), which the page's `#collie-review` links into the diff need,
+// then runs `collie-hq publish-report` on out/overview.html. That replaces the
 // task's report and keeps its URL, so republishing after a correction pass
 // refreshes the page in place. Collie finds the task from the terminal
 // (REX_BLOCK). Skips replay runs, which must never replace a real task's
@@ -21,10 +23,27 @@ function publish(runDir, env = process.env) {
   if (!fs.existsSync(page)) return { status: "skipped", reason: "no out/overview.html" };
   if (!env.REX_BLOCK) return { status: "skipped", reason: "not in a Collie task terminal" };
   const cmd = env.COLLIE_HQ || "collie-hq";
-  const res = spawnSync(cmd, ["publish-report", "--url", page], { encoding: "utf8", env, timeout: 30000 });
+  const hq = (args) => spawnSync(cmd, args, { encoding: "utf8", env, timeout: 30000 });
+  const why = (r) => (r.error ? r.error.message : (r.stderr || r.stdout || `exit ${r.status}`).trim());
+  const pr = prCoordinate(runDir);
+  const link = pr ? hq(["link-pr", pr]) : null;
+  if (link && link.error && link.error.code === "ENOENT") return { status: "skipped", reason: "collie-hq not installed" };
+  const res = hq(["publish-report", "--url", page]);
   if (res.error) return res.error.code === "ENOENT" ? { status: "skipped", reason: "collie-hq not installed" } : { status: "failed", reason: res.error.message };
-  if (res.status !== 0) return { status: "failed", reason: (res.stderr || res.stdout || `exit ${res.status}`).trim() };
-  return { status: "published", url: res.stdout.trim(), page };
+  if (res.status !== 0) return { status: "failed", reason: why(res) };
+  const out = { status: "published", url: res.stdout.trim(), page, linked_pr: link && link.status === 0 ? pr : null };
+  if (link && link.status !== 0) out.link_error = why(link);
+  return out;
+}
+
+// owner/name#N from the brief, or null.
+function prCoordinate(runDir) {
+  let brief = "";
+  try { brief = fs.readFileSync(path.join(runDir, "brief.md"), "utf8"); } catch { return null; }
+  const field = (k) => ((brief.match(new RegExp(`^${k}:\\s*"?([^"\\n]+?)"?\\s*$`, "m")) || [])[1] || null);
+  const repo = field("repo");
+  const n = Number(field("pr_number"));
+  return repo && /^[\w.-]+\/[\w.-]+$/.test(repo) && Number.isInteger(n) && n > 0 ? `${repo}#${n}` : null;
 }
 
 function isReplay(runDir) {

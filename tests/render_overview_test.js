@@ -44,6 +44,10 @@ function fixture() {
   return { runDir, out };
 }
 
+function readBriefField(runDir, name) {
+  return fs.readFileSync(path.join(runDir, "brief.md"), "utf8").match(new RegExp(`^${name}: (\\w+)$`, "m"))[1];
+}
+
 function comments(over = {}) {
   return {
     urgency: "standard",
@@ -429,6 +433,46 @@ test("every unsupported verdict and ledger correction goes to the correction pas
   assert.ok(!html.includes("Page check: wrong - The head still tolerates it."));
   assert.ok(html.includes("Corrected after the Codex page check found: The head still tolerates it."));
   assert.ok(html.includes("· corrected after the page check"), "the first-screen panel notes it too");
+});
+
+test("refs into the diff link to Collie's Review, verified by a unique line", () => {
+  const { runDir, out } = fixture();
+  const it = items();
+  it.items[1].refs = [
+    { path: "client.ts", side: "new", lines: "6" },
+    { path: "client.ts", side: "old", lines: "2-4" },
+    { path: "readers.ts", side: "new", lines: "1" },
+  ];
+  fs.writeFileSync(path.join(out, "overview.items.json"), JSON.stringify(it));
+  run(renderOverview, runDir);
+  const html = fs.readFileSync(path.join(out, "overview.html"), "utf8");
+  const pr = "pr=example%2Frepo%2342";
+  assert.ok(html.includes(`href="#collie-review?${pr}&amp;file=client.ts&amp;line=6&amp;side=new&amp;text=%2F%2F%20head%20line%206"`), "a new-side line opens its hunk with its text");
+  assert.ok(html.includes(`href="#collie-review?${pr}&amp;file=client.ts&amp;line=2&amp;side=old&amp;text=%2F%2F%20base%20line%202"`), "an old-side range opens at its first line");
+  assert.ok(html.includes(`href="#collie-review?${pr}&amp;file=readers.ts&amp;line=1&amp;side=new&amp;text=export%20const%20readers%20%3D%203%3B"`));
+  assert.ok(/<a class="ref" href="#collie-review/.test(html), "a linked ref is an anchor");
+});
+
+test("a ref outside the diff stays a label, and a repeated line links without text", () => {
+  const { runDir, out } = fixture();
+  const repo = path.join(runDir, "repo");
+  // readers.ts gains a duplicate line; util.ts never changes, so it is not in the diff.
+  const base = readBriefField(runDir, "base_sha");
+  fs.writeFileSync(path.join(repo, "util.ts"), "export {};\n");
+  fs.writeFileSync(path.join(repo, "readers.ts"), "}\nexport const readers = 3;\n}\n");
+  sh(repo, "git", ["add", "."]);
+  sh(repo, "git", ["commit", "-qm", "dup"]);
+  const head = sh(repo, "git", ["rev-parse", "HEAD"]);
+  fs.writeFileSync(path.join(out, "pr.diff"), sh(repo, "git", ["diff", base, head, "--", "client.ts", "readers.ts"]) + "\n");
+  const brief = fs.readFileSync(path.join(runDir, "brief.md"), "utf8").replace(/head_sha: \w+/, `head_sha: ${head}`);
+  fs.writeFileSync(path.join(runDir, "brief.md"), brief);
+  const it = items();
+  it.items[1].refs = [{ path: "util.ts", side: "new", lines: "1" }, { path: "readers.ts", side: "new", lines: "1" }];
+  fs.writeFileSync(path.join(out, "overview.items.json"), JSON.stringify(it));
+  run(renderOverview, runDir);
+  const html = fs.readFileSync(path.join(out, "overview.html"), "utf8");
+  assert.ok(html.includes('<span class="ref" data-path="util.ts"'), "no patch to open for a file outside the diff");
+  assert.ok(html.includes('href="#collie-review?pr=example%2Frepo%2342&amp;file=readers.ts&amp;line=1&amp;side=new"'), "a non-unique line gets no verification text");
 });
 
 test("the page check is fail-soft when there is nothing to check", () => {
