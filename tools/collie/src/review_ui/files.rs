@@ -56,6 +56,8 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) -> bool {
     if s.review.file_picker.is_some() {
         close(s, tx);
     } else {
+        #[cfg(target_os = "macos")]
+        s.show_review_diff(tx);
         let scope = if s.review.scoped_report_files().is_some_and(|group| {
             s.review.is_local_diff() || !group.indices.is_empty() || group.paths.len() > 1
         }) {

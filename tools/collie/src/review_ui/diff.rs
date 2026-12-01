@@ -1560,61 +1560,67 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
     let stream = patch_stream::current(r, diff);
     let continuous = stream.file_count() > 1;
     let selection = r.report_file(r.file);
+    let refresh = r.pending.then(|| {
+        label("Refreshing…")
+            .key("diff-refresh-status")
+            .role("status")
+            .help("Refreshing the patch while showing the last loaded version")
+    });
+    let picker = (!picker_in_rail).then(|| linked_file_picker(r)).flatten();
+    let hunks = selection
+        .filter(|selection| !selection.hunks.is_empty() && selection.hunks.len() < file.hunks.len())
+        .map(|selection| {
+            let count = selection.hunks.len();
+            label(if count == 1 {
+                "Linked hunk".into()
+            } else {
+                format!("{count} linked hunks")
+            })
+            .key("diff-linked-hunk")
+        });
+    let missing = selection
+        .filter(|selection| selection.missing_hunks > 0)
+        .map(|selection| {
+            label(format!("{} unavailable", selection.missing_hunks))
+                .key("diff-unavailable-hunks")
+                .help("A linked hunk could not be matched to this patch.")
+                .color(color(theme::WORKING))
+        });
+    let progress = (!show_file_rail).then(|| file_progress(s, diff)).flatten();
+    let linked = (continuous
+        && r.scoped_report_files().is_some()
+        && picker.is_none()
+        && hunks.is_none()
+        && missing.is_none())
+    .then(|| label("Linked changes"));
+    let status = [refresh, picker, hunks, missing, linked];
+    let header =
+        (!continuous || progress.is_some() || status.iter().any(Option::is_some)).then(|| {
+            row()
+                .key("diff-patch-summary")
+                .h(if r.compact_patch { 26.0 } else { 34.0 })
+                .px(12.0)
+                .gap(8.0)
+                .items_center()
+                .children((!continuous).then(|| path_caption(file)))
+                .children(status.into_iter().flatten())
+                .children(
+                    (!continuous && (file.added > 0 || file.removed > 0))
+                        .then(|| label(format!("+{} −{}", file.added, file.removed))),
+                )
+                .children(
+                    (!continuous && r.selection_key().is_some())
+                        .then(|| viewed_button(s, "diff-mark-viewed", r.file, file)),
+                )
+                .children(progress)
+        });
     let mut detail = col()
         .on_key(thread_marks::key)
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
         .fill(color(theme::FIELD))
-        .child(
-            row()
-                .h(if r.compact_patch { 26.0 } else { 34.0 })
-                .px(12.0)
-                .gap(8.0)
-                .items_center()
-                .child(path_caption(file))
-                .children(r.pending.then(|| {
-                    label("Refreshing…")
-                        .key("diff-refresh-status")
-                        .role("status")
-                        .help("Refreshing the patch while showing the last loaded version")
-                }))
-                .children(
-                    (!continuous && (file.added > 0 || file.removed > 0))
-                        .then(|| label(format!("+{} −{}", file.added, file.removed))),
-                )
-                .children((!picker_in_rail).then(|| linked_file_picker(r)).flatten())
-                .children(
-                    selection
-                        .filter(|selection| {
-                            !selection.hunks.is_empty() && selection.hunks.len() < file.hunks.len()
-                        })
-                        .map(|selection| {
-                            let count = selection.hunks.len();
-                            label(if count == 1 {
-                                "Linked hunk".into()
-                            } else {
-                                format!("{count} linked hunks")
-                            })
-                            .key("diff-linked-hunk")
-                        }),
-                )
-                .children(
-                    selection
-                        .filter(|selection| selection.missing_hunks > 0)
-                        .map(|selection| {
-                            label(format!("{} unavailable", selection.missing_hunks))
-                                .key("diff-unavailable-hunks")
-                                .help("A linked hunk could not be matched to this patch.")
-                                .color(color(theme::WORKING))
-                        }),
-                )
-                .children(
-                    r.selection_key()
-                        .map(|_| viewed_button(s, "diff-mark-viewed", r.file, file)),
-                )
-                .children((!show_file_rail).then(|| file_progress(s, diff)).flatten()),
-        )
+        .children(header)
         .children(
             (!continuous)
                 .then(|| file.mode_change())

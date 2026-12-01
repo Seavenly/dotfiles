@@ -573,6 +573,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             comment_selection(s, tx);
             return true;
         }
+        Some(Shortcut::ReviewFile) => return crate::review_ui::files::toggle(s, tx),
         Some(Shortcut::Palette) => return crate::command_ui::palette::toggle(s, tx),
         Some(Shortcut::Reload) => {
             reload(s, tx);

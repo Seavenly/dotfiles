@@ -1634,6 +1634,34 @@ fn prove_report_browser_chain(
         };
     select_report_command(rt, "back to report", "review-back-report")?;
 
+    rt.update(|s, tx| {
+        let route = s.snapshot.review.agent_route.take();
+        crate::command_ui::palette::toggle(s, tx);
+        s.snapshot.review.agent_route = route;
+    });
+    step(rt);
+    rt.paste("find in patch");
+    step(rt);
+    tap(rt, "palette-command/review-find-patch")?;
+    wait(rt, |s| !s.html.in_review() && s.review.finder.open)?;
+    ensure!(rt.find("diff-find-input").is_some());
+    rt.key(Key::Escape.into());
+    step(rt);
+    rt.key(app_chord('['));
+    wait(rt, |s| s.html.review_binding() == Some(report))?;
+    rt.key(app_chord('p'));
+    wait(rt, |s| {
+        !s.html.in_review() && crate::review_ui::files::open(s)
+    })?;
+    ensure!(rt.find("diff-file-query").is_some());
+    rt.key(Key::Escape.into());
+    step(rt);
+    rt.key(app_chord('['));
+    wait(rt, |s| s.html.review_binding() == Some(report))?;
+    println!(
+        "PASS patch Find and Go to file return from the report even while the agent route changes"
+    );
+
     open_patch(rt)?;
     rt.update(|s, _| s.select(other.clone()));
     wait(rt, |s| s.snapshot.selected.as_ref() == Some(other))?;

@@ -3643,6 +3643,15 @@ fn prove_viewed_files(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result
         tap_review_tool(rt, "review-native")?;
         wait(rt, |s| s.review.file().is_some())?;
         select_file(rt, changed_file)?;
+        ensure!(
+            rt.find("diff-mark-viewed").is_none(),
+            "A continuous patch duplicated its file actions above the scroll area"
+        );
+        let first_action = format!("diff-file-viewed/{}", rt.state.review.file);
+        ensure!(
+            rt.find(&first_action).is_some(),
+            "The file heading should carry Viewed"
+        );
         rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
         step(rt);
         rt.key(Key::Text("v".into()).into());
@@ -3670,7 +3679,7 @@ fn prove_viewed_files(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result
             rt.state.review.file == binary,
             "Next file must return to the binary patch"
         );
-        tap(rt, "diff-mark-viewed")?;
+        tap(rt, &format!("diff-file-viewed/{binary}"))?;
         ensure!(
             current_count(rt, "2/5 viewed"),
             "The button should mark a binary file too"
@@ -3734,7 +3743,8 @@ fn prove_viewed_files(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result
             "A changed patch must clear only the changed file's viewed mark"
         );
         select_file(rt, other_file)?;
-        tap(rt, "diff-mark-viewed")?;
+        let action = format!("diff-file-viewed/{}", rt.state.review.file);
+        tap(rt, &action)?;
         ensure!(
             current_count(rt, "0/5 viewed"),
             "Unmarking the unchanged file did not restore its unviewed state"
@@ -4463,12 +4473,7 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
         crate::proof::visible_controls(rt, &[&format!("review-question/{question}")])?;
         crate::proof::visible_controls(
             rt,
-            &[
-                "review-queue-toggle",
-                "review-agent-toggle",
-                "diff-options",
-                "diff-mark-viewed",
-            ],
+            &["review-queue-toggle", "review-agent-toggle", "diff-options"],
         )?;
         let panel_bounds = |rt: &Runtime<State>| {
             let elements = rt.elements();

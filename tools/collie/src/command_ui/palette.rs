@@ -128,7 +128,9 @@ impl Visit {
             OPEN_AGENT_REPORT => return self.matches_agent_report(s),
             _ => {}
         }
-        let _ = command;
+        if matches!(command, FIND_IN_PATCH | GO_TO_PATCH_FILE) {
+            return self.matches_workspace(s);
+        }
         self.matches_view(s)
     }
 }
@@ -137,6 +139,8 @@ impl Visit {
 const BACK_TO_REPORT: &str = "review-back-report";
 #[cfg(target_os = "macos")]
 const OPEN_AGENT_REPORT: &str = "review-agent-report";
+const FIND_IN_PATCH: &str = "review-find-patch";
+const GO_TO_PATCH_FILE: &str = "review-go-file";
 
 #[derive(Clone, Copy)]
 struct Command {
@@ -158,6 +162,7 @@ fn command(id: &'static str, title: &'static str, terms: &'static str, run: Hand
 }
 
 fn available(s: &State, visit: &Visit) -> Vec<Command> {
+    use crate::review_ui::patch_toolbar;
     use pane_sizes::Pane;
 
     let terminal_commands = visit.matches_view(s);
@@ -369,24 +374,25 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
             ));
         }
     }
+    if !s.show_notifications && visit.matches_workspace(s) && patch_toolbar::navigation_available(s)
+    {
+        commands.extend([
+            command(
+                FIND_IN_PATCH,
+                "Find in patch",
+                "search diff text change",
+                patch_toolbar::find_in_patch,
+            ),
+            command(
+                GO_TO_PATCH_FILE,
+                "Go to file",
+                "jump changed path diff filename",
+                patch_toolbar::go_to_file,
+            ),
+        ]);
+    }
     if terminal_commands && s.review.open && !s.show_notifications {
-        use crate::review_ui::{detail_tools::Tool, patch_toolbar};
-        if patch_toolbar::navigation_available(s) {
-            commands.extend([
-                command(
-                    "review-find-patch",
-                    "Find in patch",
-                    "search diff text change",
-                    patch_toolbar::find_in_patch,
-                ),
-                command(
-                    "review-go-file",
-                    "Go to file",
-                    "jump changed path diff filename",
-                    patch_toolbar::go_to_file,
-                ),
-            ]);
-        }
+        use crate::review_ui::detail_tools::Tool;
         let tools: [(Tool, &str, Handler); 10] = [
             (Tool::Native, "open git patch pull request", |s, tx| {
                 Tool::Native.run(s, tx)

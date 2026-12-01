@@ -37,10 +37,14 @@ pub(crate) fn go_to_file(s: &mut State, tx: &mut Tx) {
 
 pub(crate) fn find_in_patch(s: &mut State, tx: &mut Tx) {
     if navigation_available(s) {
+        #[cfg(target_os = "macos")]
+        let returned_to_patch = s.show_review_diff(tx);
+        #[cfg(not(target_os = "macos"))]
+        let returned_to_patch = false;
         let origin =
             (s.review.patch_options_open || tx.focused() == Some(OPTIONS)).then_some(OPTIONS);
         s.review.patch_options_open = false;
-        if s.review.finder.open {
+        if s.review.finder.open && !returned_to_patch {
             s.review.close_find(tx, false);
         } else {
             s.review.open_find(tx, origin);

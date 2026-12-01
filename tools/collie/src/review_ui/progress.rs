@@ -212,10 +212,12 @@ pub(super) fn next_unviewed(s: &mut State, tx: &mut Tx) -> bool {
     match next {
         Some(index) if index != selected => {
             s.review.set_file(index, tx);
-            let focus = if s.review.file().is_some_and(|file| file.lines.is_empty()) {
+            let focus = if !s.review.has_continuous_files()
+                && s.review.file().is_some_and(|file| file.lines.is_empty())
+            {
                 "diff-mark-viewed"
             } else {
-                super::diff::SCROLL
+                s.review.patch_keyboard_target()
             };
             tx.focus_when_shown(focus, true);
         }

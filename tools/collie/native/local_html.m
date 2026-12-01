@@ -14,7 +14,7 @@ typedef NS_ENUM(int, HTMLStatus) {
 
 typedef NS_ENUM(int, BrowserShortcut) {
     BrowserNoShortcut, BrowserClose, BrowserBack, BrowserPalette, BrowserReload, BrowserFind,
-    BrowserReviewDiff, BrowserReviewComment
+    BrowserReviewDiff, BrowserReviewComment, BrowserReviewFile
 };
 
 typedef NS_ENUM(int, FindStatus) {
@@ -81,6 +81,9 @@ static NSEvent *handleBrowserKey(NSEvent *event) {
     } else if (reviewKeys && mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift) &&
                [key.lowercaseString isEqualToString:@"m"]) {
         shortcut = BrowserReviewComment;
+    } else if (reviewKeys && mods == NSEventModifierFlagCommand &&
+               [key.lowercaseString isEqualToString:@"p"]) {
+        shortcut = BrowserReviewFile;
     }
     if (shortcut == BrowserNoShortcut) return event;
     if (!event.isARepeat) {

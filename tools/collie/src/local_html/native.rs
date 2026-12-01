@@ -95,6 +95,7 @@ pub(super) enum Shortcut {
     Find,
     ReviewDiff,
     ReviewComment,
+    ReviewFile,
 }
 
 pub(super) fn shortcut() -> Option<Shortcut> {
@@ -106,6 +107,7 @@ pub(super) fn shortcut() -> Option<Shortcut> {
         5 => Some(Shortcut::Find),
         6 => Some(Shortcut::ReviewDiff),
         7 => Some(Shortcut::ReviewComment),
+        8 => Some(Shortcut::ReviewFile),
         _ => None,
     }
 }
