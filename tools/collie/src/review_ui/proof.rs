@@ -9182,6 +9182,10 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     );
     tap(rt, "review-search")?;
     step(rt);
+    ensure!(
+        rt.find("diff-option-controls").is_none(),
+        "Clicking outside Patch options should close it on the same press"
+    );
     crate::proof::visible_controls(rt, &["review-key-hints/escape"])
         .context("The focused narrow Review queue should keep Escape visible")?;
     ensure!(
@@ -9206,8 +9210,14 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             }),
         "At 125%, the reason should be readable and the agent, diff, and author discoverable"
     );
+    tap(rt, "diff-options")?;
     options_fit(rt)?;
     screenshot(rt, &dir.join("review-queue-action-reason-125.png"))?;
+    tap(rt, "diff-options")?;
+    ensure!(
+        rt.find("diff-option-controls").is_none(),
+        "The Options button should still toggle"
+    );
     crate::proof::laptop_scale(rt, false);
     println!("PASS Review preserves the primary action reason in the narrow queue and at 125%");
     println!("PASS Patch options stay inside Review detail at both laptop sizes");
@@ -9217,6 +9227,10 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     tap_patch_option(rt, "diff-layout")?;
     tap(rt, "diff-options")?;
     tap_patch_file(rt, 2)?;
+    ensure!(
+        rt.find("diff-option-controls").is_none(),
+        "Selecting a file should dismiss Patch options and keep the click"
+    );
     let file = rt.state.review.file().expect("file after file click");
     ensure!(
         file.path == "src/café relocated.txt" && file.old_path.as_deref() == Some("src/café.txt"),

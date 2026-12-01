@@ -750,6 +750,23 @@ pub(crate) fn popover(s: &State) -> Option<El> {
                 stick_bottom: false,
             })
             .on_key(dismiss_options)
+            .on_any_press(|_: &mut State, _, press, tx| {
+                if (0.0..press.w).contains(&press.x) && (0.0..press.h).contains(&press.y) {
+                    tx.live_only();
+                    return;
+                }
+                let pointer = press.window();
+                tx.read_presented(OPTIONS, move |s: &mut State, trigger, tx| {
+                    if trigger.is_some_and(|([x, y, width, height], _)| {
+                        (x..x + width).contains(&pointer.x) && (y..y + height).contains(&pointer.y)
+                    }) {
+                        // The trigger owns its own click so it can toggle the menu.
+                        tx.live_only();
+                    } else {
+                        s.review.patch_options_open = false;
+                    }
+                });
+            })
             .child(col().w_full().gap(7.0).child(body).children(
                 refresh.map(|refresh| col().w_full().gap(5.0).child(divider()).child(refresh)),
             )),
