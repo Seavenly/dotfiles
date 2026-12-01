@@ -15,6 +15,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import hq_legacy
 from hq_review import FEED_LIMIT, REPO, read_command
 
 ISSUE = re.compile(r"[A-Z][A-Z0-9_]{0,31}-[1-9][0-9]{0,11}")
@@ -321,7 +322,14 @@ class AcliJira(Jira):
 
     @classmethod
     def configured(cls):
-        """An `acli` signed in to a Jira Cloud site, or None."""
+        """An `acli` signed in to a Jira Cloud site, when `epic.json` in Collie's
+        configuration directory says `{"jira": "acli"}`; else None."""
+        try:
+            options = json.loads((hq_legacy.config_directory() / "epic.json").read_text())
+        except (OSError, ValueError):
+            return None
+        if not isinstance(options, dict) or options.get("jira") != "acli":
+            return None
         executable = shutil.which("acli")
         if executable is None:
             return None
