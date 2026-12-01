@@ -263,6 +263,33 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
         rt.key(Key::Enter.into());
         step(rt);
     }
+    rt.key(Key::Escape.into());
+    step(rt);
+    let mut next_match = app_chord('g');
+    next_match.mods.shift = false;
+    rt.key(next_match.clone());
+    step(rt);
+    ensure!(
+        rt.state
+            .review
+            .context_cursor()
+            .is_some_and(|cursor| cursor.number == 66)
+            && rt.find(super::diff::FIND).is_none(),
+        "Find Next should keep the panel closed and visit the next expanded line"
+    );
+    next_match.mods.shift = true;
+    rt.key(next_match);
+    step(rt);
+    ensure!(
+        rt.state
+            .review
+            .context_cursor()
+            .is_some_and(|cursor| cursor.number == 65)
+            && rt.find(super::diff::FIND).is_none(),
+        "Find Previous should return to the prior expanded line without opening the search"
+    );
+    rt.key(app_chord('f'));
+    step(rt);
     let mut select_query = app_chord('a');
     select_query.mods.shift = false;
     rt.key(select_query);
@@ -10081,6 +10108,17 @@ fn prove_wide_patch(rt: &mut Runtime<State>, dir: &Path, question: &str) -> Resu
     println!(
         "PASS find across all 1,200 files with case-insensitive matches and forward/reverse wrap"
     );
+    rt.key(Key::Escape.into());
+    step(rt);
+    let mut find_next = app_chord('g');
+    find_next.mods.shift = false;
+    rt.key(find_next.clone());
+    step(rt);
+    ensure!(rt.state.review.file == 0 && rt.find(super::diff::FIND).is_none());
+    find_next.mods.shift = true;
+    rt.key(find_next);
+    step(rt);
+    ensure!(rt.state.review.file == 9 && rt.find(super::diff::FIND).is_none());
     rt.key(crate::proof::app_chord('p'));
     step(rt);
     ensure!(

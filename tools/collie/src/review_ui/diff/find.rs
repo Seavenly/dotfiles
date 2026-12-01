@@ -1,5 +1,5 @@
 use collie::review_diff::{FileDiff, Kind, Line};
-use rune::{El, Key, TextEdit, Tx, row};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, row};
 
 use super::{FIND, SCROLL};
 use crate::{
@@ -307,6 +307,9 @@ pub(super) fn search_panel(r: &ReviewState) -> El {
                     true
                 })
                 .on_input_key(|s: &mut State, event, tx| {
+                    if repeat_key(s, event, tx) {
+                        return true;
+                    }
                     match event.key {
                         Key::Enter => s.review.find_in_diff(event.mods.shift, tx),
                         Key::Escape => s.review.close_find(tx, true),
@@ -340,6 +343,25 @@ pub(super) fn search_panel(r: &ReviewState) -> El {
                 .child(match_button(true))
                 .child(match_button(false)),
         )
+}
+
+pub(super) fn repeat_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if !event.is_command('g') || event.mods.alt || s.review.finder.edit.text.trim().is_empty() {
+        return false;
+    }
+    if tx.key_repeat() {
+        tx.live_only();
+        return true;
+    }
+    s.review.find_in_diff(event.mods.shift, tx);
+    if !s.review.finder.open {
+        let status = s.review.finder.status(&s.review);
+        tx.announce(&status, rune::LiveRegion::Polite);
+        if s.review.finder.matches.is_empty() {
+            crate::command_ui::navigation::set_feedback(s, status, tx);
+        }
+    }
+    true
 }
 
 fn match_button(previous: bool) -> El {

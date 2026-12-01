@@ -1392,6 +1392,9 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
 }
 
 fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if find::repeat_key(s, event, tx) {
+        return true;
+    }
     if event.is_command('c')
         && event.mods.shift
         && !event.mods.alt

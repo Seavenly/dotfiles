@@ -361,6 +361,10 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
             let mut rows = vec![
                 focus(),
                 shortcut("Find in patch", format!("{PRIMARY}F")),
+                shortcut(
+                    "Find next or previous patch match",
+                    format!("{PRIMARY}G · {PRIMARY}⇧G"),
+                ),
                 shortcut("Jump to a changed file", format!("{PRIMARY}P")),
                 shortcut("Open Patch options", "O in diff"),
                 shortcut("Focus the current hunk or restore the patch", "H in diff"),
@@ -437,6 +441,10 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                 shortcut(
                     "Find in the focused terminal or diff",
                     format!("{PRIMARY}F"),
+                ),
+                shortcut(
+                    "Find next or previous patch match",
+                    format!("{PRIMARY}G · {PRIMARY}⇧G"),
                 ),
                 shortcut("Jump to a changed file", format!("{PRIMARY}P")),
                 shortcut(
