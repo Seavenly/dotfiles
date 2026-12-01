@@ -22,10 +22,12 @@ pub(crate) enum Pane {
 }
 
 impl Pane {
+    /// The narrowest and widest each panel can be dragged. The widest leaves room on a wide
+    /// screen; the window still decides, since the terminal keeps its columns first.
     const fn limits(self) -> (u16, u16) {
         match self {
-            Self::Sidebar => (76, 370),
-            Self::Inspector => (208, 420),
+            Self::Sidebar => (76, 640),
+            Self::Inspector => (208, 720),
         }
     }
 
