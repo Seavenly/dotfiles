@@ -533,11 +533,23 @@ pub(crate) fn list(s: &mut State, tx: &mut Tx) {
     tx.focus_when_shown(LIST, false);
 }
 
+fn question_context(s: &State, anchor: &Anchor) -> Option<String> {
+    if let Some(excerpt) = &anchor.excerpt {
+        return Some(excerpt.context(anchor));
+    }
+    if s.command.review_drafts().get(anchor)?.kind != Kind::Question {
+        return None;
+    }
+    let Detail::Diff(patch) = &s.review.detail else {
+        return None;
+    };
+    let (file, line) = code_match::exact(patch, anchor)?;
+    diff::question_context(&s.review, file, line, anchor.left, anchor.hunk)
+}
+
 pub(super) fn edit(s: &mut State, anchor: Anchor, from_list: bool, tx: &mut Tx) {
-    let question = anchor
-        .excerpt
-        .as_ref()
-        .map(|excerpt| question(s, &anchor, excerpt.context(&anchor)));
+    let anchor = matching_anchor(s, anchor);
+    let question = question_context(s, &anchor).map(|context| question(s, &anchor, context));
     open_editor(s, anchor, from_list, question, tx);
 }
 
@@ -606,7 +618,6 @@ fn open_editor(
     if !matches_draft(s, &anchor) {
         return;
     }
-    let anchor = matching_anchor(s, anchor);
     let note = s.command.review_drafts().get(&anchor);
     let value = TextEdit::new(note.map_or("", |note| &note.body));
     let kind = if question.is_some() {
@@ -782,6 +793,10 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
     }
     if !matches!(action, Save::Draft) {
         let Some(question) = &editor.question else {
+            set_editor_error(
+                s,
+                "The original change is unavailable in the current patch.",
+            );
             return;
         };
         let prompt = format!("{body}\n\n{}", question.context);

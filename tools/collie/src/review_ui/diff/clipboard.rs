@@ -140,6 +140,20 @@ fn hunk_context(r: &ReviewState, file: &FileDiff, index: usize) -> Option<String
     Some(output)
 }
 
+pub(in crate::review_ui) fn question_context(
+    r: &ReviewState,
+    file: usize,
+    line: usize,
+    old: bool,
+    hunk: bool,
+) -> Option<String> {
+    if hunk {
+        hunk_context(r, r.patch_file(file)?, line)
+    } else {
+        FileAddress::for_file(r, file).line(line, old).context(r)
+    }
+}
+
 fn append_hunk_context(
     output: &mut String,
     file: &FileDiff,

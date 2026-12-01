@@ -2620,6 +2620,72 @@ fn prove_local_review_checkout(rt: &mut Runtime<State>, dir: &Path) -> Result<()
     Ok(())
 }
 
+fn prove_saved_line_or_hunk_question(
+    rt: &mut Runtime<State>,
+    provider: &str,
+    original: &Target,
+    hunk: bool,
+) -> Result<()> {
+    let (file, line) = (
+        rt.state.review.file,
+        rt.state.review.highlight.context("Linked code line")?,
+    );
+    if hunk {
+        rt.key(Key::Text("k".into()).into());
+        step(rt);
+    }
+    rt.key(Key::Text("a".into()).into());
+    step(rt);
+    ensure!(
+        rt.find("review-question-prepare").is_some(),
+        "A should open an agent question"
+    );
+    let prompt = format!("ASK_{}_{provider}", if hunk { "HUNK" } else { "LINE" });
+    rt.paste(&prompt);
+    tap(rt, "review-draft-save")?;
+    rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+    rt.key(Key::Text("d".into()).into());
+    step(rt);
+    rt.key(Key::Text("p".into()).into());
+    step(rt);
+    ensure!(
+        !super::drafts::open(&rt.state)
+            && rt
+                .state
+                .review_agent_route()
+                .is_some_and(|route| &route.target == original),
+        "P should prepare a saved line or hunk question in the exact agent"
+    );
+    ensure!(!preview_contains(&rt.state.snapshot.review.agent, &prompt));
+    rt.key(Key::Enter.into());
+    wait(rt, |s| {
+        preview_contents(&s.snapshot.review.agent).is_some_and(|contents| {
+            let contents = contents.split_whitespace().collect::<String>();
+            let source = if hunk {
+                "+Uniquefilecontent1199"
+            } else {
+                "file-1199.txt:1(new)"
+            };
+            contents.contains(&prompt) && contents.contains(source)
+        })
+    })
+    .context("The saved question should retain the current hunk or line context")?;
+    rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+    rt.key(Key::Text("d".into()).into());
+    step(rt);
+    tap(rt, "review-draft-edit/0")?;
+    tap(rt, "review-draft-delete")?;
+    tap(rt, "review-draft-close")?;
+    rt.update(|s, tx| {
+        s.review.select_file(file, tx);
+        s.review.highlight = Some(line);
+        s.review.reveal(tx);
+        tx.focus(super::diff::SCROLL, true);
+    });
+    step(rt);
+    Ok(())
+}
+
 fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     use collie::{
         backend::Target,
@@ -2683,6 +2749,13 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Ask should target the exact review owner"
     );
     tap(rt, "review-draft-cancel")?;
+    for hunk in [false, true] {
+        prove_saved_line_or_hunk_question(rt, &fixture.provider, original, hunk)?;
+    }
+    println!(
+        "PASS saved line and hunk questions prepare with exact source for {}",
+        fixture.provider
+    );
     let index = rt.state.review.highlight.context("The linked code line")?;
     let quote = "Unique file content 1199";
     let key = super::diff::code_text_key(&rt.state.review, rt.state.review.file, index, false);

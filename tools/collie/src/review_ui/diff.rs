@@ -23,6 +23,7 @@ use clipboard::{FileAddress, LineAddress};
 pub(super) use clipboard::{
     ask_highlight, can_copy_linked_changes, copy_for_agent, copy_highlight_context,
     copy_highlight_hunk, copy_linked_changes, has_editor_line, line_context, open_highlight_editor,
+    question_context,
 };
 
 pub(super) const FIND: &str = "diff-find-input";
