@@ -9,7 +9,7 @@ use collie::{
 };
 use rune::{El, GrowthSpec, Key, Tx, col, row, text};
 
-use super::attention::{OUTER_SCROLL, card, move_focus};
+use super::attention::{CARD_RING, OUTER_SCROLL, card, move_focus};
 use crate::{
     State,
     command_ui::navigation,
@@ -41,55 +41,52 @@ pub(super) fn active(s: &State, now: u64) -> Option<El> {
     } else {
         "Where it stands"
     };
-    let working = agent.phase == AgentPhase::Working;
+    let heading = |title: &str| {
+        text(title)
+            .font(font(11.0, 500.0))
+            .color(color(theme::MUTED))
+    };
     let mut contents = col()
         .w_full()
         .min_w(0.0)
-        .gap(6.0)
+        .gap(4.0)
         .child(
             row()
                 .w_full()
                 .min_w(0.0)
-                .gap(5.0)
                 .items_center()
-                .child(
-                    text(title)
-                        .key("standing-heading")
-                        .font(font(12.0, 650.0))
-                        .color(color(theme::TEXT))
-                        .grow(1.0)
-                        .truncate(),
-                )
-                .children(updated(standing, now).map(|stamp| stamp.key("standing-updated"))),
+                .child(heading(title).key("standing-heading").shrink().truncate())
+                .children(
+                    relative_age(standing.updated, now)
+                        .map(|age| heading(&format!(" · {age}")).key("standing-updated")),
+                ),
         )
         .child(
             text(&standing.summary)
                 .key("standing-summary")
-                .font(font(12.0, 500.0))
+                .font(font(12.0, 400.0))
                 .color(color(theme::TEXT))
                 .wrap(),
         );
     if !standing.decisions.is_empty() {
-        contents = contents.child(
-            text("Decisions")
-                .font(font(11.0, 600.0))
-                .color(color(theme::LINK)),
-        );
+        contents = contents.child(heading("Decided on its own").pt(8.0));
         for (index, decision) in standing.decisions.iter().enumerate() {
             contents = contents.child(
-                label(format!("◇  {decision}"))
+                text(decision)
                     .key(format!("standing-decision/{index}"))
+                    .font(font(12.0, 400.0))
+                    .color(color(theme::TEXT))
                     .wrap(),
             );
         }
     }
     Some(
-        card(if working { theme::WORKING } else { theme::DONE }, contents)
+        card(contents)
             .key(ACTIVE)
             .role("group")
             .label(title)
             .focusable(true)
-            .focus_ring(1.0, 0.0, color(theme::LINK))
+            .focus_ring(1.0, CARD_RING, color(theme::LINK))
             .on_key(|s, event, tx| move_focus(s, event, tx, None)),
     )
 }
@@ -257,7 +254,7 @@ pub(super) fn other_tasks(
         .child(super::section_heading(
             "Catch up",
             rows.len(),
-            theme::TEXT,
+            theme::MUTED,
             "Newest task updates first",
         ))
         .child(

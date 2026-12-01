@@ -11,8 +11,8 @@ mod standing;
 use crate::{
     State, theme,
     ui::{
-        anchored_menu, button, chrome_button, color, divider, dot, font, label, menu_item,
-        status_color, with_availability,
+        anchored_menu, button, chrome_button, color, divider, font, label, menu_item, status_color,
+        with_availability,
     },
 };
 
@@ -38,8 +38,10 @@ pub(crate) fn owns_focus(key: &str) -> bool {
 }
 
 fn section_heading(title: &str, count: usize, tone: &str, help: &str) -> El {
+    // Space above a heading sets one section off from the last, with no rule between them.
     row()
         .w_full()
+        .pt(10.0)
         .min_w(0.0)
         .gap(6.0)
         .items_center()
@@ -48,7 +50,7 @@ fn section_heading(title: &str, count: usize, tone: &str, help: &str) -> El {
         .help(help)
         .child(
             text(title)
-                .font(font(11.5, 650.0))
+                .font(font(11.0, 500.0))
                 .color(color(tone))
                 .truncate(),
         )
@@ -202,70 +204,180 @@ pub(super) fn archived_target(s: &State, target: &Target) -> bool {
             .any(|agent| &agent.target == target)
 }
 
-fn task_identity(s: &State, tab: &Tab<'_>, scoped: bool) -> El {
-    let phase = tab.status();
-    let request_summary = tab.questions.oldest.is_some().then(|| {
-        match (tab.questions.questions, tab.questions.approvals) {
-            (1, 0) => "1 question".to_owned(),
-            (0, 1) => "1 approval".to_owned(),
-            (questions, 0) => format!("{questions} questions"),
-            (0, approvals) => format!("{approvals} approvals"),
-            (questions, approvals) => format!("{} requests", questions + approvals),
-        }
-    });
-    let status_label = request_summary
-        .as_deref()
-        .unwrap_or_else(|| tab.status_label());
-    let summary = match tab.provider {
-        Some(provider) if phase != "unreported" => format!("{} · {status_label}", provider.name()),
-        Some(provider) => provider.name().to_owned(),
-        None if phase == "unreported" => "Shell".to_owned(),
-        None => status_label.to_owned(),
+/// A small muted heading, with an age after it when there is one: the inspector's one label
+/// style.
+fn muted_heading(title: &str, age: Option<String>) -> El {
+    let caption = match age {
+        Some(age) => format!("{title} · {age}"),
+        None => title.to_owned(),
     };
-    let visible_status = if scoped && tab.provider.is_some() && phase != "unreported" {
-        status_label
-    } else {
-        summary.as_str()
-    };
-    let status = row()
-        .w_full()
+    text(caption)
+        .font(font(11.0, 500.0))
+        .color(color(theme::MUTED))
         .min_w(0.0)
-        .gap(6.0)
-        .items_center()
-        .child(dot(phase))
-        .child(
-            text(visible_status)
-                .key("agent-phase")
-                .label(&summary)
-                .font(font(11.0, 500.0))
-                .color(status_color(phase))
-                .grow(1.0)
-                .min_w(0.0)
-                .truncate()
-                .help_when_truncated(&summary),
-        );
-    let title = text(tab.title())
-        .key("inspector-active-title")
-        .w_full()
-        .min_w(0.0)
-        .font(font(15.0, 650.0))
-        .color(if scoped {
-            crate::ui::heading_color(s, crate::journal::Panel::Inspector)
-        } else {
-            color(crate::theme::TEXT)
-        })
         .truncate()
-        .help_when_truncated(tab.title());
-    col()
-        .key("inspector-active-terminal")
-        .w_full()
-        .gap(3.0)
-        .child(title)
-        .child(status)
-        .children(
-            tab.agent
-                .and_then(|agent| crate::task_cleanup_ui::recovery_button(s, agent)),
+}
+
+/// One link in the Activity footer: quiet text that opens what it names.
+pub(super) fn quiet_link(
+    key: &str,
+    title: &str,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    let focus = key.to_owned();
+    row()
+        .key(key)
+        .role("button")
+        .label(title)
+        .focusable(true)
+        .focus_ring(1.0, 0.0, color(theme::LINK))
+        .h(22.0)
+        .px(4.0)
+        .center()
+        .radius(4.0)
+        .hover(color(theme::BORDER))
+        .on_press_tx(action)
+        .on_key(move |s, event, tx| attention::move_focus(s, event, tx, Some(&focus)))
+        .child(
+            text(title)
+                .font(font(11.5, 500.0))
+                .color(color(theme::MUTED))
+                .truncate(),
         )
+}
+
+/// A footer link that shows or hides something below the footer.
+fn footer_toggle(
+    key: &'static str,
+    title: &str,
+    open: bool,
+    action: impl Fn(&mut State, &mut Tx) + Clone + 'static,
+) -> El {
+    let press = action.clone();
+    quiet_link(key, title, press)
+        .expanded(open)
+        .fill(if open {
+            color(theme::SELECTED)
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .on_key(move |s, event, tx| {
+            if event.key == Key::Enter && event.mods == Default::default() {
+                if !tx.key_repeat() {
+                    action(s, tx);
+                }
+                true
+            } else {
+                attention::move_focus(s, event, tx, Some(key))
+            }
+        })
+}
+
+const REPORT_LINK: &str = "task-report-status";
+const DETAILS_LINK: &str = "inspector-terminal-details";
+
+/// The footer links in the order they show, for Up and Down.
+pub(super) fn footer_keys(s: &State) -> Vec<&'static str> {
+    let catalog = Catalog::new(s);
+    let Some(tab) = catalog.all().find(|tab| tab.is_current(s)) else {
+        return Vec::new();
+    };
+    let mut keys: Vec<_> = recent::disclosures(s).collect();
+    if cfg!(target_os = "macos") && crate::reports::published(s, &tab.id()).is_some() {
+        keys.push(REPORT_LINK);
+    }
+    if s.hq_expected()
+        && tab.block.terminal()
+        && let Some(agent) = tab.agent
+    {
+        keys.push(super::pulls::footer_key(s, agent));
+    }
+    if tab.provider.is_some() {
+        keys.push(DETAILS_LINK);
+    }
+    keys
+}
+
+/// The quiet line under the requests: closed requests, the task report, pull requests and
+/// terminal details, each opening what it names, with whatever is open shown below it.
+fn footer(s: &State, tab: &Tab<'_>, online: bool) -> El {
+    let now = crate::ui::unix_time();
+    let target = tab.id();
+    let mut links: Vec<El> = recent::notes_link(s)
+        .into_iter()
+        .chain(recent::closed_link(s))
+        .collect();
+    #[cfg(target_os = "macos")]
+    if let Some(report) = crate::reports::published(s, &target) {
+        let owner = target.clone();
+        let update = crate::reports::updated(report.modified);
+        let accessible = update.as_deref().map_or_else(
+            || "Task report".to_owned(),
+            |update| format!("Task report, {}", update.to_lowercase()),
+        );
+        links.push(with_availability(
+            quiet_link(REPORT_LINK, "Report", move |s, _| {
+                crate::local_html::show_task(s, &owner);
+            })
+            .label(&accessible)
+            .help(update.as_deref().unwrap_or("Open the task report")),
+            s.hq_worker.is_some(),
+        ));
+    }
+    if s.hq_expected()
+        && online
+        && tab.block.terminal()
+        && let Some(agent) = tab.agent
+    {
+        links.push(super::pulls::footer_link(s, agent));
+    }
+    let details_open =
+        tab.provider.is_none() || s.command.inspector.terminal_details.as_ref() == Some(&target);
+    if tab.provider.is_some() {
+        let owner = target.clone();
+        links.push(
+            footer_toggle(DETAILS_LINK, "Details", details_open, move |s, tx| {
+                if s.snapshot.selected.as_ref() == Some(&owner) {
+                    let open = s.command.inspector.terminal_details.as_ref() == Some(&owner);
+                    s.command.inspector.terminal_details = (!open).then(|| owner.clone());
+                    if !open {
+                        tx.scroll_into_view_in(attention::OUTER_SCROLL, DETAILS_BODY);
+                    }
+                }
+            })
+            .label("Terminal details"),
+        );
+    }
+    let mut line = row()
+        .key("inspector-footer")
+        .w_full()
+        .min_w(0.0)
+        // The links' own padding would indent the line; this keeps their text in line with
+        // the headings above.
+        .ml(-4.0)
+        .flex_wrap()
+        .items_center();
+    for (index, link) in links.into_iter().enumerate() {
+        if index > 0 {
+            line = line.child(text("·").font(font(11.5, 500.0)).color(color(theme::MUTED)));
+        }
+        line = line.child(link);
+    }
+    col()
+        .w_full()
+        .min_w(0.0)
+        .gap(10.0)
+        .child(line)
+        .children(recent::notes(s, now))
+        .children(recent::closed_requests(s, now))
+        .children(details_open.then(|| terminal_details(tab, online)))
+}
+
+/// The selected task's name, in All, where the requests above come from every task.
+fn task_heading(tab: &Tab<'_>) -> El {
+    muted_heading(tab.title(), None)
+        .key("inspector-active-title")
+        .help_when_truncated(tab.title())
 }
 
 fn activity(
@@ -275,70 +387,38 @@ fn activity(
     tab: Option<&Tab<'_>>,
     scoped: bool,
 ) -> El {
-    let mut inspector = col().w_full().padding(12.0).gap(8.0);
-    let shows_attention = s.hq_expected();
-    if shows_attention {
-        inspector = inspector.pt(8.0);
-        if scoped {
-            inspector = inspector.child(divider());
-        }
+    let mut inspector = col().w_full().padding(12.0).pt(14.0).gap(18.0);
+    if s.hq_expected() {
         inspector = inspector.child(attention::view(s, catalog));
     }
-    if let Some(tab) = tab {
-        let (block, agent) = (tab.block, tab.agent);
-        let target = tab.id();
-        if !scoped {
-            if shows_attention {
-                inspector = inspector.child(divider());
-            }
-            inspector = inspector.child(task_identity(s, tab, false));
-        }
-        if let Some(report) = crate::reports::published(s, &target) {
-            let update = crate::reports::updated(report.modified);
-            inspector = inspector.child(divider()).child(
-                col()
-                    .key("task-report-status")
-                    .w_full()
-                    .gap(4.0)
-                    .child(
-                        text("Task report")
-                            .font(font(12.0, 600.0))
-                            .color(color(crate::theme::TEXT)),
-                    )
-                    .child(
-                        label(update.as_deref().unwrap_or("Report available"))
-                            .key("task-report-updated"),
-                    ),
-            );
-        }
-        if !block.warning.is_empty() {
-            inspector = inspector.child(
-                text(&block.warning)
-                    .font(font(11.0, 400.0))
-                    .color(color("#f0c77c")),
-            );
-        }
-        if s.hq_expected()
-            && online
-            && block.terminal()
-            && let Some(agent) = agent
-        {
-            inspector = inspector
-                .child(divider())
-                .child(super::pulls::activity_summary(s, agent));
-        }
-        if tab.provider.is_none()
-            && let Some(reports) = program_reports(block)
-        {
-            inspector = inspector.child(divider()).child(reports);
-        }
-        inspector = inspector
-            .child(divider())
-            .child(terminal_details(s, tab, online));
-    } else {
-        inspector = inspector.child(label("Select a terminal to inspect its activity."));
+    let Some(tab) = tab else {
+        return inspector.child(label("Select a terminal to inspect its activity."));
+    };
+    let block = tab.block;
+    let mut task = col()
+        .key("inspector-active-terminal")
+        .w_full()
+        .min_w(0.0)
+        .gap(8.0)
+        .children((!scoped).then(|| task_heading(tab)))
+        .children(
+            tab.agent
+                .and_then(|agent| crate::task_cleanup_ui::recovery_button(s, agent)),
+        );
+    if !block.warning.is_empty() {
+        task = task.child(
+            text(&block.warning)
+                .font(font(11.0, 400.0))
+                .color(color("#f0c77c"))
+                .wrap(),
+        );
     }
-    inspector
+    if tab.provider.is_none()
+        && let Some(reports) = program_reports(block)
+    {
+        task = task.child(reports);
+    }
+    inspector.child(task.child(footer(s, tab, online)))
 }
 
 fn program_reports(block: &Block) -> Option<El> {
@@ -403,46 +483,11 @@ fn program_reports(block: &Block) -> Option<El> {
     Some(reports)
 }
 
-fn terminal_details(s: &State, tab: &Tab<'_>, online: bool) -> El {
-    const HEADING: &str = "inspector-terminal-details";
-    const BODY: &str = "inspector-terminal-detail-body";
-    let mut details = col().w_full().gap(7.0);
-    let has_agent = tab.agent.is_some();
-    if tab.provider.is_some() {
-        let target = tab.id();
-        let open = s.command.inspector.terminal_details.as_ref() == Some(&target);
-        details = details.child(
-            row().child(
-                chrome_button(
-                    HEADING,
-                    if open {
-                        "▾  Terminal details"
-                    } else {
-                        "›  Terminal details"
-                    },
-                    false,
-                    move |s, tx| {
-                        if s.snapshot.selected.as_ref() == Some(&target) {
-                            s.command.inspector.terminal_details = (!open).then(|| target.clone());
-                            if !open {
-                                tx.scroll_into_view_in(attention::OUTER_SCROLL, BODY);
-                            }
-                        }
-                    },
-                )
-                .h(23.0)
-                .px(4.0)
-                .label("Terminal details")
-                .expanded(open),
-            ),
-        );
-        if !open {
-            return details;
-        }
-    } else {
-        details = details.child(label("Terminal details").key(HEADING));
-    }
+const DETAILS_BODY: &str = "inspector-terminal-detail-body";
 
+fn terminal_details(tab: &Tab<'_>, online: bool) -> El {
+    const BODY: &str = DETAILS_BODY;
+    let has_agent = tab.agent.is_some();
     let session = tab.space;
     let mut space_row = row().w_full().gap(6.0).items_center().child(
         col()
@@ -472,6 +517,11 @@ fn terminal_details(s: &State, tab: &Tab<'_>, online: bool) -> El {
         .key(BODY)
         .w_full()
         .gap(8.0)
+        .children(
+            tab.provider
+                .is_none()
+                .then(|| muted_heading("Terminal details", None).key(DETAILS_LINK)),
+        )
         .child(space_row)
         .child(working_directory(tab.folder()));
     if online
@@ -507,9 +557,9 @@ fn terminal_details(s: &State, tab: &Tab<'_>, online: bool) -> El {
     if tab.provider.is_some()
         && let Some(reports) = program_reports(tab.block)
     {
-        content = content.child(divider()).child(reports);
+        content = content.child(reports);
     }
-    details.child(content)
+    content
 }
 
 fn working_directory(path: &str) -> El {
@@ -638,13 +688,6 @@ pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
         .then(|| catalog.all().find(|tab| tab.is_current(s)))
         .flatten();
     let scoped = hq && s.command.preferences.attention_this_task && tab.is_some();
-    let pane = pane.children(tab.filter(|_| scoped).map(|tab| {
-        col()
-            .w_full()
-            .px(12.0)
-            .pt(8.0)
-            .child(task_identity(s, tab, true))
-    }));
     let (key, content) = match active {
         Panel::Pulls => (super::pulls::SCROLL, super::pulls::view(s)),
         Panel::Git => (super::worktrees::SCROLL, super::worktrees::view(s)),

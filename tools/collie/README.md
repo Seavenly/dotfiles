@@ -413,11 +413,16 @@ the connection indicator. Repeated failures show **HQ recovering**.
    Restore any of these conversations from **Hidden**.
 5. Use the right pane icon to toggle the Inspector. It returns focus to the
    terminal when hidden. Use **Left/Right** on the Inspector heading or its
-   **⋯** picker to switch panels. **From agents** shows questions, waits, recent replies, and
-   the task's linked PRs. Open **Terminal details** for an agent's working
-   directory and raw program reports.
-   Use **Link PR** in Activity to add a link. Select a PR in the **Task** scope
-   of the PR inspector to unlink it.
+   **⋯** picker to switch panels. **From agents** shows questions, waits and recent
+   replies on one flat surface, with a request's **Terminal** and **Resolve**
+   buttons showing only while it is pointed at or focused (Return and X do the
+   same). One quiet line under them opens the rest: closed requests, the task
+   **Report**, the task's PRs, and **Details** for the working directory and raw
+   program reports. The sidebar and terminal header name the task, so the
+   inspector doesn't repeat its title in **This task**.
+   Use **Link PR** in the PR view to add a link; for a task with no PRs, the
+   footer's **Link PR** opens it ready. Select a PR in the **Task** scope of the
+   PR inspector to unlink it.
    **PRs** shows the current task’s links, checks, and open feedback. **Space**
    includes other tasks in the same space and lists all owners of a shared PR.
    Use **J/K** to select a PR, **Enter** to open it in Review, **D** to mark new
@@ -713,11 +718,11 @@ Claude or Codex conversation through archive and resume. Use
 [Claude Stop hook](https://code.claude.com/docs/en/hooks#stop)
 [Codex Stop hook](https://learn.chatgpt.com/docs/hooks#stop)
 
-In **This task**, expand **Decisions & FYIs** to read up to six recent notes
+In **This task**, open **notes** in the footer to read up to six recent notes
 from `collie-hq decided` and `collie-hq fyi`. The notes follow the conversation
 through archive and resume. **Focus terminal** returns keyboard focus to that
 conversation. Use `collie-hq pins` for older notes.
-**Closed requests** shows up to six recently closed requests and any recorded
+**closed** in the footer shows up to six recently closed requests and any recorded
 answers from the same conversation.
 
 For an end-to-end example to give Claude Code or Codex, see the
@@ -1238,7 +1243,7 @@ links the task to its PR. Use `/review-flow owner/repository#42`,
 A bare number links when the cached Review feed and active waits identify
 one PR. The task's **Review** badge opens that PR with its live agent.
 
-Select **Link PR** in the terminal inspector to paste a GitHub URL or a
+Select **Link PR** in the PR inspector to paste a GitHub URL or a
 coordinate such as `owner/repository#42`. For an unlinked task, **Find by branch**
 is also available directly in the PR inspector. It checks the active checkout
 in the selected terminal. Pick an open PR suggestion, then choose

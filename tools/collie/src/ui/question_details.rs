@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 
 use collie::hq::{Question, QuestionDetails};
-use rune::{El, col, text};
+use rune::{El, col, row, text};
 
 use super::{color, font, label};
 use crate::theme;
@@ -50,11 +50,13 @@ pub(crate) fn clipboard_text(question: &Question) -> String {
     sections.join("\n\n")
 }
 
+/// Options short enough to read on one line, as `a Push now · b Hold until later`.
+const INLINE_OPTION: usize = 28;
+
 pub(crate) fn view(details: &QuestionDetails, id: &str, expanded: bool) -> El {
     let recommendation = details.recommendation.as_ref().map(|value| {
-        let text = label(format!("Recommended · {value}"))
-            .key(format!("question-recommendation/{id}"))
-            .color(color(theme::DONE));
+        let text =
+            label(format!("Recommends · {value}")).key(format!("question-recommendation/{id}"));
         if expanded {
             text.wrap()
         } else {
@@ -96,33 +98,51 @@ pub(crate) fn view(details: &QuestionDetails, id: &str, expanded: bool) -> El {
         if !group.heading.is_empty() {
             content = content.child(label(&group.heading).wrap());
         }
+        let inline = group.options.len() <= 4
+            && group
+                .options
+                .iter()
+                .all(|option| option.text.chars().count() <= INLINE_OPTION);
+        let mut options = if inline {
+            row().w_full().min_w(0.0).flex_wrap().gap(10.0)
+        } else {
+            col().w_full().min_w(0.0).gap(3.0)
+        };
         for (option_index, option) in group.options.iter().enumerate() {
-            let tone = if option.recommended {
-                theme::DONE
+            let words = if option.text.is_empty() {
+                None
             } else {
-                theme::TEXT
+                let words = text(&option.text)
+                    .font(font(12.0, 400.0))
+                    .color(color(theme::TEXT));
+                Some(if inline {
+                    words
+                } else {
+                    words.grow(1.0).min_w(0.0).wrap()
+                })
             };
-            let title = if option.recommended {
-                format!("{} · recommended", option.label)
+            let accessible = if option.recommended {
+                format!("{} {} · recommended", option.label, option.text)
             } else {
-                option.label.clone()
+                format!("{} {}", option.label, option.text)
             };
-            content = content.child(
-                col()
+            options = options.child(
+                row()
                     .key(format!("question-option/{id}/{group_index}/{option_index}"))
-                    .w_full()
+                    .label(accessible.trim())
                     .min_w(0.0)
-                    .gap(2.0)
-                    .pl(7.0)
+                    .gap(5.0)
+                    .items_start()
                     .child(
-                        text(title)
-                            .font(font(11.0, 600.0))
-                            .color(color(tone))
-                            .wrap(),
+                        text(&option.label)
+                            .font(font(11.0, 500.0).mono())
+                            .color(color(theme::MUTED)),
                     )
-                    .children((!option.text.is_empty()).then(|| label(&option.text).wrap())),
+                    .children(words)
+                    .children(option.recommended.then(|| label("recommended"))),
             );
         }
+        content = content.child(options);
     }
     content.children(recommendation)
 }

@@ -223,9 +223,8 @@ pub(super) fn move_focus(
                 rows.extend(parked.iter().filter_map(wait_row));
             }
         }
-    } else {
-        rows.extend(recent::disclosures(s).map(FocusRow::Disclosure));
     }
+    rows.extend(super::footer_keys(s).into_iter().map(FocusRow::Disclosure));
     let index = current.and_then(|current| rows.iter().position(|row| row.key() == current));
     let following = match (index, next) {
         (Some(index), true) => rows.get(index + 1),
@@ -439,16 +438,18 @@ fn origin_name<'a>(s: &'a State, target: &Target, origin: Option<&'a Block>) -> 
         .unwrap_or("Terminal unavailable")
 }
 
-pub(super) fn card(tone: &str, content: El) -> El {
+/// One item on the inspector's flat surface: no fill or bar, only the space around it. Its
+/// focus ring sits just outside the content so the text lines up with the section headings.
+pub(super) fn card(content: El) -> El {
     row()
         .w_full()
         .min_w(0.0)
-        .radius(5.0)
-        .fill(color(theme::FIELD))
-        .items_stretch()
-        .child(el().w(2.0).fill(color(tone)))
-        .child(content.grow(1.0).min_w(0.0).padding(8.0))
+        .radius(4.0)
+        .child(content.grow(1.0).min_w(0.0))
 }
+
+/// The focus ring of a flat card, drawn a little outside its content.
+pub(super) const CARD_RING: f32 = 4.0;
 
 fn question_card(
     s: &State,
@@ -464,11 +465,6 @@ fn question_card(
         "approval" => "Approval",
         "reply" => "Reply question",
         _ => "Question",
-    };
-    let tone = if approval {
-        theme::WORKING
-    } else {
-        theme::BLOCKED
     };
     let id = &question.id;
     let current = s.snapshot.selected.as_ref() == Some(target);
@@ -496,8 +492,9 @@ fn question_card(
     let header = row()
         .w_full()
         .min_w(0.0)
+        .h(20.0)
         .gap(6.0)
-        .items_start()
+        .items_center()
         .children(number.map(|number| {
             navigation::agent_number(number, name).key(format!("question-agent-number/{id}"))
         }));
@@ -514,56 +511,15 @@ fn question_card(
         .font(font(12.0, 500.0))
         .color(color(theme::TEXT))
         .wrap();
-    let mut content = col().w_full().min_w(0.0).gap(6.0);
-    if expanded {
-        content = content
-            .child(
-                header
-                    .child(text(category).font(font(11.0, 650.0)).color(color(tone)))
-                    .child(if show_name {
-                        name_label().grow(1.0)
-                    } else {
-                        el().grow(1.0)
-                    })
-                    .children(age),
-            )
-            .children((!grouped_body).then_some(body));
-    } else {
-        content = content.child(
-            header
-                .gap(5.0)
-                .child(
-                    text(if approval { "!" } else { "?" })
-                        .font(font(11.0, 700.0).mono())
-                        .color(color(tone)),
-                )
-                .children(show_name.then(|| name_label().max_w(68.0).shrink()))
-                .child(
-                    body.key(format!("question-preview/{id}"))
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .max_lines(2)
-                        .help_when_truncated(&question.body),
-                )
-                .children(age.filter(|_| !narrow_activity(s))),
-        );
-    }
-    if let Some(details) = &question.details {
-        content = content.child(crate::ui::question_details::view(details, id, expanded));
-    }
-    let mut actions = row()
-        .gap(4.0)
-        .w_full()
-        .min_w(0.0)
-        .flex_wrap()
-        .items_center();
+    let mut actions = row().gap(2.0).min_w(0.0).items_center();
+    let mut has_actions = false;
     if expanded && origin.is_some() && (question.agent.is_none() || owner.is_some()) {
         let terminal_action = if current {
             "Focus terminal"
         } else {
             "Go to terminal"
         };
-        let label = if approval {
+        let title = if approval {
             provider.map_or_else(
                 || "Open prompt".to_owned(),
                 |provider| format!("Open {provider} prompt"),
@@ -572,37 +528,34 @@ fn question_card(
             "Terminal".to_owned()
         };
         let accessible = if approval {
-            label.as_str()
+            title.as_str()
         } else {
             terminal_action
         };
         let request = id.clone();
-        let action = chrome_button(&format!("question-go/{id}"), &label, false, move |s, tx| {
-            open_request_terminal(s, tx, &request);
-        })
-        .label(accessible)
-        .help(accessible)
-        .h(24.0)
-        .px(6.0);
-        actions = actions.child(if approval {
-            action.fill(color(theme::SELECTED))
-        } else {
-            action
-        });
+        has_actions = true;
+        actions = actions.child(
+            chrome_button(&format!("question-go/{id}"), &title, false, move |s, tx| {
+                open_request_terminal(s, tx, &request);
+            })
+            .label(accessible)
+            .help(accessible)
+            .h(20.0)
+            .px(5.0),
+        );
     }
-    let can_review = question.review.is_some() && s.hq_expected();
-    if can_review {
+    if question.review.is_some() && s.hq_expected() {
         let question_id = id.clone();
+        has_actions = true;
         actions = actions.child(with_availability(
-            button(
+            chrome_button(
                 &format!("question-review/{id}"),
                 "View diff",
-                move |s, tx| {
-                    s.review_question(&question_id, tx);
-                },
+                false,
+                move |s, tx| s.review_question(&question_id, tx),
             )
-            .h(24.0)
-            .px(6.0),
+            .h(20.0)
+            .px(5.0),
             s.review.worker.is_some(),
         ));
     }
@@ -613,13 +566,8 @@ fn question_card(
         } else {
             "Resolve question"
         };
-        let dismiss_text = if approval && narrow_activity(s) {
-            "×"
-        } else if approval {
-            "Dismiss"
-        } else {
-            "Resolve"
-        };
+        let dismiss_text = if approval { "Dismiss" } else { "Resolve" };
+        has_actions = true;
         actions = actions.child(with_availability(
             chrome_button(
                 &format!("question-resolve/{id}"),
@@ -629,13 +577,69 @@ fn question_card(
             )
             .label(dismiss_label)
             .help(dismiss_label)
-            .h(24.0)
-            .px(6.0),
+            .h(20.0)
+            .px(5.0),
             s.hq_worker.is_some(),
         ));
     }
-    if expanded || can_review {
-        content = content.child(actions);
+    // The actions show in the age's place only while the request is pointed at or focus is
+    // in it, since Return and X already do what they do. They sit over the header's end, so
+    // the card keeps its height and nothing below it moves.
+    let age = if expanded || !narrow_activity(s) {
+        age.map(|age| age.group_opacity(1.0, 0.0))
+    } else {
+        None
+    };
+    let actions = has_actions.then(|| {
+        actions
+            .key(format!("question-actions/{id}"))
+            .pin(None, Some(0.0), Some(0.0), None)
+            .h(20.0)
+            .pl(6.0)
+            .fill(color(theme::PANEL))
+            .group_opacity(0.0, 1.0)
+    });
+    let trailing = age.into_iter().chain(actions);
+    let mut content = col().w_full().min_w(0.0).gap(4.0);
+    if expanded {
+        content = content
+            .child(
+                header
+                    .child(
+                        text(category)
+                            .font(font(11.0, 500.0))
+                            .color(color(theme::MUTED)),
+                    )
+                    .child(if show_name {
+                        name_label().grow(1.0)
+                    } else {
+                        el().grow(1.0)
+                    })
+                    .children(trailing),
+            )
+            .children((!grouped_body).then_some(body));
+    } else {
+        content = content.child(
+            header
+                .gap(5.0)
+                .child(
+                    text(if approval { "!" } else { "?" })
+                        .font(font(11.0, 600.0).mono())
+                        .color(color(theme::MUTED)),
+                )
+                .children(show_name.then(|| name_label().max_w(68.0).shrink()))
+                .child(
+                    body.key(format!("question-preview/{id}"))
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .max_lines(2)
+                        .help_when_truncated(&question.body),
+                )
+                .children(trailing),
+        );
+    }
+    if let Some(details) = &question.details {
+        content = content.child(crate::ui::question_details::view(details, id, expanded));
     }
     let local = id.clone();
     let keyboard = id.clone();
@@ -643,13 +647,14 @@ fn question_card(
         || name.to_owned(),
         |number| format!("agent {number}, {name}"),
     );
-    card(tone, content)
+    card(content)
         .key(card_key(id))
         .role("button")
         .label(format!("{category} from {source}. {}", question.body))
         .help("Up or Down to move. Return to show the task. Y to copy. X to resolve or dismiss.")
-        .focus_ring(1.0, 0.0, color(theme::LINK))
+        .focus_ring(1.0, CARD_RING, color(theme::LINK))
         .focusable(true)
+        .hover_group()
         .on_press_tx(move |s: &mut State, tx| open(s, tx, &local))
         .on_key(move |s, event, tx| key(s, event, tx, &keyboard))
 }
@@ -830,14 +835,7 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
         ));
     }
     entry = entry.child(controls);
-    let card = card(
-        if wait.ready {
-            theme::DONE
-        } else {
-            theme::BORDER
-        },
-        entry,
-    );
+    let card = card(entry);
     if wait.id.is_empty() {
         return card;
     }
@@ -849,7 +847,7 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
         .label(format!("Wait for {name} · {}", wait.note))
         .help("Show the waiting terminal")
         .focusable(true)
-        .focus_ring(1.0, 0.0, color(theme::LINK))
+        .focus_ring(1.0, CARD_RING, color(theme::LINK))
         .on_press_tx(move |s: &mut State, tx| open_wait(s, tx, &pressed))
         .on_key(move |s: &mut State, event, tx| {
             if event.key == Key::Enter
@@ -915,13 +913,10 @@ pub(super) fn view(s: &State, catalog: &Catalog<'_>) -> El {
         HashMap::new()
     };
     let mut active = standing::active(s, now);
-    let recent = recent::view(s, now);
-    let closed = recent::closed_requests(s, now);
     let updates = (!this_task)
         .then(|| standing::other_tasks(s, now, &questions, &numbers))
         .flatten();
-    let has_activity =
-        active.is_some() || recent.is_some() || closed.is_some() || updates.is_some();
+    let has_activity = active.is_some() || updates.is_some();
     if this_task {
         panel = panel.children(active.take());
     }
@@ -965,7 +960,7 @@ pub(super) fn view(s: &State, catalog: &Catalog<'_>) -> El {
             col()
                 .key("attention-questions")
                 .w_full()
-                .gap(4.0)
+                .gap(12.0)
                 .growth(GrowthSpec::default())
                 .virtual_rows(
                     question_positions.len(),
@@ -988,20 +983,16 @@ pub(super) fn view(s: &State, catalog: &Catalog<'_>) -> El {
         panel = panel.children(active);
     }
     let (ready, parked) = wait_positions.split_at(waits_before_catch_up(s, &wait_positions));
-    let (heading, tone, help) = if this_task {
-        (
-            "Waits",
-            theme::MUTED,
-            "Ready waits, then upcoming deadlines",
-        )
+    let (heading, help) = if this_task {
+        ("Waits", "Ready waits, then upcoming deadlines")
     } else {
-        ("Ready waits", theme::DONE, "Tasks ready to return to")
+        ("Ready waits", "Tasks ready to return to")
     };
     panel
         .children((!ready.is_empty()).then(|| {
             wait_section(
                 "attention-waits",
-                super::section_heading(heading, ready.len(), tone, help),
+                super::section_heading(heading, ready.len(), theme::MUTED, help),
                 ready,
                 now,
                 true,
@@ -1009,8 +1000,6 @@ pub(super) fn view(s: &State, catalog: &Catalog<'_>) -> El {
         }))
         .children(updates)
         .children(parked_waits(s, parked, now))
-        .children(recent)
-        .children(closed)
 }
 
 fn parked_waits(s: &State, positions: &[usize], now: u64) -> Option<El> {
@@ -1081,7 +1070,7 @@ fn wait_section(key: &'static str, heading: El, positions: &[usize], now: u64, o
             col()
                 .key(key)
                 .w_full()
-                .gap(8.0)
+                .gap(12.0)
                 .growth(GrowthSpec::default())
                 .virtual_rows(
                     positions.len(),

@@ -168,6 +168,18 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
+/// Starts a link draft for the agent's task, unless one is open, and focuses its field.
+pub(crate) fn start(s: &mut State, agent: &str, target: &Target, tx: &mut Tx) {
+    if !s
+        .link_draft
+        .as_ref()
+        .is_some_and(|draft| draft.agent == agent)
+    {
+        s.link_draft = Some(Draft::new(agent.to_owned(), target.clone()));
+    }
+    tx.focus_when_shown("terminal-pr-url", false);
+}
+
 pub(crate) fn view(s: &State, agent: &Agent, heading: Option<El>, find_branch: bool) -> El {
     let edit = s
         .link_draft

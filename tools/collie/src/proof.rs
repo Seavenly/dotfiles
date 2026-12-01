@@ -94,6 +94,12 @@ fn wait_for(
     }
     anyhow::bail!("UI did not reach the expected state within {timeout:?}")
 }
+/// Whether two paths name one folder: macOS reports a temporary folder as `/private/var/...`
+/// or `/var/...` depending on who asks.
+pub(super) fn same_folder(a: &str, b: &str) -> bool {
+    let resolve = |path: &str| std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
+    resolve(a) == resolve(b)
+}
 pub(super) fn tap(rt: &mut Runtime<State>, key: &str) -> Result<()> {
     let (x, y) = rt
         .find(key)
@@ -304,6 +310,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
             if let Some(views) = PROOF_VIEW_BUILDS.get() {
                 PROOF_VIEW_BUILDS.set(Some(views + 1));
             }
+            // The CPU renderer the proofs draw with can't paint a turned layer, such as a
+            // working agent's ring, so the proofs draw as Reduce Motion does: still.
+            cx.reduced_motion(true);
             ui::view(s, cx).on_paste(crate::terminal::paste_text)
         },
         (1360.0, 840.0),
@@ -2039,8 +2048,8 @@ fn prove_agent_activity(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Result
             && agent(s, id).is_some_and(|agent| agent.phase == AgentPhase::Idle)
     })?;
     ensure!(
-        rt.find("agent-phase").is_some(),
-        "The Activity inspector is missing the agent phase"
+        rt.find("agent-phase").is_none(),
+        "The Activity inspector should leave the agent's status to its sidebar row"
     );
     ensure!(
         rt.elements()
@@ -5573,16 +5582,9 @@ fn prove_sidebar(rt: &mut Runtime<State>, dir: &Path, rows: &str) -> Result<()> 
         for _ in 0..8 {
             step(rt);
         }
-        let key = format!("task-age/{}", target.block);
         ensure!(
-            rt.elements().iter().any(|element| {
-                element.key.as_deref() == Some(&key)
-                    && element
-                        .label
-                        .as_ref()
-                        .is_some_and(|label| label.starts_with("Working · "))
-            }),
-            "Working age missing from the rendered agent row for {title}"
+            rt.find(&block).is_some() && rt.find(&format!("task-age/{}", target.block)).is_none(),
+            "The agent row for {title} should leave out how long it has been working"
         );
     }
     screenshot(rt, &dir.join("command-agent-working-age.png"))?;
@@ -10052,9 +10054,11 @@ fn prove_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
     ensure!(
         rt.state.launch.open
             && rt.state.launch.session.as_deref() == Some(&origin.session)
-            && rt.state.launch.cwd.text == cwd
+            && same_folder(&rt.state.launch.cwd.text, cwd)
             && rt.state.snapshot.selected == selected,
-        "Launching from a focused sidebar row did not use that task's space and directory"
+        "Launching from a focused sidebar row did not use that task's space and directory: {:?} in {:?}",
+        rt.state.launch.cwd.text,
+        rt.state.launch.session
     );
     let focused = |rt: &Runtime<State>, key: &str| {
         rt.elements()
@@ -10164,10 +10168,12 @@ fn prove_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
     rt.paste("pwd");
     rt.key(Key::Enter.into());
     wait(rt, |s| {
-        s.snapshot
-            .frame
-            .as_ref()
-            .is_some_and(|frame| frame.contents().lines().any(|line| line.trim() == cwd))
+        s.snapshot.frame.as_ref().is_some_and(|frame| {
+            frame.contents().lines().any(|line| {
+                let line = line.trim();
+                line.starts_with('/') && same_folder(line, cwd)
+            })
+        })
     })
     .context("The new shell should inherit the selected agent's working directory")?;
     println!(
@@ -13341,12 +13347,21 @@ fn prove_closed_requests(
             .iter()
             .any(|entry| entry.text.as_deref() == Some(text))
     };
+    // Each entry's heading carries its age: "Answered · 2m".
+    let heads = |title: &str| {
+        rendered.iter().any(|entry| {
+            entry
+                .text
+                .as_deref()
+                .is_some_and(|text| text == title || text.starts_with(&format!("{title} · ")))
+        })
+    };
     ensure!(
         entries(rt) == 6
             && shows(&format!("{provider} closed fixture 7"))
             && shows(&format!("{provider} recorded choice 7"))
-            && shows("Answered")
-            && shows("Closed")
+            && heads("Answered")
+            && heads("Closed")
             && !shows(&format!("{provider} closed fixture 0"))
             && !shows(&format!("{other_provider} closed fixture 7")),
         "The closed requests must belong to the selected {provider} conversation ({} mounted)",
@@ -13899,19 +13914,11 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
         rt.find(&question_number).is_none(),
         "This task should omit its redundant agent number"
     );
-    let (attention, task) = section_positions(rt)?;
     ensure!(
-        attention < task && task - attention < 45.0,
-        "This task should keep its scope controls above the full task title"
+        rt.find("inspector-active-title").is_none(),
+        "This task should leave its title to the sidebar and the terminal header"
     );
-    visible_controls(
-        rt,
-        &[
-            "inspector-active-title",
-            "attention-all",
-            "attention-current",
-        ],
-    )?;
+    visible_controls(rt, &["attention-all", "attention-current"])?;
     screenshot(rt, &dir.join("command-this-task-laptop.png"))?;
     tap(rt, "attention-all")?;
     tap(rt, "toggle-inspector")?;
@@ -14183,14 +14190,13 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
     let sibling_preview = format!("question-preview/{sibling}");
     let layout = rt.elements();
     ensure!(
-        layout.iter().any(|node| {
-            node.key.as_deref() == Some("agent-phase")
-                && node.text.as_deref() == Some("Codex · 3 requests")
-                && node.visible[2] >= 96.0
-        }) && layout
+        !layout
             .iter()
-            .any(|node| { node.text.as_deref() == Some("Actions") && node.visible[3] > 0.0 }),
-        "The compact inspector should show the exact request count and leave room for task actions"
+            .any(|node| node.key.as_deref() == Some("agent-phase"))
+            && layout
+                .iter()
+                .any(|node| { node.text.as_deref() == Some("Actions") && node.visible[3] > 0.0 }),
+        "The compact inspector should leave the request count to the sidebar and keep task actions"
     );
     screenshot(rt, &dir.join("command-compact-requests-125.png"))?;
     ensure!(
@@ -14278,23 +14284,12 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
         tx.scroll_into_view_in("inspector-activity-scroll", "inspector-active-terminal")
     });
     step(rt);
-    visible_controls(rt, &["agent-phase", "terminal-actions"])?;
+    visible_controls(rt, &["inspector-active-title", "terminal-actions"])?;
     screenshot(rt, &dir.join("command-compact-agent-status-125.png"))?;
     tap(rt, "attention-current")?;
-    let (attention, task) = section_positions(rt)?;
-    ensure!(
-        attention < task && task - attention < 45.0,
-        "This task should keep its scope controls above the full title at 125% scale"
-    );
     visible_controls(
         rt,
-        &[
-            "inspector-active-title",
-            "attention-all",
-            "attention-current",
-            "agent-phase",
-            "terminal-actions",
-        ],
+        &["attention-all", "attention-current", "terminal-actions"],
     )?;
     screenshot(rt, &dir.join("command-compact-this-task-header-125.png"))?;
     tap(rt, "attention-all")?;

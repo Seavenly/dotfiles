@@ -369,27 +369,53 @@ pub(super) fn preview_task(s: &mut State, target: Target, tx: &mut Tx) -> bool {
     true
 }
 
-pub(super) fn activity_summary(s: &State, agent: &Agent) -> El {
+const FOOTER_PRS: &str = "activity-task-prs";
+const FOOTER_LINK: &str = "activity-link-pr";
+
+pub(super) fn footer_key(s: &State, agent: &Agent) -> &'static str {
+    if references(s, &Scope::Task(agent.target.clone())).is_empty() {
+        FOOTER_LINK
+    } else {
+        FOOTER_PRS
+    }
+}
+
+/// The Activity footer's pull request link: how many the task has, opening them in the pull
+/// request view, or Link PR, opening that view ready to link one.
+pub(super) fn footer_link(s: &State, agent: &Agent) -> El {
     let target = agent.target.clone();
     let count = references(s, &Scope::Task(target.clone())).len();
-    let heading = if count == 0 {
-        label("Pull requests")
-    } else {
-        row().child(
-            chrome_button(
-                "activity-task-prs",
-                &format!("Pull requests · {count} ›"),
-                false,
-                move |s, tx| {
-                    preview_task(s, target.clone(), tx);
-                },
-            )
-            .px(0.0)
-            .h(26.0)
-            .help("Show pull requests for this task"),
-        )
-    };
-    link_editor::view(s, agent, Some(heading), false)
+    if count > 0 {
+        let title = format!("{count} PR{}", if count == 1 { "" } else { "s" });
+        return super::inspector::quiet_link(FOOTER_PRS, &title, move |s, tx| {
+            preview_task(s, target.clone(), tx);
+        })
+        .label(format!("Pull requests, {count}"))
+        .help("Show pull requests for this task");
+    }
+    let id = agent.id.clone();
+    with_availability(
+        super::inspector::quiet_link(FOOTER_LINK, "Link PR", move |s, tx| {
+            link_task(s, &id, &target, tx);
+        })
+        .help("Link a pull request to this task"),
+        s.hq_worker.is_some(),
+    )
+}
+
+/// Opens the task's pull request view with the link editor ready.
+fn link_task(s: &mut State, id: &str, target: &Target, tx: &mut Tx) {
+    if s.snapshot.selected.as_ref() != Some(target) || s.hq_worker.is_none() {
+        return;
+    }
+    let inspector = &mut s.command.inspector;
+    if inspector.panel != Panel::Pulls {
+        inspector.pulls.preview_return = Some(inspector.panel);
+        inspector.panel = Panel::Pulls;
+    }
+    s.command.inspector.pulls.space_wide = false;
+    super::pane_sizes::show(s, super::pane_sizes::Pane::Inspector);
+    link_editor::start(s, id, target, tx);
 }
 
 fn show_task_pr(s: &mut State, target: Target, key: &str, tx: &mut Tx) {

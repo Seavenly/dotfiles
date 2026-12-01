@@ -24,6 +24,11 @@ from uuid import uuid4
 from hq_reply_questions import reply_questions
 
 
+
+def same_dir(path, expected):
+    """macOS reports a temporary folder as /private/var/... or /var/... depending on who asks."""
+    return Path(path).resolve() == Path(expected).resolve()
+
 def verify_reply_questions():
     def bodies(reply):
         return [ask.body for ask in reply_questions(reply)]
@@ -253,7 +258,8 @@ def run(root, binary, stack):
     rex = shutil.which("rex")
     if rex is None:
         raise RuntimeError("Rex CLI is required")
-    python = "/usr/bin/python3" if Path("/usr/bin/python3").is_file() else sys.executable
+    # HQ needs the Python the installer requires (see install-hq-mac.sh), not macOS's 3.9.
+    python = sys.executable
     host = [python, str(Path(__file__).with_name("hq-host.py").resolve())]
     socket = root / "rex.sock"
     fake_bin = root / "bin"
@@ -491,7 +497,7 @@ module["main"]()
         prompt = "--first line: $fixture\nSecond line ‘literal’"
         for provider in ("claude", "codex"):
             launches = [json.loads(path.read_text()) for path in root.glob(f"{provider}-*.json")]
-            assert len(launches) == 1 and launches[0]["cwd"] == str(work_dir)
+            assert len(launches) == 1 and same_dir(launches[0]["cwd"], work_dir)
             assert launches[0]["argv"][-2:] == ["--", prompt]
         print("PASS a rejected launch starts no process and each corrected request delivers its exact draft once")
         return
@@ -539,7 +545,7 @@ module["main"]()
             return
         for provider in ("claude", "codex"):
             records = [json.loads(path.read_text()) for path in root.glob(f"{provider}-*.json")]
-            assert len(records) == 1 and records[0]["cwd"] == str(work_dir)
+            assert len(records) == 1 and same_dir(records[0]["cwd"], work_dir)
             assert records[0]["argv"][-1] == "Inspect the fixture without changing files."
         print("PASS split launch keeps provider prompts, cwd, and all four terminal blocks in one Rex window")
         return
@@ -588,7 +594,10 @@ module["main"]()
         proc = rpc("com.superlogical.terminal.process", {
             "session_id": cold_session, "block_id": cold_blocks[0]["block_id"], "args": {},
         })
-        assert proc["child"]["cwd"] == str(work_dir)
+        # Rex starts the shell through login(1), so the shell is the foreground process, and
+        # macOS reports the temporary folder under /private.
+        shell = proc["foreground"]
+        assert Path(shell["cwd"]).resolve() == work_dir.resolve(), shell
         rpc("session.destroy", {"session_id": cold_session})
         subprocess.run([str(binary), "--proof", "artifacts/providers-regression"],
                        env=proof_env, check=True, timeout=50)
@@ -607,7 +616,7 @@ module["main"]()
         prompt = "--first line: $fixture\nSecond line ‘literal’"
         for provider in ("claude", "codex"):
             launches = [json.loads(p.read_text()) for p in root.glob(f"{provider}-*.json")]
-            assert len(launches) == 1 and launches[0]["cwd"] == str(work_dir)
+            assert len(launches) == 1 and same_dir(launches[0]["cwd"], work_dir)
             assert launches[0]["argv"][-2:] == ["--", prompt], (provider, launches[0]["argv"][-2:])
         assert not list((root / "hq" / "launch-prompts").iterdir()), "A delivered first message was kept on disk"
         assert "with spaces" in [item["label"] for item in rpc("session.list", {})["sessions"]]
@@ -1324,7 +1333,7 @@ Should I start a canary after review?
         assert len(capture) == 1
         record = json.loads(next(iter(capture)).read_text())
         flags = ["--resume", agent_id] if provider == "claude" else ["resume", agent_id]
-        assert record["argv"][:2] == flags and record["cwd"] == str(work_dir)
+        assert record["argv"][:2] == flags and same_dir(record["cwd"], work_dir)
         config_key = "CLAUDE_CONFIG_DIR" if provider == "claude" else "CODEX_HOME"
         assert record["config"] == env[config_key], f"{provider} resumed under Rex's different provider configuration"
         assert any(wait["block"] == target["block"] and wait["note"] == f"{provider} wait"
@@ -1417,7 +1426,7 @@ Should I start a canary after review?
         record = json.loads(next(iter(launched)).read_text())
         assert record["argv"][1] == conversation
         expected = main if replaced or mode == "reassigned" else worktree
-        assert record["cwd"] == str(expected), f"{provider} resumed in {record['cwd']}, expected {expected}"
+        assert same_dir(record["cwd"], expected), f"{provider} resumed in {record['cwd']}, expected {expected}"
 
     for provider in ("claude", "codex"):
         resume_worktree(provider, "removed")

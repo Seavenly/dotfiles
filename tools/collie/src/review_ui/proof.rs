@@ -7941,6 +7941,12 @@ fn prove_link_editor(rt: &mut Runtime<State>) -> Result<()> {
             .as_ref()
             .is_some_and(|frame| frame.target == agent.target)
     })?;
+    // Linking lives in the pull request view, which the Activity footer's PR link opens.
+    tap(rt, "activity-task-prs")?;
+    ensure!(
+        rt.state.command.inspecting_pulls(),
+        "The Activity footer's PR link should open the pull request view"
+    );
     tap(rt, "terminal-link-pr")?;
     rt.paste("https://github.com/Sample/Alpha/pull/16#discussion_r32");
     rt.key(Key::Enter.into());
@@ -7952,6 +7958,7 @@ fn prove_link_editor(rt: &mut Runtime<State>) -> Result<()> {
             .any(|link| link.key == "sample/alpha#16" && link.agent == agent.id)
     })
     .context("linking a GitHub coordinate to the selected Codex terminal")?;
+    crate::proof::select_inspector_panel(rt, "inspector-activity")?;
     ensure!(
         rt.state
             .attention

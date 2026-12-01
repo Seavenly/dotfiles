@@ -1,7 +1,7 @@
 use collie::hq::{Agent, TaskNoteKind};
 use rune::{El, Tx, col, row, text};
 
-use super::attention::{OUTER_SCROLL, card, disclosure};
+use super::attention::{OUTER_SCROLL, card};
 use crate::{
     State, theme,
     ui::{chrome_button, color, font, label, relative_age, terminal_for},
@@ -51,35 +51,40 @@ pub(super) fn has_visible_ages(s: &State) -> bool {
         })
 }
 
-pub(super) fn view(s: &State, now: u64) -> Option<El> {
+/// The footer's notes link, which shows or hides this task's decisions and FYIs.
+pub(super) fn notes_link(s: &State) -> Option<El> {
     let agent = agent(s)?;
     let open = expanded(s, agent);
     let id = agent.id.clone();
     let count = agent.recent_notes.len();
-    let title = format!(
-        "{} Decisions & FYIs · {count}",
-        if open { "▾" } else { "▸" }
-    );
-    let mut panel = col().w_full().min_w(0.0).gap(5.0).child(disclosure(
-        DISCLOSURE,
-        &title,
-        open,
-        move |s, tx| {
-            if agent_for(s, &id).is_some() {
-                s.command.inspector.expanded_notes = (!open).then(|| id.clone());
-                tx.focus(DISCLOSURE, true);
-                tx.scroll_into_view_in(OUTER_SCROLL, DISCLOSURE);
-            }
-        },
-    ));
-    if !open {
-        return Some(panel);
-    }
-    let mut entries = col().w_full().min_w(0.0).gap(10.0);
+    Some(
+        super::footer_toggle(
+            DISCLOSURE,
+            &format!("{count} {}", if count == 1 { "note" } else { "notes" }),
+            open,
+            move |s, tx| {
+                if agent_for(s, &id).is_some() {
+                    s.command.inspector.expanded_notes = (!open).then(|| id.clone());
+                    tx.focus(DISCLOSURE, true);
+                    if !open {
+                        tx.scroll_into_view_in(OUTER_SCROLL, NOTES);
+                    }
+                }
+            },
+        )
+        .label(format!("Decisions and FYIs, {count}")),
+    )
+}
+
+const NOTES: &str = "task-recent-note-list";
+
+pub(super) fn notes(s: &State, now: u64) -> Option<El> {
+    let agent = agent(s).filter(|agent| expanded(s, agent))?;
+    let mut entries = col().key(NOTES).w_full().min_w(0.0).gap(10.0);
     for note in &agent.recent_notes {
-        let (kind, tone) = match note.kind {
-            TaskNoteKind::Decided => ("Decision", theme::LINK),
-            TaskNoteKind::Fyi => ("FYI", theme::MUTED),
+        let kind = match note.kind {
+            TaskNoteKind::Decided => "Decided on its own",
+            TaskNoteKind::Fyi => "FYI",
         };
         entries = entries.child(
             col()
@@ -87,18 +92,10 @@ pub(super) fn view(s: &State, now: u64) -> Option<El> {
                 .w_full()
                 .min_w(0.0)
                 .gap(3.0)
-                .child(
-                    row()
-                        .w_full()
-                        .min_w(0.0)
-                        .gap(7.0)
-                        .items_center()
-                        .child(text(kind).font(font(10.0, 650.0)).color(color(tone)))
-                        .children(relative_age(note.created, now).map(label)),
-                )
+                .child(super::muted_heading(kind, relative_age(note.created, now)))
                 .child(
                     text(&note.body)
-                        .font(font(12.0, 500.0))
+                        .font(font(12.0, 400.0))
                         .color(color(theme::TEXT))
                         .wrap()
                         .selectable(true),
@@ -106,17 +103,18 @@ pub(super) fn view(s: &State, now: u64) -> Option<El> {
         );
     }
     let id = agent.id.clone();
-    panel = panel.child(card(
-        theme::BORDER,
+    Some(card(
         entries.child(
-            chrome_button(FOCUS_TERMINAL, "Focus terminal", false, move |s, tx| {
-                focus_terminal(s, tx, &id);
-            })
-            .h(24.0)
-            .disabled(terminal_for(s, &agent.target).is_none()),
+            row().child(
+                chrome_button(FOCUS_TERMINAL, "Focus terminal", false, move |s, tx| {
+                    focus_terminal(s, tx, &id);
+                })
+                .h(22.0)
+                .px(5.0)
+                .disabled(terminal_for(s, &agent.target).is_none()),
+            ),
         ),
-    ));
-    Some(panel)
+    ))
 }
 
 fn agent_for<'a>(s: &'a State, id: &str) -> Option<&'a Agent> {
@@ -134,53 +132,54 @@ fn closed_key(id: &str) -> String {
     format!("task-closed-request/{id}")
 }
 
-pub(super) fn closed_requests(s: &State, now: u64) -> Option<El> {
+/// The footer's closed requests link, which shows or hides the conversation's recently closed
+/// requests.
+pub(super) fn closed_link(s: &State) -> Option<El> {
     let agent = closed_agent(s)?;
     let id = agent.id.clone();
-    let open = s.command.inspector.expanded_closed_requests.as_deref() == Some(id.as_str());
-    let title = format!(
-        "{} Closed requests · {}",
-        if open { "▾" } else { "▸" },
-        agent.closed_requests.len()
-    );
-    let header = disclosure(CLOSED, &title, open, move |s, tx| {
-        let Some(agent) = closed_agent(s).filter(|agent| agent.id == id) else {
-            return;
-        };
-        let first = agent
-            .closed_requests
-            .first()
-            .map(|request| closed_key(&request.id));
-        s.command.inspector.expanded_closed_requests = (!open).then(|| id.clone());
-        tx.focus(CLOSED, true);
-        tx.scroll_into_view_in(OUTER_SCROLL, CLOSED);
-        if !open && let Some(first) = first {
-            tx.scroll_into_view_in(OUTER_SCROLL, first);
-        }
-    })
-    .help("Show up to six recently closed requests from this conversation");
-    let mut panel = col().w_full().min_w(0.0).gap(5.0).child(header);
-    if !open {
-        return Some(panel);
-    }
+    let open = closed_open(s, agent);
+    let count = agent.closed_requests.len();
+    Some(
+        super::footer_toggle(CLOSED, &format!("{count} closed"), open, move |s, tx| {
+            let Some(agent) = closed_agent(s).filter(|agent| agent.id == id) else {
+                return;
+            };
+            let first = agent
+                .closed_requests
+                .first()
+                .map(|request| closed_key(&request.id));
+            s.command.inspector.expanded_closed_requests = (!open).then(|| id.clone());
+            tx.focus(CLOSED, true);
+            if !open && let Some(first) = first {
+                tx.scroll_into_view_in(OUTER_SCROLL, first);
+            }
+        })
+        .label(format!("Closed requests, {count}"))
+        .help("Show up to six recently closed requests from this conversation"),
+    )
+}
+
+fn closed_open(s: &State, agent: &Agent) -> bool {
+    s.command.inspector.expanded_closed_requests.as_deref() == Some(agent.id.as_str())
+}
+
+pub(super) fn closed_requests(s: &State, now: u64) -> Option<El> {
+    let agent = closed_agent(s).filter(|agent| closed_open(s, agent))?;
     let entries = agent.closed_requests.iter().map(|request| {
-        let (heading, tone) = match (&request.answer, request.kind.as_str()) {
-            (Some(_), _) => ("Answered", theme::DONE),
-            (None, "approval") => ("Approval closed", theme::MUTED),
-            _ => ("Closed", theme::MUTED),
+        let heading = match (&request.answer, request.kind.as_str()) {
+            (Some(_), _) => "Answered",
+            (None, "approval") => "Approval closed",
+            _ => "Closed",
         };
         col()
             .key(closed_key(&request.id))
             .w_full()
             .min_w(0.0)
             .gap(3.0)
-            .child(
-                row()
-                    .gap(7.0)
-                    .items_center()
-                    .child(text(heading).font(font(10.0, 650.0)).color(color(tone)))
-                    .children(relative_age(request.resolved, now).map(label)),
-            )
+            .child(super::muted_heading(
+                heading,
+                relative_age(request.resolved, now),
+            ))
             .child(
                 label(&request.body)
                     .wrap()
@@ -195,7 +194,7 @@ pub(super) fn closed_requests(s: &State, now: u64) -> Option<El> {
                     .filter(|answer| !answer.is_empty())
                     .map(|answer| {
                         text(answer)
-                            .font(font(12.0, 500.0))
+                            .font(font(12.0, 400.0))
                             .color(color(theme::TEXT))
                             .wrap()
                             .max_lines(3)
@@ -204,9 +203,5 @@ pub(super) fn closed_requests(s: &State, now: u64) -> Option<El> {
                     }),
             )
     });
-    panel = panel.child(card(
-        theme::BORDER,
-        col().w_full().min_w(0.0).gap(10.0).children(entries),
-    ));
-    Some(panel)
+    Some(card(col().w_full().min_w(0.0).gap(10.0).children(entries)))
 }
