@@ -18,7 +18,7 @@ from terminal_mouse_fixture import write_receiver
 FLOATING_PROOFS = {"floating", "floating-controls", "floating-move", "floating-geometry", "floating-navigation"}
 CAPTURE_PROOFS = FLOATING_PROOFS | {
     "search", "wheel", "wheel-momentum", "cursor", "split", "split-wheel-momentum", "font", "palette", "panels", "profiles",
-    "tab-scope", "leader", "menu", "ime", "ui-scale", "workspace",
+    "tab-scope", "leader", "shift-enter", "menu", "ime", "ui-scale", "workspace",
 }
 
 
@@ -205,6 +205,14 @@ with open(trace, "ab", buffering=0) as output:
                          'while bytes=$(od -An -v -t x1 -N1 | tr -d " \n"); do '
                          '[ -n "$bytes" ] || exit; printf "RECEIVED_%s\r\n" "$bytes"; done')
                 env["COLLIE_TERMINAL_INPUT_PROOF"] = "leader"
+            elif mode == "shift-enter":
+                # Turns on the kitty keyboard protocol's disambiguation, as Claude Code does,
+                # so Shift-Enter has a sequence of its own, then prints each byte it receives.
+                # dd reads one byte at a time, so a multi-byte key arrives whole.
+                terminal("Keys fixture", 'stty raw -echo; printf "\\033[>1u"; printf "KEYS_FIXTURE_READY\r\n"; '
+                         'while bytes=$(dd bs=1 count=1 2>/dev/null | od -An -v -t x1 | tr -d " \n"); do '
+                         '[ -n "$bytes" ] || exit; printf "RECEIVED_%s\r\n" "$bytes"; done')
+                env["COLLIE_TERMINAL_INPUT_PROOF"] = "shift-enter"
             elif mode == "menu":
                 source = terminal("Clipboard source", 'printf "MENU_SOURCE_READY\n"; '
                                   'printf "\\033]8;;https://example.com/review?q=1\\007Review 日本\\033]8;;\\007\n"; '

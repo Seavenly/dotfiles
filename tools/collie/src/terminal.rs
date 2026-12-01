@@ -1337,6 +1337,11 @@ fn key_input(event: &KeyEvent, tx: &mut Tx) -> Option<Value> {
     } else {
         physical
     };
+    // Shift is used up by a key whose text it changed ("A" for a). Enter and Tab send the
+    // same text either way, so a shifted one keeps Shift, which a program that asked for the
+    // kitty keyboard protocol reads as Shift-Enter (Claude Code's newline) or Shift-Tab.
+    let consumed_shift =
+        event.mods.shift && !text.is_empty() && !matches!(event.key, Key::Enter | Key::Tab);
     let mods = [
         (event.mods.shift, "shift"),
         (event.mods.ctrl, "ctrl"),
@@ -1347,6 +1352,6 @@ fn key_input(event: &KeyEvent, tx: &mut Tx) -> Option<Value> {
     .collect::<Vec<_>>()
     .join("+");
     Some(
-        json!({"type":"key","payload":{"key":physical,"mods":mods,"consumed_mods":if event.mods.shift && !text.is_empty() {"shift"} else {""},"text":text,"unshifted_codepoint":base,"composing":false,"action":if tx.key_repeat() {"repeat"} else {"press"}}}),
+        json!({"type":"key","payload":{"key":physical,"mods":mods,"consumed_mods":if consumed_shift {"shift"} else {""},"text":text,"unshifted_codepoint":base,"composing":false,"action":if tx.key_repeat() {"repeat"} else {"press"}}}),
     )
 }

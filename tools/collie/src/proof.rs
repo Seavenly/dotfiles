@@ -651,6 +651,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         if mode == "leader" {
             return prove_terminal_prefix(&mut rt, dir);
         }
+        if mode == "shift-enter" {
+            return prove_shift_enter(&mut rt, dir);
+        }
         if mode == "search" {
             return prove_terminal_search(&mut rt, dir);
         }
@@ -8239,6 +8242,48 @@ fn prove_terminal_search(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 
 pub(super) fn terminal_prefix_chord() -> rune::KeyEvent {
     terminal_control_key('a')
+}
+
+/// Shift-Enter reaches a program that asked for the kitty keyboard protocol as its own key
+/// (`ESC [13;2u`), so Claude Code's prompt takes it as a newline; plain Enter stays `\r`.
+fn prove_shift_enter(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let output = |s: &State| {
+        s.snapshot
+            .frame
+            .as_ref()
+            .map_or_else(String::new, |frame| frame.contents())
+    };
+    wait(rt, |s| output(s).contains("KEYS_FIXTURE_READY"))?;
+    tap(rt, "terminal")?;
+    let mut shift_enter: rune::KeyEvent = Key::Enter.into();
+    shift_enter.mods.shift = true;
+    rt.key(shift_enter);
+    let bytes = |s: &State| {
+        output(s)
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("RECEIVED_").map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    let expected = ["1b", "5b", "31", "33", "3b", "32", "75"];
+    wait(rt, |s| bytes(s).len() >= expected.len())
+        .with_context(|| format!("Shift-Enter sent only {:?}", bytes(&rt.state)))?;
+    ensure!(
+        bytes(&rt.state)[..expected.len()] == expected,
+        "Shift-Enter should reach the program as ESC [13;2u, got {:?}",
+        bytes(&rt.state)
+    );
+    rt.key(Key::Enter.into());
+    wait(rt, |s| bytes(s).len() > expected.len())?;
+    ensure!(
+        bytes(&rt.state)[expected.len()] == "0d",
+        "Enter should stay a carriage return, got {:?}",
+        bytes(&rt.state)
+    );
+    screenshot(rt, &dir.join("terminal-shift-enter.png"))?;
+    println!(
+        "PASS Shift-Enter reaches a kitty-protocol program as its own key, and Enter as a return"
+    );
+    Ok(())
 }
 
 fn prove_terminal_prefix(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
