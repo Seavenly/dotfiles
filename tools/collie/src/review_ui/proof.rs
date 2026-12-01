@@ -9790,6 +9790,17 @@ fn prove_wait_link(
             })
     })
     .context("Parking the task on its kept thread")?;
+    // The sidebar row's note is the link: its icon, and a click that opens the thread.
+    let note = format!("task-wait-link/{}", target.block);
+    rt.update(|_, tx| tx.scroll_into_view_in("command-agents-scroll", &note));
+    step(rt);
+    let _ = rt.take_url_requests();
+    tap(rt, &note)?;
+    let opened = rt.take_url_requests();
+    ensure!(
+        opened.contains(&link.url),
+        "Clicking a linked wait's note should open its link, got {opened:?}"
+    );
     let id = rt
         .state
         .attention

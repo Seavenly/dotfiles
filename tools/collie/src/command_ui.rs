@@ -671,9 +671,8 @@ struct Tab<'a> {
     group: Option<Group>,
     reason: &'a str,
     wait: Option<&'a hq::Wait>,
-    /// What the agent watches in the background while its turn is over, such as a shell
-    /// following a PR: passive monitoring, not work.
-    watching: Option<&'a str>,
+    /// What runs in the background while the agent's own turn is over.
+    background: Option<Background<'a>>,
     questions: Questions<'a>,
     pulls: LinkedPulls<'a>,
     review_pr: Option<&'a str>,
@@ -838,7 +837,11 @@ impl<'a> Catalog<'a> {
                 let activity = task_activity(block, agent);
                 let phase = agent.map_or(hq::AgentPhase::Idle, |agent| agent.phase);
                 let background = agent.and_then(|agent| agent.background_phase);
-                let watching = background_watch(block, agent);
+                let background_work = background_work(block, agent);
+                let watching = match background_work {
+                    Some(Background::Shells { title }) => Some(title),
+                    _ => None,
+                };
                 let (group, reason) = if let Some(question) = questions.oldest {
                     let reason = if question.kind == "approval" {
                         "Approval requested"
@@ -907,7 +910,7 @@ impl<'a> Catalog<'a> {
                     group,
                     reason,
                     wait,
-                    watching,
+                    background: background_work,
                     questions,
                     review_pr,
                     pulls,
@@ -1067,11 +1070,26 @@ fn reported_provider(block: &Block) -> Option<Provider> {
         })
 }
 
-/// What a Claude task watches when its turn is over but Claude still reports working, only
-/// because background shells it started are running ("1 shell still running"), such as one
-/// following a PR: the watcher's title, else Claude's message. None while the turn runs (HQ
-/// heard no Stop), or when anything else keeps it working, such as background agents.
-fn background_watch<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> Option<&'a str> {
+/// What keeps a Claude task working after its own turn ended (HQ heard its Stop).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Background<'a> {
+    /// Background agents it started (subagents) are still running: work, but not the main
+    /// agent's. `title` is the first one's task.
+    Agents { count: usize, title: &'a str },
+    /// Only background shells are running, such as one following a PR: watching, not work.
+    Shells { title: &'a str },
+}
+
+/// A background agent's task ID, as Claude Code reports it: `a` and 16 hex digits. Its
+/// shells have shorter IDs (`bkwhlfvgg`).
+fn agent_task(id: &str) -> bool {
+    id.len() == 17 && id.starts_with('a') && id[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// What runs in the background of a Claude task whose turn is over but which Claude still
+/// reports working. None while the turn runs, and for anything Claude doesn't say is a
+/// background agent or shell.
+fn background_work<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> Option<Background<'a>> {
     let agent = agent?;
     if agent.provider != Provider::Claude
         || agent.phase == hq::AgentPhase::Working
@@ -1085,20 +1103,39 @@ fn background_watch<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> Option<&
         .iter()
         .filter(|status| status.state == "working" && status.application().starts_with("claude"))
         .collect();
-    let reasons = working.iter().filter(|status| status.id.is_empty());
-    if working.is_empty()
-        || reasons.clone().count() == 0
-        || !reasons
-            .clone()
-            .all(|status| status.msg.to_ascii_lowercase().contains("shell"))
-    {
+    let (tasks, reasons): (Vec<&ProgramStatus>, Vec<&ProgramStatus>) =
+        working.iter().partition(|status| !status.id.is_empty());
+    let agents: Vec<&ProgramStatus> = tasks
+        .iter()
+        .copied()
+        .filter(|status| agent_task(&status.id))
+        .collect();
+    if let Some(first) = agents.first() {
+        return Some(Background::Agents {
+            count: agents.len(),
+            title: first.title.as_str(),
+        });
+    }
+    let says = |word: &str| {
+        reasons
+            .iter()
+            .any(|status| status.msg.to_ascii_lowercase().contains(word))
+    };
+    if says("agent") || (tasks.is_empty() && !says("shell")) {
         return None;
     }
-    working
+    let title = tasks
         .iter()
-        .find(|status| !status.id.is_empty() && !status.title.is_empty())
+        .find(|status| !status.title.is_empty())
         .map(|status| status.title.as_str())
-        .or_else(|| reasons.clone().next().map(|status| status.msg.as_str()))
+        .or_else(|| {
+            reasons
+                .iter()
+                .find(|status| !status.msg.is_empty())
+                .map(|status| status.msg.as_str())
+        })
+        .unwrap_or("Background shell");
+    Some(Background::Shells { title })
 }
 
 fn task_activity<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> &'a str {
@@ -1944,32 +1981,39 @@ mod tests {
         .unwrap()
     }
 
+    fn watched<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> Option<&'a str> {
+        match background_work(block, agent) {
+            Some(Background::Shells { title }) => Some(title),
+            _ => None,
+        }
+    }
+
     fn block(statuses: serde_json::Value) -> Block {
         serde_json::from_value(serde_json::json!({"block_id": "block:b", "statuses": statuses}))
             .unwrap()
     }
 
     #[test]
-    fn a_finished_turn_with_only_background_shells_is_watching() {
+    fn background_work_after_the_turn_is_agents_or_shells() {
         let shells = block(serde_json::json!([
             {"state": "working", "app": "claude-code", "msg": "1 shell still running"},
             {"state": "working", "app": "claude-code", "id": "b2a0ct3ak",
              "title": "Keep watching PR 2174 for reviews or changes"},
         ]));
         assert_eq!(
-            background_watch(&shells, Some(&claude("idle"))),
+            watched(&shells, Some(&claude("idle"))),
             Some("Keep watching PR 2174 for reviews or changes")
         );
-        assert!(background_watch(&shells, Some(&claude("done"))).is_some());
+        assert!(watched(&shells, Some(&claude("done"))).is_some());
         // The turn still runs, so the shell is part of the work.
-        assert_eq!(background_watch(&shells, Some(&claude("working"))), None);
+        assert_eq!(watched(&shells, Some(&claude("working"))), None);
         // An untracked terminal has no turn to have finished.
-        assert_eq!(background_watch(&shells, None), None);
+        assert_eq!(watched(&shells, None), None);
         let untitled = block(serde_json::json!([
             {"state": "working", "app": "claude-code", "msg": "2 shells still running"},
         ]));
         assert_eq!(
-            background_watch(&untitled, Some(&claude("idle"))),
+            watched(&untitled, Some(&claude("idle"))),
             Some("2 shells still running")
         );
         // Background agents are work, whatever else runs beside them.
@@ -1977,9 +2021,32 @@ mod tests {
             {"state": "working", "app": "claude-code", "msg": "1 agent still running"},
             {"state": "working", "app": "claude-code", "id": "x1", "title": "Watch CI"},
         ]));
-        assert_eq!(background_watch(&agents, Some(&claude("idle"))), None);
+        assert_eq!(watched(&agents, Some(&claude("idle"))), None);
+        // Background agents after the turn are still work, by their task IDs.
+        let delegated = block(serde_json::json!([
+            {"state": "working", "app": "claude-code"},
+            {"state": "working", "app": "claude-code", "id": "a0d6bfb770a7e66ae", "title": "Research FCC-1 brief"},
+            {"state": "working", "app": "claude-code", "id": "ab23897f0f2274f59", "title": "Research FCC-2 brief"},
+            {"state": "working", "app": "claude-code", "id": "bkwhlfvgg", "title": "Wait for the gates"},
+        ]));
+        assert_eq!(
+            background_work(&delegated, Some(&claude("idle"))),
+            Some(Background::Agents {
+                count: 2,
+                title: "Research FCC-1 brief"
+            })
+        );
+        assert_eq!(background_work(&delegated, Some(&claude("working"))), None);
+        let shells_only = block(serde_json::json!([
+            {"state": "working", "app": "claude-code"},
+            {"state": "working", "app": "claude-code", "id": "bup83h51w", "title": "Poll CI"},
+        ]));
+        assert_eq!(
+            watched(&shells_only, Some(&claude("idle"))),
+            Some("Poll CI")
+        );
         let quiet = block(serde_json::json!([{"state": "idle", "app": "claude-code"}]));
-        assert_eq!(background_watch(&quiet, Some(&claude("idle"))), None);
+        assert_eq!(watched(&quiet, Some(&claude("idle"))), None);
     }
 
     #[test]

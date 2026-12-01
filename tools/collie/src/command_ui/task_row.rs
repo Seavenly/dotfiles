@@ -7,7 +7,7 @@ use collie::{
 };
 use rune::{Color, El, Key, col, el, row, text};
 
-use super::{Group, LinkedPulls, Tab, navigation, order, sidebar};
+use super::{Background, Group, LinkedPulls, Tab, navigation, order, sidebar};
 use crate::{
     State,
     review_ui::PullStatus,
@@ -129,9 +129,33 @@ fn pull_cue(target: &Target, tab: &Tab<'_>) -> Option<El> {
 fn second_line(tab: &Tab<'_>) -> bool {
     tab.group.is_some()
         && (tab.questions.latest_approval.is_some()
+            || (tab.group == Some(Group::Working)
+                && matches!(tab.background, Some(Background::Agents { .. })))
             || (tab.questions.oldest.is_none() && signal(tab).is_some())
             || waiting_note(tab).is_some()
             || tab.agent.is_some_and(|agent| agent.background_viewer))
+}
+
+/// A chain link, drawn as Lucide's `link` (ISC license), for a wait on a link.
+static LINK_ICON: rune::Icon = rune::Icon {
+    name: "collie-wait-link",
+    view: 24.0,
+    body: r#"<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// The link a wait is on and its name: the one it keeps, else a kept link its note names.
+fn wait_link<'a>(s: &'a State, tab: &Tab<'_>, wait: &'a Wait) -> Option<(&'a str, &'a str)> {
+    wait.link
+        .as_deref()
+        .map(|url| (url, wait.link_title.as_deref().unwrap_or(url)))
+        .or_else(|| {
+            super::inspector::links::in_note(
+                s,
+                tab.agent.map(|agent| agent.id.as_str()),
+                &wait.note,
+            )
+            .map(|link| (link.url.as_str(), link.title.as_str()))
+        })
 }
 
 /// A wait's note with a link the task keeps shown by its name ("Slack thread · Dec 1").
@@ -333,7 +357,14 @@ fn status_mark(tab: &Tab<'_>, tone: Color, diameter: f32, glyph: El) -> El {
                     ring().border(2.0, tone.alpha(0.3)).child(
                         ring()
                             .border_sides([2.0, 0.0, 0.0, 0.0], tone)
-                            .sequence(rune::Sequence::new(TURN).repeating()),
+                            .sequence(rune::Sequence::new(TURN).repeating())
+                            // Subagents at work, not the agent itself: the turning ring
+                            // round a dot, as a task watching something has a still one.
+                            .center()
+                            .children(
+                                matches!(tab.background, Some(Background::Agents { .. }))
+                                    .then(|| dot(diameter * 0.26).fill(tone)),
+                            ),
                     ),
                 )
         }
@@ -356,7 +387,7 @@ fn status_mark(tab: &Tab<'_>, tone: Color, diameter: f32, glyph: El) -> El {
         Some(Group::Done) => box_().child(dot(diameter * 0.62).fill(tone)),
         // A task watching something in the background (a shell following a PR) keeps the
         // waiting ring with a dot in it: still, unlike the turning ring of one at work.
-        Some(Group::Waiting) if tab.watching.is_some() => box_()
+        Some(Group::Waiting) if matches!(tab.background, Some(Background::Shells { .. })) => box_()
             .key(format!("task-watching/{}", tab.block.block_id))
             .child(
                 dot(diameter * 0.72)
@@ -545,6 +576,33 @@ pub(super) fn view(
         let waiting = waiting_note(tab);
         if let Some(question) = approval {
             status = status.child(approval_preview(&target, question, pt(10.5)));
+        } else if let Some(Background::Agents { count, title }) =
+            tab.background.filter(|_| tab.group == Some(Group::Working))
+        {
+            // The agent's turn is over but agents it started still work: say so, as a
+            // waiting task says what it waits on.
+            let line = if title.is_empty() {
+                format!("{count} running")
+            } else {
+                format!("{count} running · {title}")
+            };
+            status = status
+                .child(
+                    text(if count == 1 { "subagent" } else { "subagents" })
+                        .key(format!("task-subagents/{}", tab.block.block_id))
+                        .font(font(pt(10.5), 600.0))
+                        .color(color(Group::Working.tone())),
+                )
+                .child(
+                    text(&line)
+                        .key(format!("task-attention/{}", tab.block.block_id))
+                        .font(font(pt(10.5), 400.0))
+                        .color(color(theme::MUTED))
+                        .min_w(0.0)
+                        .grow(1.0)
+                        .truncate()
+                        .help_when_truncated(&line),
+                );
         } else if let Some((line, labelled)) = match (reason, waiting) {
             // A wait's line ends with when it ends, as Herdr's says it: "· until 9:00".
             (Some(reason), Some(wait)) if tab.group == Some(Group::Waiting) => {
@@ -564,7 +622,10 @@ pub(super) fn view(
             // A wait's note reads as what the task is blocked on, as in Herdr: "waiting on"
             // in the Waiting on colour, quieter for a wait that ends at a time still ahead.
             // A task with no wait of its own that watches something says so: "watching".
-            if !labelled && tab.watching.is_some() && tab.group == Some(Group::Waiting) {
+            if !labelled
+                && matches!(tab.background, Some(Background::Shells { .. }))
+                && tab.group == Some(Group::Waiting)
+            {
                 status = status.child(
                     text("watching")
                         .key(format!("task-watching-label/{}", tab.block.block_id))
@@ -584,16 +645,40 @@ pub(super) fn view(
                         })),
                 );
             }
-            status = status.child(
-                text(&line)
-                    .key(format!("task-attention/{}", tab.block.block_id))
-                    .font(font(pt(10.5), 400.0))
-                    .color(color(tone))
-                    .min_w(0.0)
-                    .grow(1.0)
-                    .truncate()
-                    .help_when_truncated(&line),
-            );
+            let note = text(&line)
+                .key(format!("task-attention/{}", tab.block.block_id))
+                .font(font(pt(10.5), 400.0))
+                .min_w(0.0)
+                .truncate()
+                .help_when_truncated(&line);
+            // A wait on a link (a Slack thread, a doc) reads as one: the link icon, the
+            // note in the link colour, and a click that opens it.
+            let linked = waiting
+                .filter(|_| labelled)
+                .and_then(|wait| wait_link(s, tab, wait));
+            status = status.child(match linked {
+                Some((url, title)) => {
+                    let url = url.to_owned();
+                    row()
+                        .key(format!("task-wait-link/{}", tab.block.block_id))
+                        .role("link")
+                        .label(format!("Open {title}"))
+                        .help(&url)
+                        .min_w(0.0)
+                        .grow(1.0)
+                        .gap(pt(3.0))
+                        .items_center()
+                        .cursor(rune::Cursor::Pointer)
+                        .on_press_tx(crate::journal::press("task-wait-link", move |s, tx| {
+                            if let Err(error) = tx.open_url(&url) {
+                                navigation::set_feedback(s, error.to_string(), tx);
+                            }
+                        }))
+                        .child(rune::icon(&LINK_ICON, pt(10.0)).color(color(theme::LINK)))
+                        .child(note.color(color(theme::LINK)).shrink())
+                }
+                None => note.color(color(tone)).grow(1.0),
+            });
         } else if let Some(caption) = tab
             .agent
             .is_some_and(|agent| agent.background_viewer)
