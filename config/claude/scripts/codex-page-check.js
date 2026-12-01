@@ -15,7 +15,11 @@
 //   - corrections to ledger entries it finds wrong.
 //
 // Writes out/page-check.json and adds page_raised[] and page_check to
-// comments.json; render-review.js and render-overview.js show both. Fail-soft:
+// comments.json; render-review.js and render-overview.js show both. When
+// anything needs correcting (an item that isn't supported, an absence check
+// that isn't confirmed, a ledger correction), it also writes
+// out/page-corrections.md, the message the conversation sends to the
+// explainer as is; stdout's `corrections` counts its entries. Fail-soft:
 // every failure path records a status and exits 0. Audit trail: out/codex-page/.
 
 const fs = require("node:fs");
@@ -53,9 +57,12 @@ function main() {
   const items = readJson(path.join(outDir, "overview.items.json"));
   const ledger = readJson(path.join(outDir, "ledger.json"));
 
+  const correctionsPath = path.join(outDir, "page-corrections.md");
   const finish = (status, extra = {}, result = null) => {
     const summary = { status, model, requested_model: requestedModel, model_source: modelSource, effort, ...extra };
     fs.writeFileSync(checkPath, JSON.stringify({ ...summary, ...(result || {}) }, null, 2));
+    fs.rmSync(correctionsPath, { force: true });
+    if (result && result.corrections.length) fs.writeFileSync(correctionsPath, correctionsMessage(result.corrections, runDir));
     if (comments) {
       comments.page_check = summary;
       comments.page_raised = result ? result.page_raised : comments.page_raised || [];
@@ -141,6 +148,13 @@ function applyVerdict(verdict, { items, ledger, comments }) {
     .filter((r) => itemIds.has(r.item_id) && ["critical", "important"].includes(r.tier))
     .slice(0, MAX_RAISED)
     .map((r, i) => ({ id: `pg${i + 1}`, item_id: r.item_id, tier: r.tier, path: r.path, line: r.line, body: r.body, evidence: r.evidence, lens: "page" }));
+  const checks = items.absence_checks || [];
+  const entries = new Map(((ledger && ledger.entries) || []).map((e) => [e.id, e]));
+  out.corrections = [
+    ...out.items.filter((v) => v.verdict !== "supported").map((v) => ({ kind: "item", id: v.id, verdict: v.verdict, reason: v.reason, evidence: v.evidence })),
+    ...out.absence.filter((a) => a.verdict !== "confirmed").map((a) => ({ kind: "absence", index: a.index, claim: checks[a.index].claim, verdict: a.verdict, reason: a.reason })),
+    ...out.ledger.map((x) => ({ kind: "ledger", id: x.id, guarantee: entries.get(x.id).guarantee, status: entries.get(x.id).status, verdict: x.verdict, reason: x.reason })),
+  ];
   const by = (k) => out.items.filter((x) => x.verdict === k).length;
   out.counts = {
     checked: out.items.length,
@@ -151,8 +165,28 @@ function applyVerdict(verdict, { items, ledger, comments }) {
     absence_wrong: out.absence.filter((a) => a.verdict !== "confirmed").length,
     ledger_corrections: out.ledger.length,
     raised: out.page_raised.length,
+    corrections: out.corrections.length,
   };
   return out;
+}
+
+// The message for the explainer's correction pass, one entry per verdict.
+function correctionsMessage(corrections, runDir) {
+  const line = (c) => {
+    if (c.kind === "item") return `- item ${c.id} (${c.verdict}): ${c.reason}${c.evidence ? ` Evidence: ${c.evidence}` : ""}`;
+    if (c.kind === "absence") return `- absence check ${c.index}, "${c.claim}" (${c.verdict}): ${c.reason}`;
+    return `- ledger ${c.id}, "${c.guarantee}" (marked ${c.status}; ${c.verdict}): ${c.reason}`;
+  };
+  return `Page-check correction pass for the overview in ${runDir}. Codex checked the page against the code and found these:
+
+${corrections.map(line).join("\n")}
+
+Check each one against the code (git -C repo show <sha>:<path>; read only, never run the PR's code or tests). For each that holds:
+- an item: correct it in out/overview.items.json, then set \`page_check_corrected: true\` on it. Correct an absence check the same way, and mark the item that carries the claim.
+- a ledger entry: correct its status, consequence and trigger in out/ledger.json, then set \`page_check_corrected: true\` on the entry. A status that becomes lost or changed needs an item that covers it.
+
+Where you find Codex wrong, leave the claim and say why. Then run \`node ~/.claude/scripts/render-overview.js ${runDir} --check-ledger\` (when a ledger exists) and \`node ~/.claude/scripts/render-overview.js ${runDir}\` until both pass. Keep scratch files under ${path.join(runDir, "work")}. Reply with one line per entry: corrected, or kept and why.
+`;
 }
 
 const SCHEMA = {
@@ -238,7 +272,7 @@ Return:
    - supported: you checked its central claims against the code and they hold.
    - misleading: true in a narrow sense, but a reader would come away believing something false that would change their merge decision or what they ask the author. For example, "no flag picks old or new code" on a path a config switch can turn off. An imprecise detail that wouldn't change either is supported.
    - unsupported: you couldn't establish it from the code or the inputs.
-   - wrong: a central claim is false.
+   - wrong: a central claim is false. A claim that contradicts one of the review's critical or important findings above, or one of your own page_raised outcomes, is wrong unless you find that finding itself false; name the finding in the reason. A claim repeated from the PR description counts the same as any other.
 
    Give a one-sentence reason and the file:line evidence.
 2. absence: for every recorded absence check, by index, search for the absent thing yourself. Is the claim confirmed, misleading or wrong?
@@ -249,4 +283,4 @@ Return:
 }
 
 if (require.main === module) main();
-module.exports = { applyVerdict, SCHEMA };
+module.exports = { applyVerdict, correctionsMessage, SCHEMA };

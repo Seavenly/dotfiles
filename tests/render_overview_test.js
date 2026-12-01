@@ -391,6 +391,46 @@ test("only a lost or changed guarantee earns the removed-guarantee tag", () => {
   assert.ok(html.includes('<div class="scroll"><table>'), "the ledger table scrolls on its own at phone width");
 });
 
+const { correctionsMessage } = require(path.join(scripts, "codex-page-check.js"));
+
+test("every unsupported verdict and ledger correction goes to the correction pass", () => {
+  const { runDir, out, ledger } = ledgerFixture();
+  const it = items({ absence_checks: [{ claim: "No flag gates the path", search: "rg flag", result: "none" }] });
+  const verdict = {
+    items: [
+      { id: "a1", verdict: "misleading", reason: "A kill switch can turn it off.", evidence: "route.ts:106" },
+      { id: "a2", verdict: "supported", reason: "Holds.", evidence: "x" },
+    ],
+    absence: [{ index: 0, verdict: "wrong", reason: "A switch exists." }],
+    decision_links: [],
+    ledger: [{ id: "L1", verdict: "wrong", reason: "The head still tolerates it." }],
+    page_raised: [],
+  };
+  const res = applyVerdict(verdict, { items: it, ledger, comments: comments() });
+  assert.deepStrictEqual(res.corrections.map((c) => `${c.kind}:${c.id ?? c.index}`), ["item:a1", "absence:0", "ledger:L1"], "misleading counts; supported does not");
+  assert.strictEqual(res.counts.corrections, 3);
+  const msg = correctionsMessage(res.corrections, runDir);
+  assert.ok(msg.includes('- item a1 (misleading): A kill switch can turn it off. Evidence: route.ts:106'));
+  assert.ok(msg.includes('- absence check 0, "No flag gates the path" (wrong): A switch exists.'));
+  assert.ok(msg.includes(`- ledger L1, "${ledger.entries[0].guarantee}" (marked lost; wrong): The head still tolerates it.`));
+  assert.ok(msg.includes("`page_check_corrected: true`"));
+
+  fs.writeFileSync(path.join(out, "page-check.json"), JSON.stringify({ status: "applied", ...res.counts, ...res }));
+  it.items[1].ledger_ids = ["L1"];
+  fs.writeFileSync(path.join(out, "overview.items.json"), JSON.stringify(it));
+  run(renderOverview, runDir);
+  let html = fs.readFileSync(path.join(out, "overview.html"), "utf8");
+  assert.ok(html.includes("Page check: wrong - The head still tolerates it."), "an uncorrected ledger entry shows the verdict");
+  ledger.entries[0].page_check_corrected = true;
+  fs.writeFileSync(path.join(out, "ledger.json"), JSON.stringify(ledger));
+  assert.strictEqual(run(renderOverview, runDir, ["--check-ledger"]).status, 0, "the flag passes the ledger check");
+  run(renderOverview, runDir);
+  html = fs.readFileSync(path.join(out, "overview.html"), "utf8");
+  assert.ok(!html.includes("Page check: wrong - The head still tolerates it."));
+  assert.ok(html.includes("Corrected after the Codex page check found: The head still tolerates it."));
+  assert.ok(html.includes("· corrected after the page check"), "the first-screen panel notes it too");
+});
+
 test("the page check is fail-soft when there is nothing to check", () => {
   const { runDir, out } = fixture();
   fs.writeFileSync(path.join(out, "comments.json"), JSON.stringify(comments()));

@@ -372,8 +372,12 @@ const itemFor = (list, id) => list.find((it) => (it.ledger_ids || []).includes(i
 
 // Built from the ledger, not the explainer's ranking, so a promise the PR breaks
 // without saying so is always on the first screen.
+function ledgerVerdicts(check) {
+  return new Map(((check && check.ledger) || []).map((x) => [x.id, x]));
+}
+
 function undeclaredPanel(ledger, list, check) {
-  const disputed = new Map(((check && check.ledger) || []).map((x) => [x.id, x]));
+  const disputed = ledgerVerdicts(check);
   const rows = undeclaredOf(ledger).sort((a, b) => (a.declared === "undeclared" ? 0 : 1) - (b.declared === "undeclared" ? 0 : 1));
   if (!rows.length) return "";
   const n = rows.filter((e) => e.declared === "undeclared").length;
@@ -383,7 +387,8 @@ function undeclaredPanel(ledger, list, check) {
       const it = itemFor(list, e.id);
       const text = firstSentence(e.consequence || e.guarantee);
       const d = disputed.get(e.id);
-      return `<li title="${esc(e.trigger ? `When: ${e.trigger}` : "")}"><span class="tag undecl">${e.declared === "partly" ? "partly" : "undeclared"}</span> ${it ? `<a href="#${esc(it.id)}">${fmt(text)}</a>` : fmt(text)}${d ? ` <span class="sub">· page check: ${esc(d.verdict)} - ${fmt(firstSentence(d.reason, 160))}</span>` : ""}</li>`;
+      const note = d && (e.page_check_corrected ? "corrected after the page check" : `page check: ${esc(d.verdict)} - ${fmt(firstSentence(d.reason, 160))}`);
+      return `<li title="${esc(e.trigger ? `When: ${e.trigger}` : "")}"><span class="tag undecl">${e.declared === "partly" ? "partly" : "undeclared"}</span> ${it ? `<a href="#${esc(it.id)}">${fmt(text)}</a>` : fmt(text)}${note ? ` <span class="sub">· ${note}</span>` : ""}</li>`;
     })
     .join("")}</ul></section>`;
 }
@@ -396,9 +401,9 @@ function firstSentence(text, max = 200) {
 }
 
 function ledgerTable(ledger, list, check) {
-  const disputed = new Map(((check && check.ledger) || []).map((x) => [x.id, x]));
+  const disputed = ledgerVerdicts(check);
   return `<details id="ledger"><summary>What the removed code promised, and where it went (${ledger.entries.length})</summary><div class="scroll"><table><tr><th>Promise</th><th>Now</th><th>Declared</th><th>Consequence</th><th>Code</th></tr>${ledger.entries
-    .map((e) => `<tr><td>${fmt(e.guarantee)}</td><td>${esc(e.status)}</td><td>${esc(e.declared)}</td><td>${fmt(e.consequence || "")}${disputed.has(e.id) ? `<br><span class="sub">Page check: ${esc(disputed.get(e.id).verdict)} - ${fmt(disputed.get(e.id).reason)}</span>` : ""}</td><td>${[e.old_ref, e.new_ref].filter(Boolean).map(refHtml).join(" ")}</td></tr>`)
+    .map((e) => `<tr><td>${fmt(e.guarantee)}</td><td>${esc(e.status)}</td><td>${esc(e.declared)}</td><td>${fmt(e.consequence || "")}${disputed.has(e.id) ? `<br><span class="sub">${e.page_check_corrected ? "Corrected after the Codex page check found:" : `Page check: ${esc(disputed.get(e.id).verdict)} -`} ${fmt(disputed.get(e.id).reason)}</span>` : ""}</td><td>${[e.old_ref, e.new_ref].filter(Boolean).map(refHtml).join(" ")}</td></tr>`)
     .join("")}</table></div><p class="sub">One agent's reading of the removed code; the items above verify the entries they build on.</p></details>`;
 }
 
