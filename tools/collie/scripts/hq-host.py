@@ -54,6 +54,7 @@ import hq_repos
 import hq_reports
 import hq_today
 import hq_conversations
+import hq_dismissals
 import hq_epic
 import hq_epic_sources
 import hq_pins
@@ -239,6 +240,7 @@ def initialize_db(connection):
                 """)
         hq_wait.migrate(connection)
         hq_task_links.migrate(connection)
+        hq_dismissals.migrate(connection)
         if connection.execute("PRAGMA user_version").fetchone()[0] < 1:
             if not connection.in_transaction:
                 connection.execute("BEGIN IMMEDIATE")
@@ -3063,8 +3065,11 @@ class Handler(BaseHTTPRequestHandler):
                 if hq_task_attention.inactive(db, "questions", identifier):
                     self.send_json({"message": "Resume this conversation before resolving its question."}, status=409)
                     return
-                db.execute("UPDATE questions SET resolved = ? WHERE id = ? AND resolved IS NULL",
-                           (int(time.time()), identifier))
+                resolved = db.execute("UPDATE questions SET resolved = ? WHERE id = ? AND resolved IS NULL",
+                                      (int(time.time()), identifier)).rowcount
+                # Dismissed by hand, so kept as an example of a request that wasn't wanted.
+                if resolved:
+                    hq_dismissals.record(db, identifier)
         elif wait_route:
             with open_db(self.server.root) as db:
                 hq_task_attention.lock(db)
@@ -3400,6 +3405,11 @@ def main():
     task_link.add_argument("--label", default="", help="what Collie calls it; a Slack thread says its date")
     task_link.add_argument("--remove", action="store_true")
     task_link.add_argument("--conversation", metavar="ID", help="the tracked conversation, not this terminal's")
+    dismissed = commands.add_parser("dismissals", help="list requests dismissed in Collie, as examples for "
+                                    "tuning how replies are read")
+    dismissed.add_argument("--limit", type=int, default=20)
+    dismissed.add_argument("--source", choices=("brief", "reply", "tool", "approval", "ask"))
+    dismissed.add_argument("--json", dest="json_output", action="store_true")
     session_info = commands.add_parser("session", help="describe an agent session from its Collie reference")
     session_info.add_argument("reference", help="its session ID (or six or more of its first characters) or "
                               "Claude or Codex conversation ID")
@@ -3583,6 +3593,9 @@ def main():
             else:
                 link_review(db, args.pr, address=terminal_address(), unlink=args.remove,
                             reviewing=args.review)
+        elif args.command == "dismissals":
+            items = hq_dismissals.listed(db, limit=max(1, min(args.limit, hq_dismissals.LIMIT)), origin=args.source)
+            print(json.dumps(items, indent=2, ensure_ascii=False) if args.json_output else hq_dismissals.markdown(items))
         elif args.command == "session":
             info = hq_session_ref.describe(db, args.reference, epics=held_epics(db, args.reference))
             print(json.dumps(info, indent=2) if args.json_output else hq_session_ref.markdown(info))

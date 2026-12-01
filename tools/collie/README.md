@@ -723,7 +723,16 @@ Collie configuration directory:
 which runs a GPT model through `codex exec` and needs `model`. Briefs run one at
 a time on your own Claude Code or Codex login, with no tools, settings files,
 hooks or saved session, and a failed brief is tried again after ten minutes.
-HQ logs each one to its log. In **All** scope,
+HQ logs each one to its log.
+
+A request you resolve or dismiss from Collie is kept as an example of one that
+wasn't wanted: what it said, whether the reply parser, a turn brief, an agent's
+question tool or `collie-hq ask` made it, and for a reply's cards the turn they
+were read from (and the brief, with its model). `collie-hq dismissals` lists
+the latest, with `--source brief` or `--source reply` to narrow them and
+`--json` for data, so you or an agent can see where briefs ask too much and
+tune their prompt (`SYSTEM` in `scripts/hq_turn_briefs.py`). HQ keeps the last
+300, on this machine. In **All** scope,
 **Catch up** shows other live tasks with updates. Updates follow their
 Claude or Codex conversation through archive and resume. Use
 `collie-hq update-task --clear` to remove the published summary and excerpt.

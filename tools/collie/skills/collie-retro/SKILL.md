@@ -13,10 +13,15 @@ including today.
 
 1. Run `python3 scripts/journal-summary.py --days 7 --json`. Add
    `--profile NAME` for a named profile or adjust `--days` if requested.
-2. Run `python3 scripts/retro-notes.py recent` with the same profile. Use the
+2. Run `collie-hq dismissals --json --limit 50`: requests the user dismissed
+   from Collie, with what made each (a turn brief, the reply parser, a tool)
+   and the turn it was read from. Repeated dismissals of one kind of card are
+   evidence that the turn brief prompt or reply parser asks too much; quote the
+   pattern, not the conversation text.
+3. Run `python3 scripts/retro-notes.py recent` with the same profile. Use the
    most recent notes to recognize deferred and declined ideas. Revisit a
    declined idea only when new evidence changes the case.
-3. Read recent commits and the relevant code for each candidate. Include
+4. Read recent commits and the relevant code for each candidate. Include
    examples the user shared about Collie. If the user points to a specific
    conversation, read the parts about Collie. Keep workspace identities,
    conversation text, and notes out of tracked files and shared artifacts.
