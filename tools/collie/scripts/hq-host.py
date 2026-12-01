@@ -58,6 +58,7 @@ import hq_epic
 import hq_pins
 import hq_task_attention
 import hq_task_links
+import hq_titles
 import hq_turn_briefs
 
 REVIEW_DEPTHS = ("walkthrough", "quick", "detailed", "feedback")
@@ -215,7 +216,9 @@ def initialize_db(connection):
         agent_columns = {"title_user_set": "INTEGER NOT NULL DEFAULT 0", "main_checkout": "TEXT", "review_pr": "TEXT",
                          "background_viewer": "INTEGER NOT NULL DEFAULT 0", "checkout_root": "TEXT",
                          "checkout_identity": "TEXT", "window_position": "INTEGER", "worktree_stamp": "TEXT",
-                         "last_archived_at": "INTEGER NOT NULL DEFAULT 0"}
+                         "last_archived_at": "INTEGER NOT NULL DEFAULT 0",
+                         # The title came from the conversation itself (Claude's ai-title).
+                         "title_auto": "INTEGER NOT NULL DEFAULT 0"}
         existing = {row["name"] for row in connection.execute("PRAGMA table_info(agent_sessions)")}
         if not agent_columns.keys() <= existing:
             if not connection.in_transaction:
@@ -593,6 +596,11 @@ def claude_hook(db):
         return
     if event in ("PostToolUse", "PostToolUseFailure"):
         hq_claude_permissions.complete(db, root, address, payload)
+    if event in ("UserPromptSubmit", "Stop"):
+        # Claude names the conversation as it goes; the session takes that name until
+        # someone gives it one.
+        if transcript := hq_turn_briefs.locate(payload.get("transcript_path") or "", identity):
+            hq_titles.follow(db, "claude", identity, hq_titles.read(transcript))
     if event in ("UserPromptSubmit", "Stop", "SessionEnd"):
         if hq_claude_permissions.marker(root, address).is_file():
             hq_claude_permissions.clear(db, root, address, identity)
@@ -828,7 +836,8 @@ def register_agent(db, provider, payload, background_viewer=False):
                 ELSE excluded.checkout_identity END,
             worktree_stamp = CASE WHEN excluded.checkout_root IS NULL AND agent_sessions.cwd = excluded.cwd
                 THEN agent_sessions.worktree_stamp ELSE excluded.worktree_stamp END,
-            title = CASE WHEN agent_sessions.title_user_set THEN agent_sessions.title ELSE excluded.title END,
+            title = CASE WHEN agent_sessions.title_user_set OR agent_sessions.title_auto
+                THEN agent_sessions.title ELSE excluded.title END,
             review_pr = coalesce(excluded.review_pr, agent_sessions.review_pr),
             background_viewer = excluded.background_viewer,
             archived_at = NULL, resume_ticket = NULL, ticket_at = NULL
