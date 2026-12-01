@@ -4,7 +4,7 @@ use collie::{
     backend::{Block, Target},
     hq::{Agent, Question, Wait},
 };
-use rune::{El, GrowthSpec, Key, KeyEvent, Tx, col, el, row, text};
+use rune::{Anim, El, GrowthSpec, Key, KeyEvent, Tx, col, el, row, text};
 
 use super::{archived_target, recent, standing};
 use crate::{
@@ -584,7 +584,8 @@ fn question_card(
     }
     // The actions show in the age's place only while the request is pointed at or focus is
     // in it, since Return and X already do what they do. They sit over the header's end, so
-    // the card keeps its height and nothing below it moves.
+    // the card keeps its height and nothing below it moves. Switch them immediately
+    // to keep the timestamp legible as the pointer or focus leaves.
     let age = if expanded || !narrow_activity(s) {
         age.map(|age| age.group_opacity(1.0, 0.0))
     } else {
@@ -655,6 +656,7 @@ fn question_card(
         .focus_ring(1.0, CARD_RING, color(theme::LINK))
         .focusable(true)
         .hover_group()
+        .hover_motion(Anim::INSTANT, Anim::INSTANT)
         .on_press_tx(move |s: &mut State, tx| open(s, tx, &local))
         .on_key(move |s, event, tx| key(s, event, tx, &keyboard))
 }

@@ -14451,6 +14451,31 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
             && visible(rt, &format!("question-go/{id}")),
         "All tasks should keep the other requests concise even when the inspector has more width"
     );
+    let action_key = format!("question-actions/{id}");
+    let action_opacity = |rt: &Runtime<State>| {
+        rt.presented(&action_key)
+            .map(|(_, opacity)| opacity)
+            .context("Approval actions in the expanded header")
+    };
+    let ([card_x, card_y, _, card_height], _) =
+        rt.presented(&card).context("Expanded approval card")?;
+    rt.pointer_move(card_x + 8.0, card_y + card_height / 2.0);
+    rt.frame(1.0 / 120.0);
+    ensure!(
+        action_opacity(rt)? > 0.99,
+        "The actions should fully replace the timestamp on the first hovered frame"
+    );
+    let ([terminal_x, terminal_y, terminal_width, terminal_height], _) =
+        rt.presented("terminal").context("Command terminal")?;
+    rt.pointer_move(
+        terminal_x + terminal_width / 2.0,
+        terminal_y + terminal_height / 2.0,
+    );
+    rt.frame(1.0 / 120.0);
+    ensure!(
+        action_opacity(rt)? < 0.01,
+        "The timestamp should be legible on the first frame after leaving the card"
+    );
     screenshot(rt, &dir.join("command-populated-125-approval.png"))?;
     tap(rt, "toggle-inspector")?;
     ensure!(
