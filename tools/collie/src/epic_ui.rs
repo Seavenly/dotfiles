@@ -897,7 +897,13 @@ fn graph_hints(s: &State, compact: bool) -> Option<El> {
             }
         }
     }
-    hints.extend([("D", "Done"), ("G", "Refresh")]);
+    // Says what d does now: elsewhere "Done" marks an item done.
+    let completed = if s.command.epic_hide_done() {
+        "Show completed"
+    } else {
+        "Hide completed"
+    };
+    hints.extend([("D", completed), ("G", "Refresh")]);
     crate::ui::key_hints(
         s,
         "epic-key-hints",

@@ -177,7 +177,14 @@ fn panel(s: &State, origin: &str) -> Option<Layer> {
             keys: vec![
                 ("← → ↑ ↓".into(), "Move across stories"),
                 ("[ ]".into(), "Previous or next epic"),
-                ("D".into(), "Show or hide completed stories"),
+                (
+                    "D".into(),
+                    if s.command.epic_hide_done() {
+                        "Show completed stories"
+                    } else {
+                        "Hide completed stories"
+                    },
+                ),
                 ("E".into(), "Show or hide the epic list"),
                 ("/".into(), "Find an epic"),
                 focus_panes(),
