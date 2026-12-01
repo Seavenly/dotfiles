@@ -199,6 +199,24 @@ impl WebLink {
     pub fn report_id(&self) -> Option<&str> {
         report_link_id(&self.url)
     }
+
+    /// Whether the link is a page on this machine: a task report, or one a local server
+    /// such as a review's overview serves. Command-click opens these inside Collie and
+    /// sends the rest to the browser.
+    pub fn is_local(&self) -> bool {
+        if self.report_id().is_some() {
+            return true;
+        }
+        let Ok(uri) = self.url.parse::<ureq::http::Uri>() else {
+            return false;
+        };
+        let host = uri.host().unwrap_or_default().trim_matches(['[', ']']);
+        host.eq_ignore_ascii_case("localhost")
+            || host.to_ascii_lowercase().ends_with(".localhost")
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|address| address.is_loopback())
+    }
 }
 
 fn report_link_id(url: &str) -> Option<&str> {
@@ -798,6 +816,18 @@ mod tests {
             Some(id.as_str())
         );
         assert!(WebLink::parse(&format!("{report}/index.html")).is_none());
+        for (url, local) in [
+            (report.as_str(), true),
+            (url, true),
+            ("http://localhost:4000/review", true),
+            ("http://review.localhost/page", true),
+            ("http://[::1]:8080/", true),
+            ("https://github.com/owner/repo/pull/7", false),
+            ("https://example.test/elsewhere", false),
+            ("http://127.0.0.1.example.test/", false),
+        ] {
+            assert_eq!(WebLink::parse(url).unwrap().is_local(), local, "{url}");
+        }
         assert!(WebLink::parse("collie://report/123").is_none());
         assert!(WebLink::parse("file:///private/index.html").is_none());
         Ok(())

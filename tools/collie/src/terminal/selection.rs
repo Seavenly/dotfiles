@@ -200,9 +200,15 @@ fn drag(s: &mut State, terminal: RoutedTerminal, event: &Drag, tx: &mut Tx, cell
     } else {
         s.send(terminal.selection(SelectionAction::Pointer(pointer(event, tx, cells))));
     }
+    // Local pages, such as a review's report, open inside Collie; any other link goes to
+    // the browser. The context menu still offers Open in Collie for those.
     #[cfg(target_os = "macos")]
     if open && let Some(link) = visit.link.as_ref() {
-        super::context_menu::open_in_collie(s, &terminal, link, tx);
+        if link.is_local() {
+            super::context_menu::open_in_collie(s, &terminal, link, tx);
+        } else if let Err(error) = tx.open_url(&link.url) {
+            crate::command_ui::navigation::set_feedback(s, error.to_string(), tx);
+        }
     }
     if event.phase != Phase::Up {
         s.terminal_drag = Some(visit);
