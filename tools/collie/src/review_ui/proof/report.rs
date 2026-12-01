@@ -1568,6 +1568,31 @@ fn prove_selection_report_link(
     rt.update(|s, tx| {
         s.review.display.layout = review_ui::Layout::Stacked;
         s.review.select_file(first, tx);
+        tx.focus(review_ui::diff::SCROLL, true);
+    });
+    step(rt);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let mut copy = crate::proof::app_chord('c');
+    copy.mods.shift = true;
+    let hunk = rt.state.review.file().unwrap().hunks[0];
+    for row in [hunk, from] {
+        rt.update(|s, tx| {
+            s.review.highlight = Some(row);
+            s.review.reveal(tx);
+        });
+        step(rt);
+        let expected = review_ui::diff::highlight_report_href(&rt.state.review)
+            .context("The highlighted change should support a report link")?;
+        clipboard.set_text("");
+        rt.key(copy.clone());
+        step(rt);
+        ensure!(
+            clipboard.text().as_deref().map(String::as_str) == Some(expected.0.as_str()),
+            "The copy shortcut should link the highlighted hunk or line without a text selection"
+        );
+    }
+    rt.update(|s, tx| {
         s.review.align_file(tx);
     });
     step(rt);
@@ -1592,8 +1617,6 @@ fn prove_selection_report_link(
         .selected_text()
         .context("Selecting two files and three visible hunks")?;
     ensure!(selected.contains("42") && selected.contains("BATCH") && selected.contains("previous"));
-    let clipboard = rune::clipboard::memory();
-    rt.use_clipboard(&clipboard);
     let final_key = review_ui::diff::code_text_key(&rt.state.review, last, to, true);
     let ([x, y, _, height], _) = rt
         .presented(&final_key)
@@ -1613,8 +1636,6 @@ fn prove_selection_report_link(
     );
     clipboard.set_text("");
     rt.update(|_, tx| tx.focus(review_ui::diff::SCROLL, true));
-    let mut copy = crate::proof::app_chord('c');
-    copy.mods.shift = true;
     rt.key(copy);
     step(rt);
     ensure!(
@@ -1648,7 +1669,9 @@ fn prove_selection_report_link(
     });
     rt.set_viewport(viewport, 1.0);
     step(rt);
-    println!("PASS a report link copied from selected text reopens exactly its hunks across files");
+    println!(
+        "PASS the report link shortcut handles highlights, and copied selections reopen exact hunks across files"
+    );
     Ok(())
 }
 

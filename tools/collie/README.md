@@ -815,8 +815,9 @@ lines use the line number.
 The action also works in staged, unstaged, untracked, and pinned committed
 patches. Paste working-tree links into reports for the same checkout.
 Right-click selected code and choose **Copy link for report** to link all
-the hunks you selected, including selections across files. The same action
-is available with **Command-Shift-C** (**Ctrl-Shift-C** on Linux).
+the hunks you selected, including selections across files. Use
+**Command-Shift-C** (**Ctrl-Shift-C** on Linux) to link the selection or the
+currently highlighted line or hunk.
 
 Run `collie-hq report-patch-link` on the Rex host to generate links for
 agents or scripts. `--html` escapes the fragment for an HTML `href` attribute.

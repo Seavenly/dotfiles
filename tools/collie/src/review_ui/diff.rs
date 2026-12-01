@@ -1393,16 +1393,16 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if find::repeat_key(s, event, tx) {
         return true;
     }
-    if event.is_command('c')
-        && event.mods.shift
-        && !event.mods.alt
-        && let Some(selection) = tx.text_selection()
-    {
+    if event.is_command('c') && event.mods.shift && !event.mods.alt {
         if tx.key_repeat() {
             tx.live_only();
             return true;
         }
-        if let Some(link) = clipboard::selection_report_href(s, selection) {
+        let link = match tx.text_selection() {
+            Some(selection) => clipboard::selection_report_href(s, selection),
+            None => highlight_report_href(&s.review),
+        };
+        if let Some(link) = link {
             clipboard::copy_report_href(s, tx, link);
             return true;
         }
