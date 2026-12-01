@@ -671,6 +671,9 @@ struct Tab<'a> {
     group: Option<Group>,
     reason: &'a str,
     wait: Option<&'a hq::Wait>,
+    /// What the agent watches in the background while its turn is over, such as a shell
+    /// following a PR: passive monitoring, not work.
+    watching: Option<&'a str>,
     questions: Questions<'a>,
     pulls: LinkedPulls<'a>,
     review_pr: Option<&'a str>,
@@ -835,6 +838,7 @@ impl<'a> Catalog<'a> {
                 let activity = task_activity(block, agent);
                 let phase = agent.map_or(hq::AgentPhase::Idle, |agent| agent.phase);
                 let background = agent.and_then(|agent| agent.background_phase);
+                let watching = background_watch(block, agent);
                 let (group, reason) = if let Some(question) = questions.oldest {
                     let reason = if question.kind == "approval" {
                         "Approval requested"
@@ -858,6 +862,7 @@ impl<'a> Catalog<'a> {
                 } else if background == Some(hq::BackgroundPhase::Working) {
                     (Some(Group::Working), "Working in background")
                 } else if background != Some(hq::BackgroundPhase::Idle)
+                    && watching.is_none()
                     && (phase == hq::AgentPhase::Working
                         || (activity == "working"
                             && !block
@@ -873,6 +878,8 @@ impl<'a> Catalog<'a> {
                         wait.note.as_str()
                     };
                     (Some(Group::Waiting), reason)
+                } else if let Some(watch) = watching {
+                    (Some(Group::Waiting), watch)
                 } else if background == Some(hq::BackgroundPhase::Idle) {
                     (Some(Group::Waiting), "Background idle")
                 } else if phase == hq::AgentPhase::Done {
@@ -900,6 +907,7 @@ impl<'a> Catalog<'a> {
                     group,
                     reason,
                     wait,
+                    watching,
                     questions,
                     review_pr,
                     pulls,
@@ -1057,6 +1065,40 @@ fn reported_provider(block: &Block) -> Option<Provider> {
             "codex" => Some(Provider::Codex),
             _ => None,
         })
+}
+
+/// What a Claude task watches when its turn is over but Claude still reports working, only
+/// because background shells it started are running ("1 shell still running"), such as one
+/// following a PR: the watcher's title, else Claude's message. None while the turn runs (HQ
+/// heard no Stop), or when anything else keeps it working, such as background agents.
+fn background_watch<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> Option<&'a str> {
+    let agent = agent?;
+    if agent.provider != Provider::Claude
+        || agent.phase == hq::AgentPhase::Working
+        || agent.starting
+        || agent.background_phase.is_some()
+    {
+        return None;
+    }
+    let working: Vec<_> = block
+        .statuses
+        .iter()
+        .filter(|status| status.state == "working" && status.application().starts_with("claude"))
+        .collect();
+    let reasons = working.iter().filter(|status| status.id.is_empty());
+    if working.is_empty()
+        || reasons.clone().count() == 0
+        || !reasons
+            .clone()
+            .all(|status| status.msg.to_ascii_lowercase().contains("shell"))
+    {
+        return None;
+    }
+    working
+        .iter()
+        .find(|status| !status.id.is_empty() && !status.title.is_empty())
+        .map(|status| status.title.as_str())
+        .or_else(|| reasons.clone().next().map(|status| status.msg.as_str()))
 }
 
 fn task_activity<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> &'a str {
@@ -1893,6 +1935,52 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn claude(phase: &str) -> hq::Agent {
+        serde_json::from_value(serde_json::json!({
+            "id": "a".repeat(32), "provider": "claude", "title": "Task",
+            "session": "session:s", "block": "block:b", "starting": false, "phase": phase,
+        }))
+        .unwrap()
+    }
+
+    fn block(statuses: serde_json::Value) -> Block {
+        serde_json::from_value(serde_json::json!({"block_id": "block:b", "statuses": statuses}))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_finished_turn_with_only_background_shells_is_watching() {
+        let shells = block(serde_json::json!([
+            {"state": "working", "app": "claude-code", "msg": "1 shell still running"},
+            {"state": "working", "app": "claude-code", "id": "b2a0ct3ak",
+             "title": "Keep watching PR 2174 for reviews or changes"},
+        ]));
+        assert_eq!(
+            background_watch(&shells, Some(&claude("idle"))),
+            Some("Keep watching PR 2174 for reviews or changes")
+        );
+        assert!(background_watch(&shells, Some(&claude("done"))).is_some());
+        // The turn still runs, so the shell is part of the work.
+        assert_eq!(background_watch(&shells, Some(&claude("working"))), None);
+        // An untracked terminal has no turn to have finished.
+        assert_eq!(background_watch(&shells, None), None);
+        let untitled = block(serde_json::json!([
+            {"state": "working", "app": "claude-code", "msg": "2 shells still running"},
+        ]));
+        assert_eq!(
+            background_watch(&untitled, Some(&claude("idle"))),
+            Some("2 shells still running")
+        );
+        // Background agents are work, whatever else runs beside them.
+        let agents = block(serde_json::json!([
+            {"state": "working", "app": "claude-code", "msg": "1 agent still running"},
+            {"state": "working", "app": "claude-code", "id": "x1", "title": "Watch CI"},
+        ]));
+        assert_eq!(background_watch(&agents, Some(&claude("idle"))), None);
+        let quiet = block(serde_json::json!([{"state": "idle", "app": "claude-code"}]));
+        assert_eq!(background_watch(&quiet, Some(&claude("idle"))), None);
+    }
 
     #[test]
     fn only_known_older_codex_permission_reports_are_superseded() {

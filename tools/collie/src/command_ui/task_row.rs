@@ -134,12 +134,12 @@ fn second_line(tab: &Tab<'_>) -> bool {
             || tab.agent.is_some_and(|agent| agent.background_viewer))
 }
 
-/// A wait's note and, for a timed wait, when it ends.
 /// A wait's note with a link the task keeps shown by its name ("Slack thread · Dec 1").
 fn shown_note<'a>(s: &State, tab: &Tab<'_>, note: &'a str) -> std::borrow::Cow<'a, str> {
     super::inspector::links::note_text(s, tab.agent.map(|agent| agent.id.as_str()), note)
 }
 
+/// A wait's note and, for a timed wait, when it ends.
 fn until_text(note: &str, wait: &Wait) -> String {
     match wait.until_label.as_deref() {
         Some(until) => format!("{note} · until {until}"),
@@ -354,6 +354,16 @@ fn status_mark(tab: &Tab<'_>, tone: Color, diameter: f32, glyph: El) -> El {
             )
         }
         Some(Group::Done) => box_().child(dot(diameter * 0.62).fill(tone)),
+        // A task watching something in the background (a shell following a PR) keeps the
+        // waiting ring with a dot in it: still, unlike the turning ring of one at work.
+        Some(Group::Waiting) if tab.watching.is_some() => box_()
+            .key(format!("task-watching/{}", tab.block.block_id))
+            .child(
+                dot(diameter * 0.72)
+                    .border(1.5, tone)
+                    .center()
+                    .child(dot(diameter * 0.26).fill(tone)),
+            ),
         Some(Group::Waiting | Group::Settled) => {
             box_().child(dot(diameter * 0.72).border(1.5, tone))
         }
@@ -553,6 +563,15 @@ pub(super) fn view(
             };
             // A wait's note reads as what the task is blocked on, as in Herdr: "waiting on"
             // in the Waiting on colour, quieter for a wait that ends at a time still ahead.
+            // A task with no wait of its own that watches something says so: "watching".
+            if !labelled && tab.watching.is_some() && tab.group == Some(Group::Waiting) {
+                status = status.child(
+                    text("watching")
+                        .key(format!("task-watching-label/{}", tab.block.block_id))
+                        .font(font(pt(10.5), 600.0))
+                        .color(color(Group::Waiting.tone())),
+                );
+            }
             if labelled {
                 status = status.child(
                     text("waiting on")
