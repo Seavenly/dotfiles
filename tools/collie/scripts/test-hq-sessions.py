@@ -907,7 +907,10 @@ Should I start a canary after review?
         first = next(item for item in cards if item["body"].startswith("Q1:"))
         assert first["details"]["recommendation"] == "After your review."
         ids = {item["id"] for item in cards}
-        assert {item["question"] for item in attention()["notifications"] if item["dismissed"] is None} >= ids
+        # The reply's three questions are one notification, opening its first question.
+        notices = [item for item in attention()["notifications"]
+                   if item["dismissed"] is None and item["question"] in ids]
+        assert len(notices) == 1 and notices[0]["title"].startswith("3 questions from "), notices
         path = f"/v1/agents/{done['id']}/seen"
         request(path, post=True, payload={"revision":done["phase_revision"]})
         phase("idle")
@@ -917,7 +920,8 @@ Should I start a canary after review?
             phase("idle")
         emit("UserPromptSubmit", "second")
         assert not reply_cards(), "A new prompt did not retire the old reply questions"
-        assert {item["question"] for item in attention()["notifications"] if item["dismissed"] is not None} >= ids
+        assert all(item["dismissed"] is not None for item in attention()["notifications"]
+                   if item["question"] in ids), "Retired reply questions kept their notification open"
         request(path, post=True, payload={"revision":done["phase_revision"]})
         phase("working")
         if provider == "codex":

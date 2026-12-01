@@ -100,15 +100,25 @@ def review_poll(db, config_key, login, reads, errors):
     """, (HISTORY_LIMIT,))
 
 
+def reply_batch(event_key):
+    """The reply a question card came from ("reply:<provider>:<conversation>:<revision>"), so
+    the questions one reply asks share one notification; None for any other question."""
+    parts = (event_key or "").split(":")
+    return ":".join(parts[:4]) if len(parts) > 4 and parts[0] == "reply" else None
+
+
 def alerts(db):
     result = []
+    batches = {}
     for row in db.execute("""
         SELECT e.id, coalesce(a.session, e.session) AS session, coalesce(a.block, e.block) AS block,
             e.pr, e.title, e.body, e.level, e.at, e.dismissed, a.id AS agent,
-            a.archived_at AS agent_archived_at, 'wait' AS source, e.rowid AS position, NULL AS question, NULL AS day
+            a.archived_at AS agent_archived_at, 'wait' AS source, e.rowid AS position, NULL AS question, NULL AS day,
+            NULL AS event_key, NULL AS agent_title
         FROM wait_events e LEFT JOIN agent_sessions a ON a.id = e.agent
         UNION ALL
-        SELECT id, NULL, NULL, pr, title, body, level, at, dismissed, NULL, NULL, 'review', rowid, NULL, NULL
+        SELECT id, NULL, NULL, pr, title, body, level, at, dismissed, NULL, NULL, 'review', rowid, NULL, NULL,
+            NULL, NULL
         FROM review_events
         UNION ALL
         SELECT n.question,
@@ -117,12 +127,13 @@ def alerts(db):
             CASE WHEN q.kind = 'approval' THEN 'Approval requested'
                 ELSE 'Question from ' || coalesce(a.title, 'a Rex terminal') END,
             substr(q.body, 1, 300), 'warning', q.created, coalesce(n.dismissed, q.resolved),
-            a.id, a.archived_at, 'agent', n.rowid, n.question, NULL
+            a.id, a.archived_at, 'agent', n.rowid, n.question, NULL, q.event_key, a.title
         FROM question_notices n JOIN questions q ON q.id = n.question
             LEFT JOIN agent_sessions a ON a.id = n.agent
         WHERE q.pending_owner IS NULL
         UNION ALL
-        SELECT id, session, block, NULL, title, body, level, at, dismissed, NULL, NULL, 'today', rowid, NULL, day
+        SELECT id, session, block, NULL, title, body, level, at, dismissed, NULL, NULL, 'today', rowid, NULL, day,
+            NULL, NULL
         FROM brief_events
         ORDER BY at DESC, position DESC, source, id LIMIT ?
     """, (HISTORY_LIMIT,)):
@@ -130,7 +141,29 @@ def alerts(db):
         session, block = event.pop("session"), event.pop("block")
         event["target"] = {"session": session, "block": block} if session and block else None
         event.pop("position")
+        batch = reply_batch(event.pop("event_key"))
+        title = event.pop("agent_title")
+        # The questions one reply asks are one notification, as one message would be:
+        # "3 questions from <task>", the reply's first question, and how many more.
+        if batch and (event["agent"], batch) in batches:
+            group = batches[(event["agent"], batch)]
+            group["questions"].insert(0, event)
+            continue
+        if batch:
+            batches[(event["agent"], batch)] = {"event": event, "questions": [event]}
         result.append(event)
+    for group in batches.values():
+        questions = group["questions"]
+        if len(questions) < 2:
+            continue
+        event, first = group["event"], questions[0]
+        name = next((item["title"].removeprefix("Question from ") for item in questions), "a Rex terminal")
+        event["title"] = f"{len(questions)} questions from {name}"
+        event["body"] = f"{first['body'][:240]} · and {len(questions) - 1} more"
+        event["question"] = first["question"]
+        # Open until each of its questions is answered or dismissed.
+        dismissed = [item["dismissed"] for item in questions]
+        event["dismissed"] = None if None in dismissed else max(dismissed)
     return result
 
 
@@ -153,3 +186,11 @@ def dismiss(db, notification=None):
             UPDATE question_notices SET dismissed = ? WHERE question = ? AND dismissed IS NULL
             AND EXISTS (SELECT 1 FROM questions q WHERE q.id = question_notices.question AND q.resolved IS NULL)
         """, params)
+        # A notification for a reply's questions stands for all of them.
+        source = db.execute("SELECT agent, event_key FROM questions WHERE id = ?", (notification,)).fetchone()
+        if source and (batch := reply_batch(source["event_key"])):
+            db.execute("""
+                UPDATE question_notices SET dismissed = ? WHERE dismissed IS NULL AND question IN (
+                    SELECT q.id FROM questions q WHERE q.resolved IS NULL AND q.agent IS ?
+                        AND substr(q.event_key, 1, ?) = ?)
+            """, (now, source["agent"], len(batch) + 1, batch + ":"))
