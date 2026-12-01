@@ -1397,6 +1397,65 @@ fn during_catalog_reconnect(s: &mut State, probe: impl FnOnce(&mut State) -> boo
 }
 
 #[cfg(target_os = "macos")]
+#[cfg(target_os = "macos")]
+fn prove_report_focus(
+    rt: &mut Runtime<State>,
+    report: &crate::reports::Binding,
+    receipt: &Path,
+) -> Result<()> {
+    let loading = receipt.with_extension("loading");
+    let page_focus = receipt.with_extension("page-focus");
+    for agent_takes_focus in [false, true] {
+        if page_focus.exists() {
+            std::fs::remove_file(&page_focus)?;
+        }
+        std::fs::write(&loading, "")?;
+        let mut shown = false;
+        rt.update(|s, tx| shown = s.show_report_in_review(report.clone(), tx));
+        step(rt);
+        ensure!(shown && rt.state.html.in_review() && !crate::local_html::page_ready(&rt.state));
+        ensure!(
+            !page_focus.exists(),
+            "WebKit must wait for the page to load"
+        );
+        if agent_takes_focus {
+            let mut focused = false;
+            rt.update(|s, tx| focused = s.focus_review_agent(tx));
+            step(rt);
+            ensure!(
+                focused,
+                "Need the exact linked agent during the loading test"
+            );
+        }
+        std::fs::remove_file(&loading)?;
+        wait(rt, crate::local_html::page_ready)?;
+        if agent_takes_focus {
+            step(rt);
+            let mut stays_with_agent = false;
+            rt.update(|s, tx| {
+                stays_with_agent = s.focused_review_agent(tx).is_some();
+                tx.live_only();
+            });
+            ensure!(
+                stays_with_agent && !page_focus.exists(),
+                "A loaded report stole focus from the agent"
+            );
+        } else {
+            wait(rt, |_| page_focus.exists())
+                .context("The report never received the requested focus when it became ready")?;
+            ensure!(std::fs::read_to_string(&page_focus)?.ends_with("index.html"));
+        }
+        rt.update(|s, tx| {
+            s.show_review_diff(tx);
+        });
+        step(rt);
+    }
+    println!(
+        "PASS a delayed report takes its requested focus when ready and leaves a newly focused agent alone"
+    );
+    Ok(())
+}
+
 fn prove_report_browser_chain(
     rt: &mut Runtime<State>,
     dir: &Path,
@@ -1617,6 +1676,8 @@ fn prove_report_browser_chain(
         );
         println!("PASS active and parked previews keep their exact report during catalog recovery");
     }
+    #[cfg(target_os = "macos")]
+    prove_report_focus(rt, report, receipt)?;
     screenshot(rt, &dir.join("report-link-browser-to-diff.png"))?;
     rt.key(app_chord('['));
     step(rt);

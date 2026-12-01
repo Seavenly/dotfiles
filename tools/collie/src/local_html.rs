@@ -28,10 +28,15 @@ pub(super) struct View {
     status: Status,
     link_error: Option<PatchLinkError>,
     find: Option<find::Find>,
-    focus_report_on_layout: bool,
+    focus_request: Option<FocusRequest>,
     selection_request: Option<ReportSelectionRequest>,
     quote_jump: Option<QuoteJump>,
     marked_drafts: Option<(u64, u64)>,
+}
+
+struct FocusRequest {
+    placeholder: &'static str,
+    previous: Option<String>,
 }
 
 struct QuoteJump {
@@ -140,7 +145,7 @@ impl View {
             self.status = Status::Empty;
             self.link_error = None;
             self.find = None;
-            self.focus_report_on_layout = false;
+            self.focus_request = None;
             self.selection_request = None;
             self.quote_jump = None;
             native::review_keys(false, false);
@@ -158,7 +163,7 @@ impl View {
                 self.parked_report = Some(report);
                 self.link_error = None;
                 self.find = None;
-                self.focus_report_on_layout = false;
+                self.focus_request = None;
                 self.selection_request = None;
                 self.quote_jump = None;
                 self.placement = Placement::Command;
@@ -183,7 +188,7 @@ impl View {
         native::review_keys(false, false);
         self.find = None;
         self.link_error = None;
-        self.focus_report_on_layout = false;
+        self.focus_request = None;
         native::show_local();
         self.status = native::status();
     }
@@ -446,18 +451,39 @@ pub(super) fn page_ready(s: &State) -> bool {
 
 pub(super) fn focus_page(s: &mut State, tx: &mut Tx) {
     if page_ready(s) && native::focus_page() {
+        s.html.focus_request = None;
         tx.blur();
     }
 }
 
 pub(super) fn focus_returned_report(s: &mut State, tx: &mut Tx) {
-    s.html.focus_report_on_layout = page_ready(s);
-    let fallback = if can_reload(s) {
+    let placeholder = if can_reload(s) {
         "reload-html"
     } else {
         "show-terminal"
     };
-    tx.focus_when_shown(fallback, tx.by_keys());
+    s.html.focus_request = Some(FocusRequest {
+        placeholder,
+        previous: tx.focused().map(str::to_owned),
+    });
+    tx.focus_when_shown(placeholder, tx.by_keys());
+}
+
+fn finish_report_focus(s: &mut State, tx: &mut Tx) {
+    let Some(request) = &s.html.focus_request else {
+        return;
+    };
+    if !page_ready(s) || covered(s) {
+        return;
+    }
+    match tx.focused() {
+        None => focus_page(s, tx),
+        Some(key) if key == request.placeholder => focus_page(s, tx),
+        // This can be the last focus before Rune commits our placeholder.
+        focused if focused == request.previous.as_deref() => {}
+        // The user has focused another control while the report was loading.
+        _ => s.html.focus_request = None,
+    }
 }
 
 pub(super) fn can_open_external(s: &State) -> bool {
@@ -634,7 +660,7 @@ fn show_bound_report(s: &mut State, binding: Binding, placement: Placement) {
     );
     s.html.status = native::status();
     s.html.link_error = None;
-    s.html.focus_report_on_layout = false;
+    s.html.focus_request = None;
 }
 
 pub(super) fn show_web(s: &mut State, link: &WebLink) {
@@ -648,7 +674,7 @@ pub(super) fn show_web(s: &mut State, link: &WebLink) {
     native::review_keys(false, false);
     s.html.link_error = None;
     s.html.status = native::status();
-    s.html.focus_report_on_layout = false;
+    s.html.focus_request = None;
 }
 
 fn parked_matches(s: &State, binding: &Binding, source: &Source, placement: Placement) -> bool {
@@ -813,6 +839,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let selected = poll_selection(s, tx);
     let jumped = poll_quote_jump(s, tx);
     mark_report_drafts(s);
+    finish_report_focus(s, tx);
     source_changed || status_changed || find_changed || link_available || selected || jumped
 }
 
@@ -1014,9 +1041,7 @@ pub(super) fn view(s: &State) -> El {
                     }
                     let scale = f64::from(crate::command_ui::ui_scale::factor(s));
                     native::layout(bounds.map(|value| f64::from(value) * scale));
-                    if std::mem::take(&mut s.html.focus_report_on_layout) {
-                        focus_page(s, tx);
-                    }
+                    finish_report_focus(s, tx);
                     tx.live_only();
                 }),
         )
