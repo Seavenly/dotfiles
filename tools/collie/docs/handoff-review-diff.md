@@ -1,0 +1,116 @@
+# Handoff: Review's native diff, more context and one continuous scroll
+
+Two pieces of work on Collie's native diff (Review → a PR or local review → the
+patch). Build each in its own worktree and branch off `feat/collie`, one at a
+time, the first first. Leave both for local review in tuicr. Don't push or open
+pull requests.
+
+## Where the diff is today
+
+- The patch for a PR comes from HQ as one unified diff:
+  `Review.diff` in `scripts/hq_review.py` runs `gh pr diff <n> --repo <repo>`
+  (Git's three lines of context, 8 MiB cap). The app parses it into files
+  (`collie::review_diff::FileDiff`, lines of `Kind` Context, Added, Removed,
+  Hunk, Note).
+- Local diffs (working copy, staged, branch, committed files) come from
+  `read_patch` in `scripts/hq_git.py`, which already takes a `context` of
+  0 to 80 lines (`--unified`). The app asks through `Action::LocalDiff { context,
+  .. }` (`src/review.rs`), and Patch options has a whole-patch toggle for it,
+  `PatchContext` (`src/review_ui/local.rs`: Git default, 12 or 40 lines).
+- The diff view is `view` in `src/review_ui/diff.rs`. It shows the selected
+  file only (`ReviewState::file()` in `src/review_ui.rs`, `select_file`,
+  `reveal_file`): its rows are a virtual list (`virtual_rows` under the `SCROLL`
+  and `DIFF_ROWS` keys) built from `ReviewState::patch_rows(file)`, one row per
+  line or split-layout pair. `line_row` draws a row; `line_content` draws its
+  text, with a `Fit` of Wrap, Clip (split layout) or Scroll (stacked without
+  wrapping: the rows take `scroll_width` and the diff scrolls both ways).
+- Per-file state hangs off the selected file: viewed marks, line drafts and
+  their previews, review threads (`thread_marks`), local comments, agent
+  questions, search (`r.finder`), hunk and file navigation (J/K, N/P), the
+  highlighted line (`r.highlight`), `visible_rows`, and the file rail
+  (`diff_files`, `sizing::file_rail_*`).
+
+## 1. Expand the unchanged lines around a change
+
+Goal: between two hunks, and above the first and below the last, a row offers
+more context, as GitHub does: 20 lines up, 20 lines down, or the whole gap.
+Expanding is per gap and per file, and lasts while the patch is open.
+
+Recommended approach, agreed with the owner: work from a local copy of the
+PR's latest commits rather than GitHub's diff.
+
+- HQ fetches the PR's head into a local clone of its repository
+  (`git fetch origin pull/<n>/head:<ref>`, or into a bare cache), and makes the
+  PR's diff with `git diff <merge-base>...<head>` through the same code path as
+  local diffs, so `context` already works. Find the clone through HQ's
+  repository index (`scripts/hq_repos.py`) or `review.json`'s repositories;
+  when there's no clone, keep `gh pr diff` and offer no expansion.
+- For a gap, HQ returns the file's lines at the head commit (`git show
+  <head>:<path>`, or the base side for removed-only gaps), bounded; the app
+  splices them in as context rows. A coarser first step is a per-file
+  `--unified=N` re-read, but a per-gap request expands one gap without moving
+  the others.
+- Keep everything read-only: fetches into a ref or bare cache, never the
+  user's working tree or branches. Bound sizes and time as `read_command` does.
+- Line numbers, drafts, threads and highlights key on old/new line numbers;
+  check they still land on the right lines after rows are spliced in.
+
+Rough size: a day. HQ fetch and diff source, a gap row in `line_row`, the
+expand state, and proofs.
+
+## 2. Scroll through every file in one view
+
+Goal: the diff is one scrolling list of every file, each under its own file
+header row (path, +/−, Viewed), instead of one selected file at a time. The
+file rail follows the file at the top of the viewport, and choosing a file in
+the rail scrolls to it.
+
+- A local copy of the branch doesn't help here: Review already has every
+  file's lines. The work is in the app.
+- One virtual list across files: rows are (file, row) with a header row per
+  file. `patch_rows` and the row keys (`diff_key`) need a file component.
+- "The current file" becomes the file under the top of the viewport (from
+  `on_visible_rows`), which drives the file rail's selection, Viewed, the
+  toolbar's path, and per-file actions. Choosing a file scrolls to its header.
+- Revisit everything keyed to the selected file: drafts, threads, local
+  comments, questions, search matches (they span files now), J/K hunks and N/P
+  files (scroll to them), highlight, reading position bookmarks
+  (`reading_position.rs`), unviewed-only filtering, and split layout.
+- Keep virtualization: a PR can have thousands of files (a proof uses 1,200).
+
+Rough size: a few days. Land it as a branch of its own for review.
+
+## Build, check and test
+
+From `tools/collie`:
+
+```sh
+export ZIG="$PWD/.deps/zig-0.17.0/zig"
+rustup run 1.99.1 cargo fmt --package collie
+rustup run 1.99.1 cargo clippy --locked --package collie --all-targets -- -D warnings
+rustup run 1.99.1 cargo test --locked --package collie
+rustup run 1.99.1 cargo build --locked --package collie
+python3 scripts/test-review.py target/debug/collie artifacts/review
+```
+
+- `test-review.py` runs the Review proofs (`src/review_ui/proof.rs`) and
+  writes screenshots; look at them, they are the visual check. Add proofs for
+  new behaviour there, and fixture data (long lines, many hunks, gaps) in the
+  script's fake `gh`.
+- Known failures that aren't yours: `test-review.py`'s last assertion compares
+  a fake tuicr's `/private/var/...` working directory with `/var/...` on macOS;
+  `test-terminal-exit.py --exit` is flaky; `test-hq-sessions.py` runs part of HQ
+  under the system Python 3.9, which can't load it.
+- The proofs draw with a CPU renderer: avoid rotations other than quarter turns
+  (it refuses them), and note element paths escape `/` as `%2F`.
+- `scripts/test-hq-*.py`-style Python tests cover HQ; add one for the new diff
+  source and gap reads.
+
+## Conventions
+
+- Commit with clear messages that say what changed and why; no co-author or
+  agent trailers. Update `README.md` (the Review section) for what users see.
+- The repository is public: no employer, team, colleague, ticket or private
+  repository names in code, tests, fixtures, docs or commits. Use `owner/repo`
+  and `sample/...` style fixtures.
+- Write in plain words: a hyphen, never an em dash.
