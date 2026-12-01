@@ -1385,7 +1385,8 @@ Drafts follow the report even when its PR links change. Save them for later,
 copy them with context, or prepare them in the linked agent terminal.
 After selecting expanded unchanged lines, you can reopen the draft from its
 pencil on the old or new side. Press **X** to focus the next collapsed gap and
-**Enter** to expand it. **Up/Down** moves through expanded lines. Press **C**
+**Enter** to expand it. **Up/Down** moves through code and expanded lines, continuing into the next
+file when you reach a boundary. Press **C**
 on an expanded line to comment. **Go to quote** in Drafts can reopen the context.
 Press **D** in the diff to open **Drafts**. A question can reopen its original
 Claude or Codex conversation and reveal its code, even if the conversation

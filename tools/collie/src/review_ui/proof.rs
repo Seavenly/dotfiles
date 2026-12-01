@@ -9323,6 +9323,52 @@ fn prove_continuous_scroll(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.state.review.file == after_scroll,
         "K did not return to the previous file's hunk"
     );
+    let line_at = |s: &State, file: usize| {
+        s.review.file == file
+            && s.review.file().is_some_and(|patch| {
+                s.review
+                    .highlight
+                    .and_then(|row| patch.lines.get(row))
+                    .is_some_and(|line| line.new == Some(1))
+            })
+    };
+    rt.key(Key::Down.into());
+    step(rt);
+    ensure!(line_at(&rt.state, after_scroll));
+    rt.key(Key::Down.into());
+    wait(rt, |s| line_at(s, after_scroll + 1))
+        .context("Down should cross to the next file without selecting a heading")?;
+    rt.key(Key::Up.into());
+    wait(rt, |s| line_at(s, after_scroll))
+        .context("Up should return to the previous file's code")?;
+    rt.update(|s, tx| {
+        s.review.set_file(1198, tx);
+        tx.focus(super::diff::SCROLL, true);
+    });
+    step(rt);
+    rt.key(Key::Down.into());
+    wait(rt, |s| line_at(s, 1198))?;
+    rt.key(Key::Down.into());
+    wait(rt, |s| line_at(s, 1199))?;
+    let actions = rt.live_only_events();
+    rt.key(Key::Down.into());
+    step(rt);
+    ensure!(
+        line_at(&rt.state, 1199) && rt.live_only_events() > actions,
+        "A key beyond the last line should preserve the anchor without rebuilding"
+    );
+    ensure!(
+        rt.elements().iter().any(|node| {
+            node.key.as_deref() == Some(file_key(1199).as_str())
+                && node.item_selected
+                && node.visible[3] > 0.0
+        }),
+        "Arrow navigation should reveal and select its destination in the file rail"
+    );
+    screenshot(rt, &dir.join("review-keyboard-last-file.png"))?;
+    println!(
+        "PASS arrow keys cross file boundaries and keep the final code line focused without extra commits"
+    );
     println!(
         "PASS a 1,200-file patch scrolls, stays virtualized, and keeps file actions and the rail exact"
     );

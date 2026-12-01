@@ -1136,60 +1136,90 @@ impl ReviewState {
         }
     }
 
-    fn step_line(&mut self, next: bool, tx: &mut Tx) {
+    fn step_line(&mut self, next: bool, tx: &mut Tx) -> bool {
         enum LineCursor {
-            Patch(usize),
+            Patch {
+                file: usize,
+                row: usize,
+                line: usize,
+            },
             Context(context_gaps::Cursor),
         }
 
-        let Some(file) = self.file() else { return };
+        let Detail::Diff(diff) = &self.detail else {
+            return false;
+        };
+        let Some(file) = diff.files.get(self.file) else {
+            return false;
+        };
+        let stream = patch_stream::current(self, diff);
+        let Some((offset, rows)) = stream.file_section(self.file) else {
+            return false;
+        };
         let split = self.split();
-        let rows = self.patch_rows(file);
-        if rows.len() == 0 {
-            return;
-        }
-        let current = self.context_position(&rows).or_else(|| {
+        let current = self.context_position(rows).or_else(|| {
             self.highlight
                 .map(|line| rows.before(file.row(line, split)))
         });
         let start = match (current, next) {
-            (Some(row), true) => Some(row + 1),
-            (Some(row), false) => row.checked_sub(1),
-            (None, true) if self.visible_rows.start == 0 => Some(0),
-            (None, true) => Some(rows.before(self.visible_rows.start).min(rows.len() - 1)),
-            (None, false) => Some(rows.before(self.visible_rows.end).saturating_sub(1)),
+            (Some(row), true) => Some(offset + row + 1),
+            (Some(row), false) => (offset + row).checked_sub(1),
+            (None, true) if self.visible_rows.start == 0 => Some(offset),
+            (None, true) => Some(
+                offset
+                    + rows
+                        .before(self.visible_rows.start)
+                        .min(rows.len().saturating_sub(1)),
+            ),
+            (None, false) if rows.len() == 0 => offset.checked_sub(2),
+            (None, false) => Some(offset + rows.before(self.visible_rows.end).saturating_sub(1)),
         };
-        let Some(start) = start else { return };
-        let code = |index| match rows.display(index)? {
-            DisplayRow::Patch(row) => file.code_line_at(row, split).map(LineCursor::Patch),
-            DisplayRow::Context { gap, tail, offset } => {
-                Some(LineCursor::Context(context_gaps::Cursor {
-                    file: self.file,
-                    gap,
-                    number: self.gaps.line(self.file, gap, tail, offset)?.new?,
-                }))
+        let Some(start) = start else {
+            return false;
+        };
+        let code = |index| {
+            let (file, row) = stream.row(index)?;
+            match row? {
+                DisplayRow::Patch(row) => Some(LineCursor::Patch {
+                    file,
+                    row,
+                    line: diff.files[file].code_line_at(row, split)?,
+                }),
+                DisplayRow::Context { gap, tail, offset } => {
+                    Some(LineCursor::Context(context_gaps::Cursor {
+                        file,
+                        gap,
+                        number: self.gaps.line(file, gap, tail, offset)?.new?,
+                    }))
+                }
+                DisplayRow::Gap(_) => None,
             }
-            DisplayRow::Gap(_) => None,
         };
         let next_line = if next {
-            (start..rows.len()).find_map(code)
+            (start..stream.len()).find_map(code)
         } else {
             (0..=start).rev().find_map(code)
         };
         match next_line {
-            Some(LineCursor::Patch(line)) => {
-                let row = file.row(line, split);
+            Some(LineCursor::Patch { file, row, line }) => {
+                if file != self.file {
+                    self.select_file(file, tx);
+                }
                 self.highlight = Some(line);
                 self.gaps.cursor = None;
-                tx.scroll_into_view_in(diff::SCROLL, diff_key(self.file, row));
+                tx.scroll_into_view_in(diff::SCROLL, diff_key(file, row));
             }
             Some(LineCursor::Context(cursor)) => {
+                if cursor.file != self.file {
+                    self.select_file(cursor.file, tx);
+                }
                 self.highlight = None;
                 self.gaps.cursor = Some(cursor);
                 tx.scroll_into_view_in(diff::SCROLL, cursor.key());
             }
-            None => {}
+            None => return false,
         }
+        true
     }
 
     fn step_hunk(&mut self, next: bool, tx: &mut Tx) {

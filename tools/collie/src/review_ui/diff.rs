@@ -1608,8 +1608,11 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Enter if !tx.key_repeat() => {
             return thread_marks::open_highlight(s, tx) || local_comments::open_highlight(s, tx);
         }
-        Key::Down => s.review.step_line(true, tx),
-        Key::Up => s.review.step_line(false, tx),
+        Key::Down | Key::Up => {
+            if !s.review.step_line(event.key == Key::Down, tx) {
+                tx.live_only();
+            }
+        }
         Key::Text(key) => match key.as_str() {
             "n" => s.review.step_file(true, tx),
             "p" => s.review.step_file(false, tx),

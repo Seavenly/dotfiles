@@ -289,6 +289,33 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && rt.find(&review_ui::diff::file_key(untouched)).is_none(),
         "Opening a report finding should show only its linked files in the rail"
     );
+    rt.update(|s, tx| {
+        s.review.highlight = s
+            .review
+            .file()
+            .and_then(|file| file.lines.iter().position(|line| line.old == Some(1)));
+        tx.focus("diff-scroll", true);
+    });
+    rt.key(Key::Up.into());
+    step(rt);
+    ensure!(
+        rt.state
+            .review
+            .file()
+            .is_some_and(|file| file.path == "src/a small b test.rs")
+            && rt.state.review.highlight.is_some(),
+        "Up should skip unrelated files when moving through a linked patch"
+    );
+    rt.key(Key::Down.into());
+    step(rt);
+    ensure!(
+        rt.state
+            .review
+            .file()
+            .is_some_and(|file| file.path == "src/removed.txt")
+            && rt.state.review.highlight.is_some(),
+        "Down should return through the same linked scope"
+    );
     rt.update(|_, tx| tx.focus("diff-scroll", false));
     rt.key(Key::Text("p".into()).into());
     step(rt);
