@@ -1335,7 +1335,8 @@ Should I start a canary after review?
         flags = ["--resume", agent_id] if provider == "claude" else ["resume", agent_id]
         assert record["argv"][:2] == flags and same_dir(record["cwd"], work_dir)
         config_key = "CLAUDE_CONFIG_DIR" if provider == "claude" else "CODEX_HOME"
-        assert record["config"] == env[config_key], f"{provider} resumed under Rex's different provider configuration"
+        assert same_dir(record["config"], env[config_key]), \
+            f"{provider} resumed under Rex's different provider configuration"
         assert any(wait["block"] == target["block"] and wait["note"] == f"{provider} wait"
                    for wait in attention()["waits"])
         assert resume(None) == target

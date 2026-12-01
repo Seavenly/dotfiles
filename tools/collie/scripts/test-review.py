@@ -1557,8 +1557,8 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                    timeout=85 + soak)
     if fullscreen:
         return
-    assert (root / "tuicr-cwd-2").read_text() == str(work / "src")
-    assert (root / "tuicr-cwd-7").read_text() == str(canonical)
+    assert Path((root / "tuicr-cwd-2").read_text()).resolve() == (work / "src").resolve()
+    assert Path((root / "tuicr-cwd-7").read_text()).resolve() == canonical.resolve()
     with ThreadPoolExecutor(max_workers=2) as pool:
         opened_first = list(pool.map(lambda _: request(route, {"pr": "Sample/Alpha#7"}), range(2)))
     (root / "saved-first-review").touch()

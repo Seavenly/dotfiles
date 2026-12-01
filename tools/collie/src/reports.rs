@@ -1,3 +1,4 @@
+#[cfg(target_os = "macos")]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use collie::{
@@ -38,6 +39,7 @@ pub(super) fn live_report_target<'a>(s: &'a State, id: &str) -> Option<&'a Targe
     Some(target)
 }
 
+#[cfg(target_os = "macos")]
 pub(super) fn updated(modified: Option<u64>) -> Option<String> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
     let elapsed = now.saturating_sub(modified? / 1000);

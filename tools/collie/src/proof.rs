@@ -459,7 +459,6 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
                 format!("question-card/{question}"),
                 format!("question-resolve/{question}"),
                 "activity-task-prs".into(),
-                "terminal-link-pr".into(),
                 "inspector-terminal-details".into(),
             ]
             .into_iter()
@@ -600,12 +599,16 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         rt.key(Key::Escape.into());
         rt.frame(1.0 / 60.0);
         ensure!(rt.find("sidebar-new-menu").is_none());
+        click_without_poll(&mut rt, "activity-task-prs")?;
+        ensure!(
+            rt.find("inspector-pr-scroll").is_some(),
+            "A cached linked PR should still open its inspector during HQ recovery"
+        );
         click_without_poll(&mut rt, "terminal-link-pr")?;
         ensure!(
             rt.state.link_draft.is_none(),
             "An unavailable HQ accepted a new link draft"
         );
-        select_inspector_panel(&mut rt, "inspector-pulls")?;
         tap(&mut rt, "terminal")?;
         rt.paste("INPUT_DURING_HQ_RECOVERY");
         rt.key(Key::Enter.into());
@@ -2951,14 +2954,14 @@ fn prove_report(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<()>
         );
         documents.push((target.clone(), report.id.clone()));
         ensure!(
-            rt.elements()
-                .iter()
-                .any(|el| el.key.as_deref() == Some("task-report-updated")
+            rt.elements().iter().any(|el| {
+                el.key.as_deref() == Some("task-report-status")
                     && el
-                        .text
+                        .label
                         .as_deref()
-                        .is_some_and(|text| text.starts_with("Updated "))),
-            "Activity did not show the selected terminal's published report",
+                        .is_some_and(|label| label.starts_with("Task report, updated "))
+            }) == cfg!(target_os = "macos"),
+            "Activity should offer the selected terminal's report and its update time where the native web view is supported",
         );
         if block == first {
             prove_terminal_report_link(rt, dir, &documents[0].1, true)?;
@@ -11704,7 +11707,7 @@ fn prove_archive_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Re
         "Opening Archive revealed only {visible_rows} full rows or hid its focused heading"
     );
     ensure!(
-        (1..42).contains(&mounted),
+        (1..=count.min(84) / 2).contains(&mounted),
         "Command mounted {mounted} of {count} archive rows"
     );
     let sidebar_last = format!("sidebar-archive/{last}");
@@ -14047,7 +14050,18 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
         );
     }
     screenshot(rt, &dir.join("command-populated-125.png"))?;
-    tap_sidebar_option(rt, "group-agents")?;
+    let compact_sidebar = rt.find("sidebar-options").is_none();
+    if compact_sidebar {
+        rt.key(palette_chord());
+        step(rt);
+        rt.paste("group agents");
+        step(rt);
+        tap(rt, "palette-command/group-agents")?;
+        rt.set_viewport((1360.0, 640.0), 1.0);
+        step(rt);
+    } else {
+        tap_sidebar_option(rt, "group-agents")?;
+    }
     ensure!(
         rt.state.snapshot.selected.as_ref() == Some(&target)
             && rt.elements().iter().any(|node| {
@@ -14059,6 +14073,10 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
     );
     screenshot(rt, &dir.join("command-agents-by-space-125.png"))?;
     tap_sidebar_option(rt, "group-agents")?;
+    if compact_sidebar {
+        rt.set_viewport((1040.0, 640.0), 1.0);
+        step(rt);
+    }
     let layout = rt.elements();
     let preview = layout
         .iter()
