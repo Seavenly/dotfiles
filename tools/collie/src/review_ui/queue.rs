@@ -468,13 +468,20 @@ impl QueueRow {
                         .px(4.0)
                         .radius(4.0)
                         .hover(color(theme::BORDER))
-                        .on_press(move |s: &mut State| {
+                        .on_press_tx(crate::journal::press(
                             if held {
-                                s.review.show_held_by_bot = !s.review.show_held_by_bot;
+                                "review-held-toggle"
                             } else {
-                                s.review.show_snoozed = !s.review.show_snoozed;
-                            }
-                        })
+                                "review-snoozed-toggle"
+                            },
+                            move |s: &mut State, _| {
+                                if held {
+                                    s.review.show_held_by_bot = !s.review.show_held_by_bot;
+                                } else {
+                                    s.review.show_snoozed = !s.review.show_snoozed;
+                                }
+                            },
+                        ))
                         .child(el().grow(1.0))
                         .child(
                             text(if shown { "▾" } else { "▸" })
@@ -1330,9 +1337,9 @@ fn refresh_control(r: &ReviewState, compact: bool) -> El {
         .justify_end()
         .radius(4.0)
         .hover(color(theme::BORDER))
-        .on_press_tx(|s, _| {
+        .on_press_tx(crate::journal::press("review-refresh", |s, _| {
             refresh(s);
-        })
+        }))
         .child(
             status
                 .unwrap_or_else(|| label("Refresh"))

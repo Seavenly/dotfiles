@@ -183,7 +183,10 @@ fn entry(agent: &Agent, standing: &Standing, now: u64, asks: usize, number: Opti
         .hover(color(theme::SELECTED))
         .focusable(true)
         .focus_ring(1.0, 0.0, color(theme::LINK))
-        .on_press_tx(move |s: &mut State, tx| open(s, tx, &id))
+        .on_press_tx(crate::journal::press(
+            "standing-agent",
+            move |s: &mut State, tx| open(s, tx, &id),
+        ))
         .on_key(move |s: &mut State, event, tx| {
             if event.key == Key::Enter && event.mods == Default::default() {
                 if !tx.key_repeat() {

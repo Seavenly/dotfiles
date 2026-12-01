@@ -79,13 +79,16 @@ pub(super) fn toolbar(s: &State) -> Option<El> {
                 Color::TRANSPARENT
             })
             .hover(color(theme::BORDER))
-            .on_press_tx(|s: &mut State, tx| {
-                if s.show_notifications {
-                    s.close_notifications(tx);
-                } else {
-                    s.open_notifications(tx);
-                }
-            })
+            .on_press_tx(crate::journal::press(
+                "show-notifications",
+                |s: &mut State, tx| {
+                    if s.show_notifications {
+                        s.close_notifications(tx);
+                    } else {
+                        s.open_notifications(tx);
+                    }
+                },
+            ))
             .child(
                 canvas(glyph)
                     .key("notifications-glyph")
@@ -143,7 +146,7 @@ fn toast(s: &State, event: &Notification) -> El {
                 .padding(4.0)
                 .radius(4.0)
                 .hover(color(theme::BORDER))
-                .on_press_tx(open.clone())
+                .on_press_tx(crate::journal::press("toast-open", open.clone()))
                 .on_key(move |s: &mut State, event, tx| {
                     if event.key != Key::Enter || event.mods != Default::default() {
                         return false;

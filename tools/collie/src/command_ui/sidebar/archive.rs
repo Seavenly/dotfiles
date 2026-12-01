@@ -78,11 +78,14 @@ fn item(s: &State, agent: &Agent, now: u64, show_folder: bool) -> El {
         .label(format!("Resume {}", agent.title))
         .help(format!("{} · {}", agent.provider_name(), agent.cwd))
         .focusable(true)
-        .on_press_tx(move |s: &mut State, _| {
-            if let Some(at) = archived_at {
-                s.resume_agent(&id, at);
-            }
-        })
+        .on_press_tx(crate::journal::press(
+            "sidebar-archive",
+            move |s: &mut State, _| {
+                if let Some(at) = archived_at {
+                    s.resume_agent(&id, at);
+                }
+            },
+        ))
         .w_full()
         .h(HEIGHT)
         .pl(4.0)
@@ -141,7 +144,10 @@ pub(super) fn view(s: &State) -> Option<El> {
     .label(format!("Archived, {count}"))
     .expanded(open)
     .focusable(true)
-    .on_press_tx(move |s: &mut State, tx| set_open(s, !open, tx));
+    .on_press_tx(crate::journal::press(
+        "archive-toggle",
+        move |s: &mut State, tx| set_open(s, !open, tx),
+    ));
     let mut section = col().w_full().gap(ROW_GAP).pt(GROUP_GAP).child(header);
     if open {
         let now = unix_time();

@@ -122,7 +122,9 @@ pub(in crate::command_ui) fn sidebar_rows(s: &State, target: &Target) -> Option<
                     rune::Color::TRANSPARENT
                 })
                 .hover(color(theme::TEXT).alpha(0.06))
-                .on_press_tx(move |s, tx| open_sidebar_row(s, &terminal, &owned, tx))
+                .on_press_tx(crate::journal::press("sidebar-pr", move |s, tx| {
+                    open_sidebar_row(s, &terminal, &owned, tx)
+                }))
                 .on_key(move |s, event, tx| sidebar_key(s, event, tx, &keyboard.0, &keyboard.1))
                 .children(
                     status

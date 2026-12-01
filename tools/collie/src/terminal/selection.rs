@@ -204,7 +204,17 @@ fn drag(s: &mut State, terminal: RoutedTerminal, event: &Drag, tx: &mut Tx, cell
     // the browser. The context menu still offers Open in Collie for those.
     #[cfg(target_os = "macos")]
     if open && let Some(link) = visit.link.as_ref() {
-        if link.is_local() {
+        let local = link.is_local();
+        crate::journal::pressed(
+            s,
+            if local {
+                "terminal-link-inside"
+            } else {
+                "terminal-link-browser"
+            },
+            tx,
+        );
+        if local {
             super::context_menu::open_in_collie(s, &terminal, link, tx);
         } else if let Err(error) = tx.open_url(&link.url) {
             crate::command_ui::navigation::set_feedback(s, error.to_string(), tx);

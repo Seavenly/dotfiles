@@ -410,7 +410,9 @@ fn inspector_thread_card(
         .expanded(expanded)
         .focusable(true)
         .focus_ring(1.0, 0.0, color(theme::LINK))
-        .on_press_tx(move |s, tx| crate::command_ui::pulls::toggle_thread(s, &pr, &id, tx))
+        .on_press_tx(crate::journal::press("review-thread", move |s, tx| {
+            crate::command_ui::pulls::toggle_thread(s, &pr, &id, tx)
+        }))
         .w_full()
         .min_w(0.0)
         .gap(3.0)

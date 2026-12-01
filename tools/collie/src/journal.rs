@@ -128,6 +128,13 @@ enum Event {
     },
     #[serde(rename = "leader.unbound")]
     Unbound { key: char, panel: Panel },
+    /// A control chosen by pointer or keyboard: its name only, never an ID, title or text.
+    #[serde(rename = "control")]
+    Control {
+        control: String,
+        via: &'static str,
+        panel: Panel,
+    },
     #[serde(rename = "overlay.open")]
     OverlayOpen { role: Overlay, panel: Panel },
     #[serde(rename = "overlay.close")]
@@ -517,6 +524,46 @@ pub(crate) fn leader_action(s: &State, key: impl Into<String>, act: &'static str
 
 pub(crate) fn leader_unbound(s: &State, key: char, panel: Panel) {
     record_event(s, Event::Unbound { key, panel });
+}
+
+/// The control a key names, for the journal: the part before any `/`, which is where Collie
+/// puts IDs, PR coordinates and paths (`question-go/<id>`), so none of those are kept.
+fn control_name(key: &str) -> Option<&str> {
+    let name = key.split('/').next()?;
+    (!name.is_empty()
+        && name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'))
+    .then_some(name)
+}
+
+/// Records that the control keyed `key` was chosen, by pointer or keyboard.
+pub(crate) fn pressed(s: &State, key: &str, tx: &Tx) {
+    let Some(control) = control_name(key) else {
+        return;
+    };
+    record_event(
+        s,
+        Event::Control {
+            control: control.to_owned(),
+            via: if tx.by_keys() { "keyboard" } else { "pointer" },
+            panel: current_panel(s, key),
+        },
+    );
+}
+
+/// `action`, recorded in the journal as the control `name` when it runs: for presses that
+/// don't go through `ui::button`, such as rows and cards.
+pub(crate) fn press(
+    name: &'static str,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> impl Fn(&mut State, &mut Tx) + 'static {
+    move |s, tx| {
+        pressed(s, name, tx);
+        action(s, tx);
+    }
 }
 
 pub(crate) fn open_overlay(s: &mut State, role: Overlay, origin: Option<&str>) {

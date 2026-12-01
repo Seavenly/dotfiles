@@ -1207,7 +1207,12 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
                     .h(sidebar::SPACE_ROW)
                     .center()
                     .child(label(if folded { "▸" } else { "▾" }))
-                    .on_press(move |s: &mut State| sidebar::set_space_folded(s, &id, !folded)),
+                    .on_press_tx(crate::journal::press(
+                        "fold-space",
+                        move |s: &mut State, _| {
+                            sidebar::set_space_folded(s, &id, !folded);
+                        },
+                    )),
             );
         } else {
             heading = heading.child(el().w(22.0));
@@ -1246,7 +1251,10 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
                 .role("button")
                 .label(&space.label)
                 .focusable(true)
-                .on_press_tx(move |s: &mut State, tx| s.open_terminal(&target, tx));
+                .on_press_tx(crate::journal::press(
+                    "space-row",
+                    move |s: &mut State, tx| s.open_terminal(&target, tx),
+                ));
             heading = sidebar::bind_space(heading, s, &space.session_id);
         }
         spaces = spaces.child(heading.child(space_row));
@@ -1283,7 +1291,10 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
                     "Collapse Settled"
                 })
                 .focusable(true)
-                .on_press_tx(sidebar::toggle_settled)
+                .on_press_tx(crate::journal::press(
+                    "sidebar-settled",
+                    sidebar::toggle_settled,
+                ))
         } else {
             let total = section.tabs.len();
             let needs = section.needs_attention;

@@ -258,11 +258,14 @@ fn entry(s: &State, link: &TaskLink) -> El {
                 .help(&link.url)
                 .focusable(true)
                 .focus_ring(1.0, 3.0, color(theme::LINK))
-                .on_press_tx(move |s: &mut State, tx| {
-                    if let Err(error) = tx.open_url(&url) {
-                        crate::command_ui::navigation::set_feedback(s, error.to_string(), tx);
-                    }
-                })
+                .on_press_tx(crate::journal::press(
+                    "task-link-open",
+                    move |s: &mut State, tx| {
+                        if let Err(error) = tx.open_url(&url) {
+                            crate::command_ui::navigation::set_feedback(s, error.to_string(), tx);
+                        }
+                    },
+                ))
                 .child(
                     text(&link.title)
                         .font(font(12.0, 400.0))

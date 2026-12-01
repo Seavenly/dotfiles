@@ -74,7 +74,7 @@ pub(super) fn status_button(s: &State, compact: bool, icon_only: bool) -> El {
         .items_center()
         .radius(5.0)
         .hover(color(theme::BORDER))
-        .on_press_tx(open)
+        .on_press_tx(crate::journal::press("connection-details", open))
         .child(dot(tone));
     if icon_only {
         button.justify_center()

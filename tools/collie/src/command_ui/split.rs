@@ -527,7 +527,10 @@ fn pane(
                 format!("Focus {name}, {reason}")
             })
             .focusable(true)
-            .on_press_tx(move |s: &mut State, tx| s.open_terminal(&focus, tx));
+            .on_press_tx(crate::journal::press(
+                "split-focus",
+                move |s: &mut State, tx| s.open_terminal(&focus, tx),
+            ));
         match s.snapshot.split_panes.get(&target) {
             Some(Ok(frame)) => {
                 return_live = frame.reading_history.then(|| {
@@ -550,7 +553,10 @@ fn pane(
                 let open = target.clone();
                 let wheel = target.clone();
                 terminal::pane_preview(s, frame, rows, &format!("split-output/{block}"))
-                    .on_press_tx(move |s: &mut State, tx| s.open_terminal(&open, tx))
+                    .on_press_tx(crate::journal::press(
+                        "split-pane",
+                        move |s: &mut State, tx| s.open_terminal(&open, tx),
+                    ))
                     .on_wheel(move |s, event, tx| scroll(s, &wheel, event, tx))
                     .on_layout_tx(move |s: &mut State, [_, _, _, height], tx| {
                         let row_height = terminal::cell_height(s);
@@ -566,7 +572,10 @@ fn pane(
                     .w_full()
                     .grow(1.0)
                     .padding(8.0)
-                    .on_press_tx(move |s: &mut State, tx| s.open_terminal(&target, tx))
+                    .on_press_tx(crate::journal::press(
+                        "split-pane",
+                        move |s: &mut State, tx| s.open_terminal(&target, tx),
+                    ))
                     .child(label(message).wrap())
             }
         }

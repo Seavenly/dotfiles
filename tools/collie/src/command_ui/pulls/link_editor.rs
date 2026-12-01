@@ -330,16 +330,19 @@ pub(crate) fn view(s: &State, agent: &Agent, heading: Option<El>, find_branch: b
                     .radius(5.0)
                     .fill(color(theme::CHROME))
                     .hover(color(theme::SELECTED))
-                    .on_press_tx(move |s: &mut State, tx| {
-                        if let Some(draft) = &mut s.link_draft
-                            && draft.agent == owner
-                            && draft.save.is_none()
-                        {
-                            draft.value = TextEdit::new(&key);
-                            draft.error = None;
-                            tx.focus_when_shown("terminal-pr-url", false);
-                        }
-                    })
+                    .on_press_tx(crate::journal::press(
+                        "pr-candidate",
+                        move |s: &mut State, tx| {
+                            if let Some(draft) = &mut s.link_draft
+                                && draft.agent == owner
+                                && draft.save.is_none()
+                            {
+                                draft.value = TextEdit::new(&key);
+                                draft.error = None;
+                                tx.focus_when_shown("terminal-pr-url", false);
+                            }
+                        },
+                    ))
                     .child(
                         text(&pull.title)
                             .font(font(12.0, 550.0))

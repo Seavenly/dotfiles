@@ -869,7 +869,10 @@ fn file_row(s: &State, index: usize, position: usize, threads: usize, show_count
         .focus_selected(index == s.review.file)
         .label(description)
         .help(help)
-        .on_press_tx(move |s: &mut State, tx| s.review.set_file(index, tx))
+        .on_press_tx(crate::journal::press(
+            "diff-file",
+            move |s: &mut State, tx| s.review.set_file(index, tx),
+        ))
         .on_key(move |s: &mut State, event, tx| {
             if event.mods != Default::default() {
                 return false;

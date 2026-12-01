@@ -444,12 +444,15 @@ fn entry(s: &State, note: &Note, index: usize, selected: bool, marked: bool) -> 
             theme::CHROME
         }))
         .hover(color(theme::SELECTED))
-        .on_press_tx(move |s: &mut State, tx| {
-            if let Some(panel) = &mut s.review.draft_panel {
-                panel.selected = index;
-            }
-            tx.focus_when_shown(LIST, false);
-        })
+        .on_press_tx(crate::journal::press(
+            "draft-entry",
+            move |s: &mut State, tx| {
+                if let Some(panel) = &mut s.review.draft_panel {
+                    panel.selected = index;
+                }
+                tx.focus_when_shown(LIST, false);
+            },
+        ))
         .child(
             row()
                 .w_full()

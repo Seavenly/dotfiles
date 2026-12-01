@@ -702,12 +702,15 @@ fn row_view(
         .expanded(selected)
         .focusable(true)
         .focus_ring(1.0, 0.0, color(theme::LINK))
-        .on_press_tx(move |s: &mut State, tx| {
-            if let Some(scope) = Scope::current(s) {
-                select(s, scope, &owned);
-                reveal_row(tx, &owned);
-            }
-        })
+        .on_press_tx(crate::journal::press(
+            "inspector-pr",
+            move |s: &mut State, tx| {
+                if let Some(scope) = Scope::current(s) {
+                    select(s, scope, &owned);
+                    reveal_row(tx, &owned);
+                }
+            },
+        ))
         .on_key(move |s, event, tx| row_key(s, &on_key, event, tx))
         .w_full()
         .gap(4.0)

@@ -623,7 +623,9 @@ pub(crate) fn view(s: &State) -> Option<El> {
                 )
                 .child(label(detail))
                 .child(pin)
-                .on_press_tx(move |s, tx| choose(s, item.clone(), tx)),
+                .on_press_tx(crate::journal::press("repo-choice", move |s, tx| {
+                    choose(s, item.clone(), tx)
+                })),
         );
     }
     if count == 0 {

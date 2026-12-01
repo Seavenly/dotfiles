@@ -800,11 +800,14 @@ fn step_row(dialog: &Dialog, step: &Step, index: usize, online: bool) -> El {
             .checked(checked)
             .focusable(true)
             .focus_ring(1.0, 0.0, color(theme::LINK))
-            .on_press_tx(move |s: &mut State, _| {
-                if let Some(dialog) = &mut s.task_cleanup {
-                    toggle(dialog, index);
-                }
-            });
+            .on_press_tx(crate::journal::press(
+                "cleanup-step",
+                move |s: &mut State, _| {
+                    if let Some(dialog) = &mut s.task_cleanup {
+                        toggle(dialog, index);
+                    }
+                },
+            ));
     }
     element
 }

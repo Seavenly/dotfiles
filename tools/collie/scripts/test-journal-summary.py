@@ -39,6 +39,12 @@ def run(root):
         record("action", key="shift-PRIVATE_INPUT", act="swap_panes", via="leader", panel="terminal"),
         record("leader.unbound", key="q", panel="terminal"),
         record("leader.unbound", key="PRIVATE_INPUT", panel="terminal"),
+        record("control", control="task-links", via="pointer", panel="inspector"),
+        record("control", control="task-links", via="keyboard", panel="inspector"),
+        record("control", control="wait-save", via="pointer", panel="dialog"),
+        record("control", control="question-go/PRIVATE_ID", via="pointer", panel="inspector"),
+        record("control", control="Review", via="pointer", panel="toolbar"),
+        record("control", control="epic-story", via="shaken", panel="graph"),
         record("overlay.open", role="finder", panel="terminal"),
         record("overlay.close", role="finder", outcome="cancel", ms=2000),
         record("start", 60, layout="review"),
@@ -79,6 +85,11 @@ def run(root):
         ("%", "split_right"), ('"', "split_down"),
     }
     assert summary["unbound_keys"] == {"q": 1} and "PRIVATE_INPUT" not in output
+    assert summary["controls"] == [
+        {"control": "task-links", "panel": "inspector", "count": 2, "pointer": 1, "keyboard": 1},
+        {"control": "wait-save", "panel": "dialog", "count": 1, "pointer": 1, "keyboard": 0},
+    ], summary["controls"]
+    assert "PRIVATE_ID" not in output
     assert summary["overlays"]["finder"]["cancel"]["median_ms"] == 2000
     assert summary["waits"]["blocked"]["median_ms"] == 120000
     assert summary["waits"]["blocked"]["first_look"]["p90_ms"] == 15000
@@ -86,6 +97,7 @@ def run(root):
     report = subprocess.check_output(cmd, text=True)
     assert "Less than two days" in report and "Returned quickly to" in report
     assert "120.0s" in report and "## Finder" in report
+    assert "- task-links · inspector · 2 (1 pointer, 1 keyboard)" in report
     assert all(private not in value and terminal["space"] not in value for value in (output, report))
     assert source.read_bytes() == before
     print("PASS journal summary counts completed intervals, bounces and waits without leaking task identities")

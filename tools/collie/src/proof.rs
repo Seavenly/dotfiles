@@ -6971,6 +6971,28 @@ fn prove_usage_journal(rt: &mut Runtime<State>) -> Result<()> {
             .any(|event| event["ev"] == "overlay.open" && event["role"] == "shortcuts"),
         "The journal should capture a bound leader action and the shortcuts overlay"
     );
+    let control = |name: &str| {
+        events.iter().any(|event| {
+            event["ev"] == "control" && event["control"] == name && event["via"] == "pointer"
+        })
+    };
+    ensure!(
+        control("close-shortcuts")
+            && control("space-row")
+            && control("launch-cancel")
+            && control("repo-picker-close")
+            // Focus keeps an opaque space ID by design; a control event keeps only its name.
+            && events.iter().filter(|event| event["ev"] == "control").all(|event| {
+                let line = event.to_string();
+                !line.contains(target.session.as_str()) && !line.contains(target.block.as_str())
+            }),
+        "The journal should name clicked controls and rows without their session or terminal IDs, got {:?}",
+        events
+            .iter()
+            .filter(|event| event["ev"] == "control")
+            .map(|event| format!("{}:{}", event["control"], event["via"]))
+            .collect::<Vec<_>>()
+    );
     tap(rt, "terminal")?;
     tap(rt, "toggle-sidebar")?;
     std::thread::sleep(Duration::from_millis(160));

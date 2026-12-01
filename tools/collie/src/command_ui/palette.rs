@@ -794,6 +794,8 @@ fn choose(s: &mut State, id: &'static str, tx: &mut Tx) {
     if let Some(palette) = s.command.palette.as_ref()
         && matches(s, palette).iter().any(|command| command.id == id)
     {
+        // Which commands are reached through the palette, by pointer or Return.
+        crate::journal::pressed(s, &format!("palette-{id}"), tx);
         s.command.palette_activation = Some(Activation {
             id,
             visit: Visit::capture(s),

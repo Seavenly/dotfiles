@@ -287,7 +287,7 @@ pub(super) fn spaces_disclosure(s: &State, count: usize, compact: bool) -> El {
         .h(25.0)
         .gap(if compact { 4.0 } else { 6.0 })
         .items_center()
-        .on_press_tx(toggle_spaces)
+        .on_press_tx(crate::journal::press("spaces-toggle", toggle_spaces))
         .on_key(|s: &mut State, event, tx| {
             let collapsed = s.command.preferences.spaces_collapsed;
             if event.mods == Default::default()
@@ -367,7 +367,10 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>) -> Option<El> {
                 .help(&space.label)
                 .focusable(true)
                 .focus_ring(1.0, 0.0, color(theme::LINK))
-                .on_press_tx(move |s: &mut State, tx| s.open_terminal(&target, tx));
+                .on_press_tx(crate::journal::press(
+                    "space-row",
+                    move |s: &mut State, tx| s.open_terminal(&target, tx),
+                ));
             card = bind_space(card, s, &space.session_id);
         }
         spaces = spaces.child(card);

@@ -282,7 +282,10 @@ fn item(s: &State, tab: WindowTab<'_>, index: usize, all_shells: bool) -> El {
         .focusable(true)
         .focus_selected(current)
         .focus_ring(1.0, 0.0, color(theme::LINK))
-        .on_press_tx(move |s: &mut State, tx| s.open_terminal(&target, tx))
+        .on_press_tx(crate::journal::press(
+            "terminal-tab",
+            move |s: &mut State, tx| s.open_terminal(&target, tx),
+        ))
         .h(27.0)
         .min_w(76.0)
         .max_w(176.0)

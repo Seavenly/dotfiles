@@ -273,7 +273,7 @@ fn driver_question(question: &Question, earlier: &[&Question], agent: &str) -> E
         .focus_ring(1.0, 0.0, color(theme::LINK))
         .radius(3.0)
         .hover(color(theme::BORDER))
-        .on_press_tx(open.clone())
+        .on_press_tx(crate::journal::press("story-open", open.clone()))
         .on_key(move |s: &mut State, event, tx| {
             if event.key != Key::Enter || event.mods != Default::default() {
                 return false;
@@ -504,7 +504,7 @@ fn patch_action(s: &State, pr: &str, action: StoryReviewAction, control: El) -> 
             .role("button")
             .focusable(true)
             .disabled(s.review.worker.is_none())
-            .on_press_tx(open.clone()),
+            .on_press_tx(crate::journal::press("story-open", open.clone())),
         open,
     )
 }

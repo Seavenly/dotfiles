@@ -386,7 +386,9 @@ fn option_row(title: &str, active: bool, choice: Choice, position: usize) -> El 
             theme::PANEL
         }))
         .hover(color(theme::SELECTED))
-        .on_press_tx(move |s, tx| choice.open(s, position, tx))
+        .on_press_tx(crate::journal::press("file-choice", move |s, tx| {
+            choice.open(s, position, tx)
+        }))
 }
 
 fn result(s: &State, selection: usize, choice: Choice, active: bool) -> El {

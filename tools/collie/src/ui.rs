@@ -332,6 +332,12 @@ fn inset_workspace(content: El, inset: f32) -> El {
 }
 
 pub(super) fn button(key: &str, title: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    let control = key.to_owned();
+    // Every button, chip and menu item goes through here, so the journal hears each choice.
+    let action = move |s: &mut State, tx: &mut Tx| {
+        crate::journal::pressed(s, &control, tx);
+        action(s, tx);
+    };
     row()
         .key(key)
         .role("button")
@@ -839,7 +845,7 @@ fn workspace_tabs(s: &State, compact: bool) -> El {
                 (None, false) => title.to_owned(),
             })
             .focusable(true)
-            .on_press_tx(action)
+            .on_press_tx(crate::journal::press("workspace-tab", action))
             .h(WORKSPACE_TAB_HEIGHT)
             .radius(4.0)
             .fill(if current {

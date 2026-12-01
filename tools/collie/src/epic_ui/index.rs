@@ -229,10 +229,13 @@ pub(super) fn view(s: &State, badges: &HashMap<Target, AgentBadge>, narrow: bool
                     theme::PANEL
                 }))
                 .hover(color(theme::SELECTED))
-                .on_press_tx(move |s: &mut State, tx| {
-                    s.epic.search.cursor = None;
-                    s.choose_epic(&key, tx);
-                })
+                .on_press_tx(crate::journal::press(
+                    "epic-choice",
+                    move |s: &mut State, tx| {
+                        s.epic.search.cursor = None;
+                        s.choose_epic(&key, tx);
+                    },
+                ))
                 .child(
                     row()
                         .w_full()

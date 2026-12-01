@@ -27,7 +27,10 @@ Suggest up to seven changes, ordered by consequence and observed frequency.
 Give each a stable lowercase ID with hyphens and explain what would change,
 the specific evidence, and a small, medium, or large implementation cost.
 Start with reproduced failures, then look for repeated context switches,
-unresolved agent waits, canceled dialogs, and requested workflows. Describe
+unresolved agent waits, canceled dialogs, and requested workflows. `controls`
+lists the controls chosen most, with their pane and whether by pointer or
+keyboard: a control used often by pointer may want a shortcut, and palette
+commands (`palette-…`) used often may want a key of their own. Describe
 observed patterns separately from your interpretation. When fewer than two
 days have data, present the observations and any directly reproduced issue
 without ranking thin usage patterns.

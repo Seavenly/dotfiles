@@ -252,7 +252,10 @@ impl Entry {
             .role("button")
             .label(&description)
             .help(description)
-            .on_press_tx(move |s: &mut State, _| s.select_review(click_selection.clone()))
+            .on_press_tx(crate::journal::press(
+                "review-queue-pr",
+                move |s: &mut State, _| s.select_review(click_selection.clone()),
+            ))
             .on_double_press_tx(move |s: &mut State, tx| {
                 s.select_review(double_click_selection.clone());
                 s.activate_review_row(tx);

@@ -80,7 +80,9 @@ fn checkout_row(target: &Target, root: &str, checkout: &Checkout, opening: bool)
         .label(format!("Open checkout {folder} · {status}"))
         .focusable(true)
         .hover(color(theme::SELECTED))
-        .on_press_tx(move |s, tx| repositories::open_checkout(s, &target, &root, &path, tx))
+        .on_press_tx(crate::journal::press("checkout-open", move |s, tx| {
+            repositories::open_checkout(s, &target, &root, &path, tx)
+        }))
 }
 
 pub(super) fn view(s: &State, target: &Target, repo: &Repository) -> El {

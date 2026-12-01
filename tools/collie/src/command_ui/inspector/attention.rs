@@ -657,7 +657,10 @@ fn question_card(
         .focusable(true)
         .hover_group()
         .hover_motion(Anim::INSTANT, Anim::INSTANT)
-        .on_press_tx(move |s: &mut State, tx| open(s, tx, &local))
+        .on_press_tx(crate::journal::press(
+            "question-card",
+            move |s: &mut State, tx| open(s, tx, &local),
+        ))
         .on_key(move |s, event, tx| key(s, event, tx, &keyboard))
 }
 
@@ -885,7 +888,10 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
         .help("Show the waiting terminal")
         .focusable(true)
         .focus_ring(1.0, CARD_RING, color(theme::LINK))
-        .on_press_tx(move |s: &mut State, tx| open_wait(s, tx, &pressed))
+        .on_press_tx(crate::journal::press(
+            "wait-card",
+            move |s: &mut State, tx| open_wait(s, tx, &pressed),
+        ))
         .on_key(move |s: &mut State, event, tx| {
             if event.key == Key::Enter
                 && event.mods == Default::default()

@@ -307,14 +307,18 @@ the connection indicator. Repeated failures show **HQ recovering**.
    and **Command-Option-0** to adjust or reset the interface size for this profile.
    Turn on **Journal** in Shortcuts to keep a local record of workspace focus,
    agent waiting times, Ctrl-A shortcuts and consumed unbound keys. It records
-   outcomes for Finder, Shortcuts, launch forms, Repos and Park task.
+   outcomes for Finder, Shortcuts, launch forms, Repos and Park task, and each
+   control you choose by pointer or keyboard: buttons, chips, menu items, rows
+   and cards, command palette commands, and terminal links opened inside Collie
+   or in the browser. A control is recorded by its name alone (`wait-save`,
+   `sidebar-task`), never the ID, PR, path or title it acts on.
    Terminal input, dialog text and workspace names stay out of the journal.
    Each profile writes its own daily JSONL files
    under `~/Library/Application Support/Collie` on Mac or
    `${XDG_STATE_HOME:-~/.local/state}/collie` on Linux.
    Run `python3 scripts/journal-summary.py` for the last seven days of
-   completed focus intervals, quick pane switches, shortcut use, and agent
-   waits. Use `--days` to change the window, `--profile` to select a named
+   completed focus intervals, quick pane switches, shortcut use, the controls
+   chosen most, and agent waits. Use `--days` to change the window, `--profile` to select a named
    profile, or `--json` for aggregate data. The summary stays local and omits
    task identities.
    Ask a Claude or Codex session in this checkout to use

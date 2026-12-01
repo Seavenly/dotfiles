@@ -18,6 +18,7 @@ PANELS = {"terminal", "agent", "tuicr", "sidebar", "inspector", "brief", "triage
 PROGRAMS = {"terminal", "claude", "codex"}
 OVERLAYS = {"finder", "shortcuts", "agent_launch", "shell_launch", "repositories", "park_task"}
 LEADER_KEY = re.compile(r"""[A-Za-z0-9?\\:/.,+%"-]|ctrl-[blp]|(?:shift-)?(?:left|right|up|down)""")
+CONTROL = re.compile(r"[a-z][a-z0-9-]{0,63}")
 AWAY_MS = 30 * 60 * 1000
 BOUNCE_MS = 30 * 1000
 
@@ -114,6 +115,7 @@ class Focus:
 def summarize(directory, first, last):
     focus = Focus()
     actions = Counter()
+    controls = Counter()
     unbound = Counter()
     opened = Counter()
     outcomes = defaultdict(list)
@@ -130,6 +132,11 @@ def summarize(directory, first, last):
                     and isinstance(key, str) and LEADER_KEY.fullmatch(key)
                     and isinstance(action, str) and re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", action)):
                 actions[(key, action)] += 1
+        elif event == "control":
+            name, panel = entry.get("control"), choice(entry, "panel", PANELS)
+            via = choice(entry, "via", {"pointer", "keyboard"})
+            if isinstance(name, str) and CONTROL.fullmatch(name) and panel and via:
+                controls[(name, panel, via)] += 1
         elif event == "leader.unbound":
             key = entry.get("key")
             if isinstance(key, str) and len(key) == 1 and 32 < ord(key) < 127:
@@ -166,6 +173,7 @@ def summarize(directory, first, last):
         "leader_actions": [{"key": key, "action": action, "count": amount}
                            for (key, action), amount in actions.most_common(15)],
         "unbound_keys": dict(unbound.most_common(15)),
+        "controls": controls_used(controls),
         "focus": focus.summary(), "overlays": overlays,
         "waits": {status: {
             **durations(elapsed for elapsed, _ in samples),
@@ -173,6 +181,16 @@ def summarize(directory, first, last):
             "first_look": durations(seen for _, seen in samples if seen is not None),
         } for status, samples in sorted(waits.items())},
     }
+
+
+def controls_used(counts, limit=30):
+    """The controls chosen most, each with where it sits and how it was reached."""
+    totals = Counter()
+    for (name, panel, via), amount in counts.items():
+        totals[(name, panel)] += amount
+    return [{"control": name, "panel": panel, "count": total,
+             "pointer": counts[(name, panel, "pointer")], "keyboard": counts[(name, panel, "keyboard")]}
+            for (name, panel), total in sorted(totals.items(), key=lambda item: (-item[1], item[0]))[:limit]]
 
 
 def seconds(ms):
@@ -205,6 +223,11 @@ def markdown(summary):
         lines += ["", "## Ctrl-A actions", ""]
         lines.extend(f'- {item["key"]} · {item["action"]} · {item["count"]}'
                      for item in summary["leader_actions"])
+    if summary["controls"]:
+        lines += ["", "## Controls", ""]
+        lines.extend(f'- {item["control"]} · {item["panel"]} · {item["count"]}'
+                     f' ({item["pointer"]} pointer, {item["keyboard"]} keyboard)'
+                     for item in summary["controls"])
     if summary["unbound_keys"]:
         lines += ["", "## Unbound Ctrl-A keys", ""]
         lines.extend(f"- `{key}` · {count}" for key, count in summary["unbound_keys"].items())

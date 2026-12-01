@@ -108,9 +108,12 @@ fn pull_cue(target: &Target, tab: &Tab<'_>) -> Option<El> {
             .help(help)
             .focusable(true)
             .focus_ring(1.0, 0.0, color(theme::LINK))
-            .on_press_tx(move |s: &mut State, tx| {
-                super::pulls::preview_task(s, target.clone(), tx);
-            })
+            .on_press_tx(crate::journal::press(
+                "task-pulls",
+                move |s: &mut State, tx| {
+                    super::pulls::preview_task(s, target.clone(), tx);
+                },
+            ))
             .h(pt(14.0))
             .px(2.0)
             .items_center()
@@ -208,7 +211,7 @@ fn request_control(
         .focus_ring(1.0, 0.0, color(theme::LINK))
         .radius(3.0)
         .hover(color(theme::CHROME))
-        .on_press_tx(open.clone())
+        .on_press_tx(crate::journal::press("task-request", open.clone()))
         .on_key(move |s: &mut State, event, tx| {
             if event.key != Key::Enter || event.mods != Default::default() {
                 return false;
@@ -397,7 +400,10 @@ pub(super) fn compact(
         .help(title)
         .focusable(true)
         .focus_ring(1.0, 0.0, color(theme::LINK))
-        .on_press_tx(move |s: &mut State, tx| sidebar::open_terminal(s, &target, tx))
+        .on_press_tx(crate::journal::press(
+            "sidebar-task",
+            move |s: &mut State, tx| sidebar::open_terminal(s, &target, tx),
+        ))
         .w_full()
         .h(sidebar::COMPACT_ROW)
         .px(6.0)
@@ -630,10 +636,10 @@ pub(super) fn view(
         })
         .focusable(true)
         .focus_ring(1.0, 0.0, color(theme::LINK))
-        .on_press_tx({
+        .on_press_tx(crate::journal::press("sidebar-task", {
             let target = target.clone();
             move |s: &mut State, tx| sidebar::open_terminal(s, &target, tx)
-        })
+        }))
         .w_full()
         .h(if tab.group.is_some() {
             height(tab)
@@ -696,7 +702,10 @@ fn task_link(target: &Target, epic: Option<(&str, String)>, review: Option<&str>
                         .font(font(pt(9.0), 500.0))
                         .color(color("#c7cfff")),
                 )
-                .on_press_tx(move |s: &mut State, tx| s.show_epic_at(&epic, tx)),
+                .on_press_tx(crate::journal::press(
+                    "task-epic",
+                    move |s: &mut State, tx| s.show_epic_at(&epic, tx),
+                )),
         );
     }
     let pr = review?.to_owned();
@@ -712,8 +721,9 @@ fn task_link(target: &Target, epic: Option<(&str, String)>, review: Option<&str>
                     .font(font(pt(9.0), 500.0))
                     .color(color(theme::ACCENT)),
             )
-            .on_press_tx(move |s: &mut State, tx| {
-                s.open_review_for(pr.clone(), address.clone(), tx)
-            }),
+            .on_press_tx(crate::journal::press(
+                "task-review",
+                move |s: &mut State, tx| s.open_review_for(pr.clone(), address.clone(), tx),
+            )),
     )
 }

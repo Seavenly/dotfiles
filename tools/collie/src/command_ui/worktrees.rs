@@ -567,15 +567,18 @@ fn file_row(
             .role("button")
             .focusable(true)
             .hover(color(theme::SELECTED))
-            .on_press_tx(move |s: &mut State, tx| {
-                s.open_local_diff(
-                    target.clone(),
-                    root.clone(),
-                    diff.clone(),
-                    Some(path.clone()),
-                    tx,
-                )
-            });
+            .on_press_tx(crate::journal::press(
+                "git-file",
+                move |s: &mut State, tx| {
+                    s.open_local_diff(
+                        target.clone(),
+                        root.clone(),
+                        diff.clone(),
+                        Some(path.clone()),
+                        tx,
+                    )
+                },
+            ));
     }
     card
 }

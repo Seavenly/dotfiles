@@ -172,7 +172,10 @@ fn card(story: &Story, current: bool, focused: bool, [x, y]: [f32; 2], width: f3
             story.title,
             status.label()
         ))
-        .on_press_tx(move |s: &mut State, tx| s.choose_story(&key, tx))
+        .on_press_tx(crate::journal::press(
+            "epic-story",
+            move |s: &mut State, tx| s.choose_story(&key, tx),
+        ))
         .child(
             row()
                 .w_full()

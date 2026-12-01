@@ -500,9 +500,9 @@ fn event_row(s: &State, event: &Notification, now: u64) -> El {
         let id = event.id.clone();
         row.role("button")
             .hover(color(theme::CHROME))
-            .on_press_tx(move |s, tx| {
+            .on_press_tx(crate::journal::press("notification-event", move |s, tx| {
                 follow(s, tx, &id, None);
-            })
+            }))
     } else {
         row.role("group")
     }

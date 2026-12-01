@@ -399,7 +399,11 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository) -> El
         for caption in metadata.into_iter().flatten() {
             item = item.child(label(caption));
         }
-        list = list.child(item.on_press_tx(move |s, tx| choose(s, &reference, tx)));
+        list = list.child(
+            item.on_press_tx(crate::journal::press("branch-choice", move |s, tx| {
+                choose(s, &reference, tx)
+            })),
+        );
     }
     if choices.is_empty() {
         list = list.child(

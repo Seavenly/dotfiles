@@ -613,9 +613,12 @@ impl LineAddress {
             .role("button")
             .label(format!("Copy location for {side} line {number}"))
             .help("Copy path and line number. Right-click for line actions.")
-            .on_press_tx(move |s: &mut State, tx| {
-                self.copy_location(s, tx);
-            })
+            .on_press_tx(crate::journal::press(
+                "diff-line",
+                move |s: &mut State, tx| {
+                    self.copy_location(s, tx);
+                },
+            ))
             .on_secondary_press(move |s: &mut State, press, tx| {
                 if self.line(&s.review).is_none() {
                     return;

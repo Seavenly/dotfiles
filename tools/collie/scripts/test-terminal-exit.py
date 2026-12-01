@@ -369,6 +369,9 @@ with open(trace, "ab", buffering=0) as output:
                 assert report["overlays"]["repositories"]["cancel"]["count"] == 1
                 assert report["overlays"]["finder"]["done"]["count"] == 1
                 assert report["overlays"]["finder"]["cancel"]["count"] == 1
+                controls = {(item["control"], item["panel"]) for item in report["controls"]}
+                assert ("close-shortcuts", "dialog") in controls and any(
+                    name == "space-row" for name, _ in controls), report["controls"]
                 assert "Panel layout fixture" not in exported and "PRIVATE_" not in exported
                 print("PASS the journal summary reads actual Collie events and emits aggregate counts")
             if mode in ("panels", "profiles"):

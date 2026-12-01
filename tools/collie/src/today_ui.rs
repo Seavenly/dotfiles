@@ -1080,9 +1080,10 @@ fn refs(s: &State, key: &str, refs: &[Reference]) -> Option<El> {
                     .fill(color(theme::BORDER))
                     .hover(color(theme::SELECTED))
                     .focus_fill(color(theme::SELECTED))
-                    .on_press_tx(move |s: &mut State, tx: &mut Tx| {
-                        s.today_ref(&reference, &focus, tx)
-                    })
+                    .on_press_tx(crate::journal::press(
+                        "brief-link",
+                        move |s: &mut State, tx: &mut Tx| s.today_ref(&reference, &focus, tx),
+                    ))
                     .child(text(kind).font(font(11.0, 650.0)).color(color(tint)))
                     .child(
                         text(&title)
@@ -1266,9 +1267,12 @@ fn triage_item(s: &State, item: &Item) -> El {
         .label(&item.title)
         .key(&key)
         .focusable(true)
-        .on_press_tx(move |s: &mut State, _| {
-            s.today.selected = (s.today.selected.as_ref() != Some(&id)).then(|| id.clone());
-        })
+        .on_press_tx(crate::journal::press(
+            "triage-item",
+            move |s: &mut State, _| {
+                s.today.selected = (s.today.selected.as_ref() != Some(&id)).then(|| id.clone());
+            },
+        ))
         .child(
             label(&item.tag)
                 .w(46.0)

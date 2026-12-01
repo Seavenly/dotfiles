@@ -228,6 +228,11 @@ pub(super) fn quiet_link(
     action: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     let focus = key.to_owned();
+    let control = key.to_owned();
+    let action = move |s: &mut State, tx: &mut Tx| {
+        crate::journal::pressed(s, &control, tx);
+        action(s, tx);
+    };
     row()
         .key(key)
         .role("button")
