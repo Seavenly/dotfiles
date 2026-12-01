@@ -580,7 +580,7 @@ fn copy(s: &State) -> Option<El> {
                     }
                 },
             )
-            .help("Copy an HTML href to the selected line"),
+            .help("Copy an HTML href to the selected line or hunk"),
             None,
         ));
     }

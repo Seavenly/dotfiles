@@ -5410,6 +5410,35 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
             && (rt.state.review.file, rt.state.review.highlight) == narrow,
         "Escape should restore the full patch on the same hunk"
     );
+    let header = super::diff::diff_key(
+        narrow.0,
+        rt.state
+            .review
+            .file()
+            .context("Focused file")?
+            .row(range.start, rt.state.review.split()),
+    );
+    context_line(rt, &header)?;
+    rt.resolve_popup(Some("focus-hunk"))
+        .context("A hunk's context menu should offer focus")?;
+    step(rt);
+    ensure!(
+        rt.find("diff-hunk-focus-exit").is_some()
+            && (rt.state.review.file, rt.state.review.highlight) == narrow
+            && rt.state.review_agent_route() == linked.as_ref()
+    );
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let link = "#collie-review?pr=sample%2Falpha%231&amp;file=src%2Fa%20small%20b%20test.rs&amp;line=18&amp;side=old&amp;text=25";
+    context_line(rt, &header)?;
+    rt.resolve_popup(Some("copy-hunk-report-link"))?;
+    step(rt);
+    ensure!(clipboard.text().as_deref().map(String::as_str) == Some(link));
+    clipboard.set_text("");
+    tap_patch_option(rt, "diff-copy-report-link")?;
+    ensure!(clipboard.text().as_deref().map(String::as_str) == Some(link));
+    tap(rt, "diff-hunk-focus-exit")?;
+    println!("PASS a hunk header can focus its change and copy an exact report link at 125%");
     crate::proof::laptop_scale(rt, false);
     println!(
         "PASS one focused hunk scopes search without losing the linked agent or reading position"

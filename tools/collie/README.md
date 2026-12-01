@@ -806,10 +806,11 @@ the same task report at your reading position. If the conversation moved,
 Collie follows the published report to its current terminal. Collie reloads
 the page if the source changed while you were in Review.
 
-In a PR patch, right-click a line number and choose **Copy link for report**.
-The same action in **Patch options** uses the highlighted line. Paste the
-fragment into the report's HTML `href`. Collie includes short source lines
-for verification when the link opens. Longer lines use the line number.
+In a PR patch, right-click a line number or hunk header and choose **Copy
+link for report**. The same action in **Patch options** uses the highlighted
+line or hunk. Paste the fragment into the report's HTML `href`. Collie
+includes short source lines for verification when the link opens. Longer
+lines use the line number.
 The action also works in staged, unstaged, untracked, and pinned committed
 patches. Paste working-tree links into reports for the same checkout.
 
@@ -1348,9 +1349,9 @@ Scroll through a patch in one view. Each file has a heading with its change
 counts and Viewed control. The rail follows the file at the top of the patch.
 Selecting a file in the rail jumps to its heading, and hunk navigation
 continues across file boundaries.
-Press **H** or choose **Focus current hunk** in Patch options to read and
-search just one hunk beside its agent. Press **H** or **Escape** to restore
-the previous patch scope on the same line.
+Press **H**, choose **Focus current hunk** in Patch options, or right-click
+a hunk header to read and search just one hunk beside its agent. Press
+**H** or **Escape** to restore the previous patch scope on the same line.
 Drag the changed-file divider to widen or narrow the rail. With the divider
 focused, **Left/Right** resize it and **Home** restores the automatic width.
 Press **S** in the diff to cycle automatic, split, and stacked layouts.

@@ -334,19 +334,36 @@ impl FileAddress {
 
     pub(super) fn bind_hunk(self, index: usize, element: El) -> El {
         element
-            .help("Right-click to ask the agent or copy this hunk.")
+            .help("Right-click to focus this hunk, ask the agent, or copy a reference.")
             .on_secondary_press(move |s: &mut State, press, tx| {
                 if self.file(&s.review).is_none() {
                     return;
                 }
                 let mut menu =
                     PopupMenu::new().item(PopupItem::new("hunk-context", "Copy hunk for agent"));
+                if s.review.hunk_focus.is_none() {
+                    menu = menu.item(PopupItem::new("focus-hunk", "Focus this hunk"));
+                }
+                if self.hunk_report_href(index, &s.review).is_some() {
+                    menu = menu.item(PopupItem::new(
+                        "copy-hunk-report-link",
+                        "Copy link for report",
+                    ));
+                }
                 if s.review.draft_scope().is_some() {
                     menu = menu.item(PopupItem::new("ask-hunk", "Ask agent about this hunk"));
                 }
                 tx.popup_menu(menu, press, move |s, item, tx| match item {
                     Some("hunk-context") => {
                         self.copy_hunk(index, s, tx);
+                    }
+                    Some("focus-hunk") if self.file(&s.review).is_some() => {
+                        s.review.focus_hunk_at(self.index, index, tx);
+                    }
+                    Some("copy-hunk-report-link") => {
+                        if let Some(link) = self.hunk_report_href(index, &s.review) {
+                            copy_report_href(s, tx, link);
+                        }
                     }
                     Some("ask-hunk") => {
                         self.ask_hunk(index, s, tx);
@@ -356,14 +373,20 @@ impl FileAddress {
             })
     }
 
-    fn hunk_anchor(self, r: &ReviewState, index: usize) -> Option<Anchor> {
+    fn first_change(self, r: &ReviewState, index: usize) -> Option<LineAddress> {
         let file = self.file(r)?;
         let hunk = file.hunk_at(index)?;
         let index = (hunk.start + 1..hunk.end)
             .find(|&i| matches!(file.lines[i].kind, Kind::Added | Kind::Removed))?;
-        let mut anchor = self
-            .line(index, file.lines[index].new.is_none())
-            .draft_anchor(r)?;
+        Some(self.line(index, file.lines[index].new.is_none()))
+    }
+
+    fn hunk_report_href(self, index: usize, r: &ReviewState) -> Option<(String, bool)> {
+        self.first_change(r, index)?.report_href(r)
+    }
+
+    fn hunk_anchor(self, r: &ReviewState, index: usize) -> Option<Anchor> {
+        let mut anchor = self.first_change(r, index)?.draft_anchor(r)?;
         anchor.hunk = true;
         Some(anchor)
     }
@@ -635,6 +658,9 @@ pub(in crate::review_ui) fn open_highlight_editor(s: &mut State) -> bool {
 pub(in crate::review_ui) fn highlight_report_href(r: &ReviewState) -> Option<(String, bool)> {
     let row = r.highlight?;
     let file = FileAddress::current(r);
+    if file.file(r)?.lines.get(row)?.kind == Kind::Hunk {
+        return file.hunk_report_href(row, r);
+    }
     file.line(row, false)
         .report_href(r)
         .or_else(|| file.line(row, true).report_href(r))

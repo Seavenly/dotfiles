@@ -756,24 +756,54 @@ impl ReviewState {
     }
 
     fn toggle_hunk_focus(&mut self, tx: &mut Tx) -> bool {
-        if !self.clear_hunk_focus() {
-            let Some((line, hunk)) = self.focusable_hunk() else {
-                return false;
-            };
-            self.hunk_focus = Some(HunkFocus {
-                files: Rc::from([self.file]),
-                hunk,
-            });
-            self.highlight = Some(line);
-            self.gaps.cursor = None;
-            self.thread_preview = None;
-            self.finder.invalidate();
+        if self.clear_hunk_focus() {
+            self.reveal_hunk_focus(tx);
+            return true;
         }
+        let Some((line, hunk)) = self.focusable_hunk() else {
+            return false;
+        };
+        self.set_hunk_focus(self.file, line, hunk, tx);
+        true
+    }
+
+    fn focus_hunk_at(&mut self, file: usize, header: usize, tx: &mut Tx) {
+        if self.pending || self.hunk_focus.is_some() || !self.includes_patch_line(file, header) {
+            return;
+        }
+        let Some(hunk) = self
+            .patch_file(file)
+            .and_then(|source| source.hunk_at(header))
+        else {
+            return;
+        };
+        let line = self
+            .highlight
+            .filter(|line| self.file == file && hunk.contains(line))
+            .unwrap_or(header);
+        self.set_hunk_focus(file, line, hunk, tx);
+    }
+
+    fn set_hunk_focus(&mut self, file: usize, line: usize, hunk: Range<usize>, tx: &mut Tx) {
+        if self.file != file {
+            self.select_file(file, tx);
+        }
+        self.hunk_focus = Some(HunkFocus {
+            files: Rc::from([file]),
+            hunk,
+        });
+        self.highlight = Some(line);
+        self.gaps.cursor = None;
+        self.thread_preview = None;
+        self.finder.invalidate();
+        self.reveal_hunk_focus(tx);
+    }
+
+    fn reveal_hunk_focus(&self, tx: &mut Tx) {
         tx.clear_text_selection();
         self.reveal_file(tx);
         self.reveal(tx);
         tx.focus_when_shown(self.patch_keyboard_target(), tx.by_keys());
-        true
     }
 
     fn includes_report_line(&self, file: usize, line: usize) -> bool {
