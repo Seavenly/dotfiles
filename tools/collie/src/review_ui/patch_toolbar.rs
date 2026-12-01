@@ -284,10 +284,29 @@ fn navigation(s: &State) -> El {
     section("Navigation", controls)
 }
 
-fn choice_row(title: &str, choices: impl IntoIterator<Item = El>) -> El {
+fn choice_row(title: &str, choices: [(&'static str, El); 3]) -> El {
+    let keys = choices.each_ref().map(|(key, _)| *key);
     col()
         .role("group")
         .label(title)
+        .on_key(move |_: &mut State, event, tx| {
+            if event.mods != Default::default() {
+                return false;
+            }
+            let Some(index) = keys.iter().position(|&key| tx.focused() == Some(key)) else {
+                return false;
+            };
+            let next = match event.key {
+                Key::Left => index.checked_sub(1).and_then(|index| keys.get(index)),
+                Key::Right => keys.get(index + 1),
+                _ => return false,
+            };
+            if let Some(key) = next {
+                tx.focus(*key, true);
+            }
+            tx.live_only();
+            true
+        })
         .w_full()
         .min_w(0.0)
         .gap(3.0)
@@ -298,7 +317,13 @@ fn choice_row(title: &str, choices: impl IntoIterator<Item = El>) -> El {
                 .font(font(10.5, 550.0))
                 .color(color(theme::MUTED)),
         )
-        .child(row().w_full().min_w(0.0).gap(3.0).children(choices))
+        .child(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(3.0)
+                .children(choices.into_iter().map(|(_, control)| control)),
+        )
 }
 
 fn choice(
@@ -335,9 +360,8 @@ fn layout_choices(s: &State) -> El {
             ("diff-layout-split", "Split", Layout::Split),
             ("diff-layout-stacked", "Stacked", Layout::Stacked),
         ]
-        .into_iter()
         .map(|(key, caption, layout)| {
-            choice(
+            let control = choice(
                 key,
                 caption,
                 s.review.display.layout == layout,
@@ -350,7 +374,8 @@ fn layout_choices(s: &State) -> El {
                 Layout::Auto => "Automatic layout is currently stacked",
                 Layout::Split => "Show old and new code side by side",
                 Layout::Stacked => "Show both sides in one column",
-            })
+            });
+            (key, control)
         }),
     )
 }
@@ -378,9 +403,8 @@ fn file_rail_choices(s: &State) -> El {
                 "Keep the file rail visible",
             ),
         ]
-        .into_iter()
         .map(|(key, caption, mode, help)| {
-            choice(
+            let control = choice(
                 key,
                 caption,
                 s.review.display.file_rail() == mode,
@@ -398,7 +422,8 @@ fn file_rail_choices(s: &State) -> El {
                     s.review.keep_patch_position(top, tx);
                 },
             )
-            .help(help)
+            .help(help);
+            (key, control)
         }),
     )
 }
@@ -427,9 +452,8 @@ fn agent_choices(s: &State) -> El {
                 "Place the agent below the patch",
             ),
         ]
-        .into_iter()
         .map(|(key, caption, placement, help)| {
-            choice(
+            let control = choice(
                 key,
                 caption,
                 s.command.review_agent_placement() == placement,
@@ -437,7 +461,8 @@ fn agent_choices(s: &State) -> El {
                     sizing::set_agent_placement(s, placement, tx);
                 },
             )
-            .help(help)
+            .help(help);
+            (key, control)
         }),
     )
 }

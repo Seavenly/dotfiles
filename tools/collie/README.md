@@ -1332,6 +1332,7 @@ one menu. Under Display, choose the code layout, file rail visibility, or
 agent placement directly.
 Press **O** in the diff to open Patch options, or **Return** or **Space**
 on the button. Use **Up/Down** to choose a command and **Return** to run it.
+Use **Left/Right** within the Layout, File rail, and Agent choice rows.
 **O** or **Escape** closes the menu and returns you to where you opened it.
 **Wrap lines** shows long lines within each column.
 In patches backed by an exact Git range on the Rex host, expand the unchanged

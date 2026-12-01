@@ -5288,6 +5288,53 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
                 && panel_bounds(rt) == reading_bounds,
             "Escape should restore focus and leave the highlighted patch geometry in place"
         );
+        rt.key(Key::Enter.into());
+        step(rt);
+        for [first, middle, last] in [
+            [
+                "diff-layout-auto",
+                "diff-layout-split",
+                "diff-layout-stacked",
+            ],
+            ["diff-files-auto", "diff-files-hidden", "diff-files-visible"],
+            ["diff-agent-auto", "diff-agent-beside", "diff-agent-below"],
+        ] {
+            rt.update(|_, tx| tx.focus(first, true));
+            step(rt);
+            for (key, target) in [
+                (Key::Left, first),
+                (Key::Right, middle),
+                (Key::Right, last),
+                (Key::Right, last),
+                (Key::Left, middle),
+            ] {
+                rt.key(key.into());
+                step(rt);
+                ensure!(
+                    rt.elements()
+                        .iter()
+                        .any(|node| { node.key.as_deref() == Some(target) && node.focused })
+                        && rt.state.review.display.layout == Layout::Auto
+                        && rt.state.review.display.file_rail() == super::FileRail::Auto
+                        && rt.state.command.review_agent_placement() == AgentPlacement::Auto,
+                    "Left and Right should navigate to {target} without changing the setting"
+                );
+            }
+        }
+        screenshot(rt, &dir.join("review-patch-options-horizontal-125.png"))?;
+        rt.update(|_, tx| tx.focus("diff-layout-auto", true));
+        rt.key(Key::Right.into());
+        rt.key(Key::Enter.into());
+        step(rt);
+        ensure!(
+            rt.state.review.display.layout == Layout::Split
+                && rt.find("diff-option-controls").is_none()
+                && (rt.state.review.file, rt.state.review.highlight) == anchor
+                && rt.state.review_agent_route() == agent.as_ref(),
+            "Return should apply the focused layout and keep the live patch and agent"
+        );
+        tap_patch_option(rt, "diff-layout-auto")?;
+        println!("PASS horizontal Patch options navigation respects all three choice rows at 125%");
         rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
         rt.key(Key::Text("o".into()).into());
         step(rt);
