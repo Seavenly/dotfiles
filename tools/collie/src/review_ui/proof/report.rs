@@ -2035,6 +2035,17 @@ fn prove_report_browser_chain(
         tap(rt, "review-draft-row/0")?;
         tap(rt, "review-draft-edit/0")?;
         tap(rt, "review-draft-delete")?;
+        tap(rt, "review-draft-undo-delete")?;
+        ensure!(
+            has_text(rt, another_comment) && rt.find("review-draft-conversation/0").is_some(),
+            "Undo should restore the original question and its conversation"
+        );
+        tap(rt, "review-draft-close")?;
+        wait(rt, |_| marked(APPENDIX, 2))?;
+        tap(rt, "report-notes")?;
+        tap(rt, "review-draft-row/0")?;
+        tap(rt, "review-draft-edit/0")?;
+        tap(rt, "review-draft-delete")?;
         tap(rt, "review-draft-close")?;
         wait(rt, |_| marked(APPENDIX, 1))?;
 

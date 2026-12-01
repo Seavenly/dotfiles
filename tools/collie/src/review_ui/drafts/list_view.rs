@@ -1,10 +1,10 @@
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
 
 use super::{
-    Anchor, Excerpt, FILTER, LIST, Note, Panel, archived_conversation, batch, close,
-    copy_review_notes, count, current_anchor, current_source, draft_preview, earlier_source, edit,
-    find_draft, jump, move_draft, open_conversation, prepare_saved, resume_conversation,
-    selected_report,
+    Anchor, Excerpt, FILTER, LIST, Note, Panel, archived_conversation, batch, can_undo_delete,
+    close, copy_review_notes, count, current_anchor, current_source, draft_preview, earlier_source,
+    edit, find_draft, jump, move_draft, open_conversation, prepare_saved, resume_conversation,
+    selected_report, undo_delete,
 };
 use crate::{
     State,
@@ -55,6 +55,14 @@ fn activate_list(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if event.is_command('c') {
         return navigate(s, ListKey::Copy, tx);
+    }
+    if event.edit_command() == Some('z') && !event.mods.shift && can_undo_delete(s) {
+        if tx.key_repeat() {
+            tx.live_only();
+        } else {
+            undo_delete(s, tx);
+        }
+        return true;
     }
     if event.mods != Default::default() {
         return false;
@@ -481,6 +489,17 @@ pub(super) fn footer(s: &State, panel: &Panel) -> El {
                 })
                 .shortcut_hint("P"),
             );
+    }
+    if can_undo_delete(s) {
+        actions = actions.child(
+            button("review-draft-undo-delete", "Undo delete", undo_delete).shortcut_hint(
+                if cfg!(target_os = "macos") {
+                    "Command-Z"
+                } else {
+                    "Ctrl-Z"
+                },
+            ),
+        );
     }
     actions.child(button("review-draft-close", "Done", close))
 }

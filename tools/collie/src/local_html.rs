@@ -1140,7 +1140,7 @@ pub(super) fn view(s: &State) -> El {
     }
     if view.task_binding().is_some_and(|binding| {
         if view.in_review() {
-            crate::review_ui::drafts::count(s) > 0
+            crate::review_ui::drafts::count(s) > 0 || crate::review_ui::drafts::can_undo_delete(s)
         } else {
             binding.current(s) && crate::review_ui::drafts::has_report_notes(s, &binding.id)
         }

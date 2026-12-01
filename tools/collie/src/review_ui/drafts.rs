@@ -414,6 +414,12 @@ pub(crate) fn count(s: &State) -> usize {
         .count()
 }
 
+pub(crate) fn can_undo_delete(s: &State) -> bool {
+    s.review.deleted_draft.as_ref().is_some_and(|note| {
+        matches_draft(s, &note.anchor) && s.command.review_drafts().get(&note.anchor).is_none()
+    })
+}
+
 pub(super) struct Preview {
     pub(super) anchor: Anchor,
     body: String,
@@ -953,19 +959,67 @@ fn delete(s: &mut State, tx: &mut Tx) {
         return;
     };
     let anchor = editor.anchor.clone();
-    let removed_marker = !editor.from_list && origin.starts_with("diff-draft-");
+    let Some(note) = s.command.review_drafts().get(&anchor).cloned() else {
+        return;
+    };
+    let from_list = editor.from_list;
+    let removed_marker = !from_list && origin.starts_with("diff-draft-");
     if removed_marker {
         *origin = diff::SCROLL.into();
     }
     if let Some(panel) = &mut s.review.draft_panel {
         panel.marked.retain(|marked| marked != &anchor);
     }
+    s.review.deleted_draft = Some(note);
     CommandView::write_review_draft(s, anchor, None);
     s.review.draft_revision = s.review.draft_revision.wrapping_add(1);
     close(s, tx);
     if removed_marker {
         s.review.reveal(tx);
     }
+    let message = if from_list {
+        "Draft deleted"
+    } else {
+        "Draft deleted. Open Drafts to undo."
+    };
+    if !from_list {
+        crate::command_ui::navigation::set_feedback(s, message.into(), tx);
+    }
+    tx.announce(message, rune::LiveRegion::Polite);
+}
+
+fn undo_delete(s: &mut State, tx: &mut Tx) {
+    if !can_undo_delete(s)
+        || !matches!(
+            s.review.draft_panel,
+            Some(Panel {
+                page: Page::List,
+                ..
+            })
+        )
+    {
+        return;
+    }
+    let note = s
+        .review
+        .deleted_draft
+        .take()
+        .expect("Draft can be restored");
+    let anchor = note.anchor.clone();
+    CommandView::write_review_draft(s, anchor.clone(), Some(note));
+    s.review.draft_revision = s.review.draft_revision.wrapping_add(1);
+    if let Some(panel) = &s.review.draft_panel {
+        let position = listed_notes(s, panel).position(|note| note.anchor == anchor);
+        if let Some(panel) = &mut s.review.draft_panel {
+            if position.is_none() {
+                panel.filter = None;
+            }
+            panel.selected = position.unwrap_or(0);
+            tx.scroll_into_view_in(LIST, list_view::row_key(panel.selected));
+        }
+    }
+    tx.focus_when_shown(LIST, tx.by_keys());
+    tx.announce("Draft restored", rune::LiveRegion::Polite);
 }
 
 fn capture_fingerprint(review: &super::ReviewState, anchor: &Anchor) -> Option<[u8; 32]> {

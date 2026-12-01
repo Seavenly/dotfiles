@@ -413,7 +413,10 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
             crate::local_html::outline::open,
         ));
     }
-    if s.review.open && !s.show_notifications && visit.matches_workspace(s) && drafts::count(s) > 0
+    if s.review.open
+        && !s.show_notifications
+        && visit.matches_workspace(s)
+        && (drafts::count(s) > 0 || drafts::can_undo_delete(s))
     {
         commands.push(command(
             REVIEW_DRAFTS,

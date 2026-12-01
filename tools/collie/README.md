@@ -1409,6 +1409,8 @@ conversation. Press **Enter** in the agent terminal to send it. To discuss
 several questions at once, mark them with **Space** or **Mark**, then press
 **P** to preview one message for their shared conversation. Press **/** to
 filter by file, quote, note, type, or conversation.
+Drafts offers **Undo delete** or **Command-Z** (**Ctrl-Z** on Linux) for the
+last deleted draft in the current review while Collie is open.
 Use **Drafts** or **Command-Shift-D** in the report to return to an existing
 comment. **Command-Shift-O** opens the report outline. Filter by a heading
 or its parent, then use **Up/Down** and **Enter** to jump to a section.

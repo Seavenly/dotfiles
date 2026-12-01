@@ -6981,6 +6981,37 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
             !visible_text(rt, NOTE_NEW) && visible_text(rt, NOTE_OLD),
             "Removing a draft also removed another line's note"
         );
+        let viewport = rt.window_viewport();
+        crate::proof::laptop_scale(rt, true);
+        rt.set_viewport((1040.0, 640.0), 1.0);
+        step(rt);
+        crate::proof::visible_controls(rt, &["review-draft-undo-delete", "review-draft-close"])?;
+        screenshot(rt, &dir.join("review-draft-undo-laptop.png"))?;
+        let mut undo = app_chord('z');
+        undo.mods.shift = false;
+        rt.key(undo);
+        step(rt);
+        ensure!(
+            visible_text(rt, NOTE_NEW)
+                && visible_text(rt, NOTE_OLD)
+                && rt.find("review-draft-undo-delete").is_none(),
+            "Undo should restore only the deleted draft and clear the undo affordance"
+        );
+        tap(rt, "review-draft-copy/0")?;
+        ensure!(
+            clipboard.text().as_deref().map(String::as_str)
+                == Some(&format!("Issue · {PATH}:3 (new)\n\n{NOTE_NEW}")),
+            "Undo should preserve the exact side, line, text, and draft type"
+        );
+        crate::proof::laptop_scale(rt, false);
+        rt.set_viewport(viewport, 1.0);
+        step(rt);
+        tap(rt, "review-draft-edit/0")?;
+        tap(rt, "review-draft-delete")?;
+        tap(rt, "review-draft-close")?;
+        println!(
+            "PASS deleting a code draft can be undone at 125% with its original line and type"
+        );
         println!(
             "PASS private drafts copy, move to an exact line with confirmation, preserve an occupied line, and survive restart"
         );
