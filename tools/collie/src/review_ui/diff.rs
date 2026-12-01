@@ -331,7 +331,48 @@ fn line_number(number: Option<u32>, address: LineAddress, height: f32) -> El {
     )
 }
 
-fn line_content(line: &Line, ink: &str, wrap: bool, syntax: impl Iterator<Item = Span>) -> El {
+/// How a line's text meets the edge of its row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fit {
+    /// Wrapping is on: long lines wrap.
+    Wrap,
+    /// Split layout: each side ends its long lines with "…".
+    Clip,
+    /// Stacked layout without wrapping: lines keep their whole width and the diff scrolls
+    /// sideways to them.
+    Scroll,
+}
+
+fn fit(r: &ReviewState) -> Fit {
+    if r.display.wrap_lines {
+        Fit::Wrap
+    } else if r.split() {
+        Fit::Clip
+    } else {
+        Fit::Scroll
+    }
+}
+
+/// How wide the stacked rows are when the diff scrolls sideways: the file's longest line in
+/// the monospace font, plus the gutters before it.
+fn scroll_width(lines: &[Line]) -> f32 {
+    const GUTTERS: f32 = 160.0;
+    let cell = rune::text::measure("M", &[], crate::ui::mono(), None).0;
+    let longest = lines
+        .iter()
+        .map(|line| line.text.chars().take(8192).count())
+        .max()
+        .unwrap_or(0);
+    longest as f32 * cell + GUTTERS
+}
+
+/// The diff's scroll area, scrolling both ways when `on` (`Fit::Scroll`). Its content then
+/// takes its natural width, which wrapping and "…" need bounded, so only then.
+fn scrolls_sideways(area: El, on: bool) -> El {
+    if on { area.scroll_xy() } else { area }
+}
+
+fn line_content(line: &Line, ink: &str, fit: Fit, syntax: impl Iterator<Item = Span>) -> El {
     let end = line.text.floor_char_boundary(8192);
     let content = if end < line.text.len() {
         format!("{}…", &line.text[..end])
@@ -355,7 +396,11 @@ fn line_content(line: &Line, ink: &str, wrap: bool, syntax: impl Iterator<Item =
         spans.push(Span::new(change.start, change.end.min(end)).bg(color(tint), 0.5));
     }
     let text = text.spans(spans);
-    if wrap { text.wrap() } else { text.truncate() }
+    match fit {
+        Fit::Wrap => text.wrap(),
+        Fit::Clip => text.truncate(),
+        Fit::Scroll => text,
+    }
 }
 
 fn line_background(kind: Kind, highlight: bool) -> &'static str {
@@ -416,7 +461,11 @@ fn split_cell(
     .child(line_content(
         line,
         theme::TEXT,
-        r.display.wrap_lines,
+        if r.display.wrap_lines {
+            Fit::Wrap
+        } else {
+            Fit::Clip
+        },
         r.syntax.spans((r.patch_revision, r.file), index),
     ))
     .children(marks.into_iter().flatten())
@@ -546,26 +595,21 @@ fn line_row(
         } else {
             base
         };
-        base.child(line_content(
-            line,
-            theme::LINK,
-            r.display.wrap_lines,
-            std::iter::empty(),
-        ))
-        .children(
-            (line.kind == Kind::Hunk && address.has_hunk_draft(s, i)).then(|| {
-                chip(
-                    &format!("diff-draft-hunk/{i}"),
-                    "✎",
-                    false,
-                    move |s, tx| {
-                        address.ask_hunk(i, s, tx);
-                    },
-                )
-                .h(20.0)
-                .label("Edit question on this hunk")
-            }),
-        )
+        base.child(line_content(line, theme::LINK, fit(r), std::iter::empty()))
+            .children(
+                (line.kind == Kind::Hunk && address.has_hunk_draft(s, i)).then(|| {
+                    chip(
+                        &format!("diff-draft-hunk/{i}"),
+                        "✎",
+                        false,
+                        move |s, tx| {
+                            address.ask_hunk(i, s, tx);
+                        },
+                    )
+                    .h(20.0)
+                    .label("Edit question on this hunk")
+                }),
+            )
     } else {
         let code = base
             .child(line_number(line.old, address.line(i, true), line_height(r)))
@@ -583,7 +627,7 @@ fn line_row(
             .child(line_content(
                 line,
                 theme::TEXT,
-                r.display.wrap_lines,
+                fit(r),
                 r.syntax.spans((r.patch_revision, r.file), i),
             ))
             .children(question(i))
@@ -1095,6 +1139,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
     let notes = local_comments::marks(r, file);
     let rows = r.patch_rows(file);
     let count = rows.len();
+    let sideways = fit(r) == Fit::Scroll;
     let row_keys = rows.clone();
     let visible_rows = rows.clone();
     let rows_version = rows.clone();
@@ -1214,54 +1259,68 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
         );
     } else {
         detail = detail.child(divider()).child(
-            col()
-                .key(SCROLL)
-                .focusable(true)
-                .label("Diff text")
-                .on_key(patch_key)
-                .grow(1.0)
-                .w_full()
-                .min_h(0.0)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(
-                    col()
-                        .key(DIFF_ROWS)
-                        .w_full()
-                        .growth(GrowthSpec::default())
-                        .virtual_rows(
-                            count,
-                            line_height(r),
-                            move |_: &State, i| {
-                                diff_key(row_keys.row(i).expect("virtual patch row is in bounds"))
-                                    .into()
-                            },
-                            move |s: &State, i| {
-                                line_row(
-                                    s,
-                                    rows.row(i).expect("virtual patch row is in bounds"),
-                                    &marks,
-                                    &drafts,
-                                    &threads,
-                                    &notes,
-                                )
-                            },
-                        )
-                        .virtual_rows_version((
-                            r.patch_revision,
-                            r.file,
-                            r.split(),
-                            r.display.wrap_lines,
-                            r.draft_revision,
-                            r.compact_patch,
-                            rows_version,
+            scrolls_sideways(
+                col()
+                    .key(SCROLL)
+                    .focusable(true)
+                    .label("Diff text")
+                    .on_key(patch_key)
+                    .grow(1.0)
+                    .w_full()
+                    .min_h(0.0)
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    }),
+                sideways,
+            )
+            .child(
+                col()
+                    .key(DIFF_ROWS)
+                    .w_full()
+                    // At least the code column's width, so short lines' rows still
+                    // reach its edge.
+                    .min_w(if sideways {
+                        scroll_width(&file.lines).max(super::sizing::code_column_width(
+                            r,
+                            r.patch_width(),
+                            r.show_file_rail(),
                         ))
-                        .on_visible_rows(move |s: &mut State, visible| {
-                            s.review.visible_rows = visible_rows.visible(visible);
-                            false
-                        }),
-                ),
+                    } else {
+                        0.0
+                    })
+                    .growth(GrowthSpec::default())
+                    .virtual_rows(
+                        count,
+                        line_height(r),
+                        move |_: &State, i| {
+                            diff_key(row_keys.row(i).expect("virtual patch row is in bounds"))
+                                .into()
+                        },
+                        move |s: &State, i| {
+                            line_row(
+                                s,
+                                rows.row(i).expect("virtual patch row is in bounds"),
+                                &marks,
+                                &drafts,
+                                &threads,
+                                &notes,
+                            )
+                        },
+                    )
+                    .virtual_rows_version((
+                        r.patch_revision,
+                        r.file,
+                        r.split(),
+                        r.display.wrap_lines,
+                        r.draft_revision,
+                        r.compact_patch,
+                        rows_version,
+                    ))
+                    .on_visible_rows(move |s: &mut State, visible| {
+                        s.review.visible_rows = visible_rows.visible(visible);
+                        false
+                    }),
+            ),
         );
     }
     let mut layout = row()
