@@ -218,6 +218,75 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
     Ok(())
 }
 
+pub(crate) fn expand_worktree_context(
+    rt: &mut Runtime<State>,
+    dir: &Path,
+    data: &str,
+) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        root: String,
+        file: String,
+        target: Target,
+    }
+    let fixture: Fixture = serde_json::from_str(data)?;
+    wait(rt, |s| s.review.worker.is_some() && s.attention_loaded)?;
+    rt.update(|s, tx| {
+        s.open_local_diff(
+            fixture.target,
+            fixture.root,
+            collie::worktree::DiffScope::Unstaged,
+            Some(fixture.file),
+            tx,
+        );
+    });
+    wait(rt, |s| {
+        s.review.gaps.source_revision().is_some() && s.review.file().is_some()
+    })?;
+    let review = &rt.state.review;
+    let file = review.file;
+    let (index, gap) = review
+        .file()
+        .context("Working-copy file")?
+        .gaps
+        .iter()
+        .copied()
+        .enumerate()
+        .find(|(_, gap)| gap.new_start == gap.old_start + 2 && gap.len.is_some_and(|len| len > 20))
+        .context("Missing unchanged range after a two-line insertion")?;
+    let version = review.gaps.source_revision().unwrap().to_owned();
+    rt.update(|s, tx| {
+        s.review.display.layout = Layout::Split;
+        tx.scroll_key_to(super::diff::gap_key(file, index), 48.0);
+    });
+    step(rt);
+    tap(rt, &format!("review-gap/{file}/{index}/down"))?;
+    let line_visible = |s: &State| {
+        s.review
+            .gaps
+            .line(file, index, false, 0)
+            .is_some_and(|line| {
+                line.old == Some(gap.old_start)
+                    && line.new == Some(gap.new_start)
+                    && line.source_text() == format!("context {:03}", gap.old_start)
+            })
+    };
+    wait(rt, line_visible)?;
+    screenshot(rt, &dir.join("working-context-offset.png"))?;
+    rt.update(|s, _| {
+        s.refresh_patch();
+    });
+    wait(rt, |s| !s.review.pending)?;
+    ensure!(
+        line_visible(&rt.state) && rt.state.review.gaps.source_revision() == Some(version.as_str()),
+        "Refreshing the same snapshot discarded opened worktree context"
+    );
+    println!(
+        "PASS working-copy context uses immutable old lines, offsets both sides, and survives a same-source refresh"
+    );
+    Ok(())
+}
+
 fn tap_patch_file(rt: &mut Runtime<State>, index: usize) -> Result<()> {
     let row = file_key(index);
     if rt.find(&row).is_some() {

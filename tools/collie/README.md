@@ -1328,7 +1328,9 @@ to choose a command, and press **Return**.
 In patches backed by an exact Git range on the Rex host, expand the unchanged
 lines above, between, or below hunks. The gap controls reveal 20 lines from
 either adjacent hunk or all the remaining lines in that gap. Expanded lines
-stay open when you switch files or layouts. For pull requests without a
+stay open when you switch files or layouts. Staged and tracked working-copy
+patches can expand from the original Git blobs used for the patch.
+For pull requests without a
 matching checkout, Review can still show the patch from GitHub.
 When a refresh moves the highlighted code to a unique line on the same side
 of the patch, Review follows it.

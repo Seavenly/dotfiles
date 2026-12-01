@@ -1061,7 +1061,7 @@ fn current_source(s: &State, anchor: &Anchor) -> bool {
         return excerpt.current_report(s, &anchor.path);
     }
     matches!(&s.review.detail, Detail::Diff(diff) if diff.files.iter().any(|file| anchor.matches(file))
-        && anchor.excerpt.as_ref().is_none_or(|excerpt| excerpt.current_code(diff)))
+        && anchor.excerpt.as_ref().is_none_or(|excerpt| excerpt.current_code(diff, s.review.gaps.source_revision())))
 }
 
 fn draft_preview(value: &str, limit: usize) -> String {

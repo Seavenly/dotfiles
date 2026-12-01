@@ -19,6 +19,8 @@ from urllib.request import Request, urlopen
 REPO = "sample/context"
 FILE = "src/café notes.txt"
 TICKET = "X-Collie-Diff-Context"
+OLD_TICKET = "X-Collie-Diff-Old-Context"
+VERSION = "X-Collie-Diff-Context-Revision"
 
 
 def fixture_program(path, source):
@@ -180,10 +182,72 @@ else:
     assert fallback == b"GitHub fallback fixture\n" and TICKET not in headers
     print("PASS exact PR commits, private fetch, bounded context and authenticated GitHub fallback")
 
+    created = json.loads(subprocess.check_output(
+        [real_rex, "--server", str(socket), "api", "call", "session.create", "-"], env=env, text=True,
+        input=json.dumps({"label": "Local context", "initial_windows": [{"layout": {"block": {
+            "flavor": "com.superlogical.terminal.shell", "options": {
+                "shell": "none", "cwd": str(project), "command": ["/bin/cat"],
+            },
+        }}}]}),
+    ))
+    target = {"session": created["session_id"], "block": created["initial_windows"][0]["block_ids"][0]}
+
+    def local_patch(scope, **locators):
+        return read("/v1/worktree/diff?" + urlencode(dict(
+            target, root=str(project), scope=scope, **locators,
+        ), doseq=True))
+
+    staged = lines[:]
+    staged[29] = "exact staged baseline"
+    (project / FILE).write_text("\n".join(staged) + "\n")
+    git(project, "add", "--", FILE)
+    working = staged[:40] + ["first inserted line", "second inserted line"] + staged[40:]
+    working[131] = "last change in the working tree"
+    (project / FILE).write_text("\n".join(working) + "\n")
+    index_before = (project / ".git/index").read_bytes()
+    staged_patch, staged_headers = local_patch("staged")
+    unstaged_patch, working_headers = local_patch("unstaged")
+    assert OLD_TICKET in staged_headers and OLD_TICKET in working_headers, "Tracked patches need an old-source ticket"
+    assert TICKET not in staged_headers and TICKET not in working_headers, "Older clients must keep their existing behavior"
+    assert staged_patch.startswith(b"diff --git ") and b"\x00" not in staged_patch
+    assert unstaged_patch.startswith(b"diff --git ") and b"\x00" not in unstaged_patch
+    assert b"+exact staged baseline" in staged_patch and b"+last change in the working tree" in unstaged_patch
+    assert staged_headers[VERSION] != working_headers[VERSION]
+    assert local_patch("unstaged")[1][VERSION] == working_headers[VERSION]
+    assert (project / ".git/index").read_bytes() == index_before, "Reading context rewrote the index"
+    assert (project / FILE).read_text() == "\n".join(working) + "\n", "Reading context edited the worktree"
+    for scope, expected in (("staged-file", staged_headers), ("unstaged-file", working_headers),
+                            ("staged-files", staged_headers), ("unstaged-files", working_headers)):
+        paths = [FILE, "untouched.txt"] if scope.endswith("-files") else [FILE]
+        assert local_patch(scope, path=paths)[1][VERSION] == expected[VERSION], scope
+    reject(route(source=working_headers[OLD_TICKET], side="new"), 409)
+    reject(route(source=working_headers[OLD_TICKET], path="untouched.txt", side="old"), 409)
+    git(project, "add", "--", FILE)
+    assert context(source=staged_headers[OLD_TICKET], side="old", start=30, end=30)["lines"] == [lines[29]]
+    assert context(source=working_headers[OLD_TICKET], side="old", start=30, end=30)["lines"] == ["exact staged baseline"]
+    (project / FILE).write_text("\n".join(working + ["another working-tree change"]) + "\n")
+    assert local_patch("unstaged")[1][VERSION] != working_headers[VERSION]
+    renamed = "src/moved café notes.txt"
+    git(project, "mv", "--", FILE, renamed)
+    renamed_patch, renamed_headers = local_patch("staged-file", path=renamed, original=FILE)
+    assert b"rename from " in renamed_patch and b"rename to " in renamed_patch
+    renamed_ticket = renamed_headers[OLD_TICKET]
+    assert context(source=renamed_ticket, path=renamed, side="old", start=30, end=30)["lines"] == [lines[29]]
+    reject(route(source=renamed_ticket, path=FILE, side="old"), 409)
+    git(project, "mv", "--", renamed, FILE)
+    print("PASS staged and working-tree gaps pin the original old blobs across index changes")
+
     if binary:
         env.update(COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token),
                    COLLIE_DIFF_CONTEXT_PROOF=f"{REPO}#7")
         subprocess.run([binary, "--proof", screenshots], env=env, timeout=40, check=True)
+        (project / FILE).write_text("\n".join(staged) + "\n")
+        git(project, "add", "--", FILE)
+        (project / FILE).write_text("\n".join(working) + "\n")
+        env.pop("COLLIE_DIFF_CONTEXT_PROOF")
+        env["COLLIE_DIFF_WORKTREE_CONTEXT_PROOF"] = json.dumps(dict(root=str(project), file=FILE, target=target))
+        subprocess.run([binary, "--profile", "worktree-context-fixture", "--proof", screenshots],
+                       env=env, timeout=25, check=True)
 
 
 if __name__ == "__main__":

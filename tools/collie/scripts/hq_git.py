@@ -15,6 +15,7 @@ from hq_review import coordinate, github_remote, pull_timestamp, read_command
 STATUS_BYTES = 2 * 1024 * 1024
 PATCH_BYTES = 8 * 1024 * 1024
 FILE_LIMIT = 120
+PATCH_BLOB_LIMIT = 4096
 BRANCH_LIMIT = 4000
 WORKTREE_LIMIT = 120
 BRANCH_PREFIXES = ("refs/heads/", "refs/remotes/")
@@ -566,7 +567,7 @@ def conflict_patch(command, root, path, side, context):
     return patch.removeprefix(f"* Unmerged path {path}\n")
 
 
-def tracked_patch(command, root, path, original, staged, context):
+def tracked_patch(command, root, path, original, staged, context, old_blobs=None):
     candidates = [path, original] if original is not None and original != path else [path]
     status = parse_status(file_status(command, root, *candidates))
     change = next((row for row in status["files"] if row["path"] == path and row["kind"] == "tracked"), None)
@@ -582,7 +583,7 @@ def tracked_patch(command, root, path, original, staged, context):
     else:
         paths = [path]
     options = ["--cached"] if staged else []
-    return diff_patch(command, root, options, context, [], paths)
+    return diff_patch(command, root, options, context, [], paths, old_blobs=old_blobs)
 
 
 def rename_pairs(command, root, options, revisions):
@@ -602,10 +603,48 @@ def rename_pair(command, root, path, options, revisions):
     return next((list(pair) for pair in rename_pairs(command, root, options, revisions) if path in pair), None)
 
 
-def diff_patch(command, root, options, context, revisions, paths):
-    return read_git(command, root, ["--literal-pathspecs", "diff", *options, *PATCH_FORMAT, *context,
-                                    "--find-renames", "--diff-filter=ACDMRT", *revisions, "--", *paths],
-                    PATCH_BYTES, 8)
+def split_blob_patch(output, old_blobs):
+    raw, separator, patch = output.partition("\x00\x00")
+    if not separator:
+        if "\x00" in output:
+            raise ValueError("Git returned incomplete patch metadata.")
+        return output
+    if len(raw.encode("utf-8")) > STATUS_BYTES:
+        return patch
+    fields = iter(raw.split("\x00"))
+    blobs = {}
+    for header in fields:
+        parts = header.split()
+        if len(parts) != 5 or not parts[0].startswith(":"):
+            return patch
+        old_mode, _, revision, _, status = parts
+        original = next(fields, None)
+        path = next(fields, None) if status[0] in "RC" else original
+        if not original or not path:
+            return patch
+        if (old_mode in (":100644", ":100755") and REVISION.fullmatch(revision)
+                and revision.strip("0") and "\ufffd" not in path):
+            if path in blobs or len(blobs) >= PATCH_BLOB_LIMIT:
+                return patch
+            blobs[path] = revision
+    old_blobs.update(blobs)
+    return patch
+
+
+def diff_patch(command, root, options, context, revisions, paths, *, old_blobs=None):
+    # One Git invocation keeps the old blob IDs tied to the exact patch, even if
+    # another process stages or edits files immediately afterward.
+    raw = ["--patch-with-raw", "-z", "--no-abbrev"] if old_blobs is not None else []
+    output = read_git(command, root, ["--literal-pathspecs", "diff", *options, *PATCH_FORMAT,
+                                      *context, *raw, "--find-renames", "--diff-filter=ACDMRT",
+                                      *revisions, "--", *paths],
+                      PATCH_BYTES + (STATUS_BYTES if raw else 0), 8)
+    if old_blobs is None:
+        return output
+    patch = split_blob_patch(output, old_blobs)
+    if len(patch.encode("utf-8")) > PATCH_BYTES:
+        raise ValueError("Decoded diff exceeds 8 MiB.")
+    return patch
 
 
 def require_pinned_commits(base, head):
@@ -669,7 +708,7 @@ def untracked_report_patch(command, root, paths):
     return "".join(parts)
 
 
-def report_patch(command, root, scope, paths, reference, head, context):
+def report_patch(command, root, scope, paths, reference, head, context, old_blobs=None):
     paths = report_paths(paths)
     if scope == "untracked-files":
         return untracked_report_patch(command, root, paths)
@@ -690,13 +729,13 @@ def report_patch(command, root, scope, paths, reference, head, context):
                 selected.update((old, new))
     if not selected:
         return ""
-    return diff_patch(command, root, options, context, revisions, sorted(selected))
+    return diff_patch(command, root, options, context, revisions, sorted(selected), old_blobs=old_blobs)
 
 
 REPORT_PATCH_SCOPES = ("staged-files", "unstaged-files", "untracked-files", "committed-files")
 
 def read_patch(directory, git, expected, scope, reference=None, path=None, side=None, context=None, original=None,
-               *, head=None, topic=None, pinned_base=None, paths=()):
+               *, head=None, topic=None, pinned_base=None, paths=(), old_blobs=None):
     if scope not in ("staged", "unstaged", "branch", "branch-pair", "untracked", "conflict", "staged-file",
                      "unstaged-file", "committed-file", *REPORT_PATCH_SCOPES):
         raise ValueError("Choose staged, unstaged, committed branch changes, or a file to review.")
@@ -705,10 +744,11 @@ def read_patch(directory, git, expected, scope, reference=None, path=None, side=
         raise ValueError("Choose 0 to 80 unchanged lines of Git context.")
     context = [f"--unified={int(context)}"] if context is not None else []
     compare_branches = scope in ("branch", "branch-pair")
-    command = git_command(git, fixed_objects=compare_branches or scope in ("committed-file", "committed-files"))
+    command = git_command(git, fixed_objects=old_blobs is not None or compare_branches
+                          or scope in ("committed-file", "committed-files"))
     root = required_checkout(command, directory, expected)
     if scope in REPORT_PATCH_SCOPES:
-        return report_patch(command, root, scope, paths, reference, head, context), None
+        return report_patch(command, root, scope, paths, reference, head, context, old_blobs), None
     if scope == "untracked":
         return untracked_patch(command, root, path), None
     if scope == "conflict":
@@ -716,7 +756,7 @@ def read_patch(directory, git, expected, scope, reference=None, path=None, side=
     if scope == "committed-file":
         return pinned_file_patch(command, root, reference, head, path, context), None
     if scope in ("staged-file", "unstaged-file"):
-        return tracked_patch(command, root, path, original, scope == "staged-file", context), None
+        return tracked_patch(command, root, path, original, scope == "staged-file", context, old_blobs), None
     revisions, pinned = [], None
     if compare_branches:
         if pinned_base is None and head is None:
@@ -730,4 +770,4 @@ def read_patch(directory, git, expected, scope, reference=None, path=None, side=
         pinned = (pinned_base, head)
         revisions = [f"{revision}^{{commit}}" for revision in pinned]
     options = ["--cached"] if scope == "staged" else []
-    return diff_patch(command, root, options, context, revisions, []), pinned
+    return diff_patch(command, root, options, context, revisions, [], old_blobs=old_blobs), pinned

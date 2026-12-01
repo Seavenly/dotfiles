@@ -749,6 +749,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     if let Ok(key) = std::env::var("COLLIE_DIFF_CONTEXT_PROOF") {
         return crate::review_ui::proof::expand_context(&mut rt, dir, &key);
     }
+    if let Ok(fixture) = std::env::var("COLLIE_DIFF_WORKTREE_CONTEXT_PROOF") {
+        return crate::review_ui::proof::expand_worktree_context(&mut rt, dir, &fixture);
+    }
     if std::env::var_os("COLLIE_REVIEW_QUEUE_PROOF").is_some() {
         return crate::review_ui::proof::large_queue(&mut rt, dir);
     }

@@ -233,7 +233,13 @@ pub fn commit_id(value: &str) -> bool {
 pub struct LoadedPatch {
     pub diff: Diff,
     pub local_range: Option<PinnedRange>,
-    pub context_ticket: Option<String>,
+    pub context_source: Option<DiffContextSource>,
+}
+
+pub struct DiffContextSource {
+    pub ticket: String,
+    pub old: bool,
+    pub revision: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1209,12 +1215,22 @@ fn read_patch(response: Response<ureq::Body>) -> Result<LoadedPatch> {
         }
         _ => bail!("HQ returned an incomplete Git commit range."),
     };
-    let context_ticket = response
-        .headers()
-        .get("x-collie-diff-context")
-        .and_then(|value| value.to_str().ok())
-        .filter(|value| value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .map(str::to_owned);
+    let context_header = |name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .map(str::to_owned)
+    };
+    let context_source = context_header("x-collie-diff-context")
+        .map(|ticket| (ticket, false))
+        .or_else(|| context_header("x-collie-diff-old-context").map(|ticket| (ticket, true)))
+        .map(|(ticket, old)| DiffContextSource {
+            ticket,
+            old,
+            revision: context_header("x-collie-diff-context-revision"),
+        });
     let patch = response
         .body_mut()
         .with_config()
@@ -1223,7 +1239,7 @@ fn read_patch(response: Response<ureq::Body>) -> Result<LoadedPatch> {
     Ok(LoadedPatch {
         diff: Diff::parse(&patch)?,
         local_range,
-        context_ticket,
+        context_source,
     })
 }
 

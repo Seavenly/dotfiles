@@ -2706,7 +2706,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as error:
                 self.send_json({"message": str(error)}, status=409)
             else:
-                headers = [(hq_diff_context.HEADER, self.server.diff_context.register(source))] if source else ()
+                headers = self.server.diff_context.headers(source)
                 self.respond("text/plain; charset=utf-8", len(patch), headers=headers)
                 self.wfile.write(patch)
         else:
@@ -2739,17 +2739,22 @@ class Handler(BaseHTTPRequestHandler):
             if patch:
                 root = query.get("root", [None])[0]
                 scope = query.get("scope", [None])[0]
+                old_blobs = {} if scope in ("staged", "unstaged", "staged-file", "unstaged-file",
+                                            "staged-files", "unstaged-files") else None
                 value, pinned = hq_git.read_patch(
                     path, git, root, scope, query.get("base", [None])[0],
                     query.get("path", [None])[0], query.get("side", [None])[0],
                     query.get("context", [None])[0], query.get("original", [None])[0],
                     head=query.get("head", [None])[0], topic=query.get("topic", [None])[0],
                     pinned_base=query.get("merge_base", [None])[0], paths=query.get("path", []),
+                    old_blobs=old_blobs,
                 )
                 revisions = pinned
                 if scope in ("committed-file", "committed-files"):
                     revisions = (query.get("base", [None])[0], query.get("head", [None])[0])
                 source = hq_diff_context.Source.committed(root, git, *revisions) if revisions and value else None
+                if source is None and old_blobs and value:
+                    source = hq_diff_context.OldBlobs(str(Path(root).resolve()), git, old_blobs)
             else:
                 value = hq_git.read_worktree(
                     path, git, include_branches=query.get("branches", ["0"])[0] == "1",
@@ -2766,8 +2771,7 @@ class Handler(BaseHTTPRequestHandler):
                 # Older apps read the X-Rune names; send both until they are gone.
                 headers = [header for prefix in ("X-Collie-Git", "X-Rune-Git")
                            for header in zip((f"{prefix}-Base", f"{prefix}-Head"), pinned)] if pinned else []
-                if source is not None:
-                    headers.append((hq_diff_context.HEADER, self.server.diff_context.register(source)))
+                headers.extend(self.server.diff_context.headers(source))
                 self.respond("text/plain; charset=utf-8", len(body), headers=headers)
                 self.wfile.write(body)
             else:

@@ -1,6 +1,7 @@
 """Read unchanged text from the immutable commits behind an open Review patch."""
 from collections import OrderedDict
 from dataclasses import dataclass
+from hashlib import blake2s
 import json
 import os
 import re
@@ -13,6 +14,8 @@ from hq_review import read_command
 
 
 HEADER = "X-Collie-Diff-Context"
+OLD_HEADER = "X-Collie-Diff-Old-Context"
+REVISION_HEADER = "X-Collie-Diff-Context-Revision"
 MAX_SOURCES = 128
 MAX_LINES = 8192
 MAX_REPLY = 2 * 1024 * 1024
@@ -21,10 +24,14 @@ MAX_BLOB = 8 * 1024 * 1024
 
 @dataclass(frozen=True)
 class Source:
+    ticket_header = HEADER
     root: str
     git: str
     base: str
     head: str
+
+    def revision(self):
+        return blake2s(f"{self.base}:{self.head}".encode("ascii"), digest_size=16).hexdigest()
 
     @classmethod
     def committed(cls, directory, git, base, head):
@@ -35,11 +42,9 @@ class Source:
 
     def read(self, path, side, start, end, take):
         hq_git.relative_file(path)
-        if side not in ("old", "new") or take not in ("first", "last", "all"):
-            raise ValueError("Choose a side and direction for unchanged lines.")
-        start, end = line_number(start), line_number(end) if end is not None else None
-        if end is not None and end < start:
-            raise ValueError("Choose an ordered range of unchanged lines.")
+        if side not in ("old", "new"):
+            raise ValueError("Choose a side for unchanged lines.")
+        start, end = context_range(start, end, take)
         command = hq_git.git_command(self.git, fixed_objects=True)
         revisions = [self.base, self.head]
         changed = hq_git.read_git(
@@ -54,31 +59,68 @@ class Source:
         text = hq_git.read_git(
             command, self.root, ["cat-file", "blob", f"{revision}:{path}"], MAX_BLOB, 3,
         )
-        if "\x00" in text:
-            raise ValueError("Unchanged lines are unavailable for binary files.")
-        lines = text.removesuffix("\n").split("\n") if text else []
-        last = min(end or len(lines), len(lines))
-        count = 20 if take != "all" else MAX_LINES
-        first = min(start, last + 1) if take != "last" else max(min(start, last + 1), last - count + 1)
-        if take != "last":
-            last = min(last, first + count - 1)
-        selected = lines[first - 1:last]
-        # JSON may enlarge byte-heavy lines. Cap the encoded response and keep the
-        # endpoint contiguous for both directions.
-        budget = MAX_REPLY - 256
-        ordered = reversed(selected) if take == "last" else iter(selected)
-        accepted = []
-        for line in ordered:
-            budget -= len(json.dumps(line)) + 2
-            if budget < 0:
-                break
-            accepted.append(line)
-        if selected and not accepted:
-            raise ValueError("An unchanged line is too large to display.")
-        if take == "last":
-            first = last + 1 - len(accepted)
-            accepted.reverse()
-        return {"start": first, "total": len(lines), "lines": accepted}
+        return context_lines(text, start, end, take)
+
+
+@dataclass(frozen=True)
+class OldBlobs:
+    ticket_header = OLD_HEADER
+    root: str
+    git: str
+    blobs: dict
+
+    def revision(self):
+        stamp = json.dumps(sorted(self.blobs.items()), ensure_ascii=True, separators=(",", ":"))
+        return blake2s(stamp.encode("ascii"), digest_size=16).hexdigest()
+
+    def read(self, path, side, start, end, take):
+        hq_git.relative_file(path)
+        if side != "old":
+            raise ValueError("Use the old side to read unchanged lines in this working-copy patch.")
+        start, end = context_range(start, end, take)
+        revision = self.blobs.get(path)
+        if revision is None:
+            raise ValueError("This file has no recorded unchanged source in the open patch.")
+        text = hq_git.read_git(hq_git.git_command(self.git, fixed_objects=True), self.root,
+                               ["cat-file", "blob", revision], MAX_BLOB, 3)
+        return context_lines(text, start, end, take)
+
+
+def context_range(start, end, take):
+    if take not in ("first", "last", "all"):
+        raise ValueError("Choose a direction for unchanged lines.")
+    start, end = line_number(start), line_number(end) if end is not None else None
+    if end is not None and end < start:
+        raise ValueError("Choose an ordered range of unchanged lines.")
+    return start, end
+
+
+def context_lines(text, start, end, take):
+    if "\x00" in text:
+        raise ValueError("Unchanged lines are unavailable for binary files.")
+    lines = text.removesuffix("\n").split("\n") if text else []
+    last = min(end or len(lines), len(lines))
+    count = 20 if take != "all" else MAX_LINES
+    first = min(start, last + 1) if take != "last" else max(min(start, last + 1), last - count + 1)
+    if take != "last":
+        last = min(last, first + count - 1)
+    selected = lines[first - 1:last]
+    # JSON may enlarge byte-heavy lines. Cap the encoded response and keep the
+    # endpoint contiguous for both directions.
+    budget = MAX_REPLY - 256
+    ordered = reversed(selected) if take == "last" else iter(selected)
+    accepted = []
+    for line in ordered:
+        budget -= len(json.dumps(line)) + 2
+        if budget < 0:
+            break
+        accepted.append(line)
+    if selected and not accepted:
+        raise ValueError("An unchanged line is too large to display.")
+    if take == "last":
+        first = last + 1 - len(accepted)
+        accepted.reverse()
+    return {"start": first, "total": len(lines), "lines": accepted}
 
 
 def line_number(value):
@@ -100,6 +142,11 @@ class Sources:
             if len(self.sources) > MAX_SOURCES:
                 self.sources.popitem(last=False)
         return ticket
+
+    def headers(self, source):
+        if source is None:
+            return []
+        return [(source.ticket_header, self.register(source)), (REVISION_HEADER, source.revision())]
 
     def read(self, ticket, *args):
         with self.lock:

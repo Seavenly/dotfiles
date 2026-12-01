@@ -20,6 +20,8 @@ pub(crate) enum Excerpt {
         end: Option<LineCitation>,
         bytes: [usize; 2],
         files: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context_revision: Option<String>,
     },
     Report {
         text: String,
@@ -79,16 +81,24 @@ impl Excerpt {
         }
     }
 
-    pub(super) fn current_code(&self, patch: &Diff) -> bool {
-        let Self::Code { files, .. } = self else {
+    pub(super) fn current_code(&self, patch: &Diff, revision: Option<&str>) -> bool {
+        let Self::Code {
+            files,
+            context_revision,
+            ..
+        } = self
+        else {
             return false;
         };
-        files.iter().all(|(path, signature)| {
-            patch
-                .files
-                .iter()
-                .any(|file| &file.path == path && &file.signature == signature)
-        })
+        context_revision
+            .as_deref()
+            .is_none_or(|saved| Some(saved) == revision)
+            && files.iter().all(|(path, signature)| {
+                patch
+                    .files
+                    .iter()
+                    .any(|file| &file.path == path && &file.signature == signature)
+            })
     }
 
     #[cfg(target_os = "macos")]
@@ -197,21 +207,29 @@ pub(in crate::review_ui) fn code_selection(s: &State, selection: &TextSelection)
         .iter()
         .filter(|text| text.is_selected())
         .filter_map(|text| {
-            let (line, file, _) = citation(s, text.key()?)?;
-            Some((line, file, text.range(), text.text()))
+            let key = text.key()?;
+            let (line, file, _) = citation(s, key)?;
+            Some((
+                line,
+                file,
+                text.range(),
+                text.text(),
+                key.starts_with("diff-context-code/"),
+            ))
         });
-    let (first, file, first_range, text) = excerpts.next()?;
+    let (first, file, first_range, text, mut includes_context) = excerpts.next()?;
     let signature = file.signature.clone();
     let mut files = BTreeMap::from([(file.path.clone(), signature.clone())]);
     let mut quote = text.to_owned();
     let mut end = None;
     let mut last_byte = first_range.end;
     let mut truncated = selection.truncated();
-    for (line, file, range, text) in excerpts {
+    for (line, file, range, text, context) in excerpts {
         if quote.len() > MAX_EXCERPT {
             truncated = true;
             break;
         }
+        includes_context |= context;
         files
             .entry(file.path.clone())
             .or_insert_with(|| file.signature.clone());
@@ -233,6 +251,10 @@ pub(in crate::review_ui) fn code_selection(s: &State, selection: &TextSelection)
             end,
             bytes: [first_range.start, last_byte],
             files,
+            context_revision: includes_context
+                .then(|| r.gaps.source_revision())
+                .flatten()
+                .map(str::to_owned),
         }),
     })
 }

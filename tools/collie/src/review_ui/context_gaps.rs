@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use collie::{
-    review::{Action, ContextLines, ContextRequest, ContextTake},
+    review::{Action, ContextLines, ContextRequest, ContextTake, DiffContextSource},
     review_diff::{FileDiff, Gap, Line},
 };
 use rune::Tx;
@@ -14,7 +14,7 @@ const MAX_OPEN_LINES: usize = 64_000;
 
 #[derive(Default)]
 pub(super) struct ContextGaps {
-    ticket: Option<String>,
+    source: Option<DiffContextSource>,
     expanded: HashMap<(usize, usize), Expanded>,
     longest: HashMap<usize, usize>,
     pending: Option<Pending>,
@@ -36,6 +36,7 @@ struct Pending {
     file: usize,
     gap: usize,
     take: ContextTake,
+    old: bool,
     reveal_line: Option<u32>,
 }
 
@@ -48,12 +49,18 @@ pub(super) struct Rows {
 }
 
 impl ContextGaps {
-    pub fn set_ticket(&mut self, ticket: Option<String>) {
-        self.pending = None;
-        if self.enabled() != ticket.is_some() {
-            self.revision = self.revision.wrapping_add(1);
+    pub fn set_source(&mut self, source: Option<DiffContextSource>) {
+        let same = match (&self.source, &source) {
+            (Some(old), Some(new)) => old.old == new.old && old.revision == new.revision,
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            self.pending = None;
+        } else {
+            self.reset();
         }
-        self.ticket = ticket;
+        self.source = source;
     }
 
     pub fn interrupted(&mut self) {
@@ -70,7 +77,11 @@ impl ContextGaps {
     }
 
     pub fn enabled(&self) -> bool {
-        self.ticket.is_some()
+        self.source.is_some()
+    }
+
+    pub fn source_revision(&self) -> Option<&str> {
+        self.source.as_ref()?.revision.as_deref()
     }
 
     pub fn revision(&self) -> u64 {
@@ -142,7 +153,7 @@ fn request_lines(
     reveal_line: Option<u32>,
 ) {
     let r = &mut s.review;
-    let (Detail::Diff(diff), Some(worker), Some(ticket)) = (&r.detail, &r.worker, &r.gaps.ticket)
+    let (Detail::Diff(diff), Some(worker), Some(source)) = (&r.detail, &r.worker, &r.gaps.source)
     else {
         return;
     };
@@ -156,15 +167,16 @@ fn request_lines(
     if rows.hidden == Some(0) || r.gaps.pending.is_some() {
         return;
     }
-    let start = spec.new_start + rows.front as u32;
+    let old = source.old;
+    let start = (if old { spec.old_start } else { spec.new_start }) + rows.front as u32;
     let end = rows.hidden.map(|count| start + count - 1);
     let serial = r.gaps.serial.wrapping_add(1);
     let result = worker.send(Action::Context(
         serial,
         ContextRequest {
-            ticket: ticket.clone(),
+            ticket: source.ticket.clone(),
             path: file.path.clone(),
-            old: false,
+            old,
             start,
             end,
             take,
@@ -178,6 +190,7 @@ fn request_lines(
                 file: file_index,
                 gap,
                 take,
+                old,
                 reveal_line,
             });
             r.message = None;
@@ -231,6 +244,7 @@ pub(super) fn receive(
         file,
         gap,
         take,
+        old,
         reveal_line,
     }) = r.gaps.pending.take()
     else {
@@ -264,9 +278,12 @@ pub(super) fn receive(
     r.gaps.bytes += bytes;
     r.gaps.revision = r.gaps.revision.wrapping_add(1);
     let expanded = r.gaps.expanded.entry((file, gap)).or_default();
+    let source_start = if old { spec.old_start } else { spec.new_start };
+    let start_offset = reply.start.saturating_sub(source_start);
+    let new_start = spec.new_start + start_offset;
     expanded.len = Some(
         spec.len
-            .unwrap_or_else(|| (reply.total + 1).saturating_sub(spec.new_start)),
+            .unwrap_or_else(|| (reply.total + 1).saturating_sub(source_start)),
     );
     let old_front = expanded.front.len();
     let mut lines = reply
@@ -274,8 +291,8 @@ pub(super) fn receive(
         .iter()
         .enumerate()
         .map(|(index, text)| {
-            let new = reply.start + index as u32;
-            let old = spec.old_start + (new - spec.new_start);
+            let new = new_start + index as u32;
+            let old = spec.old_start + start_offset + index as u32;
             Line::unchanged(old, new, text)
         })
         .collect::<Vec<_>>();
@@ -305,7 +322,7 @@ pub(super) fn receive(
                 file,
                 gap,
                 if take == ContextTake::Last {
-                    reply.start
+                    new_start
                 } else {
                     spec.new_start + old_front as u32
                 },

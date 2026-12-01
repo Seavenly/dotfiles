@@ -2582,7 +2582,7 @@ impl State {
                     match result {
                         Ok(patch) => {
                             self.review.local_range = patch.local_range;
-                            self.review.gaps.set_ticket(patch.context_ticket);
+                            self.review.gaps.set_source(patch.context_source);
                             self.load_diff(patch.diff, tx);
                             if browse_files && !files::open(self) {
                                 files::toggle(self, tx);
