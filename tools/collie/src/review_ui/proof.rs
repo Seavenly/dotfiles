@@ -2433,9 +2433,17 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     const PR: &str = "sample/alpha#10";
     wait(rt, |s| {
         s.review.selection_key() == Some(PR)
+            && s.review.file().is_some_and(|file| {
+                file.path == "changes/file-1199.txt"
+                    && s.review
+                        .highlight
+                        .and_then(|index| file.lines.get(index))
+                        .is_some_and(|line| line.source_text().contains("Unique file content 1199"))
+            })
             && s.review_agent_route()
                 .is_some_and(|route| &route.target == original)
-    })?;
+    })
+    .context("The exact question, linked line and live owner should be ready")?;
     let stale = rt
         .state
         .review_agent_route()
@@ -2625,8 +2633,11 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         step(rt);
     }
     ensure!(
-        visible_file(rt),
-        "Widening Review did not reveal the active file in the automatic rail"
+        visible_file(rt)
+            && rt.state.review.file().is_some_and(|file| {
+                file.path == "changes/file-1199.txt" && rt.state.review.highlight.is_some()
+            }),
+        "Widening Review lost the exact highlighted line or failed to reveal its file in the rail"
     );
     wait(rt, |s| {
         s.attention.notifications.iter().any(|event| {

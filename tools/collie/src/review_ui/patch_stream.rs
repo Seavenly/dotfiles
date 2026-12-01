@@ -83,9 +83,26 @@ impl Stream {
 
     pub(super) fn visible(&self, range: Range<usize>) -> Option<(usize, Range<usize>)> {
         let section = self.section(range.start)?;
+        Some((section.file, Self::visible_in(section, range)))
+    }
+
+    pub(super) fn visible_file(&self, file: usize, range: Range<usize>) -> Option<Range<usize>> {
+        let index = self
+            .files
+            .binary_search_by_key(&file, |rows| rows.file)
+            .ok()?;
+        let section = &self.files[index];
+        let next = self
+            .files
+            .get(index + 1)
+            .map_or(self.len, |rows| rows.header);
+        (range.start < next && section.header < range.end).then(|| Self::visible_in(section, range))
+    }
+
+    fn visible_in(section: &FileRows, range: Range<usize>) -> Range<usize> {
         let start = section.header + 1;
         let local = range.start.saturating_sub(start)..range.end.saturating_sub(start);
-        Some((section.file, section.rows.visible(local)))
+        section.rows.visible(local)
     }
 }
 

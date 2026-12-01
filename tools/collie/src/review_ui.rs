@@ -1311,6 +1311,7 @@ impl State {
         self.review.worktree_actions.dismiss();
         self.review.queue_size.cancel();
         self.review.file_rail_size.cancel();
+        self.review.patch_scroll_height = 0.0;
         self.review.companion_size.cancel();
         self.review.agent_split.cancel();
         self.review.tuicr_split.cancel();
@@ -1911,6 +1912,7 @@ impl State {
         self.review.parked_tuicr_pin = None;
         self.review.show_agent_picker = false;
         self.review.file_rail_size.cancel();
+        self.review.patch_scroll_height = 0.0;
         self.review.companion_size.cancel();
         self.review.agent_split.cancel();
         self.review.tuicr_split.cancel();

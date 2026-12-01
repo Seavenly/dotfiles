@@ -1149,6 +1149,10 @@ fn diff_files(s: &State, diff: &Diff) -> El {
                 .key(FILE_SCROLL)
                 .grow(1.0)
                 .min_h(0.0)
+                .on_mount(|s: &mut State, tx| {
+                    s.review.reveal_file(tx);
+                    tx.live_only();
+                })
                 .on_layout_tx(|s: &mut State, [_, _, _, height], tx| {
                     let height = height.round() as u16;
                     if height > 0 && height != s.review.file_rail_height {
@@ -1247,6 +1251,7 @@ fn file_header(s: &State, index: usize) -> El {
 fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
     let r = &s.review;
     let revision = r.patch_revision;
+    let split = r.split();
     let sideways = fit(r) == Fit::Scroll;
     let cell = if sideways {
         rune::text::measure("M", &[], crate::ui::mono(), None).0
@@ -1281,12 +1286,17 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
             .w_full()
             .min_h(0.0)
             .on_layout_tx(|s: &mut State, [_, _, _, height], tx| {
-                if (s.review.patch_scroll_height - height).abs() < 1.0 {
+                let previous = s.review.patch_scroll_height;
+                if height <= 0.0 || (previous - height).abs() < 1.0 {
                     tx.live_only();
                 } else {
                     s.review.patch_scroll_height = height;
                     if !s.review.has_continuous_files() {
                         tx.live_only();
+                    } else if previous == 0.0 {
+                        // A jump near the end may have been clamped before the tail was sized.
+                        let top = s.review.top_patch_line();
+                        s.review.keep_patch_position(top, tx);
                     }
                 }
             })
@@ -1366,13 +1376,24 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
                 )
                 .virtual_rows_version(version)
                 .on_visible_rows(move |s: &mut State, rows| {
-                    if s.review.patch_revision != revision {
+                    let r = &mut s.review;
+                    if r.patch_revision != revision
+                        || r.patch_scroll_height == 0.0
+                        || r.split() != split
+                    {
                         return false;
+                    }
+                    // A resize can put the preceding file just above the highlighted line.
+                    if let Some((file, line)) = r.file().zip(r.highlight)
+                        && let Some(visible) = visibility.visible_file(r.file, rows.clone())
+                        && visible.contains(&file.row(line, split))
+                    {
+                        return r.update_viewport_file(r.file, visible);
                     }
                     let Some((file, visible)) = visibility.visible(rows) else {
                         return false;
                     };
-                    s.review.update_viewport_file(file, visible)
+                    r.update_viewport_file(file, visible)
                 }),
         ),
     )
