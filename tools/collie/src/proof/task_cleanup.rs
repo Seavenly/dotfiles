@@ -9,8 +9,8 @@ use rune::{Key, Runtime};
 use serde::Deserialize;
 
 use super::{
-    laptop_scale, screenshot, select_inspector_panel, step, tap, tap_terminal_action,
-    terminal_prefix_chord, visible_controls, wait,
+    focused, laptop_scale, return_on, screenshot, select_inspector_panel, step, tap,
+    tap_terminal_action, terminal_prefix_chord, visible_controls, wait,
 };
 use crate::{State, ui};
 
@@ -184,8 +184,30 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
         rt.find("cleanup-step/4").is_some(),
         "The five scoped steps should be listed."
     );
-    rt.key(Key::Escape.into());
+    let row_checked = |rt: &Runtime<State>| -> Result<bool> {
+        let nodes = rt.elements();
+        let row = nodes
+            .iter()
+            .find(|node| node.key.as_deref() == Some("cleanup-step/0"))
+            .context("The optional wait cleanup row should be visible")?;
+        let prefix = format!("{}/", row.path);
+        Ok(nodes
+            .iter()
+            .any(|node| node.path.starts_with(&prefix) && node.text.as_deref() == Some("✓")))
+    };
+    let initial_check = row_checked(rt)?;
+    return_on(rt, "cleanup-step/0")?;
+    ensure!(
+        crate::task_cleanup_ui::review_ready(&rt.state) && row_checked(rt)? != initial_check,
+        "Return on a checkbox should toggle only that step and leave cleanup pending"
+    );
+    rt.key(Key::Down.into());
     step(rt);
+    ensure!(
+        focused(rt, "cleanup-step/2"),
+        "Down should skip the required stop step"
+    );
+    return_on(rt, "cleanup-cancel")?;
     ensure!(
         rt.find("cleanup-dialog").is_none()
             && ui::terminal_for(&rt.state, &target).is_some()
@@ -200,7 +222,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
         rt.find("cleanup-confirm").is_none() && rt.find("cleanup-refresh").is_some(),
         "A changed plan should offer a fresh preview before it can be confirmed again"
     );
-    tap(rt, "cleanup-refresh")?;
+    return_on(rt, "cleanup-refresh")?;
     wait(rt, crate::task_cleanup_ui::review_ready)?;
     ensure!(
         rt.elements().iter().any(|node| node
@@ -258,7 +280,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
             "Y should confirm the exact step."
         );
     }
-    tap(rt, "cleanup-confirm")?;
+    return_on(rt, "cleanup-confirm")?;
     wait(rt, crate::task_cleanup_ui::finished).context("The server did not finish cleanup")?;
     screenshot(rt, &dir.join("cleanup-result.png"))?;
     ensure!(
@@ -488,13 +510,13 @@ pub(super) fn retained_folder(rt: &mut Runtime<State>, dir: &Path, fixture: &str
     wait(rt, crate::task_cleanup_ui::history_ready)?;
     visible_controls(rt, &["cleanup-copy-folder/0", "cleanup-open-folder/0"])?;
     screenshot(rt, &dir.join("archived-worktree-retained.png"))?;
-    tap(rt, "cleanup-copy-folder/0")?;
+    return_on(rt, "cleanup-copy-folder/0")?;
     ensure!(
         clipboard.text().as_deref() == Some(&folder),
         "Copy must use the actual retained folder"
     );
     let previous = rt.state.snapshot.selected.clone();
-    tap(rt, "cleanup-open-folder/0")?;
+    return_on(rt, "cleanup-open-folder/0")?;
     wait(rt, |s| {
         s.snapshot.selected.as_ref().is_some_and(|target| {
             Some(target) != previous.as_ref() && s.working_directory(target) == Some(&folder)

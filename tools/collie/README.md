@@ -392,6 +392,8 @@ the connection indicator. Repeated failures show **HQ recovering**.
    terminals, waiting notes, local tuicr reviews, and linked worktrees on the
    Rex host. Press **Shift-X** from a focused task row, or **Ctrl-A** then
    **Shift-X** in the terminal with the prefix enabled, to open that preview.
+   Use **Up/Down** to move between optional steps and **Return** or **Space** to
+   toggle the focused step. Tab to **Close task** to confirm from the keyboard.
    On Linux, the preview also lists identified detached descendants of those
    terminals. If one stays alive after a graceful stop, its checkout stays in place.
    The preview keeps protected worktrees and gives a reason for each one,

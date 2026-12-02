@@ -299,7 +299,7 @@ fn restore_focus(s: &mut State, tx: &mut Tx) {
     } else {
         "new-terminal"
     };
-    tx.focus_when_shown(focus, false);
+    tx.focus_when_shown(focus, tx.by_keys());
 }
 
 fn current_target(s: &State, dialog: &Dialog) -> bool {
@@ -554,13 +554,17 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     false
 }
 
+fn selectable(step: &Step) -> bool {
+    step.available && !step.kind.required()
+}
+
 fn toggle(dialog: &mut Dialog, index: usize) {
     let Some(step) = dialog.plan.as_ref().and_then(|plan| plan.steps.get(index)) else {
         return;
     };
     dialog.armed = None;
     dialog.cursor = index;
-    if dialog.error.is_some() || step.kind.required() || !step.available {
+    if dialog.error.is_some() || !selectable(step) {
         return;
     }
     if step.confirmation && !dialog.selected[index] {
@@ -595,38 +599,48 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    if dialog.phase.busy() {
+    if dialog.phase.busy() && dialog.error.is_none() {
         return true;
     }
-    if event.key == Key::Enter && tx.focused() != Some(CANCEL) {
-        if matches!(dialog.phase, Phase::Finished(_) | Phase::History(_)) {
-            restore_focus(s, tx);
-        } else if !tx.key_repeat() {
-            start(s, tx);
-        }
-        return true;
-    }
-    if !matches!(dialog.phase, Phase::Review) || dialog.selected.is_empty() {
+    let Some(plan) = dialog
+        .plan
+        .as_ref()
+        .filter(|_| matches!(dialog.phase, Phase::Review) && dialog.error.is_none())
+    else {
         return false;
-    }
-    match &event.key {
-        Key::Up => dialog.cursor = dialog.cursor.saturating_sub(1),
-        Key::Down => dialog.cursor = (dialog.cursor + 1).min(dialog.selected.len() - 1),
-        Key::Text(value) if value == "k" => dialog.cursor = dialog.cursor.saturating_sub(1),
-        Key::Text(value) if value == "j" => {
-            dialog.cursor = (dialog.cursor + 1).min(dialog.selected.len() - 1);
-        }
-        Key::Text(value) if value == " " => {
-            if !tx.key_repeat() {
-                toggle(dialog, dialog.cursor);
-            }
-            return true;
-        }
+    };
+    let forward = match &event.key {
+        Key::Down => true,
+        Key::Up => false,
+        Key::Text(value) if value == "j" => true,
+        Key::Text(value) if value == "k" => false,
         _ => return false,
+    };
+    let focused = tx
+        .focused()
+        .and_then(|key| key.strip_prefix("cleanup-step/"))
+        .and_then(|index| index.parse::<usize>().ok());
+    let mut candidates = plan.steps.iter().enumerate().filter(|(index, step)| {
+        selectable(step)
+            && focused.is_none_or(|current| {
+                if forward {
+                    *index > current
+                } else {
+                    *index < current
+                }
+            })
+    });
+    let next = if forward {
+        candidates.next()
+    } else {
+        candidates.next_back()
+    };
+    if let Some((index, _)) = next {
+        dialog.cursor = index;
+        let key = format!("cleanup-step/{index}");
+        tx.scroll_into_view_in(LIST, &key);
+        tx.focus_when_shown(&key, true);
     }
-    let key = format!("cleanup-step/{}", dialog.cursor);
-    tx.scroll_into_view_in(LIST, &key);
-    tx.focus_when_shown(&key, true);
     true
 }
 
@@ -678,6 +692,7 @@ fn folder_actions(folder: &str, online: bool, verified: bool, index: usize) -> E
                     tx.announce("Worktree path copied", rune::LiveRegion::Polite);
                 },
             )
+            .press_on_return()
             .h(21.0)
             .px(7.0)
             .help(folder),
@@ -691,6 +706,7 @@ fn folder_actions(folder: &str, online: bool, verified: bool, index: usize) -> E
                         open_worktree_folder(s, &open, tx);
                     },
                 )
+                .press_on_return()
                 .h(21.0)
                 .px(7.0)
                 .help(folder),
@@ -706,10 +722,8 @@ fn step_row(dialog: &Dialog, step: &Step, index: usize, online: bool) -> El {
         .and_then(|progress| progress.steps.iter().find(|outcome| outcome.id == step.id));
     let checked = dialog.selected[index];
     let armed = dialog.armed == Some(index);
-    let can_toggle = matches!(dialog.phase, Phase::Review)
-        && dialog.error.is_none()
-        && step.available
-        && !step.kind.required();
+    let can_toggle =
+        matches!(dialog.phase, Phase::Review) && dialog.error.is_none() && selectable(step);
     let (mark, tone) = match outcome.map(|outcome| outcome.status) {
         Some(Status::Running) => ("…", theme::WORKING),
         Some(Status::Done) => ("✓", theme::DONE),
@@ -799,6 +813,7 @@ fn step_row(dialog: &Dialog, step: &Step, index: usize, online: bool) -> El {
             .label(&step.title)
             .checked(checked)
             .focusable(true)
+            .press_on_return()
             .focus_ring(1.0, 0.0, color(theme::LINK))
             .on_press_tx(crate::journal::press(
                 "cleanup-step",
@@ -836,22 +851,20 @@ pub(super) fn view(s: &State) -> Option<El> {
     if dialog.older.is_some() || dialog.newer.is_some() {
         let mut results = row().gap(6.0).items_center();
         if let Some(entry) = dialog.older.clone() {
-            results = results.child(button(
-                "cleanup-older-result",
-                "Older result",
-                move |s, tx| {
+            results = results.child(
+                button("cleanup-older-result", "Older result", move |s, tx| {
                     visit_history(s, &entry, tx);
-                },
-            ));
+                })
+                .press_on_return(),
+            );
         }
         if let Some(entry) = dialog.newer.clone() {
-            results = results.child(button(
-                "cleanup-newer-result",
-                "Newer result",
-                move |s, tx| {
+            results = results.child(
+                button("cleanup-newer-result", "Newer result", move |s, tx| {
                     visit_history(s, &entry, tx);
-                },
-            ));
+                })
+                .press_on_return(),
+            );
         }
         heading = heading.child(results);
     }
@@ -918,6 +931,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                 if finished || busy { "Close" } else { "Cancel" },
                 restore_focus,
             )
+            .press_on_return()
         }))
         .children(can_recheck(s, dialog).then(|| {
             button(
@@ -925,6 +939,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                 "Recheck remaining work",
                 recheck_history,
             )
+            .press_on_return()
             .fill(color(theme::SELECTED))
         }))
         .children(
@@ -933,7 +948,9 @@ pub(super) fn view(s: &State) -> Option<El> {
                 && s.hq_worker.is_some()
                 && current_target(s, dialog))
             .then(|| {
-                button("cleanup-refresh", "Check again", refresh).fill(color(theme::SELECTED))
+                button("cleanup-refresh", "Check again", refresh)
+                    .press_on_return()
+                    .fill(color(theme::SELECTED))
             }),
         )
         .children((!finished && !busy && dialog.error.is_none()).then(|| {
@@ -947,6 +964,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                     },
                     start,
                 )
+                .press_on_return()
                 .fill(color(theme::SELECTED)),
                 dialog.can_confirm(),
             )
