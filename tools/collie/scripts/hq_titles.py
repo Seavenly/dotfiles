@@ -85,7 +85,7 @@ def codex_name(home, conversation):
 
 
 def default_title(provider, cwd):
-    """The name a session gets when nothing names it: "Claude · ffs-app"."""
+    """The name a session gets when nothing names it: "Claude · my-app"."""
     name = provider.capitalize()
     folder = Path(cwd).name
     return (f"{name} · {folder}" if folder else name)[:LIMIT]

@@ -1998,11 +1998,11 @@ mod tests {
         let shells = block(serde_json::json!([
             {"state": "working", "app": "claude-code", "msg": "1 shell still running"},
             {"state": "working", "app": "claude-code", "id": "b2a0ct3ak",
-             "title": "Keep watching PR 2174 for reviews or changes"},
+             "title": "Keep watching PR 42 for reviews or changes"},
         ]));
         assert_eq!(
             watched(&shells, Some(&claude("idle"))),
-            Some("Keep watching PR 2174 for reviews or changes")
+            Some("Keep watching PR 42 for reviews or changes")
         );
         assert!(watched(&shells, Some(&claude("done"))).is_some());
         // The turn still runs, so the shell is part of the work.
@@ -2025,15 +2025,15 @@ mod tests {
         // Background agents after the turn are still work, by their task IDs.
         let delegated = block(serde_json::json!([
             {"state": "working", "app": "claude-code"},
-            {"state": "working", "app": "claude-code", "id": "a0d6bfb770a7e66ae", "title": "Research FCC-1 brief"},
-            {"state": "working", "app": "claude-code", "id": "ab23897f0f2274f59", "title": "Research FCC-2 brief"},
+            {"state": "working", "app": "claude-code", "id": "a0d6bfb770a7e66ae", "title": "Research ABC-1 brief"},
+            {"state": "working", "app": "claude-code", "id": "ab23897f0f2274f59", "title": "Research ABC-2 brief"},
             {"state": "working", "app": "claude-code", "id": "bkwhlfvgg", "title": "Wait for the gates"},
         ]));
         assert_eq!(
             background_work(&delegated, Some(&claude("idle"))),
             Some(Background::Agents {
                 count: 2,
-                title: "Research FCC-1 brief"
+                title: "Research ABC-1 brief"
             })
         );
         assert_eq!(background_work(&delegated, Some(&claude("working"))), None);

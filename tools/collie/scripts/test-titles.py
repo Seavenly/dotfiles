@@ -18,7 +18,7 @@ def records(*items):
     return "\n".join(json.dumps(item) for item in items)
 
 
-def session(db, id_, title, provider="claude", cwd="/work/ffs-app", user=0, auto=0):
+def session(db, id_, title, provider="claude", cwd="/work/my-app", user=0, auto=0):
     db.execute("""
         INSERT INTO agent_sessions (id, provider, agent_id, session, block, cwd, title, title_user_set, title_auto)
         VALUES (?, ?, ?, 'session:s', ?, ?, ?, ?, ?)
@@ -60,7 +60,7 @@ def verify_reading(root):
 
 def verify_precedence(root):
     with host["open_db"](root) as db:
-        unnamed = session(db, "a" * 32, "Claude · ffs-app")
+        unnamed = session(db, "a" * 32, "Claude · my-app")
         mine = session(db, "b" * 32, "Renamed by me", user=1)
         launched = session(db, "c" * 32, "Review owner/repo#7")
         hq_titles.follow(db, "claude", unnamed, suggested="Cache expiry fix")
@@ -90,7 +90,7 @@ def verify_precedence(root):
         assert title_of(db, "b" * 32) == "Chosen afterwards"
         print("PASS a name chosen in Claude before HQ saw it doesn't undo one chosen in Collie")
 
-        codex = session(db, "d" * 32, "Codex · ffs-app", provider="codex")
+        codex = session(db, "d" * 32, "Codex · my-app", provider="codex")
         hq_titles.follow(db, "codex", codex, suggested="Payments retry")
         assert title_of(db, "d" * 32) == "Payments retry"
         host["rename_agent"](db, "d" * 32, "Mine")
