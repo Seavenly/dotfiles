@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, time::Instant};
 
 use anyhow::{Context, Result, ensure};
 use collie::epic::Status;
@@ -259,6 +259,9 @@ fn prove_outside_dependency(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 }
 
 pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    if std::env::var("COLLIE_EPIC_PROOF").as_deref() == Ok("scale") {
+        return prove_graph_scale(rt, dir);
+    }
     if std::env::var("COLLIE_EPIC_PROOF").as_deref() == Ok("transport") {
         return prove_independent_reads(rt, dir);
     }
@@ -1360,6 +1363,62 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     println!(
         "PASS Epic fits waves around the story pane, preserves selection, filters Done, and returns to the live terminal"
     );
+    Ok(())
+}
+
+fn prove_graph_scale(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    rt.set_viewport((1360.0, 840.0), 1.0);
+    tap(rt, "show-epic")?;
+    wait(rt, |s| {
+        s.epic.entries().iter().any(|entry| entry.key == "SCALE-1")
+    })?;
+    tap(rt, "epic-entry/SCALE-1")?;
+    wait(rt, |s| {
+        s.epic.model().is_some_and(|model| {
+            model.entry.key == "SCALE-1" && model.waves.len() == 10 && model.stories.len() == 500
+        }) && s.epic.selected.as_deref() == Some("SCALE-2")
+    })?;
+    let mounted = rt
+        .elements()
+        .iter()
+        .filter(|node| {
+            node.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("epic-story/"))
+        })
+        .count();
+    let mut samples: Vec<_> = (0..20)
+        .map(|_| {
+            let start = Instant::now();
+            rt.update(|_, tx| tx.instant());
+            rt.frame(0.0);
+            start.elapsed().as_micros()
+        })
+        .collect();
+    samples.sort_unstable();
+    println!(
+        "Epic with 500 stories: {mounted} mounted, median {} us, p95 {} us",
+        samples[10], samples[18]
+    );
+    ensure!(mounted <= 160, "Mounted too many offscreen stories");
+    rt.update(|_, tx| tx.scroll_to_instant(super::FOCUS, 530.0, 1150.0));
+    for _ in 0..4 {
+        step(rt);
+    }
+    crate::proof::visible_controls(rt, &["epic-story/SCALE-217"])?;
+    ensure!(
+        rt.state.epic.selected.as_deref() == Some("SCALE-2")
+            && crate::proof::fractional_wheel_commits(rt, super::FOCUS)? == 0,
+        "Panning should reveal nearby cards without selecting a story or redrawing within a tile"
+    );
+    screenshot(rt, &dir.join("epic-scale-panned.png"))?;
+    for key in std::iter::repeat_n(Key::Down, 49).chain(std::iter::repeat_n(Key::Right, 9)) {
+        rt.key(key.into());
+        rt.frame(0.0);
+    }
+    ensure!(rt.state.epic.selected.as_deref() == Some("SCALE-501"));
+    crate::proof::visible_controls(rt, &["epic-story/SCALE-501"])?;
+    screenshot(rt, &dir.join("epic-scale-last-story.png"))?;
     Ok(())
 }
 

@@ -463,6 +463,23 @@ host["main"]()
                        check=True, timeout=30)
         return
 
+    if binary and os.environ.get("COLLIE_TEST_EPIC_SCALE") == "1":
+        stories = {}
+        for number in range(2, 502):
+            story = {"summary": f"Dependency graph fixture story {number:03}"}
+            if number >= 52:
+                story["blockedBy"] = [f"SCALE-{number - 50}"]
+            stories[f"SCALE-{number}"] = story
+        put(runs / "epic-SCALE-1" / "epic.json", {
+            "epic": "SCALE-1", "title": "Large dependency graph", "stories": stories,
+        })
+        expected = hashes(runs)
+        subprocess.run([str(binary), "--profile", "epic-scale", "--proof", str(artifacts)],
+                       env=dict(env, COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                                COLLIE_EPIC_PROOF="scale"), check=True, timeout=60)
+        assert hashes(runs) == expected
+        return
+
     leader_review = os.environ.get("COLLIE_TEST_EPIC_LEADER_REVIEW") == "1"
     if leader_review:
         link = Request(

@@ -98,6 +98,7 @@ pub(super) struct EpicView {
     models: HashMap<String, Box<Model>>,
     recency: VecDeque<String>,
     graph_width: f32,
+    graph_viewport: graph::Viewport,
     panels_open: bool,
     opening: Option<Opening>,
     request: u64,
@@ -1106,6 +1107,7 @@ fn graph_status(s: &State, model: &Model, compact: bool) -> El {
 fn graph_pane(s: &State, compact: bool) -> El {
     let model = s.epic.model();
     let hide_done = s.command.epic_hide_done();
+    let large = model.is_some_and(|model| model.stories.len() > graph::VIRTUALIZE_ABOVE);
     let mut pane = col()
         .key("epic-graph-pane")
         .grow(1.0)
@@ -1126,10 +1128,13 @@ fn graph_pane(s: &State, compact: bool) -> El {
         .no_focus_ring()
         .label("Epic dependency graph")
         .on_key(graph_key)
-        .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
-            let width = width.round();
+        .on_layout_tx(move |s: &mut State, rect, tx| {
+            let clip_changed = s.epic.graph_viewport.place(rect);
+            let width = rect[2].round();
             if width == s.epic.graph_width {
-                tx.live_only();
+                if !large || !clip_changed {
+                    tx.live_only();
+                }
                 return;
             }
             s.epic.graph_width = width;
@@ -1157,6 +1162,7 @@ fn graph_pane(s: &State, compact: bool) -> El {
                 s.epic.selected.as_deref(),
                 s.heading_focus == Some(crate::journal::Panel::Graph),
                 s.epic.graph_width,
+                large.then_some(&s.epic.graph_viewport),
             ));
         }
     } else {

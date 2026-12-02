@@ -16,6 +16,63 @@ const MAX_GAP: f32 = 80.0;
 const V_GAP: f32 = 10.0;
 const PADDING: f32 = 16.0;
 const TITLES: f32 = 28.0;
+const SCROLL_TILE: f32 = 256.0;
+
+pub(super) const VIRTUALIZE_ABOVE: usize = 64;
+
+pub(super) struct Viewport {
+    rect: [f32; 4],
+    canvas: [f32; 2],
+    region: [f32; 4],
+}
+
+impl Default for Viewport {
+    fn default() -> Self {
+        Self {
+            rect: [0.0; 4],
+            canvas: [0.0; 2],
+            region: [0.0, 0.0, 1024.0, 768.0],
+        }
+    }
+}
+
+impl Viewport {
+    pub(super) fn place(&mut self, rect: [f32; 4]) -> bool {
+        self.rect = rect;
+        self.update_region()
+    }
+
+    fn scroll(&mut self, canvas: [f32; 2]) -> bool {
+        self.canvas = canvas;
+        self.update_region()
+    }
+
+    fn update_region(&mut self) -> bool {
+        let [x, y, width, height] = self.rect;
+        let left = (x - self.canvas[0]).max(0.0);
+        let top = (y - self.canvas[1]).max(0.0);
+        // Keep a tile beyond each visible edge so scrolling within a tile needs no commit.
+        let start = |point: f32| ((point / SCROLL_TILE).floor() - 1.0) * SCROLL_TILE;
+        let end = |point: f32| ((point / SCROLL_TILE).ceil() + 1.0) * SCROLL_TILE;
+        let region = [
+            start(left),
+            start(top),
+            end(left + width),
+            end(top + height),
+        ];
+        let changed = region != self.region;
+        self.region = region;
+        changed
+    }
+
+    fn intersects(&self, a: [f32; 2], b: [f32; 2]) -> bool {
+        let [left, top, right, bottom] = self.region;
+        a[0].min(b[0]) <= right
+            && a[0].max(b[0]) >= left
+            && a[1].min(b[1]) <= bottom
+            && a[1].max(b[1]) >= top
+    }
+}
 
 pub(super) struct Wave<'a> {
     number: usize,
@@ -229,6 +286,7 @@ pub(super) fn view(
     selected: Option<&str>,
     focused: bool,
     available: f32,
+    viewport: Option<&Viewport>,
 ) -> El {
     let (width, gap) = horizontal_fit(available, waves.len());
     let column_x = |column| PADDING + column as f32 * (width + gap);
@@ -244,6 +302,13 @@ pub(super) fn view(
                 .unwrap_or(0) as f32
                 * (HEIGHT + V_GAP),
     );
+    if viewport.is_some() {
+        content = content.on_layout_tx(|s: &mut State, [x, y, _, _], tx| {
+            if !s.epic.graph_viewport.scroll([x, y]) {
+                tx.live_only();
+            }
+        });
+    }
     for (column, wave) in waves.iter().enumerate() {
         let x = column_x(column);
         for (line, key) in wave.stories.iter().enumerate() {
@@ -261,6 +326,9 @@ pub(super) fn view(
         };
         let a = [from[0] + width, from[1] + HEIGHT / 2.0];
         let b = [to[0], to[1] + HEIGHT / 2.0];
+        if viewport.is_some_and(|viewport| !viewport.intersects(a, b)) {
+            continue;
+        }
         let active =
             selected == Some(edge.source.as_str()) || selected == Some(edge.target.as_str());
         let ink = color(if active {
@@ -283,22 +351,26 @@ pub(super) fn view(
     content = content.child(canvas(links).absolute(0.0, 0.0).w_full().h_full());
     for (column, wave) in waves.iter().enumerate() {
         let x = column_x(column);
-        content = content.child(
-            text(format!("Wave {} · {}", wave.number, wave.stories.len()))
-                .key(format!("epic-wave/{}", wave.number))
-                .absolute(x, 8.0)
-                .font(font(10.0, 600.0).mono())
-                .color(color(theme::MUTED)),
-        );
+        if viewport.is_none_or(|viewport| viewport.intersects([x, 8.0], [x + width, TITLES])) {
+            content = content.child(
+                text(format!("Wave {} · {}", wave.number, wave.stories.len()))
+                    .key(format!("epic-wave/{}", wave.number))
+                    .absolute(x, 8.0)
+                    .font(font(10.0, 600.0).mono())
+                    .color(color(theme::MUTED)),
+            );
+        }
         for key in &wave.stories {
+            let [x, y] = layout[key];
+            // An offscreen keyboard selection needs a laid-out target for the scroll request.
+            if selected != Some(*key)
+                && viewport
+                    .is_some_and(|viewport| !viewport.intersects([x, y], [x + width, y + HEIGHT]))
+            {
+                continue;
+            }
             let story = &model.stories[*key];
-            content = content.child(card(
-                story,
-                selected == Some(*key),
-                focused,
-                layout[key],
-                width,
-            ));
+            content = content.child(card(story, selected == Some(*key), focused, [x, y], width));
         }
     }
     content
