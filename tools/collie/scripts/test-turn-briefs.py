@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check turn briefs' transcript reading, output parsing and cards without a model call."""
 import json
+import os
 import runpy
 import sys
 import tempfile
@@ -132,8 +133,83 @@ def verify_replaced_jobs():
     print("PASS an old turn-brief success or failure cannot publish over or remove its same-second replacement")
 
 
+def verify_codex_source():
+    host = runpy.run_path(str(Path(__file__).with_name("hq-host.py")), run_name="hq_host")
+
+    agent = "b" * 32
+    conversation = "4baef896-47bd-4b6a-ad02-a7dbabc8d812"
+    session = "session:685ec8b5-8e6e-44f2-8672-8f624f22960a"
+    block = "block:e2932850-a21c-45c1-89eb-a32fca7c6060"
+    config = briefs.Settings("claude", "fixture", "low")
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        settings_path = root / "turn-briefs.json"
+
+        def open_db():
+            return host["open_db"](root)
+
+        def event(hook, turn, reply=None):
+            with open_db() as db:
+                host["codex_hook"](db, {"hook_event_name": hook, "session_id": conversation, "turn_id": turn,
+                                        "last_assistant_message": reply, "prompt": "Check the parser."})
+
+        with open_db() as db:
+            db.execute("""
+                INSERT INTO agent_sessions (id, provider, agent_id, session, block, cwd, title)
+                VALUES (?, 'codex', ?, ?, ?, '/work', 'Fixture task')
+            """, (agent, conversation, session, block))
+        settings_path.write_text('{"enabled": true, "provider": "claude", "model": "fixture"}')
+        with patch.dict(os.environ, {"REX_SESSION": session, "REX_BLOCK": block,
+                                     "CODEX_HOME": str(root / "codex"), "COLLIE_HQ_STATE": str(root)}), \
+             patch.object(briefs.hq_legacy, "config_directory", return_value=root):
+            assert briefs.settings() == config
+            event("UserPromptSubmit", "default")
+            event("Stop", "default", "A default configuration keeps this a regular reply.")
+            with open_db() as db:
+                assert db.execute("SELECT count(*) FROM turn_brief_jobs").fetchone()[0] == 0
+            settings_path.write_text('{"enabled": true, "model": "fixture", "sources": ["claude", "codex"]}')
+            enabled = briefs.Settings("claude", "fixture", "low", sources=("claude", "codex"))
+            event("UserPromptSubmit", "interrupted")
+            event("Interrupt", "interrupted")
+            event("Stop", "interrupted", "Incomplete thoughts should never queue.")
+            with open_db() as db:
+                assert db.execute("SELECT count(*) FROM turn_brief_jobs").fetchone()[0] == 0
+            event("UserPromptSubmit", "completed")
+            event("Stop", "completed", "Use the wider buffer. ❓ Q1: Ship it?")
+            event("Stop", "completed", "A duplicate stop should never replace the queued reply.")
+
+            def writer(settings, title, excerpt):
+                assert settings == enabled and title == "Fixture task"
+                assert excerpt == "[Agent] Use the wider buffer. ❓ Q1: Ship it?", excerpt
+                return {"standing": "Buffer changed.", "decisions": ["Kept the old public API."],
+                        "asks": [], "cost": None}
+
+            service = briefs.Service(open_db, host["land_turn_brief"])
+            with patch.object(briefs, "write", side_effect=writer) as model:
+                assert service.tick() and not service.tick() and model.call_count == 1
+            with open_db() as db:
+                result = db.execute("SELECT standing FROM turn_briefs WHERE agent = ?", (agent,)).fetchone()
+                assert result["standing"] == "Buffer changed."
+                assert db.execute("SELECT count(*) FROM turn_brief_jobs").fetchone()[0] == 0
+                moved = "block:eb448506-c28f-4d8d-a5cf-bfd7111bcf24"
+                db.execute("UPDATE agent_sessions SET block = ? WHERE id = ?", (moved, agent))
+                host["hq_task_attention"].relocate(db, (session, moved), agent)
+            settings_path.write_text('{"enabled": true, "provider": "codex", "model": "fixture", "sources": ["codex"]}')
+            expected = {"standing": "Resumed task verified.", "decisions": [], "asks": [], "cost": None}
+            with patch.dict(os.environ, {"REX_BLOCK": moved}), patch.object(briefs, "write", return_value=expected) as model:
+                event("UserPromptSubmit", "after-resume")
+                event("Stop", "after-resume", "Checked the named working tree.")
+                assert service.tick() and not service.tick()
+                model.assert_called_once_with(briefs.Settings("codex", "fixture", "low", ("codex",)),
+                                              "Fixture task", "[Agent] Checked the named working tree.")
+            with open_db() as db:
+                assert db.execute("SELECT standing FROM turn_briefs WHERE agent = ?", (agent,)).fetchone()[0] == expected["standing"]
+    print("PASS opt-in Codex Stop events generate one brief for the exact completed reply, with either writer")
+
+
 if __name__ == "__main__":
     verify_read_turn()
     verify_parse_and_cards()
     verify_schema_order()
     verify_replaced_jobs()
+    verify_codex_source()

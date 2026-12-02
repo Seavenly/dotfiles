@@ -1,11 +1,11 @@
-"""Turn briefs: once a Claude turn ends, a small model reads what happened lately in
-its session and writes what the engineer needs to get back into it: where it stands,
+"""Turn briefs: when an enabled agent finishes a turn, a small model reads its
+reply and writes what the engineer needs to get back into it: where it stands,
 the calls the agent made on its own that the engineer may want to veto, and what it
 asks the engineer, each with the context that makes it answerable.
 
 A turn's end only queues a brief (`request`); the hook returns at once. HQ's service
-thread (`Service`) writes one brief at a time with `claude -p` on the engineer's own
-Claude Code login: no tools, no settings files (so none of the engineer's hooks run,
+thread (`Service`) writes one brief at a time on the engineer's chosen Claude or Codex
+login: no tools, no settings files (so none of the engineer's hooks run,
 and HQ never takes the brief for an agent), no session saved. A brief lands only if
 its conversation hasn't started another turn since; its asks enrich the cards HQ
 found in that reply's text, and its standing and decisions feed Where it stands.
@@ -13,7 +13,8 @@ found in that reply's text, and its standing and decisions feed Where it stands.
 Off unless `turn-briefs.json` in Collie's configuration directory says
 `{"enabled": true}`. `provider` is "claude" (the default: Claude Haiku at low effort,
 as Herdr uses) or "codex" (a GPT model through `codex exec`, which needs `model`);
-`model` and `effort` choose the model and its reasoning effort.
+`model` and `effort` choose the model and its reasoning effort. `sources` controls
+which conversations get briefs and defaults to Claude.
 """
 
 import json
@@ -128,6 +129,7 @@ class Settings:
     provider: str
     model: str
     effort: str
+    sources: tuple[str, ...] = ("claude",)
 
 
 def settings():
@@ -148,7 +150,11 @@ def settings():
         raise ValueError(f"turn-briefs.json: set the {provider} model to write briefs with.")
     if not isinstance(effort, str) or not effort.strip():
         raise ValueError("turn-briefs.json: effort must be a reasoning effort such as low.")
-    return Settings(provider, model.strip(), effort.strip())
+    sources = options.get("sources", ["claude"])
+    if not isinstance(sources, list) or any(not isinstance(source, str) or source not in MODELS
+                                            for source in sources):
+        raise ValueError('turn-briefs.json: sources must be a list of "claude" or "codex".')
+    return Settings(provider, model.strip(), effort.strip(), tuple(dict.fromkeys(sources)))
 
 
 def migrate(db):
@@ -157,7 +163,7 @@ def migrate(db):
             agent TEXT PRIMARY KEY, provider TEXT NOT NULL, conversation TEXT NOT NULL,
             session TEXT NOT NULL, block TEXT NOT NULL, transcript TEXT NOT NULL,
             revision INTEGER NOT NULL, requested INTEGER NOT NULL, failed INTEGER,
-            generation TEXT NOT NULL DEFAULT ''
+            generation TEXT NOT NULL DEFAULT '', source_turn TEXT, source_reply TEXT
         );
         CREATE TABLE IF NOT EXISTS turn_briefs (
             agent TEXT PRIMARY KEY, reply TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -165,31 +171,54 @@ def migrate(db):
             written INTEGER NOT NULL, cost REAL
         );
     """)
-    def has_generation():
-        return any(row["name"] == "generation" for row in db.execute("PRAGMA table_info(turn_brief_jobs)"))
+    additions = {"generation": "TEXT NOT NULL DEFAULT ''", "source_turn": "TEXT", "source_reply": "TEXT"}
 
-    if not has_generation():
+    def columns():
+        return {row["name"] for row in db.execute("PRAGMA table_info(turn_brief_jobs)")}
+
+    if not additions.keys() <= columns():
         if not db.in_transaction:
             db.execute("BEGIN IMMEDIATE")
-        if not has_generation():
-            db.execute("ALTER TABLE turn_brief_jobs ADD COLUMN generation TEXT NOT NULL DEFAULT ''")
+        missing = additions.keys() - columns()
+        for name in sorted(missing):
+            db.execute(f"ALTER TABLE turn_brief_jobs ADD COLUMN {name} {additions[name]}")
+        if "generation" in missing:
             db.execute("UPDATE turn_brief_jobs SET generation = lower(hex(randomblob(16)))")
 
 
-def request(db, provider, conversation, address, revision, transcript):
+def request(db, provider, conversation, address, revision, transcript, *, turn=None, reply=None):
     """Queue a brief of the conversation's latest reply, replacing any still waiting."""
-    if provider != "claude" or not isinstance(transcript, str) or not Path(transcript).is_absolute():
+    if provider == "claude":
+        if not isinstance(transcript, str) or not Path(transcript).is_absolute():
+            return
+        turn = reply = None
+    elif provider == "codex":
+        if not turn or not isinstance(reply, str) or not reply.strip():
+            return
+        try:
+            config = settings()
+        except (OSError, ValueError):
+            return   # A configuration error must leave the agent's Stop hook usable.
+        if config is None or provider not in config.sources:
+            return
+        # Stop gives us the exact reply, independently of rollout versions or flush timing.
+        # Keep the beginning and the end when clipped, where questions are often collected.
+        reply = reply.strip()
+        if len(reply) > EXCERPT_MAX - 16:
+            reply = reply[:ENTRY_MAX] + "\n…\n" + reply[-(EXCERPT_MAX - ENTRY_MAX - 16):]
+        transcript = ""
+    else:
         return
     db.execute("""
         INSERT INTO turn_brief_jobs (agent, provider, conversation, session, block, transcript,
-            revision, requested, generation)
-        SELECT id, ?, ?, session, block, ?, ?, ?, lower(hex(randomblob(16))) FROM agent_sessions
+            revision, requested, generation, source_turn, source_reply)
+        SELECT id, ?, ?, session, block, ?, ?, ?, lower(hex(randomblob(16))), ?, ? FROM agent_sessions
         WHERE provider = ? AND agent_id = ? AND session = ? AND block = ? AND archived_at IS NULL
         ON CONFLICT(agent) DO UPDATE SET transcript = excluded.transcript,
             revision = excluded.revision, requested = excluded.requested, failed = NULL,
-            generation = excluded.generation,
+            generation = excluded.generation, source_turn = excluded.source_turn, source_reply = excluded.source_reply,
             session = excluded.session, block = excluded.block
-    """, (provider, conversation, transcript, revision, int(time.time()), provider, conversation,
+    """, (provider, conversation, transcript, revision, int(time.time()), turn, reply, provider, conversation,
           *address))
 
 
@@ -428,28 +457,29 @@ class Service:
 
     def tick(self):
         config = settings()
-        if config is None:
+        if config is None or not config.sources:
             return False
         now = int(time.time())
+        providers = ", ".join("?" for _ in config.sources)
         with self.open_db() as db:
-            job = db.execute("""
+            job = db.execute(f"""
                 SELECT j.*, a.title FROM turn_brief_jobs j JOIN agent_sessions a ON a.id = j.agent
                 WHERE a.archived_at IS NULL AND (j.failed IS NULL OR j.failed <= ?)
-                ORDER BY j.requested LIMIT 1
-            """, (now - RETRY_SECONDS,)).fetchone()
+                AND j.provider IN ({providers}) ORDER BY j.requested LIMIT 1
+            """, (now - RETRY_SECONDS, *config.sources)).fetchone()
             if job is None:
                 return False
             job = dict(job)
-        transcript = locate(job["transcript"], job["conversation"])
-        if transcript is None:
-            # Nothing to read: drop the job rather than retry it every ten minutes.
-            with self.open_db() as db:
-                self._finish(db, job)
-            logging.warning("Turn briefs: %s: no transcript for conversation %s", job["title"],
-                            job["conversation"])
-            return True
         try:
-            reply, recent = read_turn(transcript_tail(transcript))
+            if job["provider"] == "codex":
+                reply = job["source_turn"]
+                recent = [("Agent", job["source_reply"])]
+            else:
+                transcript = locate(job["transcript"], job["conversation"])
+                reply, recent = read_turn(transcript_tail(transcript)) if transcript is not None else (None, [])
+                if transcript is None:
+                    logging.warning("Turn briefs: %s: no transcript for conversation %s", job["title"],
+                                    job["conversation"])
             if reply is None:
                 with self.open_db() as db:
                     self._finish(db, job)

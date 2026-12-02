@@ -700,30 +700,34 @@ most 60 reply excerpts.
 
 ### Turn briefs
 
-With turn briefs on, a small model reads each Claude turn once it ends and
+With turn briefs on, a small model reads each enabled conversation's completed turn and
 writes what you need to get back into the session: where it stands, the calls
 the agent made on its own that you may want to veto, and what it asks you, each
 question with the context, options and recommendation that make it answerable.
-Its questions replace the cards found in the reply's text, and its summary and
+Its questions enrich the cards found in the reply's text, and its summary and
 decisions show under **Where it stands** until the agent publishes a newer one.
-A conversation resumed in Collie, such as one moved from Herdr, gets a brief of
-the reply it ended on. Turn them on in `turn-briefs.json` in the Rex host's
+A Claude conversation resumed in Collie can get a brief of the reply it ended on.
+Codex briefs use the final reply from each completed turn while enabled.
+Turn them on in `turn-briefs.json` in the Rex host's
 Collie configuration directory:
 
 ```json
 {
   "enabled": true,
+  "sources": ["claude", "codex"],
   "provider": "claude",
   "model": "claude-haiku-5-5",
   "effort": "low"
 }
 ```
 
-`provider` is `claude` (the default, Claude Haiku at low effort) or `codex`,
+`sources` selects which conversations get briefs and defaults to `["claude"]`.
+`provider` selects the writer and is `claude` (the default, Claude Haiku at low effort) or `codex`,
 which runs a GPT model through `codex exec` and needs `model`. Briefs run one at
 a time on your own Claude Code or Codex login, with no tools, settings files,
 hooks or saved session, and a failed brief is tried again after ten minutes.
-HQ logs each one to its log.
+HQ logs each brief. A queued Codex reply excerpt stays in HQ's local database
+until the brief succeeds or a later turn replaces it.
 
 A request you resolve or dismiss from Collie is kept as an example of one that
 wasn't wanted: what it said, whether the reply parser, a turn brief, an agent's

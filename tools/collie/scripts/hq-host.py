@@ -578,7 +578,8 @@ def finish_agent_turn(db, provider, conversation, address, *, interrupted, turn=
                                     turn=turn, reply=reply)
     if revision is not None:
         # Show questions from the reply immediately. A turn brief can enrich them later.
-        hq_turn_briefs.request(db, provider, conversation, address, revision, transcript)
+        hq_turn_briefs.request(db, provider, conversation, address, revision, transcript,
+                               turn=hq_activity.turn_key(turn), reply=reply)
         prefix = f"reply:{provider}:{conversation}:{revision}:"
         for ask in hq_activity.reply_questions(reply):
             fingerprint = reply_question_fingerprint(ask.ref, ask.text)
@@ -913,9 +914,8 @@ def register_agent(db, provider, payload, background_viewer=False):
             WHERE session = ? AND block = ? AND provider = ? AND pr = ? AND agent IS NULL
         """, (provider, agent_id, session, block, provider, review_pr))
     db.execute("DELETE FROM review_launches WHERE session = ? AND block = ?", (session, block))
-    # A resumed conversation, such as one moved from Herdr, gets a brief of the reply it
-    # ended on, so what it asked before is in Collie before its next turn.
-    if payload.get("source") == "resume":
+    # Claude can brief the last reply from its saved transcript when a session resumes.
+    if provider == "claude" and payload.get("source") == "resume":
         current = db.execute("SELECT revision FROM agent_activity WHERE agent = ?", (agent,)).fetchone()
         hq_turn_briefs.request(db, provider, agent_id, address, current["revision"] if current else 0,
                                payload.get("transcript_path"))
