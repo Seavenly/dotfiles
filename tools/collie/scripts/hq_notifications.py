@@ -142,7 +142,7 @@ def alerts(db):
         event["target"] = {"session": session, "block": block} if session and block else None
         event.pop("position")
         batch = reply_batch(event.pop("event_key"))
-        title = event.pop("agent_title")
+        event.pop("agent_title")
         # The questions one reply asks are one notification, as one message would be:
         # "3 questions from <task>", the reply's first question, and how many more.
         if batch and (event["agent"], batch) in batches:
@@ -156,14 +156,18 @@ def alerts(db):
         questions = group["questions"]
         if len(questions) < 2:
             continue
-        event, first = group["event"], questions[0]
-        name = next((item["title"].removeprefix("Question from ") for item in questions), "a Rex terminal")
-        event["title"] = f"{len(questions)} questions from {name}"
-        event["body"] = f"{first['body'][:240]} · and {len(questions) - 1} more"
+        event = group["event"]
+        outstanding = [item for item in questions if item["dismissed"] is None]
+        relevant = outstanding or questions
+        first = relevant[0]
+        count = len(relevant)
+        name = first["title"].removeprefix("Question from ")
+        # Keep the first notice's ID while a brief adds questions or the user answers them.
+        event["id"] = questions[0]["id"]
+        event["title"] = f"{count} questions from {name}" if count > 1 else first["title"]
+        event["body"] = f"{first['body'][:240]} · and {count - 1} more" if count > 1 else first["body"]
         event["question"] = first["question"]
-        # Open until each of its questions is answered or dismissed.
-        dismissed = [item["dismissed"] for item in questions]
-        event["dismissed"] = None if None in dismissed else max(dismissed)
+        event["dismissed"] = None if outstanding else max(item["dismissed"] for item in questions)
     return result
 
 

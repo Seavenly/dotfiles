@@ -1246,7 +1246,7 @@ impl State {
                         .attention
                         .notifications
                         .iter()
-                        .all(|known| known.id != event.id)
+                        .all(|known| known.id != event.id || known.dismissed.is_some())
             });
             let fresh: Vec<_> = fresh
                 .map(|event| {

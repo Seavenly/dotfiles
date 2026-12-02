@@ -43,16 +43,30 @@ def main():
                           "Question from Cache expiry"], titles
         grouped = next(alert for alert in alerts if alert["title"].startswith("3 questions"))
         assert grouped["body"] == "Keep the old key format? · and 2 more", grouped["body"]
-        assert grouped["question"] == asked[0] and grouped["id"] in asked and grouped["dismissed"] is None
+        assert grouped["question"] == grouped["id"] == asked[0] and grouped["dismissed"] is None
         assert {alert["id"] for alert in alerts} >= {later, asked_by_tool}
         print("PASS one reply's questions are one notification; other replies and tools keep their own")
+
+        with host["open_db"](root) as db:
+            db.execute("UPDATE questions SET resolved = 1 WHERE id = ?", (asked[0],))
+            remaining = next(alert for alert in agent_alerts(db) if alert["id"] == grouped["id"])
+            assert remaining["question"] == asked[1] and remaining["dismissed"] is None, remaining
+            assert remaining["title"] == "2 questions from Cache expiry", remaining
+            assert remaining["body"] == "Expire after an hour? · and 1 more", remaining
+            db.execute("UPDATE questions SET resolved = 1 WHERE id = ?", (asked[1],))
+            remaining = next(alert for alert in agent_alerts(db) if alert["id"] == grouped["id"])
+            assert remaining["question"] == asked[2] and remaining["dismissed"] is None, remaining
+            assert remaining["title"] == "Question from Cache expiry", remaining
+            assert remaining["body"] == "Who owns the cache?", remaining
+            print("PASS a partially answered group keeps its ID and opens the next outstanding question")
 
         with host["open_db"](root) as db:
             hq_notifications.dismiss(db, grouped["id"])
         with host["open_db"](root) as db:
             alerts = agent_alerts(db)
             open_notices = {row["question"] for row in db.execute(
-                "SELECT question FROM question_notices WHERE dismissed IS NULL")}
+                """SELECT n.question FROM question_notices n JOIN questions q ON q.id = n.question
+                WHERE n.dismissed IS NULL AND q.resolved IS NULL""")}
         assert not open_notices & set(asked) and {later, asked_by_tool} <= open_notices, open_notices
         grouped = next(alert for alert in alerts if alert["title"].startswith("3 questions"))
         assert grouped["dismissed"] is not None
@@ -106,8 +120,16 @@ def verify_brief_enrichment():
                     WHERE q.event_key LIKE ? AND q.id != ?
                 """, (prefix + "%", original)).fetchall()
                 assert [tuple(item) for item in notice] == [(None, None)], notice
+                grouped = next(alert for alert in agent_alerts(db) if alert["id"] == original)
+                assert grouped["title"] == "2 questions from Cache expiry", grouped
                 assert db.execute("SELECT resolved FROM questions WHERE id = ?",
                                   (original,)).fetchone()[0] is None
+            if disposition == "dismissed":
+                missing = dict(ask, ref="Q2", question="Can we delete the fallback?")
+                host["land_turn_brief"](db, job, {"asks": [missing]})
+                reopened = next(alert for alert in agent_alerts(db) if alert["id"] == original)
+                assert reopened["question"] != original and reopened["dismissed"] is None, reopened
+                assert reopened["body"] == "Q2: Can we delete the fallback?", reopened
     print("PASS turn brief enrichment retains the original card, notice and disposition and alerts for new asks")
 
 
