@@ -186,6 +186,9 @@ elif args[:2] == ["pr","view"]:
     }))
 elif args[:2] == ["pr","diff"]:
     number = int(args[2])
+    if (root / "track-patch-requests").exists():
+        with (root / "patch-requests").open("a") as log:
+            print(number, file=log)
     if number == 1 and (root / "fail-patch-refresh").exists():
         sys.exit(1)
     if number in (1, 2):
@@ -195,6 +198,7 @@ elif args[:2] == ["pr","diff"]:
             deadline = time.monotonic() + 7
             while pending.exists() and time.monotonic() < deadline:
                 time.sleep(.04)
+            (root / "patch-refresh-finished").touch()
     if number == 1:
         isolated = root / "earlier-pr-only.diff"
         if isolated.exists():
@@ -1069,6 +1073,18 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35, env=dict(
             proof_env, COLLIE_REVIEW_RESTORE_PROOF="search-coverage",
+        ))
+        return
+    if os.environ.get("COLLIE_TEST_REVIEW_PATCH_LANES"):
+        editor = fake_bin / "nvim"
+        editor.write_text("#!/bin/sh\nprintf 'COLLIE_EDITOR_FIXTURE %s\\n' \"$1\"\nexec /bin/cat\n")
+        editor.chmod(0o755)
+        file = work / "src/a small b test.rs"
+        file.write_text(file.read_text().replace("    42\n", "    43\n"))
+        proof_env.pop("COLLIE_REVIEW_PROOF")
+        subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35, env=dict(
+            proof_env, COLLIE_REVIEW_RESTORE_PROOF="patch-lanes",
+            COLLIE_PATCH_LANES_TARGET=json.dumps(first["claude"]),
         ))
         return
     if os.environ.get("COLLIE_TEST_REVIEW_FEED_SOURCES"):

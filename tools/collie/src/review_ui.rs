@@ -400,6 +400,7 @@ pub struct ReviewState {
     question_marks: anchor_marks::Cache,
     pending: bool,
     pending_pinned_diff: bool,
+    pending_tuicr: bool,
     worktree_actions: worktree_actions::Controls,
     editor: worktree_editor::Editor,
     local_context: PatchContext,
@@ -519,6 +520,7 @@ impl Default for ReviewState {
             question_marks: anchor_marks::Cache::default(),
             pending: false,
             pending_pinned_diff: false,
+            pending_tuicr: false,
             worktree_actions: worktree_actions::Controls::default(),
             editor: worktree_editor::Editor::default(),
             local_context: PatchContext::default(),
@@ -620,6 +622,8 @@ impl ReviewState {
         }
         self.pending = false;
         self.pending_pinned_diff = false;
+        self.pending_tuicr = false;
+        self.editor.reset();
         self.file_picker_request = None;
         self.pinned_restore_position = None;
         self.pending_context = None;
@@ -1601,6 +1605,7 @@ impl State {
         }
         self.review.thread_preview = None;
         self.review.draft_panel = None;
+        self.review.editor.reset();
         self.review.show_agent_picker = false;
         self.review.patch_options_open = false;
         self.review.picker = None;
@@ -2087,6 +2092,9 @@ impl State {
             return;
         }
         authoring::cancel(self);
+        if let Some(worker) = &self.review.worker {
+            worker.cancel_patch_reads();
+        }
         self.save_review_bookmark();
         if let Some(current) = &self.review.selection {
             let companions = reading_position::Companions::capture(&self.review);
@@ -2113,7 +2121,7 @@ impl State {
         self.review.selection_revision = self.review.selection_revision.wrapping_add(1);
         self.review.selection = Some(selection);
         self.review.draft_owner = draft_owner;
-        self.review.editor = worktree_editor::Editor::default();
+        self.review.editor.reset();
         self.review.unviewed_only = false;
         self.review.overview_thread = None;
         self.review.discussion_exposure = overview::Exposure::default();
@@ -2124,6 +2132,7 @@ impl State {
         self.review.pending = false;
         self.review.expanded_question = None;
         self.review.pending_pinned_diff = false;
+        self.review.pending_tuicr = false;
         self.review.focus = None;
         self.request_overview(false);
         self.sync_review_previews();
@@ -2172,6 +2181,10 @@ impl State {
             self.review.selection_revision = self.review.selection_revision.wrapping_add(1);
             self.review.request = self.review.request.wrapping_add(1);
             self.review.pending = false;
+            self.review.editor.reset();
+            if let Some(worker) = &self.review.worker {
+                worker.cancel_patch_reads();
+            }
             self.review.pending_context = None;
             return true;
         }
@@ -2312,7 +2325,7 @@ impl State {
             self.focus_tuicr(tx);
             return true;
         }
-        if self.review.pending {
+        if self.review.pending && self.review.pending_tuicr {
             return false;
         }
         let Some(source) = self.tuicr_source() else {
@@ -2439,11 +2452,15 @@ impl State {
 
     fn send_review_request(&mut self, action: Action, request: u64, keep_detail: bool) -> bool {
         let pinned = matches!(&action, Action::PinnedDiff { .. });
+        let tuicr = matches!(&action, Action::OpenTuicr { .. });
         let Some(worker) = &self.review.worker else {
             return false;
         };
         match worker.send(action) {
             Ok(()) => {
+                if tuicr {
+                    worker.cancel_patch_reads();
+                }
                 if keep_detail {
                     self.review.message = None;
                 } else {
@@ -2452,6 +2469,7 @@ impl State {
                 self.review.request = request;
                 self.review.pending = true;
                 self.review.pending_pinned_diff = pinned;
+                self.review.pending_tuicr = tuicr;
                 true
             }
             Err(error) => {
@@ -2968,6 +2986,7 @@ impl State {
                         continue;
                     }
                     self.review.pending = false;
+                    self.review.pending_tuicr = false;
                     self.review.parked_tuicr = None;
                     self.review.parked_tuicr_pin = None;
                     match result {
@@ -3605,17 +3624,19 @@ fn detail(s: &State) -> El {
         }
         actions
     });
-    let tools = if r.pending && !patch_loaded {
-        Some(label("Loading review…"))
-    } else {
-        detail_tools::trigger(s, button_height)
-    };
     let mut buttons = row()
         .min_w(0.0)
         .flex_wrap()
         .items_center()
         .gap(6.0)
-        .children(tools);
+        .children((r.pending && !patch_loaded).then(|| {
+            label(if r.pending_tuicr {
+                "Opening tuicr…"
+            } else {
+                "Loading review…"
+            })
+        }))
+        .children(detail_tools::trigger(s, button_height));
     let mut meta = if let Some(pull) = pull {
         let author = if pull.author.is_empty() {
             "Unknown author".into()

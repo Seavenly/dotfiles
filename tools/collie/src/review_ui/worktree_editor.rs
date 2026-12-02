@@ -12,8 +12,20 @@ use crate::{
 
 #[derive(Default)]
 pub(super) struct Editor {
+    serial: u64,
     pending: Option<Pending>,
     ready: Option<Target>,
+}
+
+impl Editor {
+    pub(super) fn opening(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.pending = None;
+        self.ready = None;
+    }
 }
 
 struct Pending {
@@ -22,13 +34,16 @@ struct Pending {
 }
 
 pub(super) fn request(s: &mut State, file: String, line: u32, text: String) -> bool {
-    if s.review.pending {
+    if s.review.editor.opening() {
         return false;
     }
     let Some((target, root)) = s.review.worktree_editor_target() else {
         return false;
     };
-    let request = s.review.request.wrapping_add(1);
+    let Some(worker) = &s.review.worker else {
+        return false;
+    };
+    let request = s.review.editor.serial.wrapping_add(1);
     let line = WorktreeLine {
         target: target.clone(),
         root: root.to_owned(),
@@ -37,14 +52,19 @@ pub(super) fn request(s: &mut State, file: String, line: u32, text: String) -> b
         text,
     };
     let origin = FocusOrigin::capture(s);
-    if s.send_review_request(Action::WorktreeEditor(request, line), request, true) {
-        s.review.editor = Editor {
-            pending: Some(Pending { request, origin }),
-            ready: None,
-        };
-        true
-    } else {
-        false
+    match worker.send(Action::WorktreeEditor(request, line)) {
+        Ok(()) => {
+            s.review.editor = Editor {
+                serial: request,
+                pending: Some(Pending { request, origin }),
+                ready: None,
+            };
+            true
+        }
+        Err(error) => {
+            s.review.message = Some(error.to_string());
+            false
+        }
     }
 }
 
@@ -57,10 +77,6 @@ pub(super) fn receive(s: &mut State, request: u64, result: Result<Target, String
     else {
         return;
     };
-    if request != s.review.request {
-        return;
-    }
-    s.review.pending = false;
     if !s.review.open {
         return;
     }
@@ -74,6 +90,9 @@ pub(super) fn receive(s: &mut State, request: u64, result: Result<Target, String
 }
 
 pub(super) fn view(s: &State) -> Option<El> {
+    if s.review.editor.opening() {
+        return Some(crate::ui::label("Opening editor…"));
+    }
     let target = s.review.editor.ready.clone()?;
     terminal_for(s, &target)?;
     Some(

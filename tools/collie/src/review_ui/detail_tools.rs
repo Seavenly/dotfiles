@@ -41,6 +41,9 @@ impl Tool {
 
     fn available(self, s: &State) -> bool {
         let r = &s.review;
+        if r.pending && (r.pending_tuicr || !matches!(self, Self::Tuicr)) {
+            return false;
+        }
         match self {
             Self::Native => r.has_native_patch() && !matches!(r.detail, Detail::Diff(_)),
             Self::Tuicr => s.tuicr_source().is_some(),
@@ -152,8 +155,8 @@ fn ready(s: &State) -> bool {
     s.review.open
         && !s.epic.open
         && !s.today.open
+        && !s.show_notifications
         && s.review.selection.is_some()
-        && !s.review.pending
 }
 
 pub(crate) fn open(s: &mut State, tx: &mut Tx) {
@@ -179,7 +182,6 @@ pub(super) fn trigger(s: &State, height: f32) -> Option<El> {
         chrome_button(BUTTON, "Tools", s.review.tools_open, open)
             .label("Review tools")
             .expanded(s.review.tools_open)
-            .disabled(s.review.pending)
             .h(height)
             .gap(4.0)
             .child(text("▾").font(font(10.0, 500.0)).color(color(theme::MUTED))),
@@ -196,14 +198,11 @@ pub(crate) fn menu(s: &State) -> Option<El> {
         .w(196.0);
     let revision = s.review.selection_revision;
     for tool in choices(s) {
-        menu = menu.child(
-            menu_item(tool.key(), tool.label(s), false, move |s, tx| {
-                if s.review.tools_open && s.review.selection_revision == revision {
-                    tool.run(s, tx);
-                }
-            })
-            .disabled(s.review.pending),
-        );
+        menu = menu.child(menu_item(tool.key(), tool.label(s), false, move |s, tx| {
+            if s.review.tools_open && s.review.selection_revision == revision {
+                tool.run(s, tx);
+            }
+        }));
     }
     Some(menu)
 }

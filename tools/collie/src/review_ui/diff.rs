@@ -1544,7 +1544,7 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
             "e" if s.review.worktree_editor_target().is_some() => {
                 if !tx.key_repeat()
-                    && !s.review.pending
+                    && !s.review.editor.opening()
                     && !clipboard::open_highlight_editor(s)
                     && s.review.message.is_none()
                 {

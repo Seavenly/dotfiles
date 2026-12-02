@@ -563,7 +563,7 @@ fn review(s: &State) -> Option<El> {
                     s.review.patch_options_open = false;
                 }
             })
-            .disabled(!diff::has_editor_line(r)),
+            .disabled(r.editor.opening() || !diff::has_editor_line(r)),
             Some("E"),
         ));
     }

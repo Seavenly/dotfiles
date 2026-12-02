@@ -2,6 +2,7 @@
 use super::{Detail, Layout, TUICR_INPUT, diff_key, file_key};
 
 mod draft_library;
+mod patch_lanes;
 mod report;
 use crate::{
     State,
@@ -3877,6 +3878,9 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     }
     if mode == "draft-library" {
         return draft_library::prove(rt, dir);
+    }
+    if mode == "patch-lanes" {
+        return patch_lanes::prove(rt, dir);
     }
     if mode == "prompt-pr-links" {
         return prove_prompt_pr_links(rt, dir);

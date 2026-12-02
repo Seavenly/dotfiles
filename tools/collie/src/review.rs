@@ -618,9 +618,11 @@ pub struct WorktreeLine {
 
 pub struct Worker {
     feed: mpsc::SyncSender<Action>,
-    detail: mpsc::SyncSender<Action>,
+    patch: ReadRequests<Action>,
+    context: ReadRequests<(u64, ContextRequest)>,
+    launch: mpsc::SyncSender<Action>,
     comments: mpsc::SyncSender<Action>,
-    overview: OverviewRequests,
+    overview: ReadRequests<OverviewRequest>,
     results: mpsc::Receiver<Update>,
 }
 
@@ -629,25 +631,49 @@ struct OverviewRequest {
     refresh: bool,
 }
 
-struct OverviewRequests {
-    latest: Arc<Mutex<Option<OverviewRequest>>>,
+struct ReadRequests<T> {
+    latest: Arc<Mutex<Option<T>>>,
     signal: mpsc::SyncSender<()>,
 }
 
-impl OverviewRequests {
-    fn send(&self, key: String, refresh: bool) -> Result<()> {
+impl<T: Send + 'static> ReadRequests<T> {
+    fn start(
+        name: &str,
+        deliver: mpsc::Sender<Update>,
+        wake: Arc<impl Fn() + Send + Sync + 'static>,
+        read: impl Fn(T) -> Update + Send + 'static,
+    ) -> Result<Self> {
+        let (signal, pending) = mpsc::sync_channel(1);
+        let latest = Arc::new(Mutex::new(None::<T>));
+        let requests = latest.clone();
+        std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                while pending.recv().is_ok() {
+                    let request = requests.lock().expect("Review read queue").take();
+                    let Some(request) = request else { continue };
+                    if deliver.send(read(request)).is_err() {
+                        break;
+                    }
+                    wake();
+                }
+            })?;
+        Ok(Self { latest, signal })
+    }
+
+    fn send(&self, replace: impl FnOnce(Option<T>) -> T) -> Result<()> {
         {
-            let mut latest = self.latest.lock().expect("Review overview queue");
-            let refresh = refresh
-                || latest
-                    .as_ref()
-                    .is_some_and(|pending| pending.key == key && pending.refresh);
-            *latest = Some(OverviewRequest { key, refresh });
+            let mut latest = self.latest.lock().expect("Review read queue");
+            *latest = Some(replace(latest.take()));
         }
         match self.signal.try_send(()) {
             Ok(()) | Err(mpsc::TrySendError::Full(())) => Ok(()),
             Err(mpsc::TrySendError::Disconnected(())) => bail!("The Review details reader stopped"),
         }
+    }
+
+    fn clear(&self) {
+        self.latest.lock().expect("Review read queue").take();
     }
 }
 
@@ -727,33 +753,18 @@ impl Worker {
                 }
             })?;
 
-        let (signal, overview_actions) = mpsc::sync_channel(1);
-        let latest = Arc::new(Mutex::new(None::<OverviewRequest>));
-        let requests = latest.clone();
-        let overview = OverviewRequests { latest, signal };
         let overview_client = client.clone();
-        let overview_wake = wake.clone();
-        let overview_deliver = deliver.clone();
-        std::thread::Builder::new()
-            .name("review-overview-client".into())
-            .spawn(move || {
-                while overview_actions.recv().is_ok() {
-                    let pending = requests.lock().expect("Review overview queue").take();
-                    let Some(OverviewRequest { key, refresh }) = pending else {
-                        continue;
-                    };
-                    let result = fetch_overview(&overview_client, &key, refresh)
-                        .map(Box::new)
-                        .map_err(message);
-                    if overview_deliver
-                        .send(Update::Overview(key, result))
-                        .is_err()
-                    {
-                        break;
-                    }
-                    overview_wake();
-                }
-            })?;
+        let overview = ReadRequests::start(
+            "review-overview-client",
+            deliver.clone(),
+            wake.clone(),
+            move |OverviewRequest { key, refresh }| {
+                let result = fetch_overview(&overview_client, &key, refresh)
+                    .map(Box::new)
+                    .map_err(message);
+                Update::Overview(key, result)
+            },
+        )?;
 
         let (comments, comment_actions) = mpsc::sync_channel(1);
         let comment_deliver = deliver.clone();
@@ -773,46 +784,31 @@ impl Worker {
                     comment_wake();
                 }
             })?;
-        let (detail, detail_actions) = mpsc::sync_channel(1);
+        let patch_client = client.clone();
+        let patch = ReadRequests::start(
+            "review-patch-client",
+            deliver.clone(),
+            wake.clone(),
+            move |action| fetch_patch(&patch_client, action),
+        )?;
+        let context_client = client.clone();
+        let context = ReadRequests::start(
+            "review-context-client",
+            deliver.clone(),
+            wake.clone(),
+            move |(request, context)| {
+                Update::Context(
+                    request,
+                    fetch_context(&context_client, &context).map_err(message),
+                )
+            },
+        )?;
+        let (launch, launch_actions) = mpsc::sync_channel(1);
         std::thread::Builder::new()
-            .name("review-detail-client".into())
+            .name("review-launch-client".into())
             .spawn(move || {
-                while let Ok(action) = detail_actions.recv() {
+                while let Ok(action) = launch_actions.recv() {
                     let result = match action {
-                        Action::Diff { request, key } => {
-                            Update::Diff(request, fetch_diff(&client, &key).map_err(message))
-                        }
-                        Action::Context(request, context) => Update::Context(
-                            request,
-                            fetch_context(&client, &context).map_err(message),
-                        ),
-                        Action::PinnedDiff {
-                            request,
-                            slug,
-                            range,
-                        } => Update::Diff(
-                            request,
-                            fetch_pinned_diff(&client, &slug, &range).map_err(message),
-                        ),
-                        Action::LocalDiff {
-                            request,
-                            target,
-                            root,
-                            scope,
-                            context,
-                            range,
-                        } => Update::Diff(
-                            request,
-                            fetch_local_diff(
-                                &client,
-                                &target,
-                                &root,
-                                &scope,
-                                context,
-                                range.as_ref(),
-                            )
-                            .map_err(message),
-                        ),
                         Action::WorktreeEditor(request, line) => Update::WorktreeEditor(
                             request,
                             open_worktree_editor(&client, line).map_err(message),
@@ -830,7 +826,9 @@ impl Worker {
             })?;
         Ok(Self {
             feed,
-            detail,
+            patch,
+            context,
+            launch,
             comments,
             overview,
             results,
@@ -844,18 +842,57 @@ impl Worker {
             | Action::Snooze { .. }
             | Action::MarkSeen { .. }
             | Action::AgentReview { .. } => &self.feed,
-            Action::Overview { key, refresh } => return self.overview.send(key, refresh),
+            Action::Overview { key, refresh } => {
+                return self.overview.send(|pending| {
+                    let refresh = refresh
+                        || pending.is_some_and(|pending| pending.key == key && pending.refresh);
+                    OverviewRequest { key, refresh }
+                });
+            }
             Action::PinnedComments(_) => &self.comments,
-            _ => &self.detail,
+            Action::WorktreeEditor(..) | Action::OpenTuicr { .. } => &self.launch,
+            Action::Diff { .. } | Action::PinnedDiff { .. } | Action::LocalDiff { .. } => {
+                return self.patch.send(|_| action);
+            }
+            Action::Context(id, context) => return self.context.send(|_| (id, context)),
         };
         sender
             .try_send(action)
             .context("Review is busy. Try again shortly.")
     }
 
+    pub fn cancel_patch_reads(&self) {
+        self.patch.clear();
+        self.context.clear();
+    }
+
     pub fn updates(&self) -> impl Iterator<Item = Update> + '_ {
         self.results.try_iter()
     }
+}
+
+fn fetch_patch(client: &Client, action: Action) -> Update {
+    let (request, result) = match action {
+        Action::Diff { request, key } => (request, fetch_diff(client, &key)),
+        Action::PinnedDiff {
+            request,
+            slug,
+            range,
+        } => (request, fetch_pinned_diff(client, &slug, &range)),
+        Action::LocalDiff {
+            request,
+            target,
+            root,
+            scope,
+            context,
+            range,
+        } => (
+            request,
+            fetch_local_diff(client, &target, &root, &scope, context, range.as_ref()),
+        ),
+        _ => unreachable!("Only read-only patch requests enter the patch queue"),
+    };
+    Update::Diff(request, result.map_err(message))
 }
 
 fn message(error: anyhow::Error) -> String {

@@ -314,10 +314,16 @@ impl FileAddress {
     }
 
     fn file(self, r: &ReviewState) -> Option<&FileDiff> {
+        if r.pending {
+            return None;
+        }
+        self.displayed_file(r)
+    }
+
+    fn displayed_file(self, r: &ReviewState) -> Option<&FileDiff> {
         if self.patch_revision != r.patch_revision
             || self.file_epoch != r.file_epoch
             || !r.includes_report_file(self.index)
-            || r.pending
         {
             return None;
         }
@@ -476,7 +482,10 @@ pub(super) struct LineAddress {
 
 impl LineAddress {
     fn line(self, r: &ReviewState) -> Option<(&str, u32, &Line)> {
-        let file = self.file.file(r)?;
+        self.line_in(self.file.file(r)?)
+    }
+
+    fn line_in(self, file: &FileDiff) -> Option<(&str, u32, &Line)> {
         let line = file.lines.get(self.index)?;
         let (path, number) = if self.old {
             (file.old_path.as_deref().unwrap_or(&file.path), line.old?)
@@ -518,7 +527,8 @@ impl LineAddress {
         if self.old || r.worktree_editor_target().is_none() {
             return None;
         }
-        let (path, number, line) = self.line(r)?;
+        // HQ checks the supplied line against the current worktree before opening it.
+        let (path, number, line) = self.line_in(self.file.displayed_file(r)?)?;
         let text = line.source_text();
         (text.len() <= 16384 && !text.contains('\0')).then_some((path, number, text))
     }
