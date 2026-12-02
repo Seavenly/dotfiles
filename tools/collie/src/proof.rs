@@ -6378,6 +6378,36 @@ fn prove_menu_overlays(rt: &mut Runtime<State>) -> Result<()> {
         rt.find("terminal-action-strip").is_none() && focus(rt, "connection-details"),
         "Closing Connection Details should not reopen the terminal action menu"
     );
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(
+        focus(rt, "connection-close"),
+        "Return on the focused connection status should open its dialog"
+    );
+    let mut backward: rune::KeyEvent = Key::Tab.into();
+    backward.mods.shift = true;
+    rt.key(backward.clone());
+    rt.key(backward);
+    step(rt);
+    ensure!(focus(rt, "connection-copy"));
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(
+        clipboard
+            .text()
+            .is_some_and(|text| text.contains("Collie:")),
+        "Return on Copy details should copy the connection summary"
+    );
+    rt.key(Key::Tab.into());
+    rt.key(Key::Tab.into());
+    step(rt);
+    ensure!(focus(rt, "connection-close"));
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(rt.find("connection-dialog").is_none() && focus(rt, "connection-details"));
+    ensure!(rt.state.terminal_interaction_revision == input);
     ensure!(rt.state.snapshot.selected == before);
     println!("PASS keyboard overlays dismiss the terminal Actions menu and restore its trigger");
     Ok(())

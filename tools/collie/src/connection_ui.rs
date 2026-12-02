@@ -75,6 +75,7 @@ pub(super) fn status_button(s: &State, compact: bool, icon_only: bool) -> El {
         .radius(5.0)
         .hover(color(theme::BORDER))
         .on_press_tx(crate::journal::press("connection-details", open))
+        .press_on_return()
         .child(dot(tone));
     if icon_only {
         button.justify_center()
@@ -219,18 +220,24 @@ pub(super) fn dialog(s: &State, height: f32) -> Option<El> {
         .w_full()
         .padding(12.0)
         .gap(7.0)
-        .child(button(
-            "connection-copy",
-            if s.connection_details.copied {
-                "Copied"
-            } else {
-                "Copy details"
-            },
-            copy,
-        ))
+        .child(
+            button(
+                "connection-copy",
+                if s.connection_details.copied {
+                    "Copied"
+                } else {
+                    "Copy details"
+                },
+                copy,
+            )
+            .press_on_return(),
+        )
         .child(el().grow(1.0))
-        .children((!s.demo).then(|| button("connection-reconnect", "Reconnect", reconnect)))
-        .child(button("connection-close", "Close", |s, _| close(s)));
+        .children(
+            (!s.demo)
+                .then(|| button("connection-reconnect", "Reconnect", reconnect).press_on_return()),
+        )
+        .child(button("connection-close", "Close", |s, _| close(s)).press_on_return());
     Some(
         el().key("connection-overlay")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
