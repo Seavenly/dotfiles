@@ -133,6 +133,15 @@ impl TerminalFrame {
     }
 
     pub fn contents(&self) -> String {
+        self.text(false)
+    }
+
+    /// Visible text with soft wraps joined, keeping hard line breaks.
+    pub fn logical_contents(&self) -> String {
+        self.text(true)
+    }
+
+    fn text(&self, join_soft_wraps: bool) -> String {
         let mut text = String::new();
         for row in &*self.rows {
             let start = text.len();
@@ -142,8 +151,10 @@ impl TerminalFrame {
                     text.push(' ');
                 }
             }
-            text.truncate(start + text[start..].trim_end().len());
-            text.push('\n');
+            if !join_soft_wraps || !row.wraps {
+                text.truncate(start + text[start..].trim_end().len());
+                text.push('\n');
+            }
         }
         text
     }
@@ -848,6 +859,20 @@ mod tests {
             );
         }
         assert!(frame.rows[2].web_link_at(6).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn logical_contents_preserves_spaces_at_soft_wraps_and_newlines_at_hard_breaks() -> Result<()> {
+        let target = Target {
+            session: "session:wrap".into(),
+            block: "block:wrap".into(),
+        };
+        let frame = TerminalScreen::from_vt(&target, 5, 4, b"abc  def\r\nxyz")?;
+        assert!(frame.rows[0].wraps);
+        assert!(!frame.rows[1].wraps);
+        assert!(frame.logical_contents().starts_with("abc  def\nxyz\n"));
+        assert!(frame.contents().starts_with("abc\ndef\nxyz\n"));
         Ok(())
     }
 

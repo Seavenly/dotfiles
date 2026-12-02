@@ -1143,9 +1143,15 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         );
         rt.key(Key::Enter.into());
         wait(rt, |s| {
-            preview_contains(&s.snapshot.review.agent, &question)
-                && preview_contains(&s.snapshot.review.agent, "Can you explain this change?")
-        })?;
+            s.snapshot.review.agent.as_ref().is_some_and(|result| {
+                result.as_ref().is_ok_and(|frame| {
+                    let received = frame.logical_contents();
+                    received.contains(&question)
+                        && received.contains("Can you explain this change?")
+                })
+            })
+        })
+        .with_context(|| format!("The {provider} terminal should receive the full question"))?;
         if provider == "CODEX" {
             ensure!(!preview_contains(
                 &rt.state.snapshot.review.agent,
