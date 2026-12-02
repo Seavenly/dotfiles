@@ -1402,8 +1402,9 @@ They stay out of the Command space list and shell tabs and reopen on the
 same Review item.
 The linked agent and tuicr terminals each have a scrollbar for their own
 output history.
-**Patch options** groups navigation, display, local drafts, and copying in
-one menu. Under Display, choose the code layout, file rail visibility, or
+**Patch options** groups navigation, display, local drafts, copying, and
+view changes in one menu. Use **Open view** to return to the overview or
+open tuicr where available. Under Display, choose the code layout, file rail visibility, or
 agent placement directly.
 Press **O** in the diff to open Patch options, or **Return** or **Space**
 on the button. Use **Up/Down** to choose a command and **Return** to run it.

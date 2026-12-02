@@ -3654,6 +3654,10 @@ fn detail(s: &State) -> El {
         }
         actions
     });
+    #[cfg(target_os = "macos")]
+    let show_patch_tools = patch_loaded && !s.html.in_review();
+    #[cfg(not(target_os = "macos"))]
+    let show_patch_tools = patch_loaded;
     let mut buttons = row()
         .min_w(0.0)
         .flex_wrap()
@@ -3666,7 +3670,11 @@ fn detail(s: &State) -> El {
                 "Loading review…"
             })
         }))
-        .children(detail_tools::trigger(s, button_height));
+        .children(
+            (!show_patch_tools)
+                .then(|| detail_tools::trigger(s, button_height))
+                .flatten(),
+        );
     let mut meta = if let Some(pull) = pull {
         let author = if pull.author.is_empty() {
             "Unknown author".into()
@@ -3777,9 +3785,7 @@ fn detail(s: &State) -> El {
         buttons = buttons.children(worktree_actions::button(r, entry));
     }
     buttons = buttons.children(worktree_editor::view(s));
-    #[cfg(target_os = "macos")]
-    let patch_loaded = patch_loaded && !s.html.in_review();
-    let mut patch_tools = patch_loaded.then(|| patch_toolbar::view(s));
+    let mut patch_tools = show_patch_tools.then(|| patch_toolbar::view(s));
     if local.is_none() || report_patch {
         buttons = buttons.children(patch_tools.take());
     }
@@ -3844,7 +3850,7 @@ fn detail(s: &State) -> El {
                 .child(identity)
                 .child(buttons),
         );
-    header = if patch_loaded && local_actions.is_some() {
+    header = if show_patch_tools && local_actions.is_some() {
         header.child(
             row()
                 .w_full()

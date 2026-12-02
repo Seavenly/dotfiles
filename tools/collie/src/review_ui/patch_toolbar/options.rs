@@ -58,7 +58,7 @@ impl Item {
         let mut button = menu_control(key, title, self.selected, move |s, tx| action(s, tx))
             .w_full()
             .min_w(0.0)
-            .h(25.0)
+            .h(24.0)
             .px(7.0)
             .gap(6.0)
             .disabled(self.disabled);

@@ -29,6 +29,9 @@ fn select_scope(rt: &mut Runtime<State>, key: &str) -> Result<()> {
 }
 
 pub(crate) fn tap_review_tool(rt: &mut Runtime<State>, key: &str) -> Result<()> {
+    if rt.find("diff-options").is_some() {
+        return tap_patch_option(rt, key);
+    }
     if rt.find("review-tool-menu").is_none() {
         tap(rt, "review-tools")?;
     }
@@ -5484,6 +5487,13 @@ fn prove_patch_action_filter(rt: &mut Runtime<State>, dir: &Path) -> Result<()> 
             && rt.state.review_agent_route() == route.as_ref(),
         "Filtering and choosing display actions should preserve the reading position and agent"
     );
+    rt.key(Key::Text("/".into()).into());
+    step(rt);
+    rt.paste("tuicr");
+    step(rt);
+    crate::proof::visible_controls(rt, &["patch-options-result/review-tuicr"])?;
+    rt.key(Key::Escape.into());
+    step(rt);
     println!(
         "PASS keyboard Patch options filter, no matches, real action, and focus return at 125%"
     );
@@ -5586,6 +5596,10 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
             })
         };
         let reading_bounds = panel_bounds(rt);
+        ensure!(
+            rt.find("review-tools").is_none(),
+            "A loaded patch should keep file and view commands under one options trigger"
+        );
         tap(rt, "diff-options")?;
         ensure!(
             rt.elements()
@@ -6720,7 +6734,7 @@ fn prove_patch_refresh(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .find(|element| element.key.as_deref() == Some(key))
             .map(|element| element.rect)
     };
-    let controls = [super::diff::SCROLL, "review-tools"];
+    let controls = [super::diff::SCROLL, "diff-options"];
     let stable = controls.map(|key| position(rt, key));
     ensure!(
         stable.iter().all(Option::is_some),
@@ -6817,7 +6831,7 @@ fn prove_patch_refresh(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let reference =
         named("review-detail-pr-reference").context("Visible PR identity at laptop scale")?;
     let title = named("review-detail-title").context("Visible compact review title")?;
-    let action = named("review-tools").context("Compact review actions")?;
+    let action = named("diff-options").context("Compact review actions")?;
     let center = |rect: [f32; 4]| rect[1] + rect[3] * 0.5;
     ensure!(
         reference.text.as_deref() == Some("sample/alpha#2")
@@ -8258,7 +8272,7 @@ fn prove_pinned_patch(rt: &mut Runtime<State>, dir: &Path, slug: &str) -> Result
                     .review
                     .highlight
                     .is_some_and(|line| file.lines[line].text.trim() == "42"))
-            && rt.find("review-tools").is_some(),
+            && rt.find("diff-options").is_some(),
         "The pinned native patch must search the recorded code and retain its tuicr action",
     );
     screenshot(rt, &dir.join("pinned-worktree-patch.png"))?;
@@ -11107,7 +11121,11 @@ fn prove_queue_hints(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     println!("PASS Review palette opens both patch navigation tools on the selected PR");
     for (trigger, item, menu) in [
         ("review-scope", "review-filter/team", "review-scope-options"),
-        ("review-tools", "review-close-detail", "review-tool-menu"),
+        (
+            "diff-options",
+            "review-close-detail",
+            "diff-option-controls",
+        ),
         ("diff-options", "diff-file-picker", "diff-option-controls"),
     ] {
         crate::proof::prove_notifications_from_menu(rt, trigger, item, menu)?;

@@ -2,8 +2,8 @@ use collie::worktree::DiffScope;
 use rune::{Align, El, Key, KeyEvent, ScrollSpec, Side, TextEdit, Tx, col, row};
 
 use super::{
-    Detail, FileRail, Layout, PatchContext, Selection, diff, drafts, files, local_comments, sizing,
-    thread_marks, working_copy_scopes,
+    Detail, FileRail, Layout, PatchContext, Selection, detail_tools, diff, drafts, files,
+    local_comments, sizing, thread_marks, working_copy_scopes,
 };
 use crate::{
     State,
@@ -109,6 +109,7 @@ pub(super) fn view(s: &State) -> El {
     let trigger = chrome_button(OPTIONS, caption, options, |s, tx| {
         toggle_options(s, tx, false);
     })
+    .label("Patch options")
     .h(height)
     .press_on_return()
     .shortcut_hint("O in diff")
@@ -117,7 +118,7 @@ pub(super) fn view(s: &State) -> El {
     let trigger = if options {
         trigger
     } else {
-        trigger.help("Navigate the patch, open drafts, or adjust the display")
+        trigger.help("Navigate the patch, change the display, or switch views")
     };
     row()
         .key("review-patch-toolbar")
@@ -608,6 +609,33 @@ fn working_copy(s: &State) -> Option<Section> {
     })
 }
 
+fn other_views(s: &State) -> Option<Section> {
+    let revision = s.review.selection_revision;
+    let controls: Vec<_> = [detail_tools::Tool::Overview, detail_tools::Tool::Tuicr]
+        .into_iter()
+        .filter_map(|tool| {
+            let label = tool.command_label(s)?;
+            Some(option(
+                item(tool.key(), label, false, move |s, tx| {
+                    if s.review.selection_revision != revision || tool.command_label(s).is_none() {
+                        return;
+                    }
+                    s.review.patch_options_open = false;
+                    let fallback = if matches!(tool, detail_tools::Tool::Overview) {
+                        detail_tools::BUTTON
+                    } else {
+                        options_origin(&s.review)
+                    };
+                    tx.focus_when_shown(fallback, tx.by_keys());
+                    tool.run(s, tx);
+                }),
+                None,
+            ))
+        })
+        .collect();
+    (!controls.is_empty()).then(|| section("Open view", controls))
+}
+
 struct Menu {
     sections: [Vec<Section>; 2],
     refresh: Option<Control>,
@@ -634,7 +662,10 @@ fn menu(s: &State) -> Menu {
     });
     Menu {
         sections: [
-            std::iter::once(navigation(s)).chain(review(s)).collect(),
+            std::iter::once(navigation(s))
+                .chain(other_views(s))
+                .chain(review(s))
+                .collect(),
             std::iter::once(display(s))
                 .chain(working_copy(s))
                 .chain(copy(s))
@@ -655,7 +686,12 @@ fn menu_body(menu: &Menu, width: f32) -> El {
         .min_w(0.0)
         .gap(8.0)
         .children(right.iter().map(|section| section.view(None)));
-    let body = if width >= 338.0 {
+    let column_threshold = if cfg!(target_os = "macos") {
+        338.0
+    } else {
+        414.0
+    };
+    let body = if width >= column_threshold {
         row()
             .w_full()
             .min_w(0.0)
@@ -694,7 +730,11 @@ pub(crate) fn popover(s: &State) -> Option<El> {
     {
         return None;
     }
-    let preferred: f32 = if r.compact_patch { 376.0 } else { 426.0 };
+    let preferred: f32 = if r.compact_patch && cfg!(target_os = "macos") {
+        376.0
+    } else {
+        426.0
+    };
     let width = r.queue_size.viewport().map_or(preferred, |viewport| {
         let queue = if r.queue_visible() {
             sizing::width(s) + f32::from(crate::pane_resize::DIVIDER_THICKNESS)
