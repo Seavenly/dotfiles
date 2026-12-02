@@ -4802,10 +4802,14 @@ fn prove_route_pressure(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         directory: std::path::PathBuf,
         resize: bool,
         resize_tuicr: bool,
+        hidden_command: bool,
         claude: Target,
         codex: Target,
     }
     let fixture: Fixture = serde_json::from_str(&std::env::var("COLLIE_REVIEW_ROUTE_PRESSURE")?)?;
+    if fixture.hidden_command {
+        return prove_hidden_command_output(rt, dir, &fixture.claude, &fixture.codex);
+    }
     tap(rt, "show-review")?;
     wait(rt, |s| {
         s.review
@@ -4951,6 +4955,115 @@ fn prove_tuicr_resize_pressure(rt: &mut Runtime<State>, dir: &Path, fixture: &Pa
     println!(
         "PASS tuicr keeps the exact grid owner and applies the current size after backpressure"
     );
+    Ok(())
+}
+
+fn prove_hidden_command_output(
+    rt: &mut Runtime<State>,
+    dir: &Path,
+    command: &Target,
+    review: &Target,
+) -> Result<()> {
+    let contains = |s: &State, text: &str| {
+        s.snapshot
+            .frame
+            .as_ref()
+            .is_some_and(|frame| &frame.target == command && frame.contents().contains(text))
+    };
+    rt.update(|s, tx| s.show_task(command, tx));
+    wait(rt, |s| contains(s, "CLAUDE_REVIEW_AGENT"))?;
+    tap(rt, "show-review")?;
+    wait(rt, |s| {
+        s.review
+            .feed()
+            .pulls
+            .iter()
+            .any(|pull| pull.key == "sample/alpha#2")
+    })?;
+    tap(rt, MINE)?;
+    wait(rt, |s| {
+        s.review_agent_route()
+            .is_some_and(|route| &route.target == review)
+            && preview_contains(&s.snapshot.review.agent, "CODEX_REVIEW_AGENT")
+    })?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let socket = std::env::var("COLLIE_SOCKET")?;
+    let mut client = runtime.block_on(collie::backend::Backend::connect(&socket))?;
+    runtime.block_on(client.attach(&command.session))?;
+    let pump = |rt: &mut Runtime<State>| {
+        rt.update_if(|s, tx| crate::poll(s, 0.0, tx));
+        rt.frame(0.0);
+    };
+    for _ in 0..16 {
+        pump(rt);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let before = rt.stats.commits;
+    for index in 0..24 {
+        let marker = format!("BG_FRAME_{index:02}");
+        runtime.block_on(client.terminal_call(
+            command,
+            "write",
+            serde_json::json!({"data": format!("\r\n{marker}")}),
+        ))?;
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            pump(rt);
+            if contains(&rt.state, &marker) {
+                break;
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "Missing live background PTY output {marker}"
+            );
+            std::thread::sleep(Duration::from_millis(4));
+        }
+    }
+    let commits = rt.stats.commits - before;
+    println!("Rune commits while hidden Command received 24 distinct frames: {commits}");
+    ensure!(
+        commits <= 2
+            && rt.state.review.open
+            && rt.state.review.selection_key() == Some("sample/alpha#2"),
+        "Background PTY output rebuilt or displaced the active Review"
+    );
+    screenshot(rt, &dir.join("review-while-command-is-streaming.png"))?;
+    tap(rt, "connection-details")?;
+    let frame = rt.state.snapshot.frame.as_ref().context("Command grid")?;
+    let columns = frame.columns + 1;
+    let rows = frame.height();
+    runtime.block_on(client.take_size(command, columns, rows))?;
+    runtime.block_on(client.terminal_call(
+        command,
+        "write",
+        serde_json::json!({"data": "\r\nGOT_NEW_GRID"}),
+    ))?;
+    wait(rt, |s| {
+        contains(s, "GOT_NEW_GRID")
+            && s.snapshot
+                .frame
+                .as_ref()
+                .is_some_and(|frame| frame.columns == columns)
+    })?;
+    let grid = format!("{columns} × {rows}");
+    ensure!(
+        rt.elements().iter().any(|item| {
+            item.text
+                .as_deref()
+                .is_some_and(|text| text.starts_with(&grid))
+        }),
+        "A real terminal resize should update the visible connection details"
+    );
+    tap(rt, "connection-close")?;
+    rt.update(|s, tx| s.show_command(tx));
+    step(rt);
+    ensure!(
+        rt.find("terminal-grid").is_some() && contains(&rt.state, "GOT_NEW_GRID"),
+        "Returning to Command should show the latest terminal output immediately"
+    );
+    screenshot(rt, &dir.join("latest-command-output-after-review.png"))?;
     Ok(())
 }
 

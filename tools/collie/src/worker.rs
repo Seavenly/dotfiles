@@ -266,7 +266,26 @@ impl From<Value> for TerminalInput {
 
 pub struct Worker {
     tx: mpsc::Sender<Envelope>,
-    shared: Arc<Mutex<(u64, Snapshot)>>,
+    shared: Arc<Mutex<Published>>,
+}
+
+#[derive(Default)]
+struct Published {
+    revision: u64,
+    last_full_revision: u64,
+    snapshot: Snapshot,
+}
+
+pub struct Update {
+    pub revision: u64,
+    pub only_terminal_output: bool,
+    pub snapshot: Snapshot,
+}
+
+#[derive(Clone, Copy)]
+enum Change {
+    Full,
+    TerminalOutput,
 }
 
 struct Envelope {
@@ -299,7 +318,7 @@ impl Worker {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let (tx, rx) = mpsc::channel(64);
-        let shared = Arc::new(Mutex::new((0, Snapshot::default())));
+        let shared = Arc::new(Mutex::new(Published::default()));
         let output = shared.clone();
         std::thread::spawn(move || {
             match tokio::runtime::Builder::new_current_thread()
@@ -310,8 +329,9 @@ impl Worker {
                     .block_on(&rt, run(socket, rx, output, Arc::new(wake), selected)),
                 Err(e) => {
                     let mut value = output.lock().unwrap();
-                    value.0 += 1;
-                    value.1.connection = Connection::Offline(e.to_string());
+                    value.revision += 1;
+                    value.last_full_revision = value.revision;
+                    value.snapshot.connection = Connection::Offline(e.to_string());
                     drop(value);
                     wake();
                 }
@@ -320,7 +340,7 @@ impl Worker {
         Self { tx, shared }
     }
     pub fn send(&self, command: Command) -> Result<()> {
-        let epoch = self.shared.lock().unwrap().1.connection_epoch;
+        let epoch = self.shared.lock().unwrap().snapshot.connection_epoch;
         self.send_for(epoch, command)
     }
 
@@ -340,18 +360,30 @@ impl Worker {
     }
 
     pub fn snapshot(&self, last: u64) -> Option<(u64, Snapshot)> {
+        self.next_update(last)
+            .map(|update| (update.revision, update.snapshot))
+    }
+
+    pub fn next_update(&self, last: u64) -> Option<Update> {
         let value = self.shared.lock().unwrap();
-        (value.0 != last).then(|| value.clone())
+        (value.revision != last).then(|| Update {
+            revision: value.revision,
+            only_terminal_output: value.last_full_revision <= last,
+            snapshot: value.snapshot.clone(),
+        })
     }
 }
 
-fn publish(shared: &Mutex<(u64, Snapshot)>, snapshot: &Snapshot, wake: &Wake) {
+fn publish(shared: &Mutex<Published>, snapshot: &Snapshot, wake: &Wake, change: Change) {
     let mut value = shared.lock().unwrap();
-    if value.1 == *snapshot {
+    if value.snapshot == *snapshot {
         return;
     }
-    value.0 += 1;
-    value.1 = snapshot.clone();
+    value.revision += 1;
+    if matches!(change, Change::Full) {
+        value.last_full_revision = value.revision;
+    }
+    value.snapshot = snapshot.clone();
     drop(value);
     wake();
 }
@@ -359,7 +391,7 @@ fn publish(shared: &Mutex<(u64, Snapshot)>, snapshot: &Snapshot, wake: &Wake) {
 async fn run(
     socket: String,
     mut rx: mpsc::Receiver<Envelope>,
-    shared: Arc<Mutex<(u64, Snapshot)>>,
+    shared: Arc<Mutex<Published>>,
     wake: Wake,
     mut selected: Option<Target>,
 ) {
@@ -375,7 +407,7 @@ async fn run(
             cached_sessions,
             ..Snapshot::default()
         };
-        publish(&shared, &snapshot, &wake);
+        publish(&shared, &snapshot, &wake, Change::Full);
         let started = tokio::time::Instant::now();
         let result = connected(&socket, &mut rx, &mut snapshot, &shared, &wake).await;
         selected = snapshot.selected.clone();
@@ -397,7 +429,7 @@ async fn run(
                 snapshot.review = ReviewPreviews::default();
                 // No automatic replay of input or mutations after an uncertain result.
                 while rx.try_recv().is_ok() {}
-                publish(&shared, &snapshot, &wake);
+                publish(&shared, &snapshot, &wake, Change::Full);
                 if started.elapsed() >= Duration::from_secs(15) {
                     retry = first_retry;
                 }
@@ -439,7 +471,7 @@ async fn connected(
     socket: &str,
     rx: &mut mpsc::Receiver<Envelope>,
     state: &mut Snapshot,
-    shared: &Mutex<(u64, Snapshot)>,
+    shared: &Mutex<Published>,
     wake: &Wake,
 ) -> Result<bool> {
     let mut backend = Backend::connect(socket).await?;
@@ -466,6 +498,7 @@ async fn connected(
     let mut closed_active = None;
     let mut shell_commands = JoinSet::new();
     loop {
+        let mut change = Change::Full;
         tokio::select! {
             result = backend.control.service_idle() => {
                 result.context("Rex control transport interrupted")?;
@@ -627,10 +660,9 @@ async fn connected(
                             } => {
                         let result = readers.preview.with_live_frames(
                             &target, deliver_input(&mut backend, &target, input), |frame| {
-                                state.frame = Some(frame);
-                                state.terminal_error = None;
                                 tried_preview_again = false;
-                                publish(shared, state, wake);
+                                let change = set_command_frame(state, frame);
+                                publish(shared, state, wake, change);
                             },
                         ).await;
                         match result {
@@ -682,7 +714,7 @@ async fn connected(
                         let result = agent_preview.with_live_frames(
                             &visit.target, deliver_input(&mut backend, &visit.target, input), |frame| {
                                 state.review.agent = Some(Ok(frame));
-                                publish(shared, state, wake);
+                                publish(shared, state, wake, Change::Full);
                             },
                         ).await;
                         match result {
@@ -789,7 +821,7 @@ async fn connected(
                         let result = tuicr_preview.with_live_frames(
                             &target, deliver_input(controller, &target, input), |frame| {
                                 state.review.tuicr = Some(Ok(frame));
-                                publish(shared, state, wake);
+                                publish(shared, state, wake, Change::Full);
                             },
                         ).await;
                         match result {
@@ -837,7 +869,7 @@ async fn connected(
                             // The reader reconnects independently. The control loop observes its
                             // own socket failure while keeping terminal input moving.
                             state.catalog_error = Some(error);
-                            publish(shared, state, wake);
+                            publish(shared, state, wake, Change::Full);
                             continue;
                         }
                     };
@@ -881,9 +913,8 @@ async fn connected(
                 if let Some((epoch,result))=update && epoch==readers.preview.epoch() {
                     match result {
                         Ok(frame) if state.selected.as_ref() == Some(&frame.target) => {
-                            state.frame = Some(frame);
-                            state.terminal_error = None;
                             tried_preview_again = false;
+                            change = set_command_frame(state, frame);
                         }
                         Err(error) => terminal_disconnected(state, &readers, &mut backend, error).await?,
                         _ => {},
@@ -922,7 +953,22 @@ async fn connected(
             },
         }
         backend.control.ensure_usable()?;
-        publish(shared, state, wake);
+        publish(shared, state, wake, change);
+    }
+}
+
+fn set_command_frame(state: &mut Snapshot, frame: TerminalFrame) -> Change {
+    let same_grid = state.frame.as_ref().is_some_and(|old| {
+        old.target == frame.target && old.columns == frame.columns && old.height() == frame.height()
+    });
+    let recovering = state.terminal_error.take().is_some();
+    state.frame = Some(frame);
+    // First frames, sizing, and recovery affect connection details and focus
+    // even when Command isn't on screen.
+    if same_grid && !recovering {
+        Change::TerminalOutput
+    } else {
+        Change::Full
     }
 }
 

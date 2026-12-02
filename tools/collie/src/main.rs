@@ -1717,111 +1717,127 @@ fn poll_bundle_tunnel(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
+fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> bool {
+    if s.snapshot.connection_epoch != snapshot.connection_epoch {
+        // The worker starts a new selection sequence on each connection.
+        s.selection_request = snapshot.selection_ack;
+        s.reset_review_routes();
+        command_ui::sidebar::reset_menu(s);
+        terminal::search::reset(s);
+        s.focused_input = None;
+        s.terminal_drag = None;
+    }
+    s.preserve_pending_selection(&mut snapshot);
+    let preserve_moved_focus = tx.focused() == Some("terminal")
+        && s.snapshot.connection_epoch == snapshot.connection_epoch
+        && command_ui::showing_shell_workspace(s)
+        && s.snapshot
+            .selected
+            .as_ref()
+            .zip(snapshot.selected.as_ref())
+            .is_some_and(|(old, new)| old.session != new.session && old.block == new.block);
+    if s.snapshot.selected != snapshot.selected {
+        // Explicit selections update the local target before Rex acknowledges
+        // them. A replacement PTY needs a fresh focus decision. A moved
+        // block is still the same terminal, and an in-app close can restore focus below.
+        if s.snapshot.selected.is_some() && tx.focused() == Some("terminal") {
+            if !preserve_moved_focus {
+                tx.blur();
+            }
+            command_ui::leader::cancel(s);
+        }
+        s.terminal_resize = None;
+        s.focused_input = None;
+        s.confirm_close = None;
+        command_ui::terminal_tools::reset(s);
+        command_ui::sidebar::reset_menu(s);
+        s.dismiss_wait(false);
+        s.scroll_points = 0.0;
+        s.follow_terminal_cursor = true;
+        s.terminal_drag = None;
+        terminal::search::reset(s);
+    }
+    if !snapshot.interactive {
+        s.terminal_resize = None;
+    }
+    let cursor_rect = |current: &Snapshot| {
+        current
+            .frame
+            .as_ref()
+            .map(|frame| (frame.columns, frame.height(), frame.cursor))
+    };
+    let cursor_changed = cursor_rect(&snapshot) != cursor_rect(&s.snapshot);
+    let review_caret_changed = s.review.agent_follow_cursor
+        && terminal::review_caret_position(snapshot.review.agent.as_ref())
+            != terminal::review_caret_position(s.snapshot.review.agent.as_ref());
+    let search_changed = terminal::search::result_changed(s, &snapshot);
+    let catalog_changed = !std::sync::Arc::ptr_eq(&s.snapshot.sessions, &snapshot.sessions);
+    let terminal_path = (catalog_changed
+        && tx.focused() == Some("terminal")
+        && s.snapshot.connection_epoch == snapshot.connection_epoch
+        && s.snapshot.selected == snapshot.selected
+        && command_ui::showing_shell_workspace(s))
+    .then(|| command_ui::split::terminal_focus_path(s));
+    s.snapshot = snapshot;
+    if preserve_moved_focus {
+        s.focused_input = Some((s.snapshot.connection_epoch, s.snapshot.selection_ack));
+    }
+    if preserve_moved_focus
+        || terminal_path.is_some_and(|old| old != command_ui::split::terminal_focus_path(s))
+    {
+        tx.focus("terminal", tx.focus_visible());
+    }
+    if s.snapshot.terminal_error.is_some()
+        || !matches!(s.snapshot.connection, Connection::Online(_))
+    {
+        s.focused_input = None;
+    }
+    if let Some(frame) = &s.snapshot.frame
+        && s.snapshot.selected.as_ref() == Some(&frame.target)
+    {
+        let target = frame.target.clone();
+        let focused = s.focused_input.take();
+        if focused == Some((s.snapshot.connection_epoch, s.snapshot.selection_ack))
+            && tx.focused() == Some("terminal")
+        {
+            s.request_terminal_size(&target);
+        }
+        command_ui::CommandView::remember_target(s, target);
+    }
+    s.restore_focus_after_close(tx);
+    if cursor_changed {
+        terminal::reveal_cursor(s, tx);
+        terminal::cursor::restart(s, tx);
+    }
+    if review_caret_changed {
+        terminal::reveal_review_caret(s, tx);
+    }
+    if search_changed {
+        terminal::search::reveal(s, tx);
+    }
+    catalog_changed
+}
+
 fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     changed |= command_ui::navigation::poll_feedback(s);
     let mut reorder = false;
-    if let Some((revision, mut snapshot)) = s.worker.as_ref().and_then(|w| w.snapshot(s.revision)) {
-        s.revision = revision;
-        if s.snapshot.connection_epoch != snapshot.connection_epoch {
-            // The worker starts a new selection sequence on each connection.
-            s.selection_request = snapshot.selection_ack;
-            s.reset_review_routes();
-            command_ui::sidebar::reset_menu(s);
-            terminal::search::reset(s);
-            s.focused_input = None;
-            s.terminal_drag = None;
-        }
-        s.preserve_pending_selection(&mut snapshot);
-        let preserve_moved_focus = tx.focused() == Some("terminal")
-            && s.snapshot.connection_epoch == snapshot.connection_epoch
-            && command_ui::showing_shell_workspace(s)
-            && s.snapshot
-                .selected
-                .as_ref()
-                .zip(snapshot.selected.as_ref())
-                .is_some_and(|(old, new)| old.session != new.session && old.block == new.block);
-        if s.snapshot.selected != snapshot.selected {
-            // Explicit selections update the local target before Rex acknowledges
-            // them. A replacement PTY needs a fresh focus decision. A moved
-            // block is still the same terminal, and an in-app close can restore focus below.
-            if s.snapshot.selected.is_some() && tx.focused() == Some("terminal") {
-                if !preserve_moved_focus {
-                    tx.blur();
-                }
-                command_ui::leader::cancel(s);
-            }
-            s.terminal_resize = None;
-            s.focused_input = None;
-            s.confirm_close = None;
-            command_ui::terminal_tools::reset(s);
-            command_ui::sidebar::reset_menu(s);
-            s.dismiss_wait(false);
-            s.scroll_points = 0.0;
-            s.follow_terminal_cursor = true;
-            s.terminal_drag = None;
-            terminal::search::reset(s);
-        }
-        if !snapshot.interactive {
-            s.terminal_resize = None;
-        }
-        let cursor_rect = |current: &Snapshot| {
-            current
-                .frame
-                .as_ref()
-                .map(|frame| (frame.columns, frame.height(), frame.cursor))
-        };
-        let cursor_changed = cursor_rect(&snapshot) != cursor_rect(&s.snapshot);
-        let review_caret_changed = s.review.agent_follow_cursor
-            && terminal::review_caret_position(snapshot.review.agent.as_ref())
-                != terminal::review_caret_position(s.snapshot.review.agent.as_ref());
-        let search_changed = terminal::search::result_changed(s, &snapshot);
-        let catalog_changed = !std::sync::Arc::ptr_eq(&s.snapshot.sessions, &snapshot.sessions);
-        let terminal_path = (catalog_changed
-            && tx.focused() == Some("terminal")
+    if let Some(update) = s.worker.as_ref().and_then(|w| w.next_update(s.revision)) {
+        s.revision = update.revision;
+        let snapshot = update.snapshot;
+        let hidden_output = update.only_terminal_output
+            && (s.review.open || s.epic.open)
+            && s.selecting.is_none()
             && s.snapshot.connection_epoch == snapshot.connection_epoch
             && s.snapshot.selected == snapshot.selected
-            && command_ui::showing_shell_workspace(s))
-        .then(|| command_ui::split::terminal_focus_path(s));
-        reorder |= catalog_changed;
-        s.snapshot = snapshot;
-        if preserve_moved_focus {
-            s.focused_input = Some((s.snapshot.connection_epoch, s.snapshot.selection_ack));
+            && s.snapshot.frame.is_some();
+        if hidden_output {
+            // Keep the output handy for an immediate return to Command.
+            s.snapshot.frame = snapshot.frame;
+        } else {
+            reorder = apply_rex_snapshot(s, snapshot, tx);
+            changed = true;
         }
-        if preserve_moved_focus
-            || terminal_path.is_some_and(|old| old != command_ui::split::terminal_focus_path(s))
-        {
-            tx.focus("terminal", tx.focus_visible());
-        }
-        if s.snapshot.terminal_error.is_some()
-            || !matches!(s.snapshot.connection, Connection::Online(_))
-        {
-            s.focused_input = None;
-        }
-        if let Some(frame) = &s.snapshot.frame
-            && s.snapshot.selected.as_ref() == Some(&frame.target)
-        {
-            let target = frame.target.clone();
-            let focused = s.focused_input.take();
-            if focused == Some((s.snapshot.connection_epoch, s.snapshot.selection_ack))
-                && tx.focused() == Some("terminal")
-            {
-                s.request_terminal_size(&target);
-            }
-            command_ui::CommandView::remember_target(s, target);
-        }
-        s.restore_focus_after_close(tx);
-        if cursor_changed {
-            terminal::reveal_cursor(s, tx);
-            terminal::cursor::restart(s, tx);
-        }
-        if review_caret_changed {
-            terminal::reveal_review_caret(s, tx);
-        }
-        if search_changed {
-            terminal::search::reveal(s, tx);
-        }
-        changed = true;
     }
     changed |= s.retry_terminal_selection(tx);
     changed |= s.fit_terminal(tx);

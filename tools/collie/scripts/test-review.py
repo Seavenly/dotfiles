@@ -1120,7 +1120,8 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             mode = "route-pressure"
             proof_env["COLLIE_REVIEW_ROUTE_PRESSURE"] = json.dumps({
                 "directory": str(root), "resize": route_pressure == "resize",
-                "resize_tuicr": route_pressure == "resize-tuicr", **first,
+                "resize_tuicr": route_pressure == "resize-tuicr",
+                "hidden_command": route_pressure == "hidden-command", **first,
             })
         else:
             mode = f"launch-focus:{question}" if focus_fixture == "question" else "launch-focus"
