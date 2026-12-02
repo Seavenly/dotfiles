@@ -435,6 +435,69 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Returning to linked files should restore the original deletion, including its old-side line"
     );
     screenshot(rt, &dir.join("report-patch-return-to-deletion.png"))?;
+    let viewport = rt.window_viewport();
+    crate::proof::laptop_scale(rt, true);
+    rt.key(crate::proof::app_chord('f'));
+    step(rt);
+    ensure!(
+        rt.find("diff-find-input").is_some(),
+        "Find should open in the linked patch"
+    );
+    let mut select_all = crate::proof::app_chord('a');
+    select_all.mods.shift = false;
+    rt.key(select_all);
+    step(rt);
+    rt.paste("23990");
+    step(rt);
+    rt.update(|_, tx| tx.focus_when_shown("diff-find-scope", true));
+    step(rt);
+    rt.key(Key::Enter.into());
+    step(rt);
+    let nodes = rt.elements();
+    let scope = nodes
+        .iter()
+        .find(|node| node.key.as_deref() == Some("diff-find-scope"))
+        .and_then(|node| node.label.as_deref());
+    let search_text: Vec<_> = nodes
+        .iter()
+        .filter(|node| node.path.contains("diff-find"))
+        .map(|node| (node.key.as_deref(), node.label.as_deref(), node.focused))
+        .collect();
+    ensure!(
+        scope == Some("Search scope. Linked changes"),
+        "Return should switch to Linked changes. Found {search_text:?}"
+    );
+    ensure!(
+        nodes
+            .iter()
+            .any(|node| node.text.as_deref() == Some("No matches")),
+        "The current query should find no linked code"
+    );
+    ensure!(
+        rt.state
+            .review
+            .file()
+            .is_some_and(|file| file.path == "src/removed.txt"),
+        "Finding no linked match should preserve the exact linked deletion"
+    );
+    crate::proof::visible_controls(rt, &["diff-find-scope", "diff-find-next"])?;
+    screenshot(rt, &dir.join("report-find-linked-changes-125.png"))?;
+    tap(rt, "diff-find-scope")?;
+    for _ in "23990".chars() {
+        rt.key(Key::Backspace.into());
+    }
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.find("diff-find-input").is_none(),
+        "Escape should close patch Find"
+    );
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| { node.focused && node.key.as_deref() == Some(review_ui::diff::SCROLL) }),
+        "Closing linked Find should restore the patch's keyboard focus"
+    );
     rt.key(Key::Text("p".into()).into());
     step(rt);
     ensure!(
@@ -458,6 +521,9 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         }),
         "Revisiting the primary file with the keyboard should restore the linked deletion"
     );
+    crate::proof::laptop_scale(rt, false);
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
     prove_linked_rail_refresh(rt)?;
     step(rt);
     let moved = fragment("moved")?;

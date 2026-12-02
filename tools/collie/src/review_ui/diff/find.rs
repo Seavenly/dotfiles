@@ -312,12 +312,23 @@ impl ReviewState {
 
 pub(super) fn search_panel(r: &ReviewState) -> El {
     let focused = r.hunk_focus.is_some();
+    let linked = r.scoped_report_files().is_some();
+    let files = if linked {
+        "Linked changes"
+    } else {
+        "All files"
+    };
     let scope = if focused {
         "Find in focused hunk"
-    } else if r.finder.all_files && r.scoped_report_files().is_some() {
+    } else if r.finder.all_files && linked {
         "Find in linked changes"
     } else if r.finder.all_files {
         "Find in all files"
+    } else if r
+        .report_file(r.file)
+        .is_some_and(|file| !file.hunks.is_empty())
+    {
+        "Find in this file's linked hunks"
     } else {
         "Find in this file"
     };
@@ -365,17 +376,17 @@ pub(super) fn search_panel(r: &ReviewState) -> El {
                 }),
         )
         .children((!focused).then(|| {
-            chip(
-                "diff-find-scope",
-                if r.finder.all_files {
-                    "All files"
-                } else {
-                    "This file"
-                },
-                r.finder.all_files,
-                |s, tx| s.review.switch_search_scope(tx),
-            )
-            .label("Switch search scope")
+            let (current, other) = if r.finder.all_files {
+                (files, "This file")
+            } else {
+                ("This file", files)
+            };
+            chip("diff-find-scope", current, r.finder.all_files, |s, tx| {
+                s.review.switch_search_scope(tx)
+            })
+            .label(format!("Search scope. {current}"))
+            .help(format!("Switch search scope to {other}"))
+            .press_on_return()
         }))
         .child(
             label(r.finder.status(r))
@@ -423,6 +434,7 @@ fn match_button(previous: bool) -> El {
     .px(0.0)
     .label(name)
     .help(format!("{name} ({shortcut})"))
+    .press_on_return()
 }
 
 pub(crate) fn focus_find(s: &mut State, tx: &mut Tx) -> bool {
