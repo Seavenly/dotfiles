@@ -1092,10 +1092,22 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "An unread run should keep its discovered total without showing zero done"
     );
     screenshot(rt, &dir.join("epic-find-run.png"))?;
+    rt.key(Key::Tab.into());
+    step(rt);
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| { node.focused && node.key.as_deref() == Some("epic-entry/BETA-1") }),
+        "Tab from Epic search should focus the matching run"
+    );
     rt.key(Key::Enter.into());
     wait(rt, |s| {
         selected_story(s).is_some_and(|story| story.key == "BETA-2")
-    })?;
+            && s.snapshot.selected == previous
+    })
+    .context(
+        "Return on the focused Epic search result should open its story and keep the terminal",
+    )?;
     let (loaded_bar, loaded_label) = beta_progress(rt)?;
     ensure!(
         loaded_bar == unread_bar && loaded_label.as_deref() == Some("0 of 1 stories done"),

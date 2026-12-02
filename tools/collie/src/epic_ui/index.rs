@@ -203,9 +203,13 @@ pub(super) fn view(s: &State, badges: &HashMap<Target, AgentBadge>, narrow: bool
         let driver = live_driver(s, entry);
         let driver_name = driver.map_or("No agent", |agent| agent.title.as_str());
         let asks = driver.map_or(0, |agent| holder_questions(s, agent).count());
+        let choose = move |s: &mut State, tx: &mut Tx| {
+            s.epic.search.cursor = None;
+            s.choose_epic(&key, tx);
+        };
         cards = cards.child(
             col()
-                .key(key_for(&key))
+                .key(key_for(&entry.key))
                 .w_full()
                 .gap(4.0)
                 .px(7.0)
@@ -229,13 +233,16 @@ pub(super) fn view(s: &State, badges: &HashMap<Target, AgentBadge>, narrow: bool
                     theme::PANEL
                 }))
                 .hover(color(theme::SELECTED))
-                .on_press_tx(crate::journal::press(
-                    "epic-choice",
-                    move |s: &mut State, tx| {
-                        s.epic.search.cursor = None;
-                        s.choose_epic(&key, tx);
-                    },
-                ))
+                .on_press_tx(crate::journal::press("epic-choice", choose.clone()))
+                .on_key(move |s: &mut State, event, tx| {
+                    if event.key != Key::Enter || event.mods != Default::default() {
+                        return false;
+                    }
+                    if !tx.key_repeat() {
+                        choose(s, tx);
+                    }
+                    true
+                })
                 .child(
                     row()
                         .w_full()
