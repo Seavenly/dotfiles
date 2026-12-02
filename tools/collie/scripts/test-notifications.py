@@ -158,7 +158,36 @@ def verify_history_keeps_reply_together():
     print("PASS a reply keeps its whole group and first request at the notification history boundary")
 
 
+def verify_agent_history_counts_replies():
+    with tempfile.TemporaryDirectory() as directory, host["open_db"](Path(directory)) as db:
+        db.execute("""
+            INSERT INTO agent_sessions (id, provider, agent_id, session, block, cwd, title)
+            VALUES (?, 'codex', 'conversation-1', ?, ?, '/work/app', 'Cache expiry')
+        """, (AGENT, *ADDRESS))
+        reply = [host["question"](db, text, f"reply:codex:conversation-1:1:{index}",
+                                  kind="reply", notify=True, address=ADDRESS)
+                 for index, text in enumerate(("Keep the key?", "Set an expiry?", "Add a test?"))]
+        for index in range(hq_notifications.HISTORY_LIMIT - 1):
+            host["question"](db, f"Approve operation {index}?", f"codex:fixture:{index}",
+                             kind="approval", notify=True, address=ADDRESS)
+        history = agent_alerts(db)
+        assert len(history) == hq_notifications.HISTORY_LIMIT
+        assert history[-1]["id"] == history[-1]["question"] == reply[0], history[-1]
+        assert history[-1]["title"] == "3 questions from Cache expiry", history[-1]
+        assert history[-1]["body"] == "Keep the key? · and 2 more", history[-1]
+        hq_notifications.dismiss(db, reply[0])
+        assert agent_alerts(db)[-1]["dismissed"] is not None
+        host["question"](db, "Approve the latest operation?", "codex:fixture:latest",
+                         kind="approval", notify=True, address=ADDRESS)
+        assert len(agent_alerts(db)) == hq_notifications.HISTORY_LIMIT
+        assert not set(reply) & {row["question"] for row in db.execute("SELECT question FROM question_notices")}
+        kept = db.execute("SELECT count(*) FROM questions WHERE event_key LIKE 'reply:%'").fetchone()[0]
+        assert kept == len(reply), "Retiring an alert must keep its original requests"
+    print("PASS agent-only history keeps complete replies and evicts a reply as one card")
+
+
 if __name__ == "__main__":
     main()
     verify_brief_enrichment()
     verify_history_keeps_reply_together()
+    verify_agent_history_counts_replies()

@@ -16,14 +16,30 @@ def post_review(db, now, title, body, level, pr=None):
 
 def post_question(db, identity, agent):
     inserted = db.execute("INSERT OR IGNORE INTO question_notices (question, agent) VALUES (?, ?)", (identity, agent))
-    if not inserted.rowcount:
+    if not inserted.rowcount or not db.execute(
+        "SELECT 1 FROM question_notices LIMIT 1 OFFSET ?", (HISTORY_LIMIT,)
+    ).fetchone():
         return
-    db.execute("""
-        DELETE FROM question_notices WHERE question IN (
-            SELECT n.question FROM question_notices n JOIN questions q ON q.id = n.question
-            ORDER BY q.created DESC, n.rowid DESC LIMIT -1 OFFSET ?
-        )
-    """, (HISTORY_LIMIT,))
+    # A completed turn produces a bounded number of questions. Keep or retire
+    # them together so even the oldest visible reply still has its first ID.
+    batches = set()
+    count = 0
+    expired = []
+    for row in db.execute("""
+        SELECT n.question, n.agent, CASE WHEN q.kind = 'reply' THEN q.event_key END AS event_key
+        FROM question_notices n JOIN questions q ON q.id = n.question
+        ORDER BY q.created DESC, n.rowid DESC
+    """):
+        key = batch_key(row["agent"], row["event_key"])
+        if key in batches:
+            continue
+        if count == HISTORY_LIMIT:
+            expired.append((row["question"],))
+        else:
+            count += 1
+            if key is not None:
+                batches.add(key)
+    db.executemany("DELETE FROM question_notices WHERE question = ?", expired)
 
 
 def review_poll(db, config_key, login, reads, errors):
@@ -107,6 +123,11 @@ def reply_batch(event_key):
     return ":".join(parts[:4]) if len(parts) > 4 and parts[0] == "reply" else None
 
 
+def batch_key(agent, event_key):
+    batch = reply_batch(event_key)
+    return (agent, batch) if batch else None
+
+
 def alerts(db):
     result = []
     batches = {}
@@ -117,10 +138,6 @@ def alerts(db):
             SELECT *, rowid AS position FROM wait_events ORDER BY at DESC, rowid DESC LIMIT :limit
         ), recent_reviews AS (
             SELECT *, rowid AS position FROM review_events ORDER BY at DESC, rowid DESC LIMIT :limit
-        ), recent_questions AS (
-            SELECT n.*, n.rowid AS position FROM question_notices n
-            JOIN questions q ON q.id = n.question WHERE q.pending_owner IS NULL
-            ORDER BY q.created DESC, n.rowid DESC LIMIT :limit
         ), recent_briefs AS (
             SELECT *, rowid AS position FROM brief_events ORDER BY at DESC, rowid DESC LIMIT :limit
         )
@@ -140,17 +157,18 @@ def alerts(db):
             CASE WHEN q.kind = 'approval' THEN 'Approval requested'
                 ELSE 'Question from ' || coalesce(a.title, 'a Rex terminal') END,
             substr(q.body, 1, 300), 'warning', q.created, coalesce(n.dismissed, q.resolved),
-            a.id, a.archived_at, 'agent', n.position, n.question, NULL, q.event_key
-        FROM recent_questions n JOIN questions q ON q.id = n.question
+            a.id, a.archived_at, 'agent', n.rowid, n.question, NULL,
+            CASE WHEN q.kind = 'reply' THEN q.event_key END
+        FROM question_notices n JOIN questions q ON q.id = n.question
             LEFT JOIN agent_sessions a ON a.id = n.agent
+        WHERE q.pending_owner IS NULL
         UNION ALL
         SELECT id, session, block, NULL, title, body, level, at, dismissed, NULL, NULL, 'today', position, NULL, day,
             NULL
         FROM recent_briefs
         ORDER BY at DESC, position DESC, source, id
     """, {"limit": HISTORY_LIMIT}):
-        batch = reply_batch(row["event_key"])
-        key = (row["agent"], batch) if batch else None
+        key = batch_key(row["agent"], row["event_key"])
         group = batches.get(key)
         if group is None and len(result) == HISTORY_LIMIT:
             continue
@@ -206,10 +224,11 @@ def dismiss(db, notification=None):
             AND EXISTS (SELECT 1 FROM questions q WHERE q.id = question_notices.question AND q.resolved IS NULL)
         """, params)
         # A notification for a reply's questions stands for all of them.
-        source = db.execute("SELECT agent, event_key FROM questions WHERE id = ?", (notification,)).fetchone()
+        source = db.execute("SELECT agent, event_key FROM questions WHERE id = ? AND kind = 'reply'",
+                            (notification,)).fetchone()
         if source and (batch := reply_batch(source["event_key"])):
             db.execute("""
                 UPDATE question_notices SET dismissed = ? WHERE dismissed IS NULL AND question IN (
-                    SELECT q.id FROM questions q WHERE q.resolved IS NULL AND q.agent IS ?
+                    SELECT q.id FROM questions q WHERE q.resolved IS NULL AND q.agent IS ? AND q.kind = 'reply'
                         AND substr(q.event_key, 1, ?) = ?)
             """, (now, source["agent"], len(batch) + 1, batch + ":"))
