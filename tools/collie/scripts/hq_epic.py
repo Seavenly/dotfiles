@@ -1,5 +1,6 @@
 """Read the epic-flow files and derive a dependency model for Collie."""
 from collections import Counter, defaultdict
+from functools import lru_cache
 from graphlib import CycleError, TopologicalSorter
 import json
 import os
@@ -21,6 +22,7 @@ FRESH_SECONDS = 14 * 86400
 FILE_LIMIT = 2 * 1024 * 1024
 MAX_STORIES = 500
 MAX_LINKS = 4000
+MAX_CACHED_RECORD_CHARS = 16 * 1024
 
 
 def issue(value):
@@ -154,6 +156,16 @@ def read_progress(root, story):
 def tracked_stories(data):
     return {key: obj(item) for raw, item in obj(data.get("stories")).items()
             if (key := issue(raw))}
+
+
+def parse_record(raw):
+    data = obj(json.loads(raw))
+    return data, len(tracked_stories(data))
+
+
+# Evidence is read and checked on each request. Only decoding and counting
+# unchanged, small documents is shared, and callers treat the data as read-only.
+cached_record = lru_cache(maxsize=384)(parse_record)
 
 
 def pr_coordinate(story, repo):
@@ -353,20 +365,25 @@ def records(root, agents):
     for directory in root.glob("epic-*"):
         try:
             raw, modified_ns = read_file(root, directory / "epic.json")
-            data = obj(json.loads(raw))
+            modified = modified_ns // 1_000_000_000
+            recent = modified >= now - FRESH_SECONDS
+            if recent and len(raw) <= MAX_CACHED_RECORD_CHARS:
+                data, total = cached_record(raw)
+            else:
+                data, total = obj(json.loads(raw)), None
             key = issue(data.get("epic")) or issue(directory.name.removeprefix("epic-"))
             if not data or not key:
                 continue
             agent = holder(data, agents)
-            modified = modified_ns // 1_000_000_000
-            if modified < now - FRESH_SECONDS and agent is None:
+            if not recent and agent is None:
                 continue
             order = (modified_ns, directory.name == f"epic-{key}", directory.name)
             if key in newest and newest[key] >= order:
                 continue
             summary = {
                 "key": key, "title": label(data.get("title") or data.get("summary")) or key,
-                "holder": agent, "updated": modified, "total": len(tracked_stories(data)),
+                "holder": agent, "updated": modified,
+                "total": len(tracked_stories(data)) if total is None else total,
             }
             records[key] = (summary, data)
             newest[key] = order

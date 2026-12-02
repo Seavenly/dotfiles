@@ -58,6 +58,13 @@ def newest_record(root):
     [entry] = workspace.list([])["entries"]
     assert entry["title"] == "Original record", entry
     assert list(workspace.detail(key, [], {}, {})["stories"]) == ["DUPLICATE-2"]
+    size = canonical.stat().st_size
+    put(canonical, {"epic": key, "title": "Restored record", "stories": {"DUPLICATE-4": {}}})
+    os.utime(canonical, ns=(published, published))
+    assert canonical.stat().st_size == size
+    [entry] = workspace.list([])["entries"]
+    assert entry["title"] == "Restored record", entry
+    assert list(workspace.detail(key, [], {}, {})["stories"]) == ["DUPLICATE-4"]
     print("PASS Epic uses the newest record within the same second, with a stable tie-break", flush=True)
 
 
