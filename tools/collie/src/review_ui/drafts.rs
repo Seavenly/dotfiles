@@ -274,6 +274,16 @@ struct Editor {
     question: Option<Question>,
 }
 
+impl Editor {
+    fn has_edits(&self, notes: &Notes) -> bool {
+        if let Some(saved) = notes.get(&self.anchor) {
+            self.value.text != saved.body || self.kind != saved.kind
+        } else {
+            !self.value.text.is_empty()
+        }
+    }
+}
+
 struct Question {
     context: String,
     recipient: Option<(agent::Request, String)>,
@@ -1751,6 +1761,9 @@ pub(crate) fn view(s: &State, height: f32) -> Option<El> {
         return None;
     }
     let preparing = panel.preparing.is_some();
+    let dismiss_on_click = !preparing
+        && !matches!(&panel.page, Page::Editor(editor)
+        if editor.has_edits(s.command.review_drafts()));
     let (title, content, actions) = match &panel.page {
         Page::List => (
             if panel.paused_editor.is_some() {
@@ -1982,7 +1995,7 @@ pub(crate) fn view(s: &State, height: f32) -> Option<El> {
                     .min_h(0.0)
                     .role("dialog")
                     .label(title)
-                    .modal_tx(true, close)
+                    .modal_tx(dismiss_on_click, close)
                     .radius(10.0)
                     .border(1.0, color(theme::BORDER))
                     .fill(color(theme::CHROME))

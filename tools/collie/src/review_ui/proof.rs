@@ -7231,6 +7231,14 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
             "The report comment shortcut should also open the exact selected code"
         );
         rt.paste("What guarantees this value?");
+        step(rt);
+        rt.pointer_down(12.0, 70.0);
+        rt.pointer_up(12.0, 70.0);
+        step(rt);
+        ensure!(
+            rt.find("review-draft-input").is_some(),
+            "Clicking outside a note being written must leave the same editor open"
+        );
         screenshot(rt, &dir.join("review-draft-excerpt.png"))?;
         tap(rt, "review-draft-save")?;
         tap(rt, "diff-draft-new/3")?;
