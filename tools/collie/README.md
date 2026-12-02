@@ -861,8 +861,9 @@ collie-hq report-patch-link 'owner/repository#42' 'src/parser.rs' \
 
 With verification text, Review checks the code on that side of the patch before
 highlighting. If the line moved, it follows a unique match in the same file.
-If the text disappeared or matches multiple lines, Review opens the file
-and explains why it could not highlight a line.
+If the text disappeared or matches multiple lines, Review explains what
+happened and opens the remaining linked changes. It falls back to the linked
+file when the finding has no remaining changes to highlight.
 
 For work without a PR, run the same command from the report task's Git checkout
 with `--worktree staged`, `unstaged`, or `untracked` and a path relative to

@@ -1706,11 +1706,13 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
             })
             .key("diff-linked-hunk")
         });
-    let missing = selection
+    let missing = r
+        .scoped_report_files()
         .filter(|_| r.hunk_focus.is_none())
-        .filter(|selection| selection.missing_hunks > 0)
-        .map(|selection| {
-            label(format!("{} unavailable", selection.missing_hunks))
+        .map(|group| group.missing_hunks())
+        .filter(|&count| count > 0)
+        .map(|count| {
+            label(format!("{count} unavailable"))
                 .key("diff-unavailable-hunks")
                 .help("A linked hunk could not be matched to this patch.")
                 .color(color(theme::WORKING))

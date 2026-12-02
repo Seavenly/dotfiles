@@ -94,10 +94,6 @@ impl ReportFiles {
                 self.missing.push(path.clone());
             }
         }
-        let mut rail = self.indices.clone();
-        rail.sort_unstable();
-        self.rail = rail.into();
-
         for anchor in std::iter::once(&self.primary).chain(&self.extra) {
             let Some(index) = linked_file(diff, anchor.file()) else {
                 continue;
@@ -128,10 +124,31 @@ impl ReportFiles {
         for selection in self.files.values_mut() {
             selection.hunks.sort_unstable_by_key(|hunk| hunk.start);
         }
+        if self.first_available().is_some() {
+            // Keep whole files and resolved hunks in the finding. If every
+            // linked hunk is unavailable, the file views are still a fallback.
+            self.indices.retain(|index| {
+                self.files
+                    .get(index)
+                    .is_none_or(|file| file.first_line.is_some())
+            });
+        }
+        let mut rail = self.indices.clone();
+        rail.sort_unstable();
+        self.rail = rail.into();
     }
 
     pub(super) fn file(&self, index: usize) -> Option<&ReportFile> {
         self.files.get(&index)
+    }
+
+    pub(super) fn first_available(&self) -> Option<(usize, Option<usize>)> {
+        self.indices
+            .iter()
+            .find_map(|&index| match self.file(index) {
+                Some(file) => file.first_line.map(|line| (index, Some(line))),
+                None => Some((index, None)),
+            })
     }
 
     pub(super) fn linked_hunks<'a>(
@@ -158,7 +175,11 @@ impl ReportFiles {
     }
 
     pub(super) fn has_missing_links(&self) -> bool {
-        !self.missing.is_empty() || self.files.values().any(|file| file.missing_hunks > 0)
+        !self.missing.is_empty() || self.missing_hunks() > 0
+    }
+
+    pub(super) fn missing_hunks(&self) -> usize {
+        self.files.values().map(|file| file.missing_hunks).sum()
     }
 
     pub(super) fn narrows(&self, diff: &Diff) -> bool {

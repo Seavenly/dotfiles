@@ -1368,6 +1368,12 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                                 "--line-text", "  42"),
             "stale": patch_link("sample/alpha#1", "src/a small b test.rs", "--line", "3",
                                 "--line-text", "missing"),
+            "stale-primary-with-related": patch_link(
+                "sample/alpha#1", tracked, "--line", "3", "--line-text", "missing",
+                "--also-hunk", "src/café.txt", "11", "old", "previous wording"),
+            "missing-primary-with-related": patch_link(
+                "sample/alpha#1", "src/no-longer-in-patch.rs",
+                "--also-hunk", "src/café.txt", "11", "old", "previous wording"),
             "ambiguous": patch_link("sample/alpha#1", "src/a small b test.rs", "--line", "1",
                                     "--line-text", "// Unchanged context."),
             "wrong-side": patch_link("sample/alpha#1", "src/a small b test.rs", "--line", "3",

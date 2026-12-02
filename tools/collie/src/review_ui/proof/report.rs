@@ -590,6 +590,33 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     screenshot(rt, &dir.join("report-patch-stale-line.png"))?;
 
+    for route in ["stale-primary-with-related", "missing-primary-with-related"] {
+        let linked = fragment(route)?;
+        rt.update(|s, tx| open_patch_link(s, &report, linked, tx).unwrap());
+        step(rt);
+        let review = &rt.state.review;
+        ensure!(
+            review.file().is_some_and(|file| {
+                file.old_path.as_deref() == Some("src/café.txt")
+                    && review
+                        .highlight
+                        .and_then(|row| file.lines.get(row))
+                        .is_some_and(|line| {
+                            line.old == Some(11) && line.source_text() == "previous wording"
+                        })
+            }) && review
+                .scoped_file_rail()
+                .is_some_and(|files| files.as_ref() == [review.file])
+                && review
+                    .message
+                    .as_deref()
+                    .is_some_and(|message| message.contains("remaining linked changes"))
+                && review.report_origin.as_ref() == Some(&report),
+            "{route} should open the verified related hunk with the original report still attached"
+        );
+        screenshot(rt, &dir.join(format!("report-patch-{route}.png")))?;
+    }
+
     for (route, detail) in [("ambiguous", "multiple matches"), ("wrong-side", "missing")] {
         let expected = fragment(route)?;
         rt.update(|s, tx| open_patch_link(s, &report, expected, tx).unwrap());

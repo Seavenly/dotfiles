@@ -207,7 +207,7 @@ fn match_line(
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum LineText {
     Report(String),
     Discussion(Option<String>),
@@ -224,7 +224,7 @@ fn linked_file(diff: &Diff, path: &str) -> Option<usize> {
         })
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum Anchor {
     Text {
         file: String,
@@ -3139,7 +3139,28 @@ impl State {
         self.review.highlight = None;
         self.review.message = None;
         if let Some(focus) = self.review.focus.take() {
-            if let Some(index) = linked_file(diff, focus.file()) {
+            let linked = linked_file(diff, focus.file());
+            let related = self
+                .review
+                .scoped_report_files()
+                .filter(|group| {
+                    group.primary == focus
+                        && linked.is_none_or(|index| !group.indices.contains(&index))
+                })
+                .and_then(ReportFiles::first_available);
+            if let Some((index, line)) = related {
+                self.review.file = index;
+                self.review.highlight = line;
+                self.review.message = Some(if linked.is_some() {
+                    "The primary linked line is unavailable. Showing the remaining linked changes."
+                        .into()
+                } else {
+                    format!(
+                        "{} is unavailable in this patch. Showing the remaining linked changes.",
+                        escaped_path(focus.file())
+                    )
+                });
+            } else if let Some(index) = linked {
                 let (mut line, mut message) = focus.row(&diff.files[index]);
                 self.review.file = index;
                 self.review.show_open_file_in_rail();
