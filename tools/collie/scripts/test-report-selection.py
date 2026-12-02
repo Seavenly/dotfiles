@@ -140,6 +140,16 @@ try {
     target.after(continuation);
     continuation.focus();
     check(document.activeElement === continuation, "focus a related link after returning to the report");
+    const inserted = target.cloneNode(true);
+    inserted.id = "inserted-heading";
+    inserted.removeAttribute("tabindex");
+    target.before(inserted);
+    check(run("section", null, null, document.URL, null, null, headings[2])
+          && document.activeElement === target, "keep the exact heading after inserting a duplicate");
+    target.remove();
+    check(!run("section", null, null, document.URL, null, null, headings[2]),
+          "ignore a removed heading even when an identical title remains at its old index");
+    inserted.replaceWith(target);
     for (let index = 0; index < 180; index++) {
         const section = document.createElement("h3");
         section.textContent = `Generated finding ${index + 1}`;

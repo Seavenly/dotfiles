@@ -63,16 +63,23 @@ if (action === "outline" || action === "section") {
     };
     if (action === "outline") {
         const headings = [];
+        const anchors = new WeakMap();
         for (let index = 0; index < Math.min(nodes.length, 2048); index++) {
             const entry = describe(nodes[index], index);
-            if (entry) headings.push(entry);
+            if (entry) {
+                anchors.set(nodes[index], index);
+                headings.push(entry);
+            }
         }
+        globalThis.collieOutlineSnapshot = {address, anchors};
         return JSON.stringify(headings);
     }
     if (!Number.isSafeInteger(heading?.index) || heading.index < 0 || heading.index >= 2048) {
         return false;
     }
-    const target = nodes[heading.index];
+    const snapshot = globalThis.collieOutlineSnapshot;
+    if (!snapshot || snapshot.address !== address) return false;
+    const target = Array.prototype.find.call(nodes, node => snapshot.anchors.get(node) === heading.index);
     const current = describe(target, heading.index);
     if (!current || current.level !== heading.level || current.title !== heading.title) return false;
     const restore = expandDetails(closedDetails([target]));
