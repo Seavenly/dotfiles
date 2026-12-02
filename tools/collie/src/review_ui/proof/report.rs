@@ -1062,6 +1062,8 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         } else {
             tap(rt, "review-question-prepare")?;
         }
+        wait(rt, |s| !review_ui::drafts::open(s))
+            .context("Wait for Rex to confirm the question")?;
         ensure!(rt.find("review-draft-input").is_none());
         ensure!(
             rt.find("diff-draft-new/4").is_some(),

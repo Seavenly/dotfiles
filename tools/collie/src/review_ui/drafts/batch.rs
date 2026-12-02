@@ -22,7 +22,7 @@ pub(super) struct Preview {
     recipient: String,
     prompt: String,
     count: usize,
-    error: Option<&'static str>,
+    pub(super) error: Option<&'static str>,
 }
 
 struct Plan {
@@ -174,6 +174,7 @@ fn confirm(s: &mut State, tx: &mut Tx) {
     let Some(Panel {
         marked,
         page: Page::Batch(preview),
+        preparing: None,
         ..
     }) = &s.review.draft_panel
     else {
@@ -184,7 +185,7 @@ fn confirm(s: &mut State, tx: &mut Tx) {
         .and_then(|anchor| SourcePosition::capture(s, anchor));
     let error = match plan(s, marked) {
         Ok(plan) if plan.owner == preview.owner && plan.prompt == preview.prompt => {
-            prepare(s, tx, &plan.request, &plan.prompt)
+            prepare(s, &plan.request, &plan.prompt, position, tx).err()
         }
         Ok(_) => Some("A selected question changed. Return to Drafts to review it."),
         Err(error) => Some(error),
@@ -198,8 +199,6 @@ fn confirm(s: &mut State, tx: &mut Tx) {
         {
             preview.error = Some(error);
         }
-    } else {
-        SourcePosition::close_panel(s, position);
     }
 }
 

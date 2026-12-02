@@ -3,12 +3,13 @@ use std::{borrow::Cow, collections::BTreeMap};
 use collie::{
     review::pull_url,
     review_diff::{FileDiff, escaped_path},
-    worker::Command,
+    worker::{Command, ReviewAgentRoute},
 };
 use rune::{
     Color, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, auto_grow, col, el, row, text, text_input,
 };
 use serde::{Deserialize, Serialize};
+use tokio::sync::oneshot;
 
 use crate::{
     State,
@@ -276,6 +277,13 @@ pub(super) struct Panel {
     selected: usize,
     filter: Option<TextEdit>,
     marked: Vec<Anchor>,
+    preparing: Option<Preparation>,
+}
+
+struct Preparation {
+    route: ReviewAgentRoute,
+    reply: oneshot::Receiver<Result<(), &'static str>>,
+    position: Option<SourcePosition>,
 }
 
 enum Origin {
@@ -630,6 +638,7 @@ pub(crate) fn list(s: &mut State, tx: &mut Tx) {
         selected: 0,
         filter: None,
         marked: Vec::new(),
+        preparing: None,
     };
     if let Some(position) = position
         .filter(|position| position.scope == scope.key && position.report.as_deref() == report)
@@ -762,6 +771,7 @@ fn open_editor(
         selected,
         filter,
         marked,
+        preparing: None,
     });
     tx.focus_when_shown(INPUT, false);
 }
@@ -776,6 +786,13 @@ fn matches_draft(s: &State, anchor: &Anchor) -> bool {
 }
 
 fn close(s: &mut State, tx: &mut Tx) {
+    if s.review
+        .draft_panel
+        .as_ref()
+        .is_some_and(|panel| panel.preparing.is_some())
+    {
+        return;
+    }
     let Some(panel) = s.review.draft_panel.take() else {
         return;
     };
@@ -794,6 +811,7 @@ fn close(s: &mut State, tx: &mut Tx) {
             selected,
             filter: panel.filter,
             marked: panel.marked,
+            preparing: None,
         });
         tx.focus_when_shown(LIST, false);
     } else {
@@ -863,6 +881,7 @@ fn set_editor_error(s: &mut State, error: &'static str) {
 fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
     let Some(Panel {
         page: Page::Editor(editor),
+        preparing: None,
         ..
     }) = &s.review.draft_panel
     else {
@@ -925,6 +944,7 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
             label: label.clone(),
         });
     }
+    let mut delivery = None;
     if !matches!(action, Save::Draft) {
         let Some(question) = &editor.question else {
             set_editor_error(
@@ -946,8 +966,11 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
                 "The patch changed. Reopen the question on the current code."
             })
         } else if matches!(action, Save::PrepareQuestion) {
-            match recipient.as_ref() {
-                Some(recipient) => prepare(s, tx, recipient, &prompt),
+            match recipient {
+                Some(recipient) => {
+                    delivery = Some((recipient, prompt));
+                    None
+                }
                 None => Some("Select an agent before preparing a question."),
             }
         } else {
@@ -982,14 +1005,16 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
         return;
     }
     s.review.draft_revision = s.review.draft_revision.wrapping_add(1);
-    if matches!(action, Save::PrepareQuestion) {
-        SourcePosition::close_panel(s, position);
-    } else {
-        if from_list && let Some(panel) = &mut s.review.draft_panel {
-            panel.selected = 0;
+    if let Some((recipient, prompt)) = delivery {
+        if let Err(error) = prepare(s, &recipient, &prompt, position, tx) {
+            set_editor_error(s, error);
         }
-        close(s, tx);
+        return;
     }
+    if from_list && let Some(panel) = &mut s.review.draft_panel {
+        panel.selected = 0;
+    }
+    close(s, tx);
 }
 
 fn terminal_prompt(prompt: &str) -> String {
@@ -1014,13 +1039,14 @@ fn terminal_prompt(prompt: &str) -> String {
 
 fn prepare(
     s: &mut State,
-    tx: &mut Tx,
     recipient: &agent::Request,
     prompt: &str,
-) -> Option<&'static str> {
+    position: Option<SourcePosition>,
+    tx: &mut Tx,
+) -> Result<(), &'static str> {
     let target = if let Some(owner) = recipient.owner() {
         if !s.select_review_conversation(owner) {
-            return Some(
+            return Err(
                 "The original conversation is disconnected. You can save this question as a draft.",
             );
         }
@@ -1033,7 +1059,7 @@ fn prepare(
         if s.review_companion()
             .is_none_or(|candidate| !recipient.continues(&candidate.request()))
         {
-            return Some("The linked agent changed. Reopen the question to choose a destination.");
+            return Err("The linked agent changed. Reopen the question to choose a destination.");
         }
         s.review.show_agent = true;
         s.sync_review_previews();
@@ -1044,14 +1070,73 @@ fn prepare(
         .filter(|route| Some(&route.target) == target)
         .cloned()
     else {
-        return Some(
+        return Err(
             "The agent terminal is opening or reconnecting. Try again when it is connected.",
         );
     };
-    let input = serde_json::json!({"type":"paste","payload":{"text":terminal_prompt(prompt)}});
-    if !s.send(Command::ReviewAgentInput(route.clone(), input.into())) {
-        return Some("Couldn't prepare the question. Try again when Rex is connected.");
+    let (reply, received) = oneshot::channel();
+    if !s.send(Command::PrepareReviewQuestion {
+        route: route.clone(),
+        text: terminal_prompt(prompt),
+        reply,
+    }) {
+        return Err("Couldn't prepare the question. Try again when Rex is connected.");
     }
+    if let Some(panel) = &mut s.review.draft_panel {
+        panel.preparing = Some(Preparation {
+            route,
+            reply: received,
+            position,
+        });
+        match &mut panel.page {
+            Page::Editor(editor) => editor.error = None,
+            Page::Batch(preview) => preview.error = None,
+            _ => {}
+        }
+    }
+    tx.announce("Preparing in the agent terminal", rune::LiveRegion::Polite);
+    Ok(())
+}
+
+pub(crate) fn poll_preparation(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(panel) = &mut s.review.draft_panel else {
+        return false;
+    };
+    let Some(preparing) = &mut panel.preparing else {
+        return false;
+    };
+    let result = match preparing.reply.try_recv() {
+        Ok(result) => result,
+        Err(oneshot::error::TryRecvError::Empty) => return false,
+        Err(oneshot::error::TryRecvError::Closed) => Err(
+            "Rex disconnected before confirming the paste. Check the agent terminal before retrying.",
+        ),
+    };
+    let Some(Preparation {
+        route, position, ..
+    }) = panel.preparing.take()
+    else {
+        return false;
+    };
+    let result = result.and_then(|()| {
+        if s.review_agent_route() == Some(&route) {
+            Ok(())
+        } else {
+            Err("Question prepared in the original terminal. Check there before retrying.")
+        }
+    });
+    if let Err(error) = result {
+        if let Some(panel) = &mut s.review.draft_panel {
+            match &mut panel.page {
+                Page::Editor(editor) => editor.error = Some(error),
+                Page::Batch(preview) => preview.error = Some(error),
+                _ => {}
+            }
+        }
+        tx.announce(error, rune::LiveRegion::Polite);
+        return true;
+    }
+    SourcePosition::close_panel(s, position);
     s.review.agent_follow_cursor = true;
     tx.focus_when_shown(agent::input_key(&route), false);
     crate::command_ui::navigation::set_feedback(
@@ -1059,12 +1144,17 @@ fn prepare(
         "Draft ready in the agent terminal. Press Enter there to send.".into(),
         tx,
     );
-    None
+    tx.announce(
+        "Draft ready in the agent terminal. Press Enter there to send.",
+        rune::LiveRegion::Polite,
+    );
+    true
 }
 
 fn delete(s: &mut State, tx: &mut Tx) {
     let Some(Panel {
         page: Page::Editor(editor),
+        preparing: None,
         ..
     }) = &mut s.review.draft_panel
     else {
@@ -1530,6 +1620,7 @@ pub(crate) fn view(s: &State, height: f32) -> Option<El> {
     if !s.review.open {
         return None;
     }
+    let preparing = panel.preparing.is_some();
     let (title, content, actions) = match &panel.page {
         Page::List => (
             "Review drafts",
@@ -1621,6 +1712,7 @@ pub(crate) fn view(s: &State, height: f32) -> Option<El> {
                     auto_grow(
                         text_input(value, font(13.0, 450.0))
                             .key(INPUT)
+                            .disabled(preparing)
                             .w_full()
                             .padding(9.0)
                             .label("Local review draft")
@@ -1706,6 +1798,13 @@ pub(crate) fn view(s: &State, height: f32) -> Option<El> {
                 actions,
             )
         }
+    };
+    let actions = if preparing {
+        label("Waiting for Rex to confirm the paste…")
+            .key("review-draft-preparing")
+            .role("status")
+    } else {
+        actions
     };
     let content = if matches!(panel.page, Page::List) {
         content

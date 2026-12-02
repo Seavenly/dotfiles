@@ -85,6 +85,17 @@ pub struct ReviewPreviews {
     pub tuicr_error: Option<String>,
 }
 
+impl ReviewPreviews {
+    fn receives_agent_input(&self, route: &ReviewAgentRoute) -> bool {
+        self.agent_route.as_ref() == Some(route)
+            && self.agent.as_ref().is_some_and(|frame| {
+                frame
+                    .as_ref()
+                    .is_ok_and(|frame| frame.target == route.target)
+            })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewAgentRoute {
     pub target: Target,
@@ -206,6 +217,11 @@ pub enum Command {
     },
     ReviewAgent(Option<ReviewAgentRoute>),
     ReviewAgentInput(ReviewAgentRoute, TerminalInput),
+    PrepareReviewQuestion {
+        route: ReviewAgentRoute,
+        text: String,
+        reply: oneshot::Sender<Result<(), &'static str>>,
+    },
     ReviewAgentResize(ReviewAgentRoute, u16, u16),
     ReviewAgentViewport(ReviewAgentRoute, ViewportChange),
     ReviewAgentSelection(ReviewAgentRoute, SelectionAction),
@@ -399,7 +415,7 @@ async fn run(
                 if started.elapsed() >= Duration::from_secs(15) {
                     retry = first_retry;
                 }
-                match wait_to_reconnect(&mut rx, retry).await {
+                match wait_to_reconnect(&mut rx, retry, &wake).await {
                     Some(true) => retry = first_retry,
                     Some(false) => retry = (retry * 2).min(Duration::from_secs(12)),
                     None => return,
@@ -409,7 +425,11 @@ async fn run(
     }
 }
 
-async fn wait_to_reconnect(rx: &mut mpsc::Receiver<Envelope>, delay: Duration) -> Option<bool> {
+async fn wait_to_reconnect(
+    rx: &mut mpsc::Receiver<Envelope>,
+    delay: Duration,
+    wake: &Wake,
+) -> Option<bool> {
     let delay = tokio::time::sleep(delay);
     tokio::pin!(delay);
     loop {
@@ -417,6 +437,11 @@ async fn wait_to_reconnect(rx: &mut mpsc::Receiver<Envelope>, delay: Duration) -
             _ = &mut delay => return Some(false),
             command = rx.recv() => match command {
                 Some(Envelope { command: Command::Reconnect, .. }) => return Some(true),
+                Some(Envelope { command: Command::PrepareReviewQuestion { reply, .. }, .. }) => {
+                    if reply.send(Err("Rex was disconnected before sending the question. Try again.")).is_ok() {
+                        wake();
+                    }
+                },
                 Some(_) => {},
                 None => return None,
             },
@@ -481,6 +506,11 @@ async fn connected(
             command = rx.recv() => {
                 let Some(Envelope { epoch, command }) = command else { return Ok(false) };
                 if epoch != state.connection_epoch && !matches!(command, Command::Reconnect) {
+                    if let Command::PrepareReviewQuestion { reply, .. } = command
+                        && reply.send(Err("Rex reconnected before sending the question. Try again.")).is_ok()
+                    {
+                        wake();
+                    }
                     continue;
                 }
                 match command {
@@ -709,9 +739,7 @@ async fn connected(
                         state.review.agent_route = route;
                     }
                     Command::ReviewAgentInput(visit, input)
-                        if state.review.agent_route.as_ref() == Some(&visit)
-                            && state.review.agent.as_ref().is_some_and(|result|
-                                result.as_ref().is_ok_and(|frame| frame.target == visit.target)) => {
+                        if state.review.receives_agent_input(&visit) => {
                         match deliver_input(&mut backend, &visit.target, input).await {
                             Ok(true) => {
                                 state.review.agent_input_error = None;
@@ -722,6 +750,27 @@ async fn connected(
                                 state.review.agent_input_error = Some(format!("{error:#}"));
                                 if target_missing(&error) { readers.refresh_catalog(); }
                             }
+                        }
+                    }
+                    Command::PrepareReviewQuestion { route, text, reply } => {
+                        let result = if state.review.receives_agent_input(&route) {
+                            let paste = json!({"type": "paste", "payload": {"text": text}});
+                            match backend.event(&route.target, paste).await {
+                                Ok(()) => {
+                                    state.review.agent_input_error = None;
+                                    agent_preview.scroll_to_bottom();
+                                    Ok(())
+                                }
+                                Err(error) => {
+                                    if target_missing(&error) { readers.refresh_catalog(); }
+                                    Err("Rex could not confirm the paste. Check the agent terminal before retrying.")
+                                }
+                            }
+                        } else {
+                            Err("The agent terminal changed before the paste. Reconnect and try again.")
+                        };
+                        if reply.send(result).is_ok() {
+                            wake();
                         }
                     }
                     Command::ReviewAgentResize(visit, cols, rows)

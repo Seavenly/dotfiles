@@ -2898,6 +2898,7 @@ fn prove_saved_line_or_hunk_question(
     step(rt);
     rt.key(Key::Text("p".into()).into());
     step(rt);
+    wait(rt, |s| !super::drafts::open(s)).context("Wait for Rex to confirm the saved question")?;
     ensure!(
         !super::drafts::open(&rt.state)
             && rt
@@ -3023,6 +3024,7 @@ fn prove_question_batch(
     });
     step(rt);
     tap(rt, "review-draft-batch-prepare")?;
+    wait(rt, |s| !super::drafts::open(s)).context("Wait for Rex to confirm the batch")?;
     ensure!(
         !super::drafts::open(&rt.state)
             && rt
@@ -3124,7 +3126,56 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.find("review-question-prepare").is_some(),
         "Ask should target the exact review owner"
     );
-    tap(rt, "review-draft-cancel")?;
+    let unconfirmed = format!("REJECTED_PREPARATION_{}", fixture.provider);
+    rt.paste(&unconfirmed);
+    // The UI still has the last live frame. Queue a route removal ahead of the
+    // paste so the worker rejects it after the button's local send succeeds.
+    rt.state
+        .worker
+        .as_ref()
+        .context("Connected Rex worker")?
+        .send_for(
+            rt.state.snapshot.connection_epoch,
+            Command::ReviewAgent(None),
+        )?;
+    tap(rt, "review-question-prepare")?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        step(rt);
+        if rt.elements().iter().any(|element| {
+            element.text.as_deref()
+                == Some("The agent terminal changed before the paste. Reconnect and try again.")
+        }) {
+            break;
+        }
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "A refused paste should stay in the editor with an error"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    ensure!(rt.find("review-question-copy").is_some() && rt.find("review-draft-delete").is_some());
+    ensure!(!preview_contains(
+        &rt.state.snapshot.review.agent,
+        &unconfirmed
+    ));
+    screenshot(
+        rt,
+        &dir.join(format!(
+            "review-question-paste-refused-{}.png",
+            fixture.provider
+        )),
+    )?;
+    tap(rt, "review-draft-delete")?;
+    rt.update(|s, _| {
+        s.reset_review_routes();
+        s.sync_review_previews();
+    });
+    wait(rt, |s| {
+        s.review_agent_route()
+            .is_some_and(|route| &route.target == original)
+    })?;
+    println!("PASS a queued question that Rex cannot deliver stays editable and copyable");
     for hunk in [false, true] {
         prove_saved_line_or_hunk_question(rt, &fixture.provider, original, hunk)?;
     }
@@ -3160,7 +3211,8 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(rt.find("review-draft-conversation/0").is_some());
     rt.key(Key::Text("p".into()).into());
     step(rt);
-    ensure!(!super::drafts::open(&rt.state));
+    wait(rt, |s| !super::drafts::open(s))
+        .context("Wait for Rex to confirm the selected question")?;
     ensure!(
         rt.state
             .review_agent_route()
@@ -3677,6 +3729,8 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             }) && preview_contains(&s.snapshot.review.agent, "QUESTION_AGENT_FOLLOW")
         })?;
         tap(rt, "review-question-prepare")?;
+        wait(rt, |s| !super::drafts::open(s))
+            .context("Wait for Rex to confirm the moved question")?;
         ensure!(
             !super::drafts::open(&rt.state)
                 && !preview_contains(&rt.state.snapshot.review.agent, &question),

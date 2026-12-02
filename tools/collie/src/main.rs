@@ -301,7 +301,10 @@ impl State {
         }
         let terminal_input = matches!(
             &command,
-            Command::Input(..) | Command::ReviewAgentInput(..) | Command::ReviewTuicrInput(..)
+            Command::Input(..)
+                | Command::ReviewAgentInput(..)
+                | Command::PrepareReviewQuestion { .. }
+                | Command::ReviewTuicrInput(..)
         );
         match self
             .worker
@@ -1899,6 +1902,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     {
         changed |= local_html::poll(s, tx);
     }
+    changed |= review_ui::drafts::poll_preparation(s, tx);
     command_ui::navigation::observe(s);
     changed |= journal::poll(s, tx);
     changed |= terminal::ime::poll(s, tx);
