@@ -275,16 +275,14 @@ impl ReviewState {
                 .is_some_and(|point| point.selected(self));
         self.finder.index = if from_selected_match {
             (self.finder.index + if previous { count - 1 } else { 1 }) % count
-        } else if !rescanning
-            && let Some(highlight) = Match::highlight(self).and_then(|point| point.position(self))
+        } else if let Some(highlight) =
+            Match::highlight(self).and_then(|point| point.position(self))
         {
+            // A new query can match the selected line. Repeating it steps past that line.
+            let include_anchor = if previous { rescanning } else { !rescanning };
             let end = matches.partition_point(|point| {
                 point.position(self).is_some_and(|point| {
-                    if previous {
-                        point < highlight
-                    } else {
-                        point <= highlight
-                    }
+                    point < highlight || (include_anchor && point == highlight)
                 })
             });
             (end + if previous { count - 1 } else { 0 }) % count

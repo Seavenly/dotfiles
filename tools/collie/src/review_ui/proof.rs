@@ -9868,7 +9868,25 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     );
     screenshot(rt, &dir.join("04-review-anchor.png"))?;
     tap_patch_option(rt, "diff-find")?;
-    rt.paste("Numbered changed fixture line 23990");
+    rt.paste("Numbered changed fixture line");
+    let selected_line = |rt: &Runtime<State>| {
+        rt.state
+            .review
+            .highlight
+            .and_then(|index| rt.state.review.file()?.lines.get(index)?.new)
+    };
+    for (reverse, expected) in [(false, 23982), (false, 23983), (true, 23982)] {
+        let mut enter: rune::KeyEvent = Key::Enter.into();
+        enter.mods.shift = reverse;
+        rt.key(enter);
+        step(rt);
+        ensure!(
+            selected_line(rt) == Some(expected),
+            "Find from the deeply linked line (previous={reverse}) should select {expected}, got {:?}",
+            selected_line(rt)
+        );
+    }
+    rt.paste(" 23990");
     rt.key(Key::Enter.into());
     step(rt);
     let found = rt
@@ -9883,7 +9901,8 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         .context("Find lost the selected file")?;
     ensure!(
         file.lines[found].new == Some(23991),
-        "Find matched the wrong line"
+        "Find matched the wrong line: {:?}",
+        file.lines[found].new
     );
     let (_, y) = rt
         .find(&diff_key(

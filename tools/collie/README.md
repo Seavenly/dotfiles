@@ -803,6 +803,7 @@ the linked file and line. The command palette also offers **Back to report**,
 Use **Command-P** from a report in Review to return to the diff and choose
 a changed file. **Command-F** searches the report. Choose **Find in patch**
 from the command palette to return and search the diff.
+Patch search starts at the selected code line and wraps within its search scope.
 
 ```html
 <a href="#collie-review?pr=owner%2Frepository%2342&amp;file=src%2Fparser.rs&amp;line=81">
