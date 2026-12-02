@@ -5255,6 +5255,62 @@ fn prove_agent_caret(rt: &mut Runtime<State>, dir: &Path, question: &str) -> Res
         x < 1.0 && y < 1.0,
         "Peer output overrode manual panning at {x}, {y}"
     );
+    rt.key(app_chord('f'));
+    step(rt);
+    rt.paste("AB");
+    wait(rt, |s| {
+        s.snapshot
+            .review
+            .agent
+            .as_ref()
+            .and_then(|frame| frame.as_ref().ok())
+            .and_then(|frame| frame.search.as_ref())
+            .and_then(|update| update.result.as_ref().ok())
+            .is_some_and(|result| {
+                !result.pending && result.highlight.is_some_and(|found| found.start.0 == 133)
+            })
+    })
+    .context("Find should locate the match in the held Review terminal grid")?;
+    for _ in 0..12 {
+        step(rt);
+    }
+    let [x, y] = pan(rt)?;
+    ensure!(
+        x > 100.0 && y > 100.0 && rt.find("terminal-search-match").is_some(),
+        "The exact Review terminal match stayed outside the visible grid at pan {x}, {y}"
+    );
+    crate::proof::visible_controls(rt, &["terminal-search-match"])?;
+    let (bounds, _) = rt
+        .presented("terminal-search-match")
+        .context("Search match geometry")?;
+    let cell = rune::text::measure(
+        "M",
+        &[],
+        crate::terminal::style(rt.state.command.terminal_font_size()),
+        None,
+    )
+    .0;
+    ensure!(
+        bounds[2] >= 2.0 * cell - 0.5,
+        "Reveal should include both matching cells"
+    );
+    screenshot(rt, &dir.join("review-shared-agent-find.png"))?;
+    rt.wheel_event(wheel(1400.0, 0.0));
+    step(rt);
+    rt.wheel_event(wheel(0.0, 1500.0).mods(rune::Mods {
+        alt: true,
+        ..Default::default()
+    }));
+    for _ in 0..8 {
+        step(rt);
+    }
+    let [x, y] = pan(rt)?;
+    ensure!(
+        x < 1.0 && y < 1.0,
+        "The same search match should leave deliberate manual panning alone at {x}, {y}"
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
     rt.paste("OK");
     wait(rt, |s| preview_contains(&s.snapshot.review.agent, "ABOK"))?;
     for _ in 0..8 {
@@ -5281,7 +5337,7 @@ fn prove_agent_caret(rt: &mut Runtime<State>, dir: &Path, question: &str) -> Res
     screenshot(rt, &dir.join("review-shared-agent-caret.png"))?;
     runtime.block_on(peer.release())?;
     println!(
-        "PASS Review reveals a linked agent caret on key and paste while preserving manual pan and other Rex size ownership"
+        "PASS Review reveals offscreen Find matches and the linked agent caret while honoring manual pan and other Rex size ownership"
     );
     Ok(())
 }

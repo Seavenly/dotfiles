@@ -355,7 +355,7 @@ pub struct ReviewState {
     recent_review_terminals: VecDeque<Target>,
     tuicr_pin: Option<PinnedRange>,
     tuicr_serial: u64,
-    tuicr_size: (u16, u16),
+    pub(crate) tuicr_size: (u16, u16),
     sent_tuicr_size: Option<(u16, u16)>,
     taking_tuicr: bool,
     pub(crate) tuicr_scroll_points: f32,

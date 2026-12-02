@@ -1,13 +1,13 @@
 use collie::{
     backend::Target,
     terminal_screen::{SearchUpdate, ViewportMatch},
-    worker::{Connection, SearchAction},
+    worker::{Connection, SearchAction, Snapshot},
 };
-use rune::{El, Key, KeyEvent, TextEdit, Tx, row, text, text_input};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, el, row, text, text_input};
 use std::collections::VecDeque;
 
 use super::{
-    ReviewTerminal, TerminalVisit,
+    CellSize, ReviewTerminal, TerminalVisit,
     routes::{ReviewVisit, RoutedTerminal},
 };
 
@@ -20,7 +20,7 @@ const INPUT: &str = "terminal-search-input";
 const MAX_REMEMBERED_QUERIES: usize = 32;
 const MAX_REMEMBERED_BYTES: usize = 4096;
 pub(crate) const COMMAND_BAR_HEIGHT: f32 = 28.0;
-pub(super) const MATCH_ANCHOR: &str = "terminal-search-match";
+const MATCH_ANCHOR: &str = "terminal-search-match";
 
 #[derive(Default)]
 pub(crate) struct Bar {
@@ -217,6 +217,33 @@ pub(super) fn highlight(s: &State) -> Option<ViewportMatch> {
 
 pub(super) fn preview_highlight(s: &State, terminal: ReviewTerminal) -> Option<ViewportMatch> {
     highlight_in(s, Some(terminal))
+}
+
+pub(super) fn anchor(
+    found: ViewportMatch,
+    cells: CellSize,
+    columns: u16,
+    visible_columns: u16,
+) -> El {
+    let (x, y) = found.start;
+    let span = found.columns(y, columns).map_or(1.0, |range| {
+        f32::from(range.end().saturating_sub(*range.start())) + 1.0
+    });
+    // Reveal as much of the match's first row as fits, beginning at its start.
+    el().key(MATCH_ANCHOR)
+        .absolute(f32::from(x) * cells.width, f32::from(y) * cells.height)
+        .size(
+            span.min(f32::from(visible_columns.max(1))) * cells.width,
+            cells.height,
+        )
+}
+
+pub(crate) fn result_changed(s: &State, next: &Snapshot) -> bool {
+    let Some(edit) = &s.terminal_search.edit else {
+        return false;
+    };
+    let result = |snapshot| edit.target.frame_in(snapshot)?.search.as_ref();
+    result(next).is_some_and(|new| Some(new) != result(&s.snapshot))
 }
 
 pub(crate) fn reveal(s: &State, tx: &mut Tx) {

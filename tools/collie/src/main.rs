@@ -1691,14 +1691,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         let review_caret_changed = s.review.agent_follow_cursor
             && terminal::review_caret_position(snapshot.review.agent.as_ref())
                 != terminal::review_caret_position(s.snapshot.review.agent.as_ref());
-        let search_changed = snapshot
-            .frame
-            .as_ref()
-            .and_then(|frame| frame.search.as_ref())
-            != s.snapshot
-                .frame
-                .as_ref()
-                .and_then(|frame| frame.search.as_ref());
+        let search_changed = terminal::search::result_changed(s, &snapshot);
         let catalog_changed = !std::sync::Arc::ptr_eq(&s.snapshot.sessions, &snapshot.sessions);
         let terminal_path = (catalog_changed
             && tx.focused() == Some("terminal")

@@ -268,12 +268,12 @@ pub fn view(s: &State) -> El {
         }
         let caret_overlay = painted_cursor.and_then(|caret| cursor::styled(caret, cells, 0));
         if let Some(found) = highlight {
-            let (x, y) = found.start;
-            canvas = canvas.child(
-                el().key(search::MATCH_ANCHOR)
-                    .absolute(f32::from(x) * cells.width, f32::from(y) * cells.height)
-                    .size(cells.width, cells.height),
-            );
+            canvas = canvas.child(search::anchor(
+                found,
+                cells,
+                frame.columns,
+                s.terminal_size.0,
+            ));
         }
         let marked = frame.cursor.and_then(|caret| {
             let x = f32::from(caret.x) * cells.width;
@@ -701,6 +701,13 @@ fn preview_window(
     let size = s.command.terminal_font_size();
     let cells = CellSize::for_font(size);
     let highlight = interactive.and_then(|kind| search::preview_highlight(s, kind));
+    let match_anchor = highlight.zip(interactive).map(|(found, kind)| {
+        let visible_columns = match kind {
+            ReviewTerminal::Agent => s.review.agent_size.map_or(frame.columns, |(cols, _)| cols),
+            ReviewTerminal::Tuicr => s.review.tuicr_size.0,
+        };
+        search::anchor(found, cells, frame.columns, visible_columns)
+    });
     let cursor = interactive.and(frame.cursor);
     let mut rows = cache.rows(frame, cursor, highlight, size);
     rows.truncate(window.end);
@@ -751,12 +758,7 @@ fn preview_window(
         .children(caret_anchor)
         .children(caret.and_then(|caret| cursor::styled(caret, cells, window.start)))
         .children(marked)
-        .children(highlight.map(|found| {
-            let (x, y) = found.start;
-            el().key(search::MATCH_ANCHOR)
-                .absolute(f32::from(x) * cells.width, f32::from(y) * cells.height)
-                .size(cells.width, cells.height)
-        }));
+        .children(match_anchor);
     if let Some(terminal) = interactive {
         // The grid handler sees pointer coordinates even after the viewport pans.
         let mut content = content

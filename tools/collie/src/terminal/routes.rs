@@ -2,8 +2,8 @@ use collie::{
     backend::Target,
     terminal_screen::TerminalFrame,
     worker::{
-        Command, InputRequirement, ReviewAgentRoute, SearchAction, SelectionAction, TerminalInput,
-        ViewportChange,
+        Command, InputRequirement, ReviewAgentRoute, SearchAction, SelectionAction, Snapshot,
+        TerminalInput, ViewportChange,
     },
 };
 
@@ -129,24 +129,19 @@ impl RoutedTerminal {
         if !self.current(s) {
             return None;
         }
-        match self {
-            Self::Main(visit) => s
-                .snapshot
-                .frame
-                .as_ref()
-                .filter(|frame| frame.target == visit.target),
-            Self::Review(visit) => {
-                let result = match visit.kind() {
-                    ReviewTerminal::Agent => &s.snapshot.review.agent,
-                    ReviewTerminal::Tuicr => &s.snapshot.review.tuicr,
-                };
-                result
-                    .as_ref()?
-                    .as_ref()
-                    .ok()
-                    .filter(|frame| &frame.target == self.target())
-            }
+        self.frame_in(&s.snapshot)
+    }
+
+    pub(super) fn frame_in<'a>(&self, snapshot: &'a Snapshot) -> Option<&'a TerminalFrame> {
+        if self.epoch() != snapshot.connection_epoch {
+            return None;
         }
+        let frame = match self.preview() {
+            None => snapshot.frame.as_ref(),
+            Some(ReviewTerminal::Agent) => snapshot.review.agent.as_ref()?.as_ref().ok(),
+            Some(ReviewTerminal::Tuicr) => snapshot.review.tuicr.as_ref()?.as_ref().ok(),
+        }?;
+        (&frame.target == self.target()).then_some(frame)
     }
 }
 
