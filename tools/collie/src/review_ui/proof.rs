@@ -9875,6 +9875,35 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         rt.find(&marker).is_some(),
         "The exact linked code line needs its question marker"
     );
+    {
+        let s = &rt.state;
+        let file = s.review.file;
+        let patch = s.review.file().context("Large patch with a question")?;
+        let Detail::Diff(diff) = &s.review.detail else {
+            anyhow::bail!("Expected the linked diff");
+        };
+        let unrelated = super::linked_file(diff, "src/removed.txt")
+            .context("Unmarked file below the large patch")?;
+        let marks = super::anchor_marks::for_file(s, file, patch);
+        ensure!(!marks.is_empty());
+        let start = Instant::now();
+        let mut reused = true;
+        for _ in 0..16 {
+            ensure!(super::anchor_marks::for_file(s, unrelated, &diff.files[unrelated]).is_empty());
+            let current = super::anchor_marks::for_file(s, file, patch);
+            reused &= std::rc::Rc::ptr_eq(&current, &marks);
+        }
+        if std::env::var_os("COLLIE_TEST_REVIEW_MARK_TIMINGS").is_some() {
+            println!(
+                "Question marker projections for 16 adjacent file renders: {:?}",
+                start.elapsed()
+            );
+        }
+        ensure!(
+            reused,
+            "An unmarked neighbor must not rebuild question markers for 24,000 lines"
+        );
+    }
     tap(rt, "review-agent-toggle")?;
     tap(rt, &marker)?;
     step(rt);

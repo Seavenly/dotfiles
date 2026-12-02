@@ -11,7 +11,10 @@ pub(super) const QUESTION_LIST: &str = "review-question-list";
 const MAX_MARKED_QUESTIONS: usize = 48;
 
 #[derive(Default)]
-pub(super) struct Cache(RefCell<Option<Entry>>);
+pub(super) struct Cache {
+    marked: RefCell<Option<Entry>>,
+    empty: Rc<Marks>,
+}
 
 #[derive(PartialEq, Eq)]
 struct Ask {
@@ -48,7 +51,11 @@ pub(super) fn for_file(s: &State, index: usize, file: &FileDiff) -> Rc<Marks> {
         })
         .take(MAX_MARKED_QUESTIONS)
         .collect();
-    let mut cached = r.question_marks.0.borrow_mut();
+    if asks.is_empty() {
+        // A continuous patch commonly renders unmarked files beside the active one.
+        return Rc::clone(&r.question_marks.empty);
+    }
+    let mut cached = r.question_marks.marked.borrow_mut();
     if let Some(entry) = cached.as_ref()
         && entry.revision == r.patch_revision
         && entry.file == index
