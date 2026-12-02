@@ -1,7 +1,7 @@
 use super::{ReviewState, chip, labels, subhead};
 use crate::{
     State, theme,
-    ui::{color, divider, font, label},
+    ui::{chrome_button, color, divider, font, label},
 };
 use collie::review_diff::escaped_path;
 use collie::{
@@ -264,11 +264,20 @@ fn review_discussion(
             ))
             .children(discussion.conversation.iter().take(notes).enumerate().map(
                 |(index, note)| {
-                    note_view(note, None, usize::from(note.is_new(seen)))
-                        .children(
-                            browser_action(&format!("review-conversation/{index}"), note, pane)
-                                .map(|action| action_row().child(action)),
-                        )
+                    let compact = matches!(pane, DiscussionPane::Review(_));
+                    let browser = browser_action(
+                        &format!("review-conversation/{index}"),
+                        note,
+                        pane,
+                        compact,
+                    );
+                    let (header, footer) = if compact {
+                        (browser, None)
+                    } else {
+                        (None, browser)
+                    };
+                    note_view(note, None, header, usize::from(note.is_new(seen)))
+                        .children(footer.map(|action| action_row().child(action)))
                         .fill(color(theme::CHROME))
                         .radius(5.0)
                         .padding(8.0)
@@ -369,8 +378,20 @@ fn thread_card(thread: &Thread, note: &Note, pane: DiscussionPane<'_>, unseen: u
     if let DiscussionPane::Inspector(inspector) = pane {
         return inspector_thread_card(thread, note, &location, unseen, inspector);
     }
-    note_view(note, Some(&location), unseen)
-        .child(thread_actions(thread, note, pane))
+    let location = if thread.outdated {
+        label(&location)
+            .truncate_head()
+            .help_when_truncated(&location)
+    } else {
+        thread_location(thread, &location)
+    };
+    let browser = browser_action(
+        &format!("review-thread-browser/{}", thread.id),
+        note,
+        pane,
+        true,
+    );
+    note_view(note, Some(location), browser, unseen)
         .fill(color(theme::CHROME))
         .radius(5.0)
         .padding(8.0)
@@ -434,47 +455,53 @@ fn inspector_thread_card(
         .fill(color(theme::CHROME))
         .child(toggle)
         .children(expanded.then(|| {
-            note_view(note, None, 0).child(thread_actions(
-                thread,
-                note,
-                DiscussionPane::Inspector(inspector),
-            ))
+            let actions = action_row()
+                .children((!thread.outdated).then(|| inspector_patch_action(thread, inspector)))
+                .children(browser_action(
+                    &format!("review-thread-browser/{}", thread.id),
+                    note,
+                    DiscussionPane::Inspector(inspector),
+                    false,
+                ));
+            note_view(note, None, None, 0).child(actions)
         }))
 }
 
-fn thread_actions(thread: &Thread, note: &Note, pane: DiscussionPane<'_>) -> El {
-    action_row()
-        .children((!thread.outdated).then(|| thread_patch_action(thread, pane)))
-        .children(browser_action(
-            &format!("review-thread-browser/{}", thread.id),
-            note,
-            pane,
-        ))
+fn thread_location(thread: &Thread, location: &str) -> El {
+    let id = thread.id.clone();
+    let anchor = super::Anchor::for_thread(thread);
+    chrome_button(&thread_key(&id), "", false, move |s, tx| {
+        s.open_review_thread(&id, anchor.clone(), tx);
+    })
+    .role("link")
+    .label(format!("Open thread in diff · {location}"))
+    .press_on_return()
+    .justify_start()
+    .h(23.0)
+    .px(4.0)
+    .gap(5.0)
+    .child(
+        label(location)
+            .min_w(0.0)
+            .shrink()
+            .color(color(theme::LINK))
+            .truncate_head()
+            .help_when_truncated(location),
+    )
+    .child(label("›").color(color(theme::LINK)).a11y_hidden())
 }
 
-fn thread_patch_action(thread: &Thread, pane: DiscussionPane<'_>) -> El {
-    let button = match pane {
-        DiscussionPane::Review(_) => {
-            let id = thread.id.clone();
-            let anchor = super::Anchor::for_thread(thread);
-            chip(&thread_key(&id), "View in diff", false, move |s, tx| {
-                s.open_review_thread(&id, anchor.clone(), tx);
-            })
-        }
-        DiscussionPane::Inspector(inspector) => {
-            let key = inspector.pr.to_owned();
-            let id = thread.id.clone();
-            chip(
-                &format!("inspector-pr-thread/{id}"),
-                "View in diff",
-                false,
-                move |s, tx| {
-                    crate::command_ui::pulls::open_thread_patch(s, &key, &id, tx);
-                },
-            )
-        }
-    };
-    button.h(27.0).px(8.0)
+fn inspector_patch_action(thread: &Thread, inspector: InspectorDiscussion<'_>) -> El {
+    let key = inspector.pr.to_owned();
+    let id = thread.id.clone();
+    chip(
+        &format!("inspector-pr-thread/{id}"),
+        "View in diff",
+        false,
+        move |s, tx| crate::command_ui::pulls::open_thread_patch(s, &key, &id, tx),
+    )
+    .h(27.0)
+    .px(8.0)
 }
 
 fn thread_key(id: &str) -> String {
@@ -531,33 +558,40 @@ pub(super) fn patch_thread(thread: &Thread, seen: Option<&str>) -> El {
             &format!("diff-thread-browser/{}", thread.id),
             note,
             DiscussionPane::Review(Exposure::default()),
+            false,
         ));
-    note_view(note, None, thread.new_feedback(seen))
+    note_view(note, None, None, thread.new_feedback(seen))
         .child(actions)
         .fill(color(theme::FIELD))
         .radius(5.0)
         .padding(8.0)
 }
 
-fn browser_action(key: &str, note: &Note, pane: DiscussionPane<'_>) -> Option<El> {
+fn browser_action(key: &str, note: &Note, pane: DiscussionPane<'_>, compact: bool) -> Option<El> {
     let url = note.url.clone()?;
     let in_review = matches!(pane, DiscussionPane::Review(_));
-    Some(
-        chip(key, "GitHub", false, move |s, tx| {
-            if let Err(error) = tx.open_url(&url) {
-                if in_review {
-                    s.review.message = Some(error.to_string());
-                } else {
-                    s.notice = error.to_string();
-                }
+    let open = move |s: &mut State, tx: &mut Tx| {
+        if let Err(error) = tx.open_url(&url) {
+            if in_review {
+                s.review.message = Some(error.to_string());
+            } else {
+                s.notice = error.to_string();
             }
-        })
-        .h(27.0)
-        .px(8.0),
-    )
+        }
+    };
+    Some(if compact {
+        chrome_button(key, "↗", false, open)
+            .size(24.0, 22.0)
+            .px(4.0)
+            .press_on_return()
+            .label("Open discussion on GitHub")
+            .help("Open discussion on GitHub")
+    } else {
+        chip(key, "GitHub", false, open).h(27.0).px(8.0)
+    })
 }
 
-fn note_view(note: &Note, location: Option<&str>, unseen: usize) -> El {
+fn note_view(note: &Note, location: Option<El>, header_action: Option<El>, unseen: usize) -> El {
     let mut caption = note.author.clone();
     if let Some(verdict) = note.verdict.as_deref()
         && let Some(label) = match verdict {
@@ -587,10 +621,12 @@ fn note_view(note: &Note, location: Option<&str>, unseen: usize) -> El {
                 .color(color(theme::WORKING)),
         );
     }
-    let mut panel = col().w_full().min_w(0.0).gap(5.0).child(heading);
-    if let Some(location) = location {
-        panel = panel.child(label(location).truncate_head());
-    }
+    let mut panel = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(5.0)
+        .child(heading.children(header_action))
+        .children(location);
     if !note.body.is_empty() {
         panel = panel.child(
             text(&note.body)

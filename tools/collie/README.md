@@ -1586,8 +1586,9 @@ A linked PR opens to its agent. Queue rows show linked Claude or Codex terminals
 and any open tuicr terminal for the PR. Press **A** on its queue row to focus the agent
 terminal. Choose **PR details** from **Tools** beside the agent to see checks, merge status,
 GitHub labels, open review threads, and recent conversation. Team rows show
-label colors, and the filter matches label names. **View in diff** follows a current thread to its file and side
-of the patch. Older thread excerpts are available through their GitHub links.
+label colors, and the filter matches label names. Select a current thread’s file
+location to open its file and side of the patch. Older thread excerpts are
+available through their GitHub links.
 Press **Down** from the queue filter to enter the results. **Up/Down** or
 **J/K** move between reviews while the queue retains keyboard focus.
 **Tab/Shift-Tab**, **Left/Right**, or **H/L** jump to the first review in an adjacent lane.

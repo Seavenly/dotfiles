@@ -2452,6 +2452,35 @@ fn prove_calm_overview(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && rt.find("review-team-group/sample/alpha").is_some(),
         "The wide overview should show grouped requests and side-by-side discussion",
     );
+    let discussion_actions = rt.elements();
+    ensure!(
+        discussion_actions.iter().any(|element| {
+            element.key.as_deref() == Some("review-thread/new-thread")
+                && element
+                    .label
+                    .as_deref()
+                    .is_some_and(|label| label.contains("src/a small b test.rs:3"))
+                && element.focusable
+        }),
+        "The source location should be the keyboard-accessible diff action"
+    );
+    ensure!(
+        !discussion_actions
+            .iter()
+            .any(|element| { matches!(element.text.as_deref(), Some("View in diff" | "GitHub")) }),
+        "Discussion cards should not add a row of repeated action labels"
+    );
+    ensure!(
+        discussion_actions.iter().any(|element| {
+            element
+                .key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("review-conversation/"))
+                && element.label.as_deref() == Some("Open discussion on GitHub")
+                && element.focusable
+        }),
+        "The conversation's GitHub icon should have an accessible action label"
+    );
     let threads = rt
         .find("review-thread-list")
         .context("The thread list is missing")?;
@@ -10617,7 +10646,15 @@ fn prove_discussion(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Resolved or outdated thread offered an anchor"
     );
     for (thread, old) in [("new-thread", false), ("removed-thread", true)] {
-        tap(rt, &format!("review-thread/{thread}"))?;
+        let key = format!("review-thread/{thread}");
+        if old {
+            tap(rt, &key)?;
+        } else {
+            rt.update(|_, tx| tx.focus_when_shown(key, true));
+            step(rt);
+            rt.key(Key::Enter.into());
+            step(rt);
+        }
         wait(rt, |s| {
             s.review.file().is_some() && s.review.highlight.is_some()
         })?;
