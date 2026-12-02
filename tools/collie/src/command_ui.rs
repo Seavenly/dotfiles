@@ -1359,6 +1359,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
                     .label(format!("{fold} {}", space.label))
                     .expanded(!folded)
                     .focusable(true)
+                    .press_on_return()
                     .w(22.0)
                     .h(sidebar::SPACE_ROW)
                     .center()

@@ -1802,7 +1802,14 @@ fn prove_open_shell_during_input(rt: &mut Runtime<State>, dir: &Path, mode: &str
     );
     screenshot(rt, &dir.join(format!("{mode}-background.png")))?;
     std::fs::remove_file(fault)?;
-    start_shell(rt)?;
+    return_on(
+        rt,
+        if new_space {
+            "new-session"
+        } else {
+            "new-terminal"
+        },
+    )?;
     wait(rt, |s| {
         s.pending_shell.is_none()
             && shell_count(s) == 3
@@ -1812,7 +1819,7 @@ fn prove_open_shell_during_input(rt: &mut Runtime<State>, dir: &Path, mode: &str
                     && (frame.target.session != origin.session) == new_space
             })
     })
-    .context("A second shell should open once and follow focus if nothing else was selected")?;
+    .context("Return on the focused creation button should open and focus exactly one shell")?;
     ensure!(
         focused(rt, "terminal"),
         "The newly opened shell did not receive focus"
@@ -6340,6 +6347,27 @@ fn prove_sidebar(rt: &mut Runtime<State>, dir: &Path, rows: &str) -> Result<()> 
     );
     let focused = |rt: &Runtime<State>| rt.elements().into_iter().find(|entry| entry.focused);
     let initial = rt.state.snapshot.selected.clone();
+    return_on(rt, "sidebar-options")?;
+    ensure!(
+        focused(rt).and_then(|entry| entry.key).as_deref() == Some("show-repos"),
+        "Return should open Sidebar options and focus Browse repositories"
+    );
+    return_on(rt, "show-repos")?;
+    ensure!(rt.find("repo-picker-input").is_some());
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(rt.find("repo-picker-input").is_none() && rt.state.snapshot.selected == initial);
+    let fold = format!("fold-{space}");
+    return_on(rt, &fold)?;
+    ensure!(
+        rt.find(&shell).is_none(),
+        "Return should collapse the focused space"
+    );
+    return_on(rt, &fold)?;
+    ensure!(
+        rt.find(&shell).is_some(),
+        "Return should reopen the focused space"
+    );
     rt.update(|_, tx| tx.focus(&space, true));
     step(rt);
     rt.key(Key::Right.into());
@@ -7556,10 +7584,11 @@ fn prove_compact_sidebar(
         "The rail cursor should move to another visible agent or space",
     );
     screenshot(rt, &dir.join("command-compact-rail.png"))?;
-    tap(rt, "expand-sidebar")?;
+    return_on(rt, "expand-sidebar")?;
     ensure!(
         width(&rt.state, Pane::Sidebar) == initial
             && rt.find(&hidden_shell).is_some()
+            && focused(rt, "resize-sidebar")
             && rt
                 .state
                 .snapshot
@@ -10791,7 +10820,13 @@ fn prove_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
         (Provider::Claude, "choose-claude"),
         (Provider::Codex, "choose-codex"),
     ] {
-        tap_sidebar_new(rt, "new-agent")?;
+        return_on(rt, "sidebar-new")?;
+        ensure!(
+            focused(rt, "new-session"),
+            "The keyboard New menu should focus its first action"
+        );
+        return_on(rt, "new-agent")?;
+        ensure!(rt.state.launch.open && rt.find("sidebar-new-menu").is_none());
         return_on(rt, button_key)?;
         ensure!(rt.state.launch.provider == provider && !rt.state.launch.pending);
         tap(rt, "launch-name")?;

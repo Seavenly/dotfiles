@@ -75,6 +75,7 @@ pub(super) fn new_control(s: &State) -> El {
     let key = creation_key(s);
     if key != NEW {
         return chrome_button(key, "+ Space", false, |s, _| s.new_space())
+            .press_on_return()
             .help("Create a Rex space with a shell");
     }
     let open = s.command.sidebar_menu == Some(Menu::New);
@@ -84,6 +85,7 @@ pub(super) fn new_control(s: &State) -> El {
             tx.focus_when_shown("new-session", true);
         }
     })
+    .press_on_return()
     .label("New space or agent")
     .expanded(open)
 }
@@ -101,6 +103,7 @@ pub(super) fn options_button(s: &State) -> El {
             tx.focus_when_shown(first, true);
         }
     })
+    .press_on_return()
     .w(28.0)
     .px(4.0)
     .label("Sidebar options")
@@ -146,6 +149,7 @@ fn creation_menu(s: &State) -> El {
                 close_menu(s, tx);
                 s.new_space();
             })
+            .press_on_return()
             .help("Create a Rex space with a shell"),
         )
         .child(with_availability(
@@ -153,6 +157,7 @@ fn creation_menu(s: &State) -> El {
                 reset_menu(s);
                 s.begin_launch(tx);
             })
+            .press_on_return()
             .help(if s.hq_worker.is_some() {
                 "Start Claude or Codex"
             } else {
@@ -187,7 +192,8 @@ fn options_menu(s: &State, online: bool) -> El {
             menu_item("show-repos", "Browse repositories", false, |s, tx| {
                 reset_menu(s);
                 repositories::from_sidebar(s, tx, OPTIONS);
-            }),
+            })
+            .press_on_return(),
             online,
         ))
         .children(can_group(s).then(|| {
@@ -195,6 +201,7 @@ fn options_menu(s: &State, online: bool) -> El {
                 close_menu(s, tx);
                 toggle_grouping(s, tx);
             })
+            .press_on_return()
         }))
 }
 
@@ -502,6 +509,7 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>) -> Option<El> {
             .child(
                 row().w_full().h(34.0).center().child(
                     chrome_button("expand-sidebar", "Expand", false, pane_sizes::reset_sidebar)
+                        .press_on_return()
                         .label(if show_agents {
                             "Expand Spaces and Agents"
                         } else {

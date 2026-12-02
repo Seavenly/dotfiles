@@ -393,6 +393,7 @@ fn new_terminal(session: &str) -> El {
         chrome_button("new-terminal", "+", false, move |s, _| {
             s.new_terminal(&session)
         })
+        .press_on_return()
         .h(26.0)
         .w(26.0)
         .center()
