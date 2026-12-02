@@ -1602,6 +1602,10 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                        "left": False, "signature": f"fixture-{number}"},
             "body": f"Detached draft {number}",
         } for number in range(1, 128))]
+        if os.environ.get("COLLIE_TEST_DRAFT_FILTER_STRESS"):
+            for draft in drafts[1:]:
+                draft["kind"] = "question"
+                draft["source_context"] = "Recorded source for the review about the parser.\n" * 128
         path.write_text(json.dumps({"review_drafts": drafts}))
         subprocess.run([str(binary), "--profile", "draft-library-fixture", "--proof", str(artifacts)],
                        env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="draft-library"), check=True, timeout=45)

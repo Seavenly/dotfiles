@@ -1,10 +1,12 @@
+use std::{borrow::Cow, cell::RefCell, rc::Rc};
+
 use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
 
 use super::{
-    Anchor, Excerpt, FILTER, LIST, Note, Panel, archived_conversation, batch, can_undo_delete,
-    close, copy_review_notes, count, current_anchor, current_source, draft_preview, earlier_source,
-    edit, find_draft, jump, library, move_draft, open_conversation, prepare_saved,
-    resume_conversation, selected_report, undo_delete,
+    Anchor, Excerpt, FILTER, LIST, Note, Panel, Scope, archived_conversation, batch,
+    can_undo_delete, close, copy_review_notes, count, current_anchor, current_source,
+    draft_preview, earlier_source, edit, find_draft, jump, library, move_draft, open_conversation,
+    prepare_saved, resume_conversation, selected_report, undo_delete,
 };
 use crate::{
     State,
@@ -17,57 +19,123 @@ pub(super) fn row_key(index: usize) -> String {
     format!("review-draft-row/{index}")
 }
 
+#[derive(Default)]
+pub(super) struct SearchCache(RefCell<Option<SearchResults>>);
+
+struct SearchResults {
+    key: SearchKey,
+    indices: Rc<[usize]>,
+}
+
+#[derive(PartialEq, Eq)]
+struct SearchKey {
+    revision: u64,
+    query: String,
+    library: bool,
+    scope: Option<Scope<'static>>,
+    report: Option<String>,
+}
+
+impl SearchKey {
+    fn new(s: &State, panel: &Panel) -> Self {
+        let (scope, report) = if panel.library {
+            (None, None)
+        } else {
+            let scope = s
+                .review
+                .draft_scope()
+                .map(|scope| Scope::new(Cow::Owned(scope.key.into_owned()), scope.previous_key));
+            (scope, selected_report(s).map(str::to_owned))
+        };
+        Self {
+            revision: s.review.draft_revision,
+            query: panel
+                .filter
+                .as_ref()
+                .map_or_else(String::new, |input| input.text.clone()),
+            library: panel.library,
+            scope,
+            report,
+        }
+    }
+
+    fn includes(&self, note: &Note) -> bool {
+        self.library
+            || super::matches_report(&note.anchor, self.report.as_deref())
+            || self
+                .scope
+                .as_ref()
+                .is_some_and(|scope| scope.contains(&note.anchor.pr))
+    }
+}
+
+fn matching_indices(s: &State, panel: &Panel) -> Rc<[usize]> {
+    let key = SearchKey::new(s, panel);
+    if let Some(last) = panel
+        .search
+        .0
+        .borrow()
+        .as_ref()
+        .filter(|last| last.key == key)
+    {
+        return last.indices.clone();
+    }
+    let terms: Vec<_> = key
+        .query
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect();
+    let indices: Rc<[usize]> = s
+        .command
+        .review_drafts()
+        .0
+        .iter()
+        .enumerate()
+        .filter(|(_, note)| key.includes(note))
+        .filter_map(|(index, note)| matches_terms(note, &terms, key.library).then_some(index))
+        .collect();
+    *panel.search.0.borrow_mut() = Some(SearchResults {
+        key,
+        indices: indices.clone(),
+    });
+    indices
+}
+
+fn matches_terms(note: &Note, terms: &[String], library: bool) -> bool {
+    if terms.is_empty() {
+        return true;
+    }
+    let source = note
+        .anchor
+        .excerpt
+        .as_ref()
+        .map(Excerpt::text)
+        .or(note.source_context.as_deref())
+        .unwrap_or_default();
+    let contents = format!(
+        "{} {} {} {} {source}",
+        if library {
+            library::context(&note.anchor)
+        } else {
+            String::new()
+        },
+        note.heading(),
+        note.conversation
+            .as_ref()
+            .map_or("", |conversation| conversation.label.as_str()),
+        note.body,
+    )
+    .to_lowercase();
+    terms.iter().all(|term| contents.contains(term))
+}
+
 pub(super) fn listed_notes<'a>(
     s: &'a State,
     panel: &Panel,
 ) -> impl Iterator<Item = &'a Note> + use<'a> {
-    let terms = panel.filter.as_ref().map_or_else(Vec::new, |input| {
-        input
-            .text
-            .split_whitespace()
-            .map(str::to_lowercase)
-            .collect()
-    });
-    let drafts = s.command.review_drafts();
-    let library = panel.library;
-    let report = selected_report(s);
-    let scope = s.review.draft_scope();
-    drafts
-        .0
-        .iter()
-        .filter(move |note| {
-            library
-                || super::matches_report(&note.anchor, report)
-                || scope
-                    .as_ref()
-                    .is_some_and(|scope| scope.contains(&note.anchor.pr))
-        })
-        .filter(move |note| {
-            if terms.is_empty() {
-                return true;
-            }
-            let contents = format!(
-                "{} {} {} {} {}",
-                if library {
-                    super::library::context(&note.anchor)
-                } else {
-                    String::new()
-                },
-                note.heading(),
-                note.conversation
-                    .as_ref()
-                    .map_or("", |conversation| conversation.label.as_str()),
-                note.body,
-                note.anchor
-                    .excerpt
-                    .as_ref()
-                    .map(Excerpt::text)
-                    .or(note.source_context.as_deref())
-                    .unwrap_or_default(),
-            )
-            .to_lowercase();
-            terms.iter().all(|term| contents.contains(term))
-        })
+    let indices = matching_indices(s, panel);
+    let notes = &s.command.review_drafts().0;
+    (0..indices.len()).map(move |position| &notes[indices[position]])
 }
 
 fn note_count(s: &State, panel: &Panel) -> usize {
@@ -199,6 +267,15 @@ fn clipboard(note: &Note) -> String {
     format!("{}\n\n{}", note.heading(), note.body_with_source())
 }
 
+fn copy_note(note: &Note, library: bool, tx: &mut Tx) {
+    let text = if library {
+        library::export(note)
+    } else {
+        clipboard(note)
+    };
+    copy(tx, &text);
+}
+
 fn source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
     if jump(s, anchor, tx) {
         return;
@@ -218,7 +295,7 @@ fn run_action(s: &mut State, note: Note, action: ListKey, tx: &mut Tx) -> bool {
         match action {
             ListKey::Enter | ListKey::Edit => edit(s, note.anchor, true, tx),
             ListKey::Source => library::open_source(s, anchor, tx),
-            ListKey::Copy => copy(tx, &library::export(&note)),
+            ListKey::Copy => copy_note(&note, true, tx),
             _ => return false,
         }
         return true;
@@ -242,7 +319,7 @@ fn run_action(s: &mut State, note: Note, action: ListKey, tx: &mut Tx) -> bool {
             }
             prepare_saved(s, note.anchor, tx);
         }
-        ListKey::Copy => copy(tx, &clipboard(&note)),
+        ListKey::Copy => copy_note(&note, false, tx),
         ListKey::Resume => {
             let Some(archived_at) = archive(s, &note) else {
                 return false;
@@ -319,11 +396,7 @@ fn source_label(note: &Note) -> &'static str {
 fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
     let anchor = &note.anchor;
     let edit_anchor = anchor.clone();
-    let content = if library_view {
-        library::export(note)
-    } else {
-        clipboard(note)
-    };
+    let copy_anchor = anchor.clone();
     let mut controls = row()
         .w_full()
         .min_w(0.0)
@@ -344,8 +417,10 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
             button(
                 &format!("review-draft-copy/{index}"),
                 "Copy",
-                move |_, tx| {
-                    copy(tx, &content);
+                move |s, tx| {
+                    if let Some(note) = s.command.review_drafts().get(&copy_anchor) {
+                        copy_note(note, library_view, tx);
+                    }
                 },
             )
             .shortcut_hint("Y"),

@@ -37,6 +37,25 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.key(Key::Enter.into());
     wait(rt, crate::review_ui::drafts::library_open)?;
     ensure!(!rt.state.review.open && showing(rt, "All review drafts"));
+    if std::env::var_os("COLLIE_TEST_DRAFT_FILTER_STRESS").is_some() {
+        filter(rt, "several words missing from stored questions");
+        ensure!(showing(rt, "No drafts match."));
+        let commits = rt.stats.commits;
+        let mut timings = Vec::with_capacity(40);
+        for _ in 0..40 {
+            let start = std::time::Instant::now();
+            rt.update(|_, tx| tx.instant());
+            rt.frame(0.0);
+            timings.push(start.elapsed().as_micros());
+        }
+        ensure!(rt.stats.commits - commits >= 40);
+        timings.sort_unstable();
+        println!(
+            "Draft filter with 128 notes: median {} us, p95 {} us",
+            timings[20], timings[37],
+        );
+        tap(rt, "review-draft-filter-toggle")?;
+    }
     tap(rt, "review-draft-copy-all")?;
     let export = clipboard.text().context("All drafts in the clipboard")?;
     ensure!(

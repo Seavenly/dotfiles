@@ -46,6 +46,7 @@ const FILTER: &str = "review-draft-filter";
 const SAVE_UNAVAILABLE: &str =
     "Draft storage is unavailable. Keep this editor open or copy your text.";
 
+#[derive(PartialEq, Eq)]
 pub(super) struct Scope<'a> {
     pub(super) key: Cow<'a, str>,
     previous_key: Option<String>,
@@ -299,6 +300,7 @@ pub(super) struct Panel {
     page: Page,
     paused_editor: Option<Box<Editor>>,
     close_notice: bool,
+    search: list_view::SearchCache,
     origin: Origin,
     selected: usize,
     filter: Option<TextEdit>,
@@ -716,6 +718,7 @@ fn open_list(s: &mut State, tx: &mut Tx, library: bool) {
         page: Page::List,
         paused_editor: None,
         close_notice: false,
+        search: list_view::SearchCache::default(),
         origin: Origin::capture(s, tx),
         selected: 0,
         filter: None,
@@ -858,6 +861,7 @@ fn open_editor(
             page,
             paused_editor: None,
             close_notice: false,
+            search: list_view::SearchCache::default(),
             origin: Origin::capture(s, tx),
             selected: 0,
             filter: None,
