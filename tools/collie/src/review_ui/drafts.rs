@@ -15,7 +15,7 @@ use crate::{
     State,
     command_ui::CommandView,
     theme,
-    ui::{button, chrome_button, color, divider, font, label},
+    ui::{chrome_button, color, divider, font, label},
 };
 
 use super::{Detail, agent, diff};
@@ -47,6 +47,10 @@ const LIST: &str = "review-draft-list";
 const FILTER: &str = "review-draft-filter";
 const SAVE_UNAVAILABLE: &str =
     "Draft storage is unavailable. Keep this editor open or copy your text.";
+
+fn button(key: &str, title: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    crate::ui::button(key, title, action).press_on_return()
+}
 
 #[derive(PartialEq, Eq)]
 pub(super) struct Scope<'a> {
@@ -1842,6 +1846,7 @@ fn kind_picker(current: Kind) -> El {
                     editor.kind = kind;
                 }
             })
+            .press_on_return()
         }))
 }
 

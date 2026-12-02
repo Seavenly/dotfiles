@@ -133,13 +133,27 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         .text()
         .context("Detached note and source copied")?;
     ensure!(copy.contains(SAVED) && copy.contains("old/keep.rs:12 (new)"));
-    tap(rt, "review-draft-jump/0")?;
+    for key in [
+        "review-draft-edit/0",
+        "review-draft-copy/0",
+        "review-draft-jump/0",
+    ] {
+        rt.key(Key::Tab.into());
+        step(rt);
+        ensure!(
+            rt.elements()
+                .iter()
+                .any(|item| item.focused && item.key.as_deref() == Some(key)),
+            "Tab should focus the exact draft action {key}"
+        );
+    }
+    rt.key(Key::Enter.into());
     wait(rt, |s| {
         s.review.selection_key() == Some("sample/alpha#2")
             && matches!(s.review.detail, Detail::Diff(_))
             && !s.review.pending
     })
-    .context("A detached draft should open the native patch")?;
+    .context("Return on a detached draft's source should open the native patch")?;
     ensure!(showing(
         rt,
         "The original draft location could not be matched"

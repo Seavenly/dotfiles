@@ -4,16 +4,16 @@ use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, te
 
 use super::{
     Anchor, Excerpt, FILTER, LIST, Note, Page, Panel, SAVE_UNAVAILABLE, Scope,
-    archived_conversation, batch, can_undo_delete, close, copy_review_notes, count, current_anchor,
-    current_source, draft_preview, earlier_source, edit, find_draft, jump, library, move_draft,
-    open_conversation, prepare_saved, remove_saved_draft, resume_conversation, selected_report,
-    undo_delete,
+    archived_conversation, batch, button, can_undo_delete, close, copy_review_notes, count,
+    current_anchor, current_source, draft_preview, earlier_source, edit, find_draft, jump, library,
+    move_draft, open_conversation, prepare_saved, remove_saved_draft, resume_conversation,
+    selected_report, undo_delete,
 };
 use crate::{
     State,
     command_ui::navigation,
     theme,
-    ui::{button, color, divider, font, label},
+    ui::{color, divider, font, label},
 };
 
 pub(super) fn row_key(index: usize) -> String {
