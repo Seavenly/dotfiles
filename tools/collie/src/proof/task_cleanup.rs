@@ -8,7 +8,10 @@ use collie::backend::Target;
 use rune::{Key, Runtime};
 use serde::Deserialize;
 
-use super::{laptop_scale, screenshot, step, tap, terminal_prefix_chord, visible_controls, wait};
+use super::{
+    laptop_scale, screenshot, select_inspector_panel, step, tap, tap_terminal_action,
+    terminal_prefix_chord, visible_controls, wait,
+};
 use crate::{State, ui};
 
 #[derive(Deserialize)]
@@ -37,7 +40,8 @@ pub(super) fn exact_close(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
             .as_ref()
             .is_some_and(|frame| frame.target == target)
     })?;
-    tap(rt, "close-terminal")?;
+    tap_terminal_action(rt, "close-terminal")?;
+    visible_controls(rt, &["confirm-close"])?;
 
     std::fs::write(gate.with_extension("ready"), b"Archive confirmation open")?;
     let deadline = Instant::now() + Duration::from_secs(8);
@@ -169,7 +173,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     ensure!(rt.find("cleanup-dialog").is_none());
 
     let open = |rt: &mut Runtime<State>| -> Result<()> {
-        tap(rt, "close-terminal")?;
+        tap_terminal_action(rt, "close-terminal")?;
         tap(rt, "open-task-cleanup")?;
         wait(rt, crate::task_cleanup_ui::review_ready)
             .context("Task cleanup did not show the host preview")
@@ -274,7 +278,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     if !rt.state.command.inspector() {
         tap(rt, "toggle-inspector")?;
     }
-    tap(rt, "inspector-archive")?;
+    select_inspector_panel(rt, "inspector-archive")?;
     visible_controls(
         rt,
         &[
@@ -325,7 +329,7 @@ pub(super) fn retention(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> R
     if !rt.state.command.inspector() {
         tap(rt, "toggle-inspector")?;
     }
-    tap(rt, "inspector-archive")?;
+    select_inspector_panel(rt, "inspector-archive")?;
     let controls = ["archive-hide-older", "archive-retention-dialog"];
     let old_key = format!("older-archive/{old}");
     let invalid_key = format!("older-archive/{invalid}");
@@ -384,7 +388,7 @@ pub(super) fn archived_worktree(rt: &mut Runtime<State>, dir: &Path, fixture: &s
     if !rt.state.command.inspector() {
         tap(rt, "toggle-inspector")?;
     }
-    tap(rt, "inspector-archive")?;
+    select_inspector_panel(rt, "inspector-archive")?;
     let selected = rt.state.snapshot.selected.clone();
     tap(rt, &open)?;
     wait(rt, crate::task_cleanup_ui::review_ready)?;
@@ -460,7 +464,7 @@ pub(super) fn retained_folder(rt: &mut Runtime<State>, dir: &Path, fixture: &str
             .as_ref()
             .is_some_and(|frame| frame.target == protected)
     })?;
-    tap(rt, "close-terminal")?;
+    tap_terminal_action(rt, "close-terminal")?;
     tap(rt, "open-task-cleanup")?;
     wait(rt, crate::task_cleanup_ui::review_ready)?;
     tap(rt, "cleanup-confirm")?;
@@ -479,7 +483,7 @@ pub(super) fn retained_folder(rt: &mut Runtime<State>, dir: &Path, fixture: &str
     if !rt.state.command.inspector() {
         tap(rt, "toggle-inspector")?;
     }
-    tap(rt, "inspector-archive")?;
+    select_inspector_panel(rt, "inspector-archive")?;
     tap(rt, &format!("archive-cleanup/{agent}"))?;
     wait(rt, crate::task_cleanup_ui::history_ready)?;
     visible_controls(rt, &["cleanup-copy-folder/0", "cleanup-open-folder/0"])?;
@@ -536,7 +540,7 @@ pub(super) fn recovery_history(rt: &mut Runtime<State>, dir: &Path, fixture: &st
     if !rt.state.command.inspector() {
         tap(rt, "toggle-inspector")?;
     }
-    tap(
+    select_inspector_panel(
         rt,
         if fixture.archived {
             "inspector-archive"
@@ -590,7 +594,7 @@ pub(super) fn recheck_history(rt: &mut Runtime<State>, dir: &Path, fixture: &str
     if !rt.state.command.inspector() {
         tap(rt, "toggle-inspector")?;
     }
-    tap(rt, "inspector-archive")?;
+    select_inspector_panel(rt, "inspector-archive")?;
     let active = rt.state.snapshot.selected.clone();
     let open = format!("archive-cleanup/{}", fixture.agent);
     tap(rt, &open)?;
