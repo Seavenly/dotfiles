@@ -3,10 +3,11 @@ use std::{borrow::Cow, cell::RefCell, rc::Rc};
 use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
 
 use super::{
-    Anchor, Excerpt, FILTER, LIST, Note, Panel, Scope, archived_conversation, batch,
-    can_undo_delete, close, copy_review_notes, count, current_anchor, current_source,
-    draft_preview, earlier_source, edit, find_draft, jump, library, move_draft, open_conversation,
-    prepare_saved, resume_conversation, selected_report, undo_delete,
+    Anchor, Excerpt, FILTER, LIST, Note, Page, Panel, SAVE_UNAVAILABLE, Scope,
+    archived_conversation, batch, can_undo_delete, close, copy_review_notes, count, current_anchor,
+    current_source, draft_preview, earlier_source, edit, find_draft, jump, library, move_draft,
+    open_conversation, prepare_saved, remove_saved_draft, resume_conversation, selected_report,
+    undo_delete,
 };
 use crate::{
     State,
@@ -195,6 +196,18 @@ fn activate_list(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     match &event.key {
         Key::Home => return navigate(s, ListKey::First, tx),
         Key::End => return navigate(s, ListKey::Last, tx),
+        Key::Backspace | Key::Delete if panel.paused_editor.is_some() => {
+            if tx.key_repeat() {
+                tx.live_only();
+            } else if let Some(anchor) = listed_notes(s, panel)
+                .take(panel.selected.saturating_add(1))
+                .last()
+                .map(|note| note.anchor.clone())
+            {
+                remove_for_capacity(s, &anchor, tx);
+            }
+            return true;
+        }
         Key::Text(key) if key == "/" && note_count(s, panel) > 0 => return focus_filter(s, tx),
         Key::Text(key) if key == "a" && can_toggle_scope(s, panel) => {
             if !tx.key_repeat() {
@@ -284,6 +297,36 @@ fn connected(s: &State, note: &Note) -> bool {
 fn copy(tx: &mut Tx, text: &str) {
     tx.copy(text);
     tx.announce("Copied review draft", rune::LiveRegion::Polite);
+}
+
+fn remove_for_capacity(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
+    if !matches!(
+        &s.review.draft_panel,
+        Some(Panel {
+            page: Page::List,
+            paused_editor: Some(_),
+            preparing: None,
+            ..
+        })
+    ) {
+        return;
+    }
+    if !remove_saved_draft(s, anchor) {
+        navigation::set_feedback(s, SAVE_UNAVAILABLE.into(), tx);
+        tx.announce(SAVE_UNAVAILABLE, rune::LiveRegion::Polite);
+        return;
+    }
+    if let Some(panel) = &s.review.draft_panel {
+        let count = matching_indices(s, panel).len();
+        if let Some(panel) = &mut s.review.draft_panel {
+            panel.selected = panel.selected.min(count.saturating_sub(1));
+            if count > 0 {
+                tx.scroll_into_view_in(LIST, row_key(panel.selected));
+            }
+        }
+    }
+    tx.focus_when_shown(LIST, tx.by_keys());
+    tx.announce("Draft deleted", rune::LiveRegion::Polite);
 }
 
 fn clipboard(note: &Note) -> String {
@@ -450,6 +493,21 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
         );
 
     if library_view {
+        if s.review
+            .draft_panel
+            .as_ref()
+            .is_some_and(|panel| panel.paused_editor.is_some())
+        {
+            let anchor = anchor.clone();
+            controls = controls.child(
+                button(
+                    &format!("review-draft-remove/{index}"),
+                    "Remove draft",
+                    move |s, tx| remove_for_capacity(s, &anchor, tx),
+                )
+                .shortcut_hint("Delete"),
+            );
+        }
         return controls.children(library::source_action(s, anchor).map(|caption| {
             let anchor = anchor.clone();
             button(
@@ -798,7 +856,7 @@ pub(super) fn view(s: &State, panel: &Panel) -> El {
         .min_h(0.0)
         .shrink()
         .children(panel.paused_editor.is_some().then(|| {
-            label("Edit a saved draft to remove it. Your new draft stays open.")
+            label("Remove a saved draft to make room. Your new draft stays open.")
                 .wrap()
                 .px(14.0)
                 .pt(10.0)

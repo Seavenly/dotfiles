@@ -1352,11 +1352,11 @@ fn delete(s: &mut State, tx: &mut Tx) {
         return;
     };
     let anchor = editor.anchor.clone();
-    let Some(note) = s.command.review_drafts().get(&anchor).cloned() else {
+    if s.command.review_drafts().get(&anchor).is_none() {
         return;
-    };
+    }
     let from_list = editor.from_list;
-    if !CommandView::write_review_draft(s, anchor.clone(), None, false) {
+    if !remove_saved_draft(s, &anchor) {
         set_editor_error(s, SAVE_UNAVAILABLE);
         return;
     }
@@ -1369,9 +1369,6 @@ fn delete(s: &mut State, tx: &mut Tx) {
     if removed_marker {
         *origin = Origin::Control(diff::SCROLL.into());
     }
-    panel.marked.retain(|marked| marked != &anchor);
-    s.review.deleted_draft = Some(note);
-    s.review.draft_revision = s.review.draft_revision.wrapping_add(1);
     close(s, tx);
     if removed_marker {
         s.review.reveal(tx);
@@ -1385,6 +1382,21 @@ fn delete(s: &mut State, tx: &mut Tx) {
         crate::command_ui::navigation::set_feedback(s, message.into(), tx);
     }
     tx.announce(message, rune::LiveRegion::Polite);
+}
+
+fn remove_saved_draft(s: &mut State, anchor: &Anchor) -> bool {
+    let Some(note) = s.command.review_drafts().get(anchor).cloned() else {
+        return false;
+    };
+    if !CommandView::write_review_draft(s, anchor.clone(), None, false) {
+        return false;
+    }
+    if let Some(panel) = &mut s.review.draft_panel {
+        panel.marked.retain(|marked| marked != anchor);
+    }
+    s.review.deleted_draft = Some(note);
+    s.review.draft_revision = s.review.draft_revision.wrapping_add(1);
+    true
 }
 
 fn undo_delete(s: &mut State, tx: &mut Tx) {

@@ -1526,7 +1526,8 @@ restores the selected note and filter. Working-copy drafts opened from the libra
 saved Git comparison and terminal or conversation. Drafts on a registered
 review worktree reopen while it has the same recorded commit range.
 If the draft limit is reached, **Manage saved drafts**
-lets you copy or remove existing notes and then return to the one you were writing.
+lets you copy existing notes or press **Delete** on a selected note to remove it.
+**Undo delete** restores the note. **Back to draft** returns to what you were writing.
 **Go to quote** brings the original highlighted passage back into view in
 the patch or its report page. In split view, Collie scrolls the quoted line
 within its own column. Older drafts offer **Open report** to return to their

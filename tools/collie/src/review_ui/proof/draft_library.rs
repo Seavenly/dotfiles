@@ -203,25 +203,43 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(showing(rt, "Draft limit reached") && rt.find("review-draft-input").is_some());
     tap(rt, "review-draft-manage-capacity")
         .context("Manage saved drafts without leaving the composition")?;
-    filter(rt, "sample/alpha#2");
+    filter(rt, "sample/alpha#2x");
+    ensure!(rt.find("review-draft-row/0").is_none());
+    rt.key(Key::Backspace.into());
+    step(rt);
+    ensure!(
+        showing(rt, SAVED),
+        "Backspace in the filter must only edit text"
+    );
     let viewport = rt.window_viewport();
     rt.set_viewport((1040.0, 640.0), 1.0);
     laptop_scale(rt, true);
-    visible_controls(rt, &["review-draft-copy-all", "review-draft-close"])?;
+    visible_controls(
+        rt,
+        &[
+            "review-draft-remove/0",
+            "review-draft-copy-all",
+            "review-draft-close",
+        ],
+    )?;
     screenshot(rt, &dir.join("review-draft-library-laptop.png"))?;
     laptop_scale(rt, false);
     rt.set_viewport(viewport, 1.0);
     step(rt);
-    tap(rt, "review-draft-edit/0")?;
-    tap(rt, "review-draft-delete")?;
+    tap(rt, "review-draft-row/0")?;
+    rt.key(Key::Backspace.into());
+    step(rt);
     ensure!(rt.find("review-draft-row/0").is_none());
-    tap(rt, "review-draft-undo-delete")?;
+    ensure!(rt.find("review-draft-undo-delete").is_some());
+    let mut undo = app_chord('z');
+    undo.mods.shift = false;
+    rt.key(undo);
+    step(rt);
     ensure!(showing(rt, SAVED));
-    tap(rt, "review-draft-edit/0")?;
-    tap(rt, "review-draft-delete")?;
+    tap(rt, "review-draft-remove/0")?;
     tap(rt, "review-draft-close")?;
     ensure!(
-        rt.find("review-draft-input").is_some(),
+        rt.find("review-draft-input").is_some() && showing(rt, CURRENT),
         "Return to the same new draft"
     );
     tap(rt, "review-draft-save")?;
