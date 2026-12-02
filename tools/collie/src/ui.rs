@@ -754,8 +754,23 @@ fn terminal_workspace(
     s: &State,
     session: Option<&Session>,
     catalog: &crate::command_ui::Catalog<'_>,
+    cached: Option<&crate::command_ui::Catalog<'_>>,
 ) -> El {
-    let (shell_tabs, inline_shell_actions) = crate::command_ui::tabs::view(s, session, catalog);
+    let remembered = || {
+        let target = s.snapshot.selected.as_ref()?;
+        s.snapshot
+            .cached_sessions
+            .as_ref()?
+            .iter()
+            .find(|space| space.session_id == target.session)
+    };
+    let tab_space = session.or_else(|| cached.and_then(|_| remembered()));
+    let (mut shell_tabs, mut inline_shell_actions) =
+        crate::command_ui::tabs::view(s, tab_space, cached.unwrap_or(catalog));
+    if cached.is_some() {
+        shell_tabs = shell_tabs.map(El::inert);
+        inline_shell_actions = inline_shell_actions.map(El::inert);
+    }
     // The tab strip can appear after the selected terminal is already receiving input.
     let work = work_column(s, catalog, inline_shell_actions).key("terminal-work-column");
     workspace_pane(
@@ -1070,7 +1085,7 @@ fn app(s: &State, width: f32, workspace_inset: f32, titlebar: f32) -> El {
             .fill(color(theme::CANVAS))
             .child(header)
             .child(inset_workspace(
-                crate::today_ui::view(s, terminal_workspace(s, session, &model)),
+                crate::today_ui::view(s, terminal_workspace(s, session, &model, None)),
                 workspace_inset,
             ))
             .children(crate::notifications::toasts(s));
@@ -1090,6 +1105,11 @@ fn app(s: &State, width: f32, workspace_inset: f32, titlebar: f32) -> El {
 
     let selected = selected_terminal(s);
     let model = crate::command_ui::Catalog::new(s);
+    let cached = s
+        .snapshot
+        .cached_sessions
+        .as_ref()
+        .map(|sessions| crate::command_ui::Catalog::from_sessions(s, sessions));
     let header = if crate::command_ui::pane_sizes::side_panels_hidden(s) {
         header.child(crate::command_ui::pane_sizes::restore_button())
     } else {
@@ -1098,11 +1118,15 @@ fn app(s: &State, width: f32, workspace_inset: f32, titlebar: f32) -> El {
             .child(panel_button(s, Pane::Sidebar))
             .child(panel_button(s, Pane::Inspector))
     };
-    let center = terminal_workspace(s, selected.map(|(session, _)| session), &model);
+    let center = terminal_workspace(
+        s,
+        selected.map(|(session, _)| session),
+        &model,
+        cached.as_ref(),
+    );
     let sidebar = || {
-        let view = if let Some(previous) = &s.snapshot.cached_sessions {
-            let cached = crate::command_ui::Catalog::from_sessions(s, previous);
-            crate::command_ui::sidebar(s, &cached, online).inert()
+        let view = if let Some(cached) = &cached {
+            crate::command_ui::sidebar(s, cached, online).inert()
         } else {
             crate::command_ui::sidebar(s, &model, online)
         };

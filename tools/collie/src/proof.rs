@@ -1224,6 +1224,10 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
         .presented(&other_row)
         .context("Other live terminal row")?
         .0;
+    let tab = crate::command_ui::tabs::key_for(&rt.state, &current);
+    let original_tab = rt.presented(&tab).context("Current shell tab")?.0;
+    let original_create = rt.presented("new-terminal").context("New shell control")?.0;
+    let original_terminal = rt.presented("terminal").context("Current terminal area")?.0[1];
     let prior_epoch = rt.state.snapshot.connection_epoch;
     let fault = root.join("catalog-fault");
     std::fs::write(&fault, mode)?;
@@ -1244,7 +1248,19 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
             .is_some_and(|(rect, _)| rect == original),
         "Reconnecting to Rex should keep known terminal rows in place while its catalog loads"
     );
+    ensure!(
+        rt.presented(&tab)
+            .is_some_and(|(rect, _)| rect == original_tab)
+            && rt
+                .presented("terminal")
+                .is_some_and(|(rect, _)| rect[1] == original_terminal),
+        "The cached shell tab should hold the terminal view in place while its catalog loads"
+    );
     let [x, y, width, height] = original;
+    rt.pointer_down(x + width / 2.0, y + height / 2.0);
+    rt.pointer_up(x + width / 2.0, y + height / 2.0);
+    step(rt);
+    let [x, y, width, height] = original_create;
     rt.pointer_down(x + width / 2.0, y + height / 2.0);
     rt.pointer_up(x + width / 2.0, y + height / 2.0);
     step(rt);
@@ -1274,6 +1290,14 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
     wait(rt, |s| {
         s.snapshot.sessions.len() == 2 && s.snapshot.selected.as_ref() == Some(&current)
     })?;
+    ensure!(
+        rt.state
+            .snapshot
+            .sessions
+            .iter()
+            .all(|space| space.blocks.len() == 1),
+        "A click on the cached new shell control should leave both live spaces unchanged"
+    );
     tap(rt, &other_row)?;
     wait(rt, |s| {
         s.snapshot.selected.as_ref() == Some(&other)
