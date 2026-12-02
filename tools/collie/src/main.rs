@@ -1875,7 +1875,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= terminal::clipboard_image::poll(s, tx);
     changed |= terminal::cursor::poll(s, tx);
     changed |= command_ui::leader::poll(s, tx);
-    changed |= command_ui::CommandView::poll_settings(s);
+    changed |= command_ui::CommandView::poll_settings(s, tx);
     changed |= command_ui::finder::poll(s, tx);
     changed |= command_ui::palette::poll(s, tx);
     command_ui::shortcuts::poll(s, tx);
@@ -1953,6 +1953,20 @@ fn main() {
         .on_ime(terminal::ime::event)
         .on_modifiers(terminal::link_hover::modifiers)
         .init(move || desktop_init(profile))
+        .on_close_request(|s, tx| {
+            if command_ui::CommandView::wait_for_drafts_before_close(s, tx) {
+                rune::CloseResponse::Defer
+            } else {
+                rune::CloseResponse::Close
+            }
+        })
+        .on_quit_request(|s, tx| {
+            if command_ui::CommandView::wait_for_drafts_before_close(s, tx) {
+                rune::QuitResponse::Defer
+            } else {
+                rune::QuitResponse::Quit
+            }
+        })
         .on_close(|s, _| {
             s.save_review_bookmark();
             s.command.close_settings();

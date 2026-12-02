@@ -39,6 +39,8 @@ const MAX_BODY: usize = 4096;
 const INPUT: &str = "review-draft-input";
 const LIST: &str = "review-draft-list";
 const FILTER: &str = "review-draft-filter";
+const SAVE_UNAVAILABLE: &str =
+    "Draft storage is unavailable. Keep this editor open or copy your text.";
 
 pub(super) struct Scope<'a> {
     pub(super) key: Cow<'a, str>,
@@ -866,6 +868,10 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
     else {
         return;
     };
+    if !matches!(action, Save::CopyQuestion) && !s.command.can_write_review_drafts() {
+        set_editor_error(s, SAVE_UNAVAILABLE);
+        return;
+    }
     let Editor {
         anchor,
         value,
@@ -970,11 +976,12 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
     if let Some(position) = &mut position {
         position.anchor.pr.clone_from(&note.anchor.pr);
     }
-    CommandView::write_review_draft(s, anchor, Some(note));
-    s.review.draft_revision = s.review.draft_revision.wrapping_add(1);
-    if matches!(action, Save::Draft) {
-        tx.announce("Draft saved", rune::LiveRegion::Polite);
+    let explicit_save = matches!(action, Save::Draft);
+    if !CommandView::write_review_draft(s, anchor, Some(note), explicit_save) {
+        set_editor_error(s, SAVE_UNAVAILABLE);
+        return;
     }
+    s.review.draft_revision = s.review.draft_revision.wrapping_add(1);
     if matches!(action, Save::PrepareQuestion) {
         SourcePosition::close_panel(s, position);
     } else {
@@ -1058,7 +1065,6 @@ fn prepare(
 fn delete(s: &mut State, tx: &mut Tx) {
     let Some(Panel {
         page: Page::Editor(editor),
-        origin,
         ..
     }) = &mut s.review.draft_panel
     else {
@@ -1069,16 +1075,21 @@ fn delete(s: &mut State, tx: &mut Tx) {
         return;
     };
     let from_list = editor.from_list;
+    if !CommandView::write_review_draft(s, anchor.clone(), None, false) {
+        set_editor_error(s, SAVE_UNAVAILABLE);
+        return;
+    }
+    let Some(panel) = &mut s.review.draft_panel else {
+        return;
+    };
+    let origin = &mut panel.origin;
     let removed_marker =
         !from_list && matches!(origin, Origin::Control(key) if key.starts_with("diff-draft-"));
     if removed_marker {
         *origin = Origin::Control(diff::SCROLL.into());
     }
-    if let Some(panel) = &mut s.review.draft_panel {
-        panel.marked.retain(|marked| marked != &anchor);
-    }
+    panel.marked.retain(|marked| marked != &anchor);
     s.review.deleted_draft = Some(note);
-    CommandView::write_review_draft(s, anchor, None);
     s.review.draft_revision = s.review.draft_revision.wrapping_add(1);
     close(s, tx);
     if removed_marker {
@@ -1110,10 +1121,14 @@ fn undo_delete(s: &mut State, tx: &mut Tx) {
     let note = s
         .review
         .deleted_draft
-        .take()
+        .clone()
         .expect("Draft can be restored");
     let anchor = note.anchor.clone();
-    CommandView::write_review_draft(s, anchor.clone(), Some(note));
+    if !CommandView::write_review_draft(s, anchor.clone(), Some(note), false) {
+        crate::command_ui::navigation::set_feedback(s, SAVE_UNAVAILABLE.into(), tx);
+        return;
+    }
+    s.review.deleted_draft = None;
     s.review.draft_revision = s.review.draft_revision.wrapping_add(1);
     if let Some(panel) = &s.review.draft_panel {
         let position = listed_notes(s, panel).position(|note| note.anchor == anchor);
@@ -1412,12 +1427,15 @@ fn confirm_move(s: &mut State, tx: &mut Tx) {
         return;
     }
     let fingerprint = capture_fingerprint(&s.review, &movement.target);
-    CommandView::move_review_draft(
+    if !CommandView::move_review_draft(
         s,
         movement.source.clone(),
         movement.target.clone(),
         fingerprint,
-    );
+    ) {
+        crate::command_ui::navigation::set_feedback(s, SAVE_UNAVAILABLE.into(), tx);
+        return;
+    }
     s.review.draft_revision = s.review.draft_revision.wrapping_add(1);
     close(s, tx);
     tx.announce("Moved review draft", rune::LiveRegion::Polite);

@@ -21,19 +21,37 @@ use crate::review_ui::GitBookmark;
 
 const GIT_PATCH_LIMIT: usize = 32;
 
-type Edit = Box<dyn Fn(&mut Preferences) + Send>;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EditKind {
+    Setting,
+    Draft,
+    SaveDraft,
+}
+
+struct Edit {
+    apply: Box<dyn Fn(&mut Preferences) + Send>,
+    kind: EditKind,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Progress {
+    pub pending_drafts: usize,
+    pub draft_saved: bool,
+    pub error: Option<String>,
+    updated: bool,
+}
 
 pub(super) struct Writer {
     worker: Option<(mpsc::Sender<Edit>, JoinHandle<()>)>,
-    failure: Arc<Mutex<Option<String>>>,
+    progress: Arc<Mutex<Progress>>,
     closing: Arc<AtomicBool>,
 }
 
 impl Writer {
     pub(super) fn start(path: PathBuf, wake: rune::Waker) -> io::Result<Self> {
         let (edits, pending) = mpsc::channel::<Edit>();
-        let failure = Arc::new(Mutex::new(None));
-        let reported = failure.clone();
+        let progress = Arc::new(Mutex::new(Progress::default()));
+        let reported = progress.clone();
         let closing = Arc::new(AtomicBool::new(false));
         let shutdown = closing.clone();
         let thread = thread::Builder::new()
@@ -43,18 +61,38 @@ impl Writer {
                     let batch: Vec<_> = std::iter::once(first)
                         .chain(pending.try_iter().take(127))
                         .collect();
+                    let drafts = batch
+                        .iter()
+                        .filter(|edit| edit.kind != EditKind::Setting)
+                        .count();
+                    let explicit_save = batch.iter().any(|edit| edit.kind == EditKind::SaveDraft);
                     loop {
                         let final_attempt = shutdown.load(Ordering::Acquire);
                         match Preferences::edit(&path, |prefs| {
                             for change in &batch {
-                                change(prefs);
+                                (change.apply)(prefs);
                             }
                         }) {
-                            Ok(()) => break,
+                            Ok(()) => {
+                                let mut report = reported.lock().expect("Settings progress lock");
+                                report.pending_drafts -= drafts;
+                                report.draft_saved |= explicit_save;
+                                if report.error.take().is_some() || drafts > 0 {
+                                    report.updated = true;
+                                    drop(report);
+                                    wake();
+                                }
+                                break;
+                            }
                             Err(error) => {
-                                *reported.lock().expect("Settings error lock") =
-                                    Some(error.to_string());
-                                wake();
+                                let mut report = reported.lock().expect("Settings progress lock");
+                                let message = error.to_string();
+                                if report.error.as_deref() != Some(&message) {
+                                    report.error = Some(message);
+                                    report.updated = true;
+                                    drop(report);
+                                    wake();
+                                }
                                 if final_attempt {
                                     return;
                                 }
@@ -68,19 +106,48 @@ impl Writer {
             })?;
         Ok(Self {
             worker: Some((edits, thread)),
-            failure,
+            progress,
             closing,
         })
     }
 
-    pub(super) fn enqueue(&self, update: impl Fn(&mut Preferences) + Send + 'static) -> bool {
-        self.worker
-            .as_ref()
-            .is_some_and(|(edits, _)| edits.send(Box::new(update)).is_ok())
+    pub(super) fn enqueue(
+        &self,
+        update: impl Fn(&mut Preferences) + Send + 'static,
+        kind: EditKind,
+    ) -> bool {
+        let Some((edits, _)) = &self.worker else {
+            return false;
+        };
+        let mut progress = self.progress.lock().expect("Settings progress lock");
+        let queued = edits
+            .send(Edit {
+                kind,
+                apply: Box::new(update),
+            })
+            .is_ok();
+        if queued && kind != EditKind::Setting {
+            progress.pending_drafts += 1;
+        }
+        queued
     }
 
-    pub(super) fn take_error(&self) -> Option<String> {
-        self.failure.lock().expect("Settings error lock").take()
+    pub(super) fn progress(&self) -> Progress {
+        self.progress
+            .lock()
+            .expect("Settings progress lock")
+            .clone()
+    }
+
+    pub(super) fn take_progress(&self) -> Option<Progress> {
+        let mut progress = self.progress.lock().expect("Settings progress lock");
+        if !std::mem::take(&mut progress.updated) {
+            return None;
+        }
+        let mut report = progress.clone();
+        report.draft_saved =
+            progress.pending_drafts == 0 && std::mem::take(&mut progress.draft_saved);
+        Some(report)
     }
 }
 
@@ -349,16 +416,23 @@ mod tests {
         let note: crate::review_ui::drafts::Note =
             serde_json::from_value(json!({"anchor": anchor, "body": "Check the new branch."}))
                 .unwrap();
-        assert!(writer.enqueue(move |prefs| prefs.review_drafts.set(&anchor, Some(note.clone()))));
+        assert!(writer.enqueue(
+            move |prefs| prefs.review_drafts.set(&anchor, Some(note.clone())),
+            EditKind::SaveDraft,
+        ));
         wake.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(
-            writer
-                .take_error()
-                .is_some_and(|error| error.contains("busy"))
-        );
+        let blocked = writer.take_progress().unwrap();
+        assert!(blocked.error.is_some_and(|error| error.contains("busy")));
+        assert_eq!(blocked.pending_drafts, 1);
+        assert!(!blocked.draft_saved);
         drop(lock);
         Preferences::edit(&path, |prefs| prefs.terminal_font_size = 19).unwrap();
-        assert!(writer.enqueue(|prefs| prefs.inspector = false));
+        assert!(writer.enqueue(|prefs| prefs.inspector = false, EditKind::Setting));
+        wake.recv_timeout(Duration::from_secs(5)).unwrap();
+        let confirmed = writer.take_progress().unwrap();
+        assert!(confirmed.error.is_none());
+        assert!(confirmed.draft_saved);
+        assert_eq!(confirmed.pending_drafts, 0);
         drop(writer);
 
         let saved = Preferences::read(&path).unwrap();

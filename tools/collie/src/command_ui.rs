@@ -129,17 +129,51 @@ impl CommandView {
         drop(self.settings.take());
     }
 
-    pub(crate) fn poll_settings(s: &mut State) -> bool {
-        if let Some(error) = s
+    pub(crate) fn poll_settings(s: &mut State, tx: &mut Tx) -> bool {
+        let Some(report) = s
             .command
             .settings
             .as_ref()
-            .and_then(preferences::Writer::take_error)
-        {
-            s.notice = format!("Couldn't save Command settings: {error}");
-            return true;
+            .and_then(preferences::Writer::take_progress)
+        else {
+            return false;
+        };
+        const PREFIX: &str = "Couldn't save Command settings yet. ";
+        if let Some(error) = report.error {
+            s.notice = format!("{PREFIX}Retrying: {error}");
+            if report.pending_drafts > 0 {
+                let message = "Draft save delayed. Collie will retry.";
+                navigation::set_feedback(s, message.into(), tx);
+                tx.announce(message, rune::LiveRegion::Polite);
+            }
+        } else {
+            if s.notice.starts_with(PREFIX) {
+                s.notice.clear();
+            }
+            if report.draft_saved {
+                navigation::set_feedback(s, "Draft saved".into(), tx);
+                tx.announce("Draft saved", rune::LiveRegion::Polite);
+            }
         }
-        false
+        true
+    }
+
+    pub(crate) fn wait_for_drafts_before_close(s: &mut State, tx: &mut Tx) -> bool {
+        let pending = s
+            .command
+            .settings
+            .as_ref()
+            .is_some_and(|settings| settings.progress().pending_drafts > 0);
+        if pending {
+            let message = "Drafts are still saving. Try closing again after they save.";
+            navigation::set_feedback(s, message.into(), tx);
+            tx.announce(message, rune::LiveRegion::Polite);
+        }
+        pending
+    }
+
+    pub(crate) fn can_write_review_drafts(&self) -> bool {
+        self.settings.is_some()
     }
 
     pub(crate) fn inspecting_pulls(&self) -> bool {
@@ -342,10 +376,16 @@ impl CommandView {
         s: &mut State,
         anchor: crate::review_ui::drafts::Anchor,
         value: Option<crate::review_ui::drafts::Note>,
-    ) {
-        Self::change(s, move |prefs| {
+        announce_save: bool,
+    ) -> bool {
+        let kind = if announce_save {
+            preferences::EditKind::SaveDraft
+        } else {
+            preferences::EditKind::Draft
+        };
+        Self::change_drafts(s, kind, move |prefs| {
             prefs.review_drafts.set(&anchor, value.clone())
-        });
+        })
     }
 
     pub(crate) fn move_review_draft(
@@ -353,10 +393,10 @@ impl CommandView {
         source: crate::review_ui::drafts::Anchor,
         target: crate::review_ui::drafts::Anchor,
         fingerprint: Option<[u8; 32]>,
-    ) {
-        Self::change(s, move |prefs| {
+    ) -> bool {
+        Self::change_drafts(s, preferences::EditKind::Draft, move |prefs| {
             prefs.review_drafts.relocate(&source, &target, fingerprint)
-        });
+        })
     }
 
     pub(crate) fn toggle_epic_done(s: &mut State) {
@@ -517,10 +557,27 @@ impl CommandView {
     fn change(s: &mut State, update: impl Fn(&mut preferences::Preferences) + Send + 'static) {
         update(&mut s.command.preferences);
         if let Some(writer) = &s.command.settings
-            && !writer.enqueue(update)
+            && !writer.enqueue(update, preferences::EditKind::Setting)
         {
             s.notice = "Couldn't save Command settings. The settings writer stopped.".into();
         }
+    }
+
+    fn change_drafts(
+        s: &mut State,
+        kind: preferences::EditKind,
+        update: impl Fn(&mut preferences::Preferences) + Clone + Send + 'static,
+    ) -> bool {
+        if !s
+            .command
+            .settings
+            .as_ref()
+            .is_some_and(|writer| writer.enqueue(update.clone(), kind))
+        {
+            return false;
+        }
+        update(&mut s.command.preferences);
+        true
     }
 }
 
