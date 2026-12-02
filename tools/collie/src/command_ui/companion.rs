@@ -196,10 +196,18 @@ fn pane(s: &State, target: &Target) -> El {
             button("activate-companion", "Make active", move |s, tx| {
                 activate(s, &open, tx)
             })
+            .press_on_return()
+            .focus_ring(1.0, -1.0, color(theme::LINK))
             .h(27.0)
             .px(8.0),
         )
-        .child(button("unpin-companion", "Unpin", unpin).h(27.0).px(8.0));
+        .child(
+            button("unpin-companion", "Unpin", unpin)
+                .press_on_return()
+                .focus_ring(1.0, -1.0, color(theme::LINK))
+                .h(27.0)
+                .px(8.0),
+        );
     let body = match preview.map(|preview| &preview.output) {
         Some(Ok(frame)) => output(s, frame),
         Some(Err(error)) => col()
@@ -208,9 +216,13 @@ fn pane(s: &State, target: &Target) -> El {
             .gap(8.0)
             .child(label(error).wrap())
             .child(
-                row().child(button("retry-companion", "Retry output", |s, _| {
-                    s.command.companion.requested = None
-                })),
+                row().child(
+                    button("retry-companion", "Retry output", |s, _| {
+                        s.command.companion.requested = None
+                    })
+                    .press_on_return()
+                    .focus_ring(1.0, -1.0, color(theme::LINK)),
+                ),
             ),
         None => col()
             .grow(1.0)

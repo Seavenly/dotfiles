@@ -8704,7 +8704,7 @@ fn prove_companion(
                 .is_some_and(|preview| &preview.target == pinned)
         })?;
     }
-    tap(rt, "activate-companion")?;
+    return_on(rt, "activate-companion")?;
     wait(rt, |s| {
         s.snapshot
             .frame
@@ -8729,14 +8729,14 @@ fn prove_companion(
             .as_ref()
             .is_some_and(|frame| frame.contents().contains("PINNED_TERMINAL_ACTIVATED"))
     })?;
-    tap(rt, "unpin-companion")?;
+    return_on(rt, "unpin-companion")?;
     wait(rt, |s| {
         s.snapshot.companion.is_none() && s.snapshot.selected.as_ref() == Some(pinned)
     })?;
     rt.set_viewport((1360.0, 840.0), 1.0);
     step(rt);
     println!(
-        "PASS: pinned output shares the Command window, pauses in Review, and swaps without taking size ownership"
+        "PASS Return activates and unpins the pinned terminal without taking another client's grid"
     );
     Ok(())
 }
@@ -10199,7 +10199,7 @@ fn prove_passive_momentum(
         .context("Only the passive preview reading history needs its Back to live action")?;
     let active_grid = rt.state.terminal_size;
     let active_owns_grid = rt.state.snapshot.interactive;
-    tap(rt, return_live)?;
+    return_on(rt, return_live)?;
     wait(rt, |s| reading(s) == Some(false))?;
     wheel(rt, 0.0, Ended, false)?;
     wheel(rt, 320.0, Began, true)?;

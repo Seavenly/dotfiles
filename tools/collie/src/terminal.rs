@@ -525,6 +525,8 @@ pub(crate) fn passive_return_live(
             tx.focus_when_shown("terminal", tx.focus_visible());
         }
     })
+    .press_on_return()
+    .focus_ring(1.0, -1.0, crate::ui::color(crate::theme::LINK))
     .help("Show the latest output in this preview")
 }
 
