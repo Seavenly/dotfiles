@@ -313,6 +313,15 @@ pub(super) struct Panel {
     marked: Vec<Anchor>,
     preparing: Option<Preparation>,
     library: bool,
+    /// A comment written over a report in Command, rather than in Review.
+    in_place: Option<InPlace>,
+}
+
+/// Where a comment over a report in Command opens: just below the text it quotes.
+pub(super) struct InPlace {
+    pub(super) report: String,
+    /// The quoted text's box in the window, when the page reported it.
+    pub(super) area: Option<[f32; 4]>,
 }
 
 struct Preparation {
@@ -365,7 +374,7 @@ impl Origin {
             #[cfg(target_os = "macos")]
             Self::Report { id, page_epoch } => {
                 if s.html
-                    .review_binding()
+                    .shown_report()
                     .is_some_and(|binding| binding.id == id)
                     && crate::local_html::page_epoch() == page_epoch
                 {
@@ -399,7 +408,7 @@ impl Origin {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn return_to_report_on_close(s: &mut State) {
-    if let Some(binding) = s.html.review_binding()
+    if let Some(binding) = s.html.shown_report()
         && let Some(panel) = &mut s.review.draft_panel
     {
         panel.origin = Origin::Report {
@@ -494,12 +503,23 @@ fn matches_report(anchor: &Anchor, report: Option<&str>) -> bool {
 fn selected_report(s: &State) -> Option<&str> {
     #[cfg(target_os = "macos")]
     {
-        s.review.draft_report_id.as_deref().or_else(|| {
-            s.review
-                .report_origin
-                .as_ref()
-                .map(|report| report.id.as_str())
-        })
+        s.review
+            .draft_report_id
+            .as_deref()
+            .or_else(|| {
+                s.review
+                    .report_origin
+                    .as_ref()
+                    .map(|report| report.id.as_str())
+            })
+            .or_else(|| {
+                // A report open beside its terminal keeps its own drafts.
+                (!s.review.open)
+                    .then(|| s.html.shown_report())
+                    .flatten()
+                    .filter(|binding| s.html.shows_in_command(binding))
+                    .map(|binding| binding.id.as_str())
+            })
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -596,6 +616,14 @@ pub(crate) fn count(s: &State) -> usize {
 
 pub(crate) fn library_available(s: &State) -> bool {
     !s.command.review_drafts().0.is_empty() || s.review.deleted_draft.is_some()
+}
+
+/// Whether a comment is open over a report in Command, which hides the page under it.
+pub(crate) fn commenting_over_report(s: &State) -> bool {
+    s.review
+        .draft_panel
+        .as_ref()
+        .is_some_and(|panel| panel.in_place.is_some())
 }
 
 pub(crate) fn library_open(s: &State) -> bool {
@@ -731,6 +759,7 @@ fn open_list(s: &mut State, tx: &mut Tx, library: bool) {
         marked: Vec::new(),
         preparing: None,
         library,
+        in_place: None,
     };
     if let Some(position) = position.filter(|position| position.matches(s, library)) {
         panel.filter = position.filter.map(|text| TextEdit::new(&text));
@@ -786,6 +815,19 @@ pub(super) fn ask(s: &mut State, anchor: Anchor, context: String, tx: &mut Tx) {
     open_editor(s, anchor, false, Some(question), tx);
 }
 
+/// The conversation a report open beside its terminal belongs to, outside Review.
+fn command_report_owner(s: &State) -> Option<&str> {
+    #[cfg(target_os = "macos")]
+    if !s.review.open
+        && let Some(binding) = s.html.shown_report()
+        && s.html.shows_in_command(binding)
+    {
+        return crate::reports::report_agent(s, &binding.target);
+    }
+    let _ = s;
+    None
+}
+
 fn question(s: &State, anchor: &Anchor, context: String) -> Question {
     let saved = s
         .command
@@ -794,6 +836,9 @@ fn question(s: &State, anchor: &Anchor, context: String) -> Question {
         .and_then(|note| note.conversation.as_ref());
     let companion = if let Some(saved) = saved {
         s.live_review_conversation(&saved.owner)
+            .map(agent::Companion::Tracked)
+    } else if let Some(owner) = command_report_owner(s) {
+        s.live_review_conversation(owner)
             .map(agent::Companion::Tracked)
     } else {
         s.review_companion().filter(|candidate| {
@@ -874,6 +919,7 @@ fn open_editor(
             marked: Vec::new(),
             preparing: None,
             library: false,
+            in_place: None,
         });
     }
     tx.focus_when_shown(INPUT, false);
@@ -1239,6 +1285,13 @@ fn prepare(
     position: Option<SourcePosition>,
     tx: &mut Tx,
 ) -> Result<(), &'static str> {
+    #[cfg(target_os = "macos")]
+    if let Some(binding) = s.html.shown_report().cloned()
+        && !s.review.open
+        && s.html.shows_in_command(&binding)
+    {
+        return prepare_beside_report(s, &binding, recipient, prompt, tx);
+    }
     let target = if let Some(owner) = recipient.owner() {
         if !s.select_review_conversation(owner) {
             return Err(
@@ -1290,6 +1343,38 @@ fn prepare(
         }
     }
     tx.announce("Preparing in the agent terminal", rune::LiveRegion::Polite);
+    Ok(())
+}
+
+/// Prepares a comment on a report open beside its terminal in that terminal, and shows the
+/// terminal with the prompt ready to send.
+#[cfg(target_os = "macos")]
+fn prepare_beside_report(
+    s: &mut State,
+    binding: &crate::reports::Binding,
+    recipient: &agent::Request,
+    prompt: &str,
+    tx: &mut Tx,
+) -> Result<(), &'static str> {
+    let target = &binding.target;
+    if &recipient.target != target
+        || recipient.owner().is_some_and(|owner| {
+            s.live_review_conversation(owner)
+                .is_none_or(|agent| &agent.target != target)
+        })
+    {
+        return Err("The report's conversation moved. Reopen the comment on the current report.");
+    }
+    s.hide_report();
+    if !crate::terminal::paste_into(s, target, &terminal_prompt(prompt), tx) {
+        crate::local_html::show_linked_report(s, target, &binding.id);
+        return Err("The terminal is opening or reconnecting. Try again when it is connected.");
+    }
+    s.review.draft_panel = None;
+    tx.focus_when_shown("terminal", false);
+    let message = "Comment ready in the terminal. Press Enter there to send.";
+    crate::command_ui::navigation::set_feedback(s, message.into(), tx);
+    tx.announce(message, rune::LiveRegion::Polite);
     Ok(())
 }
 
@@ -1850,9 +1935,59 @@ fn kind_picker(current: Kind) -> El {
         }))
 }
 
-pub(crate) fn view(s: &State, height: f32) -> Option<El> {
+/// Where a comment over a report in Command sits: below the quoted text when there is room,
+/// otherwise above it. `left`, then `top` or `bottom`, the width and the height it may take.
+fn near_quote(
+    area: [f32; 4],
+    width: f32,
+    height: f32,
+) -> (f32, Option<f32>, Option<f32>, f32, f32) {
+    const GAP: f32 = 10.0;
+    const MARGIN: f32 = 12.0;
+    let dialog = (width - 2.0 * MARGIN).clamp(0.0, 520.0);
+    let left = area[0].clamp(MARGIN, (width - dialog - MARGIN).max(MARGIN));
+    let below = height - (area[1] + area[3]) - GAP - MARGIN;
+    let above = area[1] - GAP - MARGIN;
+    if below >= 240.0 || below >= above {
+        (
+            left,
+            Some(area[1] + area[3] + GAP),
+            None,
+            dialog,
+            below.max(0.0),
+        )
+    } else {
+        (
+            left,
+            None,
+            Some(height - area[1] + GAP),
+            dialog,
+            above.max(0.0),
+        )
+    }
+}
+
+fn in_place(s: &State, panel: &Panel) -> Option<Option<[f32; 4]>> {
+    let place = panel.in_place.as_ref()?;
+    #[cfg(target_os = "macos")]
+    {
+        s.html
+            .shown_report()
+            .filter(|binding| binding.id == place.report && s.html.shows_in_command(binding))
+            .map(|_| place.area)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (s, place);
+        None
+    }
+}
+
+pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     let panel = s.review.draft_panel.as_ref()?;
-    if !panel.library && (!s.review.open || s.review.draft_scope().is_none()) {
+    let in_place = in_place(s, panel);
+    if !panel.library && in_place.is_none() && (!s.review.open || s.review.draft_scope().is_none())
+    {
         return None;
     }
     let preparing = panel.preparing.is_some();
@@ -2075,57 +2210,87 @@ pub(crate) fn view(s: &State, height: f32) -> Option<El> {
             })
             .child(content)
     };
+    let overlay = el()
+        .key("review-draft-overlay")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+    let dialog = col().key("review-draft-dialog");
+    // Over a report, the page stays in view around the comment, which sits by its quote.
+    let (overlay, dialog) = match in_place {
+        Some(Some(area)) => {
+            let (left, top, bottom, width, room) = near_quote(area, width, height);
+            (
+                overlay.fill(Color::BLACK.alpha(0.2)),
+                dialog
+                    .pin(Some(left), top, None, bottom)
+                    .w(width)
+                    .max_h(room),
+            )
+        }
+        Some(None) => (
+            overlay.fill(Color::BLACK.alpha(0.2)).padding(12.0).center(),
+            dialog.w_full().max_w(520.0).max_h((height - 24.0).max(0.0)),
+        ),
+        None => (
+            overlay
+                .fill(Color::BLACK.alpha(0.56))
+                .padding(12.0)
+                .center(),
+            dialog.w_full().max_w(600.0).max_h((height - 24.0).max(0.0)),
+        ),
+    };
     Some(
-        el().key("review-draft-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.56))
-            .padding(12.0)
-            .center()
-            .child(
-                col()
-                    .key("review-draft-dialog")
-                    .w_full()
-                    .max_w(600.0)
-                    .max_h((height - 24.0).max(0.0))
-                    .min_h(0.0)
-                    .role("dialog")
-                    .label(title)
-                    .modal_tx(dismiss_on_click, close)
-                    .radius(10.0)
-                    .border(1.0, color(theme::BORDER))
-                    .fill(color(theme::CHROME))
-                    .child(
-                        row().h(44.0).px(14.0).items_center().child(
-                            text(title)
-                                .font(font(16.0, 650.0))
-                                .color(color(theme::TEXT)),
-                        ),
-                    )
-                    .child(divider())
-                    .children(panel.close_notice.then(|| {
-                        text(SAVE_BEFORE_CLOSE)
-                            .font(font(12.0, 500.0))
-                            .color(color(theme::WORKING))
-                            .wrap()
-                            .px(14.0)
-                            .pt(9.0)
-                    }))
-                    .child(content)
-                    .child(divider())
-                    .child(
-                        col()
-                            .w_full()
-                            .min_h(46.0)
-                            .px(14.0)
-                            .py(7.0)
-                            .child(actions.w_full().min_w(0.0).flex_wrap().justify_end()),
+        overlay.child(
+            dialog
+                .min_h(0.0)
+                .role("dialog")
+                .label(title)
+                .modal_tx(dismiss_on_click, close)
+                .radius(10.0)
+                .border(1.0, color(theme::BORDER))
+                .fill(color(theme::CHROME))
+                .child(
+                    row().h(44.0).px(14.0).items_center().child(
+                        text(title)
+                            .font(font(16.0, 650.0))
+                            .color(color(theme::TEXT)),
                     ),
-            ),
+                )
+                .child(divider())
+                .children(panel.close_notice.then(|| {
+                    text(SAVE_BEFORE_CLOSE)
+                        .font(font(12.0, 500.0))
+                        .color(color(theme::WORKING))
+                        .wrap()
+                        .px(14.0)
+                        .pt(9.0)
+                }))
+                .child(content)
+                .child(divider())
+                .child(
+                    col()
+                        .w_full()
+                        .min_h(46.0)
+                        .px(14.0)
+                        .py(7.0)
+                        .child(actions.w_full().min_w(0.0).flex_wrap().justify_end()),
+                ),
+        ),
     )
 }
 #[cfg(test)]
 mod tests {
-    use super::{Kind, Note, Notes, terminal_prompt};
+    use super::{Kind, Note, Notes, near_quote, terminal_prompt};
+
+    #[test]
+    fn a_comment_opens_below_its_quote_or_above_it_near_the_bottom() {
+        let below = near_quote([300.0, 200.0, 240.0, 18.0], 1360.0, 840.0);
+        assert_eq!(below, (300.0, Some(228.0), None, 520.0, 600.0));
+        let above = near_quote([300.0, 700.0, 240.0, 18.0], 1360.0, 840.0);
+        assert_eq!(above, (300.0, None, Some(150.0), 520.0, 678.0));
+        // Near the right edge the comment stays in the window.
+        let edge = near_quote([1300.0, 200.0, 40.0, 18.0], 1360.0, 840.0);
+        assert_eq!(edge.0, 1360.0 - 520.0 - 12.0);
+    }
 
     #[test]
     fn an_existing_worktree_draft_can_move_from_the_terminal_to_its_conversation() {

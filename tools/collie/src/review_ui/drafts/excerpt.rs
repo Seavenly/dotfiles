@@ -131,7 +131,7 @@ impl Excerpt {
             target: crate::reports::live_report_target(s, id)?.clone(),
             id: id.to_owned(),
         };
-        s.owns_review_report(&binding).then_some(binding)
+        (s.owns_review_report(&binding) || s.html.shows_in_command(&binding)).then_some(binding)
     }
 
     #[cfg(target_os = "macos")]
@@ -460,9 +460,10 @@ pub(crate) fn report_selection(
     page: &str,
     selection: crate::local_html::ReportSelection,
     page_revision: Option<String>,
+    area: Option<[f32; 4]>,
     tx: &mut Tx,
 ) -> bool {
-    if s.html.review_binding() != Some(binding) || !binding.current(s) {
+    if s.html.shown_report() != Some(binding) || !binding.current(s) {
         return false;
     }
     let Some(report) = crate::reports::published(s, &binding.target) else {
@@ -492,6 +493,15 @@ pub(crate) fn report_selection(
         excerpt: Some(excerpt),
     };
     open_excerpt(s, anchor, tx);
+    let Some(panel) = &mut s.review.draft_panel else {
+        return false;
+    };
+    if s.html.shows_in_command(binding) {
+        panel.in_place = Some(super::InPlace {
+            report: binding.id.clone(),
+            area,
+        });
+    }
     true
 }
 

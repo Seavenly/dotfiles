@@ -37,7 +37,10 @@ if (action === "capture") {
     const end = point(range.endContainer, range.endOffset);
     const text = quote.slice(0, 8192).replace(/[\uD800-\uDBFF]$/, "");
     const span = start && end && text === quote ? { start, end } : null;
-    return JSON.stringify({ text, span });
+    const box = range.getBoundingClientRect();
+    const rect = [box.left, box.top, box.width, box.height].every(Number.isFinite)
+        ? [box.left, box.top, box.width, box.height] : null;
+    return JSON.stringify({ text, span, rect });
 }
 
 if (action === "outline" || action === "section") {

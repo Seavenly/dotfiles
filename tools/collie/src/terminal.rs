@@ -1244,6 +1244,18 @@ pub(super) fn prepare_input(s: &mut State) {
     s.focused_input = current;
 }
 
+/// Pastes `text` into `target` when it is the terminal that takes typing, as a paste from
+/// the keyboard would. Whether it went.
+pub(crate) fn paste_into(s: &mut State, target: &Target, text: &str, tx: &mut Tx) -> bool {
+    let Some((selected, requirement)) =
+        keyboard_target(s).filter(|(selected, _)| selected == target)
+    else {
+        return false;
+    };
+    send_paste(s, tx, selected, requirement, text);
+    !text.is_empty()
+}
+
 fn keyboard_target(s: &State) -> Option<(Target, InputRequirement)> {
     if s.selecting.is_some_and(|visit| visit.retry_at.is_some()) {
         return None;

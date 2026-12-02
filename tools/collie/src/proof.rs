@@ -4081,6 +4081,79 @@ fn prove_report_stays_with_task(
         "A task its terminal was chosen over its report should open on the terminal"
     );
     println!("PASS a task left on its report shows the report again on return");
+    prove_comment_over_report(rt, dir, first)?;
+    // The checks that follow start from the other task, on its terminal.
+    tap(rt, "show-terminal")?;
+    visit(rt, other)
+}
+
+/// A comment on a report beside its terminal opens over the report, just below the quoted
+/// text, and closing it leaves the report where it was, in Command.
+#[cfg(target_os = "macos")]
+fn prove_comment_over_report(rt: &mut Runtime<State>, dir: &Path, first: &str) -> Result<()> {
+    tap(rt, &format!("block/{first}"))?;
+    wait(rt, |s| {
+        s.html
+            .command_report_terminal()
+            .is_some_and(|target| target.block == first)
+    })
+    .context("The task should show its report again")?;
+    let binding = rt
+        .state
+        .html
+        .shown_report()
+        .cloned()
+        .context("The report in Command")?;
+    let quote = [300.0, 220.0, 240.0, 18.0];
+    let mut opened = false;
+    rt.update(|s, tx| {
+        let selection = crate::local_html::ReportSelection {
+            text: "The fixture's quoted passage".into(),
+            span: None,
+            rect: None,
+        };
+        opened = crate::review_ui::drafts::report_selection(
+            s,
+            &binding,
+            "index.html",
+            selection,
+            None,
+            Some(quote),
+            tx,
+        );
+        crate::review_ui::drafts::return_to_report_on_close(s);
+    });
+    step(rt);
+    let dialog = rt
+        .elements()
+        .iter()
+        .find(|node| node.key.as_deref() == Some("review-draft-dialog"))
+        .map(|node| node.rect);
+    ensure!(
+        opened && !rt.state.review.open && rt.state.html.shows_in_command(&binding),
+        "Commenting on a report in Command should stay in Command"
+    );
+    let dialog = dialog.context("The comment should open over the report")?;
+    ensure!(
+        (dialog[1] - (quote[1] + quote[3] + 10.0)).abs() < 1.0
+            && (dialog[0] - quote[0]).abs() < 1.0,
+        "The comment should open just below its quote, not {dialog:?}"
+    );
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| node.text.as_deref() == Some("The fixture's quoted passage")),
+        "The comment should show its quote"
+    );
+    screenshot(rt, &dir.join("report-comment-in-place.png"))?;
+    tap(rt, "review-draft-cancel")?;
+    ensure!(
+        rt.find("review-draft-dialog").is_none()
+            && !rt.state.review.open
+            && rt.state.html.shows_in_command(&binding),
+        "Closing the comment should leave the report open in Command"
+    );
+    println!("PASS a comment on a report in Command opens below its quote and stays in Command");
     Ok(())
 }
 

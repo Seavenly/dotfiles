@@ -60,6 +60,7 @@ int main(void) {
         selectionScript = [NSString stringWithContentsOfURL:[fixture URLByAppendingPathComponent:@"selection.js"]
             encoding:NSUTF8StringEncoding error:NULL];
         if (!url.length || !rebound.length || !filePage.length || !selectionScript.length) return 2;
+        collie_html_set_selection_script(selectionScript.UTF8String);
         NSNumber *newPort = [NSURL URLWithString:rebound].port;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -96,33 +97,82 @@ int main(void) {
                 }
                 if (appendixComment == 0) {
                     appendixComment = -1;
+                    [NSApp activateIgnoringOtherApps:YES];
+                    [testWindow makeKeyAndOrderFront:nil];
+                    [testWindow makeFirstResponder:web];
                     [web evaluateJavaScript:@"const range = document.createRange();"
                         "range.selectNodeContents(document.querySelector('a'));"
                         "getSelection().removeAllRanges(); getSelection().addRange(range); true"
                                     inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld
                           completionHandler:^(id result, NSError *error) {
                         if (error) finish(@"The fixture could not select appendix text", NO);
-                        // The Comment button takes focus from the page before Collie reads it.
-                        [testWindow makeFirstResponder:testWindow.contentView];
-                        if (!collie_html_capture_selection(selectionScript.UTF8String)) {
-                            finish(@"Commenting on a report page did not read its selection", NO);
+                        // Clicking the Comment button, outside the page, takes focus from it in
+                        // the active window before Collie reads the selection.
+                        collie_html_layout(0, 40, 440, 210);
+                        NSPoint button = [testWindow.contentView convertPoint:NSMakePoint(400, 20) toView:nil];
+                        if (!testWindow.contentView.isFlipped) {
+                            button = [testWindow.contentView convertPoint:NSMakePoint(400, 230) toView:nil];
                         }
-                        appendixComment = 1;
+                        NSTimeInterval when = NSProcessInfo.processInfo.systemUptime;
+                        [testWindow sendEvent:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:button
+                            modifierFlags:0 timestamp:when windowNumber:testWindow.windowNumber context:nil
+                            eventNumber:3 clickCount:1 pressure:1]];
+                        [testWindow sendEvent:[NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:button
+                            modifierFlags:0 timestamp:when + 0.05 windowNumber:testWindow.windowNumber context:nil
+                            eventNumber:4 clickCount:1 pressure:0]];
+                        // A window that isn't active yet keeps its focus through a click.
+                        if (testWindow.firstResponder == web) [testWindow makeFirstResponder:testWindow.contentView];
+                        if (testWindow.firstResponder == web) {
+                            finish(@"The fixture could not take focus from the page", NO);
+                        }
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                            collie_html_layout(0, 0, 440, 250);
+                            if (!collie_html_capture_selection(selectionScript.UTF8String)) {
+                                finish(@"Commenting on a report page did not read its selection", NO);
+                            }
+                            appendixComment = 1;
+                        });
                     }];
                     return;
                 }
-                if (appendixComment != 1 || !collie_html_selection_ready()) return;
-                uint8_t selected[4096];
-                int length = collie_html_take_selection(selected, sizeof(selected));
-                NSData *json = length > 0 ? [NSData dataWithBytes:selected length:length] : nil;
-                NSDictionary *quote = json ? [NSJSONSerialization JSONObjectWithData:json options:0 error:NULL] : nil;
-                if (![quote[@"text"] isEqualToString:@"View removed line"] || ![quote[@"span"] isKindOfClass:NSDictionary.class]) {
-                    finish(@"Commenting on a report page lost the selected text", NO);
+                if (appendixComment == 1) {
+                    if (!collie_html_selection_ready()) return;
+                    uint8_t selected[4096];
+                    int length = collie_html_take_selection(selected, sizeof(selected));
+                    NSData *json = length > 0 ? [NSData dataWithBytes:selected length:length] : nil;
+                    NSDictionary *quote = json ? [NSJSONSerialization JSONObjectWithData:json options:0 error:NULL] : nil;
+                    NSArray *box = quote[@"rect"];
+                    if (![quote[@"text"] isEqualToString:@"View removed line"] ||
+                        ![quote[@"span"] isKindOfClass:NSDictionary.class] ||
+                        ![box isKindOfClass:NSArray.class] || box.count != 4 || [box[2] doubleValue] <= 0) {
+                        finish(@"Commenting on a report page lost the selected text", NO);
+                    }
+                    appendixComment = 2;
                 }
-                appendixComment = 2;
-                NSUInteger before = generation;
-                collie_html_set_covered(1);
-                collie_html_layout(0, 0, 375, 220);
+                if (appendixComment < 2) return;
+                static NSUInteger coveredDocument;
+                if (appendixComment == 2) {
+                    appendixComment = 3;
+                    coveredDocument = generation;
+                    collie_html_set_covered(1);
+                    collie_html_layout(0, 0, 375, 220);
+                    return;
+                }
+                NSUInteger before = coveredDocument;
+                uint32_t stillWidth = 0, stillHeight = 0;
+                if (!collie_html_cover_ready(&stillWidth, &stillHeight)) return;
+                NSMutableData *still = [NSMutableData dataWithLength:(NSUInteger)stillWidth * stillHeight * 4];
+                if (collie_html_take_cover(still.mutableBytes, still.length) != still.length) {
+                    finish(@"The page's still behind a dialog came back incomplete", NO);
+                }
+                const uint8_t *bytes = still.bytes;
+                BOOL varied = NO;
+                for (NSUInteger index = 4; index < still.length && !varied; index += 4) {
+                    varied = memcmp(bytes, bytes + index, 3) != 0;
+                }
+                if (!varied || stillWidth < NSWidth(web.bounds)) {
+                    finish(@"The page's still behind a dialog did not show the page", NO);
+                }
                 if (!web.hidden || !visible || status != HTMLReady || generation != before) {
                     finish(@"Opening the notification center showed or discarded the report", NO);
                 }
@@ -249,7 +299,7 @@ int main(void) {
                 if (![web.URL.lastPathComponent isEqualToString:@"flow fixture.html"]) {
                     finish(@"The file page navigated to another file", NO);
                 }
-                finish(@"PASS WebKit preserved report links, appendix and anchor across rebinding, read a comment's selection on a report page, restored the Browser URL after redirect and Find, and kept a file page to itself", YES);
+                finish(@"PASS WebKit preserved report links, appendix and anchor across rebinding, kept a report selection past a click on Comment, showed a still of the page under a dialog, restored the Browser URL after redirect and Find, and kept a file page to itself", YES);
             }
             uint8_t content[4096];
             size_t size = collie_html_take_review_link(content, sizeof(content));

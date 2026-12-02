@@ -59,6 +59,15 @@ static FindStatus findStatus;
 static NSUInteger selectionRequest;
 static NSData *pendingSelection;
 static BOOL selectionReady;
+// The page's selection when it last lost focus: clicking a Collie control such as Comment
+// takes focus from the page, and WebKit clears the selection as it goes.
+static NSString *selectionSource;
+static NSData *heldSelection;
+static BOOL heldReady;
+static NSUInteger heldDocument;
+static NSURL *heldPage;
+// The capture request a held selection still being read answers.
+static NSUInteger heldRequest;
 static NSString *reportRevision;
 static void (*wakeCollie)(void);
 static void loadDocument(void);
@@ -118,8 +127,74 @@ static NSEvent *handleBrowserKey(NSEvent *event) {
     return nil;
 }
 
+// A still of the page that Collie shows while a dialog covers it, since the web view draws
+// above Collie and must hide. The page stays up until the still is taken.
+static BOOL coverPending;
+static NSUInteger coverRequest;
+static NSData *coverPixels;
+static uint32_t coverWidth;
+static uint32_t coverHeight;
+
 static void updateVisibility(void) {
-    web.hidden = !visible || covered || status != HTMLReady;
+    web.hidden = !visible || (covered && !coverPending) || status != HTMLReady;
+}
+
+static NSData *rgbaPixels(NSImage *image, uint32_t width, uint32_t height) {
+    NSMutableData *pixels = [NSMutableData dataWithLength:(NSUInteger)width * height * 4];
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context = CGBitmapContextCreate(pixels.mutableBytes, width, height, 8, width * 4,
+        space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if (!context) return nil;
+    CGImageRef frame = [image CGImageForProposedRect:NULL context:nil hints:nil];
+    if (frame) CGContextDrawImage(context, CGRectMake(0, 0, width, height), frame);
+    CGContextRelease(context);
+    return frame ? pixels : nil;
+}
+
+static void takeCover(void) {
+    NSUInteger request = ++coverRequest;
+    coverPixels = nil;
+    coverPending = NO;
+    if (!covered || !visible || web.hidden || status != HTMLReady) return;
+    CGFloat scale = host.window.backingScaleFactor ?: 1;
+    uint32_t width = (uint32_t)MIN(8192.0, ceil(NSWidth(web.bounds) * scale));
+    uint32_t height = (uint32_t)MIN(8192.0, ceil(NSHeight(web.bounds) * scale));
+    if (!width || !height) return;
+    coverPending = YES;
+    [web takeSnapshotWithConfiguration:[WKSnapshotConfiguration new]
+                     completionHandler:^(NSImage *image, NSError *error) {
+        if (request != coverRequest) return;
+        coverPending = NO;
+        if (image && covered) {
+            coverPixels = rgbaPixels(image, width, height);
+            coverWidth = width;
+            coverHeight = height;
+        }
+        updateVisibility();
+        if (wakeCollie) wakeCollie();
+    }];
+    // A page that never answers still gives way to the dialog.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        if (request != coverRequest || !coverPending) return;
+        coverPending = NO;
+        updateVisibility();
+    });
+}
+
+int collie_html_cover_ready(uint32_t *width, uint32_t *height) {
+    if (!coverPixels || !covered) return 0;
+    *width = coverWidth;
+    *height = coverHeight;
+    return 1;
+}
+
+size_t collie_html_take_cover(uint8_t *buffer, size_t capacity) {
+    NSData *pixels = coverPixels;
+    coverPixels = nil;
+    if (!pixels || pixels.length > capacity) return 0;
+    [pixels getBytes:buffer length:pixels.length];
+    return pixels.length;
 }
 
 void collie_html_cancel_find(void) {
@@ -167,8 +242,16 @@ static void present(HTMLStatus next) {
     if (changed && wakeCollie) wakeCollie();
 }
 
+static void dropHeldSelection(void) {
+    heldSelection = nil;
+    heldReady = NO;
+    heldPage = nil;
+    heldRequest = 0;
+}
+
 static void clearDocument(void) {
     generation++;
+    dropHeldSelection();
     navigation = nil;
     pendingReviewLink = nil;
     pendingShortcut = BrowserNoShortcut;
@@ -233,6 +316,46 @@ static NSURL *reportAddress(NSURL *origin, NSURL *old) {
 }
 
 @interface LocalHTML : NSObject <WKNavigationDelegate, WKScriptMessageHandler>
+@end
+
+
+@interface CollieWebView : WKWebView
+@end
+
+@implementation CollieWebView
+- (BOOL)becomeFirstResponder {
+    BOOL became = [super becomeFirstResponder];
+    if (became) dropHeldSelection();
+    return became;
+}
+
+- (BOOL)resignFirstResponder {
+    if (self == web && selectionSource && reportID && status == HTMLReady && isAllowedPage(self.URL)) {
+        // This read reaches the page ahead of the focus change, so it sees the selection.
+        dropHeldSelection();
+        NSUInteger expectedDocument = generation;
+        NSURL *expectedPage = self.URL;
+        heldDocument = expectedDocument;
+        heldPage = expectedPage;
+        [self callAsyncJavaScript:selectionSource
+                        arguments:@{@"action": @"capture"}
+                          inFrame:nil
+                   inContentWorld:WKContentWorld.defaultClientWorld
+                completionHandler:^(id result, NSError *error) {
+            if (generation != expectedDocument || heldPage != expectedPage) return;
+            heldSelection = !error && [result isKindOfClass:NSString.class]
+                ? [result dataUsingEncoding:NSUTF8StringEncoding] : nil;
+            heldReady = YES;
+            if (heldRequest && heldRequest == selectionRequest) {
+                pendingSelection = heldSelection;
+                selectionReady = YES;
+                heldRequest = 0;
+                if (wakeCollie) wakeCollie();
+            }
+        }];
+    }
+    return [super resignFirstResponder];
+}
 @end
 
 @implementation LocalHTML
@@ -477,7 +600,7 @@ void collie_html_attach(void *nativeView) {
     [config.userContentController addScriptMessageHandler:delegate
                                               contentWorld:WKContentWorld.defaultClientWorld
                                                        name:@"collieDraft"];
-    WKWebView *view = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:config];
+    WKWebView *view = [[CollieWebView alloc] initWithFrame:NSZeroRect configuration:config];
     web = view;
     visible = NO;
     localView = NO;
@@ -507,6 +630,7 @@ void collie_html_set_covered(int value) {
     BOOL next = value != 0;
     if (covered == next) return;
     covered = next;
+    takeCover();
     updateVisibility();
     if (covered) {
         pendingReviewLink = nil;
@@ -577,8 +701,23 @@ int collie_html_capture_selection(const char *source) {
         !isAllowedPage(web.URL)) return 0;
     NSString *script = [NSString stringWithUTF8String:source];
     if (!script) return 0;
+    selectionSource = script;
     NSUInteger expectedDocument = generation;
     NSURL *expectedPage = web.URL;
+    NSResponder *responder = web.window.firstResponder;
+    BOOL pageFocused = [responder isKindOfClass:NSView.class] &&
+        (responder == web || [(NSView *)responder isDescendantOf:web]);
+    if (!pageFocused && heldPage && heldDocument == generation && samePage(heldPage, web.URL)) {
+        // Focus left the page, and the selection with it, before this request.
+        if (heldReady) {
+            pendingSelection = heldSelection;
+            selectionReady = YES;
+            if (wakeCollie) wakeCollie();
+        } else {
+            heldRequest = request;
+        }
+        return 1;
+    }
     [web callAsyncJavaScript:script
                   arguments:@{@"action": @"capture"}
                     inFrame:nil
@@ -737,6 +876,10 @@ size_t collie_html_page_title(uint8_t *buffer, size_t capacity) {
 
 void collie_html_set_wake(void (*callback)(void)) {
     wakeCollie = callback;
+}
+
+void collie_html_set_selection_script(const char *source) {
+    selectionSource = source ? [NSString stringWithUTF8String:source] : nil;
 }
 
 void collie_html_show_local(void) {

@@ -40,6 +40,11 @@ pub(super) struct View {
     /// Terminals left while their report was open in Command, with the report page
     /// showing then, so returning to one shows its report again.
     left_reports: HashMap<Target, Option<String>>,
+    /// The still of the page shown in its place while a dialog covers it.
+    cover: rune::Pixels,
+    cover_shown: bool,
+    /// Where the page shows, in Collie's points: left, top, width and height.
+    surface: [f32; 4],
 }
 
 struct FocusRequest {
@@ -125,6 +130,16 @@ impl View {
 
     pub(super) fn open(&self) -> bool {
         !matches!(self.mode, Mode::Terminal)
+    }
+
+    /// The task report the page shows, beside its terminal or in Review.
+    pub(crate) fn shown_report(&self) -> Option<&Binding> {
+        self.task_binding()
+    }
+
+    /// Whether `binding`'s report shows in Command, where a comment opens over it.
+    pub(crate) fn shows_in_command(&self, binding: &Binding) -> bool {
+        self.placement == Placement::Command && self.task_binding() == Some(binding)
     }
 
     /// The terminal whose report shows in Command.
@@ -424,23 +439,38 @@ fn poll_selection(s: &mut State, tx: &mut Tx) -> bool {
         );
         return true;
     }
-    if let CommentDestination::Command { key, owner, .. } = request.destination
-        && !s.open_report_for_comment(&request.binding, key, owner.as_deref(), tx)
-    {
-        return true;
-    }
+    // In Command the comment opens over the report, just below the selected text.
+    let area = selection.rect.and_then(|rect| selection_area(s, rect));
     let opened = crate::review_ui::drafts::report_selection(
         s,
         &request.binding,
         page,
         selection,
         request.page_revision,
+        area,
         tx,
     );
-    if opened && request.from_page {
+    if opened && (request.from_page || s.html.placement == Placement::Command) {
         crate::review_ui::drafts::return_to_report_on_close(s);
     }
     opened
+}
+
+/// The selected text's box on the page, `[left, top, width, height]` in the page's points,
+/// as Collie's points in the window, kept to the part of the page that shows.
+fn selection_area(s: &State, rect: [f32; 4]) -> Option<[f32; 4]> {
+    let scale = crate::command_ui::ui_scale::factor(s).max(0.01);
+    let [left, top, width, height] = s.html.surface;
+    let x = (left + rect[0] / scale).clamp(left, left + width);
+    let y = (top + rect[1] / scale).clamp(top, top + height);
+    let right = (left + (rect[0] + rect[2]) / scale).clamp(left, left + width);
+    let bottom = (top + (rect[1] + rect[3]) / scale).clamp(top, top + height);
+    (rect.iter().all(|value| value.is_finite()) && width > 0.0 && height > 0.0).then_some([
+        x,
+        y,
+        right - x,
+        bottom - y,
+    ])
 }
 
 fn report_page<'a>(binding: &Binding, url: &'a str) -> Option<&'a str> {
@@ -940,14 +970,29 @@ fn refresh_page_caption(s: &mut State) -> bool {
     true
 }
 
+fn poll_cover(s: &mut State) -> bool {
+    if let Some((width, height, pixels)) = native::take_cover() {
+        s.html.cover.set(width, height, pixels);
+        s.html.cover_shown = true;
+        return true;
+    }
+    if s.html.cover_shown && !(s.html.open() && covered(s)) {
+        s.html.cover_shown = false;
+        s.html.cover.set(0, 0, Vec::new());
+        return true;
+    }
+    false
+}
+
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let cover = poll_cover(s);
     if s.html.parked_report.as_ref().is_some_and(|parked| {
         !parked.binding.matches_preview_owner(s) && !parked.binding.matches_review_owner(s)
     }) {
         s.html.discard_parked_report();
     }
     if !s.html.open() {
-        return false;
+        return cover;
     }
     match native::shortcut() {
         Some(Shortcut::Close) => {
@@ -1019,7 +1064,8 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let jumped = poll_quote_jump(s, tx);
     mark_report_drafts(s);
     finish_report_focus(s, tx);
-    source_changed
+    cover
+        || source_changed
         || status_changed
         || caption_changed
         || find_changed
@@ -1317,12 +1363,23 @@ pub(super) fn view(s: &State) -> El {
                 .w_full()
                 .center()
                 .children(issue.map(|issue| label(issue).wrap().padding(18.0)))
+                .children((view.cover_shown && covered(s)).then(|| {
+                    // The page itself hides under a dialog, so its still stands in.
+                    rune::el()
+                        .key("browser-cover")
+                        .role("image")
+                        .label("Page behind the dialog")
+                        .w_full()
+                        .grow(1.0)
+                        .pixels_fit(&view.cover, rune::SurfaceFit::Fill)
+                }))
                 .on_layout_tx(move |s: &mut State, bounds, tx| {
                     if !s.html.open() || s.html.placement != placement {
                         tx.live_only();
                         return;
                     }
                     let scale = f64::from(crate::command_ui::ui_scale::factor(s));
+                    s.html.surface = bounds;
                     native::layout(bounds.map(|value| f64::from(value) * scale));
                     finish_report_focus(s, tx);
                     tx.live_only();

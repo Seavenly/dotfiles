@@ -1810,6 +1810,7 @@ pub(crate) fn workspace_overlay_open(s: &State) -> bool {
         || pulls::link_editor::editing(s)
         || inspector::links::editing(s)
         || crate::review_ui::drafts::library_open(s)
+        || crate::review_ui::drafts::commenting_over_report(s)
 }
 
 pub(crate) fn showing_sidebar_archive_ages(s: &State) -> bool {

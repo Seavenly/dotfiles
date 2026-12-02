@@ -1524,9 +1524,12 @@ Select text in the diff or a task report and press **Command-Shift-M** to
 comment on it. In a Linux diff, use **Ctrl-Shift-M**. You can also press **C**
 or choose **Comment on selection** in a diff, and choose **Comment** in a
 report. Collie keeps the quote and source with the local draft.
-You can also comment from Command. The report opens beside its tracked agent
-when available. With one linked PR, you can swap between the report and its
-patch. With several PRs or no PR yet, the report stays open on its own.
+A report open beside its terminal in Command takes comments in place: the
+comment opens over the report, just below the selected text, and the page
+stays in view behind it. **Prepare for agent** pastes the comment into the
+task's terminal and shows it, ready for **Enter**. Closing the comment returns
+to the report. While a dialog covers a report or the Browser, Collie shows a
+still of the page in its place.
 Drafts follow the report even when its PR links change. Save them for later,
 copy them with context, or prepare them in the linked agent terminal.
 After selecting expanded unchanged lines, you can reopen the draft from its

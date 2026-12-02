@@ -20,6 +20,9 @@ unsafe extern "C" {
     fn collie_html_take_outline(buffer: *mut u8, capacity: usize) -> usize;
     fn collie_html_show_section(script: *const c_char, heading: *const c_char);
     fn collie_html_capture_selection(script: *const c_char) -> c_int;
+    fn collie_html_set_selection_script(script: *const c_char);
+    fn collie_html_cover_ready(width: *mut u32, height: *mut u32) -> c_int;
+    fn collie_html_take_cover(buffer: *mut u8, capacity: usize) -> usize;
     fn collie_html_reveal_selection(
         script: *const c_char,
         span: *const c_char,
@@ -66,7 +69,10 @@ extern "C" fn wake_collie() {
 
 pub(super) fn setup(wake: Waker) {
     let _ = WAKE.set(wake);
-    unsafe { collie_html_set_wake(wake_collie) };
+    unsafe {
+        collie_html_set_wake(wake_collie);
+        collie_html_set_selection_script(selection_script().as_ptr());
+    }
 }
 
 pub(super) fn attach(window: &WindowHandle) -> bool {
@@ -196,6 +202,17 @@ pub(super) fn set_covered(covered: bool) {
     unsafe { collie_html_set_covered(c_int::from(covered)) };
 }
 
+/// The still of the page taken as a dialog covered it: its width, height and RGBA rows.
+pub(super) fn take_cover() -> Option<(u32, u32, Vec<u8>)> {
+    let (mut width, mut height) = (0, 0);
+    if unsafe { collie_html_cover_ready(&raw mut width, &raw mut height) } == 0 {
+        return None;
+    }
+    let mut pixels = vec![0; usize::try_from(width).ok()? * usize::try_from(height).ok()? * 4];
+    let length = unsafe { collie_html_take_cover(pixels.as_mut_ptr(), pixels.len()) };
+    (length == pixels.len() && length > 0).then_some((width, height, pixels))
+}
+
 pub(super) fn review_keys(active: bool, prefix: bool) {
     let flags = c_int::from(active) | (c_int::from(active && prefix) << 1);
     unsafe { collie_html_review_keys(flags) };
@@ -205,6 +222,9 @@ pub(super) fn review_keys(active: bool, prefix: bool) {
 pub(crate) struct ReportSelection {
     pub(crate) text: String,
     pub(crate) span: Option<crate::reports::Span>,
+    /// The selection's box on the page: left, top, width and height in the page's points.
+    #[serde(default)]
+    pub(crate) rect: Option<[f32; 4]>,
 }
 
 fn selection_script() -> &'static CStr {
@@ -255,6 +275,7 @@ pub(super) fn take_selection() -> Option<ReportSelection> {
         serde_json::from_slice(bytes.get(..length)?).unwrap_or(ReportSelection {
             text: String::new(),
             span: None,
+            rect: None,
         }),
     )
 }
