@@ -252,6 +252,10 @@ elif (len(sys.argv) == 4 and sys.argv[1] == "pr" and sys.argv[3] == "--no-update
     print("TUICR REVIEW FIXTURE" if number == "1" else f"FIRST REVIEW #{number}", flush=True)
     if number == "1":
         print("\\x1b]8;;https://example.test/collie-review\\x07Review fixture link\\x1b]8;;\\x07", flush=True)
+    if os.environ.get("COLLIE_TEST_REVIEW_ROUTE_PRESSURE") == "resize-tuicr":
+        import tty
+        tty.setraw(sys.stdin.fileno())
+        os.execv("/bin/cat", ["/bin/cat"])
     for line in sys.stdin:
         if line.strip() == "exit review fixture":
             sys.exit(0)
@@ -1115,7 +1119,8 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         if route_pressure:
             mode = "route-pressure"
             proof_env["COLLIE_REVIEW_ROUTE_PRESSURE"] = json.dumps({
-                "directory": str(root), "resize": route_pressure == "resize", **first,
+                "directory": str(root), "resize": route_pressure == "resize",
+                "resize_tuicr": route_pressure == "resize-tuicr", **first,
             })
         else:
             mode = f"launch-focus:{question}" if focus_fixture == "question" else "launch-focus"

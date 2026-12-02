@@ -373,6 +373,7 @@ pub struct ReviewState {
     tuicr_serial: u64,
     pub(crate) tuicr_size: (u16, u16),
     sent_tuicr_size: Option<(u16, u16)>,
+    tuicr_resize_retry: Option<Instant>,
     taking_tuicr: bool,
     pub(crate) tuicr_scroll_points: f32,
     focus: Option<Anchor>,
@@ -499,6 +500,7 @@ impl Default for ReviewState {
             tuicr_serial: 0,
             tuicr_size: (80, 24),
             sent_tuicr_size: None,
+            tuicr_resize_retry: None,
             taking_tuicr: false,
             tuicr_scroll_points: 0.0,
             focus: None,
@@ -2859,6 +2861,7 @@ impl State {
             self.review.taking_tuicr = false;
             self.review.tuicr_scroll_points = 0.0;
             self.review.sent_tuicr_size = None;
+            self.review.tuicr_resize_retry = None;
             self.review.preview_requests.tuicr_pending = true;
         }
         if online {
@@ -2930,6 +2933,7 @@ impl State {
         self.review.taking_tuicr = false;
         self.review.tuicr_scroll_points = 0.0;
         self.review.sent_tuicr_size = None;
+        self.review.tuicr_resize_retry = None;
     }
 
     fn update_review_feed(&mut self, feed: Feed, tx: &mut Tx, follow_selected: bool) {

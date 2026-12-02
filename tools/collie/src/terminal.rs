@@ -833,9 +833,9 @@ pub fn tuicr(s: &State, frame: &TerminalFrame) -> El {
         .label("tuicr terminal")
         .focusable(true)
         .on_layout_tx(|s: &mut State, [_, _, w, h], tx| {
-            let (cols, rows) =
+            let size =
                 CellSize::for_font(s.command.terminal_font_size()).fit(w, h, PREVIEW_PADDING);
-            s.fit_tuicr(cols, rows);
+            s.fit_tuicr(size, tx);
             tx.live_only();
         })
         .on_press_tx(|s: &mut State, tx| {

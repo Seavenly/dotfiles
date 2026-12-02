@@ -4801,6 +4801,7 @@ fn prove_route_pressure(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     struct Fixture {
         directory: std::path::PathBuf,
         resize: bool,
+        resize_tuicr: bool,
         claude: Target,
         codex: Target,
     }
@@ -4877,6 +4878,9 @@ fn prove_route_pressure(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "PASS Review keeps the same live input route and applies the current grid after backpressure"
         );
     }
+    if fixture.resize_tuicr {
+        prove_tuicr_resize_pressure(rt, dir, &fixture.directory)?;
+    }
     rt.update(|s, tx| {
         s.show_command(tx);
         s.show_task(&fixture.claude, tx);
@@ -4889,6 +4893,56 @@ fn prove_route_pressure(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     .context("Every existing input should reach the original Claude terminal")?;
     println!(
         "PASS Review switches to the exact latest agent after backpressure and delivers earlier input to the original terminal"
+    );
+    Ok(())
+}
+
+fn prove_tuicr_resize_pressure(rt: &mut Runtime<State>, dir: &Path, fixture: &Path) -> Result<()> {
+    tap_review_tool(rt, "review-tuicr")?;
+    wait(rt, |s| {
+        preview_contains(&s.snapshot.review.tuicr, "FIRST REVIEW #2")
+    })?;
+    tap(rt, TUICR_INPUT)?;
+    let grid_matches = |s: &State| {
+        s.snapshot.review.tuicr_owns_size
+            && s.snapshot
+                .review
+                .tuicr
+                .as_ref()
+                .and_then(|frame| frame.as_ref().ok())
+                .is_some_and(|frame| (frame.columns, frame.height()) == s.review.tuicr_size)
+    };
+    wait(rt, grid_matches)?;
+    let original = rt.state.review.tuicr_size;
+    let visit = rt
+        .state
+        .review_tuicr_visit()
+        .context("Owned tuicr grid and visit")?;
+    let fault = hold_review_inputs(rt, fixture, "z")?;
+    rt.set_viewport((1040.0, 640.0), 1.0);
+    for _ in 0..5 {
+        step(rt);
+    }
+    ensure!(
+        rt.state.review.tuicr_size != original
+            && rt.state.notice.starts_with("Action was not sent"),
+        "tuicr resize should encounter the full Rex queue"
+    );
+    std::fs::remove_file(fault)?;
+    wait(rt, |s| {
+        grid_matches(s)
+            && s.review_tuicr_visit().as_ref() == Some(&visit)
+            && s.snapshot
+                .review
+                .tuicr
+                .as_ref()
+                .and_then(|preview| preview.as_ref().ok())
+                .is_some_and(|frame| frame.contents().matches('z').count() == 65)
+    })
+    .context("The same tuicr preview should apply the new grid while retaining all input")?;
+    screenshot(rt, &dir.join("tuicr-resize-after-backpressure.png"))?;
+    println!(
+        "PASS tuicr keeps the exact grid owner and applies the current size after backpressure"
     );
     Ok(())
 }

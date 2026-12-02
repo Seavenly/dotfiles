@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use collie::{
     backend::Target,
     review::TuicrSource,
@@ -82,6 +84,7 @@ impl State {
         if self.send(Command::ReviewTuicrControl { target, size, take }) {
             self.review.taking_tuicr = true;
             self.review.sent_tuicr_size = Some(size);
+            self.review.tuicr_resize_retry = None;
             true
         } else {
             false
@@ -120,19 +123,44 @@ impl State {
             self.snapshot.review.tuicr_interactive = false;
             self.snapshot.review.tuicr_owns_size = false;
             self.review.sent_tuicr_size = None;
+            self.review.tuicr_resize_retry = None;
             tx.focus(super::detail_tools::BUTTON, false);
         }
     }
 
-    pub(crate) fn fit_tuicr(&mut self, cols: u16, rows: u16) {
-        self.review.tuicr_size = (cols, rows);
-        if self.snapshot.review.tuicr_owns_size
-            && self.review.sent_tuicr_size != Some((cols, rows))
-            && let Some(target) = self.review_tuicr_target()
-            && self.send(Command::ReviewTuicrResize(target, cols, rows))
+    pub(crate) fn fit_tuicr(&mut self, size: (u16, u16), tx: &mut Tx) {
+        self.review.tuicr_size = size;
+        if self
+            .review
+            .tuicr_resize_retry
+            .is_some_and(|retry| Instant::now() < retry)
         {
-            self.review.sent_tuicr_size = Some((cols, rows));
+            return;
         }
+        self.review.tuicr_resize_retry = None;
+        if self.snapshot.review.tuicr_owns_size
+            && self.review.sent_tuicr_size != Some(size)
+            && let Some(target) = self.review_tuicr_target()
+        {
+            if self.send(Command::ReviewTuicrResize(target, size.0, size.1)) {
+                self.review.sent_tuicr_size = Some(size);
+            } else {
+                self.review.tuicr_resize_retry = self.schedule_rex_retry(tx);
+            }
+        }
+    }
+
+    pub(crate) fn poll_review_tuicr_size(&mut self, tx: &mut Tx) -> bool {
+        if self
+            .review
+            .tuicr_resize_retry
+            .is_none_or(|retry| Instant::now() < retry)
+        {
+            return false;
+        }
+        let previous = self.notice.clone();
+        self.fit_tuicr(self.review.tuicr_size, tx);
+        self.notice != previous
     }
 }
 

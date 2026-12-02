@@ -1941,6 +1941,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= terminal::ime::poll(s, tx);
     changed |= s.poll_review_previews(tx, changed);
     changed |= s.poll_review_agent_size(tx);
+    changed |= s.poll_review_tuicr_size(tx);
     if changed {
         tx.instant();
     }
