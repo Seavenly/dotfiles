@@ -5,7 +5,11 @@ use std::{
     fs::{self, OpenOptions, TryLockError},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -17,11 +21,12 @@ use crate::review_ui::GitBookmark;
 
 const GIT_PATCH_LIMIT: usize = 32;
 
-type Edit = Box<dyn FnOnce(&mut Preferences) + Send>;
+type Edit = Box<dyn Fn(&mut Preferences) + Send>;
 
 pub(super) struct Writer {
     worker: Option<(mpsc::Sender<Edit>, JoinHandle<()>)>,
     failure: Arc<Mutex<Option<String>>>,
+    closing: Arc<AtomicBool>,
 }
 
 impl Writer {
@@ -29,6 +34,8 @@ impl Writer {
         let (edits, pending) = mpsc::channel::<Edit>();
         let failure = Arc::new(Mutex::new(None));
         let reported = failure.clone();
+        let closing = Arc::new(AtomicBool::new(false));
+        let shutdown = closing.clone();
         let thread = thread::Builder::new()
             .name("command-settings".into())
             .spawn(move || {
@@ -36,23 +43,37 @@ impl Writer {
                     let batch: Vec<_> = std::iter::once(first)
                         .chain(pending.try_iter().take(127))
                         .collect();
-                    if let Err(error) = Preferences::edit(&path, move |prefs| {
-                        for change in batch {
-                            change(prefs);
+                    loop {
+                        let final_attempt = shutdown.load(Ordering::Acquire);
+                        match Preferences::edit(&path, |prefs| {
+                            for change in &batch {
+                                change(prefs);
+                            }
+                        }) {
+                            Ok(()) => break,
+                            Err(error) => {
+                                *reported.lock().expect("Settings error lock") =
+                                    Some(error.to_string());
+                                wake();
+                                if final_attempt {
+                                    return;
+                                }
+                                // Keep these edits ahead of later ones, and merge into the
+                                // latest on-disk settings when the file is writable again.
+                                thread::park_timeout(Duration::from_secs(1));
+                            }
                         }
-                    }) {
-                        *reported.lock().expect("Settings error lock") = Some(error.to_string());
-                        wake();
                     }
                 }
             })?;
         Ok(Self {
             worker: Some((edits, thread)),
             failure,
+            closing,
         })
     }
 
-    pub(super) fn enqueue(&self, update: impl FnOnce(&mut Preferences) + Send + 'static) -> bool {
+    pub(super) fn enqueue(&self, update: impl Fn(&mut Preferences) + Send + 'static) -> bool {
         self.worker
             .as_ref()
             .is_some_and(|(edits, _)| edits.send(Box::new(update)).is_ok())
@@ -66,7 +87,9 @@ impl Writer {
 impl Drop for Writer {
     fn drop(&mut self) {
         if let Some((edits, thread)) = self.worker.take() {
+            self.closing.store(true, Ordering::Release);
             drop(edits);
+            thread.thread().unpark();
             let _ = thread.join();
         }
     }
@@ -303,6 +326,49 @@ mod tests {
     use super::*;
     use collie::worktree::DiffScope;
     use serde_json::json;
+
+    #[test]
+    fn draft_edits_survive_a_busy_settings_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("command.json");
+        let lock = fs::File::create(directory.path().join(".command.lock")).unwrap();
+        lock.lock().unwrap();
+        let (awakened, wake) = mpsc::channel();
+        let writer = Writer::start(
+            path.clone(),
+            Arc::new(move || {
+                let _ = awakened.send(());
+            }),
+        )
+        .unwrap();
+        let anchor: crate::review_ui::drafts::Anchor = serde_json::from_value(json!({
+            "pr": "owner/repo#1", "signature": "fixture", "path": "src/main.rs",
+            "left": false, "line": 12
+        }))
+        .unwrap();
+        let note: crate::review_ui::drafts::Note =
+            serde_json::from_value(json!({"anchor": anchor, "body": "Check the new branch."}))
+                .unwrap();
+        assert!(writer.enqueue(move |prefs| prefs.review_drafts.set(&anchor, Some(note.clone()))));
+        wake.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(
+            writer
+                .take_error()
+                .is_some_and(|error| error.contains("busy"))
+        );
+        drop(lock);
+        Preferences::edit(&path, |prefs| prefs.terminal_font_size = 19).unwrap();
+        assert!(writer.enqueue(|prefs| prefs.inspector = false));
+        drop(writer);
+
+        let saved = Preferences::read(&path).unwrap();
+        assert_eq!(saved.terminal_font_size, 19);
+        assert!(!saved.inspector);
+        assert_eq!(
+            serde_json::to_value(saved.review_drafts).unwrap()[0]["body"],
+            "Check the new branch."
+        );
+    }
 
     fn target(block: &str) -> Target {
         Target {
