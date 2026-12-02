@@ -246,6 +246,9 @@ def stop(process):
 
 
 def run(binary, artifacts, root, stack):
+    home = root / "home"
+    home.mkdir()
+    env = dict(os.environ, HOME=str(home))
     socket = root / "rex.sock"
     config = root / "init.lua"
     config.touch()
@@ -253,7 +256,8 @@ def run(binary, artifacts, root, stack):
     assert rex is not None, "This proof requires Rex"
     server = subprocess.Popen(
         [rex, "server", "run", "--listen", f"unix://{socket}", "--state-dir", str(root / "rex"),
-         "--config", str(config), "--restore=false"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+         "--config", str(config), "--restore=false"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env,
     )
     stack.callback(stop, server)
     deadline = time.monotonic() + 8
@@ -264,7 +268,8 @@ def run(binary, artifacts, root, stack):
         [rex, "--server", str(socket), "api", "call", "session.create", "-"],
         input=json.dumps({"label": "Epic workspace", "initial_windows": [{"layout": {"block": {
             "flavor": "com.superlogical.terminal.shell", "options": {
-                "shell": "none", "command": ["/bin/sh", "-c", "echo EPIC_HOLDER_READY; exec /bin/cat"]},
+                "shell": "none", "cwd": str(root),
+                "command": ["/bin/sh", "-c", "echo EPIC_HOLDER_READY; exec /bin/cat"]},
         }}}]}), text=True,
     )
     fixture = json.loads(fixture)
@@ -373,16 +378,17 @@ else:
     raise SystemExit(subprocess.run([REGISTRY, *args]).returncode)
 ''')
     projection.chmod(0o700)
-    env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", REX_SERVER=str(socket),
+    env = dict(env, PATH=f"{fake_bin}:{env['PATH']}", REX_SERVER=str(socket),
                COLLIE_SOCKET=str(socket), COLLIE_HQ_STATE=str(root / "hq"),
                XDG_CONFIG_HOME=str(root / "config"), COLLIE_EPIC_ROOT=str(runs), EPIC_PROOF_MODE=str(mode),
+               COLLIE_PROJECTS_DIR=str(root), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
                TUICR_REVIEWS_FILE=str(root / "local-reviews.jsonl"))
     worktree = root / "checkout"
     git = ["git", "-C", str(worktree), "-c", "user.name=Epic Fixture", "-c", "user.email=fixture@example.invalid"]
     worktree.mkdir()
     for args in (["init", "-qb", "fixture-base"], ["commit", "-qm", "Base", "--allow-empty"],
                  ["switch", "-q", "-c", "fixture-review"], ["commit", "-qm", "Review", "--allow-empty"]):
-        subprocess.run(git + args, check=True)
+        subprocess.run(git + args, env=env, check=True)
     subprocess.run(["tuicr-reviews", "add", "--worktree", str(worktree), "--base", "fixture-base",
                     "--branch", "fixture-review", "--summary", "Epic local review fixture"],
                    env=env, check=True, stdout=subprocess.DEVNULL)
