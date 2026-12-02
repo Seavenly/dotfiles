@@ -525,12 +525,15 @@ impl State {
             }),
             assess: false,
         });
-        tx.focus_when_shown("cancel-close", false);
+        tx.focus_when_shown("cancel-close", tx.by_keys());
     }
 
     fn cancel_terminal_close(&mut self, tx: &mut Tx) {
         if let Some(confirm) = self.confirm_close.take() {
-            tx.focus_when_shown(confirm.return_focus.as_deref().unwrap_or("terminal"), false);
+            tx.focus_when_shown(
+                confirm.return_focus.as_deref().unwrap_or("terminal"),
+                tx.by_keys(),
+            );
         }
     }
 

@@ -672,7 +672,7 @@ fn work_column(
                         && let Some(confirm) = &mut s.confirm_close
                     {
                         confirm.assess = true;
-                        tx.focus_when_shown("cancel-close", false);
+                        tx.focus_when_shown("cancel-close", tx.by_keys());
                     }
                 }),
                 s.hq_worker.is_some(),
@@ -684,12 +684,14 @@ fn work_column(
                     button("confirm-close", title, move |s, _| {
                         s.confirm_terminal_close(&target);
                     })
+                    .press_on_return()
+                    .focus_ring(1.0, -1.0, color(theme::LINK))
                 }))
-                .child(button(
-                    "cancel-close",
-                    "Cancel",
-                    State::cancel_terminal_close,
-                )),
+                .child(
+                    button("cancel-close", "Cancel", State::cancel_terminal_close)
+                        .press_on_return()
+                        .focus_ring(1.0, -1.0, color(theme::LINK)),
+                ),
         );
     }
     let terminal = crate::command_ui::split::layout(s, catalog, crate::terminal::view(s));
@@ -738,6 +740,8 @@ fn terminal_footer(s: &State) -> El {
                 "Back to live",
                 crate::terminal::jump_live,
             )
+            .press_on_return()
+            .focus_ring(1.0, -1.0, color(theme::LINK))
             .h(25.0)
             .px(8.0)
         }))

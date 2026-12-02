@@ -6280,7 +6280,8 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
     for _ in 0..4 {
         step(rt);
     }
-    tap_terminal_action(rt, "close-terminal")?;
+    return_on(rt, "terminal-actions")?;
+    return_on(rt, "close-terminal")?;
     let expected_prompt = if rt.state.native_close_available() {
         "Close this pane?"
     } else {
@@ -6297,17 +6298,33 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
                 .any(|item| item.text.as_deref() == Some(expected_prompt)),
         "The close confirmation should identify the selected split pane."
     );
-    tap(rt, "cancel-close")?;
     ensure!(
-        rt.find("terminal-action-strip").is_none()
-            && rt
-                .elements()
-                .iter()
-                .any(|item| { item.key.as_deref() == Some("terminal-actions") && item.focused }),
+        rt.elements()
+            .iter()
+            .any(|node| { node.focus_visible && node.key.as_deref() == Some("cancel-close") }),
+        "Keyboard close should initially focus Cancel with a visible ring"
+    );
+    screenshot(rt, &dir.join("split-close-keyboard.png"))?;
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(
+        rt.state.confirm_close.is_none()
+            && rt.find("terminal-action-strip").is_none()
+            && live(&rt.state, &added.block)
+            && focused(rt, "terminal-actions"),
         "Canceling Close should return focus to Actions on the same terminal"
     );
     tap_terminal_action(rt, "close-terminal")?;
-    tap(rt, "confirm-close")?;
+    rt.update(|_, tx| tx.focus_when_shown("confirm-close", true));
+    step(rt);
+    ensure!(focused(rt, "confirm-close"));
+    rt.repeat_key(Key::Enter.into());
+    step(rt);
+    ensure!(
+        rt.state.confirm_close.is_some() && live(&rt.state, &added.block),
+        "A repeated Return must not confirm closing the pane"
+    );
+    rt.key(Key::Enter.into());
     wait(rt, |s| {
         ui::terminal_for(s, &added).is_none() && live(s, &right)
     })
@@ -10600,11 +10617,17 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
                     .any(|item| item.text.as_deref() == Some("Scrollback")),
             "The terminal footer did not distinguish scrollback from live output"
         );
-        tap(rt, "terminal-jump-live")?;
+        rt.update(|_, tx| tx.focus_when_shown("terminal-jump-live", true));
+        step(rt);
+        ensure!(focused(rt, "terminal-jump-live"));
+        screenshot(rt, &dir.join("terminal-scrollback-keyboard.png"))?;
+        rt.key(Key::Enter.into());
         wait(rt, prompt).context("Back to live did not return to the terminal prompt")?;
         ensure!(
-            !rt.state.snapshot.interactive && rt.find("terminal-jump-live").is_none(),
-            "Returning to live output requested ownership or left scrollback active"
+            !rt.state.snapshot.interactive
+                && rt.find("terminal-jump-live").is_none()
+                && focused(rt, "terminal"),
+            "Returning to live output should restore terminal focus without taking ownership"
         );
         rt.update(|s, _| {
             s.send(collie::worker::Command::TerminalViewport {
