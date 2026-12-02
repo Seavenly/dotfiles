@@ -378,6 +378,9 @@ impl Preferences {
         let result = (|| {
             serde_json::to_writer(&mut file, self)?;
             file.write_all(b"\n")?;
+            // Later settings writes also carry the saved review drafts.
+            // Keep the previous profile in place if the new data cannot be flushed.
+            file.sync_all()?;
             drop(file);
             fs::rename(&temporary, path)
         })();
