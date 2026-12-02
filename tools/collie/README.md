@@ -1515,7 +1515,10 @@ Reopening the outline on the same report page restores your filter and selection
 **Open Review drafts** in the command palette also works from either view.
 **All review drafts** opens the saved notes for this profile. Choose a note
 and press **O** to open its source. Collie jumps to the saved code when it
-can verify the location. If the draft limit is reached, **Manage saved drafts**
+can verify the location. Working-copy drafts opened from the library use the
+saved Git comparison and terminal or conversation. Drafts on a registered
+review worktree reopen while it has the same recorded commit range.
+If the draft limit is reached, **Manage saved drafts**
 lets you copy or remove existing notes and then return to the one you were writing.
 **Go to quote** brings the original highlighted passage back into view in
 the patch or its report page. In split view, Collie scrolls the quoted line

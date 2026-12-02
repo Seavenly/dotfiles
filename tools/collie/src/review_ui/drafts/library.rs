@@ -8,7 +8,7 @@ use super::{
 use crate::{
     State,
     command_ui::navigation,
-    review_ui::{Detail, GitPatch, drafts},
+    review_ui::{Detail, GitPatch, Selection, drafts},
 };
 
 pub(super) fn context(anchor: &Anchor) -> String {
@@ -34,9 +34,9 @@ pub(super) fn context(anchor: &Anchor) -> String {
             |name| format!("Working tree · {name}"),
         );
     }
-    if let Some(key) = anchor.pr.strip_prefix("review-worktree:") {
-        let name = key.rsplitn(3, ':').nth(2).unwrap_or(key);
-        return format!("Review worktree · {name}");
+    if let Some((slug, base, head)) = pinned_fields(&anchor.pr) {
+        let range = |sha: &str| sha.chars().take(8).collect::<String>();
+        return format!("Review worktree · {slug} · {}…{}", range(base), range(head));
     }
     anchor.pr.clone()
 }
@@ -93,6 +93,32 @@ fn local_source<'a>(
     Some((patch, patch.live_target(s)?))
 }
 
+fn pinned_fields(scope: &str) -> Option<(&str, &str, &str)> {
+    let (prefix, head) = scope.strip_prefix("review-worktree:")?.rsplit_once(':')?;
+    let (slug, base) = prefix.rsplit_once(':')?;
+    Some((slug, base, head))
+}
+
+fn hosted_source(s: &State, anchor: &Anchor) -> Option<Selection> {
+    if collie::review::pull_url(&anchor.pr).is_some() {
+        return Some(Selection::Pull(anchor.pr.clone()));
+    }
+    let (slug, base, head) = pinned_fields(&anchor.pr)?;
+    s.review
+        .feed
+        .agent_reviews
+        .iter()
+        .find(|entry| {
+            entry.slug == slug
+                && entry.health == "current"
+                && entry
+                    .pinned_range
+                    .as_ref()
+                    .is_some_and(|range| range.base == base && range.head == head)
+        })
+        .map(|entry| Selection::Worktree(entry.slug.clone()))
+}
+
 fn restore_loaded_anchor(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
     if s.review.pending && !s.review.pending_tuicr {
         s.review.pending_draft_source = Some((s.review.request, anchor.clone()));
@@ -119,7 +145,7 @@ pub(super) fn source_action(s: &State, anchor: &Anchor) -> Option<&'static str> 
         return Some("Open report");
     }
     (s.review.worker.is_some()
-        && (collie::review::pull_url(&anchor.pr).is_some() || local_source(s, anchor).is_some()))
+        && (hosted_source(s, anchor).is_some() || local_source(s, anchor).is_some()))
     .then_some("Open in patch")
 }
 
@@ -155,9 +181,12 @@ pub(super) fn open_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
         restore_loaded_anchor(s, anchor, tx);
         return;
     }
-    if s.review.worker.is_some() && collie::review::pull_url(&anchor.pr).is_some() {
+    if s.review.worker.is_some()
+        && let Some(selection) = hosted_source(s, anchor)
+    {
         s.review.draft_panel = None;
-        s.open_review_pr(anchor.pr.clone(), tx);
+        s.enter_review(tx);
+        s.select_review(selection);
         if !matches!(s.review.detail, Detail::Diff(_))
             && (!s.review.pending || s.review.pending_tuicr)
         {

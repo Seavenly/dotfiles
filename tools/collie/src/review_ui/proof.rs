@@ -8314,6 +8314,28 @@ fn prove_pinned_patch(rt: &mut Runtime<State>, dir: &Path, slug: &str) -> Result
         "An overview note should jump to its exact new side in the same pinned patch",
     );
     tap(rt, "tuicr-comments-close")?;
+    rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+    rt.key(Key::Text("c".into()).into());
+    step(rt);
+    rt.paste("Review this immutable patch line.");
+    tap(rt, "review-draft-save")?;
+    tap(rt, "review-back")?;
+    rt.update(super::drafts::list_all);
+    step(rt);
+    tap(rt, "review-draft-jump/0").context("The draft library should open the recorded range")?;
+    wait(rt, |s| {
+        s.review.open
+            && s.review
+                .worktree()
+                .is_some_and(|worktree| worktree.slug == slug)
+            && s.review.file().is_some_and(|file| {
+                s.review
+                    .highlight
+                    .is_some_and(|index| file.lines[index].source_text().trim() == "42")
+            })
+    })
+    .context("A pinned draft should reopen its exact recorded code")?;
+    screenshot(rt, &dir.join("pinned-worktree-draft-source.png"))?;
     tap(rt, "review-back")?;
     rt.state.command.close_settings();
     tap(rt, "show-review")?;
@@ -8346,6 +8368,13 @@ fn prove_pinned_patch(rt: &mut Runtime<State>, dir: &Path, slug: &str) -> Result
                 .is_some_and(|value| value.contains("recorded commits changed")),
         "A replaced manifest must not relabel an older patch with the new pinned range",
     );
+    rt.update(super::drafts::list_all);
+    step(rt);
+    ensure!(
+        rt.find("review-draft-row/0").is_some() && rt.find("review-draft-jump/0").is_none(),
+        "Keep the earlier note without offering to open the new pinned range as its source"
+    );
+    tap(rt, "review-draft-close")?;
     tap_review_tool(rt, "review-native")?;
     wait(rt, |s| {
         s.review
