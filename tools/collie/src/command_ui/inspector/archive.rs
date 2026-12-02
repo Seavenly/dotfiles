@@ -367,6 +367,7 @@ pub(super) fn view(s: &State) -> El {
     ] {
         filters = filters.child(
             button(key, title, move |s, tx| change_provider(s, tx, provider))
+                .press_on_return()
                 .grow(1.0)
                 .h(25.0)
                 .px(6.0)
@@ -380,6 +381,7 @@ pub(super) fn view(s: &State) -> El {
     if archive.hidden || s.archive.visible.len() != s.archive.agents.len() {
         filters = filters.child(
             chrome_button("archive-hidden", "Hidden", archive.hidden, toggle_hidden)
+                .press_on_return()
                 .h(25.0)
                 .px(6.0)
                 .help(if archive.hidden {
@@ -399,6 +401,7 @@ pub(super) fn view(s: &State) -> El {
                 chrome_button("archive-hide-older", "Hide older…", false, |s, tx| {
                     crate::archive_retention_ui::open(s, rows(s).to_vec(), tx);
                 })
+                .press_on_return()
                 .h(25.0),
                 s.hq_worker.is_some(),
             )),

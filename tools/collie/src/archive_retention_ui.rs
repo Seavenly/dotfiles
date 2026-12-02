@@ -71,7 +71,7 @@ pub(crate) fn open(s: &mut State, rows: Vec<usize>, tx: &mut Tx) {
         hidden: None,
         error: None,
     });
-    tx.focus_when_shown(CLOSE, false);
+    tx.focus_when_shown(CLOSE, tx.by_keys());
 }
 
 fn close(s: &mut State, tx: &mut Tx) {
@@ -81,7 +81,7 @@ fn close(s: &mut State, tx: &mut Tx) {
         } else {
             dialog.return_focus.as_deref().unwrap_or("archive-search")
         };
-        tx.focus_when_shown(focus, false);
+        tx.focus_when_shown(focus, tx.by_keys());
     }
 }
 
@@ -140,7 +140,7 @@ fn caption(count: usize) -> String {
     }
 }
 
-pub(super) fn view(s: &State) -> Option<El> {
+pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     let dialog = s.archive_retention.as_ref()?;
     let busy = dialog.pending.is_some();
     let hidden = dialog.hidden;
@@ -233,7 +233,8 @@ pub(super) fn view(s: &State) -> Option<El> {
                 CLOSE,
                 if hidden.is_some() { "Close" } else { "Cancel" },
                 close,
-            ),
+            )
+            .press_on_return(),
             !busy,
         ))
         .children(hidden.is_none().then(|| {
@@ -247,6 +248,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                     },
                     hide,
                 )
+                .press_on_return()
                 .fill(color(theme::SELECTED)),
                 !busy && s.hq_worker.is_some(),
             )
@@ -262,8 +264,8 @@ pub(super) fn view(s: &State) -> Option<El> {
                     .role("dialog")
                     .label(title)
                     .modal_tx(!busy, close)
-                    .w(520.0)
-                    .max_h(400.0)
+                    .w((width - 28.0).clamp(0.0, 520.0))
+                    .max_h((height - 28.0).clamp(0.0, 400.0))
                     .min_h(0.0)
                     .radius(9.0)
                     .border(1.0, color(theme::BORDER))
@@ -273,6 +275,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                         col()
                             .w_full()
                             .min_h(0.0)
+                            .shrink()
                             .max_h(260.0)
                             .scroll(ScrollSpec {
                                 stick_bottom: false,

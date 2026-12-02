@@ -406,20 +406,38 @@ pub(super) fn retention(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> R
         "Archive preview must list the boundary and legacy dates oldest first."
     );
     screenshot(rt, &dir.join("archive-older-preview.png"))?;
-    rt.key(Key::Escape.into());
-    step(rt);
+    let full = rt.window_viewport();
+    rt.set_viewport((510.0, 430.0), 1.0);
+    for _ in 0..4 {
+        step(rt);
+    }
+    screenshot(rt, &dir.join("archive-older-compact.png"))?;
+    controls_fit_window(
+        rt,
+        &[
+            controls[1],
+            "archive-retention-close",
+            "archive-retention-confirm",
+        ],
+    )?;
+    return_on(rt, "archive-retention-close")?;
     ensure!(rt.find(controls[1]).is_none() && archived(&rt.state, &invalid) == Some(false));
-    tap(rt, "archive-codex")?;
-    tap(rt, controls[0])?;
+    rt.set_viewport(full, 1.0);
+    for _ in 0..4 {
+        step(rt);
+    }
+    return_on(rt, "archive-codex")?;
+    return_on(rt, controls[0])?;
     ensure!(rt.find(&invalid_key).is_some() && rt.find(&old_key).is_none());
-    tap(rt, "archive-retention-confirm")?;
+    return_on(rt, "archive-retention-confirm")?;
     wait(rt, |s| {
         archived(s, &invalid) == Some(true) && crate::archive_retention_ui::finished(s)
     })?;
     ensure!(
         archived(&rt.state, &old) == Some(false) && archived(&rt.state, &recent) == Some(false)
     );
-    tap(rt, "archive-retention-close")?;
+    return_on(rt, "archive-retention-close")?;
+    ensure!(focused(rt, "archive-search"));
     tap(rt, "archive-hidden")?;
     tap(rt, &format!("archive-visibility/{invalid}"))?;
     wait(rt, |s| archived(s, &invalid) == Some(false))?;
