@@ -34,6 +34,11 @@ pub enum Change {
         window: String,
         other: String,
     },
+    ReorderTab {
+        session: String,
+        window: String,
+        before: Option<String>,
+    },
 }
 
 impl Change {
@@ -71,6 +76,15 @@ impl Change {
                 window,
                 other,
             } => client.swap_panes(&target, &window, &other).await,
+            Self::ReorderTab {
+                session,
+                window,
+                before,
+            } => {
+                client
+                    .move_window(&session, &window, before.as_deref())
+                    .await
+            }
         }
     }
 }
@@ -88,7 +102,7 @@ impl Worker {
         let socket = socket.to_owned();
         let (requests, mut jobs) = mpsc::channel::<(Change, Reply)>(4);
         let on_result = wake.clone();
-        // Validate and apply pane changes in order without holding the PTY input
+        // Apply pane and tab changes in order without holding the PTY input
         // connection. Dropping this worker ends both the active and queued jobs.
         let task = tokio::spawn(async move {
             while let Some((change, reply)) = jobs.recv().await {
@@ -116,11 +130,11 @@ impl Worker {
         let (reply, message) = match self.requests.try_send((change, reply)) {
             Ok(()) => return,
             Err(mpsc::error::TrySendError::Full((_, reply))) => {
-                (reply, "Rex is finishing other pane changes. Try again.")
+                (reply, "Rex is finishing other layout changes. Try again.")
             }
             Err(mpsc::error::TrySendError::Closed((_, reply))) => (
                 reply,
-                "Rex could not start the pane change. Reconnect and try again.",
+                "Rex could not start the layout change. Reconnect and try again.",
             ),
         };
         if reply.send(Err(message.into())).is_ok() {

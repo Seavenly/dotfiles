@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use collie::{
     backend::{Layout, PanePlacement, Target, Window},
-    worker::{Command, Connection, PaneLayoutChange},
+    worker::{Command, Connection, LayoutChange},
 };
 use rune::{Align, El, ScrollSpec, Side, Tx, col, row};
 use tokio::sync::oneshot::{self, error::TryRecvError};
@@ -130,7 +130,7 @@ pub(crate) fn restore_terminal(s: &mut State, target: &Target, tx: &mut Tx) -> b
                 layer: layer.clone(),
                 target: Some(target.clone()),
             },
-            PaneLayoutChange::SetFloatingMinimized {
+            LayoutChange::SetFloatingMinimized {
                 session: visit.session.clone(),
                 layer,
                 minimized: false,
@@ -240,7 +240,7 @@ fn move_action(s: &State, visit: &Visit, target: &Target, placement: PanePlaceme
                 tx,
                 &visit,
                 Completion::Terminal(target.clone()),
-                PaneLayoutChange::MovePane {
+                LayoutChange::MovePane {
                     target: target.clone(),
                     window: visit.window.clone(),
                     placement: placement.clone(),
@@ -392,7 +392,7 @@ fn change(s: &mut State, tx: &mut Tx, visit: &Visit, id: &str, minimize: bool) {
         tx,
         visit,
         restore,
-        PaneLayoutChange::SetFloatingMinimized {
+        LayoutChange::SetFloatingMinimized {
             session: visit.session.clone(),
             layer: id.to_owned(),
             minimized: minimize,
@@ -405,13 +405,13 @@ fn submit(
     tx: &mut Tx,
     visit: &Visit,
     completion: Completion,
-    change: PaneLayoutChange,
+    change: LayoutChange,
 ) -> bool {
     if s.command.split.layers.pending.is_some() {
         return false;
     }
     let (reply, receive) = oneshot::channel();
-    if s.send(Command::PaneLayout(change, reply)) {
+    if s.send(Command::Layout(change, reply)) {
         s.command.split.layers.menu = None;
         match &completion {
             Completion::Restore { .. } => tx.focus_when_shown(RESTORING, false),
@@ -446,7 +446,7 @@ pub(super) fn reposition(s: &mut State, other: String, dock: Option<Direction>, 
         &visit,
         Completion::Terminal(target.clone()),
         match dock {
-            Some(edge) => PaneLayoutChange::MovePane {
+            Some(edge) => LayoutChange::MovePane {
                 target,
                 window: visit.window.clone(),
                 placement: PanePlacement::Dock {
@@ -455,7 +455,7 @@ pub(super) fn reposition(s: &mut State, other: String, dock: Option<Direction>, 
                     after: edge.after(),
                 },
             },
-            None => PaneLayoutChange::SwapPanes {
+            None => LayoutChange::SwapPanes {
                 target,
                 window: visit.window.clone(),
                 other,

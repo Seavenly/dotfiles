@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use collie::worker::{Connection, PaneLayoutChange};
+use collie::worker::{Connection, LayoutChange};
 use rune::{Cursor, Drag, El, Key, KeyEvent, Phase, Tx, el};
 
 use super::{Completion, Visit, selected_window, showing_shell_workspace, submit};
@@ -140,7 +140,7 @@ fn send(s: &mut State, anchor: &Anchor, bounds: Rect, tx: &mut Tx) {
             tx,
             &anchor.visit,
             Completion::Geometry(adjustment),
-            PaneLayoutChange::ResizeFloating {
+            LayoutChange::ResizeFloating {
                 session: anchor.visit.session.clone(),
                 window: anchor.visit.window.clone(),
                 layer: anchor.layer.clone(),

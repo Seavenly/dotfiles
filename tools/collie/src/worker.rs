@@ -15,11 +15,11 @@ use tokio::{
     sync::{Notify, mpsc, oneshot},
     task::JoinSet,
 };
-mod pane_layout;
+mod layout;
 mod panes;
 mod readers;
 mod selection;
-pub use pane_layout::Change as PaneLayoutChange;
+pub use layout::Change as LayoutChange;
 use readers::{PreviewReader, Readers};
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -161,15 +161,9 @@ pub enum Command {
         after: bool,
         reply: oneshot::Sender<Result<(), String>>,
     },
-    MoveWindow {
-        session: String,
-        window: String,
-        before: Option<String>,
-        reply: oneshot::Sender<Result<u64, String>>,
-    },
     Input(Target, TerminalInput, u64, InputRequirement),
     Resize(Target, u16, u16),
-    PaneLayout(PaneLayoutChange, oneshot::Sender<Result<u64, String>>),
+    Layout(LayoutChange, oneshot::Sender<Result<u64, String>>),
     TerminalViewport {
         target: Target,
         connection: u64,
@@ -478,7 +472,7 @@ async fn connected(
     state.connection = Connection::Online(backend.control.version.clone());
     state.native_window_ops = backend.control.api_revision >= 24;
     let mut readers = Readers::start(socket, wake.clone());
-    let pane_layout = pane_layout::Worker::start(socket, readers.catalog_refresher(), wake.clone());
+    let layout = layout::Worker::start(socket, readers.catalog_refresher(), wake.clone());
     // The saved address can be verified by its stream while the independent
     // catalog reader loads all spaces and terminal metadata.
     if state.selected.is_some() {
@@ -628,12 +622,6 @@ async fn connected(
                             wake();
                         }
                     },
-                    Command::MoveWindow { session, window, before, reply } => {
-                        let result = backend.move_window(&session, &window, before.as_deref())
-                            .await.map_err(|error| format!("{error:#}"));
-                        if result.is_ok() { readers.refresh_catalog(); }
-                        if reply.send(result).is_ok() { wake(); }
-                    },
                     Command::ShowPanes { active, mut targets } if active == state.selected => {
                         targets.retain(|target| active.as_ref().is_some_and(|active| {
                             active.session == target.session && active != target
@@ -682,7 +670,7 @@ async fn connected(
                             terminal_disconnected(state, &readers, &mut backend, format!("{error:#}")).await?;
                         }
                     },
-                    Command::PaneLayout(change, reply) => pane_layout.submit(change, reply),
+                    Command::Layout(change, reply) => layout.submit(change, reply),
                     Command::TerminalViewport { target, connection, selection, change }
                         if state.connection_epoch == connection && state.selection_ack == selection
                             && state.selected.as_ref() == Some(&target) =>

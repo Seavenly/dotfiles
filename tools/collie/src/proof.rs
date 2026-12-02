@@ -379,6 +379,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         if mode == "divider-input" {
             return prove_divider_during_input(&mut rt, dir);
         }
+        if mode == "tab-order-input" {
+            return prove_tab_order_during_input(&mut rt, dir);
+        }
         if mode == "echo-before-ack" {
             let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
             wait(&mut rt, |s| {
@@ -1754,6 +1757,84 @@ pub(super) fn prove_echo_before_reply(
     println!(
         "PASS {surface} showed the exact PTY echo in {elapsed:.1} ms while the input response was held"
     );
+    Ok(())
+}
+
+fn prove_tab_order_during_input(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
+    wait(rt, |s| {
+        s.snapshot
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.contents().contains("CATALOG_PTY_READY"))
+    })?;
+    let original = rt
+        .state
+        .snapshot
+        .selected
+        .clone()
+        .context("Selected fixture terminal")?;
+    let session = rt
+        .state
+        .snapshot
+        .sessions
+        .iter()
+        .find(|space| space.session_id == original.session)
+        .context("Fixture space")?;
+    ensure!(session.windows.len() == 2, "Expected two live Rex windows");
+    let first = session.windows[0].window_id.clone();
+    let second = session.windows[1].window_id.clone();
+    let first_block = session
+        .blocks
+        .iter()
+        .find(|block| block.terminal() && block.window_id.as_deref() == Some(&first))
+        .context("First window's terminal")?;
+    let first_tab = crate::command_ui::tabs::key_for(
+        &rt.state,
+        &collie::backend::Target {
+            session: original.session.clone(),
+            block: first_block.block_id.clone(),
+        },
+    );
+    let echoed = |s: &State, marker: &str| {
+        s.snapshot.frame.as_ref().is_some_and(|frame| {
+            frame.target == original && frame.contents().matches(marker).count() == 1
+        })
+    };
+    std::fs::write(root.join("catalog-fault"), "tab-order-input")?;
+    rt.update(|_, tx| tx.focus_when_shown(&first_tab, true));
+    step(rt);
+    ensure!(
+        focused(rt, &first_tab),
+        "The first live tab must be keyboard focused"
+    );
+    let mut move_right: rune::KeyEvent = Key::Right.into();
+    move_right.mods.alt = true;
+    rt.key(move_right);
+    wait(rt, |_| root.join("tab-order-reply-held").is_file())
+        .context("Hold the successful tab reorder reply at the relay")?;
+    tap(rt, "terminal")?;
+    let start = Instant::now();
+    rt.paste("INPUT_WHILE_TAB_ORDER_HELD");
+    wait_for(rt, Duration::from_millis(1400), false, |s| {
+        echoed(s, "INPUT_WHILE_TAB_ORDER_HELD")
+    })
+    .context("The selected terminal could not echo while the tab reorder response was held")?;
+    println!(
+        "PASS selected terminal echoed in {:.1} ms while the Rex tab order reply was held",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+    std::fs::write(root.join("tab-order-reply-release"), b"")?;
+    wait(rt, |s| {
+        s.snapshot.sessions.iter().any(|space| {
+            space.session_id == original.session
+                && space.windows.first().is_some_and(|w| w.window_id == second)
+                && space.windows.last().is_some_and(|w| w.window_id == first)
+        })
+    })?;
+    rt.paste("INPUT_AFTER_TAB_ORDER_REPLY");
+    wait(rt, |s| echoed(s, "INPUT_AFTER_TAB_ORDER_REPLY"))?;
+    screenshot(rt, &dir.join("reorder-tab-while-typing.png"))?;
     Ok(())
 }
 

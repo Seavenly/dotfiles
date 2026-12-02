@@ -5,7 +5,7 @@ use std::{
 
 use collie::{
     backend::{Session, Target, Window},
-    worker::{Command, Connection},
+    worker::{Command, Connection, LayoutChange},
 };
 use rune::{El, Key, KeyEvent, PopupItem, PopupMenu, Tx};
 use tokio::sync::oneshot;
@@ -223,12 +223,14 @@ pub(super) fn queue_move(
     }
     let Some(worker) = &s.worker else { return };
     let (reply, response) = oneshot::channel();
-    let command = Command::MoveWindow {
-        session: session.to_owned(),
-        window: window.to_owned(),
-        before,
+    let command = Command::Layout(
+        LayoutChange::ReorderTab {
+            session: session.to_owned(),
+            window: window.to_owned(),
+            before,
+        },
         reply,
-    };
+    );
     match worker.send_for(epoch, command) {
         Ok(()) => {
             s.command.tab_move = Some(PendingMove {

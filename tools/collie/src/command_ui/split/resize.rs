@@ -5,7 +5,7 @@ use std::{
 
 use collie::{
     backend::{Axis, Split, SplitBoundary},
-    worker::{Command, Connection, PaneLayoutChange},
+    worker::{Command, Connection, LayoutChange},
 };
 use rune::{Cursor, Drag, El, Key, KeyEvent, Phase, Tx, el};
 use tokio::sync::oneshot::{self, error::TryRecvError};
@@ -155,8 +155,8 @@ fn send(s: &mut State, boundary: &SplitBoundary, ratio: f32, tx: &mut Tx) {
         return;
     }
     let (reply, response) = oneshot::channel();
-    if s.send(Command::PaneLayout(
-        PaneLayoutChange::ResizeSplit {
+    if s.send(Command::Layout(
+        LayoutChange::ResizeSplit {
             boundary: boundary.clone(),
             ratio,
         },
