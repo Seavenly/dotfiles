@@ -721,6 +721,12 @@ pub(crate) fn view(s: &State) -> Option<El> {
                                 .expect("Repo picker is open")
                                 .query
                         })
+                        .on_input_change(|s: &mut State, tx| {
+                            if let Some(dialog) = &mut s.command.repositories.dialog {
+                                dialog.selected = None;
+                            }
+                            tx.scroll_to_instant(RESULTS, 0.0, 0.0);
+                        })
                         .on_input_key(input_key),
                 )
                 .child(button("repo-picker-close", "Close", close)),

@@ -112,7 +112,8 @@ def run(root, stack, binary, output):
                 git(repos / "scale" / f"repo {index:03}")
             last = repos / "scale" / f"repo {count - 1:03}"
             assert len(settled(refresh=True)) == count + 3
-            fixture = json.dumps({"first": str(main), "last": str(last), "count": count + 3})
+            fixture = json.dumps({"first": str(main), "first_match": str(repos / "scale" / "repo 000"),
+                                  "last": str(last), "count": count + 3})
             subprocess.run([str(binary), "--proof", str(output)], check=True, timeout=40,
                            env=dict(env, COLLIE_REPOS_SCALE_PROOF=fixture))
             return

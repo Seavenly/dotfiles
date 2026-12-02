@@ -3478,6 +3478,7 @@ fn prove_repository_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
     #[derive(serde::Deserialize)]
     struct Fixture {
         first: String,
+        first_match: String,
         last: String,
         count: usize,
     }
@@ -3525,6 +3526,23 @@ fn prove_repository_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
     visible_controls(rt, &[&last])?;
     ensure!(rt.state.snapshot.selected == original);
     screenshot(rt, &dir.join("repo-picker-large-last.png"))?;
+    rt.paste("repo ");
+    for _ in 0..8 {
+        step(rt);
+    }
+    visible_controls(
+        rt,
+        &[&format!("repo-picker-result/{}", fixture.first_match)],
+    )
+    .context("Editing the filter after a deep scroll should reveal its first match")?;
+    rt.key(Key::Command('a').into());
+    rt.key(Key::Backspace.into());
+    step(rt);
+    rt.key(Key::Up.into());
+    for _ in 0..12 {
+        step(rt);
+    }
+    visible_controls(rt, &[&last])?;
     rt.key(Key::Enter.into());
     wait(rt, |s| {
         s.snapshot.selected.as_ref().is_some_and(|target| {
