@@ -101,7 +101,7 @@ enum QueueRow {
         count: usize,
         author: Option<String>,
     },
-    Review(Entry),
+    Review(Rc<Entry>),
     Message(String),
 }
 
@@ -210,12 +210,19 @@ pub(super) struct QueueCache(RefCell<CachedQueue>);
 #[derive(Default)]
 struct CachedQueue {
     plan: Option<Rc<Plan>>,
-    pulls: Option<PullTerms>,
+    pulls: Option<PullCache>,
 }
 
-struct PullTerms {
+struct PullCache {
     feed: u64,
-    fields: Vec<OnceCell<Vec<String>>>,
+    entries: Vec<CachedPull>,
+}
+
+#[derive(Default)]
+struct CachedPull {
+    search_fields: OnceCell<Vec<String>>,
+    flat: OnceCell<Rc<Entry>>,
+    grouped: OnceCell<Rc<Entry>>,
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -307,24 +314,24 @@ fn projection(r: &ReviewState) -> Rc<Plan> {
     {
         return Rc::clone(plan);
     }
-    let pull_terms = if !version.query.0.is_empty()
-        && matches!(r.filter, Filter::All | Filter::Team | Filter::Mine)
-    {
+    let pulls = if matches!(r.filter, Filter::All | Filter::Team | Filter::Mine) {
         if cached
             .pulls
             .as_ref()
             .is_none_or(|terms| terms.feed != version.feed)
         {
-            cached.pulls = Some(PullTerms {
+            cached.pulls = Some(PullCache {
                 feed: version.feed,
-                fields: (0..r.feed.pulls.len()).map(|_| OnceCell::new()).collect(),
+                entries: (0..r.feed.pulls.len())
+                    .map(|_| CachedPull::default())
+                    .collect(),
             });
         }
         cached.pulls.as_ref()
     } else {
         None
     };
-    let rows = plan(r, &version.query, version.has_reference, pull_terms);
+    let rows = plan(r, &version.query, version.has_reference, pulls);
     let plan = Rc::new(Plan::new(version, rows));
     cached.plan = Some(Rc::clone(&plan));
     plan
@@ -444,7 +451,7 @@ fn move_focus(s: &mut State, event: &KeyEvent, tx: &mut Tx, searching: bool) -> 
 impl QueueRow {
     fn entry(&self) -> Option<&Entry> {
         match self {
-            Self::Review(entry) => Some(entry),
+            Self::Review(entry) => Some(entry.as_ref()),
             _ => None,
         }
     }
@@ -586,9 +593,22 @@ impl Search {
     }
 }
 
-impl PullTerms {
+impl PullCache {
     fn matches(&self, search: &Search, index: usize, pull: &Pull) -> bool {
-        search.matches_terms(self.fields[index].get_or_init(|| Self::normalize(pull)))
+        search.0.is_empty()
+            || search.matches_terms(
+                self.entries[index]
+                    .search_fields
+                    .get_or_init(|| Self::normalize(pull)),
+            )
+    }
+
+    fn row(&self, index: usize, pull: &Pull, grouped: bool) -> QueueRow {
+        let item = &self.entries[index];
+        let row = if grouped { &item.grouped } else { &item.flat };
+        QueueRow::Review(Rc::clone(
+            row.get_or_init(|| Rc::new(pr_entry(pull, grouped))),
+        ))
     }
 
     fn normalize(pull: &Pull) -> Vec<String> {
@@ -609,7 +629,7 @@ impl PullTerms {
     }
 }
 
-fn pr_row(pull: &Pull, grouped_by_repo: bool) -> QueueRow {
+fn pr_entry(pull: &Pull, grouped_by_repo: bool) -> Entry {
     let split_status = super::status::PullStatus::new(pull);
     let (status, tone) = if pull.held_by_bot {
         (
@@ -643,7 +663,7 @@ fn pr_row(pull: &Pull, grouped_by_repo: bool) -> QueueRow {
     } else {
         (String::new(), RowTone::Muted)
     };
-    QueueRow::Review(Entry {
+    Entry {
         key: format!("review-pr/{}", pull.key),
         title: pull.title.clone(),
         reference: if grouped_by_repo {
@@ -672,7 +692,7 @@ fn pr_row(pull: &Pull, grouped_by_repo: bool) -> QueueRow {
         },
         tone,
         selection: QueueSelection::Pull(pull.key.clone()),
-    })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -697,7 +717,7 @@ impl TeamSection {
 fn pull_rows(
     r: &ReviewState,
     search: &Search,
-    pull_terms: Option<&PullTerms>,
+    cache: &PullCache,
     lane: Lane,
     rows: &mut Vec<QueueRow>,
 ) -> usize {
@@ -722,12 +742,11 @@ fn pull_rows(
     let author = r.author_filter.as_deref().filter(|_| lane == Lane::Team);
     let mut visible: Vec<_> = candidates
         .filter(|(_, pull)| author.is_none_or(|author| pull.author.eq_ignore_ascii_case(author)))
-        .filter(|(index, pull)| pull_terms.is_none_or(|terms| terms.matches(search, *index, pull)))
-        .map(|(_, pull)| pull)
+        .filter(|(index, pull)| cache.matches(search, *index, pull))
         .collect();
     let active = visible
         .iter()
-        .filter(|pull| TeamSection::of(pull) == TeamSection::Active)
+        .filter(|(_, pull)| TeamSection::of(pull) == TeamSection::Active)
         .count();
     rows.push(QueueRow::Group(
         format!("review-group/{key}"),
@@ -735,17 +754,21 @@ fn pull_rows(
         (active, totals[TeamSection::Active as usize]),
     ));
     if lane == Lane::Mine {
-        visible.sort_by_key(|pull| {
+        visible.sort_by_key(|(_, pull)| {
             let news = pull.unanswered.is_some_and(|count| count > 0)
                 || matches!(pull.decision.as_str(), "APPROVED" | "CHANGES_REQUESTED");
             (Reverse(news), Reverse(pull.updated.as_str()))
         });
         let count = visible.len();
-        rows.extend(visible.into_iter().map(|pull| pr_row(pull, false)));
+        rows.extend(
+            visible
+                .into_iter()
+                .map(|(index, pull)| cache.row(index, pull, false)),
+        );
         return count;
     }
     match r.sort {
-        Sort::Repo => visible.sort_by_key(|pull| {
+        Sort::Repo => visible.sort_by_key(|(_, pull)| {
             let priority = r
                 .feed
                 .repositories
@@ -757,22 +780,22 @@ fn pull_rows(
                 Reverse(pull.updated.as_str()),
             )
         }),
-        Sort::Author => visible.sort_by_cached_key(|pull| {
+        Sort::Author => visible.sort_by_cached_key(|(_, pull)| {
             (
                 pull.author.is_empty(),
                 pull.author.to_lowercase(),
                 Reverse(pull.updated.as_str()),
             )
         }),
-        Sort::Newest => visible.sort_by_key(|pull| Reverse(pull.updated.as_str())),
-        Sort::Oldest => visible.sort_by_key(|pull| pull.updated.as_str()),
+        Sort::Newest => visible.sort_by_key(|(_, pull)| Reverse(pull.updated.as_str())),
+        Sort::Oldest => visible.sort_by_key(|(_, pull)| pull.updated.as_str()),
     }
-    visible.sort_by_key(|pull| TeamSection::of(pull));
+    visible.sort_by_key(|(_, pull)| TeamSection::of(pull));
     let mut next = 0;
     let mut count = 0;
     for section in [TeamSection::Active, TeamSection::Snoozed, TeamSection::Held] {
         let start = next;
-        next += visible[start..].partition_point(|pull| TeamSection::of(pull) == section);
+        next += visible[start..].partition_point(|(_, pull)| TeamSection::of(pull) == section);
         let section_rows = &visible[start..next];
         let (enabled, name) = match section {
             TeamSection::Active => (true, "team"),
@@ -793,23 +816,33 @@ fn pull_rows(
         }
         count += section_rows.len();
         if enabled {
-            grouped_team_rows(r.sort, name, section_rows, rows);
+            grouped_team_rows(r.sort, name, section_rows, cache, rows);
         }
     }
     count
 }
 
-fn grouped_team_rows(sort: Sort, name: &str, pulls: &[&Pull], rows: &mut Vec<QueueRow>) {
+fn grouped_team_rows(
+    sort: Sort,
+    name: &str,
+    pulls: &[(usize, &Pull)],
+    cache: &PullCache,
+    rows: &mut Vec<QueueRow>,
+) {
     if matches!(sort, Sort::Newest | Sort::Oldest) {
-        rows.extend(pulls.iter().map(|pull| pr_row(pull, false)));
+        rows.extend(
+            pulls
+                .iter()
+                .map(|&(index, pull)| cache.row(index, pull, false)),
+        );
         return;
     }
 
-    for group in pulls.chunk_by(|left, right| match sort {
+    for group in pulls.chunk_by(|(_, left), (_, right)| match sort {
         Sort::Repo => left.repository == right.repository,
         _ => left.author.eq_ignore_ascii_case(&right.author),
     }) {
-        let first = group[0];
+        let first = group[0].1;
         let (key, title, author) = match sort {
             Sort::Repo => (first.repository.clone(), first.repository.clone(), None),
             _ if first.author.is_empty() => (String::new(), "Unknown author".into(), None),
@@ -825,7 +858,11 @@ fn grouped_team_rows(sort: Sort, name: &str, pulls: &[&Pull], rows: &mut Vec<Que
             count: group.len(),
             author,
         });
-        rows.extend(group.iter().map(|pull| pr_row(pull, sort == Sort::Repo)));
+        rows.extend(
+            group
+                .iter()
+                .map(|&(index, pull)| cache.row(index, pull, sort == Sort::Repo)),
+        );
     }
 }
 
@@ -833,11 +870,13 @@ fn plan(
     r: &ReviewState,
     search: &Search,
     has_reference: bool,
-    pull_terms: Option<&PullTerms>,
+    pulls: Option<&PullCache>,
 ) -> Vec<QueueRow> {
     let mut rows = Vec::new();
-    let mut count = pull_rows(r, search, pull_terms, Lane::Team, &mut rows)
-        + pull_rows(r, search, pull_terms, Lane::Mine, &mut rows);
+    let mut count = pulls.map_or(0, |cache| {
+        pull_rows(r, search, cache, Lane::Team, &mut rows)
+            + pull_rows(r, search, cache, Lane::Mine, &mut rows)
+    });
     if matches!(r.filter, Filter::All | Filter::Agents) {
         let total = r.feed.agent_reviews.len();
         let agents: Vec<_> = r
@@ -853,7 +892,7 @@ fn plan(
             (agents.len(), total),
         ));
         rows.extend(agents.into_iter().map(|entry| {
-            QueueRow::Review(Entry {
+            QueueRow::Review(Rc::new(Entry {
                 key: format!("review-worktree/{}", entry.slug),
                 title: entry.title.clone(),
                 reference: entry.branch.clone(),
@@ -870,7 +909,7 @@ fn plan(
                     RowTone::Blocked
                 },
                 selection: QueueSelection::Worktree(entry.slug.clone()),
-            })
+            }))
         }));
     }
     if matches!(r.filter, Filter::All | Filter::Saved) {
@@ -898,7 +937,7 @@ fn plan(
             (saved.len(), total),
         ));
         rows.extend(saved.into_iter().map(|(entry, title)| {
-            QueueRow::Review(Entry {
+            QueueRow::Review(Rc::new(Entry {
                 key: format!("review-saved/{}", entry.slug),
                 title: title.into(),
                 reference: entry.key.clone(),
@@ -918,7 +957,7 @@ fn plan(
                     key: entry.key.clone(),
                     slug: entry.slug.clone(),
                 },
-            })
+            }))
         }));
     }
     if count == 0 && !r.feed.refreshing && !has_reference {
@@ -1606,16 +1645,33 @@ mod tests {
                 "reasons": ["Review requested"],
                 "signals": {"conflicts": false, "checks": "failing"}
             }))?);
+        review.sort = Sort::Repo;
         review.query.text = "@ALVARÉZ CAFÉ failing perf".into();
-        assert_eq!(projection(&review).entries().count(), 1);
+        let initial = projection(&review);
+        let grouped = initial.entry(0).expect("Matched PR");
+        assert_eq!(grouped.reference, "#17");
         review.query.text = "alvaréz requested fixture/tool".into();
-        assert_eq!(projection(&review).entries().count(), 1);
+        assert!(std::ptr::eq(
+            grouped,
+            projection(&review).entry(0).expect("Matched PR")
+        ));
+        review.sort = Sort::Newest;
+        let flat = projection(&review);
+        assert_eq!(flat.entry(0).expect("Matched PR").reference, "tool#17");
+        review.sort = Sort::Repo;
+        assert!(std::ptr::eq(
+            grouped,
+            projection(&review).entry(0).expect("Matched PR")
+        ));
         review.feed.pulls[0].signals.checks = Some(collie::review::PullChecks::Running);
         review.feed_version += 1;
         review.query.text = "café failing".into();
         assert_eq!(projection(&review).entries().count(), 0);
         review.query.text = "café running".into();
-        assert_eq!(projection(&review).entries().count(), 1);
+        assert!(!std::ptr::eq(
+            grouped,
+            projection(&review).entry(0).expect("Updated PR")
+        ));
         Ok(())
     }
 }
