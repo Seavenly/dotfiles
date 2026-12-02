@@ -218,6 +218,11 @@ fn prefix(s: &State) -> Vec<Shortcut> {
         (s.today.worker.is_some(), "Open Today", "T"),
         (s.epic.worker.is_some(), "Open Epic", "E"),
         (s.hq_worker.is_some(), "Hide on-screen toasts", "D"),
+        (
+            super::leader::recorder_installed(),
+            "Start or stop a meeting recording",
+            "Shift-R",
+        ),
     ] {
         if available {
             rows.push(binding(action, keys));

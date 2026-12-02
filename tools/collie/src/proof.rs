@@ -6,6 +6,8 @@ mod floating;
 mod lazygit;
 mod native_windows;
 mod provider_pair;
+#[cfg(target_os = "macos")]
+mod recorder;
 mod space_order;
 mod task_cleanup;
 pub(super) mod terminal_ime;
@@ -10063,7 +10065,7 @@ fn prove_terminal_prefix(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 .any(|item| item.focused && item.key.as_deref() == Some("terminal")),
         "Closing keyboard help did not restore the terminal's keyboard focus"
     );
-    rt.key(ctrl_a);
+    rt.key(ctrl_a.clone());
     step(rt);
     ensure!(
         rt.state.command.prefix_is_pending(),
@@ -10091,6 +10093,8 @@ fn prove_terminal_prefix(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     println!(
         "PASS the optional Ctrl-A prefix preserves ordinary input and can send a literal Ctrl-A"
     );
+    #[cfg(target_os = "macos")]
+    recorder::prove(rt, &ctrl_a)?;
     Ok(())
 }
 

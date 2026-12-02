@@ -455,6 +455,12 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             }
             "edit_wait"
         }
+        // As tmux's prefix R does: start a meeting recording, or stop and transcribe it.
+        #[cfg(target_os = "macos")]
+        b'R' if super::recorder::installed() => {
+            super::recorder::toggle(s, tx);
+            "recorder"
+        }
         b'P' if terminal == Terminal::Main && !s.today.open => {
             pane_sizes::toggle(s, pane_sizes::Pane::Inspector, tx);
             "toggle_inspector"
@@ -631,10 +637,32 @@ fn prefix_keys(s: &State, terminal: Terminal) -> (Keys, Keys) {
             "Ctrl-B",
             "Toggle Spaces and Agents",
         ),
+        (recorder_installed(), "Shift-R", recorder_action()),
         (true, "D", "Hide on-screen toasts"),
         (true, "Esc", "Cancel the prefix"),
     ]);
     (go, act)
+}
+
+/// Whether the dotfiles recorder is here for Shift-R. It is the Mac's.
+pub(super) fn recorder_installed() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        super::recorder::installed()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+/// What Shift-R does now: starts a recording, or stops the one running.
+fn recorder_action() -> &'static str {
+    #[cfg(target_os = "macos")]
+    if super::recorder::recording() {
+        return "Stop and transcribe the recording";
+    }
+    "Start a meeting recording"
 }
 
 /// The keys at hand while the prefix waits, in layers from the most specific: the focused

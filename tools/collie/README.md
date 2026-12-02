@@ -364,6 +364,12 @@ the connection indicator. Repeated failures show **HQ recovering**.
    Press **Ctrl-A** then **Ctrl-L** to return to the last view or **Ctrl-P** for
    the last space. **Esc** or **Ctrl-G** cancels the prefix.
    Press **Ctrl-A** twice to send it to the shell, or to a text field.
+   On a Mac with the dotfiles recorder installed, **Ctrl-A** then **Shift-R**
+   runs `rec full`, as the tmux prefix does: the first press starts a meeting
+   recording, and the next stops it and transcribes it into your notes. The
+   command palette offers the same as **Start a meeting recording** or **Stop
+   and transcribe the recording**. Collie shows when the recording starts or
+   stops, and shows the recorder's error if it can't start.
    **Sidebar** (**Command-Option-S**) hides or restores Spaces and Agents.
    Its visibility and width are saved independently of the inspector. On a
    narrower sidebar, Spaces and Agents become a compact rail. Drag the divider

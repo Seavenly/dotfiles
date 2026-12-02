@@ -199,6 +199,22 @@ with open(trace, "ab", buffering=0) as output:
                             "remote_codex": remote_codex["block_ids"][0], "agent_only": agent_only, "reopen": False}
                 env["COLLIE_TAB_SCOPE_PROOF"] = json.dumps(scenario)
             elif mode == "leader":
+                if sys.platform == "darwin":
+                    # A stand-in for the dotfiles recorder: it toggles the real `rec.pid`
+                    # and logs each run, and fails as `rec` does without BlackHole.
+                    recorder_tmp = root / "recorder-tmp"
+                    recorder_tmp.mkdir()
+                    env["TMPDIR"] = str(recorder_tmp)
+                    rec = Path(env["HOME"]) / ".local" / "bin" / "rec"
+                    rec.parent.mkdir(parents=True)
+                    rec.write_text('#!/bin/sh\n'
+                                   'printf "%s\\n" "$*" >> "$TMPDIR/rec-runs.log"\n'
+                                   'if [ -f "$TMPDIR/rec-fail" ]; then echo "Error: BlackHole 2ch not found."; '
+                                   'echo "Install it: ./install --recorder"; exit 1; fi\n'
+                                   'if [ -f "$TMPDIR/rec.pid" ]; then rm "$TMPDIR/rec.pid"; '
+                                   'echo "Recording stopped: fixture"; else printf "1\\n" > "$TMPDIR/rec.pid"; '
+                                   'echo "Recording started"; fi\n')
+                    rec.chmod(0o755)
                 terminal("Prefix fixture", 'stty raw -echo; printf "PREFIX_FIXTURE_READY\r\n"; '
                          'while bytes=$(od -An -v -t x1 -N1 | tr -d " \n"); do '
                          '[ -n "$bytes" ] || exit; printf "RECEIVED_%s\r\n" "$bytes"; done')

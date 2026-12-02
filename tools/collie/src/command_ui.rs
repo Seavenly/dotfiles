@@ -31,6 +31,8 @@ pub(crate) mod palette;
 pub(crate) mod pane_sizes;
 mod preferences;
 pub(crate) mod pulls;
+#[cfg(target_os = "macos")]
+mod recorder;
 pub(crate) mod rename;
 pub(crate) mod repositories;
 pub(crate) mod session_ref;
@@ -65,6 +67,8 @@ pub(crate) struct CommandView {
     terminal_tools: Option<Target>,
     sidebar_menu: Option<sidebar::Menu>,
     companion: companion::Companion,
+    #[cfg(target_os = "macos")]
+    recorder: recorder::Recorder,
     split: split::SplitView,
     sizing: pane_sizes::Sizing,
     sidebar_height: f32,
@@ -75,6 +79,17 @@ pub(crate) struct CommandView {
     settings: Option<preferences::Writer>,
     pub last_tab: HashMap<String, String>,
     pane_history: HashMap<String, Vec<String>>,
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn poll_recorder(s: &mut State, tx: &mut Tx) -> bool {
+    recorder::poll(s, tx)
+}
+
+/// Whether the meeting recorder is installed for Command to start and stop.
+#[cfg(target_os = "macos")]
+pub(crate) fn recorder_ready() -> bool {
+    recorder::installed()
 }
 
 impl CommandView {

@@ -1982,6 +1982,10 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= command_ui::leader::poll(s, tx);
     changed |= command_ui::CommandView::poll_settings(s, tx);
     changed |= command_ui::finder::poll(s, tx);
+    #[cfg(target_os = "macos")]
+    {
+        changed |= command_ui::poll_recorder(s, tx);
+    }
     changed |= command_ui::palette::poll(s, tx);
     command_ui::shortcuts::poll(s, tx);
     changed |= command_ui::rename::poll(s);

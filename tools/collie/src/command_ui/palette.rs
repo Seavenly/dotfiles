@@ -359,6 +359,24 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
             )
         });
     }
+    #[cfg(target_os = "macos")]
+    if super::recorder::installed() {
+        commands.push(if super::recorder::recording() {
+            command(
+                "stop-recording",
+                "Stop and transcribe the recording",
+                "recorder meeting rec audio transcript",
+                super::recorder::toggle,
+            )
+        } else {
+            command(
+                "start-recording",
+                "Start a meeting recording",
+                "recorder meeting rec audio transcript",
+                super::recorder::toggle,
+            )
+        });
+    }
     if s.epic.open && !s.show_notifications {
         let (index_key, index_title) = crate::epic_ui::panel_index_action(s);
         commands.extend([
