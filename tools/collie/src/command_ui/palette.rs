@@ -722,23 +722,25 @@ fn matches(s: &State, palette: &Palette) -> Vec<Command> {
     results.into_iter().map(|(_, command)| command).collect()
 }
 
-fn relevance(command: Command, query: &str) -> Option<u8> {
+fn relevance(command: Command, query: &str) -> Option<(u8, usize)> {
     let title = command.title.to_lowercase();
     if title == query {
-        Some(0)
+        Some((0, 0))
     } else if title.starts_with(query) {
-        Some(1)
+        Some((1, 0))
     } else if title.contains(query) {
-        Some(2)
+        Some((2, 0))
     } else if query.split_whitespace().all(|part| title.contains(part)) {
-        Some(3)
+        Some((3, 0))
     } else if query
         .split_whitespace()
         .all(|part| title.contains(part) || command.terms.contains(part))
     {
-        Some(4)
+        Some((4, 0))
     } else {
-        None
+        let words: Vec<_> = query.split_whitespace().collect();
+        finder::match_words(&words, &[(&title, 0, true), (command.terms, 12, false)])
+            .map(|score| (5, score))
     }
 }
 
@@ -915,8 +917,70 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn result(command: Command, selected: bool) -> El {
-    row()
+fn shortcut(s: &State, id: &str, origin: Option<&str>) -> Option<String> {
+    use navigation::{ALT, Layout, PRIMARY};
+
+    let command = Layout::shown(s) == Layout::Command;
+    let terminal = origin == Some("terminal");
+    let review_agent = origin.is_some_and(|key| key.starts_with("review-agent-terminal/"));
+    let review_row = origin.is_some_and(|key| {
+        ["review-pr/", "review-saved/", "review-worktree/"]
+            .iter()
+            .any(|prefix| key.starts_with(prefix))
+    });
+    let leader = s.command.preferences.terminal_leader && (terminal || review_agent);
+    let primary = |key| Some(format!("{PRIMARY}{key}"));
+    let alternate = |key| Some(format!("{PRIMARY}{ALT}{key}"));
+    let prefix = |key| Some(format!("Ctrl-A then {key}"));
+    #[cfg(target_os = "macos")]
+    let report = s.html.in_review();
+    #[cfg(not(target_os = "macos"))]
+    let report = false;
+    match id {
+        "find" => primary("K"),
+        "today" => primary("Y"),
+        "review" => primary("R"),
+        "epic" => primary("E"),
+        "command" if leader => prefix("A"),
+        "next-input" => alternate("U"),
+        "new-space" if command => primary("N"),
+        "new-shell" if leader && terminal => prefix("Shift-C"),
+        "new-agent" if command => primary("L"),
+        "new-agent-split" if leader && command => prefix("Shift-A"),
+        "lazygit" if leader && command => prefix("G"),
+        "park-task" if leader && command => prefix("W"),
+        "rename" if leader && command => prefix(","),
+        "repos" if command => primary("P"),
+        "repos" if leader => prefix("F"),
+        "sidebar" if command => alternate("S"),
+        "inspector" if command => primary("I"),
+        "tab-scope" if command => alternate("T"),
+        "find-output" if terminal => primary("F"),
+        "split-right" if terminal => primary("D"),
+        "split-down" if terminal => alternate("D"),
+        "zoom" if terminal => alternate("Return"),
+        "review-native" if review_row => Some("Shift-D".into()),
+        "review-tuicr" if review_row => Some("T".into()),
+        GO_TO_PATCH_FILE => primary("P"),
+        FIND_IN_PATCH if !report && !review_agent && origin != Some("review-tuicr-input") => {
+            primary("F")
+        }
+        REVIEW_DRAFTS if origin == Some("diff-scroll") => Some("D".into()),
+        REVIEW_DRAFTS if report || review_agent => primary(if cfg!(target_os = "macos") {
+            "⇧D"
+        } else {
+            "D"
+        }),
+        #[cfg(target_os = "macos")]
+        REPORT_OUTLINE => primary("⇧O"),
+        #[cfg(target_os = "macos")]
+        BACK_TO_REPORT | "review-close-report" => primary("["),
+        _ => None,
+    }
+}
+
+fn result(command: Command, selected: bool, binding: Option<String>) -> El {
+    let row = row()
         .key(result_key(command.id))
         .role("option")
         .label(command.title)
@@ -927,6 +991,7 @@ fn result(command: Command, selected: bool) -> El {
         .h(ROW_HEIGHT)
         .px(9.0)
         .radius(5.0)
+        .gap(10.0)
         .items_center()
         .fill(color(if selected {
             theme::SELECTED
@@ -939,8 +1004,22 @@ fn result(command: Command, selected: bool) -> El {
             text(command.title)
                 .font(font(13.0, 550.0))
                 .color(color(theme::TEXT))
+                .grow(1.0)
+                .min_w(0.0)
+                .help_when_truncated(command.title)
                 .truncate(),
+        );
+    if let Some(binding) = binding {
+        row.shortcut_hint(&binding).child(
+            text(&binding)
+                .key(format!("palette-hint/{}", command.id))
+                .font(font(11.0, 500.0))
+                .color(color(theme::MUTED))
+                .a11y_hidden(),
         )
+    } else {
+        row
+    }
 }
 
 pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
@@ -981,12 +1060,14 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 .child(label("No matching commands")),
         );
     } else {
-        results = results.children(
-            options
-                .iter()
-                .enumerate()
-                .map(|(index, &command)| result(command, active == Some(index))),
-        );
+        results = results.children(options.iter().enumerate().map(|(index, &command)| {
+            let origin = palette.origin.as_ref().map(|(key, _)| key.as_str());
+            result(
+                command,
+                active == Some(index),
+                shortcut(s, command.id, origin),
+            )
+        }));
     }
     Some(
         col()
@@ -1057,7 +1138,16 @@ mod tests {
         let related = command("tools", "Open Review tools", "native diff patch", |_, _| {});
         assert!(relevance(direct, "native diff") < relevance(related, "native diff"));
         assert!(relevance(direct, "native") < relevance(related, "native"));
-        assert_eq!(relevance(direct, "diff native"), Some(3));
+        assert_eq!(relevance(direct, "diff native"), Some((3, 0)));
         assert_eq!(relevance(related, "native terminal"), None);
+    }
+
+    #[test]
+    fn abbreviated_words_match_with_finder_ranking() {
+        let direct = command("find", "Find a task", "search live archived", |_, _| {});
+        let alias = command("other", "Review session", "find task", |_, _| {});
+        assert!(relevance(direct, "fn tsk").is_some());
+        assert!(relevance(alias, "fn tsk").is_none());
+        assert!(relevance(direct, "search archived") < relevance(direct, "fn tsk"));
     }
 }

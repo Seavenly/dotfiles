@@ -6013,6 +6013,31 @@ fn prove_command_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && rt.find("palette-command/split-down").is_none(),
         "Palette should match by command aliases"
     );
+    let expected = if cfg!(target_os = "macos") {
+        "⌘K"
+    } else {
+        "Ctrl+Shift+K"
+    };
+    ensure!(
+        rt.elements().iter().any(|node| {
+            node.key.as_deref() == Some("palette-hint/find")
+                && node.text.as_deref() == Some(expected)
+        }),
+        "The Finder result should teach its platform shortcut"
+    );
+    let mut select_all = app_chord('a');
+    select_all.mods.shift = false;
+    rt.key(select_all);
+    rt.paste("fn tsk");
+    step(rt);
+    ensure!(
+        rt.find("palette-command/find").is_some(),
+        "Abbreviations should find the same command"
+    );
+    screenshot(
+        rt,
+        &dir.join("command-palette-shortcut-and-abbreviation.png"),
+    )?;
     rt.key(Key::Tab.into());
     step(rt);
     ensure!(
