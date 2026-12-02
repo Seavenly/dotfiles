@@ -337,6 +337,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     if let Ok(target) = std::env::var("COLLIE_CATALOG_STARTUP_PROOF") {
         return prove_catalog_startup(&mut rt, dir, &target);
     }
+    if let Ok(target) = std::env::var("COLLIE_CATALOG_RELOCATED_PROOF") {
+        return prove_catalog_relocated(&mut rt, dir, &target);
+    }
     wait(&mut rt, |s| {
         matches!(s.snapshot.connection, Connection::Online(_))
     })
@@ -1129,6 +1132,25 @@ fn prove_catalog_startup(rt: &mut Runtime<State>, dir: &Path, target: &str) -> R
     println!(
         "PASS a remembered Rex terminal renders and receives input during a held first catalog read (frame {ready:?}, first echo {echoed:?})"
     );
+    Ok(())
+}
+
+fn prove_catalog_relocated(rt: &mut Runtime<State>, dir: &Path, target: &str) -> Result<()> {
+    let target: collie::backend::Target = serde_json::from_str(target)?;
+    let shows = |s: &State, marker: &str| {
+        s.snapshot.selected.as_ref() == Some(&target)
+            && s.snapshot
+                .frame
+                .as_ref()
+                .is_some_and(|frame| frame.target == target && frame.contents().contains(marker))
+    };
+    wait(rt, |s| s.snapshot.sessions.len() == 2 && shows(s, "CATALOG_PTY_READY"))
+        .with_context(|| format!("Collie should reopen the same block in its new space. Expected {target:?}, selected {:?}", rt.state.snapshot.selected))?;
+    tap(rt, "terminal")?;
+    rt.paste("EXACT_RELOCATED_TERMINAL");
+    wait(rt, |s| shows(s, "EXACT_RELOCATED_TERMINAL"))?;
+    screenshot(rt, &dir.join("restored-terminal-after-space-move.png"))?;
+    println!("PASS Collie restored the exact terminal moved to another space while it was closed");
     Ok(())
 }
 

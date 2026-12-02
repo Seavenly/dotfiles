@@ -189,7 +189,7 @@ def prove(binary, proof, root, mode):
                     if hidden is not None:
                         env["COLLIE_CATALOG_HIDDEN_BLOCK"] = hidden
                     app = [binary, "--proof", proof]
-                    if mode == "startup-target":
+                    if mode in ("startup-target", "startup-relocated"):
                         target = {"session": opened["session_id"],
                                   "block": opened["initial_windows"][0]["block_ids"][0]}
                         config_home = root / "app-config"
@@ -201,8 +201,17 @@ def prove(binary, proof, root, mode):
                         profile = settings / "profiles" / "catalog-startup"
                         profile.mkdir(parents=True)
                         (profile / "command.json").write_text(json.dumps({"last_target": target}))
-                        env["COLLIE_CATALOG_STARTUP_PROOF"] = json.dumps(target)
-                        (root / "catalog-fault").write_text(mode)
+                        if mode == "startup-target":
+                            env["COLLIE_CATALOG_STARTUP_PROOF"] = json.dumps(target)
+                            (root / "catalog-fault").write_text(mode)
+                        else:
+                            rpc("session.new_window", {"session_id": target["session"],
+                                "window_label": "Source space sibling", "layout": terminal})
+                            destination = rpc("session.create", dict(payload, label="Destination space"))["session_id"]
+                            rpc("session.transfer_window", {"session_id": target["session"],
+                                "window_id": opened["initial_windows"][0]["window_id"],
+                                "to_session_id": destination})
+                            env["COLLIE_CATALOG_RELOCATED_PROOF"] = json.dumps(dict(target, session=destination))
                         app += ["--profile", "catalog-startup"]
                     subprocess.run(app, env=env, timeout=45, check=True)
                     if mode == "mutation":
@@ -217,6 +226,7 @@ def prove(binary, proof, root, mode):
 
 if __name__ == "__main__":
     mode = sys.argv[3] if len(sys.argv) > 3 else "close"
-    assert mode in ("close", "timeout", "mutation", "shell-focus", "split-input", "layer-input", "startup-target")
+    assert mode in ("close", "timeout", "mutation", "shell-focus", "split-input", "layer-input",
+                    "startup-target", "startup-relocated")
     with tempfile.TemporaryDirectory(prefix="collie-catalog-recovery-") as directory:
         prove(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory), mode)

@@ -19,13 +19,18 @@ pub(super) fn replacement(
     current: &[Session],
     origin: Option<&Target>,
 ) -> Option<Target> {
-    if let Some(origin) = origin
-        && let Some(session) = current
+    if let Some(origin) = origin {
+        // Rex keeps a block's identity when its window moves between spaces.
+        if let Some(target) = exact_block(current, &origin.block) {
+            return Some(target);
+        }
+        if let Some(session) = current
             .iter()
             .find(|session| session.session_id == origin.session)
-        && let Some(block) = nearby(previous, session, origin)
-    {
-        return Some(address(session, block));
+            && let Some(block) = nearby(previous, session, origin)
+        {
+            return Some(address(session, block));
+        }
     }
     current.iter().find_map(|session| {
         session
@@ -34,6 +39,15 @@ pub(super) fn replacement(
             .find(|block| block.terminal())
             .map(|block| address(session, block))
     })
+}
+
+fn exact_block(sessions: &[Session], id: &str) -> Option<Target> {
+    let mut matches = sessions
+        .iter()
+        .flat_map(|session| session.blocks.iter().map(move |block| (session, block)))
+        .filter(|(_, block)| block.block_id == id && block.terminal());
+    let (session, block) = matches.next()?;
+    matches.next().is_none().then(|| address(session, block))
 }
 
 fn address(session: &Session, block: &Block) -> Target {
