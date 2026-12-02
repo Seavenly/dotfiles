@@ -532,6 +532,7 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
             button("notification-all", &format!("All · {unread}"), |s, tx| {
                 select_scope(s, tx, false)
             })
+            .press_on_return()
             .checked(!s.notification_needs_you)
             .fill(color(if s.notification_needs_you {
                 theme::CHROME
@@ -545,6 +546,7 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
                 &format!("Needs you · {requests}"),
                 |s, tx| select_scope(s, tx, true),
             )
+            .press_on_return()
             .checked(s.notification_needs_you)
             .fill(color(if s.notification_needs_you {
                 theme::SELECTED
@@ -570,31 +572,30 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
                 .color(color(theme::TEXT)),
         )
         .child(el().grow(1.0))
-        .child(button(
-            "notification-filter",
-            if s.show_dismissed {
-                "Hide dismissed"
-            } else {
-                "Show dismissed"
-            },
-            toggle_history,
-        ));
+        .child(
+            button(
+                "notification-filter",
+                if s.show_dismissed {
+                    "Hide dismissed"
+                } else {
+                    "Show dismissed"
+                },
+                toggle_history,
+            )
+            .press_on_return(),
+        );
     #[cfg(target_os = "macos")]
     if let Some(alerts) = super::desktop::controls(s) {
         controls = controls.child(alerts);
     }
     if unread > 0 && !s.notification_needs_you {
-        controls = controls.child(button(
-            "notification-dismiss-all",
-            "Dismiss all",
-            dismiss_all,
-        ));
+        controls = controls.child(
+            button("notification-dismiss-all", "Dismiss all", dismiss_all).press_on_return(),
+        );
     }
-    controls = controls.child(button(
-        "close-notifications",
-        "Close",
-        State::close_notifications,
-    ));
+    controls = controls.child(
+        button("close-notifications", "Close", State::close_notifications).press_on_return(),
+    );
     let now = crate::ui::unix_time();
     let mut events = col().w_full().gap(5.0);
     let indices: Vec<_> = s

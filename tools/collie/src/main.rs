@@ -1312,7 +1312,7 @@ impl State {
         self.set_notification_center_open(false);
         self.sync_review_previews();
         let key = self.notification_return_focus.take();
-        tx.focus_when_shown(key.as_deref().unwrap_or("show-notifications"), false);
+        tx.focus_when_shown(key.as_deref().unwrap_or("show-notifications"), tx.by_keys());
     }
 
     fn set_notification_center_open(&mut self, open: bool) {

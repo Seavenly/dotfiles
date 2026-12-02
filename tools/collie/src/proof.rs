@@ -35,6 +35,22 @@ pub(super) fn step(rt: &mut Runtime<State>) {
     });
     rt.frame(1.0 / 60.0);
 }
+
+fn focused(rt: &Runtime<State>, key: &str) -> bool {
+    rt.elements()
+        .iter()
+        .any(|node| node.focused && node.key.as_deref() == Some(key))
+}
+
+fn return_on(rt: &mut Runtime<State>, key: &str) -> Result<()> {
+    rt.update(|_, tx| tx.focus_when_shown(key, true));
+    step(rt);
+    ensure!(focused(rt, key), "Could not focus {key}");
+    rt.key(Key::Enter.into());
+    step(rt);
+    Ok(())
+}
+
 pub(super) fn resident_kib() -> Option<usize> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
     let row = status
@@ -10939,6 +10955,45 @@ fn prove_notification_history(rt: &mut Runtime<State>, dir: &Path) -> Result<()>
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(!rt.state.show_notifications && rt.state.snapshot.selected == selected);
+    let input = rt.state.terminal_interaction_revision;
+    return_on(rt, "show-notifications")?;
+    ensure!(
+        rt.state.show_notifications,
+        "Return on the bell should open notifications"
+    );
+    return_on(rt, "notification-filter")?;
+    ensure!(
+        !rt.state.show_dismissed,
+        "Return should hide dismissed notices"
+    );
+    return_on(rt, "notification-needs-you")?;
+    ensure!(rt.state.notification_needs_you && focused(rt, "notification-needs-you"));
+    let mut back: rune::KeyEvent = Key::Tab.into();
+    back.mods.shift = true;
+    rt.key(back);
+    step(rt);
+    ensure!(focused(rt, "notification-all"));
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(!rt.state.notification_needs_you && focused(rt, "notification-row/notice-199"));
+    return_on(rt, "close-notifications")?;
+    ensure!(!rt.state.show_notifications && focused(rt, "show-notifications"));
+    ensure!(
+        rt.state.snapshot.selected == selected && rt.state.terminal_interaction_revision == input
+    );
+    rt.key(Key::Enter.into());
+    step(rt);
+    return_on(rt, "notification-dismiss-all")?;
+    wait(rt, |s| {
+        s.show_notifications
+            && s.attention
+                .notifications
+                .iter()
+                .all(|notice| notice.dismissed.is_some())
+    })?;
+    ensure!(focused(rt, "notification-filter"));
+    return_on(rt, "close-notifications")?;
+    println!("PASS Return opens, filters and closes notifications without typing in the terminal");
     Ok(())
 }
 

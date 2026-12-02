@@ -109,6 +109,7 @@ pub(super) fn controls(s: &State) -> Option<El> {
                 }
             }
         })
+        .press_on_return()
         .checked(enabled)
         .help(help),
     )

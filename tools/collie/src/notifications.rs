@@ -68,6 +68,7 @@ pub(super) fn toolbar(s: &State) -> Option<El> {
             .help(title)
             .expanded(open)
             .focusable(true)
+            .press_on_return()
             .focus_ring(1.0, 0.0, color(theme::LINK))
             .size(52.0, 28.0)
             .center()
