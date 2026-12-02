@@ -14,6 +14,27 @@ use crate::{
     review_ui::{self, Detail},
 };
 
+fn activate_scope_control(rt: &mut Runtime<State>, key: &str) -> Result<()> {
+    crate::proof::visible_controls(rt, &[key])?;
+    rt.update(|_, tx| tx.focus(key, true));
+    step(rt);
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| node.focused && node.key.as_deref() == Some(key))
+    );
+    rt.key(Key::Enter.into());
+    step(rt);
+    let patch = rt.state.review.patch_keyboard_target();
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| node.focused && node.key.as_deref() == Some(patch)),
+        "Return on {key} should restore keyboard focus to the patch"
+    );
+    Ok(())
+}
+
 pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     use crate::reports::{Binding, PatchLinkError, open_patch_link, published};
     let routes: std::collections::HashMap<String, String> =
@@ -421,7 +442,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && rt.state.review.scoped_file_rail().is_none(),
         "Choosing an unlinked file should reopen the full patch rail"
     );
-    tap(rt, "diff-scope-linked")?;
+    activate_scope_control(rt, "diff-scope-linked")?;
     ensure!(
         rt.state.review.file().is_some_and(|file| {
             file.path == "src/removed.txt"
@@ -1485,7 +1506,7 @@ fn prove_multiple_hunks(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "Swapping back from the report should restore the focused hunk and the same line"
         );
     }
-    tap(rt, "diff-hunk-focus-exit")?;
+    activate_scope_control(rt, "diff-hunk-focus-exit")?;
     ensure!(
         rt.state
             .review

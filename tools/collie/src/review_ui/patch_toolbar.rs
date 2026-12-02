@@ -137,6 +137,7 @@ fn report_scope_button(r: &super::ReviewState, height: f32) -> Option<El> {
                 s.review.toggle_hunk_focus(tx);
             })
             .h(height)
+            .press_on_return()
             .label("Exit hunk focus")
             .shortcut_hint("H or Escape"),
         );
@@ -153,6 +154,7 @@ fn report_scope_button(r: &super::ReviewState, height: f32) -> Option<El> {
             s.review.toggle_report_scope(tx)
         })
         .h(height)
+        .press_on_return()
         .shortcut_hint("l in diff"),
     )
 }
