@@ -13,6 +13,7 @@ use crate::{theme, ui::color};
 const MAX_BYTES: usize = 96 * 1024;
 const MAX_LINES: usize = 2048;
 const MAX_LINE_BYTES: usize = 4096;
+const CACHED_FILES: usize = 4;
 
 type FileKey = (u64, usize);
 type Tokens = Vec<Vec<Token>>;
@@ -51,7 +52,8 @@ impl Token {
 pub(super) struct Colorer {
     worker: Option<Worker>,
     requested: Option<FileKey>,
-    colored: Option<ColoredFile>,
+    revision: Option<u64>,
+    colored: Vec<ColoredFile>,
 }
 
 struct Job {
@@ -98,32 +100,50 @@ impl Colorer {
             return false;
         };
         let wanted = active.map(|(key, _)| key);
+        if let Some((revision, _)) = wanted
+            && self.revision != Some(revision)
+        {
+            self.revision = Some(revision);
+            self.colored.clear();
+        }
         if self.requested != wanted {
             self.requested = wanted;
-            self.colored = None;
-            *worker.latest.lock().expect("Review syntax work") = active.map(|(key, patch)| Job {
+            let cached =
+                wanted.and_then(|key| self.colored.iter().position(|(file, _)| *file == key));
+            if let Some(index) = cached {
+                self.colored[index..].rotate_left(1);
+            }
+            let job = active.filter(|_| cached.is_none()).map(|(key, patch)| Job {
                 key,
                 patch: Arc::clone(patch),
             });
-            if active.is_some() {
+            let pending = job.is_some();
+            *worker.latest.lock().expect("Review syntax work") = job;
+            if pending {
                 // A queued signal already covers the most recent file.
                 let _ = worker.signal.try_send(());
             }
         }
         let mut changed = false;
         for (key, tokens) in worker.ready.try_iter() {
-            if Some(key) == wanted && !tokens.is_empty() {
-                self.colored = Some((key, tokens));
-                changed = true;
+            if self.revision != Some(key.0) {
+                continue;
+            }
+            self.colored.retain(|(file, _)| *file != key);
+            changed |= !tokens.is_empty();
+            self.colored.push((key, tokens));
+            if self.colored.len() > CACHED_FILES {
+                let (_, replaced) = self.colored.remove(0);
+                changed |= !replaced.is_empty();
             }
         }
-        changed
+        changed && wanted.is_some()
     }
 
     pub(super) fn spans(&self, key: FileKey, line: usize) -> impl Iterator<Item = Span> + '_ {
         self.colored
-            .as_ref()
-            .filter(|(file, _)| *file == key)
+            .iter()
+            .find(|(file, _)| *file == key)
             .and_then(|(_, tokens)| tokens.get(line))
             .into_iter()
             .flatten()

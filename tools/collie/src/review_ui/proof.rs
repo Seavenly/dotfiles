@@ -9657,6 +9657,30 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     screenshot(rt, &dir.join("review-syntax-colors.png"))?;
     println!("PASS native Review colors real Rust syntax while keeping source byte positions");
     let file = rt.state.review.file;
+    let syntax_key = (rt.state.review.patch_revision, file);
+    let retains_colors = |r: &super::ReviewState| {
+        r.patch_file(file).is_some_and(|patch| {
+            patch
+                .lines
+                .iter()
+                .enumerate()
+                .any(|(index, _)| r.syntax.spans(syntax_key, index).next().is_some())
+        })
+    };
+    rt.key(Key::Text("n".into()).into());
+    step(rt);
+    ensure!(
+        rt.state.review.file != file && retains_colors(&rt.state.review),
+        "Crossing into the next file should retain syntax colors on the neighboring Rust file"
+    );
+    rt.key(Key::Text("p".into()).into());
+    step(rt);
+    ensure!(
+        rt.state.review.file == file && retains_colors(&rt.state.review),
+        "Returning to a nearby file should show its existing colors immediately"
+    );
+    screenshot(rt, &dir.join("review-syntax-returned.png"))?;
+    println!("PASS neighboring diff files keep syntax colors while moving through the patch");
     let hunk = rt
         .state
         .review
