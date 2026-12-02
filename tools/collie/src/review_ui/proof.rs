@@ -5500,9 +5500,11 @@ fn prove_patch_action_filter(rt: &mut Runtime<State>, dir: &Path) -> Result<()> 
     rt.key(Key::Enter.into());
     step(rt);
     ensure!(rt.state.review.display.wrap_lines != wrap);
-    rt.key(Key::Enter.into());
-    step(rt);
-    ensure!(rt.state.review.display.wrap_lines == wrap);
+    tap(rt, "patch-options-result/diff-wrap")?;
+    ensure!(
+        rt.state.review.display.wrap_lines == wrap && focused(rt, "patch-options-query"),
+        "A clicked display action should keep the filter ready for another keyboard query"
+    );
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(

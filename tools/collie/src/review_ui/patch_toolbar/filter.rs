@@ -180,6 +180,8 @@ pub(super) fn view(filter: &Filter, menu: &super::Menu, height: f32) -> El {
                 .item
                 .row(&result_key(candidate.item), &candidate.title)
                 .role("option")
+                .focusable(false)
+                .preserve_focus_on_press(true)
                 .focus_selected(selected)
                 .fill(if selected {
                     color(theme::SELECTED)
