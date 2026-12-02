@@ -1071,6 +1071,9 @@ against Rex, then removes its disposable session. Screenshots stay in the
 ignored `artifacts/` directory. Build the desktop binary first, then run:
 
 ```sh
+# Fast offline HQ fixtures with an isolated home.
+python3 scripts/check-offline.py
+
 # Deterministic UI fixture rendered by Rune, without a GPU.
 COLLIE_DEMO=1 ./target/debug/collie --proof artifacts
 
