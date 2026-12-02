@@ -1137,20 +1137,48 @@ fn prove_catalog_startup(rt: &mut Runtime<State>, dir: &Path, target: &str) -> R
 
 fn prove_catalog_relocated(rt: &mut Runtime<State>, dir: &Path, target: &str) -> Result<()> {
     let target: collie::backend::Target = serde_json::from_str(target)?;
-    let shows = |s: &State, marker: &str| {
-        s.snapshot.selected.as_ref() == Some(&target)
+    let shows = |s: &State, target: &collie::backend::Target, marker: &str| {
+        s.snapshot.selected.as_ref() == Some(target)
             && s.snapshot
                 .frame
                 .as_ref()
-                .is_some_and(|frame| frame.target == target && frame.contents().contains(marker))
+                .is_some_and(|frame| &frame.target == target && frame.contents().contains(marker))
     };
-    wait(rt, |s| s.snapshot.sessions.len() == 2 && shows(s, "CATALOG_PTY_READY"))
+    let origin_epoch = if let Ok(origin) = std::env::var("COLLIE_CATALOG_RELOCATION_ORIGIN") {
+        let origin: collie::backend::Target = serde_json::from_str(&origin)?;
+        wait(rt, |s| {
+            s.snapshot.sessions.len() == 2 && shows(s, &origin, "CATALOG_PTY_READY")
+        })?;
+        tap(rt, "terminal")?;
+        rt.paste("BEFORE_EXTERNAL_MOVE ");
+        wait(rt, |s| shows(s, &origin, "BEFORE_EXTERNAL_MOVE"))?;
+        let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
+        std::fs::write(root.join("move-ready"), b"")?;
+        Some(rt.state.snapshot.connection_epoch)
+    } else {
+        None
+    };
+    wait(rt, |s| s.snapshot.sessions.len() == 2 && shows(s, &target, "CATALOG_PTY_READY"))
         .with_context(|| format!("Collie should reopen the same block in its new space. Expected {target:?}, selected {:?}", rt.state.snapshot.selected))?;
-    tap(rt, "terminal")?;
-    rt.paste("EXACT_RELOCATED_TERMINAL");
-    wait(rt, |s| shows(s, "EXACT_RELOCATED_TERMINAL"))?;
+    if let Some(epoch) = origin_epoch {
+        ensure!(rt.state.snapshot.connection_epoch == epoch);
+        ensure!(
+            rt.elements()
+                .iter()
+                .any(|node| node.focused && node.key.as_deref() == Some("terminal")),
+            "Moving the same live terminal to another space should keep its keyboard focus"
+        );
+    } else {
+        tap(rt, "terminal")?;
+    }
+    rt.key(Key::Text("EXACT_".into()).into());
+    rt.paste("RELOCATED_TERMINAL");
+    wait(rt, |s| shows(s, &target, "EXACT_RELOCATED_TERMINAL"))?;
     screenshot(rt, &dir.join("restored-terminal-after-space-move.png"))?;
-    println!("PASS Collie restored the exact terminal moved to another space while it was closed");
+    println!(
+        "PASS Collie kept exact terminal input after an external move (while open: {})",
+        origin_epoch.is_some()
+    );
     Ok(())
 }
 

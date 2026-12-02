@@ -1659,12 +1659,22 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
             s.terminal_drag = None;
         }
         s.preserve_pending_selection(&mut snapshot);
+        let preserve_moved_focus = tx.focused() == Some("terminal")
+            && s.snapshot.connection_epoch == snapshot.connection_epoch
+            && command_ui::showing_shell_workspace(s)
+            && s.snapshot
+                .selected
+                .as_ref()
+                .zip(snapshot.selected.as_ref())
+                .is_some_and(|(old, new)| old.session != new.session && old.block == new.block);
         if s.snapshot.selected != snapshot.selected {
             // Explicit selections update the local target before Rex acknowledges
-            // them. A replacement chosen by Rex must not inherit the old PTY's
-            // keyboard; an accepted in-app close can restore it below.
+            // them. A replacement PTY needs a fresh focus decision. A moved
+            // block is still the same terminal, and an in-app close can restore focus below.
             if s.snapshot.selected.is_some() && tx.focused() == Some("terminal") {
-                tx.blur();
+                if !preserve_moved_focus {
+                    tx.blur();
+                }
                 command_ui::leader::cancel(s);
             }
             s.last_resize = None;
@@ -1701,7 +1711,12 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         .then(|| command_ui::split::terminal_focus_path(s));
         reorder |= catalog_changed;
         s.snapshot = snapshot;
-        if terminal_path.is_some_and(|old| old != command_ui::split::terminal_focus_path(s)) {
+        if preserve_moved_focus {
+            s.focused_input = Some((s.snapshot.connection_epoch, s.snapshot.selection_ack));
+        }
+        if preserve_moved_focus
+            || terminal_path.is_some_and(|old| old != command_ui::split::terminal_focus_path(s))
+        {
             tx.focus("terminal", tx.focus_visible());
         }
         if s.snapshot.terminal_error.is_some()

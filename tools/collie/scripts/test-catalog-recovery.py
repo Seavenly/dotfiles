@@ -189,7 +189,8 @@ def prove(binary, proof, root, mode):
                     if hidden is not None:
                         env["COLLIE_CATALOG_HIDDEN_BLOCK"] = hidden
                     app = [binary, "--proof", proof]
-                    if mode in ("startup-target", "startup-relocated"):
+                    move = None
+                    if mode in ("startup-target", "startup-relocated", "live-relocated"):
                         target = {"session": opened["session_id"],
                                   "block": opened["initial_windows"][0]["block_ids"][0]}
                         config_home = root / "app-config"
@@ -208,12 +209,29 @@ def prove(binary, proof, root, mode):
                             rpc("session.new_window", {"session_id": target["session"],
                                 "window_label": "Source space sibling", "layout": terminal})
                             destination = rpc("session.create", dict(payload, label="Destination space"))["session_id"]
-                            rpc("session.transfer_window", {"session_id": target["session"],
+                            move = {"session_id": target["session"],
                                 "window_id": opened["initial_windows"][0]["window_id"],
-                                "to_session_id": destination})
+                                "to_session_id": destination}
                             env["COLLIE_CATALOG_RELOCATED_PROOF"] = json.dumps(dict(target, session=destination))
+                            if mode == "startup-relocated":
+                                rpc("session.transfer_window", move)
+                            else:
+                                env["COLLIE_CATALOG_RELOCATION_ORIGIN"] = json.dumps(target)
                         app += ["--profile", "catalog-startup"]
-                    subprocess.run(app, env=env, timeout=45, check=True)
+                    if mode == "live-relocated":
+                        with subprocess.Popen(app, env=env) as process:
+                            try:
+                                deadline = time.monotonic() + 15
+                                while not (root / "move-ready").is_file():
+                                    assert process.poll() is None and time.monotonic() < deadline, "Collie did not focus before the move"
+                                    time.sleep(.02)
+                                rpc("session.transfer_window", move)
+                                assert process.wait(timeout=20) == 0, "Collie lost the moved terminal or its focus"
+                            finally:
+                                if process.poll() is None:
+                                    process.terminate()
+                    else:
+                        subprocess.run(app, env=env, timeout=45, check=True)
                     if mode == "mutation":
                         assert (root / "mutation-count").read_text().splitlines() == ["1"]
                 finally:
@@ -227,6 +245,6 @@ def prove(binary, proof, root, mode):
 if __name__ == "__main__":
     mode = sys.argv[3] if len(sys.argv) > 3 else "close"
     assert mode in ("close", "timeout", "mutation", "shell-focus", "split-input", "layer-input",
-                    "startup-target", "startup-relocated")
+                    "startup-target", "startup-relocated", "live-relocated")
     with tempfile.TemporaryDirectory(prefix="collie-catalog-recovery-") as directory:
         prove(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory), mode)
