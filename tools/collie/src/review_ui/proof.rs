@@ -11127,6 +11127,52 @@ fn prove_wide_patch(rt: &mut Runtime<State>, dir: &Path, question: &str) -> Resu
         mounted < 70,
         "The file picker mounted {mounted} rows of a 1,200-file patch"
     );
+    for _ in 0..10 {
+        rt.key(Key::Up.into());
+        step(rt);
+    }
+    crate::proof::visible_controls(rt, &["diff-file-pick/1199"])?;
+    rt.paste("chngs");
+    for _ in 0..4 {
+        step(rt);
+    }
+    crate::proof::visible_controls(rt, &["diff-file-pick/0"])
+        .context("Filtering the file picker after a wrap should reveal its first active match")?;
+    rt.key(Key::Home.into());
+    let mut extend: rune::KeyEvent = Key::End.into();
+    extend.mods.shift = true;
+    rt.key(extend);
+    rt.key(Key::Backspace.into());
+    for _ in 0..5 {
+        step(rt);
+    }
+    crate::proof::visible_controls(rt, &["diff-file-pick/9"])
+        .context("Clearing the file query should reveal the current patch file")?;
+    let viewport = rt.window_viewport();
+    crate::proof::laptop_scale(rt, true);
+    rt.set_viewport((510.0, 430.0), 1.0);
+    for _ in 0..4 {
+        step(rt);
+    }
+    screenshot(rt, &dir.join("review-file-picker-compact.png"))?;
+    let ([x, y, width, height], _) = rt
+        .presented("diff-file-picker-dialog")
+        .context("File picker inside the compact window")?;
+    ensure!(
+        x >= 0.0 && y >= 0.0 && (x + width) * 1.25 <= 511.0 && (y + height) * 1.25 <= 431.0,
+        "The file picker should fit within the 510×430 window at 125 percent, got {x}, {y}, {width}, {height}"
+    );
+    crate::proof::visible_controls(
+        rt,
+        &[
+            "diff-file-query",
+            "diff-file-picker-close",
+            "diff-file-pick/9",
+        ],
+    )?;
+    crate::proof::laptop_scale(rt, false);
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
     rt.paste("chngs 0112");
     step(rt);
     ensure!(
@@ -11134,6 +11180,14 @@ fn prove_wide_patch(rt: &mut Runtime<State>, dir: &Path, question: &str) -> Resu
         "Fuzzy file search missed the full path"
     );
     screenshot(rt, &dir.join("12-review-file-picker.png"))?;
+    rt.key(Key::Tab.into());
+    step(rt);
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|item| { item.focused && item.key.as_deref() == Some("diff-file-pick/112") }),
+        "Tab should focus the matching file"
+    );
     rt.key(Key::Enter.into());
     wait(rt, |s| {
         s.review.file == 112 && s.review.file_picker.is_none()

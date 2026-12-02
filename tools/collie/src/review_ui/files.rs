@@ -17,8 +17,7 @@ const RESULTS: &str = "diff-file-picker-results";
 
 pub(super) struct Picker {
     query: TextEdit,
-    selected: usize,
-    selection_query: String,
+    selected: Option<usize>,
     scope: Scope,
     return_focus: Option<(String, bool)>,
 }
@@ -32,8 +31,8 @@ enum Scope {
 
 impl Picker {
     fn active(&self, options: &[usize], current: usize) -> usize {
-        if self.selection_query == self.query.text {
-            self.selected.min(options.len().saturating_sub(1))
+        if let Some(selected) = self.selected {
+            selected.min(options.len().saturating_sub(1))
         } else if self.query.text.trim().is_empty() {
             options
                 .iter()
@@ -73,18 +72,6 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) -> bool {
 fn show(s: &mut State, tx: &mut Tx, scope: Scope) {
     let review = &mut s.review;
     let current = scope.current(review);
-    let selected = match scope {
-        Scope::Files => review.file().map_or(0, |_| current),
-        Scope::Report => review
-            .report_files
-            .as_ref()
-            .and_then(|group| group.indices.iter().position(|&file| file == current))
-            .unwrap_or_default(),
-        Scope::Hunks => review
-            .file()
-            .and_then(|file| file.hunks.iter().position(|&line| line == current))
-            .unwrap_or_default(),
-    };
     let return_focus = if let Some(picker) = review.file_picker.take() {
         picker.return_focus
     } else {
@@ -99,8 +86,7 @@ fn show(s: &mut State, tx: &mut Tx, scope: Scope) {
     };
     review.file_picker = Some(Picker {
         query: TextEdit::new(""),
-        selected,
-        selection_query: String::new(),
+        selected: None,
         scope,
         return_focus,
     });
@@ -340,8 +326,7 @@ fn input(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             };
             let next = (position + offset) % items.len();
             let picker = s.review.file_picker.as_mut().expect("Picker is open");
-            picker.selected = next;
-            picker.selection_query.clone_from(&picker.query.text);
+            picker.selected = Some(next);
             tx.scroll_into_view_in(RESULTS, key(picker.scope, items[next]));
         }
     }
@@ -373,6 +358,7 @@ fn option_row(title: &str, active: bool, choice: Choice, position: usize) -> El 
     row()
         .role("option")
         .focusable(true)
+        .press_on_return()
         .label(title)
         .w_full()
         .h(32.0)
@@ -455,6 +441,7 @@ pub(crate) fn view(s: &State) -> Option<El> {
     let options: Rc<[usize]> = scope.options(&s.review, &picker.query.text).into();
     let active = picker.active(&options, scope.current(&s.review));
     let count = options.len();
+    let selected_key = options.get(active).map(|&index| key(scope, index));
     let keys = options.clone();
     let choice = Choice::current(&s.review, scope);
     let missing_files = scope.only_missing(&s.review);
@@ -482,7 +469,6 @@ pub(crate) fn view(s: &State) -> Option<El> {
         empty(empty_message)
     } else {
         col()
-            .key(RESULTS)
             .w_full()
             .px(8.0)
             .py(4.0)
@@ -499,7 +485,6 @@ pub(crate) fn view(s: &State) -> Option<El> {
                 choice.file,
                 scope,
                 picker.query.text.clone(),
-                active,
             ))
     };
     let search = missing_files.is_none().then(|| {
@@ -517,6 +502,16 @@ pub(crate) fn view(s: &State) -> Option<El> {
                     .expect("File picker open")
                     .query
             })
+            .on_input_change(|s: &mut State, tx| {
+                let picker = s.review.file_picker.as_mut().expect("File picker open");
+                picker.selected = None;
+                let scope = picker.scope;
+                if picker.query.text.trim().is_empty() {
+                    tx.scroll_into_view_in(RESULTS, key(scope, scope.current(&s.review)));
+                } else {
+                    tx.scroll_to_instant(RESULTS, 0.0, 0.0);
+                }
+            })
             .on_input_key(input)
     });
     let height = missing_files.map_or_else(
@@ -527,84 +522,91 @@ pub(crate) fn view(s: &State) -> Option<El> {
         el().key("diff-file-picker-layer")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .fill(Color::BLACK.alpha(0.55))
+            .py(10.0)
             .center()
             .child(
-                col().w_frac(0.93).max_w(540.0).h_full().max_h(406.0).child(
-                    col()
-                        .key("diff-file-picker-dialog")
-                        .w_full()
-                        .h(height)
-                        .radius(8.0)
-                        .role("dialog")
-                        .label(title)
-                        .modal_tx(true, close)
-                        .fill(color(theme::CHROME))
-                        .border(1.0, color(theme::BORDER))
-                        .child(
-                            row()
-                                .h(42.0)
-                                .px(12.0)
-                                .gap(8.0)
-                                .items_center()
-                                .child(
-                                    text(title)
-                                        .font(font(15.0, 650.0))
-                                        .color(color(theme::TEXT))
-                                        .min_w(0.0)
-                                        .truncate()
-                                        .grow(1.0),
-                                )
-                                .children(picker_scopes(s, scope))
-                                .child(chip(CLOSE, "Close", false, close)),
-                        )
-                        .children(
-                            search.map(|search| col().w_full().px(10.0).pb(8.0).child(search)),
-                        )
-                        .child(divider())
-                        .child(
-                            col()
-                                .w_full()
-                                .grow(1.0)
-                                .min_h(0.0)
-                                .scroll(ScrollSpec {
-                                    stick_bottom: false,
-                                })
-                                .child(results),
-                        )
-                        .child(divider())
-                        .child(
-                            row()
-                                .w_full()
-                                .h(28.0)
-                                .px(12.0)
-                                .gap(12.0)
-                                .items_center()
-                                .children(
-                                    missing_files.is_none().then(|| {
-                                        label(format!("{count} of {total} {unit}")).grow(1.0)
+                col()
+                    .key("diff-file-picker-dialog")
+                    .w_frac(0.93)
+                    .max_w(540.0)
+                    .h_full()
+                    .max_h(height)
+                    .min_h(0.0)
+                    .radius(8.0)
+                    .role("dialog")
+                    .label(title)
+                    .modal_tx(true, close)
+                    .fill(color(theme::CHROME))
+                    .border(1.0, color(theme::BORDER))
+                    .child(
+                        row()
+                            .h(42.0)
+                            .px(12.0)
+                            .gap(8.0)
+                            .items_center()
+                            .child(
+                                text(title)
+                                    .font(font(15.0, 650.0))
+                                    .color(color(theme::TEXT))
+                                    .min_w(0.0)
+                                    .truncate()
+                                    .grow(1.0),
+                            )
+                            .children(picker_scopes(s, scope))
+                            .child(chip(CLOSE, "Close", false, close)),
+                    )
+                    .children(search.map(|search| col().w_full().px(10.0).pb(8.0).child(search)))
+                    .child(divider())
+                    .child(
+                        col()
+                            .key(RESULTS)
+                            .w_full()
+                            .grow(1.0)
+                            .min_h(0.0)
+                            .scroll(ScrollSpec {
+                                stick_bottom: false,
+                            })
+                            .on_layout_tx(move |_: &mut State, _, tx| {
+                                if let Some(key) = &selected_key {
+                                    tx.scroll_into_view_in(RESULTS, key);
+                                }
+                                tx.live_only();
+                            })
+                            .child(results),
+                    )
+                    .child(divider())
+                    .child(
+                        row()
+                            .w_full()
+                            .h(28.0)
+                            .px(12.0)
+                            .gap(12.0)
+                            .items_center()
+                            .children(
+                                missing_files
+                                    .is_none()
+                                    .then(|| label(format!("{count} of {total} {unit}")).grow(1.0)),
+                            )
+                            .children(
+                                s.review
+                                    .report_files
+                                    .as_ref()
+                                    .filter(|group| {
+                                        scope == Scope::Report && !group.missing.is_empty()
+                                    })
+                                    .map(|group| {
+                                        label(format!("{} missing", group.missing.len()))
+                                            .key("report-missing-related")
+                                            .color(color(theme::WORKING))
+                                            .help(group.missing.join("\n"))
                                     }),
-                                )
-                                .children(
-                                    s.review
-                                        .report_files
-                                        .as_ref()
-                                        .filter(|group| {
-                                            scope == Scope::Report && !group.missing.is_empty()
-                                        })
-                                        .map(|group| {
-                                            label(format!("{} missing", group.missing.len()))
-                                                .key("report-missing-related")
-                                                .color(color(theme::WORKING))
-                                                .help(group.missing.join("\n"))
-                                        }),
-                                )
-                                .children(
-                                    missing_files
-                                        .is_none()
-                                        .then(|| label("↑ ↓  Select   Return  Open")),
-                                ),
-                        ),
-                ),
+                            )
+                            .children(
+                                missing_files
+                                    .is_none()
+                                    .then(|| label("↑ ↓  Select   Return  Open")),
+                            ),
+                    ),
             ),
     )
 }
