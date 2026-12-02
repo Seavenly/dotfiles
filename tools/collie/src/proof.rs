@@ -8278,8 +8278,22 @@ fn prove_terminal_search(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         },
     });
     expect_match(rt, Some(0), 3, "NeedleCase 371")?;
-    tap(rt, "terminal-search-older")?;
-    expect_match(rt, Some(1), 3, "NeedleCase 190")?;
+    rt.key(Key::Tab.into());
+    step(rt);
+    ensure!(
+        focus(rt, "terminal-search-newer"),
+        "Tab should focus Newer match"
+    );
+    rt.key(Key::Tab.into());
+    step(rt);
+    ensure!(
+        focus(rt, "terminal-search-older"),
+        "Tab should focus Older match"
+    );
+    rt.key(Key::Enter.into());
+    expect_match(rt, Some(1), 3, "NeedleCase 190")
+        .context("Return should activate the focused Older match button")?;
+    ensure!(focus(rt, "terminal-search-input"));
     tap(rt, "terminal-search-older")?;
     expect_match(rt, Some(2), 3, "NeedleCase 015")?;
     tap(rt, "terminal-search-older")?;
@@ -8292,7 +8306,12 @@ fn prove_terminal_search(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     rt.paste("日本é");
     expect_match(rt, Some(0), 3, "NeedleCase 371")?;
-    rt.key(Key::Escape.into());
+    for _ in 0..3 {
+        rt.key(Key::Tab.into());
+        step(rt);
+    }
+    ensure!(focus(rt, "terminal-search-close"), "Tab should reach Done");
+    rt.key(Key::Enter.into());
     step(rt);
     ensure!(
         rt.find("terminal-search").is_none() && focus(rt, "terminal"),
@@ -8397,8 +8416,12 @@ fn prove_terminal_search(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .as_ref()
             .is_some_and(|frame| frame.search.is_none())
     })?;
+    rt.key(Key::Tab.into());
+    step(rt);
+    ensure!(focus(rt, "terminal-search-newer"));
     rt.key(Key::Escape.into());
     step(rt);
+    ensure!(focus(rt, "terminal") && rt.find("terminal-search").is_none());
     tap_terminal_action(rt, "terminal-search-open")?;
     step(rt);
     ensure!(

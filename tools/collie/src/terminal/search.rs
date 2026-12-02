@@ -317,6 +317,7 @@ fn bar_in(s: &State, preview: Option<ReviewTerminal>) -> Option<El> {
             navigate(s, direction);
             tx.focus(INPUT, false);
         })
+        .press_on_return()
         .label(name)
         .h(25.0)
         .px(8.0)
@@ -334,6 +335,14 @@ fn bar_in(s: &State, preview: Option<ReviewTerminal>) -> Option<El> {
             .gap(6.0)
             .px(8.0)
             .fill(color(theme::PANEL))
+            .on_key(|s, event, tx| {
+                if event.key == Key::Escape && event.mods == Default::default() {
+                    close(s, tx);
+                    true
+                } else {
+                    false
+                }
+            })
             .child(search)
             .child(
                 text(status)
@@ -346,6 +355,7 @@ fn bar_in(s: &State, preview: Option<ReviewTerminal>) -> Option<El> {
             .child(arrow("terminal-search-older", "↓", "Older match", 1))
             .child(
                 button("terminal-search-close", "Done", close)
+                    .press_on_return()
                     .h(25.0)
                     .px(8.0),
             ),
