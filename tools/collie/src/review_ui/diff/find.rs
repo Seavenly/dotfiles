@@ -121,13 +121,16 @@ impl Finder {
 
 struct Query {
     needle: String,
+    needle_ascii: bool,
     ascii: String,
 }
 
 impl Query {
     fn new(text: &str) -> Self {
+        let needle = text.to_lowercase();
         Self {
-            needle: text.to_lowercase(),
+            needle_ascii: needle.is_ascii(),
+            needle,
             ascii: String::new(),
         }
     }
@@ -135,6 +138,9 @@ impl Query {
     fn matches(&mut self, source: &str) -> bool {
         if !source.is_ascii() {
             return source.to_lowercase().contains(&self.needle);
+        }
+        if !self.needle_ascii {
+            return false;
         }
         self.ascii.clear();
         self.ascii.push_str(source);
@@ -452,6 +458,16 @@ pub(crate) fn focus_find(s: &mut State, tx: &mut Tx) -> bool {
 #[cfg(test)]
 mod tests {
     use super::Query;
+
+    #[test]
+    fn patch_find_keeps_unicode_case_matching_without_copying_ascii_misses() {
+        let mut accented = Query::new("CAFÉ");
+        assert!(!accented.matches("cafe"));
+        assert!(accented.ascii.is_empty());
+        assert!(accented.matches("served in the café"));
+        assert!(Query::new("K").matches("K changes"));
+        assert!(Query::new("patch").matches("PATCH 01"));
+    }
 
     #[test]
     fn reused_search_buffer_preserves_case_folding_and_literal_whitespace() {
