@@ -5230,15 +5230,18 @@ fn prove_agent_caret(rt: &mut Runtime<State>, dir: &Path, question: &str) -> Res
             .at(pointer_x, pointer_y)
             .precise(true)
     };
-    rt.wheel_event(wheel(1400.0, 0.0));
-    step(rt);
-    rt.wheel_event(wheel(0.0, 1500.0).mods(rune::Mods {
-        alt: true,
-        ..Default::default()
-    }));
-    for _ in 0..8 {
+    let pan_to_origin = |rt: &mut Runtime<State>| {
+        rt.wheel_event(wheel(1400.0, 0.0));
         step(rt);
-    }
+        rt.wheel_event(wheel(0.0, 1500.0).mods(rune::Mods {
+            alt: true,
+            ..Default::default()
+        }));
+        for _ in 0..8 {
+            step(rt);
+        }
+    };
+    pan_to_origin(rt);
     let [x, y] = pan(rt)?;
     ensure!(
         x < 1.0 && y < 1.0,
@@ -5295,20 +5298,19 @@ fn prove_agent_caret(rt: &mut Runtime<State>, dir: &Path, question: &str) -> Res
         "Reveal should include both matching cells"
     );
     screenshot(rt, &dir.join("review-shared-agent-find.png"))?;
-    rt.wheel_event(wheel(1400.0, 0.0));
-    step(rt);
-    rt.wheel_event(wheel(0.0, 1500.0).mods(rune::Mods {
-        alt: true,
-        ..Default::default()
-    }));
-    for _ in 0..8 {
-        step(rt);
-    }
+    pan_to_origin(rt);
     let [x, y] = pan(rt)?;
     ensure!(
         x < 1.0 && y < 1.0,
         "The same search match should leave deliberate manual panning alone at {x}, {y}"
     );
+    rt.key(Key::Enter.into());
+    for _ in 0..12 {
+        step(rt);
+    }
+    crate::proof::visible_controls(rt, &["terminal-search-match"])
+        .context("Return should reveal the only match again after manual panning")?;
+    pan_to_origin(rt);
     rt.key(Key::Escape.into());
     step(rt);
     rt.paste("OK");

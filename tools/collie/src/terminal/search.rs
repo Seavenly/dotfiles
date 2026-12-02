@@ -166,16 +166,24 @@ pub(crate) fn poll(s: &mut State) -> bool {
     true
 }
 
-fn navigate(s: &mut State, delta: isize) {
+fn navigate(s: &mut State, delta: isize, tx: &mut Tx) {
     poll(s);
     if let Some(edit) = &s.terminal_search.edit
         && !edit.sent.is_empty()
     {
+        let only_match = update(s, edit)
+            .and_then(|update| update.result.as_ref().ok())
+            .is_some_and(|result| !result.pending && result.count == 1);
         if edit.target.preview().is_none() {
             s.follow_terminal_cursor = false;
         }
         if s.send(edit.target.search(SearchAction::Move(delta))) {
             s.record_terminal_interaction();
+            // Rex can return the same search state when navigation wraps to
+            // the only match. Still reveal it after a deliberate key or click.
+            if only_match {
+                reveal(s, tx);
+            }
         }
     }
 }
@@ -184,7 +192,7 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     match event.key {
         Key::Escape if event.mods == Default::default() => close(s, tx),
         Key::Enter if !event.mods.cmd && !event.mods.alt && !event.mods.ctrl => {
-            navigate(s, if event.mods.shift { -1 } else { 1 });
+            navigate(s, if event.mods.shift { -1 } else { 1 }, tx);
         }
         _ => return false,
     }
@@ -314,7 +322,7 @@ fn bar_in(s: &State, preview: Option<ReviewTerminal>) -> Option<El> {
         .on_input_key(input_key);
     let arrow = |key, title, name, direction| {
         button(key, title, move |s, tx| {
-            navigate(s, direction);
+            navigate(s, direction, tx);
             tx.focus(INPUT, false);
         })
         .press_on_return()
