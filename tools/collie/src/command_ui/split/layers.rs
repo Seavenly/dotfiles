@@ -177,6 +177,8 @@ pub(crate) fn trigger(s: &State) -> Option<El> {
                 }
             }
         })
+        .press_on_return()
+        .focus_ring(1.0, -1.0, color(theme::LINK))
         .h(26.0)
         .label("Manage panes")
         .expanded(expanded),
@@ -249,6 +251,7 @@ fn move_action(s: &State, visit: &Visit, target: &Target, placement: PanePlaceme
         }
     })
     .role("menuitem")
+    .focus_ring(1.0, -1.0, color(theme::LINK))
     .w_full()
     .justify_start()
     .h(35.0)
@@ -354,6 +357,7 @@ pub(crate) fn popover(s: &State) -> Option<El> {
                             change(s, tx, &visit, &id, !minimized)
                         })
                         .role("menuitem")
+                        .focus_ring(1.0, -1.0, color(theme::LINK))
                         .label(format!("{action} {title}"))
                         .h(26.0)
                         .px(8.0),

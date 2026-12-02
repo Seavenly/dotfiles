@@ -98,7 +98,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     let socket = std::env::var("COLLIE_SOCKET")?;
     let mut peer = runtime.block_on(Backend::connect(&socket))?;
     runtime.block_on(peer.take_size(&floating, 141, 45))?;
-    tap(rt, &format!("split-focus/{}", floating.block))?;
+    crate::proof::return_on(rt, &format!("split-focus/{}", floating.block))?;
     wait(rt, |s| {
         live(s, &floating, "FLOAT_TOP_READY") && s.snapshot.terminal_owned_elsewhere
     })?;
@@ -302,7 +302,22 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
                 .as_deref()
                 .context("Missing minimized test terminal")?,
         );
-        tap(rt, "terminal-floating-panes")?;
+        crate::proof::return_on(rt, "terminal-actions")?;
+        ensure!(
+            crate::proof::focused(rt, "split-right"),
+            "Return on Actions should focus the first safe action"
+        );
+        crate::proof::return_on(rt, "pane-zoom")?;
+        wait(rt, |s| s.snapshot.split_panes.is_empty())?;
+        crate::proof::return_on(rt, "pane-zoom")?;
+        wait(rt, |s| {
+            live(s, &tiled, "BUILD_PANE_READY") && !s.snapshot.split_panes.is_empty()
+        })?;
+        ensure!(
+            crate::proof::focused(rt, "terminal"),
+            "Show panes should restore typing focus"
+        );
+        crate::proof::return_on(rt, "terminal-floating-panes")?;
         let restore = format!("restore-floating/{}", fixture.hidden);
         crate::proof::visible_controls(rt, &[&restore])?;
         screenshot(rt, &dir.join("floating-pane-menu-125.png"))?;
@@ -314,7 +329,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
                 && rt.find(&hidden_layer).is_none(),
             "Escape should leave the layer minimized and keep the terminal"
         );
-        rt.key(rune::Key::Text(" ".into()).into());
+        rt.key(rune::Key::Enter.into());
         step(rt);
         ensure!(
             rt.elements()
@@ -327,8 +342,8 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
             .context("Restore did not focus the exact minimized Rex terminal")?;
         rt.paste("RESTORED_FLOATING_INPUT");
         wait(rt, |s| live(s, &hidden, "RESTORED_FLOATING_INPUT"))?;
-        tap(rt, "terminal-floating-panes")?;
-        tap(rt, &format!("minimize-floating/{}", fixture.hidden))?;
+        crate::proof::return_on(rt, "terminal-floating-panes")?;
+        crate::proof::return_on(rt, &format!("minimize-floating/{}", fixture.hidden))?;
         wait(rt, |s| {
             s.snapshot
                 .selected
@@ -349,7 +364,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
         tap(rt, &restore)?;
         wait(rt, |s| live(s, &hidden, "RESTORED_FLOATING_INPUT"))?;
         println!(
-            "PASS the compact Panes menu restores and minimizes a live layer without losing its output"
+            "PASS Return opens Actions and Panes, zooms, restores and minimizes the exact live layer"
         );
         if fixture.move_pane {
             prove_move(rt, dir, &hidden, &tiled)?;

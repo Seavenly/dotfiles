@@ -72,6 +72,7 @@ pub(crate) fn trigger(s: &State) -> El {
         };
         tx.focus_when_shown(first, tx.by_keys());
     })
+    .press_on_return()
     .h(26.0)
     .label(if expanded(s) {
         "Hide terminal actions"

@@ -259,6 +259,8 @@ fn zoom_button(zoomed: bool) -> El {
         if zoomed { "Show panes" } else { "Zoom pane" },
         zoom,
     )
+    .press_on_return()
+    .focus_ring(1.0, -1.0, color(theme::LINK))
     .h(26.0)
 }
 
@@ -527,6 +529,8 @@ fn pane(
                 format!("Focus {name}, {reason}")
             })
             .focusable(true)
+            .press_on_return()
+            .focus_ring(1.0, -1.0, color(theme::LINK))
             .on_press_tx(crate::journal::press(
                 "split-focus",
                 move |s: &mut State, tx| s.open_terminal(&focus, tx),
