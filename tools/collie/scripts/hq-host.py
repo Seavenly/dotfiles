@@ -55,6 +55,7 @@ import hq_reports
 import hq_schema
 import hq_today
 import hq_conversations
+import hq_created_pulls
 import hq_dismissals
 import hq_epic
 import hq_epic_sources
@@ -648,6 +649,7 @@ def claude_hook(db):
         return
     if event in ("PostToolUse", "PostToolUseFailure"):
         hq_claude_permissions.complete(db, root, address, payload)
+        hq_created_pulls.link(db, "claude", identity, address, payload)
     if event in ("UserPromptSubmit", "Stop"):
         # Claude names the conversation as it goes; the session takes that name until
         # someone gives it one.
@@ -692,12 +694,14 @@ def claude_settings():
     activity = {"hooks": [{"type": "command", "command": command, "timeout": 2}]}
     guarded = {"hooks": [{"type": "command", "command": hq_claude_permissions.guarded(command, workspace()),
                            "timeout": 2}]}
+    pulls = {"matcher": "Bash", "hooks": [{"type": "command", "command": hq_created_pulls.guard(command),
+                                           "timeout": 5}]}
     return {"hooks": {
         "SessionStart": [session_hook("claude")],
         "PreToolUse": [hook],
         "PermissionRequest": [activity],
-        "PostToolUse": [hook, guarded],
-        "PostToolUseFailure": [hook, guarded],
+        "PostToolUse": [hook, guarded, pulls],
+        "PostToolUseFailure": [hook, guarded, pulls],
         "UserPromptSubmit": [activity],
         "Stop": [activity],
         "SessionEnd": [activity],
@@ -722,7 +726,9 @@ def codex_hooks():
         "UserPromptSubmit": [{"hooks": hooks}],
         "PreToolUse": [{"matcher": "^request_user_input(_async)?$", "hooks": hooks}],
         "PostToolUse": [{"matcher": "^request_user_input$", "hooks": hooks},
-                        {"matcher": "^(Bash|apply_patch|mcp__.*)$", "hooks": [guarded]}],
+                        {"matcher": "^(Bash|apply_patch|mcp__.*)$", "hooks": [guarded]},
+                        {"matcher": "^Bash$", "hooks": [{"type": "command",
+                                                         "command": hq_created_pulls.guard(command)}]}],
         "PermissionRequest": [{"hooks": hooks}],
         "Stop": [{"hooks": hooks}],
         "SubagentStart": [{"hooks": hooks}],
@@ -830,6 +836,8 @@ def codex_hook(db, payload):
     data = payload.get("tool_input")
     if not isinstance(tool, str):
         return
+    if event == "PostToolUse":
+        hq_created_pulls.link(db, "codex", session_id, address, payload)
     if event == "PermissionRequest":
         hq_codex_permissions.request(db, root, address, session_id, turn, payload, lambda body, key:
                                      question(db, body, key, kind="approval", notify=True, hook_owner=hook_owner))

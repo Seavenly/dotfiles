@@ -1353,6 +1353,13 @@ offers a link to the PR when a matching checkout is unavailable.
 In Command, the **Review** chip on a review agent opens its original PR and
 keeps that agent selected.
 
+A PR an agent opens with `gh pr create`, itself or through a subagent, links
+to its task as it opens: Collie's Claude and Codex hooks read the new PR's URL
+from the command's output, including the existing PR's URL when the branch
+already has one. PRs a command only mentions, such as `gh pr view` output,
+stay unlinked. In Codex, review that hook in `/hooks` once. Link any other PR
+with `link-pr`:
+
 ```sh
 collie-hq link-pr 'owner/repository#42'
 collie-hq link-pr --review 'owner/repository#42'   # and show its Review chip
