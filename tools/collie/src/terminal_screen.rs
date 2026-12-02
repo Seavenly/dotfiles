@@ -8,7 +8,7 @@ use ghostty_vt::{
     },
     screen::{CellWide, Screen},
     snapshot::Decoder,
-    style::{RgbColor, Underline},
+    style::{RgbColor, Style, StyleColor, Underline},
     terminal::{Mode, Point, PointCoordinate, ScrollViewport},
 };
 use serde::Deserialize;
@@ -609,14 +609,24 @@ fn decode_row<'s>(
     let mut links = Vec::new();
     let mut rendered = Vec::with_capacity(columns.into());
     let mut cells = cells.update(row)?;
+    let default_style = Style::default();
     while let Some(cell) = cells.next() {
-        let style = cell.style()?;
-        let mut foreground = cell.fg_color()?.unwrap_or(palette.foreground);
+        let raw_cell = cell.raw_cell()?;
+        let style = if raw_cell.has_styling()? {
+            cell.style()?
+        } else {
+            default_style
+        };
+        let mut foreground = match style.fg_color {
+            StyleColor::None => palette.foreground,
+            StyleColor::Palette(index) => palette.palette[usize::from(index.0)],
+            StyleColor::Rgb(rgb) => rgb,
+        };
+        // Ghostty can store background-only color directly on the raw cell.
         let mut background = cell.bg_color()?.unwrap_or(palette.background);
         if style.inverse {
             std::mem::swap(&mut foreground, &mut background);
         }
-        let raw_cell = cell.raw_cell()?;
         let width = match raw_cell.wide()? {
             CellWide::Narrow | CellWide::SpacerHead => 1,
             CellWide::Wide => 2,
@@ -1057,6 +1067,53 @@ mod tests {
         let screen = TerminalScreen::new(terminal, 0)?;
         assert_eq!(screen.terminal.bg_color()?, Some(color));
         assert_eq!(screen.terminal.fg_color()?, Some(foreground));
+        Ok(())
+    }
+
+    #[test]
+    fn terminal_cells_keep_wide_and_multi_codepoint_graphemes_intact() -> Result<()> {
+        let target = Target {
+            session: "session:graphemes".into(),
+            block: "block:graphemes".into(),
+        };
+        let long = format!("e{}", "\u{301}".repeat(18));
+        let line = format!("日 {long} ok");
+        let frame = TerminalScreen::from_vt(&target, 24, 4, line.as_bytes())?;
+        let row = &frame.rows[0];
+        assert_eq!(row.cells[0].text.as_str(), "日");
+        assert_eq!(row.cells[1].width, 0);
+        assert_eq!(row.cells[3].text.as_str(), long);
+        assert!(frame.contents().contains(&line));
+        Ok(())
+    }
+
+    #[test]
+    fn terminal_cells_apply_default_palette_inverse_and_erased_backgrounds() -> Result<()> {
+        let target = Target {
+            session: "session:color-fixture".into(),
+            block: "block:color-fixture".into(),
+        };
+        let contents = concat!(
+            "\x1b]10;rgb:10/20/30\x07\x1b]11;rgb:40/50/60\x07\x1b]4;1;rgb:aa/bb/cc\x07",
+            "A\x1b[31;48;2;1;2;3;3;7mB\x1b[0m",
+            "\x1b[2;1H\x1b[48;2;12;13;14m\x1b[2K"
+        );
+        let frame = TerminalScreen::from_vt(&target, 12, 4, contents.as_bytes())?;
+        let rgb = |r, g, b| RgbColor { r, g, b };
+        let plain = &frame.rows[0].cells[0];
+        assert_eq!(
+            (plain.foreground, plain.background),
+            (rgb(16, 32, 48), rgb(64, 80, 96))
+        );
+        let inverse = &frame.rows[0].cells[1];
+        assert_eq!(
+            (inverse.foreground, inverse.background),
+            (rgb(1, 2, 3), rgb(170, 187, 204))
+        );
+        assert!(inverse.italic);
+        let erased = &frame.rows[1].cells[0];
+        assert!(erased.text.is_empty());
+        assert_eq!(erased.background, rgb(12, 13, 14));
         Ok(())
     }
 
