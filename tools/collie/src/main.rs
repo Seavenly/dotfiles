@@ -1934,8 +1934,8 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     command_ui::navigation::observe(s);
     changed |= journal::poll(s, tx);
     changed |= terminal::ime::poll(s, tx);
+    changed |= s.poll_review_previews(tx, changed);
     if changed {
-        s.sync_review_previews();
         tx.instant();
     }
     changed

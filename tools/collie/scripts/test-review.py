@@ -966,6 +966,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         return
 
     fullscreen = os.environ.get("COLLIE_REVIEW_FULLSCREEN")
+    route_pressure = os.environ.get("COLLIE_TEST_REVIEW_ROUTE_PRESSURE")
     mouse_fixture = write_receiver(root) if os.environ.get("COLLIE_TEST_REVIEW_MOUSE") else None
     scrollbar = os.environ.get("COLLIE_TEST_REVIEW_SCROLLBAR")
     if scrollbar:
@@ -980,6 +981,8 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             cwd = work / "packages" / provider
             cwd.mkdir(parents=True)
         script = f"echo {provider.upper()}_REVIEW_AGENT; exec /bin/cat"
+        if route_pressure:
+            script = f"echo {provider.upper()}_REVIEW_AGENT; stty raw -echo; exec /bin/cat"
         if os.environ.get("COLLIE_TEST_REPORT_REVIEW_LINKS") or os.environ.get("COLLIE_TEST_REVIEW_QUESTION_OWNER"):
             script = f"echo {provider.upper()}_REVIEW_AGENT; stty -echo; exec /bin/cat"
         if scrollbar:
@@ -1097,9 +1100,10 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             COLLIE_REVIEW_FEED_ORIGIN=json.dumps(first["claude"]),
         ))
         return
-    if focus_fixture := os.environ.get("COLLIE_TEST_REVIEW_LAUNCH_FOCUS"):
+    focus_fixture = os.environ.get("COLLIE_TEST_REVIEW_LAUNCH_FOCUS")
+    if focus_fixture or route_pressure:
         relay_handler = runpy.run_path(Path(__file__).with_name("test-catalog-recovery.py"))["CatalogRelay"]
-        socket_path = root / "launch-focus.sock"
+        socket_path = root / "review-relay.sock"
         relay = stack.enter_context(socketserver.ThreadingUnixStreamServer(str(socket_path), relay_handler))
         relay.daemon_threads = True
         relay.fixture = root, socket
@@ -1108,7 +1112,11 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         stack.callback(thread.join, 3)
         stack.callback(relay.shutdown)
         proof_env.pop("COLLIE_REVIEW_PROOF")
-        mode = f"launch-focus:{question}" if focus_fixture == "question" else "launch-focus"
+        if route_pressure:
+            mode = "route-pressure"
+            proof_env["COLLIE_REVIEW_ROUTE_PRESSURE"] = json.dumps({"directory": str(root), **first})
+        else:
+            mode = f"launch-focus:{question}" if focus_fixture == "question" else "launch-focus"
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=45,
                        env=dict(proof_env, COLLIE_SOCKET=str(socket_path),
                                 COLLIE_REVIEW_RESTORE_PROOF=mode))

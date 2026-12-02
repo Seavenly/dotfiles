@@ -4086,6 +4086,9 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     if let Some(question) = mode.strip_prefix("heartbeat:") {
         return prove_idle_heartbeat(rt, question);
     }
+    if mode == "route-pressure" {
+        return prove_route_pressure(rt, dir);
+    }
     if let Some(mode) = mode.strip_prefix("viewed:") {
         return prove_viewed_files(rt, dir, mode);
     }
@@ -4766,6 +4769,79 @@ fn prove_idle_heartbeat(rt: &mut Runtime<State>, question: &str) -> Result<()> {
         std::thread::sleep(Duration::from_millis(15));
     }
     anyhow::bail!("Review did not answer the Rex control ping while idle");
+}
+
+fn prove_route_pressure(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        directory: std::path::PathBuf,
+        claude: Target,
+        codex: Target,
+    }
+    let fixture: Fixture = serde_json::from_str(&std::env::var("COLLIE_REVIEW_ROUTE_PRESSURE")?)?;
+    tap(rt, "show-review")?;
+    wait(rt, |s| {
+        s.review
+            .feed()
+            .pulls
+            .iter()
+            .any(|pull| pull.key == "sample/alpha#2")
+    })?;
+    tap(rt, TEAM)?;
+    wait(rt, |s| {
+        s.review_agent_route()
+            .is_some_and(|route| route.target == fixture.claude)
+            && preview_contains(&s.snapshot.review.agent, "CLAUDE_REVIEW_AGENT")
+    })?;
+    tap(rt, "review-agent-input")?;
+    let fault = fixture.directory.join("catalog-fault");
+    std::fs::write(&fault, "review-route-retry")?;
+    rt.key(Key::Text("x".into()).into());
+    wait(rt, |_| fixture.directory.join("input-held").is_file())?;
+    let before = rt.state.terminal_interaction_revision;
+    for _ in 0..64 {
+        rt.key(Key::Text("x".into()).into());
+    }
+    step(rt);
+    ensure!(
+        rt.state.terminal_interaction_revision == before + 64,
+        "The 64 ordered inputs should fill Rex's command queue"
+    );
+    tap(rt, MINE)?;
+    ensure!(
+        rt.state.review.selection_key() == Some("sample/alpha#2")
+            && rt.state.notice.starts_with("Action was not sent")
+            && rt.state.review_agent_route().is_none(),
+        "Switching PRs while Rex is full should make the old visit inaccessible immediately"
+    );
+    std::fs::remove_file(fault)?;
+    wait(rt, |s| {
+        s.review_agent_route()
+            .is_some_and(|route| route.target == fixture.codex)
+            && preview_contains(&s.snapshot.review.agent, "CODEX_REVIEW_AGENT")
+    })
+    .context("The exact Codex preview should connect after Rex drains, without another click")?;
+    tap(rt, "review-agent-input")?;
+    rt.paste("CODEX_AFTER_BACKPRESSURE");
+    wait(rt, |s| {
+        preview_contains(&s.snapshot.review.agent, "CODEX_AFTER_BACKPRESSURE")
+    })?;
+    ensure!(!preview_contains(&rt.state.snapshot.review.agent, "xxxxx"));
+    screenshot(rt, &dir.join("review-route-after-backpressure.png"))?;
+    rt.update(|s, tx| {
+        s.show_command(tx);
+        s.show_task(&fixture.claude, tx);
+    });
+    wait(rt, |s| {
+        s.snapshot.frame.as_ref().is_some_and(|frame| {
+            frame.target == fixture.claude && frame.contents().matches('x').count() == 65
+        })
+    })
+    .context("Every existing input should reach the original Claude terminal")?;
+    println!(
+        "PASS Review switches to the exact latest agent after backpressure and delivers earlier input to the original terminal"
+    );
+    Ok(())
 }
 
 fn prove_viewed_files(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {

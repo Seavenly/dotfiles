@@ -69,7 +69,7 @@ class CatalogRelay(socketserver.StreamRequestHandler):
                 mode = (root / "catalog-fault").read_text().strip()
             except FileNotFoundError:
                 return True
-            if method == "block.event" and mode == "resize-retry":
+            if method == "block.event" and mode in ("resize-retry", "review-route-retry"):
                 (root / "input-held").touch()
                 deadline = time.monotonic() + 5
                 while (root / "catalog-fault").exists() and time.monotonic() < deadline:

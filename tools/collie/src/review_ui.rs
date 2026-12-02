@@ -1,4 +1,11 @@
-use std::{borrow::Cow, collections::VecDeque, ops::Range, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    borrow::Cow,
+    collections::VecDeque,
+    ops::Range,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 mod anchor_marks;
 mod authoring;
@@ -321,6 +328,13 @@ enum Detail {
     Tuicr(Target),
 }
 
+#[derive(Default)]
+struct PreviewRequests {
+    agent_pending: bool,
+    tuicr_pending: bool,
+    retry_at: Option<Instant>,
+}
+
 pub struct ReviewState {
     authoring: authoring::Lookup,
     pub worker: Option<Worker>,
@@ -343,6 +357,7 @@ pub struct ReviewState {
     query_open: bool,
     selection: Option<Selection>,
     pub(crate) selection_revision: u64,
+    preview_requests: PreviewRequests,
     requested_agent: Option<agent::Request>,
     agent_serial: u64,
     pub(crate) agent_scroll_points: f32,
@@ -467,6 +482,7 @@ impl Default for ReviewState {
             query_open: false,
             selection: None,
             selection_revision: 0,
+            preview_requests: PreviewRequests::default(),
             requested_agent: None,
             agent_serial: 0,
             agent_scroll_points: 0.0,
@@ -2821,16 +2837,7 @@ impl State {
             self.review.agent_scroll_points = 0.0;
             self.review.agent_follow_cursor = false;
             self.review.sent_agent_size = None;
-            if online {
-                self.send(Command::ReviewAgent(
-                    self.review.requested_agent.as_ref().map(|request| {
-                        collie::worker::ReviewAgentRoute {
-                            target: request.target.clone(),
-                            serial: self.review.agent_serial,
-                        }
-                    }),
-                ));
-            }
+            self.review.preview_requests.agent_pending = true;
         }
         let tuicr = match &self.review.detail {
             Detail::Tuicr(target) if self.review.open && online => Some(target.clone()),
@@ -2844,18 +2851,71 @@ impl State {
             {
                 self.terminal_drag = None;
             }
-            self.review.requested_tuicr = tuicr.clone();
+            self.review.requested_tuicr = tuicr;
             self.review.tuicr_serial = self.review.tuicr_serial.wrapping_add(1);
             self.review.taking_tuicr = false;
             self.review.tuicr_scroll_points = 0.0;
             self.review.sent_tuicr_size = None;
-            if online {
-                self.send(Command::ReviewTuicr(tuicr));
-            }
+            self.review.preview_requests.tuicr_pending = true;
+        }
+        if online {
+            self.send_review_preview_requests();
+        } else {
+            self.review.preview_requests = PreviewRequests::default();
         }
     }
 
+    fn send_review_preview_requests(&mut self) {
+        let requests = &self.review.preview_requests;
+        if (!requests.agent_pending && !requests.tuicr_pending)
+            || requests
+                .retry_at
+                .is_some_and(|retry| Instant::now() < retry)
+        {
+            return;
+        }
+        // Keep the current routes and prior input in the same ordered Rex queue.
+        // A failed enqueue can be retried with the latest requested addresses.
+        if self.review.preview_requests.agent_pending {
+            let agent = self.review.requested_agent.as_ref().map(|request| {
+                collie::worker::ReviewAgentRoute {
+                    target: request.target.clone(),
+                    serial: self.review.agent_serial,
+                }
+            });
+            self.review.preview_requests.agent_pending = !self.send(Command::ReviewAgent(agent));
+        }
+        if self.review.preview_requests.tuicr_pending {
+            let tuicr = self.review.requested_tuicr.clone();
+            self.review.preview_requests.tuicr_pending = !self.send(Command::ReviewTuicr(tuicr));
+        }
+        let requests = &mut self.review.preview_requests;
+        if self
+            .worker
+            .as_ref()
+            .is_some_and(collie::worker::Worker::accepting_commands)
+        {
+            requests.retry_at = (requests.agent_pending || requests.tuicr_pending)
+                .then(|| Instant::now() + Duration::from_millis(40));
+        } else {
+            *requests = PreviewRequests::default();
+        }
+    }
+
+    pub(super) fn poll_review_previews(&mut self, tx: &mut Tx, refresh: bool) -> bool {
+        if !refresh && self.review.preview_requests.retry_at.is_none() {
+            return false;
+        }
+        let notice = self.notice.clone();
+        self.sync_review_previews();
+        if let Some(at) = self.review.preview_requests.retry_at {
+            tx.wake_after(at.saturating_duration_since(Instant::now()));
+        }
+        self.notice != notice
+    }
+
     pub(super) fn reset_review_routes(&mut self) {
+        self.review.preview_requests = PreviewRequests::default();
         self.review.requested_agent = None;
         self.review.agent_serial = self.review.agent_serial.wrapping_add(1);
         self.review.agent_scroll_points = 0.0;
