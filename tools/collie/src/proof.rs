@@ -334,6 +334,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     if let Ok(mode) = std::env::var("COLLIE_BUNDLE_SSH_PROOF") {
         return prove_ssh_bundle(&mut rt, dir, &mode);
     }
+    if let Ok(target) = std::env::var("COLLIE_CATALOG_STARTUP_PROOF") {
+        return prove_catalog_startup(&mut rt, dir, &target);
+    }
     wait(&mut rt, |s| {
         matches!(s.snapshot.connection, Connection::Online(_))
     })
@@ -1078,6 +1081,54 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     cleanup.context("Could not remove the UI proof's disposable session")?;
     result?;
     println!("PASS: UI proof session removed");
+    Ok(())
+}
+
+fn prove_catalog_startup(rt: &mut Runtime<State>, dir: &Path, target: &str) -> Result<()> {
+    let target: collie::backend::Target = serde_json::from_str(target)?;
+    let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
+    let start = Instant::now();
+    wait(rt, |_| root.join("catalog-interrupted").is_file())?;
+    let exact_output = |s: &State, marker: &str| {
+        s.snapshot.selected.as_ref() == Some(&target)
+            && s.snapshot
+                .frame
+                .as_ref()
+                .is_some_and(|frame| frame.target == target && frame.contents().contains(marker))
+    };
+    wait(rt, |s| exact_output(s, "CATALOG_PTY_READY"))
+        .context("The saved terminal should open while the first catalog read is held")?;
+    let ready = start.elapsed();
+    ensure!(rt.state.snapshot.sessions.is_empty());
+    tap(rt, "terminal")?;
+    rt.paste("STARTUP_BEFORE_CATALOG");
+    wait(rt, |s| exact_output(s, "STARTUP_BEFORE_CATALOG"))
+        .context("The reopened terminal should receive input before the first catalog response")?;
+    let echoed = start.elapsed();
+    ensure!(rt.state.snapshot.sessions.is_empty());
+    let elements = rt.elements();
+    for caption in ["Loading spaces…", "Loading terminal details…"] {
+        ensure!(
+            elements
+                .iter()
+                .any(|node| node.text.as_deref() == Some(caption) && node.visible[3] > 0.0),
+            "Startup should show {caption} while the catalog is incomplete"
+        );
+    }
+    ensure!(
+        elements
+            .iter()
+            .any(|node| node.key.as_deref() == Some("terminal-task-title")
+                && node.text.as_deref() == Some("Terminal"))
+    );
+    screenshot(rt, &dir.join("restored-terminal-before-catalog.png"))?;
+    std::fs::remove_file(root.join("catalog-fault"))?;
+    wait(rt, |s| {
+        ui::terminal_for(s, &target).is_some() && exact_output(s, "STARTUP_BEFORE_CATALOG")
+    })?;
+    println!(
+        "PASS a remembered Rex terminal renders and receives input during a held first catalog read (frame {ready:?}, first echo {echoed:?})"
+    );
     Ok(())
 }
 

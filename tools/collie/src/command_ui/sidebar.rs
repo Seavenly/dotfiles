@@ -313,7 +313,7 @@ pub(super) fn spaces_disclosure(s: &State, count: usize, compact: bool) -> El {
                 .font(font(pt(if compact { 10.0 } else { 12.0 }), 500.0))
                 .color(color(theme::TEXT)),
         )
-        .children((!compact).then(|| {
+        .children((!compact && !super::restoring_catalog(s)).then(|| {
             text(count.to_string())
                 .font(font(pt(11.0), 500.0).mono())
                 .color(color(theme::MUTED))

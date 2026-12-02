@@ -71,9 +71,9 @@ class CatalogRelay(socketserver.StreamRequestHandler):
             if method == "session.list" and mode in ("close", "timeout"):
                 (root / "catalog-interrupted").touch()
                 return None if mode == "close" else False
-            if method == "session.list" and mode == "shell-focus":
+            if method == "session.list" and mode in ("shell-focus", "startup-target"):
                 (root / "catalog-interrupted").touch()
-                deadline = time.monotonic() + 5
+                deadline = time.monotonic() + (15 if mode == "startup-target" else 5)
                 while (root / "catalog-fault").exists() and time.monotonic() < deadline:
                     time.sleep(.01)
             if method == "session.set_label" and value.get("payload", {}).get("label") == "Mutation reached Rex":
@@ -188,7 +188,23 @@ def prove(binary, proof, root, mode):
                                COLLIE_CATALOG_ROOT=str(root))
                     if hidden is not None:
                         env["COLLIE_CATALOG_HIDDEN_BLOCK"] = hidden
-                    subprocess.run([binary, "--proof", proof], env=env, timeout=45, check=True)
+                    app = [binary, "--proof", proof]
+                    if mode == "startup-target":
+                        target = {"session": opened["session_id"],
+                                  "block": opened["initial_windows"][0]["block_ids"][0]}
+                        config_home = root / "app-config"
+                        env["XDG_CONFIG_HOME"] = str(config_home)
+                        settings = config_home / "collie"
+                        if sys.platform == "darwin":
+                            env["HOME"] = str(root / "app-home")
+                            settings = Path(env["HOME"]) / "Library/Application Support/Collie"
+                        profile = settings / "profiles" / "catalog-startup"
+                        profile.mkdir(parents=True)
+                        (profile / "command.json").write_text(json.dumps({"last_target": target}))
+                        env["COLLIE_CATALOG_STARTUP_PROOF"] = json.dumps(target)
+                        (root / "catalog-fault").write_text(mode)
+                        app += ["--profile", "catalog-startup"]
+                    subprocess.run(app, env=env, timeout=45, check=True)
                     if mode == "mutation":
                         assert (root / "mutation-count").read_text().splitlines() == ["1"]
                 finally:
@@ -201,6 +217,6 @@ def prove(binary, proof, root, mode):
 
 if __name__ == "__main__":
     mode = sys.argv[3] if len(sys.argv) > 3 else "close"
-    assert mode in ("close", "timeout", "mutation", "shell-focus", "split-input", "layer-input")
+    assert mode in ("close", "timeout", "mutation", "shell-focus", "split-input", "layer-input", "startup-target")
     with tempfile.TemporaryDirectory(prefix="collie-catalog-recovery-") as directory:
         prove(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory), mode)

@@ -413,6 +413,9 @@ fn activity(
         inspector = inspector.child(attention::view(s, catalog));
     }
     let Some(tab) = tab else {
+        if super::restoring_catalog(s) {
+            return inspector.child(label("Loading terminal details…").role("status"));
+        }
         return inspector.child(label("Select a terminal to inspect its activity."));
     };
     let block = tab.block;

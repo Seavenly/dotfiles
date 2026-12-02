@@ -471,6 +471,11 @@ async fn connected(
     state.connection = Connection::Online(backend.control.version.clone());
     state.native_window_ops = backend.control.api_revision >= 24;
     let mut readers = Readers::start(socket, wake.clone());
+    // The saved address can be verified by its stream while the independent
+    // catalog reader loads all spaces and terminal metadata.
+    if state.selected.is_some() {
+        readers.preview.select(state.selected.clone());
+    }
     let mut agent_preview = PreviewReader::start(socket, wake.clone());
     let mut tuicr_preview = PreviewReader::start(socket, wake.clone());
     let mut companion_preview = PreviewReader::start(socket, wake.clone());

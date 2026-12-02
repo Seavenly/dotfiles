@@ -1508,7 +1508,12 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
             sidebar::scroll(
                 sidebar::SPACES,
                 if catalog.spaces.is_empty() {
-                    row().px(5.0).child(label("No Rex sessions"))
+                    let caption = if restoring_catalog(s) {
+                        "Loading spaces…"
+                    } else {
+                        "No Rex sessions"
+                    };
+                    row().px(5.0).child(label(caption))
                 } else {
                     sidebar::window_rows(
                         spaces,
@@ -1616,10 +1621,22 @@ fn task_rows(s: &State, mut section: El, tabs: Vec<&Tab<'_>>, ordinal: &mut usiz
     section
 }
 
+fn restoring_catalog(s: &State) -> bool {
+    s.snapshot.sessions.is_empty()
+        && s.snapshot.selected.is_some()
+        && s.snapshot.catalog_error.is_none()
+        && matches!(s.snapshot.connection, collie::worker::Connection::Online(_))
+}
+
 pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
     let mut details = row().grow(1.0).min_w(0.0).gap(8.0).items_center();
     let Some(tab) = catalog.all().find(|tab| tab.is_current(s)) else {
-        return details.child(label("Select a terminal or create a space"));
+        let caption = if restoring_catalog(s) {
+            "Terminal"
+        } else {
+            "Select a terminal or create a space"
+        };
+        return details.child(label(caption).key("terminal-task-title"));
     };
     let directory = tab.folder();
     let folder = Path::new(directory)
