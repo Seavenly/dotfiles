@@ -213,7 +213,7 @@ pub(in crate::command_ui) fn previous_view(s: &mut State, tx: &mut Tx) {
             if let Some(target) = target
                 && Some(&target) != s.snapshot.selected.as_ref()
             {
-                s.select(target);
+                s.select(target, tx);
             }
             if current != layout {
                 layout.open(s, tx);

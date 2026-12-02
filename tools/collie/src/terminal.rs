@@ -327,7 +327,7 @@ pub fn view(s: &State) -> El {
             surface = surface.child(rune::row().child(crate::ui::button(
                 "retry-terminal-preview",
                 "Retry preview",
-                move |s, _| s.select(target.clone()),
+                move |s, tx| s.select(target.clone(), tx),
             )));
         }
     } else {
@@ -1236,12 +1236,16 @@ pub(super) fn prepare_input(s: &mut State) {
     let epoch = s.snapshot.connection_epoch;
     let current = s
         .selecting
-        .filter(|(connection, _)| *connection == epoch)
+        .filter(|visit| visit.epoch == epoch)
+        .map(|visit| (visit.epoch, visit.request))
         .or_else(|| crate::ui::terminal_for(s, target).map(|_| (epoch, s.snapshot.selection_ack)));
     s.focused_input = current;
 }
 
 fn keyboard_target(s: &State) -> Option<(Target, InputRequirement)> {
+    if s.selecting.is_some_and(|visit| visit.retry_at.is_some()) {
+        return None;
+    }
     if let Some(target) = input_target(s) {
         return Some((target, InputRequirement::Frame));
     }

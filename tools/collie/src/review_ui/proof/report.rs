@@ -2914,7 +2914,7 @@ fn prove_report_browser_chain(
     );
 
     open_patch(rt)?;
-    rt.update(|s, _| s.select(other.clone()));
+    rt.update(|s, tx| s.select(other.clone(), tx));
     wait(rt, |s| s.snapshot.selected.as_ref() == Some(other))?;
     select_report_command(rt, "open agent report", "review-agent-report")?;
     println!(
@@ -2922,7 +2922,7 @@ fn prove_report_browser_chain(
     );
 
     open_patch(rt)?;
-    rt.update(|s, _| s.select(other.clone()));
+    rt.update(|s, tx| s.select(other.clone(), tx));
     wait(rt, |s| s.snapshot.selected.as_ref() == Some(other))?;
     let (x, y) = crate::proof::terminal_link_point(rt, &url, true)?;
     rt.pointer_down(x, y);

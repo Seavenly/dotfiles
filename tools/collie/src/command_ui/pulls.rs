@@ -363,7 +363,7 @@ pub(super) fn preview_task(s: &mut State, target: Target, tx: &mut Tx) -> bool {
         return false;
     };
     if s.snapshot.selected.as_ref() != Some(&target) {
-        s.select(target.clone());
+        s.select(target.clone(), tx);
     }
     show_task_pr(s, target, &key, tx);
     true

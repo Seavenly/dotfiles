@@ -77,7 +77,7 @@ class CatalogRelay(socketserver.StreamRequestHandler):
                     delayed_replies[value["id"]] = "health"
                 version_seen = True
                 return True
-            if method == "block.event" and mode in ("resize-retry", "review-route-retry"):
+            if method == "block.event" and mode in ("resize-retry", "review-route-retry", "select-retry"):
                 (root / "input-held").touch()
                 deadline = time.monotonic() + 5
                 while (root / "catalog-fault").exists() and time.monotonic() < deadline:
@@ -178,6 +178,10 @@ def prove(binary, proof, root, mode):
             opened = rpc("session.create", payload)
             backup = (rpc("session.create", dict(payload, label="Other live fixture space"))
                       if mode in ("reconnect-catalog", "reconnect-empty") else None)
+            selections = [opened] + [
+                rpc("session.create", dict(payload, label=f"Selection fixture {index}"))
+                for index in (1, 2)
+            ] if mode == "select-retry" else None
             hidden = None
             if mode == "layer-input":
                 session = opened["session_id"]
@@ -210,6 +214,12 @@ def prove(binary, proof, root, mode):
                             "session": backup["session_id"],
                             "block": backup["initial_windows"][0]["block_ids"][0],
                         })
+                    if selections is not None:
+                        env["COLLIE_CATALOG_SELECTIONS"] = json.dumps([
+                            {"session": selection["session_id"],
+                             "block": selection["initial_windows"][0]["block_ids"][0]}
+                            for selection in selections
+                        ])
                     if hidden is not None:
                         env["COLLIE_CATALOG_HIDDEN_BLOCK"] = hidden
                     app = [binary, "--proof", proof]
@@ -287,6 +297,6 @@ if __name__ == "__main__":
     mode = sys.argv[3] if len(sys.argv) > 3 else "close"
     assert mode in ("close", "timeout", "mutation", "shell-focus", "split-input", "layer-input",
                     "startup-target", "startup-relocated", "live-relocated", "reconnect-catalog", "reconnect-empty",
-                    "resize-retry", "probe-input", "new-space-input", "new-window-input")
+                    "resize-retry", "probe-input", "new-space-input", "new-window-input", "select-retry")
     with tempfile.TemporaryDirectory(prefix="collie-catalog-recovery-") as directory:
         prove(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory), mode)

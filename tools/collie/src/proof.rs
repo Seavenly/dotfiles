@@ -379,6 +379,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         if mode == "resize-retry" {
             return prove_terminal_resize_retry(&mut rt, dir);
         }
+        if mode == "select-retry" {
+            return prove_terminal_selection_retry(&mut rt, dir);
+        }
         if matches!(mode.as_str(), "reconnect-catalog" | "reconnect-empty") {
             return prove_reconnecting_sidebar(&mut rt, dir, &mode);
         }
@@ -1423,6 +1426,89 @@ fn prove_terminal_resize_retry(rt: &mut Runtime<State>, dir: &Path) -> Result<()
     println!(
         "PASS a full Rex input queue retries the current terminal size {desired:?} after the queue drains"
     );
+    Ok(())
+}
+
+fn prove_terminal_selection_retry(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    use collie::backend::Target;
+    let [origin, skipped, wanted]: [Target; 3] =
+        serde_json::from_str(&std::env::var("COLLIE_CATALOG_SELECTIONS")?)?;
+    let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
+    let fault = root.join("catalog-fault");
+    let row_for = |target: &Target| format!("block/{}", target.block);
+    let attached = |s: &State, target: &Target| {
+        s.snapshot.frame.as_ref().is_some_and(|frame| {
+            frame.target == *target && frame.contents().contains("CATALOG_PTY_READY")
+        })
+    };
+    wait(rt, |s| s.snapshot.sessions.len() == 3)?;
+    tap(rt, &row_for(&origin))?;
+    wait(rt, |s| attached(s, &origin) && s.snapshot.interactive)?;
+    std::fs::write(&fault, "select-retry")?;
+    rt.key(Key::Text("x".into()).into());
+    wait(rt, |_| root.join("input-held").is_file())?;
+    let input = rt.state.terminal_interaction_revision;
+    for _ in 0..64 {
+        rt.key(Key::Text("x".into()).into());
+    }
+    step(rt);
+    ensure!(rt.state.terminal_interaction_revision == input + 64);
+    let epoch = rt.state.snapshot.connection_epoch;
+    tap(rt, &row_for(&skipped))?;
+    tap(rt, &row_for(&wanted))?;
+    ensure!(
+        rt.state.snapshot.selected.as_ref() == Some(&wanted)
+            && rt.state.snapshot.frame.is_none()
+            && focused(rt, "terminal"),
+        "The full queue lost the explicit visit to the latest selected terminal"
+    );
+    std::fs::remove_file(fault)?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while rt
+        .state
+        .worker
+        .as_ref()
+        .and_then(|worker| worker.reserve_for(epoch))
+        .is_none()
+    {
+        ensure!(
+            Instant::now() < deadline,
+            "The Rex queue did not start draining"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // Dispatch input before polling the deferred selection, with queue space
+    // now available but neither target ready to receive any new keys.
+    rt.paste("MUST_NOT_REACH_ANY_TERMINAL");
+    rt.key(Key::Text("Z".into()).into());
+    rt.frame(0.0);
+    ensure!(rt.state.terminal_interaction_revision == input + 64);
+    wait(rt, |s| {
+        attached(s, &wanted) && s.snapshot.connection_epoch == epoch
+    })
+    .context("The chosen terminal should attach when the same queue drains")?;
+    rt.paste("EXACT_NEW_TERMINAL");
+    wait(rt, |s| {
+        s.snapshot.frame.as_ref().is_some_and(|frame| {
+            frame.target == wanted
+                && frame.contents().contains("EXACT_NEW_TERMINAL")
+                && !frame.contents().contains("MUST_NOT_REACH_ANY_TERMINAL")
+        })
+    })?;
+    screenshot(rt, &dir.join("terminal-selection-after-backpressure.png"))?;
+    for (target, expected) in [(&origin, 65), (&skipped, 0)] {
+        tap(rt, &row_for(target))?;
+        wait(rt, |s| attached(s, target))?;
+        let output = rt.state.snapshot.frame.as_ref().unwrap().contents();
+        ensure!(
+            output.matches('x').count() == expected
+                && !output.contains("EXACT_NEW_TERMINAL")
+                && !output.contains("MUST_NOT_REACH_ANY_TERMINAL")
+                && !output.contains('Z'),
+            "The queued input, ignored paste, or new input landed in the wrong terminal"
+        );
+    }
+    println!("PASS a full Rex queue retains the latest terminal visit and all 65 accepted inputs");
     Ok(())
 }
 

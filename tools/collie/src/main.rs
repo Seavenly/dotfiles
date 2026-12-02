@@ -39,6 +39,15 @@ enum TerminalResize {
     RetryAfter(Instant),
 }
 
+const SELECTION_PENDING_STATUS: &str = "Rex is busy. Switching terminals when ready…";
+
+#[derive(Clone, Copy)]
+struct SelectionVisit {
+    epoch: u64,
+    request: u64,
+    retry_at: Option<Instant>,
+}
+
 pub struct State {
     profile: Option<String>,
     snapshot: Snapshot,
@@ -46,7 +55,7 @@ pub struct State {
     revision: u64,
     selection_request: u64,
     terminal_interaction_revision: u64,
-    selecting: Option<(u64, u64)>,
+    selecting: Option<SelectionVisit>,
     focused_input: Option<(u64, u64)>,
     hq_worker: Option<hq::Worker>,
     bundle: Option<bundle::Bundle>,
@@ -352,15 +361,27 @@ impl State {
         false
     }
 
-    fn select(&mut self, target: Target) {
+    fn select(&mut self, target: Target, tx: &mut Tx) {
         let request = self.selection_request.wrapping_add(1);
+        let epoch = self.snapshot.connection_epoch;
         // Finish a held pointer gesture in its original lane before queuing the switch.
         self.terminal_drag = None;
-        if !self.send(Command::Select(target.clone(), request)) {
+        let retry_at = if self.send(Command::Select(target.clone(), request)) {
+            None
+        } else if matches!(self.snapshot.connection, Connection::Online(_))
+            && let Some(at) = self.schedule_rex_retry(tx)
+        {
+            self.notice = SELECTION_PENDING_STATUS.into();
+            Some(at)
+        } else {
             return;
-        }
+        };
         self.selection_request = request;
-        self.selecting = Some((self.snapshot.connection_epoch, request));
+        self.selecting = Some(SelectionVisit {
+            epoch,
+            request,
+            retry_at,
+        });
         self.focused_input = None;
         self.confirm_close = None;
         self.link_draft = None;
@@ -383,15 +404,43 @@ impl State {
         self.snapshot.terminal_error = None;
     }
 
+    fn retry_terminal_selection(&mut self, tx: &mut Tx) -> bool {
+        let Some(mut visit) = self.selecting.filter(|visit| {
+            visit.epoch == self.snapshot.connection_epoch
+                && visit.retry_at.is_some_and(|at| Instant::now() >= at)
+        }) else {
+            return false;
+        };
+        let Some(target) = self.snapshot.selected.clone() else {
+            return false;
+        };
+        let notice = self.notice.clone();
+        if self.send(Command::Select(target, visit.request)) {
+            visit.retry_at = None;
+            self.selecting = Some(visit);
+        } else if let Some(at) = self.schedule_rex_retry(tx) {
+            visit.retry_at = Some(at);
+            self.selecting = Some(visit);
+            self.notice.clone_from(&notice);
+        } else {
+            self.selecting = None;
+            self.focused_input = None;
+        }
+        self.notice != notice
+    }
+
     fn preserve_pending_selection(&mut self, next: &mut Snapshot) {
-        let Some((epoch, request)) = self.selecting else {
+        let Some(visit) = self.selecting else {
             return;
         };
-        if next.connection_epoch != epoch
-            || next.selection_ack == request
+        if next.connection_epoch != visit.epoch
+            || next.selection_ack == visit.request
             || !matches!(next.connection, Connection::Online(_))
         {
             self.selecting = None;
+            if self.notice == SELECTION_PENDING_STATUS {
+                self.notice.clear();
+            }
         } else {
             // Catalog and review changes can arrive before the selection reaches
             // Rex. Keep the old terminal out of the input path until the ack.
@@ -784,16 +833,16 @@ impl State {
         }
     }
 
-    fn show_terminal_content(&mut self, target: &Target) -> bool {
+    fn show_terminal_content(&mut self, target: &Target, tx: &mut Tx) -> bool {
         self.hide_report();
         if self.snapshot.selected.as_ref() != Some(target) {
-            self.select(target.clone());
+            self.select(target.clone(), tx);
         }
         self.snapshot.selected.as_ref() == Some(target)
     }
 
     fn preview_terminal(&mut self, target: &Target, tx: &mut Tx) -> bool {
-        if !self.show_terminal_content(target) {
+        if !self.show_terminal_content(target, tx) {
             return false;
         }
         tx.scroll_into_view(command_ui::tabs::key_for(self, target));
@@ -804,7 +853,7 @@ impl State {
         if command_ui::split::layers::restore_terminal(self, target, tx) {
             return;
         }
-        if !self.show_terminal_content(target) {
+        if !self.show_terminal_content(target, tx) {
             return;
         }
         if self.snapshot.frame.is_some() {
@@ -1774,6 +1823,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         }
         changed = true;
     }
+    changed |= s.retry_terminal_selection(tx);
     changed |= s.fit_terminal(tx);
     changed |= terminal::search::poll(s);
     changed |= poll_bundle_tunnel(s, tx);
