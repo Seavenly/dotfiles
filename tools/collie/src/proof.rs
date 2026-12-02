@@ -373,6 +373,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         if mode == "layer-input" {
             return prove_restore_focus_after_input(&mut rt, dir);
         }
+        if mode == "resize-retry" {
+            return prove_terminal_resize_retry(&mut rt, dir);
+        }
         if matches!(mode.as_str(), "reconnect-catalog" | "reconnect-empty") {
             return prove_reconnecting_sidebar(&mut rt, dir, &mode);
         }
@@ -1327,6 +1330,73 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
     })?;
     println!(
         "PASS Rex reconnect keeps known rows visible and enables selection when metadata returns"
+    );
+    Ok(())
+}
+
+fn prove_terminal_resize_retry(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let root = PathBuf::from(std::env::var_os("COLLIE_CATALOG_ROOT").context("Rex relay root")?);
+    let fault = root.join("catalog-fault");
+    wait(rt, |s| {
+        s.snapshot.selected.is_some() && s.snapshot.frame.is_some()
+    })?;
+    let target = rt
+        .state
+        .snapshot
+        .selected
+        .clone()
+        .context("Selected fixture terminal")?;
+    tap(rt, "terminal")?;
+    wait(rt, |s| {
+        s.snapshot.interactive
+            && s.snapshot.frame.as_ref().is_some_and(|frame| {
+                frame.target == target && (frame.columns, frame.height()) == s.terminal_size
+            })
+    })?;
+    let original = rt.state.terminal_size;
+    std::fs::write(&fault, "resize-retry")?;
+    rt.key(Key::Text("x".into()).into());
+    wait(rt, |_| root.join("input-held").is_file())?;
+    let input = rt.state.terminal_interaction_revision;
+    for _ in 0..64 {
+        rt.key(Key::Text("x".into()).into());
+    }
+    step(rt);
+    ensure!(
+        rt.state.terminal_interaction_revision == input + 64,
+        "Fill the ordered command queue with actual key actions"
+    );
+    rt.set_viewport((1120.0, 710.0), 1.0);
+    for _ in 0..5 {
+        step(rt);
+    }
+    let intermediate = rt.state.terminal_size;
+    ensure!(
+        intermediate != original && rt.state.notice.starts_with("Action was not sent"),
+        "Resize must encounter a full queue before releasing transport: {}",
+        rt.state.notice
+    );
+    rt.set_viewport((1040.0, 640.0), 1.0);
+    for _ in 0..5 {
+        step(rt);
+    }
+    let desired = rt.state.terminal_size;
+    ensure!(desired != intermediate && desired != original);
+    std::fs::remove_file(fault)?;
+    wait(rt, |s| {
+        s.snapshot.frame.as_ref().is_some_and(|frame| {
+            frame.target == target
+                && (frame.columns, frame.height()) == desired
+                && frame.contents().matches('x').count() == 65
+        })
+    })
+    .context(
+        "The same terminal should echo every key and reach the latest grid without another resize",
+    )?;
+    ensure!(focused(rt, "terminal") && rt.state.terminal_interaction_revision == input + 64);
+    screenshot(rt, &dir.join("terminal-resize-after-backpressure.png"))?;
+    println!(
+        "PASS a full Rex input queue retries the current terminal size {desired:?} after the queue drains"
     );
     Ok(())
 }

@@ -96,7 +96,7 @@ pub(super) fn status_button(s: &State, compact: bool, icon_only: bool) -> El {
 }
 
 pub(super) fn reconnect(s: &mut State, _: &mut Tx) {
-    s.last_resize = None;
+    s.terminal_resize = None;
     if let Some(tunnel) = &mut s.bundle_tunnel {
         tunnel.retry_now();
     }

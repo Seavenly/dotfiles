@@ -363,6 +363,10 @@ impl Worker {
         Some(ReservedCommand { epoch, slot })
     }
 
+    pub fn accepting_commands(&self) -> bool {
+        !self.tx.is_closed()
+    }
+
     pub fn snapshot(&self, last: u64) -> Option<(u64, Snapshot)> {
         let value = self.shared.lock().unwrap();
         (value.0 != last).then(|| value.clone())

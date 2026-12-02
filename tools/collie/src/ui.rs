@@ -535,7 +535,8 @@ fn work_column(
                         rows,
                         selection: s.snapshot.selection_ack,
                     }) {
-                        s.last_resize = Some((take.clone(), cols, rows));
+                        s.terminal_resize =
+                            Some(crate::TerminalResize::Queued(take.clone(), cols, rows));
                     }
                     tx.focus("terminal", false);
                 })

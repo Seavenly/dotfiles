@@ -147,7 +147,7 @@ pub(crate) fn font_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if let Some((width, height)) = s.terminal_bounds {
             let cells = CellSize::for_font(requested);
             s.terminal_size = cells.fit(width, height, PADDING);
-            s.fit_terminal();
+            s.fit_terminal(tx);
         }
         reveal_cursor(s, tx);
         crate::command_ui::navigation::set_feedback(s, format!("Terminal text {requested} pt"), tx);
@@ -212,7 +212,7 @@ pub fn view(s: &State) -> El {
         .on_layout_tx(move |s: &mut State, [_, _, w, h], tx| {
             s.terminal_bounds = Some((w, h));
             s.terminal_size = cells.fit(w, h, PADDING);
-            if !s.fit_terminal() {
+            if !s.fit_terminal(tx) {
                 tx.live_only();
             }
             reveal_cursor(s, tx);

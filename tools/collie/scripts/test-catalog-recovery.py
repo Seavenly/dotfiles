@@ -62,12 +62,18 @@ class CatalogRelay(socketserver.StreamRequestHandler):
 
         def allow_request(value):
             method = value.get("method")
-            if method not in ("session.list", "session.set_label", "session.new_split", "session.set_layer_state"):
+            if method not in ("session.list", "session.set_label", "session.new_split",
+                              "session.set_layer_state", "block.event"):
                 return True
             try:
                 mode = (root / "catalog-fault").read_text().strip()
             except FileNotFoundError:
                 return True
+            if method == "block.event" and mode == "resize-retry":
+                (root / "input-held").touch()
+                deadline = time.monotonic() + 5
+                while (root / "catalog-fault").exists() and time.monotonic() < deadline:
+                    time.sleep(.01)
             if method == "session.list" and mode in ("close", "timeout"):
                 (root / "catalog-interrupted").touch()
                 return None if mode == "close" else False
@@ -269,6 +275,7 @@ def prove(binary, proof, root, mode):
 if __name__ == "__main__":
     mode = sys.argv[3] if len(sys.argv) > 3 else "close"
     assert mode in ("close", "timeout", "mutation", "shell-focus", "split-input", "layer-input",
-                    "startup-target", "startup-relocated", "live-relocated", "reconnect-catalog", "reconnect-empty")
+                    "startup-target", "startup-relocated", "live-relocated", "reconnect-catalog", "reconnect-empty",
+                    "resize-retry")
     with tempfile.TemporaryDirectory(prefix="collie-catalog-recovery-") as directory:
         prove(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory), mode)

@@ -28,8 +28,16 @@ use collie::{
     worker::{Command, Connection, ShellDirectory, ShellPlace, Snapshot, Worker},
 };
 use rune::{AppSpec, TextEdit, Tx, Waker};
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::sync::oneshot::{self, error::TryRecvError};
+
+enum TerminalResize {
+    Queued(Target, u16, u16),
+    RetryAfter(Instant),
+}
 
 pub struct State {
     profile: Option<String>,
@@ -95,7 +103,7 @@ pub struct State {
     toast_ids: Vec<String>,
     #[cfg(target_os = "macos")]
     desktop_alerts: notifications::desktop::View,
-    last_resize: Option<(Target, u16, u16)>,
+    terminal_resize: Option<TerminalResize>,
     terminal_size: (u16, u16),
     terminal_bounds: Option<(f32, f32)>,
     grids: terminal::Grids,
@@ -265,30 +273,42 @@ impl LaunchDraft {
 impl State {
     // The next Rex frame carries the new grid. Only a changed connection
     // notice needs an immediate redraw from the layout handler.
-    fn fit_terminal(&mut self) -> bool {
+    fn fit_terminal(&mut self, tx: &mut Tx) -> bool {
         // Review sizes the terminal while it shows it; Command fits it again when it returns.
         if self.review_shows_selected_terminal() {
             return false;
         }
-        if self.snapshot.interactive
-            && !command_ui::split::dragging_pane_layout(self)
-            && let Some(target) = self.snapshot.selected.as_ref()
-        {
-            let (cols, rows) = self.terminal_size;
-            let unchanged = self
-                .last_resize
-                .as_ref()
-                .is_some_and(|(last, width, height)| {
+        let Some(target) = self.snapshot.selected.as_ref().filter(|_| {
+            self.snapshot.interactive && !command_ui::split::dragging_pane_layout(self)
+        }) else {
+            return false;
+        };
+        let (cols, rows) = self.terminal_size;
+        if self
+            .terminal_resize
+            .as_ref()
+            .is_some_and(|status| match status {
+                TerminalResize::Queued(last, width, height) => {
                     last == target && (*width, *height) == (cols, rows)
-                });
-            if !unchanged {
-                let target = target.clone();
-                let had_notice = !self.notice.is_empty();
-                self.last_resize = Some((target.clone(), cols, rows));
-                return !self.send(Command::Resize(target, cols, rows)) || had_notice;
-            }
+                }
+                TerminalResize::RetryAfter(at) => Instant::now() < *at,
+            })
+        {
+            return false;
         }
-        false
+        let target = target.clone();
+        let notice = self.notice.clone();
+        self.terminal_resize = if self.send(Command::Resize(target.clone(), cols, rows)) {
+            Some(TerminalResize::Queued(target, cols, rows))
+        } else if self.worker.as_ref().is_some_and(Worker::accepting_commands) {
+            let delay = Duration::from_millis(40);
+            let retry_at = Instant::now() + delay;
+            tx.wake_after(delay);
+            Some(TerminalResize::RetryAfter(retry_at))
+        } else {
+            None
+        };
+        self.notice != notice
     }
     fn record_terminal_interaction(&mut self) {
         self.terminal_interaction_revision = self.terminal_interaction_revision.wrapping_add(1);
@@ -341,7 +361,7 @@ impl State {
         self.link_draft = None;
         command_ui::terminal_tools::reset(self);
         self.dismiss_wait(false);
-        self.last_resize = None;
+        self.terminal_resize = None;
         self.scroll_points = 0.0;
         self.follow_terminal_cursor = true;
         self.terminal_copy = None;
@@ -1422,7 +1442,7 @@ fn init() -> State {
         toast_ids: Vec::new(),
         #[cfg(target_os = "macos")]
         desktop_alerts: notifications::desktop::View::default(),
-        last_resize: None,
+        terminal_resize: None,
         terminal_size: (96, 30),
         terminal_bounds: None,
         grids: terminal::Grids::default(),
@@ -1677,7 +1697,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
                 }
                 command_ui::leader::cancel(s);
             }
-            s.last_resize = None;
+            s.terminal_resize = None;
             s.focused_input = None;
             s.confirm_close = None;
             command_ui::terminal_tools::reset(s);
@@ -1689,7 +1709,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
             terminal::search::reset(s);
         }
         if !snapshot.interactive {
-            s.last_resize = None;
+            s.terminal_resize = None;
         }
         let cursor_rect = |current: &Snapshot| {
             current
@@ -1736,7 +1756,6 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
             }
             command_ui::CommandView::remember_target(s, target);
         }
-        s.fit_terminal();
         s.restore_focus_after_close(tx);
         if cursor_changed {
             terminal::reveal_cursor(s, tx);
@@ -1750,6 +1769,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         }
         changed = true;
     }
+    changed |= s.fit_terminal(tx);
     changed |= terminal::search::poll(s);
     changed |= poll_bundle_tunnel(s, tx);
     if let Some(update) = s.hq_worker.as_ref().and_then(hq::Worker::take_update) {

@@ -321,7 +321,7 @@ impl State {
         let sent = if self.review_shows_selected_terminal() {
             // Command, hidden behind Review, holds this terminal: size it through Command's
             // connection, and Command fits it to its own grid again when it shows.
-            self.last_resize = None;
+            self.terminal_resize = None;
             self.send(Command::RequestTerminalSize(
                 visit.target,
                 size.0,
