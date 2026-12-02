@@ -10387,6 +10387,27 @@ fn prove_attention_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> 
             .as_ref()
             .is_some_and(|frame| frame.target == fixture.keep)
     })?;
+    if std::env::var_os("COLLIE_TEST_COMMAND_TIMINGS").is_some() {
+        for inspector in [true, false] {
+            ensure!(rt.state.command.inspector() == inspector);
+            let commits = rt.stats.commits;
+            let mut times = Vec::with_capacity(40);
+            for _ in 0..40 {
+                let start = Instant::now();
+                rt.update(|_, _| {});
+                rt.frame(0.0);
+                times.push(start.elapsed().as_micros());
+            }
+            ensure!(rt.stats.commits >= commits + 40);
+            times.sort_unstable();
+            println!(
+                "Command with {} visible tasks, inspector={inspector}: median {} us, p95 {} us",
+                fixture.count, times[20], times[37]
+            );
+            rt.key(app_chord('i'));
+            step(rt);
+        }
+    }
     let mounted = |rt: &Runtime<State>, prefix: &str| {
         rt.elements()
             .iter()
@@ -10404,9 +10425,23 @@ fn prove_attention_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> 
     screenshot(rt, &dir.join("activity-first-question-page.png"))?;
     let focus_last = |rt: &mut Runtime<State>| -> Result<()> {
         select_inspector_panel(rt, "inspector-activity")?;
-        rt.key(Key::Up.into());
-        for _ in 0..12 {
-            step(rt);
+        let mut visited = Vec::new();
+        // Activity ends with the selected task's footer links. Walk backward
+        // through those links to the last wait, which starts offscreen.
+        for _ in 0..10 {
+            rt.key(Key::Up.into());
+            for _ in 0..12 {
+                step(rt);
+            }
+            let key = rt
+                .elements()
+                .into_iter()
+                .find(|node| node.focused)
+                .and_then(|node| node.key);
+            if key.as_deref() == Some(last.as_str()) {
+                break;
+            }
+            visited.push(key);
         }
         visible_controls(rt, &[&last])?;
         ensure!(
@@ -10414,7 +10449,7 @@ fn prove_attention_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> 
                 .iter()
                 .any(|el| el.focused && el.key.as_deref() == Some(last.as_str()))
                 && rt.state.snapshot.selected.as_ref() == Some(&fixture.keep),
-            "Activity should focus the exact offscreen wait while leaving the terminal selected"
+            "Activity should focus the exact offscreen wait while leaving the terminal selected. Visited {visited:?}"
         );
         Ok(())
     };
@@ -10438,10 +10473,37 @@ fn prove_attention_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> 
             .as_ref()
             .is_some_and(|frame| frame.target == fixture.last)
     })?;
+    for (by_space, name) in [(false, "status"), (true, "space")] {
+        if by_space {
+            tap_sidebar_option(rt, "group-agents")?;
+        }
+        ensure!(
+            rt.elements()
+                .iter()
+                .any(|node| node.key.as_deref().is_some_and(|key| {
+                    key.strip_prefix("agent-group/")
+                        .is_some_and(|id| id.starts_with("session:") == by_space)
+                })),
+            "The grouped sidebar should show {name} headings"
+        );
+        let handle = rt
+            .find("resize-sidebar")
+            .context("Command sidebar divider")?;
+        drag_terminal(rt, handle, (handle.0 - 180.0, handle.1));
+        visible_controls(rt, &["expand-sidebar", "command-agents-pane"])?;
+        ensure!(rt.state.snapshot.selected.as_ref() == Some(&fixture.last));
+        screenshot(rt, &dir.join(format!("activity-large-compact-{name}.png")))?;
+        tap(rt, "expand-sidebar")?;
+        ensure!(rt.find("expand-sidebar").is_none());
+        ensure!(rt.state.snapshot.selected.as_ref() == Some(&fixture.last));
+    }
     println!(
         "PASS Activity mounted {questions}/{} questions and {waits}/{} waits, scoped to the live task and opened the exact last wait",
         fixture.count,
         fixture.count + 2
+    );
+    println!(
+        "PASS large full and compact Command sidebars group by space or status without moving the active terminal"
     );
     Ok(())
 }

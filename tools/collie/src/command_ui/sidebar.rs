@@ -382,7 +382,7 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>) -> Option<El> {
     let mut agents = col().w_full().gap(2.0);
     for (index, section) in sections.into_iter().enumerate() {
         if index > 0 {
-            agents = agents.child(divider());
+            agents = agents.child(divider().key(format!("agent-group-gap/{}", section.id)));
         }
         if section.foldable {
             let caption = if section.folded {

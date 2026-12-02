@@ -820,6 +820,7 @@ pub(crate) struct Catalog<'a> {
 }
 
 struct AgentSection<'a> {
+    id: &'a str,
     title: &'a str,
     tone: &'static str,
     needs_attention: usize,
@@ -1050,6 +1051,7 @@ impl<'a> Catalog<'a> {
                         .filter(|tab| tab.group == Some(Group::NeedsYou))
                         .count();
                     Some(AgentSection {
+                        id: &space.session_id,
                         title: &space.label,
                         tone: theme::MUTED,
                         needs_attention,
@@ -1080,6 +1082,7 @@ impl<'a> Catalog<'a> {
                     });
                     let foldable = group == Group::Settled;
                     Some(AgentSection {
+                        id: group.name(),
                         title: group.name(),
                         tone: group.tone(),
                         needs_attention: 0,
@@ -1451,7 +1454,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
                 (total != needs).then_some(total),
                 section.tone,
             )
-            .key(format!("agent-group/{group}"))
+            .key(format!("agent-group/{}", section.id))
             .children((needs > 0).then(|| {
                 let verb = if needs == 1 { "needs" } else { "need" };
                 text(format!("{needs} {verb} you"))
@@ -1460,7 +1463,10 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
             }))
         };
         if group > 0 {
-            agents = agents.child(el().h(order::GROUP_GAP));
+            agents = agents.child(
+                el().key(format!("agent-group-gap/{}", section.id))
+                    .h(order::GROUP_GAP),
+            );
         }
         agents = agents.child(heading);
         if !section.folded {
