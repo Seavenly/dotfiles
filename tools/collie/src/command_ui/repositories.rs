@@ -626,7 +626,7 @@ fn candidate_row(s: &State, item: &Candidate, active: bool) -> El {
         }))
 }
 
-pub(crate) fn view(s: &State) -> Option<El> {
+pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     let repos = &s.command.repositories;
     let dialog = repos.dialog.as_ref()?;
     let results: Rc<[Candidate]> = candidates(s, &dialog.query.text).into();
@@ -685,7 +685,8 @@ pub(crate) fn view(s: &State) -> Option<El> {
     }
     let mut modal = col()
         .key("repo-picker")
-        .w(610.0)
+        .w((width - 24.0).clamp(0.0, 610.0))
+        .max_h((height - 24.0).max(0.0))
         .role("dialog")
         .label(if dialog.for_launch {
             "Choose the task repository"
@@ -741,6 +742,8 @@ pub(crate) fn view(s: &State) -> Option<El> {
                 } else {
                     12.0 + count.min(8) as f32 * (ROW_HEIGHT + ROW_GAP)
                 })
+                .min_h(0.0)
+                .shrink()
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })

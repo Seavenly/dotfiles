@@ -3535,6 +3535,34 @@ fn prove_repository_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
         &[&format!("repo-picker-result/{}", fixture.first_match)],
     )
     .context("Editing the filter after a deep scroll should reveal its first match")?;
+    laptop_scale(rt, true);
+    rt.set_viewport((510.0, 430.0), 1.0);
+    for _ in 0..4 {
+        step(rt);
+    }
+    ensure!(rt.zoom() == 1.25);
+    screenshot(rt, &dir.join("repo-picker-compact-125.png"))?;
+    let ([x, y, width, height], _) = rt
+        .presented("repo-picker")
+        .context("Compact repository picker")?;
+    let (viewport_width, viewport_height) = rt.window_viewport();
+    ensure!(
+        x >= 0.0
+            && y >= 0.0
+            && x + width <= viewport_width / rt.zoom() + 0.5
+            && y + height <= viewport_height / rt.zoom() + 0.5,
+        "The repository picker exceeds the window: {x}, {y}, {width}, {height}"
+    );
+    visible_controls(
+        rt,
+        &[
+            "repo-picker",
+            "repo-picker-input",
+            "repo-picker-close",
+            "repo-picker-refresh",
+        ],
+    )
+    .context("The repository picker and its controls should fit the compact viewport at 125%")?;
     rt.key(Key::Command('a').into());
     rt.key(Key::Backspace.into());
     step(rt);

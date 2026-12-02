@@ -829,7 +829,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::command_ui::finder_view(s, width))
         .children(crate::command_ui::palette::view(s, width, height))
         .children(crate::command_ui::launch::view(s, height))
-        .children(crate::command_ui::repositories::view(s))
+        .children(crate::command_ui::repositories::view(s, width, height))
         .children(crate::review_ui::files::view(s))
         .children(crate::review_ui::drafts::view(s, height))
         .children(crate::command_ui::rename::view(s))
