@@ -122,8 +122,10 @@ def file_revision(page):
     return blake2s(stamp.encode("ascii"), digest_size=12).hexdigest()
 
 
-def ready(root, db):
-    for row in db.execute("SELECT id, session, block FROM active_reports ORDER BY id"):
+def ready(root, db, *, agent=None):
+    owned = "WHERE agent = ?" if agent is not None else ""
+    parameters = (agent,) if agent is not None else ()
+    for row in db.execute(f"SELECT id, session, block FROM active_reports {owned} ORDER BY id", parameters):
         try:
             page = find(root, row["id"], "index.html").stat()
         except (OSError, ValueError, RuntimeError):

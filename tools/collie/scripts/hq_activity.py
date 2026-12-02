@@ -12,6 +12,34 @@ from hq_reply_questions import reply_lines, reply_questions
 REVIEW_COMMANDS = ("/review-flow", "/monitor-pr")
 
 
+# Inspector and the session handoff read the same sources and precedence.
+STANDING = """
+CASE
+    -- What the agent published itself, unless a turn brief is newer; then the
+    -- brief, unless the last reply is newer than it (its own brief is coming).
+    WHEN s.agent IS NOT NULL AND (b.agent IS NULL OR s.updated >= b.written) THEN json_object(
+        'summary', s.summary, 'decisions', json(s.decisions), 'updated', s.updated
+    )
+    WHEN b.agent IS NOT NULL AND (r.agent IS NULL OR b.written >= r.updated) THEN json_object(
+        'summary', b.standing, 'decisions', json(b.decisions), 'updated', b.written,
+        'source', 'brief'
+    )
+    WHEN s.agent IS NOT NULL THEN json_object(
+        'summary', s.summary, 'decisions', json(s.decisions), 'updated', s.updated
+    )
+    WHEN r.agent IS NOT NULL THEN json_object(
+        'summary', r.summary, 'decisions', json_array(), 'updated', r.updated, 'source', 'reply'
+    )
+    ELSE 'null'
+END
+"""
+STANDING_JOINS = """
+LEFT JOIN agent_standing s ON s.agent = a.id
+LEFT JOIN turn_briefs b ON b.agent = a.id
+LEFT JOIN agent_last_reply r ON r.agent = a.id
+"""
+
+
 def migrate(db):
     def has_changed_at():
         return any(row["name"] == "changed_at" for row in db.execute("PRAGMA table_info(agent_activity)"))

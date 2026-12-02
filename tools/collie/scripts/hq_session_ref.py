@@ -5,7 +5,9 @@ from datetime import datetime
 import json
 import re
 
+import hq_activity
 import hq_conversations
+import hq_reports
 import hq_task_links
 
 ID = re.compile(r"[0-9a-f]{32}")
@@ -34,18 +36,20 @@ def when(stamp):
     return datetime.fromtimestamp(stamp).astimezone().strftime("%Y-%m-%d %H:%M %Z") if stamp else None
 
 
-def describe(db, reference, epics=None):
+def describe(root, db, reference, epics=None):
     """What HQ knows about a session, as a JSON-ready dict. `epics` lists the epic records
     the session holds, when the caller can read them."""
     row = resolve(db, reference)
     agent = row["id"]
-    standing = db.execute("SELECT summary, decisions, updated FROM agent_standing WHERE agent = ?",
-                          (agent,)).fetchone()
+    standing = json.loads(db.execute(f"""
+        SELECT {hq_activity.STANDING} FROM agent_sessions a {hq_activity.STANDING_JOINS}
+        WHERE a.id = ?
+    """, (agent,)).fetchone()[0])
     reply = db.execute("SELECT summary, updated FROM agent_last_reply WHERE agent = ?", (agent,)).fetchone()
+    report = next(hq_reports.ready(root, db, agent=agent), None)
     wait = db.execute("""
-        SELECT note, until, pr, condition, link FROM waits WHERE agent = ? OR (agent IS NULL
-            AND session = ? AND block = ?) ORDER BY rowid DESC LIMIT 1
-    """, (agent, row["session"], row["block"])).fetchone()
+        SELECT note, until, pr, condition, link, result, watch_error FROM waits WHERE agent = ?
+    """, (agent,)).fetchone()
     questions = db.execute("""
         SELECT kind, body, created FROM active_questions
         WHERE agent = ? AND resolved IS NULL ORDER BY created
@@ -73,10 +77,10 @@ def describe(db, reference, epics=None):
             "SELECT pr FROM review_links WHERE agent = ? ORDER BY pr", (agent,))],
         "reviewing": row["review_pr"],
         "links": [{"title": link["title"], "url": link["url"]} for link in hq_task_links.of_agent(db, agent)],
+        "report": dict(report, url=hq_reports.terminal_url(report["id"])) if report else None,
         "wait": dict(wait, until=when(wait["until"])) if wait else None,
         "epics": epics or [],
-        "where_it_stands": dict(standing, decisions=json.loads(standing["decisions"]),
-                                updated=when(standing["updated"])) if standing else None,
+        "where_it_stands": dict(standing, updated=when(standing["updated"])) if standing else None,
         "last_reply": dict(reply, updated=when(reply["updated"])) if reply else None,
         "open_requests": [dict(question, created=when(question["created"])) for question in questions],
         "recent_notes": [dict(note, created=when(note["created"])) for note in notes],
@@ -97,12 +101,21 @@ def markdown(info):
         lines.append("- Pull requests: " + ", ".join(info["pull_requests"])
                      + (f" (reviewing {info['reviewing']})" if info["reviewing"] else ""))
     lines.extend(f"- Link: {link['title']} · {link['url']}" for link in info["links"])
+    if report := info["report"]:
+        lines.append(f"- Task report: {report['url']}")
     lines.extend(f"- Epic: {epic['key']} · {epic['title']}" for epic in info["epics"])
     if wait := info["wait"]:
-        until = wait["until"] or (f"PR {wait['pr']} ({wait['condition']})" if wait["pr"] else "cleared")
-        lines.append(f"- Waiting on: {wait['note']} · until {until}" + (f" · {wait['link']}" if wait["link"] else ""))
+        if wait["result"]:
+            status = f"- Wait complete: {wait['result']}"
+        else:
+            until = wait["until"] or (f"PR {wait['pr']} ({wait['condition']})" if wait["pr"] else "cleared")
+            status = f"- Waiting on: {wait['note']} · until {until}"
+        lines.append(status + (f" · {wait['link']}" if wait["link"] else ""))
+        if wait["watch_error"]:
+            lines.append(f"- Wait monitor: {wait['watch_error']}")
     if standing := info["where_it_stands"]:
-        lines += ["", f"## Where it stands ({standing['updated']})", "", standing["summary"]]
+        heading = "Last reply" if standing.get("source") == "reply" else "Where it stands"
+        lines += ["", f"## {heading} ({standing['updated']})", "", standing["summary"]]
         lines.extend(f"- Decided: {decision}" for decision in standing["decisions"])
     elif reply := info["last_reply"]:
         lines += ["", f"## Last reply ({reply['updated']})", "", reply["summary"]]

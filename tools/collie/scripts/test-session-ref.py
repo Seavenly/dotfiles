@@ -5,12 +5,15 @@ from pathlib import Path
 import runpy
 import sys
 import tempfile
+from types import SimpleNamespace
 
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 host = runpy.run_path(str(SCRIPTS / "hq-host.py"), run_name="hq_host")
 import hq_session_ref as ref  # noqa: E402
+import hq_reports  # noqa: E402
 import hq_task_links  # noqa: E402
+import hq_wait  # noqa: E402
 
 
 def main():
@@ -49,7 +52,7 @@ def main():
                 raise AssertionError("an ambiguous prefix resolved")
             print("PASS a reference resolves by session ID, prefix or conversation, and refuses an ambiguous one")
 
-            info = ref.describe(db, first, epics=[{"key": "EPIC-1", "title": "Cache work"}])
+            info = ref.describe(root, db, first, epics=[{"key": "EPIC-1", "title": "Cache work"}])
             assert info["reference"] == f"collie-hq session {first}" and info["state"] == "live"
             assert info["pull_requests"] == ["owner/app#12"] and info["links"][0]["title"] == "Thread"
             assert info["wait"]["note"] == "API sign-off" and info["wait"]["until"] is None
@@ -61,6 +64,40 @@ def main():
                              "Decided: Kept the old key format."):
                 assert expected in text, (expected, text)
             print("PASS a session's description gives its conversation, PRs, links, epic, wait and standing")
+
+            brief_agent = "ab12cd" + "2" * 26
+            db.execute("""
+                INSERT INTO turn_briefs (agent, reply, revision, standing, decisions, asks, written)
+                VALUES (?, 'reply-3', 3, 'Ready for QA.', '["Retained compatibility."]', '[]', 1764600001)
+            """, (brief_agent,))
+            attention, _ = host["agent_attention"](db, SimpleNamespace(current=lambda **_: ()),
+                                                   1764600001, live=True)
+            app = next(agent for agent in attention if agent["id"] == brief_agent)["standing"]
+            info = ref.describe(root, db, brief_agent)
+            assert app["summary"] == "Ready for QA." and app["source"] == "brief"
+            assert info["where_it_stands"]["summary"] == app["summary"], info
+            assert info["where_it_stands"]["decisions"] == app["decisions"], info
+            assert info["where_it_stands"]["source"] == "brief", info
+            db.execute("INSERT INTO agent_last_reply VALUES (?, 'QA passed.', 1764600002)", (brief_agent,))
+            info = ref.describe(root, db, brief_agent)
+            assert info["where_it_stands"]["summary"] == "QA passed.", info
+            assert "## Last reply" in ref.markdown(info)
+            print("PASS the CLI and Inspector both show the current brief and decisions")
+
+        address = ("session:s", f"block:{first[:6]}")
+        with host["open_db"](root) as db:
+            unpublished = hq_reports.directory(root, db, address)
+            assert ref.describe(root, db, first)["report"] is None
+            (unpublished / "index.html").write_text("<p>The QA checklist</p>")
+            waiting = db.execute("SELECT id FROM waits WHERE agent = ?", (first,)).fetchone()
+            hq_wait.complete(db, waiting, ("QA approved the change", "success"), 1764600003)
+            info = ref.describe(root, db, first)
+            assert info["report"]["url"] == hq_reports.terminal_url(unpublished.name), info
+            assert info["wait"]["result"] == "QA approved the change", info
+            assert "- Wait complete: QA approved the change" in ref.markdown(info)
+            assert "- Task report: collie://report/" in ref.markdown(info)
+            assert ref.describe(root, db, brief_agent)["report"] is None
+            print("PASS the session handoff links its published report and reports a completed wait")
 
 
 if __name__ == "__main__":

@@ -2547,24 +2547,7 @@ def agent_attention(db, inventory, now, *, live=False, archive=False, before=Non
                     JOIN review_links l ON l.pr = t.pr AND l.agent = t.agent
                     WHERE t.agent = a.id ORDER BY t.opened DESC LIMIT 1)
             END AS review_pr,
-            CASE
-                -- What the agent published itself, unless a turn brief is newer; then the
-                -- brief, unless the last reply is newer than it (its own brief is coming).
-                WHEN s.agent IS NOT NULL AND (b.agent IS NULL OR s.updated >= b.written) THEN json_object(
-                    'summary', s.summary, 'decisions', json(s.decisions), 'updated', s.updated
-                )
-                WHEN b.agent IS NOT NULL AND (r.agent IS NULL OR b.written >= r.updated) THEN json_object(
-                    'summary', b.standing, 'decisions', json(b.decisions), 'updated', b.written,
-                    'source', 'brief'
-                )
-                WHEN s.agent IS NOT NULL THEN json_object(
-                    'summary', s.summary, 'decisions', json(s.decisions), 'updated', s.updated
-                )
-                WHEN r.agent IS NOT NULL THEN json_object(
-                    'summary', r.summary, 'decisions', json_array(), 'updated', r.updated, 'source', 'reply'
-                )
-                ELSE 'null'
-            END AS standing,
+            {hq_activity.STANDING} AS standing,
             CASE WHEN a.archived_at IS NULL THEN (
                 SELECT json_group_array(json_object('id', id, 'kind', kind, 'body', body, 'created', created))
                 FROM (
@@ -2587,9 +2570,7 @@ def agent_attention(db, inventory, now, *, live=False, archive=False, before=Non
                 )
             ) ELSE '[]' END AS closed_requests
         FROM agent_sessions a LEFT JOIN agent_activity p ON p.agent = a.id
-        LEFT JOIN agent_standing s ON s.agent = a.id
-        LEFT JOIN turn_briefs b ON b.agent = a.id
-        LEFT JOIN agent_last_reply r ON r.agent = a.id
+        {hq_activity.STANDING_JOINS}
         {selection}
     """, params).fetchall()
     next_page = None
@@ -3628,7 +3609,7 @@ def main():
             items = hq_dismissals.listed(db, limit=max(1, min(args.limit, hq_dismissals.LIMIT)), origin=args.source)
             print(json.dumps(items, indent=2, ensure_ascii=False) if args.json_output else hq_dismissals.markdown(items))
         elif args.command == "session":
-            info = hq_session_ref.describe(db, args.reference, epics=held_epics(db, args.reference))
+            info = hq_session_ref.describe(root, db, args.reference, epics=held_epics(db, args.reference))
             print(json.dumps(info, indent=2) if args.json_output else hq_session_ref.markdown(info))
         elif args.command in ("link", "links"):
             agent = (tracked_agent(db, args.conversation) if args.conversation
