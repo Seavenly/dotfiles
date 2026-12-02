@@ -879,6 +879,7 @@ fn workspace_tabs(s: &State, compact: bool) -> El {
                 (None, false) => title.to_owned(),
             })
             .focusable(true)
+            .press_on_return()
             .on_press_tx(crate::journal::press("workspace-tab", action))
             .h(WORKSPACE_TAB_HEIGHT)
             .radius(4.0)

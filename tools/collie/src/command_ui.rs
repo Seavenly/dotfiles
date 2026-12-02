@@ -1263,6 +1263,7 @@ pub(crate) fn panel_button(s: &State, pane: pane_sizes::Pane) -> El {
     let button = chrome_button(key, "", false, move |s, tx| {
         pane_sizes::toggle(s, pane, tx);
     })
+    .press_on_return()
     .label(&label)
     .help(label)
     .expanded(shown);
@@ -1691,6 +1692,7 @@ pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
 
 pub(crate) fn finder_button() -> El {
     chrome_button("show-finder", "", false, finder::toggle)
+        .press_on_return()
         .label("Find tasks or terminals")
         .help("Find tasks or terminals")
         .shortcut_hint(format!("{}K", navigation::PRIMARY))

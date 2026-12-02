@@ -1907,16 +1907,76 @@ fn prove_hq_reads(rt: &mut Runtime<State>, dir: &Path, gate: &Path) -> Result<()
     let connected = controls(rt);
     // Selecting a workspace restyles its tab but never resizes it, so no tab moves.
     for key in ["show-today", "show-review", "show-epic"] {
-        tap(rt, key)?;
+        return_on(rt, key)?;
+        ensure!(
+            match key {
+                "show-today" => rt.state.today.open,
+                "show-review" => rt.state.review.open,
+                _ => rt.state.epic.open,
+            },
+            "Return should open the focused workspace tab {key}"
+        );
         ensure!(
             controls(rt)[..3] == connected[..3],
             "Selecting {key} moved the workspace tabs"
         );
     }
-    tap(rt, "workspace-command")?;
+    return_on(rt, "workspace-command")?;
     ensure!(
-        controls(rt) == connected,
+        controls(rt) == connected && crate::command_ui::showing_shell_workspace(&rt.state),
         "Returning to Command moved the workspace controls"
+    );
+    let input = rt.state.terminal_interaction_revision;
+    for (button, field) in [
+        ("show-finder", "finder-input"),
+        ("show-shortcuts", "shortcut-filter"),
+    ] {
+        return_on(rt, button)?;
+        ensure!(
+            focused(rt, field),
+            "Return on {button} should focus {field}"
+        );
+        rt.key(Key::Escape.into());
+        step(rt);
+        ensure!(rt.find(field).is_none());
+    }
+    for key in ["toggle-sidebar", "toggle-inspector"] {
+        let before = (
+            rt.state.command.sidebar_visible(),
+            rt.state.command.inspector(),
+        );
+        return_on(rt, key)?;
+        ensure!(
+            before
+                != (
+                    rt.state.command.sidebar_visible(),
+                    rt.state.command.inspector()
+                )
+        );
+        return_on(rt, key)?;
+        ensure!(
+            before
+                == (
+                    rt.state.command.sidebar_visible(),
+                    rt.state.command.inspector()
+                )
+        );
+    }
+    let mut panels = app_chord('\\');
+    panels.mods.alt = true;
+    rt.key(panels);
+    step(rt);
+    ensure!(crate::command_ui::pane_sizes::side_panels_hidden(&rt.state));
+    return_on(rt, "show-command-panels")?;
+    ensure!(!crate::command_ui::pane_sizes::side_panels_hidden(
+        &rt.state
+    ));
+    ensure!(
+        rt.state.terminal_interaction_revision == input
+            && rt.state.snapshot.selected.as_ref() == Some(&terminal)
+    );
+    println!(
+        "PASS Return activates workspace tabs, Finder, Shortcuts and panels without moving or typing in the terminal"
     );
     for _ in 0..3 {
         std::fs::write(gate, "once")?;

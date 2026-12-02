@@ -165,6 +165,7 @@ pub(crate) fn toggle_focus(s: &mut State, tx: &mut Tx) {
 
 pub(crate) fn restore_button() -> El {
     chrome_button(RESTORE_PANELS, "Show panels", true, toggle_focus)
+        .press_on_return()
         .help("Restore the Spaces and Agents sidebar and inspector layout")
 }
 

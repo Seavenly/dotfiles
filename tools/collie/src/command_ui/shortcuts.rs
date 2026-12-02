@@ -85,6 +85,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
 
 pub(crate) fn toolbar_button() -> El {
     chrome_button(TRIGGER, "?", false, toggle)
+        .press_on_return()
         .label("Keyboard shortcuts")
         .shortcut_hint(format!("{PRIMARY}/"))
 }
