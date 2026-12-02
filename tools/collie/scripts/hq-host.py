@@ -52,6 +52,7 @@ import hq_wait
 import hq_notifications
 import hq_repos
 import hq_reports
+import hq_schema
 import hq_today
 import hq_conversations
 import hq_dismissals
@@ -85,8 +86,13 @@ def open_db(root):
 
 
 def initialize_db(connection):
+    if connection.execute("PRAGMA user_version").fetchone()[0] >= hq_schema.VERSION:
+        return
     with connection:
-        connection.executescript("""
+        connection.execute("BEGIN IMMEDIATE")
+        if connection.execute("PRAGMA user_version").fetchone()[0] >= hq_schema.VERSION:
+            return
+        hq_schema.apply(connection, """
             CREATE TABLE IF NOT EXISTS questions (
                 id TEXT PRIMARY KEY, session TEXT NOT NULL, block TEXT NOT NULL,
                 event_key TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL,
@@ -262,6 +268,7 @@ def initialize_db(connection):
             CREATE INDEX IF NOT EXISTS questions_recent_closed
             ON questions (agent, session, block, resolved) WHERE resolved IS NOT NULL
         """)
+        connection.execute(f"PRAGMA user_version = {hq_schema.VERSION}")
 
 
 def target_id(kind, value):

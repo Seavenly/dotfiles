@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import hq_legacy
+import hq_schema
 
 # Each provider's default model; Codex has none, so it must be configured.
 MODELS = {"claude": "claude-haiku-5-5", "codex": None}
@@ -158,7 +159,7 @@ def settings():
 
 
 def migrate(db):
-    db.executescript("""
+    hq_schema.apply(db, """
         CREATE TABLE IF NOT EXISTS turn_brief_jobs (
             agent TEXT PRIMARY KEY, provider TEXT NOT NULL, conversation TEXT NOT NULL,
             session TEXT NOT NULL, block TEXT NOT NULL, transcript TEXT NOT NULL,

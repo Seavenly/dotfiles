@@ -16,6 +16,7 @@ from uuid import UUID
 from hq_review import coordinate
 import hq_legacy
 import hq_notes_git
+import hq_schema
 
 
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -727,7 +728,7 @@ def ranked_slice(items, today, cap):
 
 
 def migrate(db):
-    db.executescript("""
+    hq_schema.apply(db, """
         CREATE TABLE IF NOT EXISTS today_days (
             root TEXT NOT NULL, day TEXT NOT NULL, slots TEXT NOT NULL, cap INTEGER NOT NULL,
             PRIMARY KEY (root, day)

@@ -12,6 +12,7 @@ import threading
 import time as system_time
 from uuid import uuid4
 
+import hq_schema
 import hq_today
 from hq_brief_document import checked, write_document
 
@@ -55,7 +56,7 @@ def producer():
 
 
 def migrate(db):
-    db.executescript("""
+    hq_schema.apply(db, """
         CREATE TABLE IF NOT EXISTS brief_runs (
             id TEXT PRIMARY KEY, scope TEXT NOT NULL, day TEXT NOT NULL,
             started INTEGER NOT NULL, session TEXT, block TEXT, baseline TEXT,

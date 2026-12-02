@@ -138,6 +138,7 @@ def verify_db_lifetime(root):
 
 
 def verify_attention_migration(root):
+    from hq_schema import VERSION
     open_db = runpy.run_path(str(Path(__file__).with_name("hq-host.py")))["open_db"]
     root.mkdir()
     with sqlite3.connect(root / "attention.sqlite3") as db:
@@ -178,7 +179,7 @@ def verify_attention_migration(root):
 
     def check(_):
         with open_db(root) as db:
-            assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+            assert db.execute("PRAGMA user_version").fetchone()[0] == VERSION
             assert db.execute("SELECT retired FROM codex_turns WHERE conversation = ? AND turn = ?",
                               ("exact-id", "prior turn")).fetchone()[0] == 0
             assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
