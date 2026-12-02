@@ -8943,18 +8943,19 @@ fn prove_passive_momentum(
     reading: impl Fn(&State) -> Option<bool>,
 ) -> Result<()> {
     use rune::GesturePhase::{Began, Ended};
-    let wheel = |rt: &mut Runtime<State>, delta: f32, phase| -> Result<()> {
+    let wheel = |rt: &mut Runtime<State>, delta: f32, phase, momentum| -> Result<()> {
         let (x, y) = rt.find(surface).context("Missing passive wheel surface")?;
         rt.wheel_event(
             rune::WheelEvent::new(0.0, delta)
                 .at(x, y)
                 .precise(true)
-                .phase(phase),
+                .phase(phase)
+                .momentum(momentum),
         );
         rt.frame(0.0);
         Ok(())
     };
-    wheel(rt, 1.0, Began)?;
+    wheel(rt, 1.0, Began, false)?;
     let epoch = rt.state.snapshot.connection_epoch;
     tap(rt, "connection-details")?;
     tap(rt, "connection-reconnect")?;
@@ -8964,8 +8965,8 @@ fn prove_passive_momentum(
             && s.snapshot.selected.as_ref() == Some(active)
             && reading(s) == Some(false)
     })?;
-    wheel(rt, 0.0, Ended)?;
-    wheel(rt, 320.0, Began)?;
+    wheel(rt, 0.0, Ended, false)?;
+    wheel(rt, 320.0, Began, true)?;
     for _ in 0..16 {
         step(rt);
         ensure!(
@@ -8974,9 +8975,9 @@ fn prove_passive_momentum(
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    wheel(rt, 0.0, Ended)?;
+    wheel(rt, 0.0, Ended, true)?;
     rt.frame(0.1);
-    wheel(rt, 320.0, Began)?;
+    wheel(rt, 320.0, Began, false)?;
     wait(rt, |s| reading(s) == Some(true))?;
     ensure!(rt.state.snapshot.selected.as_ref() == Some(active));
     screenshot(
@@ -8992,8 +8993,8 @@ fn prove_passive_momentum(
     let active_owns_grid = rt.state.snapshot.interactive;
     tap(rt, return_live)?;
     wait(rt, |s| reading(s) == Some(false))?;
-    wheel(rt, 0.0, Ended)?;
-    wheel(rt, 320.0, Began)?;
+    wheel(rt, 0.0, Ended, false)?;
+    wheel(rt, 320.0, Began, true)?;
     for _ in 0..8 {
         step(rt);
         std::thread::sleep(Duration::from_millis(20));
@@ -9054,13 +9055,14 @@ fn prove_terminal_momentum(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             })
         })
     };
-    let wheel = |rt: &mut Runtime<State>, delta: f32, phase| -> Result<()> {
+    let wheel = |rt: &mut Runtime<State>, delta: f32, phase, momentum| -> Result<()> {
         let (x, y) = rt.find("terminal-grid").context("Missing momentum grid")?;
         rt.wheel_event(
             rune::WheelEvent::new(0.0, delta)
                 .at(x, y)
                 .precise(true)
-                .phase(phase),
+                .phase(phase)
+                .momentum(momentum),
         );
         rt.frame(0.0);
         Ok(())
@@ -9073,20 +9075,20 @@ fn prove_terminal_momentum(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .is_some_and(|frame| frame.reading_history)
     };
     show(rt, "Original scroll", "FIRST_WHEEL_READY")?;
-    wheel(rt, 1.0, Began)?;
-    wheel(rt, 0.0, Ended)?;
-    wheel(rt, 320.0, Began)?;
+    wheel(rt, 1.0, Began, false)?;
+    wheel(rt, 0.0, Ended, false)?;
+    wheel(rt, 320.0, Began, true)?;
     wait(rt, reading).context("Momentum should scroll the terminal that began the gesture")?;
-    wheel(rt, 0.0, Ended)?;
+    wheel(rt, 0.0, Ended, true)?;
     tap(rt, "terminal-jump-live")?;
     wait(rt, |s| !reading(s))?;
     rt.frame(0.1);
-    wheel(rt, 320.0, Began)?;
+    wheel(rt, 320.0, Began, false)?;
     wait(rt, reading)?;
     tap(rt, "terminal-jump-live")?;
     wait(rt, |s| !reading(s))?;
-    wheel(rt, 0.0, Ended)?;
-    wheel(rt, 320.0, Began)?;
+    wheel(rt, 0.0, Ended, false)?;
+    wheel(rt, 320.0, Began, true)?;
     for _ in 0..8 {
         step(rt);
         ensure!(
@@ -9095,12 +9097,12 @@ fn prove_terminal_momentum(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    wheel(rt, 0.0, Ended)?;
+    wheel(rt, 0.0, Ended, true)?;
     rt.frame(0.1);
-    wheel(rt, 1.0, Began)?;
+    wheel(rt, 1.0, Began, false)?;
     show(rt, "Other scroll", "SECOND_WHEEL_READY")?;
-    wheel(rt, 0.0, Ended)?;
-    wheel(rt, 320.0, Began)?;
+    wheel(rt, 0.0, Ended, false)?;
+    wheel(rt, 320.0, Began, true)?;
     for _ in 0..16 {
         step(rt);
         ensure!(
@@ -9110,9 +9112,9 @@ fn prove_terminal_momentum(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         std::thread::sleep(Duration::from_millis(20));
     }
     screenshot(rt, &dir.join("terminal-after-old-momentum.png"))?;
-    wheel(rt, 0.0, Ended)?;
+    wheel(rt, 0.0, Ended, true)?;
     rt.frame(0.1);
-    wheel(rt, 320.0, Began)?;
+    wheel(rt, 320.0, Began, false)?;
     wait(rt, reading).context("The next gesture should scroll the newly shown terminal")?;
     println!(
         "PASS trackpad momentum stays with the exact terminal and the next gesture scrolls normally"
