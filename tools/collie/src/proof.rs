@@ -376,6 +376,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         if mode == "layer-input" {
             return prove_restore_focus_after_input(&mut rt, dir);
         }
+        if mode == "divider-input" {
+            return prove_divider_during_input(&mut rt, dir);
+        }
         if mode == "resize-retry" {
             return prove_terminal_resize_retry(&mut rt, dir);
         }
@@ -1697,6 +1700,76 @@ fn prove_new_space_focus(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     })?;
     screenshot(rt, &dir.join("new-space-focus-after-catalog.png"))?;
     println!("PASS the first shell keeps keyboard focus and accepts input when its tab arrives");
+    Ok(())
+}
+
+fn prove_divider_during_input(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let root = std::path::PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
+    wait(rt, |s| {
+        s.snapshot
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.contents().contains("CATALOG_PTY_READY"))
+    })?;
+    let original = rt
+        .state
+        .snapshot
+        .selected
+        .clone()
+        .context("Selected terminal")?;
+    let split = |s: &State| {
+        let split = s
+            .snapshot
+            .sessions
+            .iter()
+            .find(|space| space.session_id == original.session)?
+            .windows
+            .iter()
+            .find_map(|window| window.visible_layout_for(&original.block))?
+            .split
+            .as_ref()?;
+        Some((split.split_id.clone(), split.ratio))
+    };
+    let (id, starting_ratio) = split(&rt.state).context("Fixture split")?;
+    let (x, y) = rt
+        .find(&format!("resize-split/{id}"))
+        .context("Visible divider")?;
+    let echoed = |s: &State, marker: &str| {
+        s.snapshot
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.target == original && frame.contents().contains(marker))
+    };
+    std::fs::write(root.join("catalog-fault"), "divider-input")?;
+    drag_terminal(rt, (x, y), (x + 75.0, y));
+    wait(rt, |_| root.join("divider-reply-held").is_file())
+        .context("Hold the successful resize response at the relay")?;
+    tap(rt, "terminal")?;
+    let start = Instant::now();
+    rt.paste("INPUT_WHILE_DIVIDER_HELD");
+    wait_for(rt, Duration::from_millis(1400), false, |s| {
+        echoed(s, "INPUT_WHILE_DIVIDER_HELD")
+    })
+    .context("The selected terminal could not echo while the divider response was held")?;
+    println!(
+        "PASS selected terminal echoed in {:.1} ms while the Rex divider reply was held",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+    std::fs::write(root.join("divider-reply-release"), b"")?;
+    wait(rt, |s| {
+        split(s).is_some_and(|(_, ratio)| ratio > starting_ratio + 0.05)
+    })?;
+    rt.paste("INPUT_AFTER_DIVIDER_REPLY");
+    wait(rt, |s| echoed(s, "INPUT_AFTER_DIVIDER_REPLY"))?;
+    ensure!(
+        rt.state.snapshot.split_panes.values().all(|output| {
+            output
+                .as_ref()
+                .is_ok_and(|frame| !frame.contents().contains("INPUT_WHILE_DIVIDER_HELD"))
+        }),
+        "Input also reached an unfocused terminal"
+    );
+    screenshot(rt, &dir.join("divider-while-typing.png"))?;
     Ok(())
 }
 

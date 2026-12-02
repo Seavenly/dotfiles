@@ -66,7 +66,7 @@ class CatalogRelay(socketserver.StreamRequestHandler):
             method = value.get("method")
             if method not in ("server.version", "session.list", "session.set_label", "session.new_split",
                               "session.new_window", "session.create",
-                              "session.set_layer_state", "block.event"):
+                              "session.set_layer_state", "session.resize_pane", "block.event"):
                 return True
             try:
                 mode = (root / "catalog-fault").read_text().strip()
@@ -104,6 +104,8 @@ class CatalogRelay(socketserver.StreamRequestHandler):
                 delayed_replies[value["id"]] = "layer"
                 with (root / "layer-request-count").open("a") as count:
                     count.write("1\n")
+            if method == "session.resize_pane" and mode == "divider-input":
+                delayed_replies[value["id"]] = "divider"
             return True
 
         def allow_response(value):
@@ -169,7 +171,11 @@ def prove(binary, proof, root, mode):
                 "shell": "none", "command": ["/bin/sh", "-c",
                                              agent_status + "echo CATALOG_PTY_READY; stty raw -echo; exec /bin/cat"],
             }}}
-            payload = {"label": "Catalog fixture", "initial_windows": [{"layout": terminal}]}
+            layout = terminal
+            if mode == "divider-input":
+                layout = {"split": {"direction": "horizontal", "ratio": .5,
+                                    "before": terminal, "after": terminal}}
+            payload = {"label": "Catalog fixture", "initial_windows": [{"layout": layout}]}
             def rpc(method, args):
                 return json.loads(subprocess.check_output(
                     [rex, "--server", str(backend), "api", "call", method, "-"],
@@ -297,6 +303,7 @@ if __name__ == "__main__":
     mode = sys.argv[3] if len(sys.argv) > 3 else "close"
     assert mode in ("close", "timeout", "mutation", "shell-focus", "split-input", "layer-input",
                     "startup-target", "startup-relocated", "live-relocated", "reconnect-catalog", "reconnect-empty",
-                    "resize-retry", "probe-input", "new-space-input", "new-window-input", "select-retry")
+                    "resize-retry", "probe-input", "new-space-input", "new-window-input", "select-retry",
+                    "divider-input")
     with tempfile.TemporaryDirectory(prefix="collie-catalog-recovery-") as directory:
         prove(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory), mode)

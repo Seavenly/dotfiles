@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use collie::{
     backend::{Layout, PanePlacement, Target, Window},
-    worker::{Command, Connection},
+    worker::{Command, Connection, PaneLayoutChange},
 };
 use rune::{Align, El, ScrollSpec, Side, Tx, col, row};
 use tokio::sync::oneshot::{self, error::TryRecvError};
@@ -130,11 +130,10 @@ pub(crate) fn restore_terminal(s: &mut State, target: &Target, tx: &mut Tx) -> b
                 layer: layer.clone(),
                 target: Some(target.clone()),
             },
-            |reply| Command::SetFloatingMinimized {
+            PaneLayoutChange::SetFloatingMinimized {
                 session: visit.session.clone(),
                 layer,
                 minimized: false,
-                reply,
             },
         )
     {
@@ -239,11 +238,10 @@ fn move_action(s: &State, visit: &Visit, target: &Target, placement: PanePlaceme
                 tx,
                 &visit,
                 Completion::Terminal(target.clone()),
-                |reply| Command::MovePane {
+                PaneLayoutChange::MovePane {
                     target: target.clone(),
                     window: visit.window.clone(),
                     placement: placement.clone(),
-                    reply,
                 },
             );
         } else {
@@ -385,14 +383,17 @@ fn change(s: &mut State, tx: &mut Tx, visit: &Visit, id: &str, minimize: bool) {
             target: None,
         }
     };
-    submit(s, tx, visit, restore, |reply| {
-        Command::SetFloatingMinimized {
+    submit(
+        s,
+        tx,
+        visit,
+        restore,
+        PaneLayoutChange::SetFloatingMinimized {
             session: visit.session.clone(),
             layer: id.to_owned(),
             minimized: minimize,
-            reply,
-        }
-    });
+        },
+    );
 }
 
 fn submit(
@@ -400,13 +401,13 @@ fn submit(
     tx: &mut Tx,
     visit: &Visit,
     completion: Completion,
-    command: impl FnOnce(oneshot::Sender<Result<u64, String>>) -> Command,
+    change: PaneLayoutChange,
 ) -> bool {
     if s.command.split.layers.pending.is_some() {
         return false;
     }
     let (reply, receive) = oneshot::channel();
-    if s.send(command(reply)) {
+    if s.send(Command::PaneLayout(change, reply)) {
         s.command.split.layers.menu = None;
         match &completion {
             Completion::Restore { .. } => tx.focus_when_shown(RESTORING, false),
@@ -440,8 +441,8 @@ pub(super) fn reposition(s: &mut State, other: String, dock: Option<Direction>, 
         tx,
         &visit,
         Completion::Terminal(target.clone()),
-        |reply| match dock {
-            Some(edge) => Command::MovePane {
+        match dock {
+            Some(edge) => PaneLayoutChange::MovePane {
                 target,
                 window: visit.window.clone(),
                 placement: PanePlacement::Dock {
@@ -449,13 +450,11 @@ pub(super) fn reposition(s: &mut State, other: String, dock: Option<Direction>, 
                     axis: edge.axis(),
                     after: edge.after(),
                 },
-                reply,
             },
-            None => Command::SwapPanes {
+            None => PaneLayoutChange::SwapPanes {
                 target,
                 window: visit.window.clone(),
                 other,
-                reply,
             },
         },
     );

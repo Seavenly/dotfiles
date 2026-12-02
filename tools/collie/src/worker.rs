@@ -1,5 +1,5 @@
 use crate::{
-    backend::{Axis, Backend, LabelTarget, PanePlacement, Session, SplitBoundary, Target},
+    backend::{Axis, Backend, LabelTarget, Session, Target},
     hq::FolderCheck,
     protocol::target_missing,
     terminal_screen::{SelectionEvent, TerminalFrame},
@@ -15,9 +15,11 @@ use tokio::{
     sync::{Notify, mpsc, oneshot},
     task::JoinSet,
 };
+mod pane_layout;
 mod panes;
 mod readers;
 mod selection;
+pub use pane_layout::Change as PaneLayoutChange;
 use readers::{PreviewReader, Readers};
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -167,37 +169,7 @@ pub enum Command {
     },
     Input(Target, TerminalInput, u64, InputRequirement),
     Resize(Target, u16, u16),
-    ResizeSplit {
-        boundary: SplitBoundary,
-        ratio: f32,
-        reply: oneshot::Sender<Result<u64, String>>,
-    },
-    ResizeFloating {
-        session: String,
-        window: String,
-        layer: String,
-        previous: [f32; 4],
-        bounds: [f32; 4],
-        reply: oneshot::Sender<Result<u64, String>>,
-    },
-    SetFloatingMinimized {
-        session: String,
-        layer: String,
-        minimized: bool,
-        reply: oneshot::Sender<Result<u64, String>>,
-    },
-    MovePane {
-        target: Target,
-        window: String,
-        placement: PanePlacement,
-        reply: oneshot::Sender<Result<u64, String>>,
-    },
-    SwapPanes {
-        target: Target,
-        window: String,
-        other: String,
-        reply: oneshot::Sender<Result<u64, String>>,
-    },
+    PaneLayout(PaneLayoutChange, oneshot::Sender<Result<u64, String>>),
     TerminalViewport {
         target: Target,
         connection: u64,
@@ -463,17 +435,6 @@ async fn wait_to_reconnect(
     }
 }
 
-enum FinishedLayout {
-    Shell {
-        reply: oneshot::Sender<Result<Target, String>>,
-        result: Result<Target, String>,
-    },
-    LayerState {
-        reply: oneshot::Sender<Result<u64, String>>,
-        result: Result<u64, String>,
-    },
-}
-
 async fn connected(
     socket: &str,
     rx: &mut mpsc::Receiver<Envelope>,
@@ -485,6 +446,7 @@ async fn connected(
     state.connection = Connection::Online(backend.control.version.clone());
     state.native_window_ops = backend.control.api_revision >= 24;
     let mut readers = Readers::start(socket, wake.clone());
+    let pane_layout = pane_layout::Worker::start(socket, readers.catalog_refresher(), wake.clone());
     // The saved address can be verified by its stream while the independent
     // catalog reader loads all spaces and terminal metadata.
     if state.selected.is_some() {
@@ -502,22 +464,16 @@ async fn connected(
     let mut agent_controller = None::<Backend>;
     let mut tried_preview_again = false;
     let mut closed_active = None;
-    let mut layout_commands = JoinSet::new();
+    let mut shell_commands = JoinSet::new();
     loop {
         tokio::select! {
             result = backend.control.service_idle() => {
                 result.context("Rex control transport interrupted")?;
             }
-            completed = layout_commands.join_next(), if !layout_commands.is_empty() => {
+            completed = shell_commands.join_next(), if !shell_commands.is_empty() => {
                 match completed {
-                    Some(Ok(FinishedLayout::Shell { reply, result })) => {
+                    Some(Ok((reply, result))) => {
                         finish_shell(&readers, wake, reply, result);
-                    }
-                    Some(Ok(FinishedLayout::LayerState { reply, result })) => {
-                        readers.refresh_catalog();
-                        if reply.send(result).is_ok() {
-                            wake();
-                        }
                     }
                     _ => wake(),
                 }
@@ -583,12 +539,12 @@ async fn connected(
                             // Keep that work off the active terminal's ordered input connection.
                             let socket = socket.to_owned();
                             let selected = state.selected.clone();
-                            layout_commands.spawn(async move {
+                            shell_commands.spawn(async move {
                                 let result = async {
                                     let mut client = Backend::connect(&socket).await?;
                                     open_shell(&mut client, place, directory, selected.as_ref()).await
                                 }.await.map_err(|error| format!("{error:#}"));
-                                FinishedLayout::Shell { reply, result }
+                                (reply, result)
                             });
                         }
                     },
@@ -687,48 +643,7 @@ async fn connected(
                             terminal_disconnected(state, &readers, &mut backend, format!("{error:#}")).await?;
                         }
                     },
-                    Command::ResizeSplit { boundary, ratio, reply } => {
-                        let result = backend.resize_split(&boundary, ratio).await.map_err(|error| format!("{error:#}"));
-                        readers.refresh_catalog();
-                        if reply.send(result).is_ok() {
-                            wake();
-                        }
-                    },
-                    Command::ResizeFloating { session, window, layer, previous, bounds, reply } => {
-                        let result = backend.resize_floating(&session, &window, &layer, previous, bounds)
-                            .await.map_err(|error| format!("{error:#}"));
-                        readers.refresh_catalog();
-                        if reply.send(result).is_ok() {
-                            wake();
-                        }
-                    },
-                    Command::SetFloatingMinimized { session, layer, minimized, reply } => {
-                        // A restore can finish while the user keeps typing in the original pane.
-                        let socket = socket.to_owned();
-                        layout_commands.spawn(async move {
-                            let result = async {
-                                let mut client = Backend::connect(&socket).await?;
-                                client.set_floating_minimized(&session, &layer, minimized).await
-                            }.await.map_err(|error| format!("{error:#}"));
-                            FinishedLayout::LayerState { reply, result }
-                        });
-                    },
-                    Command::MovePane { target, window, placement, reply } => {
-                        let result = backend.move_pane(&target, &window, placement)
-                            .await.map_err(|error| format!("{error:#}"));
-                        readers.refresh_catalog();
-                        if reply.send(result).is_ok() {
-                            wake();
-                        }
-                    },
-                    Command::SwapPanes { target, window, other, reply } => {
-                        let result = backend.swap_panes(&target, &window, &other)
-                            .await.map_err(|error| format!("{error:#}"));
-                        readers.refresh_catalog();
-                        if reply.send(result).is_ok() {
-                            wake();
-                        }
-                    },
+                    Command::PaneLayout(change, reply) => pane_layout.submit(change, reply),
                     Command::TerminalViewport { target, connection, selection, change }
                         if state.connection_epoch == connection && state.selection_ack == selection
                             && state.selected.as_ref() == Some(&target) =>

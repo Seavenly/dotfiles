@@ -62,6 +62,11 @@ impl Readers {
     pub fn refresh_catalog(&self) {
         self.catalog_request.send_modify(|r| *r += 1);
     }
+
+    pub fn catalog_refresher(&self) -> impl Fn() + Send + 'static {
+        let requests = self.catalog_request.clone();
+        move || requests.send_modify(|r| *r += 1)
+    }
 }
 
 pub(super) struct PreviewReader {
