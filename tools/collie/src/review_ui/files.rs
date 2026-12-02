@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use collie::review_diff::{Diff, FileDiff, escaped_path};
 use rune::{Color, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
@@ -20,6 +20,13 @@ pub(super) struct Picker {
     selected: Option<usize>,
     scope: Scope,
     return_focus: Option<(String, bool)>,
+    files: RefCell<Option<FileMatches>>,
+}
+
+struct FileMatches {
+    revision: u64,
+    query: String,
+    indices: Rc<[usize]>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -30,6 +37,28 @@ enum Scope {
 }
 
 impl Picker {
+    fn options(&self, review: &ReviewState) -> Rc<[usize]> {
+        let query = &self.query.text;
+        if self.scope != Scope::Files {
+            return self.scope.options(review, query).into();
+        }
+        let revision = review.patch_revision;
+        let mut cached = self.files.borrow_mut();
+        if let Some(matches) = cached.as_ref()
+            && matches.revision == revision
+            && matches.query == *query
+        {
+            return Rc::clone(&matches.indices);
+        }
+        let indices: Rc<[usize]> = self.scope.options(review, query).into();
+        *cached = Some(FileMatches {
+            revision,
+            query: query.clone(),
+            indices: Rc::clone(&indices),
+        });
+        indices
+    }
+
     fn active(&self, options: &[usize], current: usize) -> usize {
         if let Some(selected) = self.selected {
             selected.min(options.len().saturating_sub(1))
@@ -89,6 +118,7 @@ fn show(s: &mut State, tx: &mut Tx, scope: Scope) {
         selected: None,
         scope,
         return_focus,
+        files: RefCell::default(),
     });
     if scope.only_missing(review).is_some() {
         tx.focus(CLOSE, tx.by_keys());
@@ -311,7 +341,7 @@ fn input(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     };
     let choice = Choice::current(&s.review, picker.scope);
-    let items = picker.scope.options(&s.review, &picker.query.text);
+    let items = picker.options(&s.review);
     if !items.is_empty() {
         let position = picker.active(&items, picker.scope.current(&s.review));
         if event.key == Key::Enter {
@@ -438,7 +468,7 @@ pub(crate) fn view(s: &State) -> Option<El> {
             }),
         ),
     };
-    let options: Rc<[usize]> = scope.options(&s.review, &picker.query.text).into();
+    let options = picker.options(&s.review);
     let active = picker.active(&options, scope.current(&s.review));
     let count = options.len();
     let selected_key = options.get(active).map(|&index| key(scope, index));

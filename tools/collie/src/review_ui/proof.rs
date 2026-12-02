@@ -11138,6 +11138,21 @@ fn prove_wide_patch(rt: &mut Runtime<State>, dir: &Path, question: &str) -> Resu
     }
     crate::proof::visible_controls(rt, &["diff-file-pick/0"])
         .context("Filtering the file picker after a wrap should reveal its first active match")?;
+    if std::env::var_os("COLLIE_TEST_MEASURE_FILE_PICKER").is_some() {
+        let mut samples: Vec<_> = (0..24)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                rt.update(|_, tx| tx.instant());
+                rt.frame(0.0);
+                start.elapsed().as_micros()
+            })
+            .collect();
+        samples.sort_unstable();
+        println!(
+            "Review file picker with 1,200 results: median {} us, p95 {} us",
+            samples[12], samples[22]
+        );
+    }
     rt.key(Key::Home.into());
     let mut extend: rune::KeyEvent = Key::End.into();
     extend.mods.shift = true;
