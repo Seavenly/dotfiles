@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, rc::Rc};
 
 use collie::{backend::Target, hq::Notification};
 use rune::{Color, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
@@ -597,12 +597,14 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
     ));
     let now = crate::ui::unix_time();
     let mut events = col().w_full().gap(5.0);
-    let mut count = 0;
-    for event in visible(s) {
-        events = events.child(event_row(s, event, now));
-        count += 1;
-    }
-    if count == 0 {
+    let indices: Vec<_> = s
+        .attention
+        .notifications
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| in_scope(s, event).then_some(index))
+        .collect();
+    if indices.is_empty() {
         events = events.child(col().w_full().min_h(72.0).center().child(label(
             match (s.notification_needs_you, s.show_dismissed) {
                 (true, true) => "No agent requests yet.",
@@ -611,11 +613,25 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
                 (false, false) => "Nothing unread.",
             },
         )));
-    } else if count > 24 {
+    } else if indices.len() > 24 {
+        let rows: Rc<[_]> = indices.into();
+        let keys = Rc::clone(&rows);
         events = events
             .key("notification-rows")
             .growth(GrowthSpec::default())
-            .virtualize(86.0);
+            .virtual_rows(
+                rows.len(),
+                86.0,
+                move |s: &State, index| row_key(&s.attention.notifications[keys[index]].id).into(),
+                move |s, index| event_row(s, &s.attention.notifications[rows[index]], now),
+            )
+            .virtual_overscan(1.0, 0.5);
+    } else {
+        events = events.children(
+            indices
+                .into_iter()
+                .map(|index| event_row(s, &s.attention.notifications[index], now)),
+        );
     }
     Some(
         el().key("notification-overlay")

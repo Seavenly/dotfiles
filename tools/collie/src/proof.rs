@@ -737,6 +737,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     if let Ok(fixture) = std::env::var("COLLIE_ATTENTION_SCALE_PROOF") {
         return prove_attention_scale(&mut rt, dir, &fixture);
     }
+    if std::env::var_os("COLLIE_NOTIFICATION_HISTORY_PROOF").is_some() {
+        return prove_notification_history(&mut rt, dir);
+    }
     if let Ok(alerts) = std::env::var("COLLIE_REVIEW_ALERT_PROOF") {
         return prove_review_alerts(&mut rt, dir, &alerts);
     }
@@ -10889,6 +10892,54 @@ fn focus_activity_from_bottom(
         }
     }
     anyhow::bail!("Activity did not focus {key}. Visited {visited:?}");
+}
+
+fn prove_notification_history(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    wait(rt, |s| {
+        s.attention.notifications.len() == 200 && s.snapshot.selected.is_some()
+    })?;
+    let selected = rt.state.snapshot.selected.clone();
+    tap(rt, "show-notifications")?;
+    rt.key(Key::Text("u".into()).into());
+    step(rt);
+    ensure!(rt.state.show_notifications && rt.state.show_dismissed);
+    visible_controls(rt, &["notification-row/notice-199"])?;
+    let mut samples: Vec<_> = (0..24)
+        .map(|_| {
+            let start = Instant::now();
+            rt.update(|_, tx| tx.instant());
+            rt.frame(0.0);
+            start.elapsed().as_micros()
+        })
+        .collect();
+    samples.sort_unstable();
+    println!(
+        "Notification center with 200 cards: median {} us, p95 {} us",
+        samples[12], samples[22]
+    );
+    for (key, id) in [
+        (Key::End, "notice-000"),
+        (Key::Home, "notice-199"),
+        (Key::Down, "notice-198"),
+    ] {
+        rt.key(key.into());
+        for _ in 0..6 {
+            step(rt);
+        }
+        let row = format!("notification-row/{id}");
+        visible_controls(rt, &[&row])?;
+        ensure!(
+            rt.elements()
+                .iter()
+                .any(|element| element.focused && element.key.as_deref() == Some(&row)),
+            "Keyboard focus should land on exact notice {id}"
+        );
+    }
+    screenshot(rt, &dir.join("notification-history-at-scale.png"))?;
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(!rt.state.show_notifications && rt.state.snapshot.selected == selected);
+    Ok(())
 }
 
 fn prove_attention_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {

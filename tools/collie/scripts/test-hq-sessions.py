@@ -577,6 +577,22 @@ module["main"]()
                 relay.shutdown()
                 thread.join(timeout=3)
         return
+    if binary and os.environ.get("COLLIE_TEST_NOTIFICATION_SCALE") == "1":
+        layout = {"block": {"flavor": "com.superlogical.terminal.shell", "options": {
+            "cwd": str(work_dir), "shell": "none", "command": ["/bin/cat"],
+        }}}
+        rpc("session.create", {"label": "Notification fixture", "initial_windows": [{"layout": layout}]})
+        now = int(time.time())
+        with sqlite3.connect(root / "hq" / "attention.sqlite3") as db:
+            db.executemany("""
+                INSERT INTO review_events (id, pr, title, body, level, at, dismissed)
+                VALUES (?, ?, ?, ?, 'info', ?, ?)
+            """, [(f"notice-{index:03}", f"fixture/changes#{index + 1}",
+                  f"Review changed {index}", "A long review notification includes the action and its source.",
+                  now - 200 + index, now if index < 100 else None) for index in range(200)])
+        subprocess.run([str(binary), "--proof", "artifacts/notification-scale"], check=True, timeout=30,
+                       env=dict(proof_env, COLLIE_NOTIFICATION_HISTORY_PROOF="1"))
+        return
     command_width = os.environ.get("COLLIE_TEST_COMMAND_WIDTH")
     catch_up_scale = binary and os.environ.get("COLLIE_TEST_CATCH_UP_SCALE")
     attention_scale = binary and os.environ.get("COLLIE_TEST_ATTENTION_SCALE")
