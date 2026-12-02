@@ -1014,7 +1014,7 @@ fn result(command: Command, selected: bool, binding: Option<String>) -> El {
             text(&binding)
                 .key(format!("palette-hint/{}", command.id))
                 .font(font(11.0, 500.0))
-                .color(color(theme::MUTED))
+                .color(color(theme::secondary_text(true)))
                 .a11y_hidden(),
         )
     } else {

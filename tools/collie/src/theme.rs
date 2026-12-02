@@ -26,9 +26,47 @@ pub const IRIS: &str = "#c4a7e7";
 pub const HIGHLIGHT_HIGH: &str = "#56526e";
 pub const SUBTLE: &str = "#908caa";
 
+pub fn secondary_text(on_selected_background: bool) -> &'static str {
+    if on_selected_background { PROSE } else { MUTED }
+}
+
 pub const DIFF_ADDED: &str = "#203638";
 pub const DIFF_ADDED_FOCUS: &str = "#315758";
 pub const DIFF_ADDED_INLINE: &str = "#426f65";
 pub const DIFF_REMOVED: &str = "#3c293f";
 pub const DIFF_REMOVED_FOCUS: &str = "#593a54";
 pub const DIFF_REMOVED_INLINE: &str = "#793f58";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(color: &str) -> f64 {
+        [0.2126, 0.7152, 0.0722]
+            .into_iter()
+            .zip(color[1..].as_bytes().chunks_exact(2))
+            .map(|(weight, channel)| {
+                let value = u8::from_str_radix(std::str::from_utf8(channel).unwrap(), 16).unwrap();
+                let value = f64::from(value) / 255.0;
+                weight
+                    * if value <= 0.04045 {
+                        value / 12.92
+                    } else {
+                        ((value + 0.055) / 1.055).powf(2.4)
+                    }
+            })
+            .sum()
+    }
+
+    #[test]
+    fn task_metadata_is_legible_on_standard_hover_and_selected_rows() {
+        for (tone, background) in [
+            (secondary_text(false), PANEL),
+            (secondary_text(false), CHROME),
+            (secondary_text(true), SELECTED),
+        ] {
+            let contrast = (luminance(tone) + 0.05) / (luminance(background) + 0.05);
+            assert!(contrast >= 4.5, "{tone} on {background} is {contrast:.2}:1");
+        }
+    }
+}

@@ -659,7 +659,7 @@ pub(super) fn view(
             let tone = if tab.group == Some(Group::NeedsYou) && !labelled {
                 theme::BLOCKED
             } else {
-                theme::MUTED
+                theme::secondary_text(current)
             };
             // A wait's note reads as what the task is blocked on, as in Herdr: "waiting on"
             // in the Waiting on colour, quieter for a wait that ends at a time still ahead.
@@ -681,7 +681,7 @@ pub(super) fn view(
                         .key(format!("task-waiting-on/{}", tab.block.block_id))
                         .font(font(pt(10.5), 600.0))
                         .color(color(if waiting.is_some_and(|wait| wait.until > 0) {
-                            theme::QUIET
+                            theme::secondary_text(current)
                         } else {
                             Group::Waiting.tone()
                         })),

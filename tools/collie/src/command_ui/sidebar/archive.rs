@@ -115,8 +115,10 @@ fn item(s: &State, agent: &Agent, now: u64, show_folder: bool) -> El {
         )
         .children(note.map(|note| {
             text(note)
+                .key(format!("archived-task-note/{}", agent.id))
                 .font(font(pt(10.5), 400.0))
-                .color(color(theme::QUIET))
+                .color(color(theme::secondary_text(false)))
+                .help_when_truncated(note)
                 .max_w(pt(96.0))
                 .truncate()
         }))
