@@ -77,7 +77,22 @@ function savedRange(span) {
     const range = document.createRange();
     range.setStart(start, span.start.offset);
     range.setEnd(end, span.end.offset);
-    return !range.collapsed && range.getClientRects().length ? range : null;
+    return range.collapsed ? null : range;
+}
+
+function closedDetails(range) {
+    const sections = new Set();
+    for (const node of [range.startContainer, range.endContainer]) {
+        const first = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+        for (let child = first; child?.parentElement; child = child.parentElement) {
+            const parent = child.parentElement;
+            if (parent.tagName === "DETAILS" && !parent.open &&
+                child !== parent.querySelector(":scope > summary")) {
+                sections.add(parent);
+            }
+        }
+    }
+    return [...sections];
 }
 
 function trackDraftClicks(entries, paint) {
@@ -134,16 +149,28 @@ const range = savedRange(span);
 if (!range) return false;
 const start = range.startContainer;
 
+const sections = closedDetails(range);
+const groupNames = new Set(sections.map(section => section.getAttribute("name")).filter(Boolean));
+const openPeers = groupNames.size ? [...document.querySelectorAll("details[open][name]")]
+    .filter(section => groupNames.has(section.getAttribute("name"))) : [];
 const previous = Array.from(
     { length: selection.rangeCount },
     (_, index) => selection.getRangeAt(index).cloneRange()
 );
-selection.removeAllRanges();
-selection.addRange(range);
-// Selection text includes visual line breaks that Range.toString() can omit.
-if (String(selection) !== quote) {
+for (const section of sections) section.open = true;
+const visible = range.getClientRects().length > 0;
+if (visible) {
     selection.removeAllRanges();
-    for (const saved of previous) selection.addRange(saved);
+    selection.addRange(range);
+}
+// Selection text includes visual line breaks that Range.toString() can omit.
+if (!visible || String(selection) !== quote) {
+    for (const section of sections) section.open = false;
+    for (const section of openPeers) section.open = true;
+    if (visible || sections.length) {
+        selection.removeAllRanges();
+        for (const saved of previous) selection.addRange(saved);
+    }
     return false;
 }
 const scrollable = /^(auto|scroll|hidden)$/;

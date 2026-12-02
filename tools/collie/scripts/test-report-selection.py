@@ -62,6 +62,41 @@ try {
     check(selection.toString() === selected, "marks must leave live text selection alone");
     check(run("mark", null, null, document.URL, []), "clear deleted draft marks");
     check(!CSS.highlights.has("collie-review-drafts"), "deleted marks disappear");
+    const collapsed = document.createElement("details");
+    collapsed.setAttribute("name", "findings");
+    collapsed.open = true;
+    collapsed.innerHTML = `<summary>Report finding</summary>
+        <details open><summary>Supporting code</summary><p>Inspect the nested case.</p></details>`;
+    document.body.append(collapsed);
+    const nested = collapsed.querySelector("details");
+    const hiddenText = nested.querySelector("p").firstChild;
+    select(hiddenText, 0, hiddenText, hiddenText.length);
+    const foldedQuote = JSON.parse(run("capture"));
+    nested.open = false;
+    collapsed.open = false;
+    const peer = document.createElement("details");
+    peer.setAttribute("name", "findings");
+    peer.open = true;
+    peer.innerHTML = "<summary>Another finding</summary><p>Keep this section open.</p>";
+    document.body.append(peer);
+    const peerText = peer.querySelector("p").firstChild;
+    select(peerText, 0, peerText, 4);
+    check(run("mark", null, null, document.URL, [{span: foldedQuote.span, quote: foldedQuote.text}]),
+          "keep the draft marker ready inside collapsed sections");
+    check(CSS.highlights.get("collie-review-drafts").size === 1 && !collapsed.open && peer.open,
+          "painting marks leaves disclosures alone");
+    check(!run("reveal", foldedQuote.span, "A different quote", document.URL), "verify before showing a quote");
+    check(!collapsed.open && !nested.open && peer.open && selection.anchorNode === peerText,
+          "restore the section group and existing selection when the saved quote has changed");
+    const summary = collapsed.querySelector("summary").firstChild;
+    select(summary, 0, summary, summary.length);
+    const foldedSummary = JSON.parse(run("capture"));
+    check(run("reveal", foldedSummary.span, foldedSummary.text, document.URL) && !collapsed.open && peer.open,
+          "a visible summary quote leaves its section closed");
+    check(run("reveal", foldedQuote.span, foldedQuote.text, document.URL),
+          "reopen a saved quote inside collapsed report sections");
+    check(collapsed.open && nested.open && selection.anchorNode === hiddenText,
+          "expand both sections and restore the exact quote");
     const pre = document.createElement("pre");
     pre.style.cssText = "height:100px; width:300px; overflow:auto";
     const prefix = "1234567890".repeat(30) + "\n" + "Before\n".repeat(140);
