@@ -564,6 +564,7 @@ fn candidate_row(s: &State, item: &Candidate, active: bool) -> El {
         if pinned { "Unpin" } else { "Pin" },
         move |s, tx| toggle_pin(s, &pin_path, tx),
     )
+    .press_on_return()
     .label(format!(
         "{} {}",
         if pinned { "Unpin" } else { "Pin" },
@@ -595,6 +596,7 @@ fn candidate_row(s: &State, item: &Candidate, active: bool) -> El {
         .items_center()
         .radius(5.0)
         .focusable(true)
+        .press_on_return()
         .fill(color(if active {
             crate::theme::SELECTED
         } else {
@@ -619,7 +621,7 @@ fn candidate_row(s: &State, item: &Candidate, active: bool) -> El {
                         .truncate(),
                 ),
         )
-        .child(label(detail))
+        .children((active || item.target.is_some()).then(|| label(detail)))
         .child(pin)
         .on_press_tx(crate::journal::press("repo-choice", move |s, tx| {
             choose(s, choice.clone(), tx)
@@ -680,6 +682,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
             button("repo-picker-refresh", "Rescan", |s, _| {
                 s.command.repositories.request(true)
             })
+            .press_on_return()
             .h(27.0),
         );
     }
@@ -730,7 +733,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                         })
                         .on_input_key(input_key),
                 )
-                .child(button("repo-picker-close", "Close", close)),
+                .child(button("repo-picker-close", "Close", close).press_on_return()),
         )
         .child(divider())
         .child(

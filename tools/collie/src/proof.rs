@@ -3563,6 +3563,14 @@ fn prove_repository_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
         ],
     )
     .context("The repository picker and its controls should fit the compact viewport at 125%")?;
+    ensure!(
+        rt.elements()
+            .iter()
+            .filter(|node| { node.visible[3] > 0.0 && node.text.as_deref() == Some("New space") })
+            .count()
+            == 1,
+        "Only the selected unopened repository needs the New space caption"
+    );
     rt.key(Key::Command('a').into());
     rt.key(Key::Backspace.into());
     step(rt);
@@ -3659,12 +3667,20 @@ fn prove_repositories(rt: &mut Runtime<State>, dir: &Path, path: &str) -> Result
         println!("PASS a new Collie process retains and can remove the pinned repository");
         return Ok(());
     }
-    tap(rt, &pin_key)?;
+    rt.update(|_, tx| tx.focus(&pin_key, true));
+    step(rt);
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| node.focused && node.key.as_deref() == Some(&pin_key))
+    );
+    rt.key(Key::Enter.into());
+    step(rt);
     ensure!(
         pinned(rt)
             && rt.state.snapshot.selected.as_ref() == Some(&original)
             && rt.find("repo-picker").is_some(),
-        "Pinning should keep the picker open in the current workspace"
+        "Return on the focused pin should update the picker in the current workspace"
     );
     let first = rt.elements().iter().find_map(|element| {
         element
