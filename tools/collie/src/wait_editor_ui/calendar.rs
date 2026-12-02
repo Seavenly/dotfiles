@@ -116,6 +116,7 @@ fn date_grid(s: &State, today: Date, focused_time: Time, month: Date) -> El {
                 s.wait_calendar.month = Some((s.wait_time.text().to_owned(), date));
             }
         })
+        .press_on_return()
         .w(25.0)
         .px(4.0)
         .label(title)
@@ -172,6 +173,7 @@ fn date_grid(s: &State, today: Date, focused_time: Time, month: Date) -> El {
                 chrome_button(&key(date), &date.day().to_string(), current, move |s, _| {
                     choose(s, date.with_time(focused_time));
                 })
+                .press_on_return()
                 .size(28.0, 24.0)
                 .px(2.0)
                 .label(title)
@@ -215,6 +217,7 @@ fn time_choice(s: &State, value: PrimitiveDateTime) -> El {
         chrome_button(key, glyph, false, move |s, _| {
             choose(s, quarter(value, next))
         })
+        .press_on_return()
         .label(title)
         .disabled(s.wait_pending.is_some())
     };
@@ -244,6 +247,7 @@ fn time_choice(s: &State, value: PrimitiveDateTime) -> El {
             chrome_button(key, caption, value.time() == time, move |s, _| {
                 choose(s, value.replace_time(time));
             })
+            .press_on_return()
             .disabled(s.wait_pending.is_some()),
         );
     }

@@ -13282,7 +13282,13 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .is_some_and(|f| f.target == claude)
     })?;
     tap_terminal_action(rt, "park-task")?;
-    tap(rt, "wait-mode-pr")?;
+    return_on(rt, "wait-mode-pr")?;
+    ensure!(
+        rt.state.wait_mode == crate::WaitMode::Pull
+            && rt.state.wait_error.is_none()
+            && rt.state.wait_pending.is_none(),
+        "Return on PR mode should switch fields without parking the task"
+    );
     ensure!(
         rt.state.wait_pr.text == "sample/alpha#1",
         "Linked PR was not prefilled"
@@ -13291,12 +13297,30 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     tap(rt, "wait-save")?;
     wait(rt, |s| s.wait_error.is_some() && s.wait_target.is_some())?;
-    tap(rt, "wait-cancel")?;
+    return_on(rt, "wait-cancel")?;
+    ensure!(
+        rt.state.wait_target.is_none()
+            && rt.state.attention.waits.iter().all(|w| w.target != claude),
+        "Return on Cancel should close the form without parking the task"
+    );
     tap_terminal_action(rt, "park-task")?;
-    tap(rt, "wait-mode-pr")?;
-    tap(rt, "wait-for-approval")?;
+    return_on(rt, "wait-mode-time")?;
+    return_on(rt, "wait-two-hours")?;
+    ensure!(rt.state.wait_time.text() == "120" && rt.state.wait_pending.is_none());
+    return_on(rt, "wait-calendar-toggle")?;
+    wait(rt, |s| s.wait_clock.host_time().is_some())?;
+    ensure!(rt.find("wait-calendar-time").is_some() && rt.state.wait_pending.is_none());
+    return_on(rt, "wait-calendar-15")?;
+    ensure!(rt.state.wait_time.text().ends_with("15:00") && rt.state.wait_pending.is_none());
+    return_on(rt, "wait-calendar-toggle")?;
+    return_on(rt, "wait-mode-pr")?;
+    return_on(rt, "wait-for-approval")?;
+    ensure!(
+        rt.state.wait_condition == collie::hq::PrCondition::Approval
+            && rt.state.wait_pending.is_none()
+    );
     screenshot(rt, &dir.join("park-pr.png"))?;
-    tap(rt, "wait-save")?;
+    return_on(rt, "wait-pr")?;
     wait(rt, |s| {
         s.wait_pending.is_none()
             && s.attention

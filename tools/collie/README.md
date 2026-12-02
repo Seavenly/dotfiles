@@ -918,6 +918,8 @@ before the timer ends) to clear the wait and reopen the same live terminal.
 Choose **Until cleared** when the task has no deadline. **At a time** also
 offers one- and two-hour presets and a **Tomorrow 9am** preset. Open
 **Calendar…** to choose a day and time using the Rex host's clock.
+Use **Tab** and **Return** to choose a mode, preset, or calendar control.
+**Return** in a text field saves the wait.
 
 In **Park task**, choose **When a PR changes** to wait for **Approval**, **Merge**,
 or **Any change**. You can use a GitHub URL, `owner/repository#42`, or

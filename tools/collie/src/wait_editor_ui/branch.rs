@@ -117,6 +117,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                             }
                         },
                     )
+                    .press_on_return()
                     .min_w(0.0)
                     .justify_start()
                     .help(caption)

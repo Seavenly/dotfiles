@@ -88,6 +88,7 @@ pub(super) fn chip(
     action: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     chrome_button(key, title, selected, action)
+        .press_on_return()
         .h(24.0)
         .px(9.0)
         .radius(12.0)
@@ -148,6 +149,7 @@ fn methods(s: &State) -> El {
                 s.wait_error = None;
                 tx.focus_when_shown(focus, false);
             })
+            .press_on_return()
             .grow(1.0)
             .min_w(0.0)
             .h(24.0)
@@ -398,12 +400,17 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                     },
                     false,
                     State::clear_edited_wait,
-                ),
+                )
+                .press_on_return(),
                 can_write,
             )
         }))
         .child(el().grow(1.0))
-        .child(button("wait-cancel", "Cancel", cancel).disabled(s.wait_pending.is_some()))
+        .child(
+            button("wait-cancel", "Cancel", cancel)
+                .press_on_return()
+                .disabled(s.wait_pending.is_some()),
+        )
         .child(with_availability(
             button(
                 "wait-save",
@@ -416,6 +423,7 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 },
                 State::save_wait,
             )
+            .press_on_return()
             .fill(color(PRIMARY))
             .help("Return saves"),
             can_write,
@@ -432,7 +440,9 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                     .role("dialog")
                     .label(title)
                     .modal_tx(s.wait_pending.is_none(), cancel)
-                    .on_key(form_key)
+                    .on_key(|s, event, tx| {
+                        event.mods != Default::default() && form_key(s, event, tx)
+                    })
                     .radius(9.0)
                     .border(1.0, color(theme::BORDER))
                     .fill(color(theme::PANEL))
