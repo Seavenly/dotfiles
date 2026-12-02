@@ -1193,17 +1193,42 @@ fn reported_provider(block: &Block) -> Option<Provider> {
 /// What keeps a Claude task working after its own turn ended (HQ heard its Stop).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Background<'a> {
-    /// Background agents it started (subagents) are still running: work, but not the main
-    /// agent's. `title` is the first one's task.
-    Agents { count: usize, title: &'a str },
+    /// Background agents it started (subagents, or workflows that run them) are still
+    /// running: work, but not the main agent's. `title` is the first one's task, and
+    /// `workflows` says whether every one of them is a workflow.
+    Agents {
+        count: usize,
+        workflows: bool,
+        title: &'a str,
+    },
     /// Only background shells are running, such as one following a PR: watching, not work.
     Shells { title: &'a str },
 }
 
-/// A background agent's task ID, as Claude Code reports it: `a` and 16 hex digits. Its
-/// shells have shorter IDs (`bkwhlfvgg`).
-fn agent_task(id: &str) -> bool {
-    id.len() == 17 && id.starts_with('a') && id[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+/// What a background task ID says Claude Code delegated, as it reports them: a subagent is
+/// `a` and 16 hex digits, and a workflow, which runs subagents of its own, is `w` and 8
+/// lowercase letters or digits (`wkx62ztyj`). Its shells are `b` and 8 (`bkwhlfvgg`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Delegated {
+    Subagent,
+    Workflow,
+}
+
+fn delegated_task(id: &str) -> Option<Delegated> {
+    let (prefix, rest) = id.split_at_checked(1)?;
+    match prefix {
+        "a" if rest.len() == 16 && rest.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
+            Some(Delegated::Subagent)
+        }
+        "w" if rest.len() == 8
+            && rest
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()) =>
+        {
+            Some(Delegated::Workflow)
+        }
+        _ => None,
+    }
 }
 
 /// What runs in the background of a Claude task whose turn is over but which Claude still
@@ -1225,14 +1250,14 @@ fn background_work<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> Option<Ba
         .collect();
     let (tasks, reasons): (Vec<&ProgramStatus>, Vec<&ProgramStatus>) =
         working.iter().partition(|status| !status.id.is_empty());
-    let agents: Vec<&ProgramStatus> = tasks
+    let agents: Vec<(&ProgramStatus, Delegated)> = tasks
         .iter()
-        .copied()
-        .filter(|status| agent_task(&status.id))
+        .filter_map(|status| Some((*status, delegated_task(&status.id)?)))
         .collect();
-    if let Some(first) = agents.first() {
+    if let Some((first, _)) = agents.first() {
         return Some(Background::Agents {
             count: agents.len(),
+            workflows: agents.iter().all(|(_, kind)| *kind == Delegated::Workflow),
             title: first.title.as_str(),
         });
     }
@@ -2160,10 +2185,47 @@ mod tests {
             background_work(&delegated, Some(&claude("idle"))),
             Some(Background::Agents {
                 count: 2,
+                workflows: false,
                 title: "Research ABC-1 brief"
             })
         );
         assert_eq!(background_work(&delegated, Some(&claude("working"))), None);
+        // A workflow runs subagents of its own, so it is work too, not a watching shell.
+        let workflow = block(serde_json::json!([
+            {"state": "working", "app": "claude-code"},
+            {"state": "working", "app": "claude-code", "id": "wkx62ztyj", "title": "Review PR 42"},
+            {"state": "working", "app": "claude-code", "id": "bkwhlfvgg", "title": "Wait for the gates"},
+        ]));
+        assert_eq!(
+            background_work(&workflow, Some(&claude("idle"))),
+            Some(Background::Agents {
+                count: 1,
+                workflows: true,
+                title: "Review PR 42"
+            })
+        );
+        let both = block(serde_json::json!([
+            {"state": "working", "app": "claude-code", "id": "wkx62ztyj", "title": "Review PR 42"},
+            {"state": "working", "app": "claude-code", "id": "a0d6bfb770a7e66ae", "title": "Explain PR 42"},
+        ]));
+        assert!(matches!(
+            background_work(&both, Some(&claude("idle"))),
+            Some(Background::Agents {
+                count: 2,
+                workflows: false,
+                ..
+            })
+        ));
+        for id in ["wKX62ZTYJ", "wkx62zty", "wkx62ztyj0", "akx62ztyj"] {
+            let other = block(serde_json::json!([
+                {"state": "working", "app": "claude-code", "id": id, "title": "Poll CI"},
+            ]));
+            assert_eq!(
+                watched(&other, Some(&claude("idle"))),
+                Some("Poll CI"),
+                "{id}"
+            );
+        }
         let shells_only = block(serde_json::json!([
             {"state": "working", "app": "claude-code"},
             {"state": "working", "app": "claude-code", "id": "bup83h51w", "title": "Poll CI"},

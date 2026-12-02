@@ -677,8 +677,11 @@ pub(super) fn view(
         let waiting = waiting_note(tab);
         if let Some(question) = approval {
             status = status.child(approval_preview(&target, question, pt(10.5)));
-        } else if let Some(Background::Agents { count, title }) =
-            tab.background.filter(|_| subagent_line(tab))
+        } else if let Some(Background::Agents {
+            count,
+            workflows,
+            title,
+        }) = tab.background.filter(|_| subagent_line(tab))
         {
             // The agent's turn is over but agents it started still work: say so, as a
             // waiting task says what it waits on.
@@ -689,10 +692,15 @@ pub(super) fn view(
             };
             status = status
                 .child(
-                    text(if count == 1 { "subagent" } else { "subagents" })
-                        .key(format!("task-subagents/{}", tab.block.block_id))
-                        .font(font(pt(10.5), 600.0))
-                        .color(color(Group::Working.tone())),
+                    text(match (workflows, count == 1) {
+                        (true, true) => "workflow",
+                        (true, false) => "workflows",
+                        (false, true) => "subagent",
+                        (false, false) => "subagents",
+                    })
+                    .key(format!("task-subagents/{}", tab.block.block_id))
+                    .font(font(pt(10.5), 600.0))
+                    .color(color(Group::Working.tone())),
                 )
                 .child(
                     text(&line)
