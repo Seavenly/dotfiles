@@ -175,12 +175,29 @@ def verify_codex_source():
             with open_db() as db:
                 assert db.execute("SELECT count(*) FROM turn_brief_jobs").fetchone()[0] == 0
             event("UserPromptSubmit", "completed")
-            event("UserPromptSubmit", "child-turn", agent_id="caf3b103-d6d2-4469-992b-f6182607605b",
-                  agent_type="explorer")
+            child = dict(agent_id="caf3b103-d6d2-4469-992b-f6182607605b", agent_type="explorer")
+            event("UserPromptSubmit", "child-turn", **child)
             with open_db() as db:
                 row = db.execute("SELECT phase, turn FROM agent_activity WHERE agent = ?", (agent,)).fetchone()
                 root_turn = host["hq_activity"].turn_key("completed")
                 assert tuple(row) == ("working", root_turn), "A subagent took over the root turn"
+
+            def ask(turn, text, **origin):
+                event("PreToolUse", turn, tool_name="request_user_input_async", tool_use_id="fixture-call",
+                      tool_input={"questions": [{"title": text}]}, **origin)
+
+            def open_questions():
+                with open_db() as db:
+                    return {row["body"] for row in db.execute("SELECT body FROM questions WHERE resolved IS NULL")}
+
+            event("SubagentStop", "completed", "A child has its own turn scope.", **child)
+            ask("completed", "Root question")
+            ask("child-turn", "Child question", **child)
+            assert open_questions() == {"Root question", "Child question"}
+            event("SubagentStop", "child-turn", "The child finished.", **child)
+            assert open_questions() == {"Root question"}, "A completed child left a stale question"
+            ask("child-turn", "Late child question", **child)
+            assert open_questions() == {"Root question"}, "A retired child turn reopened its question"
             event("Stop", "completed", "Use the wider buffer. ❓ Q1: Ship it?")
             event("Stop", "completed", "A duplicate stop should never replace the queued reply.")
 

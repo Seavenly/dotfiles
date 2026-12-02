@@ -724,6 +724,7 @@ def codex_hooks():
                         {"matcher": "^(Bash|apply_patch|mcp__.*)$", "hooks": [guarded]}],
         "PermissionRequest": [{"hooks": hooks}],
         "Stop": [{"hooks": hooks}],
+        "SubagentStop": [{"hooks": hooks}],
         "Interrupt": [{"hooks": hooks}],
     }
 
@@ -747,9 +748,12 @@ def codex_hook(db, payload):
     if not os.environ.get("REX_BLOCK"):
         return
     event = payload.get("hook_event_name")
-    # Codex shares the root session ID with its children. Their prompts must
-    # leave the root turn and its outstanding questions intact.
-    if event == "UserPromptSubmit" and payload.get("agent_id") is not None:
+    child = payload.get("agent_id")
+    # Codex shares the root session ID with its children. Their lifecycle
+    # events must leave the root turn and its outstanding questions intact.
+    if child is not None and event in ("SessionStart", "UserPromptSubmit", "Stop", "Interrupt"):
+        return
+    if event == "SubagentStop" and child is None:
         return
     if event == "SessionStart":
         register_agent(db, "codex", payload)
@@ -758,6 +762,15 @@ def codex_hook(db, payload):
     if not isinstance(raw_id, str):
         return
     session_id = str(UUID(raw_id))
+    if child is not None:
+        if not isinstance(child, str):
+            return
+        try:
+            child = str(UUID(child))
+        except ValueError:
+            return
+        if child == session_id:
+            return
     address = terminal_address()
     root = workspace()
     if not hq_task_attention.provider_event(db, address, "codex", session_id):
@@ -765,6 +778,8 @@ def codex_hook(db, payload):
     hook_owner = ("codex", session_id)
     turn_id = payload.get("turn_id")
     turn = hq_activity.turn_key(turn_id)
+    if child is not None and turn is not None:
+        turn = hq_activity.turn_key(f"{child}:{turn}")
     if event == "UserPromptSubmit":
         if not hq_codex_turns.begin(db, session_id, turn):
             return
@@ -785,18 +800,19 @@ def codex_hook(db, payload):
         return
     scope = f"{session_id}:{turn}:"
     prefix = "codex:" + scope
-    if event in ("Stop", "Interrupt"):
-        # Codex's thread name, from /rename or its own titling (its index doesn't say which),
-        # names a session nobody has named.
-        hq_titles.follow(db, "codex", session_id,
-                         suggested=hq_titles.codex_name(hq_conversations.config_dir("codex"), session_id))
+    if event in ("Stop", "Interrupt", "SubagentStop"):
         hq_codex_turns.retire(db, session_id, turn)
         resolve_prompts(db, address, prefix)
         hq_codex_permissions.clear(db, root, address, session_id, turn)
-        finish_agent_turn(db, "codex", session_id, address, interrupted=event == "Interrupt",
-                          turn=turn_id, reply=payload.get("last_assistant_message"))
-        if event == "Interrupt":
+        if event != "Stop":
             resolve_prompts(db, address, "codex-async:" + scope)
+        if event != "SubagentStop":
+            # Codex's thread name, from /rename or its own titling (its index doesn't say which),
+            # names a session nobody has named.
+            hq_titles.follow(db, "codex", session_id,
+                             suggested=hq_titles.codex_name(hq_conversations.config_dir("codex"), session_id))
+            finish_agent_turn(db, "codex", session_id, address, interrupted=event == "Interrupt",
+                              turn=turn_id, reply=payload.get("last_assistant_message"))
         return
     if event in ("PreToolUse", "PermissionRequest") and hq_codex_turns.retired(db, session_id, turn):
         return
