@@ -101,12 +101,10 @@ fn drag(s: &mut State, terminal: RoutedTerminal, event: &Drag, tx: &mut Tx, cell
         let (Some(frame), Some(cell)) = (frame, cell) else {
             return;
         };
-        let report_mouse = frame.wheel == WheelBehavior::Mouse
-            && !frame.reading_history
-            && !mods.shift
-            && !mods.alt
-            && !mods.logo
-            && !(cfg!(target_os = "macos") && mods.cmd);
+        let local_mouse_modifier =
+            mods.shift || mods.alt || mods.logo || (cfg!(target_os = "macos") && mods.cmd);
+        let report_mouse =
+            frame.wheel == WheelBehavior::Mouse && !frame.reading_history && !local_mouse_modifier;
         #[cfg(target_os = "macos")]
         let link = if !report_mouse
             && event.clicks == 1
