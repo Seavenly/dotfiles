@@ -200,7 +200,6 @@ fn card(
         format!("{}d", age / 86400)
     };
     let driver = live_driver(s, entry);
-    let driver_name = driver.map_or("No agent", |agent| agent.title.as_str());
     let asks = driver.map_or(0, |agent| holder_questions(s, agent).count());
     col()
         .key(key_for(&entry.key))
@@ -268,6 +267,7 @@ fn card(
         .child(
             row()
                 .w_full()
+                .h(15.0)
                 .gap(5.0)
                 .items_center()
                 .children(
@@ -277,17 +277,17 @@ fn card(
                             badge.glyph(&format!("epic-index-driver-status/{}", entry.key))
                         }),
                 )
-                .child(
-                    label(driver_name)
-                        .font(font(11.0, 500.0))
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .help(driver.map_or_else(
-                            || driver_name.to_owned(),
-                            |holder| format!("{} · {driver_name}", holder.provider.name()),
-                        )),
-                )
+                .child(driver.map_or_else(
+                    || el().grow(1.0),
+                    |agent| {
+                        label(&agent.title)
+                            .font(font(11.0, 500.0))
+                            .truncate()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .help(format!("{} · {}", agent.provider.name(), agent.title))
+                    },
+                ))
                 .children((asks > 0).then(|| {
                     label(if asks == 1 {
                         "1 ask".to_owned()
