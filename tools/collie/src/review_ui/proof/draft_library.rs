@@ -1,5 +1,5 @@
 use super::{
-    Context, Detail, Key, Path, Result, Runtime, State, TEAM, ensure, screenshot, step, tap,
+    Context, Detail, Key, MINE, Path, Result, Runtime, State, TEAM, ensure, screenshot, step, tap,
     tap_review_tool, wait,
 };
 use crate::proof::{app_chord, laptop_scale, palette_chord, visible_controls};
@@ -64,7 +64,16 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         .context("Detached note and source copied")?;
     ensure!(copy.contains(SAVED) && copy.contains("old/keep.rs:12 (new)"));
     tap(rt, "review-draft-jump/0")?;
-    wait(rt, |s| s.review.selection_key() == Some("sample/alpha#2"))?;
+    wait(rt, |s| {
+        s.review.selection_key() == Some("sample/alpha#2")
+            && matches!(s.review.detail, Detail::Diff(_))
+            && !s.review.pending
+    })
+    .context("A detached draft should open the native patch")?;
+    ensure!(showing(
+        rt,
+        "The original draft location could not be matched"
+    ));
 
     tap(rt, TEAM)?;
     tap_review_tool(rt, "review-native")?;
@@ -116,9 +125,23 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "review-draft-close")?;
     new_draft(rt)?;
     ensure!(rt.find("review-draft-input").is_none());
+    rt.update(|s, _| s.review.highlight = Some(line + 3));
+    step(rt);
+    tap(rt, MINE)?;
+    rt.update(crate::review_ui::drafts::list_all);
+    step(rt);
+    filter(rt, CURRENT);
+    tap(rt, "review-draft-row/0")?;
+    key(rt, "o");
+    wait(rt, |s| {
+        s.review.selection_key() == Some("sample/alpha#1") && s.review.highlight == Some(line + 1)
+    })
+    .context("A draft in another review should open its exact saved line")?;
+    ensure!(rt.find("review-draft-dialog").is_none());
+    screenshot(rt, &dir.join("review-draft-library-source.png"))?;
     rt.state.command.close_settings();
     println!(
-        "PASS the draft library opens from Command, safely edits and exports a detached note, returns to its PR, and frees capacity from an empty review"
+        "PASS the draft library opens from Command, safely edits and exports a detached note, opens an exact code source, and retains text when a source is missing"
     );
     Ok(())
 }

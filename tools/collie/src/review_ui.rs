@@ -394,6 +394,7 @@ pub struct ReviewState {
     draft_panel: Option<drafts::Panel>,
     deleted_draft: Option<drafts::Note>,
     draft_source_position: Option<drafts::SourcePosition>,
+    pending_draft_source: Option<(u64, drafts::Anchor)>,
     draft_owner: Option<String>,
     recent_visits: reading_position::Recent,
     pinned_restore_position: Option<reading_position::Position>,
@@ -515,6 +516,7 @@ impl Default for ReviewState {
             draft_panel: None,
             deleted_draft: None,
             draft_source_position: None,
+            pending_draft_source: None,
             draft_owner: None,
             recent_visits: reading_position::Recent::default(),
             pinned_restore_position: None,
@@ -1607,6 +1609,7 @@ impl State {
         }
         self.review.thread_preview = None;
         self.review.draft_panel = None;
+        self.review.pending_draft_source = None;
         self.review.editor.reset();
         self.review.show_agent_picker = false;
         self.review.patch_options_open = false;
@@ -2279,6 +2282,7 @@ impl State {
         self.review.agent_split.cancel();
         self.review.tuicr_split.cancel();
         self.review.pending_context = None;
+        self.review.pending_draft_source = None;
         self.review.local_range = None;
         self.review.finder = diff::Finder::default();
         self.review.patch_options_open = false;
@@ -2944,6 +2948,11 @@ impl State {
                         && !self.show_notifications
                         && !self.command.shortcuts_open()
                         && tx.focused() == Some("review-back-to-epic");
+                    let draft_source = self
+                        .review
+                        .pending_draft_source
+                        .take()
+                        .filter(|(pending, _)| *pending == request);
                     self.review.pending = false;
                     self.review.pending_pinned_diff = false;
                     match result {
@@ -2951,6 +2960,9 @@ impl State {
                             self.review.local_range = patch.local_range;
                             self.review.gaps.set_source(patch.context_source);
                             self.load_diff(patch.diff, tx);
+                            if let Some((_, anchor)) = draft_source {
+                                drafts::finish_source(self, &anchor, tx);
+                            }
                             if browse_files && !files::open(self) {
                                 files::toggle(self, tx);
                             }

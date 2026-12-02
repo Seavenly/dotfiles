@@ -2,7 +2,9 @@ use std::path::Path;
 
 use rune::Tx;
 
-use super::{Anchor, Excerpt, LIST, Note, Page, current_source, jump, matches_draft};
+use super::{
+    Anchor, Excerpt, LIST, Note, Page, current_source, finish_source, jump, matches_draft,
+};
 use crate::{State, command_ui::navigation, review_ui::drafts};
 
 pub(super) fn context(anchor: &Anchor) -> String {
@@ -82,7 +84,7 @@ pub(super) fn source_action(s: &State, anchor: &Anchor) -> Option<&'static str> 
         return Some("Open report");
     }
     (s.review.worker.is_some() && collie::review::pull_url(&anchor.pr).is_some())
-        .then_some("Open pull request")
+        .then_some("Open in patch")
 }
 
 pub(super) fn open_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
@@ -108,6 +110,16 @@ pub(super) fn open_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
     if s.review.worker.is_some() && collie::review::pull_url(&anchor.pr).is_some() {
         s.review.draft_panel = None;
         s.open_review_pr(anchor.pr.clone(), tx);
+        if !matches!(s.review.detail, crate::review_ui::Detail::Diff(_))
+            && (!s.review.pending || s.review.pending_tuicr)
+        {
+            s.request_review();
+        }
+        if s.review.pending && !s.review.pending_tuicr {
+            s.review.pending_draft_source = Some((s.review.request, anchor.clone()));
+        } else if matches!(s.review.detail, crate::review_ui::Detail::Diff(_)) {
+            finish_source(s, anchor, tx);
+        }
         return;
     }
     let message = "The source is unavailable. You can still edit or copy the draft.";

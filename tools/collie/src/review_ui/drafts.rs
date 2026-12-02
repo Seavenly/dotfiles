@@ -1356,6 +1356,25 @@ fn reveal_code(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
     true
 }
 
+pub(super) fn finish_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
+    if !s.review.open
+        || !matches_draft(s, anchor)
+        || s.command.review_drafts().get(anchor).is_none()
+    {
+        return;
+    }
+    if reveal_code(s, anchor, tx) {
+        if !s.review_overlay_open(tx) {
+            tx.focus_when_shown(s.review.patch_keyboard_target(), tx.by_keys());
+        }
+    } else {
+        let message =
+            "The original draft location could not be matched. The text is in All review drafts.";
+        s.review.message = Some(message.into());
+        tx.announce(message, rune::LiveRegion::Polite);
+    }
+}
+
 fn jump(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
     let position = SourcePosition::capture(s, anchor);
     #[cfg(target_os = "macos")]
