@@ -12245,21 +12245,37 @@ fn prove_review_launch(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "The launch editor should keep the current Review behind it"
         );
         if provider == "claude" {
-            tap(rt, "launch-cancel")?;
+            crate::proof::return_on(rt, "launch-cancel")?;
             ensure!(
-                rt.state.review.open && rt.state.review.selection_key() == Some(pr),
+                !rt.state.launch.open
+                    && rt.state.review.open
+                    && rt.state.review.selection_key() == Some(pr),
                 "Cancel did not restore the selected review"
             );
             tap(rt, "review-start-agent")?;
         }
-        tap(rt, &format!("choose-{provider}"))?;
+        crate::proof::return_on(rt, &format!("choose-{provider}"))?;
+        ensure!(
+            rt.state
+                .launch
+                .provider
+                .name()
+                .eq_ignore_ascii_case(provider)
+        );
         if provider == "claude" {
+            crate::proof::return_on(rt, "review-quick")?;
+            ensure!(
+                rt.state.launch.review_depth == collie::hq::ReviewDepth::Quick
+                    && !rt.state.launch.pending
+            );
+            crate::proof::return_on(rt, "review-walkthrough")?;
+            ensure!(rt.state.launch.review_depth == collie::hq::ReviewDepth::Walkthrough);
             crate::proof::prove_long_launch_prompt(
                 rt,
                 &dir.join("review-agent-long-prompt-125.png"),
             )?;
         }
-        tap(rt, "launch-start")?;
+        crate::proof::return_on(rt, "launch-start")?;
         wait(rt, |s| {
             s.review.open
                 && s.review.selection_key() == Some(pr)

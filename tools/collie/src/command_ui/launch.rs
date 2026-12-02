@@ -157,6 +157,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                     }
                 },
             )
+            .press_on_return()
             .disabled(draft.pending),
         );
     }
@@ -165,6 +166,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
             chrome_button("choose-shell", "Shell", draft.shell, |s, tx| {
                 set_shell(s, true, tx)
             })
+            .press_on_return()
             .disabled(draft.pending)
             .shortcut_hint("Ctrl-T"),
         );
@@ -197,6 +199,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                     s.launch.new_session = !s.launch.new_session;
                 }
             })
+            .press_on_return()
             .disabled(draft.pending)
             .max_w(225.0)
             .help("Switch between a tab in the existing space and a new space"),
@@ -239,6 +242,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                     "Choose repo…",
                     repositories::for_launch,
                 )
+                .press_on_return()
                 .disabled(draft.pending),
             ),
         );
@@ -317,6 +321,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                         s.launch.review_depth = depth;
                     }
                 })
+                .press_on_return()
                 .disabled(draft.pending),
             );
         }
@@ -342,6 +347,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                                 }
                             },
                         )
+                        .press_on_return()
                         .disabled(draft.pending),
                     ),
                 ),
@@ -359,15 +365,20 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                 .color(color("#f5b497")),
         );
         if let Some(url) = draft.review.as_deref().and_then(collie::review::pull_url) {
-            problem = problem.child(row().child(button(
-                "launch-open-review-github",
-                "Open PR on GitHub",
-                move |s, tx| {
-                    if let Err(error) = tx.open_url(&url) {
-                        s.launch.show_error(error.to_string(), tx);
-                    }
-                },
-            )));
+            problem = problem.child(
+                row().child(
+                    button(
+                        "launch-open-review-github",
+                        "Open PR on GitHub",
+                        move |s, tx| {
+                            if let Err(error) = tx.open_url(&url) {
+                                s.launch.show_error(error.to_string(), tx);
+                            }
+                        },
+                    )
+                    .press_on_return(),
+                ),
+            );
         }
         fields = fields.child(problem);
     }
@@ -395,7 +406,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
             s.hq_worker.is_some()
         };
         actions = actions
-            .child(button("launch-cancel", "Cancel", State::cancel_launch))
+            .child(button("launch-cancel", "Cancel", State::cancel_launch).press_on_return())
             .child(with_availability(
                 button(
                     "launch-start",
@@ -408,6 +419,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                     },
                     State::submit_launch,
                 )
+                .press_on_return()
                 .fill(color("#34507b")),
                 ready,
             ));

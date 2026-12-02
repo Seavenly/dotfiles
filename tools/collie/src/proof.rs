@@ -10522,7 +10522,11 @@ fn prove_agent_split(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resu
             && rt.state.pending_terminal.is_none(),
         "A split launch was accepted from the replacement for its closed origin"
     );
-    tap(rt, "launch-cancel")?;
+    return_on(rt, "launch-cancel")?;
+    ensure!(
+        !rt.state.launch.open && live(&rt.state, &fixture.anchor),
+        "Return on Cancel should leave the exact surviving terminal selected"
+    );
     if fixture.legacy {
         open(rt, true)?;
         tap(rt, "launch-start")?;
@@ -10552,16 +10556,23 @@ fn prove_agent_split(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resu
                 .context("Returning to the exact split origin")?;
         }
         open(rt, palette)?;
-        tap(rt, key)?;
+        return_on(rt, key)?;
         ensure!(
-            rt.state.launch.cwd.text == fixture.cwd,
-            "The launcher lost the anchor working directory"
+            rt.state.launch.provider == provider
+                && !rt.state.launch.pending
+                && rt.state.launch.cwd.text == fixture.cwd,
+            "Return should select the exact provider without submitting or changing the directory"
         );
         tap(rt, "launch-name")?;
         let title = format!("{} split fixture", provider.name());
         rt.paste(&title);
         tap(rt, "launch-prompt")?;
         rt.paste("Inspect the fixture without changing files.");
+        step(rt);
+        ensure!(
+            rt.state.launch.prompt.text == "Inspect the fixture without changing files.",
+            "The prompt editor should keep the complete split launch instruction"
+        );
         if provider == Provider::Claude {
             laptop_scale(rt, true);
             visible_controls(rt, &["launch-split-destination", "launch-start"])?;
@@ -10570,7 +10581,7 @@ fn prove_agent_split(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resu
             rt.set_viewport((1360.0, 840.0), 1.0);
             step(rt);
         }
-        tap(rt, "launch-start")?;
+        return_on(rt, "launch-start")?;
         wait(rt, |s| {
             s.snapshot.frame.as_ref().is_some_and(|frame| {
                 frame.target != fixture.anchor
@@ -10601,8 +10612,9 @@ fn prove_agent_split(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resu
     wait(rt, |s| live(s, &fixture.anchor))
         .context("Return to the anchor before opening the shell")?;
     open(rt, true)?;
-    tap(rt, "choose-shell")?;
-    tap(rt, "launch-start")?;
+    return_on(rt, "choose-shell")?;
+    ensure!(rt.state.launch.shell && !rt.state.launch.pending);
+    return_on(rt, "launch-start")?;
     wait(rt, |s| {
         s.snapshot.frame.as_ref().is_some_and(|frame| {
             frame.target != fixture.anchor
@@ -10649,19 +10661,22 @@ fn prove_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
         (Provider::Codex, "choose-codex"),
     ] {
         tap_sidebar_new(rt, "new-agent")?;
-        tap(rt, button_key)?;
+        return_on(rt, button_key)?;
+        ensure!(rt.state.launch.provider == provider && !rt.state.launch.pending);
         tap(rt, "launch-name")?;
         let title = format!("{} launch", provider.name());
         rt.paste(&title);
+        step(rt);
         if provider == Provider::Claude {
-            tap(rt, "launch-choose-repo")?;
+            return_on(rt, "launch-choose-repo")?;
+            ensure!(rt.find("repo-picker-input").is_some());
             rt.key(Key::Escape.into());
             step(rt);
             ensure!(
                 rt.state.launch.open && rt.state.launch.title.text == title,
                 "Closing repo picker lost the task draft"
             );
-            tap(rt, "launch-choose-repo")?;
+            return_on(rt, "launch-choose-repo")?;
             rt.paste(cwd);
             rt.key(Key::Enter.into());
             step(rt);
