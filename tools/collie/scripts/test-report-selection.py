@@ -97,6 +97,20 @@ try {
     window.scrollTo(0, 0);
     check(run("section", null, null, document.URL, null, null, headings[2]), "jump to a heading");
     check(target.getBoundingClientRect().top < window.innerHeight * 0.95, "show the correct heading");
+    for (let index = 0; index < 180; index++) {
+        const section = document.createElement("h3");
+        section.textContent = `Generated finding ${index + 1}`;
+        document.body.append(section);
+    }
+    const last = document.createElement("h2");
+    last.textContent = "Final changes to review";
+    document.body.append(last);
+    const longOutline = JSON.parse(run("outline", null, null, document.URL));
+    check(longOutline.length === 184 && longOutline.at(-1).title === last.textContent,
+          "include the final heading of a long report");
+    check(run("section", null, null, document.URL, null, null, longOutline.at(-1)),
+          "jump past the first 64 headings");
+    check(last.getBoundingClientRect().top < window.innerHeight, "reveal the final heading");
     document.getElementById("result").textContent = "PASS";
 } catch (error) {
     document.getElementById("result").textContent = `FAIL ${error}`;

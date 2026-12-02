@@ -1520,7 +1520,8 @@ Drafts offers **Undo delete** or **Command-Z** (**Ctrl-Z** on Linux) for the
 last deleted draft in the current review while Collie is open.
 Use **Drafts** or **Command-Shift-D** in the report to return to an existing
 comment. **Command-Shift-O** opens the report outline. Filter by a heading
-or its parent, then use **Up/Down** and **Enter** to jump to a section.
+or its parent. Use **Up/Down** or **Page Up/Page Down** to move through the
+results and **Enter** to jump to a section. Collie scans the first 2,048 headings.
 Reopening the outline on the same report page restores your filter and selection.
 **Open Review drafts** in the command palette also works from either view.
 **All review drafts** opens the saved notes for this profile. Choose a note

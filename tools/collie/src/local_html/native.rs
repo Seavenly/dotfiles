@@ -226,12 +226,12 @@ pub(super) fn take_outline() -> Option<Vec<super::outline::Heading>> {
     if unsafe { collie_html_outline_ready() } == 0 {
         return None;
     }
-    let mut bytes = vec![0; 48 * 1024];
+    // Enough for 2,048 bounded titles even when JSON must escape each character.
+    let mut bytes = vec![0; 2 * 1024 * 1024];
     let length = unsafe { collie_html_take_outline(bytes.as_mut_ptr(), bytes.len()) };
     let mut headings: Vec<super::outline::Heading> =
         serde_json::from_slice(bytes.get(..length)?).unwrap_or_default();
     headings.retain(super::outline::Heading::valid);
-    headings.truncate(64);
     Some(headings)
 }
 

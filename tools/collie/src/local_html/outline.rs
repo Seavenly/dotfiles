@@ -1,4 +1,6 @@
-use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
+use std::{collections::HashMap, rc::Rc};
+
+use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
 use serde::{Deserialize, Serialize};
 
 use super::native;
@@ -9,6 +11,8 @@ use crate::{
 
 const INPUT: &str = "report-outline-query";
 const LIST: &str = "report-outline-sections";
+const ROW_HEIGHT: f32 = 26.0;
+const LIST_HEIGHT: f32 = 142.0;
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Heading {
@@ -32,10 +36,70 @@ impl Heading {
 
 pub(super) struct Outline {
     epoch: u64,
-    headings: Option<Vec<Heading>>,
+    sections: Option<Rc<[Section]>>,
     query: TextEdit,
     selected: usize,
     resume_heading: Option<u16>,
+}
+
+struct Section {
+    heading: Heading,
+    caption: String,
+    search_text: String,
+}
+
+fn sections(mut headings: Vec<Heading>) -> Rc<[Section]> {
+    headings.sort_by_key(|heading| heading.index);
+    headings.dedup_by_key(|heading| heading.index);
+    let mut groups = HashMap::new();
+    let mut repeated = HashMap::new();
+    let mut ancestors = [None; 6];
+    let parents: Vec<_> = headings
+        .iter()
+        .map(|heading| {
+            let level = usize::from(heading.level - 1);
+            let parent = ancestors[..level].iter().rev().copied().flatten().next();
+            ancestors[level + 1..].fill(None);
+            ancestors[level] = Some(heading.title.as_str());
+            *groups.entry((heading.title.as_str(), parent)).or_insert(0) += 1;
+            *repeated.entry(heading.title.as_str()).or_insert(0) += 1;
+            parent
+        })
+        .collect();
+    let mut shown = HashMap::new();
+    let captions: Vec<_> = headings
+        .iter()
+        .zip(parents)
+        .map(|(heading, parent)| {
+            let title = heading.title.as_str();
+            let group = (title, parent);
+            let count = groups[&group];
+            let mut caption = match parent {
+                Some(parent) if repeated[title] > 1 => format!("{title} · {parent}"),
+                _ => title.to_owned(),
+            };
+            if count > 1 {
+                let ordinal = shown.entry(group).or_insert(0);
+                *ordinal += 1;
+                caption.push_str(&format!(" ({ordinal} of {count})"));
+            }
+            let search_text = format!(
+                "{}\n{}",
+                title.to_lowercase(),
+                parent.unwrap_or("").to_lowercase()
+            );
+            (caption, search_text)
+        })
+        .collect();
+    headings
+        .into_iter()
+        .zip(captions)
+        .map(|(heading, (caption, search_text))| Section {
+            heading,
+            caption,
+            search_text,
+        })
+        .collect()
 }
 
 pub(super) struct Memory {
@@ -55,66 +119,27 @@ impl Outline {
             epoch: self.epoch,
             query,
             heading: heading
-                .or_else(|| self.matches().nth(self.selected).map(|entry| entry.index))
+                .or_else(|| {
+                    self.matches()
+                        .nth(self.selected)
+                        .map(|(_, entry)| entry.heading.index)
+                })
                 .or(self.resume_heading),
         }
     }
 
-    fn parent(&self, heading: &Heading) -> Option<&str> {
-        self.headings
-            .as_ref()?
-            .iter()
-            .rev()
-            .find(|entry| entry.index < heading.index && entry.level < heading.level)
-            .map(|entry| entry.title.as_str())
-    }
-
-    fn matches(&self) -> impl Iterator<Item = &Heading> {
+    fn matches(&self) -> impl Iterator<Item = (usize, &Section)> {
         let terms: Vec<_> = self
             .query
             .text
             .split_whitespace()
             .map(str::to_lowercase)
             .collect();
-        self.headings.iter().flatten().filter(move |entry| {
-            if terms.is_empty() {
-                return true;
-            }
-            let title = entry.title.to_lowercase();
-            let parent = self.parent(entry).map(str::to_lowercase);
-            terms.iter().all(|term| {
-                title.contains(term) || parent.as_ref().is_some_and(|text| text.contains(term))
-            })
-        })
-    }
-
-    fn display_title(&self, heading: &Heading) -> String {
-        let parent = self.parent(heading);
-        let mut repeated = false;
-        let mut same_parent = 0;
-        let mut ordinal = 0;
-        for entry in self
-            .headings
+        self.sections
             .iter()
-            .flatten()
-            .filter(|entry| entry.title == heading.title)
-        {
-            repeated |= entry.index != heading.index;
-            if self.parent(entry) == parent {
-                same_parent += 1;
-                if entry.index <= heading.index {
-                    ordinal += 1;
-                }
-            }
-        }
-        let mut title = heading.title.clone();
-        if repeated && let Some(parent) = parent {
-            title = format!("{title} · {parent}");
-        }
-        if same_parent > 1 {
-            title = format!("{title} ({ordinal} of {same_parent})");
-        }
-        title
+            .flat_map(|sections| sections.iter())
+            .enumerate()
+            .filter(move |(_, section)| terms.iter().all(|term| section.search_text.contains(term)))
     }
 }
 
@@ -150,7 +175,7 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     );
     s.html.outline = Some(Outline {
         epoch,
-        headings: None,
+        sections: None,
         query,
         selected: 0,
         resume_heading,
@@ -179,16 +204,16 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return close(s);
     }
     let outline = s.html.outline.as_mut().expect("Outline is open");
-    if outline.headings.is_none()
+    if outline.sections.is_none()
         && let Some(headings) = native::take_outline()
     {
-        outline.headings = Some(headings);
+        outline.sections = Some(sections(headings));
         if let Some(index) = outline.resume_heading.take() {
             let position = outline
                 .matches()
                 .enumerate()
-                .find(|(_, heading)| heading.index == index)
-                .map(|(position, heading)| (position, heading.key()));
+                .find(|(_, (_, section))| section.heading.index == index)
+                .map(|(position, (_, section))| (position, section.heading.key()));
             if let Some((position, key)) = position {
                 outline.selected = position;
                 tx.scroll_into_view_in(LIST, key);
@@ -208,10 +233,13 @@ fn jump(s: &mut State, index: u16, tx: &mut Tx) {
     else {
         return;
     };
-    let Some(heading) = outline.matches().find(|entry| entry.index == index) else {
+    let Some((_, section)) = outline
+        .matches()
+        .find(|(_, entry)| entry.heading.index == index)
+    else {
         return;
     };
-    native::show_section(heading);
+    native::show_section(&section.heading);
     s.html.outline_memory = Some(outline.memory(Some(index)));
     close(s);
     super::focus_returned_report(s, tx);
@@ -224,7 +252,10 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.key == Key::Escape {
         return dismiss(s, tx);
     }
-    if !matches!(event.key, Key::Up | Key::Down | Key::Enter) {
+    if !matches!(
+        event.key,
+        Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Enter
+    ) {
         return false;
     }
     let Some(outline) = &mut s.html.outline else {
@@ -236,7 +267,10 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if event.key == Key::Enter {
-        let index = visible[outline.selected.min(visible.len() - 1)].index;
+        let index = visible[outline.selected.min(visible.len() - 1)]
+            .1
+            .heading
+            .index;
         if tx.key_repeat() {
             tx.live_only();
         } else {
@@ -244,13 +278,20 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    let selected = if event.key == Key::Down {
-        (outline.selected + 1).min(visible.len() - 1)
-    } else {
-        outline.selected.saturating_sub(1)
+    let page = (LIST_HEIGHT / ROW_HEIGHT) as isize;
+    let offset = match event.key {
+        Key::Down => 1,
+        Key::Up => -1,
+        Key::PageDown => page,
+        Key::PageUp => -page,
+        _ => unreachable!("Only outline navigation keys reach this point"),
     };
+    let selected = outline
+        .selected
+        .saturating_add_signed(offset)
+        .min(visible.len() - 1);
     if selected != outline.selected {
-        tx.scroll_into_view_in(LIST, visible[selected].key());
+        tx.scroll_into_view_in(LIST, visible[selected].1.heading.key());
         outline.selected = selected;
     } else {
         tx.live_only();
@@ -288,6 +329,7 @@ pub(super) fn view(outline: &Outline) -> El {
             button("report-outline-close", "×", |s, tx| {
                 dismiss(s, tx);
             })
+            .press_on_return()
             .label("Close report outline")
             .shortcut_hint("Escape")
             .h(25.0)
@@ -296,18 +338,58 @@ pub(super) fn view(outline: &Outline) -> El {
     let list = col()
         .key(LIST)
         .min_h(0.0)
-        .max_h(142.0)
+        .max_h(LIST_HEIGHT)
         .w_full()
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
         .px(7.0)
         .pb(4.0);
-    let entries: Vec<_> = outline.matches().collect();
-    let contents = if entries.is_empty() {
-        let status = match &outline.headings {
+    let entries: Rc<[usize]> = outline.matches().map(|(index, _)| index).collect();
+    let contents = if let Some(sections) = outline.sections.as_ref().filter(|_| !entries.is_empty())
+    {
+        let selected = outline.selected;
+        let sections = Rc::clone(sections);
+        let row_keys = (Rc::clone(&sections), Rc::clone(&entries));
+        list.child(
+            col()
+                .w_full()
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    entries.len(),
+                    ROW_HEIGHT,
+                    move |_: &State, row| row_keys.0[row_keys.1[row]].heading.key().into(),
+                    move |_: &State, row| {
+                        let section = &sections[entries[row]];
+                        let heading = &section.heading;
+                        let index = heading.index;
+                        let label =
+                            format!("Heading level {} · {}", heading.level, section.caption);
+                        button(&heading.key(), &section.caption, move |s, tx| {
+                            jump(s, index, tx)
+                        })
+                        .press_on_return()
+                        .label(label)
+                        .help_when_truncated(&section.caption)
+                        .focus_selected(row == selected)
+                        .fill(color(if row == selected {
+                            theme::SELECTED
+                        } else {
+                            theme::PANEL
+                        }))
+                        .h(ROW_HEIGHT)
+                        .w_full()
+                        .min_w(0.0)
+                        .px(6.0 + f32::from(heading.level - 1) * 10.0)
+                        .justify_start()
+                    },
+                )
+                .virtual_overscan(1.0, 0.5),
+        )
+    } else {
+        let status = match &outline.sections {
             None => "Reading report sections…",
-            Some(headings) if headings.is_empty() => "This page has no headings.",
+            Some(sections) if sections.is_empty() => "This page has no headings.",
             Some(_) => "No matching sections.",
         };
         list.child(
@@ -317,32 +399,6 @@ pub(super) fn view(outline: &Outline) -> El {
                 .px(7.0)
                 .h(25.0),
         )
-    } else {
-        entries
-            .into_iter()
-            .enumerate()
-            .fold(list, |list, (row, heading)| {
-                let index = heading.index;
-                let selected = row == outline.selected;
-                let title = outline.display_title(heading);
-                let label = format!("Heading level {} · {title}", heading.level);
-                list.child(
-                    button(&heading.key(), &title, move |s, tx| jump(s, index, tx))
-                        .label(label)
-                        .help_when_truncated(&title)
-                        .focus_selected(selected)
-                        .fill(color(if selected {
-                            theme::SELECTED
-                        } else {
-                            theme::PANEL
-                        }))
-                        .h(26.0)
-                        .w_full()
-                        .min_w(0.0)
-                        .px(6.0 + f32::from(heading.level - 1) * 10.0)
-                        .justify_start(),
-                )
-            })
     };
     col()
         .w_full()

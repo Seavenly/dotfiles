@@ -54,7 +54,7 @@ if (action === "outline" || action === "section") {
     };
     if (action === "outline") {
         const headings = [];
-        for (let index = 0; index < Math.min(nodes.length, 2048) && headings.length < 64; index++) {
+        for (let index = 0; index < Math.min(nodes.length, 2048); index++) {
             const entry = describe(nodes[index], index);
             if (entry) headings.push(entry);
         }
