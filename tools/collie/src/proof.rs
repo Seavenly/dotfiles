@@ -3302,8 +3302,22 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
         "The next scheduled Git refresh should remove the file and keep the same terminal"
     );
     println!("PASS the Git inspector refreshes on its deadline and keeps the terminal selected");
-    tap_terminal_action(rt, "close-terminal")?;
-    tap(rt, "inspect-close")?;
+    let viewport = rt.window_viewport();
+    laptop_scale(rt, true);
+    ensure!((rt.zoom() - 1.25).abs() < 0.001);
+    return_on(rt, "terminal-actions")?;
+    return_on(rt, "close-terminal")?;
+    visible_controls(rt, &["inspect-close", "confirm-close", "cancel-close"])?;
+    screenshot(rt, &dir.join("command-close-checkout-125.png"))?;
+    return_on(rt, "inspect-close")?;
+    ensure!(
+        rt.state
+            .confirm_close
+            .as_ref()
+            .is_some_and(|close| close.assess),
+        "Return on Check checkout should load the selected terminal's checkout"
+    );
+    ensure!(focused(rt, "cancel-close"));
     expect_element(rt, "close-checkout-path")?;
     ensure!(
         rt.elements()
@@ -3313,6 +3327,9 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(rt.state.confirm_close.is_none() && rt.state.snapshot.selected == before);
+    laptop_scale(rt, false);
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
     screenshot(rt, &dir.join("command-git-changes.png"))?;
     branch_review::prove(rt, dir, &review)?;
     expect_element(rt, "git-change/renamed file.txt")?;

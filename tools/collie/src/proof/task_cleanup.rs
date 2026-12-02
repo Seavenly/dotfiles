@@ -195,7 +195,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
 
     let open = |rt: &mut Runtime<State>| -> Result<()> {
         tap_terminal_action(rt, "close-terminal")?;
-        tap(rt, "open-task-cleanup")?;
+        return_on(rt, "open-task-cleanup")?;
         wait(rt, crate::task_cleanup_ui::review_ready)
             .context("Task cleanup did not show the host preview")
     };

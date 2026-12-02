@@ -640,6 +640,7 @@ fn work_column(
                             crate::task_cleanup_ui::open(s, &expected, tx);
                         }
                     })
+                    .press_on_return()
                     .label("Close task and clean up"),
                 ),
             );
@@ -674,7 +675,8 @@ fn work_column(
                         confirm.assess = true;
                         tx.focus_when_shown("cancel-close", tx.by_keys());
                     }
-                }),
+                })
+                .press_on_return(),
                 s.hq_worker.is_some(),
             ));
         }
