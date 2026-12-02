@@ -788,6 +788,9 @@ Press **Command-F** in a report or the Browser to find text on the page.
 command palette moves the keyboard back to the document. **Escape** closes
 Find and puts focus back on the page. **Escape** again or **Terminal** returns
 to the task.
+A task you leave while its report is open shows the report again when you come
+back, on the page you were reading. The last report you left keeps its place on
+the page. A task you returned to its terminal opens on the terminal.
 Use **Copy report link** in the command palette to copy a portable address for
 the page you are reading. Nested HTML pages use
 `collie://report/<report-id>/<encoded-relative-path>`.

@@ -4023,6 +4023,67 @@ fn prove_tracked_file(rt: &mut Runtime<State>, dir: &Path, block: &str) -> Resul
     Ok(())
 }
 
+/// A task left while its report shows in Command shows the report again on return, and
+/// one left on its terminal shows the terminal.
+#[cfg(target_os = "macos")]
+fn prove_report_stays_with_task(
+    rt: &mut Runtime<State>,
+    dir: &Path,
+    first: &str,
+    other: &str,
+) -> Result<()> {
+    let visit = |rt: &mut Runtime<State>, block: &str| -> Result<()> {
+        tap(rt, &format!("block/{block}"))?;
+        wait(rt, |s| {
+            s.snapshot
+                .selected
+                .as_ref()
+                .is_some_and(|target| target.block == block)
+        })
+    };
+    let showing = |rt: &Runtime<State>| {
+        rt.state
+            .html
+            .command_report_terminal()
+            .map(|target| target.block.clone())
+    };
+    visit(rt, first)?;
+    tap(rt, "show-terminal").ok();
+    tap(rt, "open-task-report")?;
+    ensure!(
+        showing(rt).as_deref() == Some(first),
+        "Open task report should show the task's report"
+    );
+    visit(rt, other)?;
+    ensure!(
+        showing(rt).is_none(),
+        "Another task should open on its terminal, not the report of the task left"
+    );
+    tap(rt, "open-task-report")?;
+    ensure!(showing(rt).as_deref() == Some(other));
+    visit(rt, first)?;
+    ensure!(
+        showing(rt).as_deref() == Some(first),
+        "Returning to a task left on its report should show that report again"
+    );
+    screenshot(rt, &dir.join("report-kept-with-task.png"))?;
+    visit(rt, other)?;
+    ensure!(
+        showing(rt).as_deref() == Some(other),
+        "Each task should keep its own report open"
+    );
+    tap(rt, "show-terminal")?;
+    ensure!(showing(rt).is_none());
+    visit(rt, first)?;
+    visit(rt, other)?;
+    ensure!(
+        showing(rt).is_none(),
+        "A task its terminal was chosen over its report should open on the terminal"
+    );
+    println!("PASS a task left on its report shows the report again on return");
+    Ok(())
+}
+
 fn prove_report(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<()> {
     use crate::reports::{Binding, Source, published};
 
@@ -4070,6 +4131,8 @@ fn prove_report(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<()>
             prove_terminal_report_link(rt, dir, &documents[0].1, true)?;
         }
     }
+    #[cfg(target_os = "macos")]
+    prove_report_stays_with_task(rt, dir, first, other)?;
     ensure!(
         documents[0].1 != documents[1].1
             && Source::current(&rt.state, &documents[1].0, &documents[0].1) == Source::Missing,
@@ -4351,6 +4414,8 @@ fn prove_terminal_report_link(
             step(rt);
             let original = rt.window_viewport();
             rt.set_viewport((510.0, 430.0), 1.0);
+            step(rt);
+            // The sidebar and inspector fold for the narrow window on the next frame.
             step(rt);
             visible_controls(
                 rt,

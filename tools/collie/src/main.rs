@@ -836,16 +836,33 @@ impl State {
         }
     }
 
-    fn show_terminal_content(&mut self, target: &Target, tx: &mut Tx) -> bool {
+    /// Shows `target`'s terminal, or the report it was left on when this switches to it.
+    /// Whether `target` is selected, and whether its report shows.
+    fn show_terminal_content(&mut self, target: &Target, tx: &mut Tx) -> (bool, bool) {
+        let leaving = self
+            .snapshot
+            .selected
+            .clone()
+            .filter(|selected| selected != target);
+        #[cfg(target_os = "macos")]
+        if let Some(leaving) = &leaving {
+            local_html::leave_terminal(self, leaving);
+        }
         self.hide_report();
         if self.snapshot.selected.as_ref() != Some(target) {
             self.select(target.clone(), tx);
         }
-        self.snapshot.selected.as_ref() == Some(target)
+        let selected = self.snapshot.selected.as_ref() == Some(target);
+        #[cfg(target_os = "macos")]
+        let report =
+            selected && leaving.is_some() && local_html::reopen_left_report(self, target, tx);
+        #[cfg(not(target_os = "macos"))]
+        let report = false;
+        (selected, report)
     }
 
     fn preview_terminal(&mut self, target: &Target, tx: &mut Tx) -> bool {
-        if !self.show_terminal_content(target, tx) {
+        if !self.show_terminal_content(target, tx).0 {
             return false;
         }
         tx.scroll_into_view(command_ui::tabs::key_for(self, target));
@@ -856,7 +873,13 @@ impl State {
         if command_ui::split::layers::restore_terminal(self, target, tx) {
             return;
         }
-        if !self.show_terminal_content(target, tx) {
+        let (selected, report) = self.show_terminal_content(target, tx);
+        if !selected {
+            return;
+        }
+        if report {
+            self.ack_agent_activity(target);
+            tx.scroll_into_view(command_ui::tabs::key_for(self, target));
             return;
         }
         if self.snapshot.frame.is_some() {

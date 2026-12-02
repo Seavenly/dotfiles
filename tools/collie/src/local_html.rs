@@ -2,7 +2,7 @@
 
 use collie::{backend::Target, terminal_screen::WebLink};
 use rune::{El, Key, KeyEvent, Tx, Waker, WindowHandle, col, row, text};
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 use crate::{
     State,
@@ -37,6 +37,9 @@ pub(super) struct View {
     marked_drafts: Option<(u64, u64)>,
     caption_epoch: Option<u64>,
     page_caption: Option<String>,
+    /// Terminals left while their report was open in Command, with the report page
+    /// showing then, so returning to one shows its report again.
+    left_reports: HashMap<Target, Option<String>>,
 }
 
 struct FocusRequest {
@@ -122,6 +125,13 @@ impl View {
 
     pub(super) fn open(&self) -> bool {
         !matches!(self.mode, Mode::Terminal)
+    }
+
+    /// The terminal whose report shows in Command.
+    pub(super) fn command_report_terminal(&self) -> Option<&Target> {
+        self.task_binding()
+            .filter(|_| self.placement == Placement::Command)
+            .map(|binding| &binding.target)
     }
 
     pub(super) fn in_review(&self) -> bool {
@@ -555,6 +565,61 @@ pub(super) fn attach(window: &WindowHandle) {
     if let Some(url) = collie::legacy::var("COLLIE_REPORT_URL") {
         native::open_report(&url);
     }
+}
+
+/// Leaving `target` for another terminal: a report open beside it stays its view. The
+/// report parks, so a quick return finds the page where it was, scrolled as it was.
+pub(super) fn leave_terminal(s: &mut State, target: &Target) {
+    let binding = match &s.html.mode {
+        Mode::Task(report)
+            if s.html.placement == Placement::Command
+                && &report.binding.target == target
+                && report.binding.current(s) =>
+        {
+            report.binding.clone()
+        }
+        _ => {
+            s.html.left_reports.remove(target);
+            return;
+        }
+    };
+    let page = native::page_url()
+        .as_deref()
+        .and_then(|url| report_page(&binding, url))
+        .filter(|page| *page != "index.html")
+        .map(str::to_owned);
+    s.html.left_reports.insert(target.clone(), page);
+    s.html.park_report(&binding);
+}
+
+/// Shows the report a terminal was left on, once it is selected again, at the page it
+/// showed. Whether it showed.
+pub(super) fn reopen_left_report(s: &mut State, target: &Target, tx: &mut Tx) -> bool {
+    let Some(page) = s.html.left_reports.remove(target) else {
+        return false;
+    };
+    let Some(id) = reports::published(s, target).map(|report| report.id.clone()) else {
+        return false;
+    };
+    let parked = s
+        .html
+        .parked_report
+        .as_ref()
+        .is_some_and(|report| report.binding.target == *target && report.binding.id == id);
+    show_linked_report(s, target, &id);
+    let Some(binding) = s
+        .html
+        .task_binding()
+        .filter(|binding| &binding.target == target)
+        .cloned()
+    else {
+        return false;
+    };
+    if !parked && let Some(page) = page {
+        visit_linked_report_page(s, &binding, &page);
+    }
+    focus_returned_report(s, tx);
+    true
 }
 
 pub(super) fn show_task(s: &mut State, target: &Target) {
