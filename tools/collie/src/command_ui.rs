@@ -710,6 +710,19 @@ struct LinkedPulls<'a> {
     marks: [Option<PullMark<'a>>; 4],
 }
 
+/// Whether a wait's note only names a PR wait that the row's PR marks already show: HQ's
+/// own note, such as "Approval on #42", for a PR with a mark. The row then says nothing
+/// under its title, as for a task waiting on its open pull requests, and the mark's
+/// description says what the task waits for.
+fn restates_marks(wait: &hq::Wait, pulls: &LinkedPulls<'_>) -> bool {
+    wait.default_note
+        && wait.watch_error.is_none()
+        && wait
+            .pr
+            .as_deref()
+            .is_some_and(|pr| pulls.marks.iter().flatten().any(|mark| mark.key == pr))
+}
+
 #[derive(Clone, Copy)]
 struct PullMark<'a> {
     key: &'a str,
@@ -978,6 +991,8 @@ impl<'a> Catalog<'a> {
                 } else if let Some(wait) = wait {
                     let reason = if wait.watch_error.is_some() {
                         "PR check unavailable"
+                    } else if restates_marks(wait, &pulls) {
+                        ""
                     } else {
                         wait.note.as_str()
                     };
@@ -2236,6 +2251,60 @@ mod tests {
         );
         let quiet = block(serde_json::json!([{"state": "idle", "app": "claude-code"}]));
         assert_eq!(watched(&quiet, Some(&claude("idle"))), None);
+    }
+
+    #[test]
+    fn a_pr_wait_in_hqs_words_leaves_its_mark_to_say_it() {
+        let wait = |note: &str, default_note: bool, pr: &str| -> hq::Wait {
+            serde_json::from_value(serde_json::json!({
+                "session": "session:s", "block": "block:b", "note": note, "until": 0,
+                "ready": false, "pr": pr, "condition": "approval", "result": null,
+                "watch_error": null, "default_note": default_note,
+            }))
+            .unwrap()
+        };
+        let marked = LinkedPulls {
+            open_count: 2,
+            marks: [
+                Some(PullMark {
+                    key: "sample/alpha#7",
+                    state: None,
+                }),
+                Some(PullMark {
+                    key: "sample/alpha#9",
+                    state: None,
+                }),
+                None,
+                None,
+            ],
+            ..LinkedPulls::default()
+        };
+        assert!(restates_marks(
+            &wait("Approval on #9", true, "sample/alpha#9"),
+            &marked
+        ));
+        // The agent's own note says more than the mark, so it stays.
+        assert!(!restates_marks(
+            &wait("Approval from the data team", false, "sample/alpha#9"),
+            &marked
+        ));
+        // Without a mark for that PR, the note is the only place the row names it.
+        assert!(!restates_marks(
+            &wait("Approval on #4", true, "sample/alpha#4"),
+            &LinkedPulls::default()
+        ));
+        assert!(!restates_marks(
+            &wait("Approval on #4", true, "sample/alpha#4"),
+            &marked
+        ));
+        // An older HQ says nothing of whose note it is, so the note stays.
+        let older: hq::Wait = serde_json::from_value(serde_json::json!({
+            "session": "session:s", "block": "block:b", "note": "Approval on #9", "until": 0,
+            "ready": false, "pr": "sample/alpha#9", "condition": "approval", "result": null,
+            "watch_error": null,
+        }))
+        .unwrap();
+        assert!(!restates_marks(&older, &marked));
     }
 
     #[test]

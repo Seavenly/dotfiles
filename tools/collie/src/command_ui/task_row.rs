@@ -100,6 +100,10 @@ fn pull_cue(target: &Target, tab: &Tab<'_>) -> Option<El> {
             }
             label.push_str(&format!(", {}", status.compact_verdict().0));
         }
+        if let Some(wait) = tab.wait.filter(|wait| wait.pr.as_deref() == Some(mark.key)) {
+            let condition = wait.condition.unwrap_or_default().label();
+            label.push_str(&format!(", waiting on {}", condition.to_lowercase()));
+        }
         description.push(label);
     }
     if description.is_empty() {
@@ -241,9 +245,11 @@ fn until_text(note: &str, wait: &Wait) -> String {
     }
 }
 
-/// A wait with a note to show, whichever group the task is in.
+/// A wait with a note to show, whichever group the task is in. A PR wait whose note HQ
+/// wrote says nothing its PR's mark doesn't.
 fn waiting_note<'a>(tab: &Tab<'a>) -> Option<&'a Wait> {
-    tab.wait.filter(|wait| !wait.note.trim().is_empty())
+    tab.wait
+        .filter(|wait| !wait.note.trim().is_empty() && !super::restates_marks(wait, &tab.pulls))
 }
 
 /// An agent row's height: one line, or two when `second_line` has something to say.

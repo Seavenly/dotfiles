@@ -2682,6 +2682,8 @@ def attention(root, db, background, *, live=False):
             WHERE q.resolved IS NULL ORDER BY q.created DESC, q.id
         """)],
         "waits": [dict(row, ready=bool(row["ready"]), preparing=bool(row["preparing"]),
+                       # HQ wrote the note itself, for a wait-pr given none: "Approval on #42".
+                       default_note=hq_wait.is_default_note(row["note"], row["pr"], row["condition"]),
                        link_title=row["link_title"] or (hq_task_links.default_label(row["link"])
                                                         if row["link"] else None),
                        **hq_wait.presentation(row))

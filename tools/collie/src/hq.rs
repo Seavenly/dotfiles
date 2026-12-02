@@ -290,6 +290,9 @@ pub struct Wait {
     pub ready: bool,
     pub pr: Option<String>,
     pub condition: Option<PrCondition>,
+    /// HQ wrote the note itself, for a PR wait given none: "Approval on #42".
+    #[serde(default)]
+    pub default_note: bool,
     pub result: Option<String>,
     pub watch_error: Option<String>,
     #[serde(default)]

@@ -89,6 +89,11 @@ def default_note(pr, condition):
             "change": f"Activity on #{number}"}[condition]
 
 
+def is_default_note(note, pr, condition):
+    """Whether a PR wait's note is the one HQ gives a wait without its own."""
+    return bool(pr) and condition in CONDITIONS and note == default_note(pr, condition)
+
+
 def until_label(deadline, now=None):
     """When a wait ends, as Herdr's sidebar says it: "9:00" today, "tomorrow 9:00", or
     "12/02/2026 9:00", on the Rex host's clock."""

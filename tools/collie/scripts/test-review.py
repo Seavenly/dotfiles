@@ -2463,6 +2463,8 @@ def verify_wait_links(root, env, host, request, targets, restart_service):
     assert not {endpoint_pr, terminal_pr, previous_pr}.intersection(key for key, _ in links())
     request("/v1/waits", dict(claude, pr=endpoint_pr, condition="approval"))
     wait = next(wait for wait in attention()["waits"] if wait["block"] == claude["block"])
+    assert wait["note"] == "Approval on #4" and wait["default_note"], (
+        "A PR wait given no note should say HQ wrote its note")
     request(f"/v1/waits/{wait['id']}/clear", {})
     kept = links()
     assert (endpoint_pr, claude_id) in kept and (endpoint_pr, codex_id) not in kept, (
@@ -2550,6 +2552,7 @@ def run_waits(root, binary, artifacts, env, request, targets, restart_service, r
     snapshot(next_clock, login="reviewer")
     eventually(lambda: (root / "watch-read-started").exists())
     request("/v1/waits", dict(codex, pr="sample/alpha#2", condition="approval", note="Edited in flight"))
+    assert not codex_wait()["default_note"], "An agent's own note isn't HQ's"
     replacement = codex_wait()["id"]
     request("/v1/waits", dict(targets["claude"], seconds=1, note="Timed during a slow GitHub read"))
     eventually(lambda: any(event["pr"] is None for event in request("/v1/attention")["notifications"]),
