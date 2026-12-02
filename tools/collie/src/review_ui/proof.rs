@@ -2547,31 +2547,42 @@ fn prove_calm_overview(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .iter()
             .any(|item| item.text.as_deref() == Some(&older_note))
     );
-    let check_actions = |rt: &mut Runtime<State>| -> Result<()> {
-        let secondary = [
-            "review-open-github",
-            "review-snooze-next",
-            "review-snooze-week",
-        ];
-        crate::proof::visible_controls(rt, &["review-start-agent", "review-tools"])?;
-        ensure!(
-            secondary.iter().all(|key| rt.find(key).is_none()),
-            "Secondary actions should stay in Tools while reading the PR"
-        );
-        tap(rt, "review-tools")?;
-        crate::proof::visible_controls(rt, &secondary)?;
-        if rt.window_viewport().0 == 1040.0 {
-            screenshot(rt, &dir.join("review-overview-tools-125.png"))?;
-        }
-        rt.key(Key::Escape.into());
-        step(rt);
-        ensure!(
-            rt.find("review-tool-menu").is_none()
-                && rt.state.review.selection_key() == Some("sample/beta#3"),
-            "Closing Tools should preserve the selected PR"
-        );
-        Ok(())
-    };
+    let check_actions =
+        |rt: &mut Runtime<State>| -> Result<()> {
+            let secondary = [
+                "review-open-github",
+                "review-snooze-next",
+                "review-snooze-week",
+            ];
+            crate::proof::visible_controls(rt, &["review-start-agent", "review-tools"])?;
+            ensure!(
+                secondary.iter().all(|key| rt.find(key).is_none()),
+                "Secondary actions should stay in Tools while reading the PR"
+            );
+            crate::proof::return_on(rt, "review-tools")?;
+            ensure!(
+                rt.find("review-tool-menu").is_some(),
+                "Return on Review tools should open the menu"
+            );
+            crate::proof::visible_controls(rt, &secondary)?;
+            ensure!(
+                rt.elements().iter().any(|node| node.focus_visible
+                    && node.path.to_string().contains("review-tool-menu/")),
+                "Keyboard opening should visibly focus an available review action"
+            );
+            if rt.window_viewport().0 == 1040.0 {
+                screenshot(rt, &dir.join("review-overview-tools-125.png"))?;
+            }
+            rt.key(Key::Escape.into());
+            step(rt);
+            ensure!(
+                rt.find("review-tool-menu").is_none()
+                    && rt.state.review.selection_key() == Some("sample/beta#3")
+                    && focused(rt).as_deref() == Some("review-tools"),
+                "Closing Tools should restore its trigger and preserve the selected PR"
+            );
+            Ok(())
+        };
     check_actions(rt)?;
     screenshot(rt, &dir.join("review-overview-wide.png"))?;
 
@@ -12395,7 +12406,7 @@ fn prove_review_launch(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         select_scope(rt, &format!("review-filter/{filter}"))?;
         tap(rt, item)?;
         if provider == "claude" {
-            tap(rt, "review-start-agent")?;
+            crate::proof::return_on(rt, "review-start-agent")?;
         } else {
             rt.key(rune::KeyEvent {
                 key: Key::Text("R".into()),

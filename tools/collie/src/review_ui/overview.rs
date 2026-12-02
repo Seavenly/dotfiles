@@ -116,6 +116,8 @@ fn overview_actions(r: &ReviewState, key: &str, launch_available: bool) -> Optio
         chip(key, caption, false, move |s, tx| {
             s.begin_review_launch(depth, tx);
         })
+        .press_on_return()
+        .focus_ring(1.0, -1.0, color(theme::LINK))
     });
     let status = r.selected_pull().and_then(|pull| {
         if pull.lane == Lane::Team {

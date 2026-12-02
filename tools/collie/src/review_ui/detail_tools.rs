@@ -182,6 +182,7 @@ pub(super) fn trigger(s: &State, height: f32) -> Option<El> {
         chrome_button(BUTTON, "Tools", s.review.tools_open, open)
             .label("Review tools")
             .expanded(s.review.tools_open)
+            .press_on_return()
             .h(height)
             .gap(4.0)
             .child(text("▾").font(font(10.0, 500.0)).color(color(theme::MUTED))),
