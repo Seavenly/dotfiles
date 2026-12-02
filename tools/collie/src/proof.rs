@@ -2849,16 +2849,26 @@ fn prove_ssh_peer_after_drop(
     peer: &collie::backend::Target,
     primary: &collie::backend::Target,
 ) -> Result<()> {
+    // Terminal output recovers on its own connection, ahead of the catalog
+    // that supplies the restored window's split controls.
+    let retained = |s: &State| {
+        s.snapshot.frame.as_ref().is_some_and(|frame| {
+            &frame.target == peer && frame.logical_contents().contains("SSH_PEER_BEFORE_DROP")
+        })
+    };
     ensure!(
-        rt.find("rex-window-panes").is_none()
-            && rt.find("pane-zoom").is_some()
-            && rt.state.snapshot.split_panes.is_empty()
-            && rt.state.snapshot.frame.as_ref().is_some_and(|frame| {
-                &frame.target == peer && frame.contents().contains("SSH_PEER_BEFORE_DROP")
-            }),
-        "SSH recovery lost the zoomed pane or the peer's prior terminal output"
+        retained(&rt.state) && rt.find("rex-window-panes").is_none(),
+        "SSH recovery did not retain the selected peer and its output"
     );
-    tap_terminal_action(rt, "pane-zoom")?;
+    wait(rt, crate::command_ui::split::visible)
+        .context("Wait for the recovered Rex window's layout metadata")?;
+    ensure!(
+        retained(&rt.state)
+            && rt.find("rex-window-panes").is_none()
+            && rt.state.snapshot.split_panes.is_empty(),
+        "Restoring the Rex layout metadata changed the zoomed pane or its output"
+    );
+    tap(rt, "pane-zoom").context("Show panes after the SSH catalog recovers")?;
     wait(rt, |s| {
         s.snapshot.split_panes.get(primary).is_some_and(|output| {
             output.as_ref().is_ok_and(|frame| {
