@@ -4648,9 +4648,17 @@ fn prove_viewed_files(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result
             "A continuous patch duplicated its file actions above the scroll area"
         );
         let first_action = format!("diff-file-viewed/{}", rt.state.review.file);
+        let checkbox = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(first_action.as_str()))
+            .context("The file heading should carry Viewed")?;
         ensure!(
-            rt.find(&first_action).is_some(),
-            "The file heading should carry Viewed"
+            checkbox.role == "checkbox"
+                && checkbox.label.as_deref() == Some("Viewed")
+                && checkbox.rect[2] <= 26.0,
+            "Viewed should be a compact checkbox, measured {} px",
+            checkbox.rect[2]
         );
         rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
         step(rt);
@@ -4684,6 +4692,14 @@ fn prove_viewed_files(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result
             current_count(rt, "2/5 viewed"),
             "The button should mark a binary file too"
         );
+        let viewport = rt.window_viewport();
+        rt.set_viewport((1040.0, 640.0), 1.0);
+        crate::proof::laptop_scale(rt, true);
+        screenshot(rt, &dir.join("review-viewed-checks-laptop.png"))?;
+        crate::proof::laptop_scale(rt, false);
+        rt.set_viewport(viewport, 1.0);
+        step(rt);
+
         tap(rt, "diff-next-unviewed")?;
         ensure!(
             rt.state

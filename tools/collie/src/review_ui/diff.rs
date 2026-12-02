@@ -1164,21 +1164,43 @@ fn path_caption(file: &FileDiff) -> El {
 
 fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff) -> El {
     let viewed = progress::current(s).is_some_and(|files| files.contains(&file.signature));
-    chip(
-        key,
-        if viewed { "Viewed ✓" } else { "Mark viewed" },
-        viewed,
-        move |s, _| {
+    let control = key.to_owned();
+    row()
+        .key(key)
+        .role("checkbox")
+        .label("Viewed")
+        .checked(viewed)
+        .focusable(true)
+        .focus_ring(1.0, 0.0, color(theme::LINK))
+        .preserve_focus_on_press(true)
+        .size(24.0, if s.review.compact_patch { 21.0 } else { 23.0 })
+        .center()
+        .radius(4.0)
+        .hover(color(theme::SELECTED))
+        .disabled(s.review.pending)
+        .shortcut_hint("V")
+        .help(if viewed {
+            "Mark this file unviewed (V)"
+        } else {
+            "Mark this file viewed (V)"
+        })
+        .on_press_tx(move |s: &mut State, tx| {
+            crate::journal::pressed(s, &control, tx);
             progress::toggle(s, index);
-        },
-    )
-    .h(if s.review.compact_patch { 21.0 } else { 23.0 })
-    .disabled(s.review.pending)
-    .help(if viewed {
-        "Mark this file unviewed (V)"
-    } else {
-        "Mark this file viewed (V)"
-    })
+        })
+        .child(
+            row()
+                .size(13.0, 13.0)
+                .center()
+                .radius(3.0)
+                .border(1.0, color(if viewed { theme::DONE } else { theme::MUTED }))
+                .children(viewed.then(|| {
+                    text("✓")
+                        .font(font(10.0, 650.0))
+                        .color(color(theme::DONE))
+                        .a11y_hidden()
+                })),
+        )
 }
 
 fn file_header(s: &State, index: usize) -> El {
