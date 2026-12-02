@@ -13,6 +13,8 @@ use crate::{
 const HEADER_HEIGHT: f32 = 44.0;
 const ACTIONS_HEIGHT: f32 = 47.0;
 const FIELDS: &str = "launch-fields";
+const PROMPT: &str = "launch-prompt";
+const PROMPT_SCROLL: &str = "launch-prompt-scroll";
 const PROMPT_REGION: &str = "launch-prompt-region";
 const ERROR_REGION: &str = "launch-error";
 
@@ -140,7 +142,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
     } else {
         "New task"
     };
-    let mut choices = row().items_center().gap(7.0);
+    let mut choices = row().w_full().items_center().flex_wrap().gap(7.0);
     for (provider, key) in [
         (Provider::Claude, "choose-claude"),
         (Provider::Codex, "choose-codex"),
@@ -259,7 +261,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
     };
     let name = col().gap(5.0).child(label("Task name")).child(name);
     let prompt = text_input(&draft.prompt, font(13.0, 450.0))
-        .key("launch-prompt")
+        .key(PROMPT)
         .w_full()
         .padding(8.0)
         .label("First message for the agent")
@@ -285,6 +287,16 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
         }))
         .child(
             auto_grow(prompt, 4, 12)
+                .key(PROMPT_SCROLL)
+                .on_layout_tx(|s: &mut State, _, tx| {
+                    if tx.focused() == Some(PROMPT)
+                        && s.launch.prompt.focus == s.launch.prompt.text.len()
+                    {
+                        tx.scroll_to_bottom_instant(PROMPT_SCROLL);
+                        tx.scroll_into_view_in(FIELDS, PROMPT_REGION);
+                    }
+                    tx.live_only();
+                })
                 .fill(color(crate::theme::CANVAS))
                 .radius(4.0),
         );
@@ -429,11 +441,16 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
         el().key("launch-overlay")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .fill(Color::BLACK.alpha(0.54))
+            .padding(12.0)
             .center()
             .child(
                 col()
                     .key("launch-dialog")
-                    .w(610.0)
+                    .w_full()
+                    .max_w(610.0)
+                    .max_h((window_height - 24.0).max(0.0))
+                    .min_w(0.0)
+                    .min_h(0.0)
                     .role("dialog")
                     .label(heading)
                     .modal_tx(true, State::cancel_launch)
@@ -451,6 +468,8 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                     .child(
                         fields
                             .key(FIELDS)
+                            .min_h(0.0)
+                            .shrink()
                             .max_h(
                                 (window_height - HEADER_HEIGHT - ACTIONS_HEIGHT - 28.0).max(80.0),
                             )

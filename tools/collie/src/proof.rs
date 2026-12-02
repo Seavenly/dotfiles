@@ -10408,6 +10408,21 @@ fn prove_shell_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<
 }
 
 pub(super) fn prove_long_launch_prompt(rt: &mut Runtime<State>, capture: &Path) -> Result<()> {
+    let prompt_caret_visible = |rt: &Runtime<State>| -> Result<()> {
+        let field = rt
+            .elements()
+            .into_iter()
+            .find(|node| node.key.as_deref() == Some("launch-prompt"))
+            .context("The prompt field is missing")?;
+        let caret = field.caret.context("The prompt lost keyboard focus")?;
+        ensure!(
+            caret[1] >= field.visible[1] - 1.0
+                && caret[1] + caret[3] <= field.visible[1] + field.visible[3] + 1.0,
+            "The prompt caret should stay visible, caret {caret:?}, field {:?}",
+            field.visible
+        );
+        Ok(())
+    };
     let (viewport, scale) = (rt.window_viewport(), rt.zoom());
     ensure!(
         scale == 1.0,
@@ -10439,17 +10454,30 @@ pub(super) fn prove_long_launch_prompt(rt: &mut Runtime<State>, capture: &Path) 
         footer_in_window,
         "A long prompt pushed the launch actions below the window"
     );
-    let field = elements
-        .iter()
-        .find(|node| node.key.as_deref() == Some("launch-prompt"))
-        .context("The prompt field is missing")?;
-    let caret = field.caret.context("The prompt lost keyboard focus")?;
+    prompt_caret_visible(rt)?;
+    rt.set_viewport((510.0, 430.0), 1.0);
+    for _ in 0..4 {
+        step(rt);
+    }
+    screenshot(rt, &capture.with_file_name("launch-minimum-125.png"))?;
+    visible_controls(rt, &["launch-dialog", "launch-cancel", "launch-start"])?;
+    let ([x, y, width, height], _) = rt
+        .presented("launch-dialog")
+        .context("Launch dialog bounds")?;
     ensure!(
-        caret[1] >= field.visible[1] - 1.0
-            && caret[1] + caret[3] <= field.visible[1] + field.visible[3] + 1.0,
-        "The prompt should keep the last line visible while editing, caret {caret:?}, field {:?}",
-        field.visible
+        x >= 0.0 && y >= 0.0 && x + width <= 510.0 / rt.zoom() && y + height <= 430.0 / rt.zoom(),
+        "The launch dialog overflowed the constrained window: {x}, {y}, {width}, {height}"
     );
+    prompt_caret_visible(rt).context("Shrinking the form hid the focused prompt caret")?;
+    rt.paste(" Keep this detail.");
+    for _ in 0..16 {
+        rt.frame(1.0 / 60.0);
+    }
+    ensure!(
+        rt.state.launch.prompt.text == format!("{prompt} Keep this detail."),
+        "The focused editor lost the prompt during window resize"
+    );
+    prompt_caret_visible(rt)?;
     rt.paste(" extra instructions".repeat(450));
     tap(rt, "launch-start")?;
     let error = "The first message must be at most 8 KiB.";
