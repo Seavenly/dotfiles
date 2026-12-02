@@ -11,7 +11,12 @@ use crate::{
 use collie::review::{Action, AgentReview, FeedSource, Lane, Pull, pull_reference};
 use entry::{Entry, QueueSelection, RowTone};
 use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, memo, row, text};
-use std::{cell::RefCell, cmp::Reverse, num::NonZeroUsize, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    cmp::Reverse,
+    num::NonZeroUsize,
+    rc::Rc,
+};
 
 const SORT_BUTTON: &str = "review-sort";
 const SCOPE_BUTTON: &str = "review-scope";
@@ -200,7 +205,18 @@ pub(super) fn sync_hint_focus(s: &mut State, tx: &Tx) -> bool {
 }
 
 #[derive(Default)]
-pub(super) struct QueueCache(RefCell<Option<Rc<Plan>>>);
+pub(super) struct QueueCache(RefCell<CachedQueue>);
+
+#[derive(Default)]
+struct CachedQueue {
+    plan: Option<Rc<Plan>>,
+    pulls: Option<PullTerms>,
+}
+
+struct PullTerms {
+    feed: u64,
+    fields: Vec<OnceCell<Vec<String>>>,
+}
 
 #[derive(Hash, PartialEq, Eq)]
 struct PlanVersion {
@@ -286,14 +302,31 @@ fn projection(r: &ReviewState) -> Rc<Plan> {
         has_reference: pull_reference(&r.query.text).is_some(),
     };
     let mut cached = r.queue_cache.0.borrow_mut();
-    if let Some(plan) = cached.as_ref()
+    if let Some(plan) = cached.plan.as_ref()
         && plan.version == version
     {
         return Rc::clone(plan);
     }
-    let rows = plan(r, &version.query, version.has_reference);
+    let pull_terms = if !version.query.0.is_empty()
+        && matches!(r.filter, Filter::All | Filter::Team | Filter::Mine)
+    {
+        if cached
+            .pulls
+            .as_ref()
+            .is_none_or(|terms| terms.feed != version.feed)
+        {
+            cached.pulls = Some(PullTerms {
+                feed: version.feed,
+                fields: (0..r.feed.pulls.len()).map(|_| OnceCell::new()).collect(),
+            });
+        }
+        cached.pulls.as_ref()
+    } else {
+        None
+    };
+    let rows = plan(r, &version.query, version.has_reference, pull_terms);
     let plan = Rc::new(Plan::new(version, rows));
-    *cached = Some(Rc::clone(&plan));
+    cached.plan = Some(Rc::clone(&plan));
     plan
 }
 
@@ -543,29 +576,36 @@ impl Search {
             return true;
         }
         let terms: Vec<String> = terms.into_iter().map(str::to_lowercase).collect();
+        self.matches_terms(&terms)
+    }
+
+    fn matches_terms(&self, terms: &[String]) -> bool {
         self.0
             .iter()
             .all(|word| terms.iter().any(|value| value.contains(word)))
     }
+}
 
-    fn pull(&self, pull: &Pull) -> bool {
-        if self.0.is_empty() {
-            return true;
-        }
+impl PullTerms {
+    fn matches(&self, search: &Search, index: usize, pull: &Pull) -> bool {
+        search.matches_terms(self.fields[index].get_or_init(|| Self::normalize(pull)))
+    }
+
+    fn normalize(pull: &Pull) -> Vec<String> {
         let status = super::status::PullStatus::new(pull).parts();
-        self.matches(
-            [pull.key.as_str(), pull.title.as_str(), pull.author.as_str()]
-                .into_iter()
-                .chain(
-                    pull.labels
-                        .names
-                        .iter()
-                        .chain(&pull.reasons)
-                        .map(String::as_str),
-                )
-                .chain(pull.bot_note.as_deref())
-                .chain(status.iter().flatten().map(|part| part.text.as_ref())),
-        )
+        [pull.key.as_str(), pull.title.as_str(), pull.author.as_str()]
+            .into_iter()
+            .chain(
+                pull.labels
+                    .names
+                    .iter()
+                    .chain(&pull.reasons)
+                    .map(String::as_str),
+            )
+            .chain(pull.bot_note.as_deref())
+            .chain(status.iter().flatten().map(|part| part.text.as_ref()))
+            .map(str::to_lowercase)
+            .collect()
     }
 }
 
@@ -654,7 +694,13 @@ impl TeamSection {
     }
 }
 
-fn pull_rows(r: &ReviewState, search: &Search, lane: Lane, rows: &mut Vec<QueueRow>) -> usize {
+fn pull_rows(
+    r: &ReviewState,
+    search: &Search,
+    pull_terms: Option<&PullTerms>,
+    lane: Lane,
+    rows: &mut Vec<QueueRow>,
+) -> usize {
     let (filter, key, title) = if lane == Lane::Team {
         (Filter::Team, "team", "Team PRs")
     } else {
@@ -663,15 +709,21 @@ fn pull_rows(r: &ReviewState, search: &Search, lane: Lane, rows: &mut Vec<QueueR
     if r.filter != Filter::All && r.filter != filter {
         return 0;
     }
-    let candidates = r.feed.pulls.iter().filter(|pull| pull.lane == lane);
+    let candidates = r
+        .feed
+        .pulls
+        .iter()
+        .enumerate()
+        .filter(|(_, pull)| pull.lane == lane);
     let mut totals = [0; 3];
-    for pull in candidates.clone() {
+    for (_, pull) in candidates.clone() {
         totals[TeamSection::of(pull) as usize] += 1;
     }
     let author = r.author_filter.as_deref().filter(|_| lane == Lane::Team);
     let mut visible: Vec<_> = candidates
-        .filter(|pull| author.is_none_or(|author| pull.author.eq_ignore_ascii_case(author)))
-        .filter(|pull| search.pull(pull))
+        .filter(|(_, pull)| author.is_none_or(|author| pull.author.eq_ignore_ascii_case(author)))
+        .filter(|(index, pull)| pull_terms.is_none_or(|terms| terms.matches(search, *index, pull)))
+        .map(|(_, pull)| pull)
         .collect();
     let active = visible
         .iter()
@@ -777,10 +829,15 @@ fn grouped_team_rows(sort: Sort, name: &str, pulls: &[&Pull], rows: &mut Vec<Que
     }
 }
 
-fn plan(r: &ReviewState, search: &Search, has_reference: bool) -> Vec<QueueRow> {
+fn plan(
+    r: &ReviewState,
+    search: &Search,
+    has_reference: bool,
+    pull_terms: Option<&PullTerms>,
+) -> Vec<QueueRow> {
     let mut rows = Vec::new();
-    let mut count =
-        pull_rows(r, search, Lane::Team, &mut rows) + pull_rows(r, search, Lane::Mine, &mut rows);
+    let mut count = pull_rows(r, search, pull_terms, Lane::Team, &mut rows)
+        + pull_rows(r, search, pull_terms, Lane::Mine, &mut rows);
     if matches!(r.filter, Filter::All | Filter::Agents) {
         let total = r.feed.agent_reviews.len();
         let agents: Vec<_> = r
@@ -1534,5 +1591,31 @@ mod tests {
 
         review.feed_version += 1;
         assert!(!Rc::ptr_eq(&filtered, &projection(&review)));
+    }
+
+    #[test]
+    fn queue_search_reuses_fields_until_the_feed_changes() -> anyhow::Result<()> {
+        let mut review = ReviewState::default();
+        review
+            .feed
+            .pulls
+            .push(serde_json::from_value(serde_json::json!({
+                "key": "fixture/tool#17", "repository": "fixture/tool", "number": 17,
+                "title": "Café parser", "author": "Alvaréz", "draft": false,
+                "decision": "", "updated": "", "lane": "team", "labels": ["Perf"],
+                "reasons": ["Review requested"],
+                "signals": {"conflicts": false, "checks": "failing"}
+            }))?);
+        review.query.text = "@ALVARÉZ CAFÉ failing perf".into();
+        assert_eq!(projection(&review).entries().count(), 1);
+        review.query.text = "alvaréz requested fixture/tool".into();
+        assert_eq!(projection(&review).entries().count(), 1);
+        review.feed.pulls[0].signals.checks = Some(collie::review::PullChecks::Running);
+        review.feed_version += 1;
+        review.query.text = "café failing".into();
+        assert_eq!(projection(&review).entries().count(), 0);
+        review.query.text = "café running".into();
+        assert_eq!(projection(&review).entries().count(), 1);
+        Ok(())
     }
 }

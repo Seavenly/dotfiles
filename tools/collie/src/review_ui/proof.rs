@@ -1717,7 +1717,7 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     if std::env::var_os("COLLIE_TEST_REVIEW_QUEUE_TIMINGS").is_some() {
         for (label, query, edit) in [
             ("no matches", "missing from every review", "x"),
-            ("matching all rows", "perf", " "),
+            ("matching all rows", "per", "f"),
         ] {
             rt.paste(query);
             step(rt);
