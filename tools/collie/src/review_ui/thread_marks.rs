@@ -223,6 +223,7 @@ pub(super) fn button(
         r.thread_preview == Some(location),
         move |s, tx| location.open(s, tx),
     )
+    .press_on_return()
     .label(format!("{caption} on {side} line {number}"))
     .h(20.0)
     .px(5.0)

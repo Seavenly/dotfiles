@@ -42,7 +42,7 @@ fn focused(rt: &Runtime<State>, key: &str) -> bool {
         .any(|node| node.focused && node.key.as_deref() == Some(key))
 }
 
-fn return_on(rt: &mut Runtime<State>, key: &str) -> Result<()> {
+pub(super) fn return_on(rt: &mut Runtime<State>, key: &str) -> Result<()> {
     rt.update(|_, tx| tx.focus_when_shown(key, true));
     step(rt);
     ensure!(focused(rt, key), "Could not focus {key}");

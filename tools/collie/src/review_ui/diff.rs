@@ -1010,6 +1010,7 @@ fn file_progress(s: &State, diff: &Diff) -> Option<El> {
                 chip("diff-next-unviewed", "›", false, |s, tx| {
                     super::progress::next_unviewed(s, tx);
                 })
+                .press_on_return()
                 .h(23.0)
                 .px(6.0)
                 .label("Next unviewed file")
@@ -1171,6 +1172,7 @@ fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff) -> El {
         .label("Viewed")
         .checked(viewed)
         .focusable(true)
+        .press_on_return()
         .focus_ring(1.0, 0.0, color(theme::LINK))
         .preserve_focus_on_press(true)
         .size(24.0, if s.review.compact_patch { 21.0 } else { 23.0 })
@@ -1494,7 +1496,7 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 s.review.toggle_hunk_focus(tx);
             }
         }
-        Key::Enter if !tx.key_repeat() => {
+        Key::Enter if !tx.key_repeat() && tx.focused() == Some(SCROLL) => {
             return thread_marks::open_highlight(s, tx) || local_comments::open_highlight(s, tx);
         }
         Key::Down | Key::Up => {

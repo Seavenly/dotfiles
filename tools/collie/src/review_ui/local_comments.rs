@@ -168,6 +168,7 @@ pub(super) fn marker(r: &ReviewState, file: usize, old: bool, line: u32, count: 
             }
         },
     )
+    .press_on_return()
     .label(format!("Saved tuicr {caption} on {side} line {line}"))
     .px(5.0)
     .h(20.0)

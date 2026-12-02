@@ -4813,6 +4813,35 @@ fn prove_viewed_files(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result
             "Viewed should be a compact checkbox, measured {} px",
             checkbox.rect[2]
         );
+        wait(rt, |s| !s.review.thread_anchors.is_empty())?;
+        let thread_line = rt
+            .state
+            .review
+            .file()
+            .and_then(|file| file.lines.iter().position(|line| line.new == Some(3)))
+            .context("The fixture should have a thread on new line 3")?;
+        rt.update(|s, tx| {
+            s.review.highlight = Some(thread_line);
+            s.review.reveal(tx);
+        });
+        step(rt);
+        ensure!(rt.find("diff-thread/new/3").is_some());
+        crate::proof::return_on(rt, &first_action)?;
+        ensure!(
+            current_count(rt, "1/5 viewed") && rt.state.review.thread_preview.is_none(),
+            "Return on Viewed should mark the file while leaving the highlighted thread closed"
+        );
+        crate::proof::return_on(rt, &first_action)?;
+        ensure!(current_count(rt, "0/5 viewed"));
+        crate::proof::return_on(rt, "diff-thread/old/2")?;
+        ensure!(
+            rt.find("diff-thread-browser/removed-thread").is_some()
+                && rt.find("diff-thread-browser/new-thread").is_none(),
+            "Return on the old-side marker should open its thread instead of the highlighted new side"
+        );
+        rt.key(Key::Escape.into());
+        step(rt);
+        ensure!(rt.state.review.thread_preview.is_none());
         rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
         step(rt);
         rt.key(Key::Text("v".into()).into());
@@ -4853,7 +4882,7 @@ fn prove_viewed_files(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result
         rt.set_viewport(viewport, 1.0);
         step(rt);
 
-        tap(rt, "diff-next-unviewed")?;
+        crate::proof::return_on(rt, "diff-next-unviewed")?;
         ensure!(
             rt.state
                 .review
@@ -8577,7 +8606,7 @@ fn prove_pinned_patch(rt: &mut Runtime<State>, dir: &Path, slug: &str) -> Result
         })
     })
     .context("Saved tuicr notes reached both sides of the pinned patch")?;
-    tap(rt, "tuicr-note/old/2")?;
+    crate::proof::return_on(rt, "tuicr-note/old/2")?;
     ensure!(
         rt.find("tuicr-note-body/fixture-old").is_some()
             && rt.find("tuicr-note-body/fixture-new").is_none()
