@@ -464,7 +464,7 @@ async fn wait_to_reconnect(
 }
 
 enum FinishedLayout {
-    Split {
+    Shell {
         reply: oneshot::Sender<Result<Target, String>>,
         result: Result<Target, String>,
     },
@@ -510,7 +510,7 @@ async fn connected(
             }
             completed = layout_commands.join_next(), if !layout_commands.is_empty() => {
                 match completed {
-                    Some(Ok(FinishedLayout::Split { reply, result })) => {
+                    Some(Ok(FinishedLayout::Shell { reply, result })) => {
                         finish_shell(&readers, wake, reply, result);
                     }
                     Some(Ok(FinishedLayout::LayerState { reply, result })) => {
@@ -578,20 +578,18 @@ async fn connected(
                         if state.connection_epoch != epoch {
                             finish_shell(&readers, wake, reply,
                                 Err("The Rex connection changed. Try opening the shell again.".into()));
-                        } else if matches!(place, ShellPlace::Split { .. }) {
-                            // Keep a delayed split response off the active terminal's input connection.
+                        } else {
+                            // Shell creation can wait on directory checks and layout replies.
+                            // Keep that work off the active terminal's ordered input connection.
                             let socket = socket.to_owned();
+                            let selected = state.selected.clone();
                             layout_commands.spawn(async move {
                                 let result = async {
                                     let mut client = Backend::connect(&socket).await?;
-                                    open_shell(&mut client, place, directory, None).await
+                                    open_shell(&mut client, place, directory, selected.as_ref()).await
                                 }.await.map_err(|error| format!("{error:#}"));
-                                FinishedLayout::Split { reply, result }
+                                FinishedLayout::Shell { reply, result }
                             });
-                        } else {
-                            let result = open_shell(&mut backend, place, directory, state.selected.as_ref())
-                                .await.map_err(|error| format!("{error:#}"));
-                            finish_shell(&readers, wake, reply, result);
                         }
                     },
                     Command::SetLabel { target, label, epoch, reply } => {

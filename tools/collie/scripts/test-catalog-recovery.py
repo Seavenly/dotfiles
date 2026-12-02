@@ -65,6 +65,7 @@ class CatalogRelay(socketserver.StreamRequestHandler):
             nonlocal version_seen
             method = value.get("method")
             if method not in ("server.version", "session.list", "session.set_label", "session.new_split",
+                              "session.new_window", "session.create",
                               "session.set_layer_state", "block.event"):
                 return True
             try:
@@ -96,6 +97,9 @@ class CatalogRelay(socketserver.StreamRequestHandler):
                     suppressed.add(value["id"])
             if method == "session.new_split" and mode == "split-input":
                 delayed_replies[value["id"]] = "split"
+            if (method, mode) in (("session.create", "new-space-input"),
+                                  ("session.new_window", "new-window-input")):
+                delayed_replies[value["id"]] = "shell"
             if method == "session.set_layer_state" and mode == "layer-input":
                 delayed_replies[value["id"]] = "layer"
                 with (root / "layer-request-count").open("a") as count:
@@ -283,6 +287,6 @@ if __name__ == "__main__":
     mode = sys.argv[3] if len(sys.argv) > 3 else "close"
     assert mode in ("close", "timeout", "mutation", "shell-focus", "split-input", "layer-input",
                     "startup-target", "startup-relocated", "live-relocated", "reconnect-catalog", "reconnect-empty",
-                    "resize-retry", "probe-input")
+                    "resize-retry", "probe-input", "new-space-input", "new-window-input")
     with tempfile.TemporaryDirectory(prefix="collie-catalog-recovery-") as directory:
         prove(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory), mode)

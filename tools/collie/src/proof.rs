@@ -370,6 +370,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         if mode == "split-input" {
             return prove_split_focus_after_input(&mut rt, dir);
         }
+        if matches!(mode.as_str(), "new-space-input" | "new-window-input") {
+            return prove_open_shell_during_input(&mut rt, dir, &mode);
+        }
         if mode == "layer-input" {
             return prove_restore_focus_after_input(&mut rt, dir);
         }
@@ -1728,6 +1731,102 @@ fn prove_restore_focus_after_input(rt: &mut Runtime<State>, dir: &Path) -> Resul
         "Reconnect replayed a pane restore request"
     );
     println!("PASS reconnect observes the accepted restore once and keeps the original terminal");
+    Ok(())
+}
+
+fn prove_open_shell_during_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
+    let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
+    let new_space = mode == "new-space-input";
+    let start_shell = |rt: &mut Runtime<State>| {
+        if new_space {
+            tap_sidebar_new(rt, "new-session")
+        } else {
+            tap(rt, "new-terminal")
+        }
+    };
+    wait(rt, |s| {
+        s.snapshot
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.contents().contains("CATALOG_PTY_READY"))
+    })?;
+    tap(rt, "terminal")?;
+    wait(rt, |s| s.snapshot.interactive)?;
+    let origin = rt
+        .state
+        .snapshot
+        .selected
+        .clone()
+        .context("Original Rex terminal")?;
+    let epoch = rt.state.snapshot.connection_epoch;
+    let shell_count = |s: &State| {
+        s.snapshot
+            .sessions
+            .iter()
+            .flat_map(|space| &space.blocks)
+            .filter(|block| block.terminal())
+            .count()
+    };
+    let echoed = |s: &State, marker| {
+        s.snapshot
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.target == origin && frame.contents().contains(marker))
+    };
+    ensure!(shell_count(&rt.state) == 1);
+    let fault = root.join("catalog-fault");
+    std::fs::write(&fault, mode)?;
+    start_shell(rt)?;
+    wait(rt, |_| root.join("shell-reply-held").is_file())
+        .context("The relay must hold the exact shell creation reply")?;
+    let before = Instant::now();
+    tap(rt, "terminal")?;
+    rt.paste("SHELL_OPEN_INPUT");
+    wait_for(rt, Duration::from_millis(1400), false, |s| {
+        s.pending_shell.is_some()
+            && s.snapshot.connection_epoch == epoch
+            && echoed(s, "SHELL_OPEN_INPUT")
+    })
+    .context("The original Rex terminal should accept input while the shell reply is held")?;
+    println!(
+        "An input echo arrived while {mode} was held in {:?}",
+        before.elapsed()
+    );
+    std::fs::write(root.join("shell-reply-release"), b"")?;
+    wait(rt, |s| s.pending_shell.is_none() && shell_count(s) == 2)?;
+    ensure!(
+        rt.state.snapshot.selected.as_ref() == Some(&origin)
+            && rt.state.snapshot.interactive
+            && focused(rt, "terminal"),
+        "Completing the shell action moved focus away from the terminal receiving input"
+    );
+    screenshot(rt, &dir.join(format!("{mode}-background.png")))?;
+    std::fs::remove_file(fault)?;
+    start_shell(rt)?;
+    wait(rt, |s| {
+        s.pending_shell.is_none()
+            && shell_count(s) == 3
+            && s.snapshot.frame.as_ref().is_some_and(|frame| {
+                s.snapshot.selected.as_ref() == Some(&frame.target)
+                    && frame.target != origin
+                    && (frame.target.session != origin.session) == new_space
+            })
+    })
+    .context("A second shell should open once and follow focus if nothing else was selected")?;
+    ensure!(
+        focused(rt, "terminal"),
+        "The newly opened shell did not receive focus"
+    );
+    rt.paste("printf 'SHELL_FOCUS_%s\\n' CONFIRMED");
+    rt.key(Key::Enter.into());
+    wait(rt, |s| {
+        s.snapshot.frame.as_ref().is_some_and(|frame| {
+            frame.target != origin && frame.contents().contains("SHELL_FOCUS_CONFIRMED")
+        })
+    })?;
+    println!(
+        "PASS {mode} leaves ongoing input in its original PTY and focuses a new shell when requested"
+    );
     Ok(())
 }
 
