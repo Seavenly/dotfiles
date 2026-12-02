@@ -1700,6 +1700,7 @@ pub(crate) fn workspace_overlay_open(s: &State) -> bool {
         || s.archive_retention.is_some()
         || pulls::link_editor::editing(s)
         || inspector::links::editing(s)
+        || crate::review_ui::drafts::library_open(s)
 }
 
 pub(crate) fn showing_sidebar_archive_ages(s: &State) -> bool {

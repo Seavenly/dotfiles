@@ -1,0 +1,129 @@
+use std::path::Path;
+
+use rune::Tx;
+
+use super::{Anchor, Excerpt, LIST, Note, Page, current_source, jump, matches_draft};
+use crate::{State, command_ui::navigation, review_ui::drafts};
+
+pub(super) fn context(anchor: &Anchor) -> String {
+    if anchor
+        .excerpt
+        .as_ref()
+        .and_then(Excerpt::report_id)
+        .is_some()
+    {
+        return "Task report".into();
+    }
+    if let Some(worktree) = anchor
+        .pr
+        .strip_prefix("worktree-agent:")
+        .and_then(|key| key.split_once(':').map(|(_, root)| root))
+        .or_else(|| anchor.pr.strip_prefix("worktree:")?.splitn(3, ':').nth(2))
+    {
+        let directory = Path::new(worktree)
+            .file_name()
+            .and_then(|name| name.to_str());
+        return directory.map_or_else(
+            || "Working tree".into(),
+            |name| format!("Working tree · {name}"),
+        );
+    }
+    if let Some(key) = anchor.pr.strip_prefix("review-worktree:") {
+        let name = key.rsplitn(3, ':').nth(2).unwrap_or(key);
+        return format!("Review worktree · {name}");
+    }
+    anchor.pr.clone()
+}
+
+pub(super) fn export(note: &Note) -> String {
+    let anchor = &note.anchor;
+    let source = if let Some(id) = anchor.excerpt.as_ref().and_then(Excerpt::report_id) {
+        format!("Task report · collie://report/{id}")
+    } else {
+        let context = context(anchor);
+        collie::review::pull_url(&anchor.pr)
+            .map_or_else(|| context.clone(), |url| format!("{context} · {url}"))
+    };
+    format!(
+        "{} · {}\n\n{}",
+        source,
+        note.heading(),
+        note.body_with_source()
+    )
+}
+
+pub(super) fn toggle(s: &mut State, tx: &mut Tx) {
+    let has_review = s.review.open && s.review.draft_scope().is_some();
+    let Some(panel) = &mut s.review.draft_panel else {
+        return;
+    };
+    if !matches!(panel.page, Page::List) || !has_review {
+        return;
+    }
+    panel.library = !panel.library;
+    panel.selected = 0;
+    panel.marked.clear();
+    tx.scroll_to_y(LIST, 0.0);
+    tx.focus_when_shown(LIST, tx.by_keys());
+}
+
+pub(super) fn source_action(s: &State, anchor: &Anchor) -> Option<&'static str> {
+    if s.review.open && matches_draft(s, anchor) && current_source(s, anchor) {
+        return Some("Go to source");
+    }
+    #[cfg(target_os = "macos")]
+    if anchor
+        .excerpt
+        .as_ref()
+        .and_then(Excerpt::report_id)
+        .and_then(|id| crate::reports::live_report_target(s, id))
+        .is_some()
+    {
+        return Some("Open report");
+    }
+    (s.review.worker.is_some() && collie::review::pull_url(&anchor.pr).is_some())
+        .then_some("Open pull request")
+}
+
+pub(super) fn open_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
+    if s.review.open && matches_draft(s, anchor) && current_source(s, anchor) && jump(s, anchor, tx)
+    {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(id) = anchor.excerpt.as_ref().and_then(Excerpt::report_id)
+        && let Some(target) = crate::reports::live_report_target(s, id).cloned()
+    {
+        let owner = crate::reports::report_agent(s, &target).map(str::to_owned);
+        let binding = crate::reports::Binding {
+            target,
+            id: id.into(),
+        };
+        s.review.draft_panel = None;
+        if s.open_report_for_comment(&binding, None, owner.as_deref(), tx) {
+            crate::local_html::visit_review_report_page(s, &anchor.path);
+        }
+        return;
+    }
+    if s.review.worker.is_some() && collie::review::pull_url(&anchor.pr).is_some() {
+        s.review.draft_panel = None;
+        s.open_review_pr(anchor.pr.clone(), tx);
+        return;
+    }
+    let message = "The source is unavailable. You can still edit or copy the draft.";
+    navigation::set_feedback(s, message.into(), tx);
+    tx.announce(message, rune::LiveRegion::Polite);
+}
+
+pub(super) fn copy_all(s: &mut State, tx: &mut Tx) {
+    if !drafts::library_open(s) {
+        return;
+    }
+    let mut markdown = "# All review drafts".to_owned();
+    for note in &s.command.review_drafts().0 {
+        markdown.push_str("\n\n## ");
+        markdown.push_str(&export(note));
+    }
+    tx.copy(markdown);
+    tx.announce("Copied all review drafts", rune::LiveRegion::Polite);
+}

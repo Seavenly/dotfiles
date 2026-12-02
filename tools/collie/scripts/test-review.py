@@ -1546,6 +1546,32 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
                        env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="link-open"))
         return
+    if os.environ.get("COLLIE_TEST_REVIEW_DRAFT_LIBRARY"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
+        if sys.platform == "darwin":
+            proof_env["HOME"] = str(root / "draft-library-home")
+            config = Path(proof_env["HOME"]) / "Library" / "Application Support" / "Collie"
+        else:
+            config = settings
+        profile = config / "profiles" / "draft-library-fixture"
+        profile.mkdir(parents=True)
+        path = profile / "command.json"
+        drafts = [{
+            "anchor": {"pr": "sample/alpha#2", "path": "old/keep.rs", "line": 12,
+                       "left": False, "signature": "earlier-version"},
+            "body": "A draft for a departed review.",
+        }, *({
+            "anchor": {"pr": f"sample/inactive#{number}", "path": "src/lib.rs", "line": 1,
+                       "left": False, "signature": f"fixture-{number}"},
+            "body": f"Detached draft {number}",
+        } for number in range(1, 128))]
+        path.write_text(json.dumps({"review_drafts": drafts}))
+        subprocess.run([str(binary), "--profile", "draft-library-fixture", "--proof", str(artifacts)],
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="draft-library"), check=True, timeout=45)
+        saved = json.loads(path.read_text())["review_drafts"]
+        assert len(saved) == 128 and saved[0]["body"] == "A note for the current review."
+        assert saved[1:] == drafts[1:]
+        return
     patch_proof = next((mode for mode in ("viewed", "drafts")
                         if os.environ.get(f"COLLIE_TEST_REVIEW_{mode.upper()}")), None)
     if patch_proof:

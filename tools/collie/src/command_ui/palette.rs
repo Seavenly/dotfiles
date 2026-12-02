@@ -134,6 +134,9 @@ impl Visit {
         if matches!(command, FIND_IN_PATCH | GO_TO_PATCH_FILE | REVIEW_DRAFTS) {
             return self.matches_workspace(s);
         }
+        if command == ALL_REVIEW_DRAFTS {
+            return crate::review_ui::drafts::library_available(s);
+        }
         self.matches_view(s)
     }
 }
@@ -147,6 +150,7 @@ const REPORT_OUTLINE: &str = "review-report-outline";
 const FIND_IN_PATCH: &str = "review-find-patch";
 const GO_TO_PATCH_FILE: &str = "review-go-file";
 const REVIEW_DRAFTS: &str = "review-local-drafts";
+const ALL_REVIEW_DRAFTS: &str = "all-review-drafts";
 
 #[derive(Clone, Copy)]
 struct Command {
@@ -423,6 +427,14 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
             "Open Review drafts",
             "local comments notes selection patch report",
             drafts::list,
+        ));
+    }
+    if !s.show_notifications && drafts::library_available(s) {
+        commands.push(command(
+            ALL_REVIEW_DRAFTS,
+            "All review drafts",
+            "local comments notes export recover manage",
+            drafts::list_all,
         ));
     }
     if terminal_commands && s.review.open && !s.show_notifications {

@@ -23,6 +23,7 @@ use super::{Detail, agent, diff};
 mod batch;
 mod code_match;
 mod excerpt;
+mod library;
 mod list_view;
 mod quote;
 pub(crate) use excerpt::Excerpt;
@@ -278,6 +279,7 @@ pub(super) struct Panel {
     filter: Option<TextEdit>,
     marked: Vec<Anchor>,
     preparing: Option<Preparation>,
+    library: bool,
 }
 
 struct Preparation {
@@ -528,9 +530,21 @@ pub(crate) fn count(s: &State) -> usize {
         .count()
 }
 
+pub(crate) fn library_available(s: &State) -> bool {
+    !s.command.review_drafts().0.is_empty() || s.review.deleted_draft.is_some()
+}
+
+pub(crate) fn library_open(s: &State) -> bool {
+    s.review
+        .draft_panel
+        .as_ref()
+        .is_some_and(|panel| panel.library)
+}
+
 pub(crate) fn can_undo_delete(s: &State) -> bool {
     s.review.deleted_draft.as_ref().is_some_and(|note| {
-        matches_draft(s, &note.anchor) && s.command.review_drafts().get(&note.anchor).is_none()
+        (library_open(s) || matches_draft(s, &note.anchor))
+            && s.command.review_drafts().get(&note.anchor).is_none()
     })
 }
 
@@ -639,6 +653,7 @@ pub(crate) fn list(s: &mut State, tx: &mut Tx) {
         filter: None,
         marked: Vec::new(),
         preparing: None,
+        library: false,
     };
     if let Some(position) = position
         .filter(|position| position.scope == scope.key && position.report.as_deref() == report)
@@ -662,6 +677,19 @@ pub(crate) fn list(s: &mut State, tx: &mut Tx) {
     tx.focus_when_shown(LIST, false);
 }
 
+pub(crate) fn list_all(s: &mut State, tx: &mut Tx) {
+    s.review.draft_panel = Some(Panel {
+        page: Page::List,
+        origin: Origin::capture(s, tx),
+        selected: 0,
+        filter: None,
+        marked: Vec::new(),
+        preparing: None,
+        library: true,
+    });
+    tx.focus_when_shown(LIST, tx.by_keys());
+}
+
 fn question_context(s: &State, anchor: &Anchor) -> Option<String> {
     if let Some(excerpt) = &anchor.excerpt {
         return Some(excerpt.context(anchor));
@@ -677,6 +705,12 @@ fn question_context(s: &State, anchor: &Anchor) -> Option<String> {
 }
 
 pub(super) fn edit(s: &mut State, anchor: Anchor, from_list: bool, tx: &mut Tx) {
+    if library_open(s) && from_list {
+        if s.command.review_drafts().get(&anchor).is_some() {
+            open_editor(s, anchor, true, None, tx);
+        }
+        return;
+    }
     let anchor = matching_anchor(s, anchor);
     let question = question_context(s, &anchor).map(|context| question(s, &anchor, context));
     open_editor(s, anchor, from_list, question, tx);
@@ -744,19 +778,27 @@ fn open_editor(
     question: Option<Question>,
     tx: &mut Tx,
 ) {
-    if !matches_draft(s, &anchor) {
+    let note = s.command.review_drafts().get(&anchor);
+    if !(matches_draft(s, &anchor) || (library_open(s) && note.is_some())) {
         return;
     }
-    let note = s.command.review_drafts().get(&anchor);
     let value = TextEdit::new(note.map_or("", |note| &note.body));
     let kind = if question.is_some() {
         Kind::Question
     } else {
         note.map_or(Kind::default(), |note| note.kind)
     };
-    let (origin, selected, filter, marked) = s.review.draft_panel.take().map_or_else(
-        || (Origin::capture(s, tx), 0, None, Vec::new()),
-        |panel| (panel.origin, panel.selected, panel.filter, panel.marked),
+    let (origin, selected, filter, marked, library) = s.review.draft_panel.take().map_or_else(
+        || (Origin::capture(s, tx), 0, None, Vec::new(), false),
+        |panel| {
+            (
+                panel.origin,
+                panel.selected,
+                panel.filter,
+                panel.marked,
+                panel.library,
+            )
+        },
     );
     s.review.draft_panel = Some(Panel {
         page: Page::Editor(Box::new(Editor {
@@ -772,6 +814,7 @@ fn open_editor(
         filter,
         marked,
         preparing: None,
+        library,
     });
     tx.focus_when_shown(INPUT, false);
 }
@@ -812,6 +855,7 @@ fn close(s: &mut State, tx: &mut Tx) {
             filter: panel.filter,
             marked: panel.marked,
             preparing: None,
+            library: panel.library,
         });
         tx.focus_when_shown(LIST, false);
     } else {
@@ -882,6 +926,7 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
     let Some(Panel {
         page: Page::Editor(editor),
         preparing: None,
+        library,
         ..
     }) = &s.review.draft_panel
     else {
@@ -905,7 +950,7 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
     } else if body.len() > MAX_BODY {
         Some("Use up to 4 KiB of text per draft.")
     } else if saved.get(anchor).is_none() && saved.0.len() >= MAX_DRAFTS {
-        Some("Remove a draft before adding another.")
+        Some("Draft limit reached. Copy your text, then free space in All review drafts.")
     } else {
         None
     };
@@ -914,10 +959,15 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
         return;
     }
     let anchor = anchor.clone();
-    if !matches_draft(s, &anchor) {
+    let library = *library
+        && matches!(action, Save::Draft)
+        && s.command.review_drafts().get(&anchor).is_some();
+    if !library && !matches_draft(s, &anchor) {
         return;
     }
-    let scope_key = if let Some(id) = anchor.excerpt.as_ref().and_then(Excerpt::report_id) {
+    let scope_key = if library {
+        anchor.pr.clone()
+    } else if let Some(id) = anchor.excerpt.as_ref().and_then(Excerpt::report_id) {
         report_scope(id)
     } else if let Some(scope) = s.review.draft_scope() {
         scope.key.into_owned()
@@ -931,7 +981,9 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
     let kind = *kind;
     let previous = saved.get(&anchor);
     let mut conversation = previous.and_then(|note| note.conversation.clone());
-    let code_fingerprint = capture_fingerprint(&s.review, &anchor)
+    let code_fingerprint = (!library)
+        .then(|| capture_fingerprint(&s.review, &anchor))
+        .flatten()
         .or_else(|| previous.and_then(|note| note.code_fingerprint));
     if let Some((recipient, label)) = editor
         .question
@@ -1615,15 +1667,18 @@ fn kind_picker(current: Kind) -> El {
 }
 
 pub(crate) fn view(s: &State, height: f32) -> Option<El> {
-    s.review.draft_scope()?;
     let panel = s.review.draft_panel.as_ref()?;
-    if !s.review.open {
+    if !panel.library && (!s.review.open || s.review.draft_scope().is_none()) {
         return None;
     }
     let preparing = panel.preparing.is_some();
     let (title, content, actions) = match &panel.page {
         Page::List => (
-            "Review drafts",
+            if panel.library {
+                "All review drafts"
+            } else {
+                "Review drafts"
+            },
             list_view::view(s, panel),
             list_view::footer(s, panel),
         ),
@@ -1679,7 +1734,7 @@ pub(crate) fn view(s: &State, height: f32) -> Option<El> {
                 question,
                 ..
             } = editor.as_ref();
-            if !matches_draft(s, anchor) {
+            if !panel.library && !matches_draft(s, anchor) {
                 return None;
             }
             let delete_button = s
@@ -1696,6 +1751,11 @@ pub(crate) fn view(s: &State, height: f32) -> Option<El> {
                 .gap(8.0)
                 .padding(14.0)
                 .child(label(anchor.location()).wrap())
+                .children(
+                    panel
+                        .library
+                        .then(|| label(library::context(anchor)).wrap()),
+                )
                 .children(question.is_none().then(|| kind_picker(*kind)))
                 .children(recipient.map(|name| label(format!("To {name}")).wrap()))
                 .children(question.as_ref().map(|question| {

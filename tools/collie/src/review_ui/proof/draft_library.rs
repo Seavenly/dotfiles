@@ -1,0 +1,124 @@
+use super::{
+    Context, Detail, Key, Path, Result, Runtime, State, TEAM, ensure, screenshot, step, tap,
+    tap_review_tool, wait,
+};
+use crate::proof::{app_chord, laptop_scale, palette_chord, visible_controls};
+
+const SAVED: &str = "Recovered note with its earlier anchor.";
+const CURRENT: &str = "A note for the current review.";
+
+fn key(rt: &mut Runtime<State>, value: &str) {
+    rt.key(Key::Text(value.into()).into());
+    step(rt);
+}
+
+fn filter(rt: &mut Runtime<State>, query: &str) {
+    key(rt, "/");
+    rt.paste(query);
+    step(rt);
+}
+
+fn showing(rt: &Runtime<State>, expected: &str) -> bool {
+    rt.elements().iter().any(|element| {
+        element
+            .text
+            .as_deref()
+            .is_some_and(|text| text.contains(expected))
+    })
+}
+
+pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    rt.key(palette_chord());
+    step(rt);
+    rt.paste("all review drafts");
+    step(rt);
+    rt.key(Key::Enter.into());
+    wait(rt, crate::review_ui::drafts::library_open)?;
+    ensure!(!rt.state.review.open && showing(rt, "All review drafts"));
+    tap(rt, "review-draft-copy-all")?;
+    let export = clipboard.text().context("All drafts in the clipboard")?;
+    ensure!(
+        export.matches("\n## ").count() == 128
+            && export.contains("https://github.com/sample/alpha/pull/2")
+    );
+    ensure!(
+        export.contains("Detached draft 127"),
+        "Copy all dropped the oldest draft"
+    );
+    tap(rt, "review-draft-row/0")?;
+    filter(rt, "sample/alpha#2");
+    ensure!(rt.find("review-draft-row/0").is_some() && rt.find("review-draft-row/1").is_none());
+    tap(rt, "review-draft-row/0")?;
+    key(rt, "e");
+    let mut select = app_chord('a');
+    select.mods.shift = false;
+    rt.key(select);
+    rt.paste(SAVED);
+    tap(rt, "review-draft-save").context("Save a draft from a departed review")?;
+    tap(rt, "review-draft-row/0")?;
+    key(rt, "y");
+    let copy = clipboard
+        .text()
+        .context("Detached note and source copied")?;
+    ensure!(copy.contains(SAVED) && copy.contains("old/keep.rs:12 (new)"));
+    tap(rt, "review-draft-jump/0")?;
+    wait(rt, |s| s.review.selection_key() == Some("sample/alpha#2"))?;
+
+    tap(rt, TEAM)?;
+    tap_review_tool(rt, "review-native")?;
+    wait(rt, |s| {
+        matches!(s.review.detail, Detail::Diff(_)) && s.review.file().is_some()
+    })?;
+    let line = rt.state.review.file().context("Current patch file")?.hunks[0];
+    let new_draft = |rt: &mut Runtime<State>| -> Result<()> {
+        rt.update(|s, tx| {
+            s.review.highlight = Some(line + 1);
+            tx.focus(crate::review_ui::diff::SCROLL, true);
+        });
+        key(rt, "c");
+        rt.paste(CURRENT);
+        tap(rt, "review-draft-save").context("Save from the current patch")
+    };
+    new_draft(rt)?;
+    ensure!(showing(rt, "Draft limit reached") && rt.find("review-draft-input").is_some());
+    tap(rt, "review-draft-cancel")?;
+    rt.update(crate::review_ui::drafts::list);
+    step(rt);
+    ensure!(
+        rt.find("review-draft-row/0").is_none() && rt.find("review-draft-library-toggle").is_some()
+    );
+    key(rt, "a");
+    filter(rt, "sample/alpha#2");
+    let viewport = rt.window_viewport();
+    rt.set_viewport((1040.0, 640.0), 1.0);
+    laptop_scale(rt, true);
+    visible_controls(
+        rt,
+        &[
+            "review-draft-library-toggle",
+            "review-draft-copy-all",
+            "review-draft-close",
+        ],
+    )?;
+    screenshot(rt, &dir.join("review-draft-library-laptop.png"))?;
+    laptop_scale(rt, false);
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
+    tap(rt, "review-draft-edit/0")?;
+    tap(rt, "review-draft-delete")?;
+    ensure!(rt.find("review-draft-row/0").is_none());
+    tap(rt, "review-draft-undo-delete")?;
+    ensure!(showing(rt, SAVED));
+    tap(rt, "review-draft-edit/0")?;
+    tap(rt, "review-draft-delete")?;
+    tap(rt, "review-draft-close")?;
+    new_draft(rt)?;
+    ensure!(rt.find("review-draft-input").is_none());
+    rt.state.command.close_settings();
+    println!(
+        "PASS the draft library opens from Command, safely edits and exports a detached note, returns to its PR, and frees capacity from an empty review"
+    );
+    Ok(())
+}

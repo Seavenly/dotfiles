@@ -1,6 +1,7 @@
 //! Exercise Review through Rune's event, layout and virtual-row APIs.
 use super::{Detail, Layout, TUICR_INPUT, diff_key, file_key};
 
+mod draft_library;
 mod report;
 use crate::{
     State,
@@ -3873,6 +3874,9 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     }
     if let Some(mode) = mode.strip_prefix("drafts:") {
         return prove_draft_notes(rt, dir, mode);
+    }
+    if mode == "draft-library" {
+        return draft_library::prove(rt, dir);
     }
     if mode == "prompt-pr-links" {
         return prove_prompt_pr_links(rt, dir);

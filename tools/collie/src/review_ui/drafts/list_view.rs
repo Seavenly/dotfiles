@@ -3,8 +3,8 @@ use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_inp
 use super::{
     Anchor, Excerpt, FILTER, LIST, Note, Panel, archived_conversation, batch, can_undo_delete,
     close, copy_review_notes, count, current_anchor, current_source, draft_preview, earlier_source,
-    edit, find_draft, jump, move_draft, open_conversation, prepare_saved, resume_conversation,
-    selected_report, undo_delete,
+    edit, find_draft, jump, library, move_draft, open_conversation, prepare_saved,
+    resume_conversation, selected_report, undo_delete,
 };
 use crate::{
     State,
@@ -28,15 +28,31 @@ pub(super) fn listed_notes<'a>(
             .map(str::to_lowercase)
             .collect()
     });
-    s.command
-        .review_drafts()
-        .for_review(&s.review, selected_report(s))
+    let drafts = s.command.review_drafts();
+    let library = panel.library;
+    let report = selected_report(s);
+    let scope = s.review.draft_scope();
+    drafts
+        .0
+        .iter()
+        .filter(move |note| {
+            library
+                || super::matches_report(&note.anchor, report)
+                || scope
+                    .as_ref()
+                    .is_some_and(|scope| scope.contains(&note.anchor.pr))
+        })
         .filter(move |note| {
             if terms.is_empty() {
                 return true;
             }
             let contents = format!(
-                "{} {} {} {}",
+                "{} {} {} {} {}",
+                if library {
+                    super::library::context(&note.anchor)
+                } else {
+                    String::new()
+                },
                 note.heading(),
                 note.conversation
                     .as_ref()
@@ -49,10 +65,23 @@ pub(super) fn listed_notes<'a>(
         })
 }
 
-fn activate_list(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if tx.focused() != Some(LIST) {
-        return false;
+fn note_count(s: &State, panel: &Panel) -> usize {
+    if panel.library {
+        s.command.review_drafts().0.len()
+    } else {
+        count(s)
     }
+}
+
+fn activate_list(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(panel) = s
+        .review
+        .draft_panel
+        .as_ref()
+        .filter(|_| tx.focused() == Some(LIST))
+    else {
+        return false;
+    };
     if event.is_command('c') {
         return navigate(s, ListKey::Copy, tx);
     }
@@ -70,7 +99,13 @@ fn activate_list(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     match &event.key {
         Key::Home => return navigate(s, ListKey::First, tx),
         Key::End => return navigate(s, ListKey::Last, tx),
-        Key::Text(key) if key == "/" && count(s) > 0 => return focus_filter(s, tx),
+        Key::Text(key) if key == "/" && note_count(s, panel) > 0 => return focus_filter(s, tx),
+        Key::Text(key) if key == "a" && can_toggle_scope(s, panel) => {
+            if !tx.key_repeat() {
+                library::toggle(s, tx);
+            }
+            return true;
+        }
         Key::Text(key) => {
             let action = match key.as_str() {
                 "e" => ListKey::Edit,
@@ -174,6 +209,15 @@ fn source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
 
 fn run_action(s: &mut State, note: Note, action: ListKey, tx: &mut Tx) -> bool {
     let anchor = &note.anchor;
+    if super::library_open(s) {
+        match action {
+            ListKey::Enter | ListKey::Edit => edit(s, note.anchor, true, tx),
+            ListKey::Source => library::open_source(s, anchor, tx),
+            ListKey::Copy => copy(tx, &library::export(&note)),
+            _ => return false,
+        }
+        return true;
+    }
     match action {
         ListKey::Enter if connected(s, &note) => open_conversation(s, anchor, tx),
         ListKey::Enter => {
@@ -267,10 +311,14 @@ fn source_label(note: &Note) -> &'static str {
     }
 }
 
-fn actions(s: &State, note: &Note, index: usize) -> El {
+fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
     let anchor = &note.anchor;
     let edit_anchor = anchor.clone();
-    let content = clipboard(note);
+    let content = if library_view {
+        library::export(note)
+    } else {
+        clipboard(note)
+    };
     let mut controls = row()
         .w_full()
         .min_w(0.0)
@@ -298,6 +346,19 @@ fn actions(s: &State, note: &Note, index: usize) -> El {
             .shortcut_hint("Y"),
         );
 
+    if library_view {
+        return controls.children(library::source_action(s, anchor).map(|caption| {
+            let anchor = anchor.clone();
+            button(
+                &format!("review-draft-jump/{index}"),
+                caption,
+                move |s, tx| {
+                    library::open_source(s, &anchor, tx);
+                },
+            )
+            .shortcut_hint("O")
+        }));
+    }
     if current_source(s, anchor) {
         let jump_anchor = anchor.clone();
         controls = controls.child(
@@ -410,7 +471,14 @@ fn actions(s: &State, note: &Note, index: usize) -> El {
     controls
 }
 
-fn entry(s: &State, note: &Note, index: usize, selected: bool, marked: bool) -> El {
+fn entry(
+    s: &State,
+    note: &Note,
+    index: usize,
+    selected: bool,
+    marked: bool,
+    library_view: bool,
+) -> El {
     let heading = note.heading();
     let body = draft_preview(&note.body, 320);
     let destination = note.conversation.as_ref().map(|conversation| {
@@ -466,10 +534,12 @@ fn entry(s: &State, note: &Note, index: usize, selected: bool, marked: bool) -> 
                         .color(color(note.kind.tone()))
                         .wrap(),
                 )
-                .children(
+                .children(if library_view {
+                    Some(label(library::context(&note.anchor)).wrap())
+                } else {
                     (!current_source(s, &note.anchor))
-                        .then(|| label(earlier_source(&note.anchor)).wrap()),
-                )
+                        .then(|| label(earlier_source(&note.anchor)).wrap())
+                })
                 .children(marked.then(|| label("Marked").color(color(theme::LINK)))),
         )
         .child(
@@ -485,9 +555,25 @@ fn entry(s: &State, note: &Note, index: usize, selected: bool, marked: bool) -> 
         }))
 }
 
+fn can_toggle_scope(s: &State, panel: &Panel) -> bool {
+    s.review.open
+        && s.review.draft_scope().is_some()
+        && (panel.library || s.command.review_drafts().0.len() > count(s))
+}
+
 pub(super) fn footer(s: &State, panel: &Panel) -> El {
     let mut actions = row().items_center().flex_wrap().gap(7.0);
-    let has_notes = count(s) > 0;
+    let has_notes = note_count(s, panel) > 0;
+    if can_toggle_scope(s, panel) {
+        let title = if panel.library {
+            "This review"
+        } else {
+            "All drafts"
+        };
+        actions = actions.child(
+            button("review-draft-library-toggle", title, library::toggle).shortcut_hint("A"),
+        );
+    }
     if panel.filter.is_some() {
         actions = actions.child(
             button("review-draft-filter-toggle", "Clear filter", clear_filter)
@@ -507,7 +593,11 @@ pub(super) fn footer(s: &State, panel: &Panel) -> El {
             actions = actions.child(button(
                 "review-draft-copy-all",
                 "Copy all",
-                copy_review_notes,
+                if panel.library {
+                    library::copy_all
+                } else {
+                    copy_review_notes
+                },
             ));
         }
     } else {
@@ -558,8 +648,10 @@ pub(super) fn view(s: &State, panel: &Panel) -> El {
         let report = s.html.in_review();
         #[cfg(not(target_os = "macos"))]
         let report = false;
-        let message = if panel.filter.is_some() && count(s) > 0 {
+        let message = if panel.filter.is_some() && note_count(s, panel) > 0 {
             "No drafts match."
+        } else if panel.library {
+            "No review drafts in this profile."
         } else if report {
             "Select text in the report to start a draft."
         } else {
@@ -575,6 +667,7 @@ pub(super) fn view(s: &State, panel: &Panel) -> El {
                     index,
                     index == selected,
                     panel.marked.contains(&note.anchor),
+                    panel.library,
                 )
             }))
     };
@@ -591,7 +684,7 @@ pub(super) fn view(s: &State, panel: &Panel) -> El {
         .child(list)
         .children(notes.get(selected).map(|note| {
             col().w_full().child(divider()).child(
-                actions(s, note, selected)
+                actions(s, note, selected, panel.library)
                     .key("review-draft-actions")
                     .px(14.0)
                     .py(7.0),
