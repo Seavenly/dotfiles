@@ -29,9 +29,13 @@ def run(binary, root, mode):
     socket = root / "rex.sock"
     config = root / "init.lua"
     config.touch()
+    shell_config = root / "shell-config"
+    shell_config.mkdir()
+    (shell_config / ".zshrc").touch()
     with subprocess.Popen(
         [rex, "server", "run", "--listen", f"unix://{socket}", "--state-dir", str(root / "state"),
          "--config", str(config), "--restore=false"],
+        env=dict(os.environ, ZDOTDIR=str(shell_config)),
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
     ) as rex_server:
         try:
@@ -54,14 +58,15 @@ def run(binary, root, mode):
                 }}]})
                 return result["initial_windows"][0]["block_ids"][0]
 
-            env = {**os.environ, "COLLIE_SOCKET": str(socket)}
-            env.pop("COLLIE_HQ_URL", None)
-            split_leader = mode == "split" and os.environ.get("COLLIE_TEST_SPLIT_LEADER")
-            if mode in ("workspace", "close-last") or split_leader:
-                env["XDG_CONFIG_HOME"] = str(root / "app-config")
-                env["XDG_STATE_HOME"] = str(root / "app-state")
-                if sys.platform == "darwin":
-                    env["HOME"] = str(root / "app-home")
+            env = dict(os.environ, COLLIE_SOCKET=str(socket),
+                       XDG_CONFIG_HOME=str(root / "config"), XDG_STATE_HOME=str(root / "app-state"))
+            for key in ("COLLIE_DEMO", "COLLIE_HQ_URL", "RUNE_REX_DEMO", "RUNE_REX_HQ_URL"):
+                env.pop(key, None)
+            if sys.platform == "darwin":
+                env["HOME"] = str(root / "app-home")
+                settings = Path(env["HOME"]) / "Library" / "Application Support" / "Collie"
+            else:
+                settings = Path(env["XDG_CONFIG_HOME"]) / "collie"
             split_fixture = mode in ("split", "split-wheel-momentum")
             if split_fixture or mode in FLOATING_PROOFS:
                 cwd = root / "Split fixture checkout"
@@ -145,18 +150,11 @@ with open(trace, "ab", buffering=0) as output:
                         "navigation": mode == "floating-navigation", "cursor_proof": True,
                     })
             elif mode in ("panels", "profiles", "prefs-lock", "ui-scale", "journal"):
-                if sys.platform == "darwin":
-                    env["HOME"] = str(root / "app-home")
-                    settings = Path(env["HOME"]) / "Library" / "Application Support" / "Collie"
-                else:
-                    env["XDG_CONFIG_HOME"] = str(root / "config")
-                    settings = Path(env["XDG_CONFIG_HOME"]) / "collie"
                 terminal("Panel layout fixture", 'echo PANEL_LAYOUT_READY; stty raw -echo; exec /bin/cat')
                 if mode == "ui-scale":
                     env["COLLIE_UI_SCALE_PROOF"] = "initial"
                 elif mode == "journal":
                     env["COLLIE_JOURNAL_PROOF"] = "1"
-                    env["XDG_STATE_HOME"] = str(root / "app-state")
                 elif mode == "prefs-lock":
                     env["COLLIE_PANELS_PROOF"] = f"locked:{root}"
                 else:
@@ -199,7 +197,7 @@ with open(trace, "ab", buffering=0) as output:
                             "codex": codex["block_ids"][0], "mixed": mixed["block_ids"],
                             "mixed_window": mixed["window_id"], "remote_shell": remote_shell["block_ids"][0],
                             "remote_codex": remote_codex["block_ids"][0], "agent_only": agent_only, "reopen": False}
-                env.update(XDG_CONFIG_HOME=str(root / "config"), COLLIE_TAB_SCOPE_PROOF=json.dumps(scenario))
+                env["COLLIE_TAB_SCOPE_PROOF"] = json.dumps(scenario)
             elif mode == "leader":
                 terminal("Prefix fixture", 'stty raw -echo; printf "PREFIX_FIXTURE_READY\r\n"; '
                          'while bytes=$(od -An -v -t x1 -N1 | tr -d " \n"); do '
@@ -244,10 +242,6 @@ with open(trace, "ab", buffering=0) as output:
                     [sys.executable, str(program), str(trace), "TERMINAL_INPUT_READY"]))
                 env.update(COLLIE_TERMINAL_INPUT_PROOF=mode, COLLIE_MOUSE_TRACE=str(trace),
                            COLLIE_MOUSE_OTHER=other, COLLIE_MOUSE_ACTIVE=active)
-                if sys.platform == "darwin":
-                    env["HOME"] = str(root / "app-home")
-                else:
-                    env.update(XDG_CONFIG_HOME=str(root / "config"), XDG_STATE_HOME=str(root / "app-state"))
             elif mode in ("wheel", "wheel-momentum", "focus", "shared", "full-screen", "mouse-tracking", "copy", "render-cost", "pan", "search", "cursor", "font", "palette", "menu-overlays"):
                 if mode in ("full-screen", "mouse-tracking"):
                     flags = "\\033[?1000h\\033[?1006h" if mode == "mouse-tracking" else "\\033[?1007h"
@@ -406,7 +400,7 @@ with open(trace, "ab", buffering=0) as output:
                 assert [space["session_id"] for space in listed] == [
                     scenario["remote_space"], scenario["home"], scenario["solo_space"],
                 ], listed
-                with (root / "config" / "collie" / "command.json").open() as saved:
+                with (settings / "command.json").open() as saved:
                     preferences = json.load(saved)
                     assert preferences["shell_tabs_all_spaces"] is False and preferences["sidebar_width"] == 96
                     assert preferences["spaces_collapsed"] is True

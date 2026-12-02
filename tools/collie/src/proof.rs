@@ -3571,7 +3571,8 @@ fn prove_terminal_exit(rt: &mut Runtime<State>, block: &str) -> Result<()> {
             .sessions
             .iter()
             .any(|session| session.blocks.iter().any(|item| item.block_id == block))
-    })?;
+    })
+    .context("Find the terminal that will exit")?;
     let key = if std::env::var_os("COLLIE_EXIT_SAME_SPACE").is_some() {
         format!("terminal-tab/{block}")
     } else {
@@ -3582,9 +3583,10 @@ fn prove_terminal_exit(rt: &mut Runtime<State>, block: &str) -> Result<()> {
         s.snapshot.frame.as_ref().is_some_and(|frame| {
             frame.target.block == block && frame.contents().contains("EXIT_TERMINAL_READY")
         })
-    })?;
+    })
+    .context("Read the exiting terminal's first frame")?;
     tap(rt, "terminal")?;
-    wait(rt, |s| s.snapshot.interactive)?;
+    wait(rt, |s| s.snapshot.interactive).context("Focus the exiting terminal")?;
     if std::env::var_os("COLLIE_CLOSE_LAST").is_some() {
         return prove_close_last(rt);
     }
@@ -3595,13 +3597,16 @@ fn prove_terminal_exit(rt: &mut Runtime<State>, block: &str) -> Result<()> {
         })
         .context("The only terminal exited")?;
         tap_sidebar_new(rt, "new-session")?;
-        wait(rt, |s| s.snapshot.interactive && s.snapshot.frame.is_some())?;
-        command(rt, "echo COLLIE_EMPTY_RECOVERED")?;
+        wait(rt, |s| s.snapshot.interactive && s.snapshot.frame.is_some())
+            .context("Attach to the new shell after the only terminal exited")?;
+        command(rt, "printf '%s%s\\n' COLLIE_EMPTY_ RECOVERED")?;
         wait(rt, |s| {
-            s.snapshot.frame.as_ref().is_some_and(|frame| {
-                frame.contents().matches("COLLIE_EMPTY_RECOVERED").count() >= 2
-            })
-        })?;
+            s.snapshot
+                .frame
+                .as_ref()
+                .is_some_and(|frame| frame.contents().contains("COLLIE_EMPTY_RECOVERED"))
+        })
+        .context("Receive output from the new shell after recovery")?;
         println!("PASS an empty Rex workspace stays online and can start the next terminal");
         return Ok(());
     }
