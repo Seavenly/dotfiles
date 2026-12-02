@@ -385,6 +385,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         if mode == "space-order-input" {
             return prove_space_order_during_input(&mut rt, dir);
         }
+        if mode == "transfer-input" {
+            return prove_transfer_during_input(&mut rt, dir);
+        }
         if mode == "echo-before-ack" {
             let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
             wait(&mut rt, |s| {
@@ -1876,6 +1879,67 @@ fn prove_space_order_during_input(rt: &mut Runtime<State>, dir: &Path) -> Result
     echo_during_layout_reply(rt, &root, "space-order", &original)?;
     space_order::confirm(rt, [&second, &first])?;
     screenshot(rt, &dir.join("reorder-space-while-typing.png"))?;
+    Ok(())
+}
+
+fn prove_transfer_during_input(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    use collie::backend::Target;
+
+    let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
+    let original = catalog_terminal(rt)?;
+    let primary = rt
+        .state
+        .snapshot
+        .sessions
+        .iter()
+        .find(|space| space.session_id == original.session)
+        .context("Original fixture space")?;
+    let sibling = primary
+        .blocks
+        .iter()
+        .find(|block| block.terminal() && block.block_id != original.block)
+        .context("Background terminal to move")?;
+    let source = Target {
+        session: original.session.clone(),
+        block: sibling.block_id.clone(),
+    };
+    let destination = rt
+        .state
+        .snapshot
+        .sessions
+        .iter()
+        .find(|space| space.session_id != original.session)
+        .context("Destination space")?;
+    let moved = Target {
+        session: destination.session_id.clone(),
+        block: source.block.clone(),
+    };
+    let tab = crate::command_ui::tabs::key_for(&rt.state, &source);
+    let (x, y) = rt.find(&tab).context("Background tab context menu")?;
+    std::fs::write(root.join("catalog-fault"), "transfer-input")?;
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    step(rt);
+    rt.resolve_popup(Some(&format!("transfer/{}", moved.session)))
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    step(rt);
+    echo_during_layout_reply(rt, &root, "tab-transfer", &original)?;
+    wait(rt, |s| {
+        ui::terminal_for(s, &moved).is_some() && ui::terminal_for(s, &source).is_none()
+    })?;
+    ensure!(
+        rt.state.snapshot.selected.as_ref() == Some(&original),
+        "Moving a background tab should keep the original terminal selected"
+    );
+    screenshot(rt, &dir.join("transfer-tab-while-typing.png"))?;
+    rt.update(|s, tx| s.open_terminal(&moved, tx));
+    wait(rt, |s| {
+        s.snapshot.frame.as_ref().is_some_and(|frame| {
+            frame.target == moved
+                && frame.contents().contains("CATALOG_PTY_READY")
+                && !frame.contents().contains("INPUT_WHILE_LAYOUT_HELD")
+        })
+    })?;
     Ok(())
 }
 

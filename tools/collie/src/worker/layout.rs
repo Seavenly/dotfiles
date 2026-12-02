@@ -98,6 +98,12 @@ pub(super) enum Job {
         after: bool,
         reply: oneshot::Sender<Result<(), String>>,
     },
+    TransferTab {
+        source: Target,
+        window: String,
+        destination: String,
+        reply: oneshot::Sender<Result<Target, String>>,
+    },
 }
 
 impl Job {
@@ -105,6 +111,7 @@ impl Job {
         match self {
             Self::Revision(_, reply) => reply.is_closed(),
             Self::ReorderSpace { reply, .. } => reply.is_closed(),
+            Self::TransferTab { reply, .. } => reply.is_closed(),
         }
     }
 
@@ -112,6 +119,7 @@ impl Job {
         match self {
             Self::Revision(_, reply) => reply.send(Err(message)).is_ok(),
             Self::ReorderSpace { reply, .. } => reply.send(Err(message)).is_ok(),
+            Self::TransferTab { reply, .. } => reply.send(Err(message)).is_ok(),
         }
     }
 
@@ -135,6 +143,15 @@ impl Job {
                 reply,
             } => {
                 let result = client.move_session(&session, &neighbor, after).await;
+                finish(reply, result, refresh_catalog)
+            }
+            Self::TransferTab {
+                source,
+                window,
+                destination,
+                reply,
+            } => {
+                let result = client.transfer_window(&source, &window, destination).await;
                 finish(reply, result, refresh_catalog)
             }
         }

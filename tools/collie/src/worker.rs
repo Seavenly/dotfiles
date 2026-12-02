@@ -609,10 +609,7 @@ async fn connected(
                         if reply.send(result).is_ok() { wake(); }
                     },
                     Command::TransferWindow { source, window, destination, reply } => {
-                        let result = backend.transfer_window(&source, &window, destination)
-                            .await.map_err(|error| format!("{error:#}"));
-                        if result.is_ok() { readers.refresh_catalog(); }
-                        if reply.send(result).is_ok() { wake(); }
+                        layout.submit(layout::Job::TransferTab { source, window, destination, reply });
                     },
                     Command::MoveSession { session, neighbor, after, reply } => {
                         layout.submit(layout::Job::ReorderSpace { session, neighbor, after, reply });
