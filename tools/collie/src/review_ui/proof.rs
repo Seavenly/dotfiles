@@ -5333,6 +5333,7 @@ fn prove_review_typing(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "show-review")?;
     wait(rt, |s| !s.review.feed().pulls.is_empty())?;
     let mut commits = Vec::new();
+    let mut hover_commits = Vec::new();
     let mut wheel_commits = Vec::new();
     for (row, marker, value) in [
         (TEAM, "CLAUDE_REVIEW_AGENT", "CLAUDE_TYPING"),
@@ -5349,6 +5350,24 @@ fn prove_review_typing(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         tap(rt, &super::agent::input_key(route))?;
         commits.push(burst(rt, value));
         wait(rt, |s| preview_contains(&s.snapshot.review.agent, value))?;
+        let outside = rt.find("review-detail-title").context("Review heading")?;
+        let inside = rt
+            .find("review-agent-grid-content")
+            .context("Plain agent grid")?;
+        rt.check_live_only(false);
+        rt.pointer_move(outside.0, outside.1);
+        for _ in 0..4 {
+            rt.frame(0.0);
+        }
+        let before = rt.stats.commits;
+        for _ in 0..8 {
+            for (x, y) in [inside, outside] {
+                rt.pointer_move(x, y);
+                rt.frame(0.0);
+            }
+        }
+        hover_commits.push(rt.stats.commits - before);
+        rt.check_live_only(true);
         wheel_commits.push(crate::proof::fractional_wheel_commits(
             rt,
             "review-agent-grid-content",
@@ -5381,6 +5400,11 @@ fn prove_review_typing(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Fractional wheel deltas should accumulate without rebuilding Review. Commits: {wheel_commits:?}"
     );
     println!("PASS fractional trackpad movement stays live in Claude, Codex and tuicr");
+    ensure!(
+        hover_commits == [0, 0],
+        "Crossing plain terminal text should not rebuild Review. Commits by agent: {hover_commits:?}"
+    );
+    println!("PASS crossing plain terminal text uses zero view commits");
     if std::env::var_os("COLLIE_TEST_REVIEW_IME").is_some() {
         prove_review_ime(rt, dir)?;
     }

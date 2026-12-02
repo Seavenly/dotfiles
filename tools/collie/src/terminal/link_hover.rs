@@ -1,8 +1,6 @@
-//! The pointing hand over a terminal link that a click would open, as a browser shows one: a
-//! task report at once, any other link while Command is held. It follows the click's own rule
-//! in `selection::drag`, so the hand never promises a click that does something else.
+//! A pointing hand follows links the terminal would open from the same click.
 
-use collie::{backend::Target, terminal_screen::WheelBehavior};
+use collie::terminal_screen::WheelBehavior;
 use rune::{Cursor, El, Mods, PointerEvent, Tx};
 
 use super::{CellSize, context_menu, routes::RoutedTerminal};
@@ -11,39 +9,60 @@ use crate::State;
 #[derive(Default)]
 pub(crate) struct LinkHover {
     over: Option<Over>,
-    command: bool,
+    mods: Mods,
 }
 
-#[derive(PartialEq, Eq)]
 struct Over {
-    target: Target,
-    /// A plain click opens it: a task report, while the program isn't reading the mouse.
+    terminal: RoutedTerminal,
+    /// A report opens on a plain click while the program is not reading the mouse.
     plain: bool,
 }
 
-fn command_held(mods: Mods) -> bool {
-    mods.cmd || mods.logo
+pub(super) fn permits_preview(mods: Mods) -> bool {
+    !mods.shift && !mods.alt && !mods.ctrl
 }
 
-/// Hears Command go down or up, so the hand shows or goes without the pointer moving.
-pub(crate) fn modifiers(s: &mut State, mods: Mods, tx: &mut Tx) {
-    let command = command_held(mods);
-    if s.link_hover.command == command {
-        tx.live_only();
-    } else {
-        s.link_hover.command = command;
+impl LinkHover {
+    fn active(&self) -> Option<&RoutedTerminal> {
+        self.over
+            .as_ref()
+            .filter(|over| {
+                permits_preview(self.mods) && (over.plain || self.mods.cmd || self.mods.logo)
+            })
+            .map(|over| &over.terminal)
+    }
+
+    fn leave(&mut self, terminal: &RoutedTerminal) -> bool {
+        if self
+            .over
+            .as_ref()
+            .is_none_or(|over| over.terminal != *terminal)
+        {
+            return false;
+        }
+        let changed = self.active().is_some();
+        self.over = None;
+        changed
     }
 }
 
-/// Follows the pointer over a terminal grid whose cells are `cells` big.
-pub(super) fn track(
+/// Change the visible cursor when a modifier changes without pointer motion.
+pub(crate) fn modifiers(s: &mut State, mods: Mods, tx: &mut Tx) {
+    let was_active = s.link_hover.active().is_some();
+    s.link_hover.mods = mods;
+    if was_active == s.link_hover.active().is_some() {
+        tx.live_only();
+    }
+}
+
+fn track(
     s: &mut State,
     terminal: &RoutedTerminal,
     event: PointerEvent,
     cells: CellSize,
     tx: &mut Tx,
 ) {
-    let over = (event.x >= 0.0 && event.y >= 0.0 && context_menu::can_preview(s, terminal))
+    let over = (event.x >= 0.0 && event.y >= 0.0)
         .then(|| terminal.frame(s))
         .flatten()
         .and_then(|frame| {
@@ -53,40 +72,34 @@ pub(super) fn track(
             )?;
             let mouse = frame.wheel == WheelBehavior::Mouse && !frame.reading_history;
             Some(Over {
-                target: terminal.target().clone(),
+                terminal: terminal.clone(),
                 plain: link.report_id().is_some() && !mouse,
             })
         });
-    let command = command_held(tx.mods());
-    if s.link_hover.over == over && s.link_hover.command == command {
+    let next = LinkHover {
+        over,
+        mods: tx.mods(),
+    };
+    if s.link_hover.active() == next.active() {
         tx.live_only();
-        return;
     }
-    s.link_hover.over = over;
-    s.link_hover.command = command;
+    s.link_hover = next;
 }
 
-/// The pointer left the grid of `target`.
-pub(super) fn leave(s: &mut State, target: &Target) {
-    if s.link_hover
-        .over
-        .as_ref()
-        .is_some_and(|over| &over.target == target)
-    {
-        s.link_hover.over = None;
+pub(super) fn bind(s: &State, terminal: RoutedTerminal, cells: CellSize, grid: El) -> El {
+    if !context_menu::can_preview(s, &terminal) {
+        return grid;
     }
-}
-
-/// `grid` with the pointing hand while it is over a link of `target` that a click opens.
-pub(super) fn cursor(s: &State, target: &Target, grid: El) -> El {
-    let opens = cfg!(target_os = "macos")
-        && s.link_hover
-            .over
-            .as_ref()
-            .is_some_and(|over| &over.target == target && (over.plain || s.link_hover.command));
-    if opens {
+    let grid = if s.link_hover.active() == Some(&terminal) {
         grid.cursor(Cursor::Pointer)
     } else {
         grid
-    }
+    };
+    let tracked = terminal.clone();
+    grid.on_pointer_move_local(move |s, event, tx| track(s, &tracked, event, cells, tx))
+        .on_hover_change(move |s: &mut State, inside, tx| {
+            if inside || !s.link_hover.leave(&terminal) {
+                tx.live_only();
+            }
+        })
 }

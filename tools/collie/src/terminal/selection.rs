@@ -109,9 +109,7 @@ fn drag(s: &mut State, terminal: RoutedTerminal, event: &Drag, tx: &mut Tx, cell
         let link = if !report_mouse
             && event.clicks == 1
             && super::context_menu::can_preview(s, &terminal)
-            && !mods.shift
-            && !mods.alt
-            && !mods.ctrl
+            && super::link_hover::permits_preview(mods)
         {
             link_at(frame, event, cells)
                 .filter(|link| link.report_id().is_some() || mods.cmd || mods.logo)

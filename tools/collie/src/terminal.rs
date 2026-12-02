@@ -245,24 +245,13 @@ pub fn view(s: &State) -> El {
                 }
             })
             .on_drag(move |s: &mut State, event, tx| selection_drag(s, event, tx, cells))
-            .on_wheel(move |s: &mut State, event, tx| wheel(s, event, tx, cells))
-            .on_pointer_move_local({
-                let target = frame.target.clone();
-                move |s: &mut State, event, tx| {
-                    let terminal =
-                        routes::RoutedTerminal::Main(TerminalVisit::capture(s, target.clone()));
-                    link_hover::track(s, &terminal, event, cells, tx);
-                }
-            })
-            .on_hover_change({
-                let target = frame.target.clone();
-                move |s: &mut State, inside, _| {
-                    if !inside {
-                        link_hover::leave(s, &target);
-                    }
-                }
-            });
-        canvas = link_hover::cursor(s, &frame.target, canvas);
+            .on_wheel(move |s: &mut State, event, tx| wheel(s, event, tx, cells));
+        canvas = link_hover::bind(
+            s,
+            routes::RoutedTerminal::Main(TerminalVisit::capture(s, frame.target.clone())),
+            cells,
+            canvas,
+        );
         if let Some(caret) = frame.cursor {
             content = content.grid_caret(caret.x, caret.y);
             canvas = canvas.child(ime::cursor(
@@ -783,29 +772,20 @@ fn preview_window(
                     PREVIEW_PADDING,
                 )
             });
-            let hover_visit = visit.clone();
-            let target = routes::RoutedTerminal::Review(visit.clone())
-                .target()
-                .clone();
-            let left = target.clone();
-            content = link_hover::cursor(s, &target, content)
-                .on_pointer_move_local(move |s: &mut State, event, tx| {
-                    let terminal = routes::RoutedTerminal::Review(hover_visit.clone());
-                    link_hover::track(s, &terminal, event, cells, tx);
-                })
-                .on_hover_change(move |s: &mut State, inside, _| {
-                    if !inside {
-                        link_hover::leave(s, &left);
-                    }
-                })
-                .on_drag(move |s, event, tx| {
-                    selection::review_drag(s, &drag_visit, event, tx, cells);
-                })
-                .on_secondary_press_local(move |s, event, tx| {
-                    let x = (event.x / cells.width).floor() as u16;
-                    let y = (event.y / cells.height).floor() as usize + first_row;
-                    context_menu::review(s, event.window(), &grid_visit, Some((x, y)), tx);
-                });
+            content = link_hover::bind(
+                s,
+                routes::RoutedTerminal::Review(visit.clone()),
+                cells,
+                content,
+            )
+            .on_drag(move |s, event, tx| {
+                selection::review_drag(s, &drag_visit, event, tx, cells);
+            })
+            .on_secondary_press_local(move |s, event, tx| {
+                let x = (event.x / cells.width).floor() as u16;
+                let y = (event.y / cells.height).floor() as usize + first_row;
+                context_menu::review(s, event.window(), &grid_visit, Some((x, y)), tx);
+            });
             viewport = viewport.on_secondary_press(move |s, press, tx| {
                 context_menu::review(s, press, &visit, None, tx);
             });
