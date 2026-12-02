@@ -2098,6 +2098,32 @@ fn prove_report_browser_chain(
             }),
             "An untitled appendix needs a readable filename"
         );
+        let portable = format!("collie://report/{}/{APPENDIX}", report.id);
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        rt.update(crate::local_html::copy_link);
+        step(rt);
+        ensure!(
+            clipboard.text().as_deref().map(String::as_str) == Some(portable.as_str()),
+            "Copy report link should address the current nested page"
+        );
+        ensure!(open_page(rt, "index.html"));
+        wait(rt, crate::local_html::page_ready)?;
+        tap(rt, "review-agent-input")?;
+        rt.paste(&portable);
+        rt.key(Key::Enter.into());
+        let (x, y) = crate::proof::terminal_link_point(rt, &portable, true)?;
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        wait(rt, |s| {
+            crate::local_html::page_ready(s)
+                && crate::local_html::current_review_report_page(s).as_deref() == Some(APPENDIX)
+                && s.html.review_binding() == Some(report)
+        })
+        .context("Opening a portable link from the linked terminal should show its exact page")?;
+        println!(
+            "PASS the current report page copies a portable link that reopens beside its agent"
+        );
         let outline_json = receipt.with_extension("outline-json");
         let outline_jump = receipt.with_extension("outline-jump");
         std::fs::write(

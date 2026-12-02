@@ -3063,9 +3063,11 @@ pub(super) fn terminal_link_point(
         } else {
             s.snapshot.frame.as_ref()?
         };
-        frame.rows.iter().enumerate().find_map(|(row, cells)| {
+        (0..frame.rows.len()).find_map(|row| {
             (0..frame.columns).find_map(|column| {
-                cells.web_link_at(column).filter(|link| link.url == url)?;
+                frame
+                    .web_link_at(column, row)
+                    .filter(|link| link.url == url)?;
                 Some((f32::from(column), row as f32))
             })
         })

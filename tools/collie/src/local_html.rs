@@ -459,7 +459,16 @@ pub(super) fn copy_link_title(s: &State) -> Option<&'static str> {
 pub(super) fn copy_link(s: &mut State, tx: &mut Tx) {
     match &s.html.mode {
         Mode::Task(report) if report.binding.current(s) => {
-            tx.copy(format!("collie://report/{}", report.binding.id));
+            let current_page = native::showing_subpage().then(native::page_url).flatten();
+            let page = current_page
+                .as_ref()
+                .and_then(|url| report_page(&report.binding, url));
+            let id = &report.binding.id;
+            if let Some(link) = collie::report_link::ReportLink::new(id, page)
+                .or_else(|| collie::report_link::ReportLink::new(id, None))
+            {
+                tx.copy(link.address());
+            }
         }
         Mode::Web(link) => {
             tx.copy(native::page_url().unwrap_or_else(|| link.url.clone()));
@@ -588,8 +597,16 @@ pub(super) fn show_review_binding(s: &mut State, binding: &Binding) -> bool {
     true
 }
 
+pub(crate) fn visit_linked_report_page(s: &mut State, binding: &Binding, path: &str) -> bool {
+    s.html.task_binding() == Some(binding) && binding.current(s) && visit_report_page(s, path)
+}
+
 pub(crate) fn visit_review_report_page(s: &mut State, path: &str) -> bool {
-    if !s.html.in_review() || !native::visit_report_page(path) {
+    s.html.in_review() && visit_report_page(s, path)
+}
+
+fn visit_report_page(s: &mut State, path: &str) -> bool {
+    if !native::visit_report_page(path) {
         return false;
     }
     s.html.status = native::status();

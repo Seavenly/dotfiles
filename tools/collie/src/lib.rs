@@ -4,6 +4,7 @@ pub mod epic;
 pub mod hq;
 pub mod legacy;
 pub mod protocol;
+pub mod report_link;
 pub mod repos;
 pub mod review;
 pub mod review_diff;

@@ -111,16 +111,19 @@ pub(super) fn open_in_collie(
         return;
     }
     let target = terminal.target().clone();
+    let report = link.report();
     if terminal.preview() == Some(ReviewTerminal::Agent)
-        && let Some(id) = link.report_id()
+        && let Some(report) = report
     {
-        s.show_report_in_review(
-            crate::reports::Binding {
-                target,
-                id: id.to_owned(),
-            },
-            tx,
-        );
+        let binding = crate::reports::Binding {
+            target,
+            id: report.id.into(),
+        };
+        if s.show_report_in_review(binding.clone(), tx)
+            && let Some(path) = report.page
+        {
+            crate::local_html::visit_linked_report_page(s, &binding, path);
+        }
         return;
     }
     if terminal.preview().is_some() {
@@ -129,8 +132,15 @@ pub(super) fn open_in_collie(
     if s.snapshot.selected.as_ref() != Some(&target) {
         return;
     }
-    if let Some(id) = link.report_id() {
-        crate::local_html::show_linked_report(s, &target, id);
+    if let Some(report) = report {
+        crate::local_html::show_linked_report(s, &target, report.id);
+        if let Some(path) = report.page {
+            let binding = crate::reports::Binding {
+                target,
+                id: report.id.into(),
+            };
+            crate::local_html::visit_linked_report_page(s, &binding, path);
+        }
     } else {
         crate::local_html::show_web(s, link);
     }

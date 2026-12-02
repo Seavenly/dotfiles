@@ -1,4 +1,4 @@
-use crate::{backend::Target, terminal_stream::InitialSnapshot};
+use crate::{backend::Target, report_link::ReportLink, terminal_stream::InitialSnapshot};
 use anyhow::{Context, Result, ensure};
 use ghostty_vt::{
     Terminal, TerminalOptions,
@@ -83,8 +83,11 @@ impl TerminalFrame {
     pub fn web_link_at(&self, column: u16, row: usize) -> Option<Cow<'_, WebLink>> {
         let line = self.rows.get(row)?;
         let local = line.link_span_at(column);
+        let continues = line.wraps
+            && row + 1 < self.rows.len()
+            && local.is_some_and(|link| link.columns.end == self.columns);
         if let Some(link) = local
-            && (link.explicit || row == 0 || !self.rows[row - 1].wraps)
+            && (link.explicit || (!continues && (row == 0 || !self.rows[row - 1].wraps)))
         {
             return Some(Cow::Borrowed(&link.value));
         }
@@ -104,7 +107,9 @@ impl TerminalFrame {
             end += 1;
         }
         let lines = &self.rows[first..end];
-        let fallback = local.map(|link| Cow::Borrowed(&link.value));
+        let fallback = local
+            .filter(|_| !continues)
+            .map(|link| Cow::Borrowed(&link.value));
         if lines.len() == 1 || lines.iter().any(|line| line.cells.len() != width) {
             return fallback;
         }
@@ -179,7 +184,7 @@ pub struct WebLink {
 
 impl WebLink {
     fn parse(url: &str) -> Option<Self> {
-        if report_link_id(url).is_some() {
+        if ReportLink::parse(url).is_some() {
             return Some(Self {
                 url: url.to_owned(),
                 authority: "Task report".into(),
@@ -196,8 +201,12 @@ impl WebLink {
         })
     }
 
+    pub fn report(&self) -> Option<ReportLink<'_>> {
+        ReportLink::parse(&self.url)
+    }
+
     pub fn report_id(&self) -> Option<&str> {
-        report_link_id(&self.url)
+        self.report().map(|report| report.id)
     }
 
     /// Whether the link is a page on this machine: a task report, or one a local server
@@ -217,18 +226,6 @@ impl WebLink {
                 .parse::<std::net::IpAddr>()
                 .is_ok_and(|address| address.is_loopback())
     }
-}
-
-fn report_link_id(url: &str) -> Option<&str> {
-    // HQ printed rune-rex:// links before the rename to Collie.
-    let id = url
-        .strip_prefix("collie://report/")
-        .or_else(|| url.strip_prefix("rune-rex://report/"))?;
-    (id.len() == 48
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
-    .then_some(id)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -635,7 +632,7 @@ fn text_links<'a>(
                     _ => break,
                 }
             }
-            if wraps && start + url.len() == length && report_link_id(&url).is_none() {
+            if wraps && start + url.len() == length && ReportLink::parse(&url).is_none() {
                 offset = length;
                 return None;
             }
@@ -815,7 +812,8 @@ mod tests {
             frame.rows[3].web_link_at(0).unwrap().report_id(),
             Some(id.as_str())
         );
-        assert!(WebLink::parse(&format!("{report}/index.html")).is_none());
+        let page = WebLink::parse(&format!("{report}/index.html")).unwrap();
+        assert_eq!(page.report().unwrap().page, Some("index.html"));
         for (url, local) in [
             (report.as_str(), true),
             (url, true),
@@ -850,6 +848,27 @@ mod tests {
             );
         }
         assert!(frame.rows[2].web_link_at(6).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn opening_a_wrapped_report_link_keeps_its_complete_page_path() -> Result<()> {
+        let target = Target {
+            session: "session:report-page".into(),
+            block: "block:report-page".into(),
+        };
+        let id = "b".repeat(48);
+        let root = format!("collie://report/{id}");
+        let page = format!("{root}/appendix/route%20notes.html");
+        // The ID fits the first row exactly, making it look like a root report link.
+        let frame = TerminalScreen::from_vt(&target, root.len() as u16, 4, page.as_bytes())?;
+        for (column, row) in [(2, 0), (8, 1)] {
+            let link = frame
+                .web_link_at(column, row)
+                .expect("Report page under the pointer");
+            assert_eq!(link.url, page);
+            assert_eq!(link.report_id(), Some(id.as_str()));
+        }
         Ok(())
     }
 

@@ -772,8 +772,10 @@ Press **Command-F** in a report or the Browser to find text on the page.
 command palette moves the keyboard back to the document. **Escape** closes
 Find and puts focus back on the page. **Escape** again or **Terminal** returns
 to the task.
-Use **Copy report link** in
-the command palette to copy its portable address.
+Use **Copy report link** in the command palette to copy a portable address for
+the page you are reading. Nested HTML pages use
+`collie://report/<report-id>/<encoded-relative-path>`.
+Open the address from the linked conversation to return to that page.
 Close **Alerts** or **Rex connection** to resume the same report page.
 The native WKWebView displays HTML, CSS, and images within the report's origin
 and path with JavaScript disabled. Use **Open local HTML** in the command
