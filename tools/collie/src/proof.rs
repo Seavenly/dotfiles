@@ -744,7 +744,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
                     .as_ref()
                     .is_some_and(|frame| frame.contents().contains("MENU_FOCUS_READY"))
             })?;
-            return prove_menu_overlays(&mut rt);
+            return prove_menu_overlays(&mut rt, dir);
         }
         if mode == "cursor" {
             return prove_terminal_cursor(&mut rt, dir);
@@ -7226,7 +7226,7 @@ pub(super) fn palette_chord() -> rune::KeyEvent {
     }
 }
 
-fn prove_menu_overlays(rt: &mut Runtime<State>) -> Result<()> {
+fn prove_menu_overlays(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let before = rt.state.snapshot.selected.clone();
     let focus = |rt: &Runtime<State>, key: &str| {
         rt.elements()
@@ -7291,6 +7291,13 @@ fn prove_menu_overlays(rt: &mut Runtime<State>) -> Result<()> {
         focus(rt, "connection-close"),
         "Return on the focused connection status should open its dialog"
     );
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| { node.focus_visible && node.key.as_deref() == Some("connection-close") }),
+        "Keyboard opening should show the initial Close focus"
+    );
+    screenshot(rt, &dir.join("connection-keyboard.png"))?;
     let mut backward: rune::KeyEvent = Key::Tab.into();
     backward.mods.shift = true;
     rt.key(backward.clone());
@@ -7418,7 +7425,7 @@ fn prove_command_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Escaping a dialog opened by the palette lost terminal focus"
     );
 
-    prove_menu_overlays(rt)?;
+    prove_menu_overlays(rt, dir)?;
     tap(rt, "terminal")?;
 
     tap(rt, "show-shortcuts")?;

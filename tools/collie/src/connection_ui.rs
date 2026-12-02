@@ -48,7 +48,7 @@ fn open(s: &mut State, tx: &mut Tx) {
     };
     #[cfg(target_os = "macos")]
     crate::local_html::sync_cover(s);
-    tx.focus("connection-close", false);
+    tx.focus("connection-close", tx.by_keys());
 }
 
 fn close(s: &mut State) {
@@ -82,6 +82,7 @@ pub(super) fn status_button(s: &State, compact: bool, icon_only: bool) -> El {
         .hover(color(theme::BORDER))
         .on_press_tx(crate::journal::press("connection-details", open))
         .press_on_return()
+        .focus_ring(1.0, -1.0, color(theme::LINK))
         .child(dot(tone));
     if icon_only {
         button.justify_center()
@@ -236,14 +237,20 @@ pub(super) fn dialog(s: &State, height: f32) -> Option<El> {
                 },
                 copy,
             )
-            .press_on_return(),
+            .press_on_return()
+            .focus_ring(1.0, -1.0, color(theme::LINK)),
         )
         .child(el().grow(1.0))
-        .children(
-            (!s.demo)
-                .then(|| button("connection-reconnect", "Reconnect", reconnect).press_on_return()),
-        )
-        .child(button("connection-close", "Close", |s, _| close(s)).press_on_return());
+        .children((!s.demo).then(|| {
+            button("connection-reconnect", "Reconnect", reconnect)
+                .press_on_return()
+                .focus_ring(1.0, -1.0, color(theme::LINK))
+        }))
+        .child(
+            button("connection-close", "Close", |s, _| close(s))
+                .press_on_return()
+                .focus_ring(1.0, -1.0, color(theme::LINK)),
+        );
     Some(
         el().key("connection-overlay")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
