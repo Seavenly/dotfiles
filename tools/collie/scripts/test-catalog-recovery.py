@@ -105,10 +105,14 @@ class CatalogRelay(socketserver.StreamRequestHandler):
                 delayed_replies[value["id"]] = "layer"
                 with (root / "layer-request-count").open("a") as count:
                     count.write("1\n")
-            if method == "session.resize_pane" and mode == "divider-input":
+            if method == "session.resize_pane" and mode in ("divider-input", "mixed-layout-input"):
                 delayed_replies[value["id"]] = "divider"
-            if method == "session.move_window" and mode == "tab-order-input":
+            if method == "session.move_window" and mode in ("tab-order-input", "mixed-layout-input"):
                 delayed_replies[value["id"]] = "tab-order"
+                if mode == "mixed-layout-input":
+                    with (root / "tab-order-requests").open("a") as requests:
+                        requests.write("after divider\n" if (root / "divider-reply-release").exists()
+                                       else "before divider\n")
             if method == "session.move" and mode == "space-order-input":
                 delayed_replies[value["id"]] = "space-order"
             if method == "session.transfer_window" and mode == "transfer-input":
@@ -183,11 +187,11 @@ def prove(binary, proof, root, mode):
                                              agent_status + "echo CATALOG_PTY_READY; stty raw -echo; exec /bin/cat"],
             }}}
             layout = terminal
-            if mode == "divider-input":
+            if mode in ("divider-input", "mixed-layout-input"):
                 layout = {"split": {"direction": "horizontal", "ratio": .5,
                                     "before": terminal, "after": terminal}}
             payload = {"label": "Catalog fixture", "initial_windows": [{"layout": layout}]}
-            if mode in ("tab-order-input", "transfer-input"):
+            if mode in ("tab-order-input", "transfer-input", "mixed-layout-input"):
                 payload["initial_windows"].append({"label": "Unfocused tab", "layout": terminal})
             def rpc(method, args):
                 return json.loads(subprocess.check_output(
@@ -306,6 +310,8 @@ def prove(binary, proof, root, mode):
                         subprocess.run(app, env=env, timeout=45, check=True)
                     if mode == "mutation":
                         assert (root / "mutation-count").read_text().splitlines() == ["1"]
+                    if mode == "mixed-layout-input":
+                        assert (root / "tab-order-requests").read_text().splitlines() == ["after divider"]
                 finally:
                     relay.shutdown()
                     thread.join(timeout=3)
@@ -319,6 +325,7 @@ if __name__ == "__main__":
     assert mode in ("close", "timeout", "mutation", "shell-focus", "split-input", "layer-input",
                     "startup-target", "startup-relocated", "live-relocated", "reconnect-catalog", "reconnect-empty",
                     "resize-retry", "probe-input", "new-space-input", "new-window-input", "select-retry",
-                    "divider-input", "echo-before-ack", "tab-order-input", "space-order-input", "transfer-input")
+                    "divider-input", "echo-before-ack", "tab-order-input", "space-order-input", "transfer-input",
+                    "mixed-layout-input")
     with tempfile.TemporaryDirectory(prefix="collie-catalog-recovery-") as directory:
         prove(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory), mode)

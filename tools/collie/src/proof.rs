@@ -376,8 +376,8 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         if mode == "layer-input" {
             return prove_restore_focus_after_input(&mut rt, dir);
         }
-        if mode == "divider-input" {
-            return prove_divider_during_input(&mut rt, dir);
+        if matches!(mode.as_str(), "divider-input" | "mixed-layout-input") {
+            return prove_divider_during_input(&mut rt, dir, &mode);
         }
         if mode == "tab-order-input" {
             return prove_tab_order_during_input(&mut rt, dir);
@@ -1788,7 +1788,7 @@ fn echo_during_layout_reply(
 ) -> Result<()> {
     let echoed = |s: &State, marker: &str| {
         s.snapshot.frame.as_ref().is_some_and(|frame| {
-            &frame.target == original && frame.contents().matches(marker).count() == 1
+            &frame.target == original && frame.logical_contents().matches(marker).count() == 1
         })
     };
     wait(rt, |_| {
@@ -1811,6 +1811,7 @@ fn echo_during_layout_reply(
     std::fs::write(root.join(format!("{operation}-reply-release")), b"")?;
     rt.paste("INPUT_AFTER_LAYOUT_REPLY");
     wait(rt, |s| echoed(s, "INPUT_AFTER_LAYOUT_REPLY"))
+        .with_context(|| format!("The selected terminal must echo after the {operation} reply"))
 }
 
 fn prove_tab_order_during_input(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
@@ -1943,20 +1944,9 @@ fn prove_transfer_during_input(rt: &mut Runtime<State>, dir: &Path) -> Result<()
     Ok(())
 }
 
-fn prove_divider_during_input(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+fn prove_divider_during_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     let root = std::path::PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
-    wait(rt, |s| {
-        s.snapshot
-            .frame
-            .as_ref()
-            .is_some_and(|frame| frame.contents().contains("CATALOG_PTY_READY"))
-    })?;
-    let original = rt
-        .state
-        .snapshot
-        .selected
-        .clone()
-        .context("Selected terminal")?;
+    let original = catalog_terminal(rt)?;
     let split = |s: &State| {
         let split = s
             .snapshot
@@ -1975,15 +1965,42 @@ fn prove_divider_during_input(rt: &mut Runtime<State>, dir: &Path) -> Result<()>
         .find(&format!("resize-split/{id}"))
         .context("Visible divider")?;
     let echoed = |s: &State, marker: &str| {
-        s.snapshot
-            .frame
-            .as_ref()
-            .is_some_and(|frame| frame.target == original && frame.contents().contains(marker))
+        s.snapshot.frame.as_ref().is_some_and(|frame| {
+            frame.target == original && frame.logical_contents().matches(marker).count() == 1
+        })
     };
-    std::fs::write(root.join("catalog-fault"), "divider-input")?;
+    std::fs::write(root.join("catalog-fault"), mode)?;
     drag_terminal(rt, (x, y), (x + 75.0, y));
     wait(rt, |_| root.join("divider-reply-held").is_file())
         .context("Hold the successful resize response at the relay")?;
+    let expected_first_window = if mode == "mixed-layout-input" {
+        let space = rt
+            .state
+            .snapshot
+            .sessions
+            .iter()
+            .find(|space| space.session_id == original.session)
+            .context("Fixture space")?;
+        let [first, second] = space.windows.as_slice() else {
+            anyhow::bail!("Expected two live Rex windows");
+        };
+        ensure!(first.visible_layout_for(&original.block).is_some());
+        let expected_first_window = second.window_id.clone();
+        let tab = crate::command_ui::tabs::key_for(&rt.state, &original);
+        rt.update(|_, tx| tx.focus_when_shown(&tab, true));
+        step(rt);
+        ensure!(
+            focused(rt, &tab),
+            "The split terminal's tab must be focused"
+        );
+        let mut move_right: rune::KeyEvent = Key::Right.into();
+        move_right.mods.alt = true;
+        rt.key(move_right);
+        step(rt);
+        Some(expected_first_window)
+    } else {
+        None
+    };
     tap(rt, "terminal")?;
     let start = Instant::now();
     rt.paste("INPUT_WHILE_DIVIDER_HELD");
@@ -1995,21 +2012,56 @@ fn prove_divider_during_input(rt: &mut Runtime<State>, dir: &Path) -> Result<()>
         "PASS selected terminal echoed in {:.1} ms while the Rex divider reply was held",
         start.elapsed().as_secs_f64() * 1000.0
     );
+    ensure!(
+        !root.join("tab-order-requests").exists(),
+        "A later tab reorder overtook the held divider reply"
+    );
     std::fs::write(root.join("divider-reply-release"), b"")?;
+    if let Some(expected_first_window) = expected_first_window {
+        echo_during_layout_reply(rt, &root, "tab-order", &original)?;
+        wait(rt, |s| {
+            s.snapshot.sessions.iter().any(|space| {
+                space.session_id == original.session
+                    && space
+                        .windows
+                        .first()
+                        .is_some_and(|window| window.window_id == expected_first_window)
+            })
+        })
+        .context("Queued tab reorder should settle after the divider")?;
+        ensure!(rt.state.snapshot.selected.as_ref() == Some(&original));
+    }
     wait(rt, |s| {
         split(s).is_some_and(|(_, ratio)| ratio > starting_ratio + 0.05)
+    })
+    .with_context(|| {
+        format!(
+            "Divider should grow from {starting_ratio}, catalog split {:?}",
+            split(&rt.state)
+        )
     })?;
     rt.paste("INPUT_AFTER_DIVIDER_REPLY");
-    wait(rt, |s| echoed(s, "INPUT_AFTER_DIVIDER_REPLY"))?;
+    wait(rt, |s| echoed(s, "INPUT_AFTER_DIVIDER_REPLY"))
+        .context("Original terminal must echo after the layout changes settle")?;
+    ensure!(echoed(&rt.state, "INPUT_WHILE_DIVIDER_HELD"));
+    if mode == "mixed-layout-input" {
+        ensure!(echoed(&rt.state, "INPUT_WHILE_LAYOUT_HELD"));
+        ensure!(echoed(&rt.state, "INPUT_AFTER_LAYOUT_REPLY"));
+    }
     ensure!(
         rt.state.snapshot.split_panes.values().all(|output| {
             output
                 .as_ref()
-                .is_ok_and(|frame| !frame.contents().contains("INPUT_WHILE_DIVIDER_HELD"))
+                .is_ok_and(|frame| !frame.logical_contents().contains("INPUT_"))
         }),
         "Input also reached an unfocused terminal"
     );
-    screenshot(rt, &dir.join("divider-while-typing.png"))?;
+    let image = if mode == "mixed-layout-input" {
+        "mixed-layout-while-typing.png"
+    } else {
+        "divider-while-typing.png"
+    };
+    screenshot(rt, &dir.join(image))?;
     Ok(())
 }
 
