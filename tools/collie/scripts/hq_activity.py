@@ -42,9 +42,12 @@ def review_request(prompt):
     targets = []
     for token in args:
         name, separator, value = token.partition("=")
-        if name in ("--repo", "--depth"):
+        if name in ("--repo", "--depth", "--focus"):
             value = value if separator else next(args, "")
-            if name == "--repo":
+            if name == "--focus":
+                if not value:
+                    return None
+            elif name == "--repo":
                 if repo is not None or not re.fullmatch(hq_review.REPO, value):
                     return None
                 repo = value.lower()

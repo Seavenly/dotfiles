@@ -3531,6 +3531,18 @@ def main():
             repo, number = hq_review.coordinate(args.review)
             env["COLLIE_HQ_REVIEW"] = f"{repo}#{number}"
             url = f"https://github.com/{repo}/pull/{number}"
+            if args.provider == "claude" and args.review_depth in ("quick", "detailed"):
+                # Claude reviews with the review-flow skill: parallel reviewers, a verifier and
+                # a Codex cross-check for a detailed review, one audited reviewer for a quick
+                # one. It posts nothing without --prepare-draft. Extra instructions are its focus.
+                review_prompt = f"/review-flow {number} --repo {repo}"
+                if args.review_depth == "quick":
+                    review_prompt += " --depth quick"
+                if focus := " ".join(prompt.split()):
+                    review_prompt += f" --focus {shlex.quote(focus)}"
+                command.extend(("--", review_prompt))
+                with track_review_launch(args.state, env["COLLIE_HQ_REVIEW"], args.provider, address):
+                    raise SystemExit(subprocess.run(command, env=env, check=False).returncode)
             if args.review_depth == "detailed":
                 review_prompt = (
                     f"Review {url} in depth. Read the changed files, relevant callers, and tests. "

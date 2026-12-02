@@ -2186,14 +2186,20 @@ def verify_review_intents(root, request, expect_error, canonical):
             launched = eventually(get_launch)
             assert Path(launched["cwd"]).resolve() == canonical.resolve() and launched["review"] == "sample/alpha#13"
             prompt = launched["argv"][-1]
-            assert "https://github.com/sample/alpha/pull/13" in prompt and wording in prompt
-            assert "without changing files or posting to GitHub" in prompt
+            if provider == "claude" and intent in ("quick", "detailed"):
+                # Claude reviews with the review-flow skill, the request as its focus.
+                depth = " --depth quick" if intent == "quick" else ""
+                assert prompt == f"/review-flow 13 --repo sample/alpha{depth} --focus '{marker}'", prompt
+            else:
+                assert "https://github.com/sample/alpha/pull/13" in prompt and wording in prompt
+                assert "without changing files or posting to GitHub" in prompt
             tracked = next(agent for agent in request("/v1/attention")["agents"]
                            if all(agent[key] == value for key, value in target.items()))
             assert tracked["review_pr"] == "sample/alpha#13"
     expect_error(409, "/v1/agents", {"provider": "codex", "cwd": "", "title": "Bad intent",
                                      "review": "sample/alpha#13", "review_depth": "unknown"})
-    print("PASS both providers receive walkthrough, quick, detailed, and feedback prompts in the exact checkout")
+    print("PASS both providers receive walkthrough, quick, detailed, and feedback prompts in the exact checkout, "
+          "Claude's reviews through review-flow")
 
 
 def verify_review_task_reuse(root, request, expect_error, restart_service, rpc, canonical, fork):
@@ -2594,6 +2600,7 @@ def verify_prompt_review_links(env, host, request, targets, conversations):
         "/monitor-pr https://github.com.example.test/sample/alpha/pull/7",
         "/monitor-pr sample/alpha#2147483648",
         "/review-flow sample/alpha#7\nHere is quoted output",
+        "/review-flow sample/alpha#7 --focus",
     ]
     for index, prompt in enumerate(invalid):
         emit("claude", "UserPromptSubmit", str(index), prompt)
@@ -2612,7 +2619,7 @@ def verify_prompt_review_links(env, host, request, targets, conversations):
     emit("claude", "UserPromptSubmit", "unique", "/review-flow #7 --depth=quick")
     assert inspect()[1][claude["id"]] == "sample/alpha#7"
     emit("claude", "Stop", "unique", "")
-    emit("claude", "UserPromptSubmit", "real", '/review-flow --repo "Sample/Alpha" #7 --depth=quick')
+    emit("claude", "UserPromptSubmit", "real", '/review-flow --repo "Sample/Alpha" #7 --depth=quick --focus \'the auth path\'')
     emit("codex", "UserPromptSubmit", "codex-first", "/monitor-pr sample/beta#3 #3")
     claims = {(claude["id"], "sample/alpha#7"), (codex["id"], "sample/beta#3")}
     links, roles = inspect()

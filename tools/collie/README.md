@@ -1304,7 +1304,9 @@ to the full text.
 
 Choose **Start review agent** for a walkthrough. Press **r** on a PR row
 for a quick review that starts with findings, or **Shift-R** for a detailed
-review. Pick Claude or Codex and confirm the
+review. With Claude, a quick review runs `/review-flow <n> --depth quick` and
+a detailed one runs `/review-flow <n>`, with **Additional instructions** as
+its `--focus`; Codex gets a plain review prompt. Pick Claude or Codex and confirm the
 working directory. For a PR without an agent, an empty directory field uses
 a matching checkout on the Rex host. Collie opens the agent in that checkout's
 project space, gives it a read-only prompt, and links the conversation to the

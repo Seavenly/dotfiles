@@ -16,6 +16,31 @@ const FIELDS: &str = "launch-fields";
 const PROMPT_REGION: &str = "launch-prompt-region";
 const ERROR_REGION: &str = "launch-error";
 
+/// What the chosen review does, under its options. Claude's reviews run the review-flow
+/// skill; Codex's, and a walkthrough, are a prompt. None posts to GitHub.
+fn depth_summary(provider: Provider, depth: ReviewDepth) -> &'static str {
+    match (provider, depth) {
+        (_, ReviewDepth::Walkthrough) => {
+            "Summarizes the changes and their intent, notes risks, then waits for your questions."
+        }
+        (Provider::Claude, ReviewDepth::Quick) => {
+            "Runs /review-flow --depth quick: one reviewer for criticals and importants, audited by Codex."
+        }
+        (Provider::Claude, ReviewDepth::Detailed) => {
+            "Runs /review-flow: parallel reviewers, a verifier and a Codex cross-check, with an overview page. Takes longer."
+        }
+        (Provider::Codex, ReviewDepth::Quick) => {
+            "Looks for consequential correctness risks in the changed code and its callers, findings first."
+        }
+        (Provider::Codex, ReviewDepth::Detailed) => {
+            "Reads the changed files, their callers and tests, then findings, open questions and what it couldn't verify."
+        }
+        (_, ReviewDepth::Feedback) => {
+            "Drafts a reply or change for each unresolved request, and waits for you to choose what to apply."
+        }
+    }
+}
+
 pub(crate) fn reveal_error(tx: &mut Tx) {
     tx.scroll_into_view_in(FIELDS, ERROR_REGION);
 }
@@ -300,6 +325,11 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                 .gap(6.0)
                 .child(label(review).truncate())
                 .child(mode)
+                .child(
+                    label(depth_summary(draft.provider, draft.review_depth))
+                        .key("review-depth-summary")
+                        .wrap(),
+                )
                 .child(
                     row().child(
                         chrome_button(
