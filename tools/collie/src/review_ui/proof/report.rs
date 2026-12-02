@@ -2750,9 +2750,19 @@ fn prove_report_browser_chain(
         );
         screenshot(rt, &dir.join("report-search-earlier-draft.png"))?;
         clear_focus_receipt()?;
-        tap(rt, "browser-find-close")?;
+        for _ in 0..3 {
+            rt.key(Key::Tab.into());
+            step(rt);
+        }
+        ensure!(
+            rt.elements()
+                .iter()
+                .any(|item| { item.focused && item.key.as_deref() == Some("browser-find-close") }),
+            "Tab should reach Close in report Find"
+        );
+        rt.key(Key::Enter.into());
         wait(rt, |_| page_focus.exists())
-            .context("Closing report Find with the button should refocus the same page")?;
+            .context("Return on Close in report Find should refocus the same page")?;
         ensure!(std::fs::read_to_string(&page_focus)?.ends_with(APPENDIX));
         std::fs::write(receipt.with_extension("shortcut"), "5")?;
         wait(rt, |s| {

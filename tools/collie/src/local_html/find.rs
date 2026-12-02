@@ -117,6 +117,7 @@ pub(super) fn bar(find: &Find) -> El {
             step(s, backwards);
             tx.focus(INPUT, true);
         })
+        .press_on_return()
         .label(name)
         .h(25.0)
         .px(8.0)
@@ -155,6 +156,7 @@ pub(super) fn bar(find: &Find) -> El {
             button("browser-find-close", "×", |s, tx| {
                 dismiss(s, tx);
             })
+            .press_on_return()
             .label("Close Find")
             .shortcut_hint("Escape")
             .h(25.0)
