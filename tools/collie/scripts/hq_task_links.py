@@ -23,11 +23,10 @@ def migrate(db):
 
 
 def normalized(url):
-    """The link as stored: an http(s) URL with a host, no credentials and no fragment
-    beyond what the page needs; else a ValueError that says what to enter."""
+    """Validate an explicit HTTP link and keep its path, query and fragment intact."""
     if not isinstance(url, str) or not url.strip() or len(url.strip()) > MAX_URL:
         raise ValueError("Enter an http or https link of up to 2,048 characters.")
-    url = url.strip().rstrip(").,;")
+    url = url.strip()
     address = urlsplit(url)
     if (address.scheme not in ("http", "https") or not address.hostname or "@" in address.netloc
             or any(character.isspace() or ord(character) < 32 for character in url)):
@@ -40,8 +39,13 @@ def found_in(text):
     match = URL.search(text or "")
     if not match:
         return None
+    url = match[0].rstrip(".,;")
+    extra = {end: url.count(end) - url.count(start) for start, end in ("()", "[]", "{}")}
+    while url and extra.get(url[-1], 0) > 0:
+        extra[url[-1]] -= 1
+        url = url[:-1].rstrip(".,;")
     try:
-        return normalized(match[0])
+        return normalized(url)
     except ValueError:
         return None
 

@@ -30,7 +30,7 @@ def main():
             agent(db, "b" * 32, block="block:other")
 
         with host["open_db"](root) as db:
-            first = links.add(db, "a" * 32, f"  {THREAD}).  ")
+            first = links.add(db, "a" * 32, f"  {THREAD}  ")
             again = links.add(db, "a" * 32, THREAD, "Deploy freeze thread")
             assert first == again, (first, again)
             links.add(db, "b" * 32, "https://docs.example.test/plans/rollout")
@@ -101,6 +101,31 @@ def main():
             ("b" * 32, THREAD.replace("C0123ABCD", "C0999"), links.default_label(THREAD)),
         ], data["task_links"]
         print("PASS HQ's attention lists the kept links for Collie")
+
+        literal = "https://en.wikipedia.org/wiki/Shell_(computing)"
+        punctuation = "https://docs.example.test/query?q=punctuation,;"
+        with host["open_db"](root) as db:
+            links.add(db, "a" * 32, literal)
+            links.add(db, "a" * 32, punctuation)
+            assert {literal, punctuation} <= {item["url"] for item in links.of_agent(db, "a" * 32)}
+        assert links.found_in(f"See ({literal}).") == literal
+        assert links.found_in(f"[Documentation]({literal})") == literal
+        print("PASS explicit URLs keep legal punctuation and prose removes only its delimiters")
+
+        with host["open_db"](root) as db:
+            one, other = "a" * 32, "b" * 32
+            links.add(db, one, doc, "Launch checklist")
+            links.add(db, other, doc, "Independent QA")
+            host["save_agent_wait"](db, ("session:s", "block:other"), f"read {doc}", manual=True, link="")
+            assert db.execute("SELECT link FROM waits WHERE agent = ?", (other,)).fetchone()["link"] is None
+            host["save_agent_wait"](db, ("session:s", "block:other"), "QA", manual=True, link=doc)
+            db.execute("UPDATE agent_sessions SET session = 'session:new', block = 'block:new' WHERE id = ?", (other,))
+            host["hq_task_attention"].relocate(db, ("session:new", "block:new"), other)
+            waits = host["attention"](root, db, idle, live=True)["waits"]
+        assert {wait["block"]: wait["link_title"] for wait in waits} == {
+            "block:b": "Launch checklist", "block:new": "Independent QA",
+        }, waits
+        print("PASS each wait shows its own conversation's label even when a shared URL follows a move")
 
 
 if __name__ == "__main__":
