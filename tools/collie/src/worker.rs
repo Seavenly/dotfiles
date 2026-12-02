@@ -902,10 +902,8 @@ async fn connected(
                     let sessions = match result {
                         Ok(sessions) => sessions,
                         Err(error) => {
-                            // A failed read gets a new socket. Keep the terminal and its
-                            // ownership as long as the ordered control connection still answers.
-                            backend.control.call("server.version", json!({})).await
-                                .context("Rex control stopped responding while the session catalog was unavailable")?;
+                            // The reader reconnects independently. The control loop observes its
+                            // own socket failure while keeping terminal input moving.
                             state.catalog_error = Some(error);
                             publish(shared, state, wake);
                             continue;

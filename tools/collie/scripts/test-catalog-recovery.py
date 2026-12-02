@@ -58,25 +58,32 @@ class CatalogRelay(socketserver.StreamRequestHandler):
             return
         control = b" /api/control " in route
         suppressed = set()
-        delayed_layouts = {}
+        delayed_replies = {}
+        version_seen = False
 
         def allow_request(value):
+            nonlocal version_seen
             method = value.get("method")
-            if method not in ("session.list", "session.set_label", "session.new_split",
+            if method not in ("server.version", "session.list", "session.set_label", "session.new_split",
                               "session.set_layer_state", "block.event"):
                 return True
             try:
                 mode = (root / "catalog-fault").read_text().strip()
             except FileNotFoundError:
+                mode = ""
+            if method == "server.version":
+                if version_seen and mode == "probe-input" and (root / "catalog-interrupted").exists():
+                    delayed_replies[value["id"]] = "health"
+                version_seen = True
                 return True
             if method == "block.event" and mode in ("resize-retry", "review-route-retry"):
                 (root / "input-held").touch()
                 deadline = time.monotonic() + 5
                 while (root / "catalog-fault").exists() and time.monotonic() < deadline:
                     time.sleep(.01)
-            if method == "session.list" and mode in ("close", "timeout"):
+            if method == "session.list" and mode in ("close", "timeout", "probe-input"):
                 (root / "catalog-interrupted").touch()
-                return None if mode == "close" else False
+                return False if mode == "timeout" else None
             if method == "session.list" and mode in ("shell-focus", "startup-target", "reconnect-catalog", "reconnect-empty"):
                 (root / "catalog-interrupted").touch()
                 deadline = time.monotonic() + (5 if mode == "shell-focus" else 15)
@@ -88,9 +95,9 @@ class CatalogRelay(socketserver.StreamRequestHandler):
                 if mode == "mutation":
                     suppressed.add(value["id"])
             if method == "session.new_split" and mode == "split-input":
-                delayed_layouts[value["id"]] = "split"
+                delayed_replies[value["id"]] = "split"
             if method == "session.set_layer_state" and mode == "layer-input":
-                delayed_layouts[value["id"]] = "layer"
+                delayed_replies[value["id"]] = "layer"
                 with (root / "layer-request-count").open("a") as count:
                     count.write("1\n")
             return True
@@ -100,9 +107,9 @@ class CatalogRelay(socketserver.StreamRequestHandler):
                 assert "error" not in value or value["error"] is None, f"Rename failed: {value}"
                 (root / "mutation-interrupted").touch()
                 return False
-            if value.get("type") == "response" and value.get("id") in delayed_layouts:
-                operation = delayed_layouts.pop(value["id"])
-                assert not value.get("error"), f"Rex layout operation failed: {value}"
+            if value.get("type") == "response" and value.get("id") in delayed_replies:
+                operation = delayed_replies.pop(value["id"])
+                assert not value.get("error"), f"Rex {operation} operation failed: {value}"
                 (root / f"{operation}-reply-held").touch()
                 deadline = time.monotonic() + 5
                 while not (root / f"{operation}-reply-release").exists() and time.monotonic() < deadline:
@@ -276,6 +283,6 @@ if __name__ == "__main__":
     mode = sys.argv[3] if len(sys.argv) > 3 else "close"
     assert mode in ("close", "timeout", "mutation", "shell-focus", "split-input", "layer-input",
                     "startup-target", "startup-relocated", "live-relocated", "reconnect-catalog", "reconnect-empty",
-                    "resize-retry")
+                    "resize-retry", "probe-input")
     with tempfile.TemporaryDirectory(prefix="collie-catalog-recovery-") as directory:
         prove(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory), mode)

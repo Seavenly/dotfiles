@@ -1443,6 +1443,33 @@ fn prove_catalog_recovery(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Re
     std::fs::write(&fault, mode)?;
     wait(rt, |_| root.join("catalog-interrupted").exists())
         .context("The independent catalog request did not reach the fault relay")?;
+    let last_input = if mode == "probe-input" {
+        let held = root.join("health-reply-held");
+        wait(rt, |s| held.exists() || s.snapshot.catalog_error.is_some())
+            .context("The worker did not handle the interrupted catalog request")?;
+        let started = Instant::now();
+        rt.paste("DURING_PROBE");
+        wait_for(rt, Duration::from_millis(1400), false, |s| {
+            contains(s, "DURING_PROBE")
+                && s.snapshot.connection_epoch == epoch
+                && s.snapshot.selected == target
+                && s.snapshot.interactive
+        })
+        .with_context(|| {
+            format!(
+                "The original terminal stopped accepting input during catalog recovery (control probe held: {})",
+                held.exists()
+            )
+        })?;
+        println!(
+            "Control input echoed during catalog failure in {:?}",
+            started.elapsed()
+        );
+        std::fs::write(root.join("health-reply-release"), "")?;
+        "DURING_PROBE"
+    } else {
+        "BEFORE_FAILURE"
+    };
     let delay = if mode == "timeout" { 11_000 } else { 850 };
     let started = Instant::now();
     while started.elapsed() < Duration::from_millis(delay) {
@@ -1452,8 +1479,13 @@ fn prove_catalog_recovery(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Re
                 && matches!(rt.state.snapshot.connection, Connection::Online(_))
                 && rt.state.snapshot.selected == target
                 && rt.state.snapshot.interactive
-                && contains(&rt.state, "BEFORE_FAILURE"),
-            "A failed catalog connection interrupted the live terminal"
+                && contains(&rt.state, last_input),
+            "A failed catalog connection interrupted the live terminal (epoch {}, online {}, exact target {}, input {}, last output {})",
+            rt.state.snapshot.connection_epoch == epoch,
+            matches!(rt.state.snapshot.connection, Connection::Online(_)),
+            rt.state.snapshot.selected == target,
+            rt.state.snapshot.interactive,
+            contains(&rt.state, last_input),
         );
         std::thread::sleep(Duration::from_millis(20));
     }
