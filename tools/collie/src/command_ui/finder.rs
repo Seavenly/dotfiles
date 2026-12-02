@@ -328,13 +328,19 @@ fn fuzzy_score(word: &str, field: &str, fuzzy: bool) -> Option<usize> {
 
 pub(crate) fn match_words(words: &[&str], fields: &[(&str, usize, bool)]) -> Option<usize> {
     words.iter().try_fold(0, |score, word| {
-        fields
-            .iter()
-            .filter_map(|(text, weight, fuzzy)| {
-                fuzzy_score(word, text, *fuzzy).map(|cost| cost + weight)
-            })
-            .min()
-            .map(|cost| score + cost)
+        let mut best: Option<usize> = None;
+        for &(text, weight, fuzzy) in fields {
+            // Fuzzy matching adds a nonnegative cost. A field's weight is the
+            // best it can possibly score, even on an exact match.
+            if best.is_some_and(|cost| cost <= weight) {
+                continue;
+            }
+            if let Some(cost) = fuzzy_score(word, text, fuzzy) {
+                let cost = cost + weight;
+                best = Some(best.map_or(cost, |best| best.min(cost)));
+            }
+        }
+        best.map(|cost| score + cost)
     })
 }
 
@@ -400,7 +406,7 @@ fn stage(tab: &Tab<'_>) -> usize {
         .unwrap_or(Group::ALL.len())
 }
 
-fn rank_archive(archive: &Archive, query: &str, words: &[&str]) -> ArchivedHits {
+pub(crate) fn rank_archive(archive: &Archive, query: &str, words: &[&str]) -> ArchivedHits {
     archive
         .resumable
         .iter()
@@ -799,5 +805,15 @@ mod tests {
         assert!(score("test flow") < score("fix login"));
         assert!(score("flow tests") < score("test flow"));
         assert_eq!(match_words(&["42"], &[("feature-4-fix-2", 0, true)]), None);
+    }
+
+    #[test]
+    fn lower_weight_fields_still_compete_after_a_more_expensive_match() {
+        let fields = [
+            ("work queue", 4, true),
+            ("queue", 8, false),
+            ("queue tools", 0, true),
+        ];
+        assert_eq!(match_words(&["queue", "work"], &fields), Some(8));
     }
 }

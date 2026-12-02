@@ -11843,6 +11843,24 @@ fn prove_visible_archive_finder(rt: &mut Runtime<State>, dir: &Path, fixture: &s
         percentile(&mut edits, 95),
         settle.as_secs_f64() * 1000.0
     );
+    if std::env::var_os("COLLIE_TEST_FINDER_RANK_TIMINGS").is_some() {
+        for query in ["archive backlog", &fixture.title.to_lowercase()] {
+            let words: Vec<_> = query.split_whitespace().collect();
+            let mut samples = Vec::with_capacity(12);
+            let mut hits = 0;
+            for _ in 0..12 {
+                let start = Instant::now();
+                hits =
+                    crate::command_ui::finder::rank_archive(&rt.state.archive, query, &words).len();
+                samples.push(start.elapsed());
+            }
+            println!(
+                "Finder ranking {hits} results for {query:?}: median {:.2} ms, p95 {:.2} ms",
+                percentile(&mut samples, 50),
+                percentile(&mut samples, 95)
+            );
+        }
+    }
     screenshot(rt, &dir.join("find-from-full-archive.png"))?;
     rt.key(Key::Command('a').into());
     rt.paste(&fixture.other.title);
