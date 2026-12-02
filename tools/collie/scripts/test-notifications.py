@@ -133,6 +133,32 @@ def verify_brief_enrichment():
     print("PASS turn brief enrichment retains the original card, notice and disposition and alerts for new asks")
 
 
+def verify_history_keeps_reply_together():
+    with tempfile.TemporaryDirectory() as directory, host["open_db"](Path(directory)) as db:
+        db.execute("""
+            INSERT INTO agent_sessions (id, provider, agent_id, session, block, cwd, title)
+            VALUES (?, 'claude', 'conversation-1', ?, ?, '/work/app', 'Cache expiry')
+        """, (AGENT, *ADDRESS))
+        questions = [host["question"](db, text, f"reply:claude:conversation-1:1:{index}",
+                                      kind="reply", notify=True, address=ADDRESS)
+                     for index, text in enumerate(("Keep the key?", "Set an expiry?", "Add a test?"))]
+        db.execute("UPDATE questions SET created = 1000")
+        db.executemany("""
+            INSERT INTO review_events (id, title, body, level, at) VALUES (?, 'PR update', '', 'info', ?)
+        """, [(f"review-{index}", 1001 if index else 999)
+              for index in range(hq_notifications.HISTORY_LIMIT - 1)])
+        history = hq_notifications.alerts(db)
+        replies = [event for event in history if event["source"] == "agent"]
+        assert len(history) == hq_notifications.HISTORY_LIMIT
+        assert history[-1]["id"] == "review-0"
+        assert len(replies) == 1 and replies[0]["id"] == questions[0], replies
+        assert replies[0]["question"] == questions[0]
+        assert replies[0]["title"] == "3 questions from Cache expiry"
+        assert replies[0]["body"] == "Keep the key? · and 2 more"
+    print("PASS a reply keeps its whole group and first request at the notification history boundary")
+
+
 if __name__ == "__main__":
     main()
     verify_brief_enrichment()
+    verify_history_keeps_reply_together()

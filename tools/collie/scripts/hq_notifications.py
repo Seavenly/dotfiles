@@ -110,16 +110,29 @@ def reply_batch(event_key):
 def alerts(db):
     result = []
     batches = {}
+    # Each source can contribute at most one page to the merged history. Keep
+    # those candidates through grouping so a reply stays whole at the cutoff.
     for row in db.execute("""
+        WITH recent_waits AS (
+            SELECT *, rowid AS position FROM wait_events ORDER BY at DESC, rowid DESC LIMIT :limit
+        ), recent_reviews AS (
+            SELECT *, rowid AS position FROM review_events ORDER BY at DESC, rowid DESC LIMIT :limit
+        ), recent_questions AS (
+            SELECT n.*, n.rowid AS position FROM question_notices n
+            JOIN questions q ON q.id = n.question WHERE q.pending_owner IS NULL
+            ORDER BY q.created DESC, n.rowid DESC LIMIT :limit
+        ), recent_briefs AS (
+            SELECT *, rowid AS position FROM brief_events ORDER BY at DESC, rowid DESC LIMIT :limit
+        )
         SELECT e.id, coalesce(a.session, e.session) AS session, coalesce(a.block, e.block) AS block,
             e.pr, e.title, e.body, e.level, e.at, e.dismissed, a.id AS agent,
-            a.archived_at AS agent_archived_at, 'wait' AS source, e.rowid AS position, NULL AS question, NULL AS day,
-            NULL AS event_key, NULL AS agent_title
-        FROM wait_events e LEFT JOIN agent_sessions a ON a.id = e.agent
+            a.archived_at AS agent_archived_at, 'wait' AS source, e.position, NULL AS question, NULL AS day,
+            NULL AS event_key
+        FROM recent_waits e LEFT JOIN agent_sessions a ON a.id = e.agent
         UNION ALL
-        SELECT id, NULL, NULL, pr, title, body, level, at, dismissed, NULL, NULL, 'review', rowid, NULL, NULL,
-            NULL, NULL
-        FROM review_events
+        SELECT id, NULL, NULL, pr, title, body, level, at, dismissed, NULL, NULL, 'review', position, NULL, NULL,
+            NULL
+        FROM recent_reviews
         UNION ALL
         SELECT n.question,
             CASE WHEN q.agent IS NULL OR a.id IS NOT NULL THEN coalesce(a.session, q.session) END,
@@ -127,30 +140,32 @@ def alerts(db):
             CASE WHEN q.kind = 'approval' THEN 'Approval requested'
                 ELSE 'Question from ' || coalesce(a.title, 'a Rex terminal') END,
             substr(q.body, 1, 300), 'warning', q.created, coalesce(n.dismissed, q.resolved),
-            a.id, a.archived_at, 'agent', n.rowid, n.question, NULL, q.event_key, a.title
-        FROM question_notices n JOIN questions q ON q.id = n.question
+            a.id, a.archived_at, 'agent', n.position, n.question, NULL, q.event_key
+        FROM recent_questions n JOIN questions q ON q.id = n.question
             LEFT JOIN agent_sessions a ON a.id = n.agent
-        WHERE q.pending_owner IS NULL
         UNION ALL
-        SELECT id, session, block, NULL, title, body, level, at, dismissed, NULL, NULL, 'today', rowid, NULL, day,
-            NULL, NULL
-        FROM brief_events
-        ORDER BY at DESC, position DESC, source, id LIMIT ?
-    """, (HISTORY_LIMIT,)):
+        SELECT id, session, block, NULL, title, body, level, at, dismissed, NULL, NULL, 'today', position, NULL, day,
+            NULL
+        FROM recent_briefs
+        ORDER BY at DESC, position DESC, source, id
+    """, {"limit": HISTORY_LIMIT}):
+        batch = reply_batch(row["event_key"])
+        key = (row["agent"], batch) if batch else None
+        group = batches.get(key)
+        if group is None and len(result) == HISTORY_LIMIT:
+            continue
         event = dict(row)
         session, block = event.pop("session"), event.pop("block")
         event["target"] = {"session": session, "block": block} if session and block else None
         event.pop("position")
-        batch = reply_batch(event.pop("event_key"))
-        event.pop("agent_title")
+        event.pop("event_key")
         # The questions one reply asks are one notification, as one message would be:
         # "3 questions from <task>", the reply's first question, and how many more.
-        if batch and (event["agent"], batch) in batches:
-            group = batches[(event["agent"], batch)]
+        if group is not None:
             group["questions"].insert(0, event)
             continue
-        if batch:
-            batches[(event["agent"], batch)] = {"event": event, "questions": [event]}
+        if key is not None:
+            batches[key] = {"event": event, "questions": [event]}
         result.append(event)
     for group in batches.values():
         questions = group["questions"]
