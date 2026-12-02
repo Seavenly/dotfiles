@@ -459,10 +459,13 @@ if provider == "claude" and action == "agents":
         raise SystemExit(0)
     path = Path(os.environ[config_key]) / "fixture-background.json"
     following = path.with_name("fixture-background-next.json")
-    if following.is_file() and os.environ.get("REX_SESSION"):
+    # Rex can start a terminal with only REX_BLOCK. The HQ process clears
+    # this address, so only the terminal's recheck sees the staged change.
+    in_terminal = bool(os.environ.get("REX_BLOCK"))
+    if in_terminal and following.is_file():
         following.replace(path)
     gated = path.with_name("fixture-background-gate")
-    if gated.is_file() and not os.environ.get("REX_SESSION"):
+    if not in_terminal and gated.is_file():
         gated.with_suffix(".started").touch()
         stop = time.monotonic() + 2
         while gated.is_file() and time.monotonic() < stop:
@@ -835,10 +838,12 @@ def verify_conversations(http, reject, rex, socket, env, root, fixture, targets,
     reject(409, payload={}, route=archive_route)
     assert {space["session_id"] for space in rpc("session.list", {})["sessions"]} == sessions
     jobs.write_text(json.dumps([background_job, background_ui]))
-    jobs.with_name("fixture-background-next.json").write_text(json.dumps([background_ui]))
+    next_jobs = jobs.with_name("fixture-background-next.json")
+    next_jobs.write_text(json.dumps([background_ui]))
     failed = http(payload={}, route=archive_route)
     assert failed != reopened
     eventually(archived_without_ticket)
+    assert not next_jobs.exists() and json.loads(jobs.read_text()) == [background_ui]
     attempts = [json.loads(path.read_text()) for path in observed.iterdir()]
     assert sum(item["key"] == background_job["id"] for item in attempts) == 2
     assert not any(item["key"] == background for item in attempts)
