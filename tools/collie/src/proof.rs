@@ -371,6 +371,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     if let Ok(blocks) = std::env::var("COLLIE_WORKTREE_PROOF") {
         return prove_worktree(&mut rt, dir, &blocks);
     }
+    if let Ok(target) = std::env::var("COLLIE_BRANCH_PICKER_SCALE_PROOF") {
+        return prove_branch_picker_scale(&mut rt, dir, &target);
+    }
     if let Ok(fixture) = std::env::var("COLLIE_EXACT_CLOSE_PROOF") {
         return task_cleanup::exact_close(&mut rt, dir, &fixture);
     }
@@ -3471,6 +3474,98 @@ fn prove_terminal_report_link(
         }
     }
     println!("PASS task report link hit testing and terminal scope (owner={belongs})");
+    Ok(())
+}
+
+fn prove_branch_picker_scale(rt: &mut Runtime<State>, dir: &Path, target: &str) -> Result<()> {
+    let target: collie::backend::Target = serde_json::from_str(target)?;
+    wait(rt, |s| {
+        s.hq_worker.is_some() && ui::terminal_for(s, &target).is_some()
+    })?;
+    rt.update(|s, tx| s.show_task(&target, tx));
+    if !rt.state.command.inspector() {
+        tap(rt, "toggle-inspector")?;
+    }
+    select_inspector_panel(rt, "inspector-git")?;
+    let until = Instant::now() + Duration::from_secs(6);
+    while rt.find("git-compare").is_none() && Instant::now() < until {
+        step(rt);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    tap(rt, "git-compare")?;
+    rt.paste("scale/branch");
+    let first = "git-base/refs/heads/scale/branch-000";
+    let last_ref = "refs/heads/scale/branch-079";
+    let last = format!("git-base/{last_ref}");
+    let until = Instant::now() + Duration::from_secs(6);
+    while rt.find(first).is_none() && Instant::now() < until {
+        step(rt);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    visible_controls(rt, &[first])?;
+    let rows = rt
+        .elements()
+        .iter()
+        .filter(|node| {
+            node.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("git-base/"))
+        })
+        .count();
+    let mut samples: Vec<_> = (0..24)
+        .map(|_| {
+            let start = Instant::now();
+            rt.update(|_, tx| tx.instant());
+            rt.frame(0.0);
+            start.elapsed().as_micros()
+        })
+        .collect();
+    samples.sort_unstable();
+    println!(
+        "Branch picker with 120 matching refs: {rows} mounted, median {} us, p95 {} us",
+        samples[12], samples[22]
+    );
+    let select_last = |rt: &mut Runtime<State>| -> Result<()> {
+        for _ in 0..14 {
+            rt.key(Key::PageDown.into());
+        }
+        for _ in 0..12 {
+            step(rt);
+        }
+        visible_controls(rt, &[&last])
+    };
+    select_last(rt)?;
+    rt.key(Key::PageUp.into());
+    for _ in 0..12 {
+        step(rt);
+    }
+    visible_controls(rt, &["git-base/refs/heads/scale/branch-073"])?;
+    rt.paste("-");
+    for _ in 0..8 {
+        step(rt);
+    }
+    visible_controls(rt, &[first])
+        .context("Editing the branch filter should reveal its first result")?;
+    select_last(rt)?;
+    screenshot(rt, &dir.join("branch-picker-last-result.png"))?;
+    rt.key(Key::Enter.into());
+    wait(rt, |s| {
+        s.snapshot.selected.as_ref() == Some(&target)
+            && s.review.is_local_diff()
+            && s.review
+                .file()
+                .is_some_and(|file| file.path == "committed-only.txt")
+    })?;
+    let title = collie::worktree::DiffScope::Branch(last_ref.to_owned()).comparison_title();
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| node.text.as_deref() == title.as_deref()),
+        "The patch header should show the precise selected base"
+    );
+    println!(
+        "PASS the branch picker searches and opens the exact offscreen ref without changing the checkout"
+    );
     Ok(())
 }
 

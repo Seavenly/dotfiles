@@ -21,6 +21,7 @@ use crate::{
 const INPUT: &str = "git-base-input";
 const LIST: &str = "git-base-options";
 const VISIBLE_CHOICES: usize = 80;
+const PAGE_ROWS: usize = 6;
 
 enum Mode {
     Compare,
@@ -252,7 +253,10 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         close(s, tx);
         return true;
     }
-    if !matches!(event.key, Key::Down | Key::Up | Key::Enter) {
+    if !matches!(
+        event.key,
+        Key::Down | Key::Up | Key::PageDown | Key::PageUp | Key::Enter
+    ) {
         return false;
     }
     let Some((picker, _, repo)) = current(&s.command.worktree) else {
@@ -271,12 +275,14 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             choose(s, &base, tx);
         }
     } else {
+        let delta = match event.key {
+            Key::Up => -1,
+            Key::PageUp => -(PAGE_ROWS as isize),
+            Key::PageDown => PAGE_ROWS as isize,
+            _ => 1,
+        };
         let index = cursor.map_or(0, |index| {
-            if event.key == Key::Up {
-                index.saturating_sub(1)
-            } else {
-                (index + 1).min(choices.len() - 1)
-            }
+            index.saturating_add_signed(delta).min(choices.len() - 1)
         });
         let reference = choices[index].reference.to_owned();
         tx.scroll_into_view_in(LIST, option_key(&reference));
@@ -453,6 +459,7 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository) -> El
         .key(INPUT)
         .role("searchbox")
         .label(placeholder)
+        .help("Use Up, Down, Page Up, or Page Down to browse the matching branches")
         .single_line()
         .h(28.0)
         .grow(1.0)
@@ -469,6 +476,12 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository) -> El
                 .as_mut()
                 .expect("branch picker is open")
                 .query
+        })
+        .on_input_change(|s: &mut State, tx| {
+            if let Some(picker) = &mut s.command.worktree.compare {
+                picker.cursor = None;
+            }
+            tx.scroll_to_instant(LIST, 0.0, 0.0);
         })
         .on_input_key(input_key);
     let mut panel = col().key("git-branch-picker").w_full().gap(6.0);
@@ -507,7 +520,7 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository) -> El
             col()
                 .key(LIST)
                 .w_full()
-                .h((choices.len().clamp(1, 6) as f32) * 28.0)
+                .h((choices.len().clamp(1, PAGE_ROWS) as f32) * 28.0)
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })

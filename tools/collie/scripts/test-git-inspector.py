@@ -390,6 +390,18 @@ else:
         "refs/remotes/origin/main", "refs/heads/origin/main",
     }
     assert {row["reference"] for row in options if row["suggested"]} == {"refs/remotes/origin/main"}
+    if binary and os.environ.get("COLLIE_TEST_BRANCH_PICKER_SCALE"):
+        base = commit("rev-parse", "refs/heads/main")
+        refs = "".join(f"create refs/heads/scale/branch-{index:03} {base}\n" for index in range(120))
+        subprocess.run(["git", "-C", str(checkout), "update-ref", "--stdin"],
+                       input=refs, text=True, env=environment, check=True)
+        desktop = dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                       COLLIE_BRANCH_PICKER_SCALE_PROOF=json.dumps(main))
+        if sys.platform == "darwin":
+            desktop["HOME"] = str(root / "desktop-home")
+        subprocess.run([str(binary), "--proof", str(output)], env=desktop, check=True, timeout=35)
+        assert (checkout / ".git/index").read_bytes() == index
+        return
     checkouts = read(main, checkouts=1)["repository"]["checkouts"]
     rows = {row["path"]: row for row in checkouts["options"]}
     assert not checkouts["limited"] and rows.keys() == {str(linked), str(spare), str(missing)}
