@@ -262,9 +262,12 @@ async fn preview(
                 let previous_scroll = if last_request.scroll_reset != request.scroll_reset {
                     if let Some(row) = request.scroll_row {
                         screen.scroll_to_row(row);
+                        dirty = true;
                     } else {
-                        screen.scroll_to_bottom();
-                        screen.cancel_selection();
+                        // An ordinary key requests live output, even when the
+                        // viewport is already there. Keep its frame interval
+                        // available for the PTY's actual response.
+                        dirty |= screen.follow_live()?;
                     }
                     0
                 } else {
@@ -273,19 +276,24 @@ async fn preview(
                 let scroll = request.scroll.saturating_sub(previous_scroll);
                 if scroll != 0 {
                     screen.scroll(scroll);
+                    dirty = true;
                 }
                 let search_revision = |request: &Request| request.search.as_ref().map(|query| query.revision);
                 if search_revision(&request) != search_revision(&last_request) {
                     screen.set_search(request.search.as_ref().map(|query| (query.revision, query.text.as_ref())));
+                    dirty = true;
                 }
                 if let Some(query) = &request.search {
                     let previous_movement = last_request.search.as_ref()
                         .filter(|old| old.revision == query.revision)
                         .map_or(0, |same_query| same_query.movement);
-                    screen.navigate_search(query.movement.saturating_sub(previous_movement));
+                    let movement = query.movement.saturating_sub(previous_movement);
+                    if movement != 0 {
+                        screen.navigate_search(movement);
+                        dirty = true;
+                    }
                 }
                 last_request = request;
-                dirty = true;
             }
             action = actions.recv() => {
                 let Some((epoch, action)) = action else { return Ok(()) };

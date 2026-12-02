@@ -8791,6 +8791,48 @@ fn measure_terminal_render(rt: &mut Runtime<State>) -> Result<()> {
     Ok(())
 }
 
+fn measure_paced_echo(rt: &mut Runtime<State>) -> Result<()> {
+    tap(rt, "terminal")?;
+    wait(rt, |s| s.snapshot.interactive)?;
+    let mut samples = Vec::new();
+    for index in 1..=52 {
+        // Leave the terminal idle long enough that the next frame is eligible immediately.
+        std::thread::sleep(Duration::from_millis(25));
+        let expected = format!("[{index:03}]");
+        let started = Instant::now();
+        rt.key(Key::Text("x".into()).into());
+        loop {
+            rt.update_if(|s, tx| poll(s, 0.0, tx));
+            rt.frame(1.0 / 60.0);
+            if rt
+                .state
+                .snapshot
+                .frame
+                .as_ref()
+                .is_some_and(|frame| frame.contents().contains(&expected))
+            {
+                if index > 4 {
+                    samples.push(started.elapsed().as_micros());
+                }
+                break;
+            }
+            ensure!(
+                started.elapsed() < Duration::from_secs(2),
+                "Missing paced Rex echo {expected}"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    samples.sort_unstable();
+    println!(
+        "Paced Rex echo (6ms program delay): p50 {:.2} ms, p95 {:.2} ms, {} keypresses",
+        samples[24] as f64 / 1000.0,
+        samples[45] as f64 / 1000.0,
+        samples.len()
+    );
+    Ok(())
+}
+
 fn prove_shared_viewport(rt: &mut Runtime<State>) -> Result<()> {
     let socket = std::env::var("COLLIE_SOCKET")?;
     let target = rt
@@ -10100,6 +10142,9 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
     }
     if mode == "render-cost" {
         return measure_terminal_render(rt);
+    }
+    if mode == "paced-echo" {
+        return measure_paced_echo(rt);
     }
     if mode == "pan" {
         return prove_shared_viewport(rt);

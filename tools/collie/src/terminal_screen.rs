@@ -381,6 +381,15 @@ impl TerminalScreen {
         self.set_viewport(ScrollViewport::Bottom);
     }
 
+    pub(crate) fn follow_live(&mut self) -> Result<bool> {
+        let scrolled = !self.terminal.is_viewport_active()?;
+        if scrolled {
+            self.scroll_to_bottom();
+        }
+        let cleared = self.cancel_selection();
+        Ok(scrolled || cleared)
+    }
+
     pub fn scroll_to_row(&mut self, row: usize) {
         self.set_viewport(ScrollViewport::Row(row));
     }
@@ -447,11 +456,14 @@ impl TerminalScreen {
             .apply(&self.terminal, event)
     }
 
-    pub fn cancel_selection(&mut self) {
+    pub fn cancel_selection(&mut self) -> bool {
         if let Some(selection) = &mut self.selection {
-            self.rows_may_have_changed = true;
+            let had_selection = !matches!(self.terminal.selection(), Ok(None));
+            self.rows_may_have_changed |= had_selection;
             let _ = selection.apply(&self.terminal, SelectionEvent::Cancel);
+            return had_selection;
         }
+        false
     }
 
     pub fn copy_selection(&self) -> Result<Option<String>> {
@@ -1212,6 +1224,46 @@ mod tests {
             Some("https://fixture.test/edited".into())
         );
         assert!(!Arc::ptr_eq(&advanced.rows[2], &edited.rows[3]));
+        Ok(())
+    }
+
+    #[test]
+    fn following_live_reports_only_a_viewport_or_selection_change() -> Result<()> {
+        let target = Target {
+            session: "session:follow-live".into(),
+            block: "block:follow-live".into(),
+        };
+        let terminal = Terminal::new(TerminalOptions {
+            cols: 30,
+            rows: 4,
+            ..TerminalOptions::default()
+        })?;
+        let mut screen = TerminalScreen::new(terminal, 0)?;
+        screen.feed(b"one\r\ntwo\r\nthree\r\nfour\r\nfive")?;
+        assert!(!screen.follow_live()?);
+        screen.scroll(-1);
+        assert!(screen.frame(&target)?.reading_history);
+        assert!(screen.follow_live()?);
+        let live = screen.frame(&target)?;
+        assert!(!live.reading_history);
+        assert!(!screen.follow_live()?);
+        assert!(Arc::ptr_eq(&live.rows, &screen.frame(&target)?.rows));
+
+        let pointer = |x| SelectionPointer {
+            x,
+            y: 5.0,
+            cell_width: 10.0,
+            cell_height: 20.0,
+            at: std::time::Instant::now(),
+            rectangle: false,
+            clicks: 1,
+        };
+        screen.select(SelectionEvent::Press(pointer(2.0)))?;
+        screen.select(SelectionEvent::Drag(pointer(27.0)))?;
+        assert!(screen.copy_selection()?.is_some());
+        assert!(screen.follow_live()?);
+        assert!(screen.copy_selection()?.is_none());
+        assert!(!screen.follow_live()?);
         Ok(())
     }
 }

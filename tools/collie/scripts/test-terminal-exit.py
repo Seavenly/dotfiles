@@ -242,7 +242,7 @@ with open(trace, "ab", buffering=0) as output:
                     [sys.executable, str(program), str(trace), "TERMINAL_INPUT_READY"]))
                 env.update(COLLIE_TERMINAL_INPUT_PROOF=mode, COLLIE_MOUSE_TRACE=str(trace),
                            COLLIE_MOUSE_OTHER=other, COLLIE_MOUSE_ACTIVE=active)
-            elif mode in ("wheel", "wheel-momentum", "focus", "shared", "full-screen", "mouse-tracking", "copy", "render-cost", "pan", "search", "cursor", "font", "palette", "menu-overlays"):
+            elif mode in ("wheel", "wheel-momentum", "focus", "shared", "full-screen", "mouse-tracking", "copy", "render-cost", "paced-echo", "pan", "search", "cursor", "font", "palette", "menu-overlays"):
                 if mode in ("full-screen", "mouse-tracking"):
                     flags = "\\033[?1000h\\033[?1006h" if mode == "mouse-tracking" else "\\033[?1007h"
                     terminal("Input fixture", f'stty raw -echo; printf "\\033[?1049h{flags}TERMINAL_INPUT_READY"; '
@@ -263,6 +263,20 @@ with open(trace, "ab", buffering=0) as output:
                              'printf "\\033[36m%03d\\033[0m | Collie | 日本語 | 1234567890 | Sample output fills the terminal viewport\\n" "$i"; '
                              'i=$((i + 1)); done; printf "TERMINAL_INPUT_READY\\n"; '
                              'stty raw -echo; exec /bin/cat')
+                elif mode == "paced-echo":
+                    program = r"""import os
+import time
+
+os.write(1, b"TERMINAL_INPUT_READY\r\n")
+count = 0
+while key := os.read(0, 1):
+    assert key == b"x", key
+    count += 1
+    time.sleep(.006)
+    os.write(1, f"[{count:03}]\r\n".encode())
+"""
+                    terminal("Input fixture", "stty raw -echo; exec " +
+                             shlex.join([sys.executable, "-c", program]))
                 elif mode == "search":
                     terminal("Different terminal", 'echo OTHER_SEARCH_FIXTURE; exec /bin/cat')
                     terminal("Input fixture", 'i=0; while [ "$i" -lt 400 ]; do '
