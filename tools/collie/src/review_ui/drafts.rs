@@ -39,6 +39,8 @@ pub(super) use quote::KEY as SAVED_CODE_QUOTE;
 const MAX_DRAFTS: usize = 128;
 const MAX_BODY: usize = 4096;
 const DRAFTS_FULL: &str = "Draft limit reached. Remove a saved draft to make room.";
+const COPIED_DRAFTS_FULL: &str = "Copied with context. Remove a saved draft to make room.";
+const COPIED_SAVE_UNAVAILABLE: &str = "Copied with context. Draft storage is unavailable.";
 const SAVE_BEFORE_CLOSE: &str = "Save or cancel this draft before closing Collie.";
 const INPUT: &str = "review-draft-input";
 const LIST: &str = "review-draft-list";
@@ -945,6 +947,10 @@ fn close(s: &mut State, tx: &mut Tx) {
     }
 }
 
+fn capacity_error(error: Option<&str>) -> bool {
+    matches!(error, Some(DRAFTS_FULL | COPIED_DRAFTS_FULL))
+}
+
 fn manage_capacity(s: &mut State, tx: &mut Tx) {
     let Some(panel) = &mut s.review.draft_panel else {
         return;
@@ -952,7 +958,7 @@ fn manage_capacity(s: &mut State, tx: &mut Tx) {
     if panel.paused_editor.is_some()
         || panel.preparing.is_some()
         || !matches!(&panel.page, Page::Editor(editor)
-            if !editor.from_list && editor.error == Some(DRAFTS_FULL))
+            if !editor.from_list && capacity_error(editor.error))
     {
         return;
     }
@@ -1036,7 +1042,9 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
     else {
         return;
     };
-    if !matches!(action, Save::CopyQuestion) && !s.command.can_write_review_drafts() {
+    let copying = matches!(action, Save::CopyQuestion);
+    let can_save = s.command.can_write_review_drafts();
+    if !copying && !can_save {
         set_editor_error(s, SAVE_UNAVAILABLE);
         return;
     }
@@ -1049,11 +1057,12 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
     let body = value.text.trim();
     let from_list = editor.from_list;
     let saved = s.command.review_drafts();
+    let full = saved.get(anchor).is_none() && saved.0.len() >= MAX_DRAFTS;
     let error = if body.is_empty() {
         Some("Enter a note before saving.")
     } else if body.len() > MAX_BODY {
         Some("Use up to 4 KiB of text per draft.")
-    } else if saved.get(anchor).is_none() && saved.0.len() >= MAX_DRAFTS {
+    } else if full && !copying {
         Some(DRAFTS_FULL)
     } else {
         None
@@ -1131,6 +1140,16 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
             }
         } else {
             tx.copy(prompt);
+            if full || !can_save {
+                let notice = if full {
+                    COPIED_DRAFTS_FULL
+                } else {
+                    COPIED_SAVE_UNAVAILABLE
+                };
+                set_editor_error(s, notice);
+                tx.announce(notice, rune::LiveRegion::Polite);
+                return;
+            }
             tx.announce(
                 "Copied question and source context",
                 rune::LiveRegion::Polite,
@@ -1973,7 +1992,7 @@ pub(crate) fn view(s: &State, height: f32) -> Option<El> {
             let actions = row()
                 .gap(7.0)
                 .children(delete_button)
-                .children((*error == Some(DRAFTS_FULL)).then(|| {
+                .children(capacity_error(*error).then(|| {
                     button(
                         "review-draft-manage-capacity",
                         "Manage saved drafts",

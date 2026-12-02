@@ -177,6 +177,28 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     key(rt, "a");
     ensure!(showing(rt, "All review drafts") && rt.find("review-draft-row/0").is_some());
     tap(rt, "review-draft-close")?;
+    rt.update(|s, tx| {
+        s.review.highlight = Some(line + 1);
+        tx.focus(crate::review_ui::diff::SCROLL, true);
+    });
+    key(rt, "a");
+    let question = "Why does this change need to live here?";
+    rt.paste(question);
+    tap(rt, "review-question-copy")?;
+    ensure!(
+        clipboard.text().is_some_and(|text| {
+            text.contains(question) && text.contains("src/a small b test.rs:")
+        }),
+        "A full draft library should still let the user copy a question with source"
+    );
+    ensure!(
+        rt.find("review-draft-input").is_some()
+            && showing(rt, question)
+            && showing(rt, "Copied with context.")
+            && rt.find("review-draft-manage-capacity").is_some(),
+        "Copying without saving should keep the composition open"
+    );
+    tap(rt, "review-draft-cancel")?;
     new_draft(rt)?;
     ensure!(showing(rt, "Draft limit reached") && rt.find("review-draft-input").is_some());
     tap(rt, "review-draft-manage-capacity")
