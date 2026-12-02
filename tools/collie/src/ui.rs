@@ -540,6 +540,8 @@ fn work_column(
                     }
                     tx.focus("terminal", false);
                 })
+                .press_on_return()
+                .focus_ring(1.0, -1.0, color(theme::LINK))
                 .h(26.0),
             );
         }

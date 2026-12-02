@@ -10670,11 +10670,20 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
             "Click or typing replaced another client's terminal size claim"
         );
         println!("PASS typing keeps the other client's size claim");
-        tap(rt, "take-control")?;
+        rt.update(|_, tx| tx.focus_when_shown("take-control", true));
+        step(rt);
+        ensure!(focused(rt, "take-control"));
+        screenshot(rt, &dir.join("shared-terminal-size-keyboard.png"))?;
+        rt.key(Key::Enter.into());
         wait(rt, |s| {
             s.snapshot.interactive && !s.snapshot.terminal_owned_elsewhere
-        })?;
-        println!("PASS explicit terminal size handoff still works");
+        })
+        .context("Return on Resize here should take over the selected terminal's size")?;
+        ensure!(
+            focused(rt, "terminal"),
+            "Return should restore terminal focus"
+        );
+        println!("PASS explicit keyboard terminal size handoff restores terminal focus");
     }
     println!("PASS first keystroke and paste arrive in order after one terminal click");
     Ok(())
