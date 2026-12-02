@@ -5,6 +5,7 @@ mod story;
 
 use std::{
     collections::{HashMap, VecDeque},
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -679,14 +680,14 @@ impl EpicView {
         }
         let current = entries
             .iter()
-            .position(|e| Some(&e.key) == self.chosen.as_ref());
+            .position(|(_, entry)| Some(&entry.key) == self.chosen.as_ref());
         let next = match (current, forward) {
             (Some(index), true) => (index + 1) % entries.len(),
             (Some(index), false) => (index + entries.len() - 1) % entries.len(),
             (None, true) => 0,
             (None, false) => entries.len() - 1,
         };
-        Some(entries[next].key.clone())
+        Some(entries[next].1.key.clone())
     }
 }
 
@@ -1229,7 +1230,7 @@ pub(super) fn view(s: &State, compact: bool) -> El {
         .zip(selected_story(s))
         .filter(|_| !s.command.epic_hide_story());
     let story_width = if compact { 224 } else { 320 };
-    let badges = Catalog::new(s).agent_badges(s);
+    let badges = Rc::new(Catalog::new(s).agent_badges(s));
     let limits = index::limits(compact, if detail.is_some() { story_width + 5 } else { 0 });
     let mut body = row()
         .key("epic-workspace")
@@ -1245,7 +1246,7 @@ pub(super) fn view(s: &State, compact: bool) -> El {
         let width = index::width(s, limits);
         body = body
             .child(crate::ui::workspace_pane(
-                index::view(s, &badges, width < 168.0)
+                index::view(s, Rc::clone(&badges), width < 168.0)
                     .w(width)
                     .padding(1.0)
                     .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),

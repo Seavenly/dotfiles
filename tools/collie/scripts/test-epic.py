@@ -506,6 +506,21 @@ host["main"]()
         assert hashes(runs) == expected
         return
 
+    if binary and os.environ.get("COLLIE_TEST_EPIC_INDEX_SCALE") == "1":
+        stamp = int(time.time())
+        for number in range(1, 321):
+            key = f"INDEX-{number}"
+            record = runs / f"epic-{key}" / "epic.json"
+            put(record, {"epic": key, "title": f"Workspace {number:03} browser polish",
+                         "stories": {"INDEX-1000": {"summary": f"Review workspace {number}"}}})
+            os.utime(record, (stamp, stamp))
+        expected = hashes(runs)
+        subprocess.run([str(binary), "--profile", "epic-index-scale", "--proof", str(artifacts)],
+                       env=dict(env, COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token_path),
+                                COLLIE_EPIC_PROOF="index-scale"), check=True, timeout=45)
+        assert hashes(runs) == expected
+        return
+
     leader_review = os.environ.get("COLLIE_TEST_EPIC_LEADER_REVIEW") == "1"
     if leader_review:
         link = Request(

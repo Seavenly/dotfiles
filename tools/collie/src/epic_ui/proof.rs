@@ -262,6 +262,9 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     if std::env::var("COLLIE_EPIC_PROOF").as_deref() == Ok("scale") {
         return prove_graph_scale(rt, dir);
     }
+    if std::env::var("COLLIE_EPIC_PROOF").as_deref() == Ok("index-scale") {
+        return prove_index_scale(rt, dir);
+    }
     if std::env::var("COLLIE_EPIC_PROOF").as_deref() == Ok("transport") {
         return prove_independent_reads(rt, dir);
     }
@@ -1363,6 +1366,55 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     println!(
         "PASS Epic fits waves around the story pane, preserves selection, filters Done, and returns to the live terminal"
     );
+    Ok(())
+}
+
+fn prove_index_scale(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    tap(rt, "show-epic")?;
+    wait(rt, |s| s.epic.entries().len() == 322)?;
+    tap(rt, "epic-index-search")?;
+    rt.paste("workspace");
+    step(rt);
+    let shown = rt
+        .elements()
+        .iter()
+        .filter(|node| {
+            node.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("epic-entry/INDEX-"))
+        })
+        .count();
+    let mut samples: Vec<_> = (0..20)
+        .map(|_| {
+            let start = Instant::now();
+            rt.update(|_, tx| tx.instant());
+            rt.frame(0.0);
+            start.elapsed().as_micros()
+        })
+        .collect();
+    samples.sort_unstable();
+    println!(
+        "Epic picker with 320 runs: {shown} mounted, median {} us, p95 {} us",
+        samples[10], samples[18]
+    );
+    ensure!(shown <= 40, "Mounted too many offscreen Epic runs");
+    rt.key(Key::Up.into());
+    for _ in 0..8 {
+        step(rt);
+    }
+    crate::proof::visible_controls(rt, &["epic-entry/INDEX-320"])?;
+    rt.paste(" browser");
+    for _ in 0..8 {
+        step(rt);
+    }
+    crate::proof::visible_controls(rt, &["epic-entry/INDEX-1"])
+        .context("Refining the Epic filter should reveal its first result")?;
+    screenshot(rt, &dir.join("epic-index-scale.png"))?;
+    rt.key(Key::Enter.into());
+    wait(rt, |s| {
+        s.epic.chosen.as_deref() == Some("INDEX-1")
+            && selected_story(s).is_some_and(|story| story.title == "Review workspace 1")
+    })?;
     Ok(())
 }
 
