@@ -10361,6 +10361,32 @@ fn prove_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
     Ok(())
 }
 
+fn focus_activity_from_bottom(
+    rt: &mut Runtime<State>,
+    key: &str,
+    terminal: &collie::backend::Target,
+    max_steps: usize,
+) -> Result<()> {
+    select_inspector_panel(rt, "inspector-activity")?;
+    let mut visited = Vec::new();
+    // Up from the header starts at the footer. Walk those links and any later
+    // Activity rows before expecting the offscreen target to have focus.
+    for _ in 0..max_steps {
+        rt.key(Key::Up.into());
+        for _ in 0..12 {
+            step(rt);
+        }
+        ensure!(rt.state.snapshot.selected.as_ref() == Some(terminal));
+        if let Some(node) = rt.elements().into_iter().find(|node| node.focused) {
+            if node.key.as_deref() == Some(key) {
+                return visible_controls(rt, &[key]);
+            }
+            visited.extend(node.key);
+        }
+    }
+    anyhow::bail!("Activity did not focus {key}. Visited {visited:?}");
+}
+
 fn prove_attention_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {
     #[derive(serde::Deserialize)]
     struct Fixture {
@@ -10423,37 +10449,7 @@ fn prove_attention_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> 
     );
     visible_controls(rt, &[&first])?;
     screenshot(rt, &dir.join("activity-first-question-page.png"))?;
-    let focus_last = |rt: &mut Runtime<State>| -> Result<()> {
-        select_inspector_panel(rt, "inspector-activity")?;
-        let mut visited = Vec::new();
-        // Activity ends with the selected task's footer links. Walk backward
-        // through those links to the last wait, which starts offscreen.
-        for _ in 0..10 {
-            rt.key(Key::Up.into());
-            for _ in 0..12 {
-                step(rt);
-            }
-            let key = rt
-                .elements()
-                .into_iter()
-                .find(|node| node.focused)
-                .and_then(|node| node.key);
-            if key.as_deref() == Some(last.as_str()) {
-                break;
-            }
-            visited.push(key);
-        }
-        visible_controls(rt, &[&last])?;
-        ensure!(
-            rt.elements()
-                .iter()
-                .any(|el| el.focused && el.key.as_deref() == Some(last.as_str()))
-                && rt.state.snapshot.selected.as_ref() == Some(&fixture.keep),
-            "Activity should focus the exact offscreen wait while leaving the terminal selected. Visited {visited:?}"
-        );
-        Ok(())
-    };
-    focus_last(rt)?;
+    focus_activity_from_bottom(rt, &last, &fixture.keep, 10)?;
     let waits = mounted(rt, "wait-card/");
     ensure!(
         (1..fixture.count / 2).contains(&waits),
@@ -10465,7 +10461,7 @@ fn prove_attention_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> 
     ensure!(mounted(rt, "question-card/") == 1 && mounted(rt, "wait-card/") == 1);
     tap(rt, "attention-all")?;
     visible_controls(rt, &[&first])?;
-    focus_last(rt)?;
+    focus_activity_from_bottom(rt, &last, &fixture.keep, 10)?;
     rt.key(Key::Enter.into());
     wait(rt, |s| {
         s.snapshot
@@ -10640,7 +10636,6 @@ fn prove_activity_priority(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -
         }
     }
     rt.key(Key::Enter.into());
-    rt.key(Key::Down.into());
     for _ in 0..7 {
         step(rt);
     }
@@ -10662,6 +10657,20 @@ fn prove_activity_priority(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -
         "Collapsing parked waits should hide their rows without changing the live task or wait"
     );
     screenshot(rt, &dir.join("command-parked-waits-collapsed-125.png"))?;
+    let focused = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .iter()
+            .any(|node| node.focused && node.key.as_deref() == Some(key))
+    };
+    rt.key(Key::Down.into());
+    step(rt);
+    ensure!(
+        focused(rt, "activity-task-prs") && rt.find("attention-parked-waits").is_none(),
+        "Down should skip collapsed waits and reach the task's first footer link"
+    );
+    rt.key(Key::Up.into());
+    step(rt);
+    ensure!(focused(rt, &parked_disclosure));
     rt.key(Key::Enter.into());
     step(rt);
     rt.key(Key::Down.into());
@@ -10768,7 +10777,6 @@ fn prove_catch_up_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> R
     let scope = ["attention-heading", "attention-all", "attention-current"];
     visible_controls(rt, &scope)?;
     let scope_position = rt.find("attention-current").context("Task scope control")?;
-    select_inspector_panel(rt, "inspector-activity")?;
     let parked = rt
         .state
         .attention
@@ -10776,21 +10784,8 @@ fn prove_catch_up_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> R
         .iter()
         .filter(|wait| !wait.ready && !wait.id.is_empty())
         .count();
-    let parked_header = usize::from(parked > 0);
-    for _ in 0..=parked + parked_header {
-        rt.key(Key::Up.into());
-        for _ in 0..12 {
-            step(rt);
-        }
-    }
-    ensure!(
-        rt.elements().iter().any(|element| {
-            element.key.as_deref() == Some(last.as_str())
-                && element.focused
-                && element.visible[3] > 0.0
-        }) && rt.state.snapshot.selected.as_ref() == Some(&fixture.keep),
-        "The last task update did not receive visible keyboard focus without changing the terminal"
-    );
+    focus_activity_from_bottom(rt, &last, &fixture.keep, parked + 8)
+        .context("The last task update should receive keyboard focus")?;
     visible_controls(rt, &scope)
         .context("Activity scope should stay visible after scrolling Catch up")?;
     ensure!(

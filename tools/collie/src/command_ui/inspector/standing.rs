@@ -292,7 +292,8 @@ pub(super) fn other_tasks(
                             .expect("Catch up row has a standing");
                         entry(agent, standing, now, row.asks, row.number)
                     },
-                ),
+                )
+                .virtual_overscan(1.0, 0.6),
         );
     Some(list)
 }

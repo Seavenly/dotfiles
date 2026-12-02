@@ -1019,7 +1019,8 @@ pub(super) fn view(s: &State, catalog: &Catalog<'_>) -> El {
                             shortcuts.get(&item.target).copied(),
                         )
                     },
-                ),
+                )
+                .virtual_overscan(1.0, 0.6),
         );
     }
     if !this_task {
@@ -1132,5 +1133,6 @@ fn wait_section(key: &'static str, heading: El, positions: &[usize], now: u64, o
                     },
                     move |s: &State, row| wait_card(s, &s.attention.waits[positions[row]], now),
                 )
+                .virtual_overscan(1.0, 0.6)
         }))
 }
