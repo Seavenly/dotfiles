@@ -10533,22 +10533,43 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         .find("review-tuicr-input")
         .context("Missing local tuicr viewport")?;
     rt.wheel_event(rune::WheelEvent::new(0.0, -300.0).at(x, y).notch(true));
-    step(rt);
-    wait(rt, |s| {
-        preview_contents(&s.snapshot.review.tuicr).is_some_and(|contents| contents != before_scroll)
-    })
-    .context("Scrolling the actual local tuicr with the wheel")?;
-    for _ in 0..4 {
+    let started = Instant::now();
+    let mut observed = None;
+    let mut last_change = started;
+    let scrolled = loop {
         step(rt);
-    }
-    let scrolled = preview_contents(&rt.state.snapshot.review.tuicr).unwrap();
+        let contents = preview_contents(&rt.state.snapshot.review.tuicr);
+        if contents != observed {
+            observed = contents;
+            last_change = Instant::now();
+        }
+        if last_change.elapsed() >= Duration::from_millis(50)
+            && let Some(contents) = &observed
+            && contents != &before_scroll
+        {
+            // The app can publish intermediate tuicr paints before the wheel
+            // reply. Compare the settled screen across the workspace switch.
+            break contents.clone();
+        }
+        ensure!(
+            started.elapsed() < Duration::from_secs(10),
+            "Scrolling the installed tuicr did not reach a stable position"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
     tap(rt, "review-back")?;
     wait(rt, |s| !s.snapshot.review.tuicr_interactive)?;
     tap(rt, "show-review")?;
-    wait(rt, |s| {
+    let restored = wait(rt, |s| {
         preview_contents(&s.snapshot.review.tuicr).is_some_and(|contents| contents == scrolled)
-    })
-    .context("restoring tuicr at the last reading position")?;
+    });
+    if let Err(error) = restored {
+        screenshot(rt, &dir.join("review-tuicr-restore-mismatch.png"))?;
+        let actual = preview_contents(&rt.state.snapshot.review.tuicr);
+        anyhow::bail!(
+            "Restoring tuicr at the last reading position: {error:#}\nExpected {scrolled:?}\nActual {actual:?}"
+        );
+    }
     ensure!(
         rt.state.review.requested_tuicr.as_ref() == Some(&local),
         "local review moved when returning to Review"
