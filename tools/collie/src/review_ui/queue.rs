@@ -1003,7 +1003,9 @@ pub(super) fn view(s: &State) -> El {
                 .items_center()
                 .gap(4.0)
                 .child(
-                    text(if compact { "Queue" } else { "Review queue" })
+                    text("Queue")
+                        .key("review-queue-heading")
+                        .label("Review queue")
                         .font(font(15.0, 650.0))
                         .color(crate::ui::heading_color(s, crate::journal::Panel::Queue))
                         .min_w(0.0)

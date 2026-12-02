@@ -2387,6 +2387,12 @@ fn prove_calm_overview(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt,
         &["review-search-toggle", "review-scope", "review-refresh"],
     )?;
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| { node.text.as_deref() == Some("Queue") && node.visible[2] >= 42.0 }),
+        "Queue needs a full title beside scope and refresh at the default width"
+    );
     rt.key(Key::Text("/".into()).into());
     step(rt);
     ensure!(
@@ -8909,13 +8915,13 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     focus_next(rt, MINE)?;
     step(rt);
     ensure!(
-        crate::proof::heading_tone(rt, "Review queue", true),
+        crate::proof::heading_tone(rt, "Queue", true),
         "Review should mark the queue's heading while the keyboard is there"
     );
     screenshot(rt, &dir.join("review-queue-keyboard-heading.png"))?;
     focus_next(rt, &input)?;
     step(rt);
-    ensure!(crate::proof::heading_tone(rt, "Review queue", false));
+    ensure!(crate::proof::heading_tone(rt, "Queue", false));
     ensure!(
         rt.state.review_agent_route() == Some(&old_visit)
             && rt.state.review.selection_key() == Some("sample/alpha#2"),
