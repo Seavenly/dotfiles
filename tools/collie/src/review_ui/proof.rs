@@ -1714,6 +1714,34 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Mounted {mounted} out of 1,200 PR cards"
     );
     tap_review_search(rt)?;
+    if std::env::var_os("COLLIE_TEST_REVIEW_QUEUE_TIMINGS").is_some() {
+        for (label, query, edit) in [
+            ("no matches", "missing from every review", "x"),
+            ("matching all rows", "perf", " "),
+        ] {
+            rt.paste(query);
+            step(rt);
+            ensure!(rt.state.review.query.text == query);
+            let mut times = Vec::with_capacity(40);
+            for _ in 0..20 {
+                for change in [Key::Text(edit.into()), Key::Backspace] {
+                    let start = Instant::now();
+                    rt.key(change.into());
+                    rt.frame(0.0);
+                    times.push(start.elapsed().as_micros());
+                }
+            }
+            ensure!(rt.state.review.query.text == query);
+            times.sort_unstable();
+            println!(
+                "1,200-PR queue query edits ({label}): median {} us, p95 {} us",
+                times[20], times[37]
+            );
+            rt.key(Key::Escape.into());
+            step(rt);
+            tap_review_search(rt)?;
+        }
+    }
     rt.key(Key::Down.into());
     step(rt);
     let first = rt

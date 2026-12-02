@@ -211,7 +211,8 @@ struct PlanVersion {
     show_snoozed: bool,
     show_held_by_bot: bool,
     author: Option<String>,
-    query: String,
+    query: Search,
+    has_reference: bool,
 }
 
 struct Plan {
@@ -281,7 +282,8 @@ fn projection(r: &ReviewState) -> Rc<Plan> {
         show_snoozed: r.show_snoozed,
         show_held_by_bot: r.show_held_by_bot,
         author: r.author_filter.clone(),
-        query: r.query.text.clone(),
+        query: Search::new(&r.query.text),
+        has_reference: pull_reference(&r.query.text).is_some(),
     };
     let mut cached = r.queue_cache.0.borrow_mut();
     if let Some(plan) = cached.as_ref()
@@ -289,7 +291,8 @@ fn projection(r: &ReviewState) -> Rc<Plan> {
     {
         return Rc::clone(plan);
     }
-    let plan = Rc::new(Plan::new(version, plan(r)));
+    let rows = plan(r, &version.query, version.has_reference);
+    let plan = Rc::new(Plan::new(version, rows));
     *cached = Some(Rc::clone(&plan));
     plan
 }
@@ -520,6 +523,7 @@ impl QueueRow {
     }
 }
 
+#[derive(Hash, PartialEq, Eq)]
 struct Search(Vec<String>);
 
 impl Search {
@@ -772,11 +776,10 @@ fn grouped_team_rows(sort: Sort, name: &str, pulls: &[&Pull], rows: &mut Vec<Que
     }
 }
 
-fn plan(r: &ReviewState) -> Vec<QueueRow> {
+fn plan(r: &ReviewState, search: &Search, has_reference: bool) -> Vec<QueueRow> {
     let mut rows = Vec::new();
-    let search = Search::new(&r.query.text);
     let mut count =
-        pull_rows(r, &search, Lane::Team, &mut rows) + pull_rows(r, &search, Lane::Mine, &mut rows);
+        pull_rows(r, search, Lane::Team, &mut rows) + pull_rows(r, search, Lane::Mine, &mut rows);
     if matches!(r.filter, Filter::All | Filter::Agents) {
         let total = r.feed.agent_reviews.len();
         let agents: Vec<_> = r
@@ -860,7 +863,7 @@ fn plan(r: &ReviewState) -> Vec<QueueRow> {
             })
         }));
     }
-    if count == 0 && !r.feed.refreshing && pull_reference(&r.query.text).is_none() {
+    if count == 0 && !r.feed.refreshing && !has_reference {
         let message = if r.feed.repositories.is_empty()
             && search.0.is_empty()
             && matches!(r.filter, Filter::All | Filter::Mine | Filter::Team)

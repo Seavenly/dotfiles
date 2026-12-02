@@ -1068,6 +1068,9 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=url,
                      COLLIE_HQ_TOKEN_FILE=str(token_file),
                      COLLIE_REVIEW_PROOF=f"{question},{wide_question}")
+    if os.environ.get("COLLIE_TEST_LARGE_QUEUE") == "only":
+        verify_large_queue(settings, binary, artifacts, proof_env)
+        return
     if os.environ.get("COLLIE_TEST_REVIEW_SEARCH_COVERAGE"):
         (root / "limit-direct-search").touch()
         proof_env.pop("COLLIE_REVIEW_PROOF")
@@ -1759,13 +1762,17 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     verify_queue_mutations(root, request, expect_error)
     check_schedule(root, host, env, stack, ["sample/alpha"])
     if os.environ.get("COLLIE_TEST_LARGE_QUEUE"):
-        (settings / "review.json").write_text(json.dumps({
-            "repositories": [f"scale/repo{index:02}" for index in range(1, 25)],
-            "working_hours": None,
-        }))
-        scale_env = dict(proof_env, COLLIE_REVIEW_QUEUE_PROOF="1")
-        scale_env.pop("COLLIE_REVIEW_PROOF")
-        subprocess.run([str(binary), "--proof", str(artifacts)], env=scale_env, check=True, timeout=35)
+        verify_large_queue(settings, binary, artifacts, proof_env)
+
+
+def verify_large_queue(settings, binary, artifacts, env):
+    (settings / "review.json").write_text(json.dumps({
+        "repositories": [f"scale/repo{index:02}" for index in range(1, 25)],
+        "working_hours": None,
+    }))
+    scale_env = dict(env, COLLIE_REVIEW_QUEUE_PROOF="1")
+    scale_env.pop("COLLIE_REVIEW_PROOF")
+    subprocess.run([str(binary), "--proof", str(artifacts)], env=scale_env, check=True, timeout=35)
 
 
 def verify_wide_discussion(root, binary, artifacts, env, request):
