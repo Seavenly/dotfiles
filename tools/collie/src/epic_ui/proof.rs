@@ -12,7 +12,7 @@ use crate::{
 
 fn return_from_epic(rt: &mut Runtime<State>) -> Result<()> {
     if rt.find("epic-back").is_some() {
-        tap(rt, "epic-back")?;
+        crate::proof::return_on(rt, "epic-back")?;
     } else {
         rt.update(|_, tx| tx.focus(super::FOCUS, true));
         step(rt);
@@ -655,10 +655,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             rt.find("epic-index-hide").is_none() && rt.find("epic-toggle-story").is_none(),
             "Epic should keep panel toggles inside the toolbar menu"
         );
-        rt.update(|_, tx| tx.focus(super::PANELS, true));
-        step(rt);
-        rt.key(Key::Text(" ".into()).into());
-        step(rt);
+        crate::proof::return_on(rt, super::PANELS)?;
         crate::proof::visible_controls(rt, &["epic-index-hide", "epic-toggle-story"])?;
         ensure!(
             rt.elements()
@@ -683,6 +680,19 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "epic-index-hide",
             "epic-panels-menu",
         )?;
+        crate::proof::return_on(rt, super::PANELS)?;
+        rt.key(Key::Enter.into());
+        step(rt);
+        ensure!(
+            rt.find("epic-panels-menu").is_none()
+                && rt.state.command.epic_hide_index()
+                && rt.state.epic.selected.as_deref() == Some("EPIC-5"),
+            "Return on the focused list action should collapse that panel without changing stories"
+        );
+        crate::proof::return_on(rt, super::PANELS)?;
+        rt.key(Key::Enter.into());
+        step(rt);
+        ensure!(!rt.state.command.epic_hide_index());
         rt.update(|_, tx| tx.focus(super::FOCUS, true));
         step(rt);
         for (caption, hidden) in [("Hide story details", true), ("Show story details", false)] {

@@ -1796,9 +1796,12 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.state.review.selection_key() == Some(last.as_str()),
         "The selected PR changed while revealing its queue row"
     );
-    tap(rt, "review-queue-toggle")?;
-    ensure!(rt.find("review-list").is_none(), "The queue remained open");
-    tap(rt, "review-queue-toggle")?;
+    crate::proof::return_on(rt, "review-queue-toggle")?;
+    ensure!(
+        rt.find("review-list").is_none(),
+        "Return on the queue toggle left the queue open"
+    );
+    crate::proof::return_on(rt, "review-queue-toggle")?;
     step(rt);
     ensure!(
         rt.elements()
@@ -9137,9 +9140,9 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         !preview_contains(&rt.state.snapshot.review.agent, "REVIEW_OVERLAY_BLOCKED"),
         "Notifications leaked a paste into the agent"
     );
-    tap(rt, "review-agent-toggle")?;
+    crate::proof::return_on(rt, "review-agent-toggle")?;
     wait(rt, |s| s.snapshot.review.agent.is_none())?;
-    tap(rt, "review-agent-toggle")?;
+    crate::proof::return_on(rt, "review-agent-toggle")?;
     wait(rt, |s| {
         s.review_agent_route().is_some_and(|route| {
             route.target == old_visit.target && route.serial != old_visit.serial

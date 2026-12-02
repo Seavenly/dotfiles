@@ -1058,10 +1058,12 @@ fn app(s: &State, width: f32, workspace_inset: f32, titlebar: f32) -> El {
         .child(crate::command_ui::shortcuts::toolbar_button())
         .children(crate::notifications::toolbar(s));
     if s.epic.open {
-        let header = header.child(crate::epic_ui::panels_button(s)).children(
-            s.epic_back_caption()
-                .map(|caption| chrome_button("epic-back", caption, false, State::hide_epic)),
-        );
+        let header =
+            header
+                .child(crate::epic_ui::panels_button(s))
+                .children(s.epic_back_caption().map(|caption| {
+                    chrome_button("epic-back", caption, false, State::hide_epic).press_on_return()
+                }));
         return col()
             .key("root")
             .instant_changes()

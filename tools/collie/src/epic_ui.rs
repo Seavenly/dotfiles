@@ -984,6 +984,7 @@ pub(super) fn panels_button(s: &State) -> El {
             tx.focus_when_shown(panel_index_action(s).0, true);
         }
     })
+    .press_on_return()
     .label("Epic panels")
     .expanded(s.epic.panels_open)
 }
@@ -1008,6 +1009,7 @@ pub(super) fn panels_menu(s: &State) -> Option<El> {
             .w(176.0)
             .child(
                 menu_item(index_key, index_label, false, State::toggle_epic_index)
+                    .press_on_return()
                     .help("Toggle the epic list (E)"),
             )
             .child(with_availability(
@@ -1017,6 +1019,7 @@ pub(super) fn panels_menu(s: &State) -> Option<El> {
                     false,
                     State::toggle_epic_story,
                 )
+                .press_on_return()
                 .help("Toggle the selected story pane (I)"),
                 story_action.is_some(),
             )),

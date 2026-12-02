@@ -3955,6 +3955,7 @@ pub fn toolbar(s: &State, header: El) -> El {
             queue::reveal_selected(s, tx);
         }
     })
+    .press_on_return()
     .label(if queue_visible {
         "Hide Review queue"
     } else {
@@ -3977,6 +3978,7 @@ pub fn toolbar(s: &State, header: El) -> El {
             s.review.tuicr_split.cancel();
             s.sync_review_previews();
         })
+        .press_on_return()
         .label(if agent_visible {
             "Hide Review agent"
         } else {
