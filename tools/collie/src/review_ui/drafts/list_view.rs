@@ -20,7 +20,36 @@ pub(super) fn row_key(index: usize) -> String {
 }
 
 #[derive(Default)]
-pub(super) struct SearchCache(RefCell<Option<SearchResults>>);
+pub(super) struct SearchCache(RefCell<SearchData>);
+
+#[derive(Default)]
+struct SearchData {
+    results: Option<SearchResults>,
+    contents: SearchContents,
+}
+
+#[derive(Default)]
+struct SearchContents {
+    revision: u64,
+    library: bool,
+    texts: Vec<Option<String>>,
+}
+
+impl SearchContents {
+    fn prepare(&mut self, key: &SearchKey, count: usize) {
+        if (self.revision, self.library, self.texts.len()) != (key.revision, key.library, count) {
+            self.revision = key.revision;
+            self.library = key.library;
+            self.texts.clear();
+            self.texts.resize_with(count, || None);
+        }
+    }
+
+    fn matches(&mut self, index: usize, note: &Note, terms: &[String]) -> bool {
+        let text = self.texts[index].get_or_insert_with(|| search_text(note, self.library));
+        terms.iter().all(|term| text.contains(term))
+    }
+}
 
 struct SearchResults {
     key: SearchKey,
@@ -71,13 +100,8 @@ impl SearchKey {
 
 fn matching_indices(s: &State, panel: &Panel) -> Rc<[usize]> {
     let key = SearchKey::new(s, panel);
-    if let Some(last) = panel
-        .search
-        .0
-        .borrow()
-        .as_ref()
-        .filter(|last| last.key == key)
-    {
+    let mut cache = panel.search.0.borrow_mut();
+    if let Some(last) = cache.results.as_ref().filter(|last| last.key == key) {
         return last.indices.clone();
     }
     let terms: Vec<_> = key
@@ -85,26 +109,26 @@ fn matching_indices(s: &State, panel: &Panel) -> Rc<[usize]> {
         .split_whitespace()
         .map(str::to_lowercase)
         .collect();
-    let indices: Rc<[usize]> = s
-        .command
-        .review_drafts()
-        .0
+    let notes = &s.command.review_drafts().0;
+    if !terms.is_empty() {
+        cache.contents.prepare(&key, notes.len());
+    }
+    let indices: Rc<[usize]> = notes
         .iter()
         .enumerate()
         .filter(|(_, note)| key.includes(note))
-        .filter_map(|(index, note)| matches_terms(note, &terms, key.library).then_some(index))
+        .filter_map(|(index, note)| {
+            (terms.is_empty() || cache.contents.matches(index, note, &terms)).then_some(index)
+        })
         .collect();
-    *panel.search.0.borrow_mut() = Some(SearchResults {
+    cache.results = Some(SearchResults {
         key,
         indices: indices.clone(),
     });
     indices
 }
 
-fn matches_terms(note: &Note, terms: &[String], library: bool) -> bool {
-    if terms.is_empty() {
-        return true;
-    }
+fn search_text(note: &Note, library: bool) -> String {
     let source = note
         .anchor
         .excerpt
@@ -112,7 +136,7 @@ fn matches_terms(note: &Note, terms: &[String], library: bool) -> bool {
         .map(Excerpt::text)
         .or(note.source_context.as_deref())
         .unwrap_or_default();
-    let contents = format!(
+    format!(
         "{} {} {} {} {source}",
         if library {
             library::context(&note.anchor)
@@ -125,8 +149,7 @@ fn matches_terms(note: &Note, terms: &[String], library: bool) -> bool {
             .map_or("", |conversation| conversation.label.as_str()),
         note.body,
     )
-    .to_lowercase();
-    terms.iter().all(|term| contents.contains(term))
+    .to_lowercase()
 }
 
 pub(super) fn listed_notes<'a>(

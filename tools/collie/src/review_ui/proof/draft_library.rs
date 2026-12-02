@@ -54,6 +54,21 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "Draft filter with 128 notes: median {} us, p95 {} us",
             timings[20], timings[37],
         );
+        timings.clear();
+        for _ in 0..20 {
+            for key in [Key::Text("x".into()), Key::Backspace] {
+                let start = std::time::Instant::now();
+                rt.key(key.into());
+                rt.frame(0.0);
+                timings.push(start.elapsed().as_micros());
+            }
+        }
+        ensure!(showing(rt, "No drafts match."));
+        timings.sort_unstable();
+        println!(
+            "Draft filter keystrokes with 128 notes: median {} us, p95 {} us",
+            timings[20], timings[37],
+        );
         tap(rt, "review-draft-filter-toggle")?;
     }
     tap(rt, "review-draft-copy-all")?;
