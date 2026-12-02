@@ -517,15 +517,31 @@ fn finish_report_focus(s: &mut State, tx: &mut Tx) {
 }
 
 pub(super) fn can_open_external(s: &State) -> bool {
-    // A file page stays in Collie: the browser opener takes web addresses only.
-    matches!(&s.html.mode, Mode::Web(link) if !link.is_file())
+    matches!(s.html.mode, Mode::Web(_))
 }
 
 pub(super) fn open_external(s: &mut State, tx: &mut Tx) {
-    if let Mode::Web(link) = &s.html.mode
-        && let Err(error) = tx.open_url(&native::page_url().unwrap_or_else(|| link.url.clone()))
-    {
-        crate::command_ui::navigation::set_feedback(s, error.to_string(), tx);
+    let Mode::Web(link) = &s.html.mode else {
+        return;
+    };
+    // A file page can't navigate to another file; a web page opens where it now is.
+    let opened = if link.is_file() {
+        open_outside(link, tx)
+    } else {
+        let page = native::page_url().unwrap_or_else(|| link.url.clone());
+        tx.open_url(&page).map_err(|error| error.to_string())
+    };
+    if let Err(error) = opened {
+        crate::command_ui::navigation::set_feedback(s, error, tx);
+    }
+}
+
+/// Open a link outside Collie: a web page in the system browser, and a file, which the
+/// browser opener refuses, in its default app, so a page that needs scripts can run them.
+pub(crate) fn open_outside(link: &WebLink, tx: &mut Tx) -> Result<(), String> {
+    match link.file_path() {
+        Some(path) => tx.open_path(path).map_err(|error| error.to_string()),
+        None => tx.open_url(&link.url).map_err(|error| error.to_string()),
     }
 }
 

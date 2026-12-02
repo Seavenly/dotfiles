@@ -807,8 +807,9 @@ the Rex host through Collie's existing connection.
 Click a `file:///` link in the terminal, such as an HTML overview an agent
 wrote, to open it in the Browser view, titled by the page. A file page loads
 with read access to its own folder, can't navigate to other files, and runs
-no scripts. The system browser takes web addresses only, so it isn't offered
-for files.
+no scripts. For a page that needs its scripts, right-click the link and choose
+**Open in its default app**, or use **Open page in system browser** from the
+page's command palette; **Show in Finder** reveals the file.
 With the terminal focused, use **Open last terminal link** or
 **Copy last terminal link** from the command palette. These use the last
 supported link on the current terminal screen, including in scrollback.

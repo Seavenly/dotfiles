@@ -4394,7 +4394,8 @@ fn prove_terminal_report_link(
 }
 
 /// A `file://` link an agent prints, such as an overview it wrote, opens inside Collie on a
-/// plain click, titled by the page, and stays there: the system browser takes web links only.
+/// plain click, titled by the page. Its menu and the Browser's palette open the file in its
+/// default app, where a page's scripts run, or show it in Finder.
 fn prove_terminal_file_link(
     rt: &mut Runtime<State>,
     dir: &Path,
@@ -4403,13 +4404,35 @@ fn prove_terminal_file_link(
 ) -> Result<()> {
     ensure!(rt.find("local-html-surface").is_none() && rt.find("terminal-grid").is_some());
     let (x, y) = terminal_link_point(rt, url, false)?;
+    let path = PathBuf::from(url.strip_prefix("file://").context("File link path")?);
+    let request = |action| rune::PathRequest {
+        path: path.clone(),
+        action,
+    };
+    rt.take_path_requests();
+    let menu = |rt: &mut Runtime<State>, item| -> Result<()> {
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        step(rt);
+        rt.resolve_popup(Some(item))?;
+        step(rt);
+        Ok(())
+    };
+    // The file opens in its default app, or shows in Finder, from the link's menu.
+    menu(rt, "open-link")?;
+    ensure!(
+        rt.take_path_requests() == [request(rune::PathAction::Open)]
+            && rt.take_url_requests().is_empty(),
+        "Open in its default app should open the file itself"
+    );
+    menu(rt, "reveal-link")?;
+    ensure!(
+        rt.take_path_requests() == [request(rune::PathAction::Reveal)],
+        "Show in Finder should reveal the file"
+    );
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
     step(rt);
-    ensure!(
-        rt.resolve_popup(Some("open-link")).is_err(),
-        "The context menu shouldn't offer the system browser for a file"
-    );
     rt.resolve_popup(Some("open-collie-link"))?;
     step(rt);
     ensure!(
@@ -4453,12 +4476,15 @@ fn prove_terminal_file_link(
         open_palette(rt);
         rt.paste("Open page in system browser");
         step(rt);
-        ensure!(
-            rt.find("palette-command/browser-open-external").is_none(),
-            "A file page shouldn't offer the system browser, which takes web links only"
-        );
-        rt.key(Key::Escape.into());
+        ensure!(rt.find("palette-command/browser-open-external").is_some());
+        rt.key(Key::Enter.into());
         step(rt);
+        step(rt);
+        ensure!(
+            rt.take_path_requests() == [request(rune::PathAction::Open)]
+                && rt.take_url_requests().is_empty(),
+            "A file page should open outside Collie as a file, so its scripts can run"
+        );
     }
     rt.key(Key::Escape.into());
     step(rt);

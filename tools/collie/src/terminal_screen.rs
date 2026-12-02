@@ -282,10 +282,16 @@ impl WebLink {
         self.report().map(|report| report.id)
     }
 
-    /// Whether the system browser can open the link. A task report stays private to Collie,
-    /// and the browser opener takes web addresses, not files.
-    pub fn opens_in_browser(&self) -> bool {
-        !self.opens_on_click()
+    /// The file a `file:` link names, decoded, as `/Users/me/a page.html`.
+    pub fn file_path(&self) -> Option<std::path::PathBuf> {
+        let path = percent_encoding::percent_decode_str(file_location(&self.url)?).decode_utf8();
+        Some(path.ok()?.into_owned().into())
+    }
+
+    /// Whether the link can open outside Collie: a web page in the browser, a file in its
+    /// default app. A task report stays private to Collie.
+    pub fn opens_outside(&self) -> bool {
+        self.report_id().is_none()
     }
 
     /// Whether a plain click opens the link inside Collie, as it does a task report or a
@@ -313,14 +319,18 @@ impl WebLink {
     }
 }
 
-/// The file name of a `file:` URL for an absolute path on this machine, written as
+/// The still-encoded path of a `file:` URL for a file on this machine, written as
 /// `file:///path` or `file://localhost/path`. A URL naming another host isn't a link.
-fn file_name(url: &str) -> Option<&str> {
+fn file_location(url: &str) -> Option<&str> {
     let rest = url.strip_prefix("file://")?;
     let path = rest.strip_prefix("localhost").unwrap_or(rest);
     let path = &path[..path.find(['?', '#']).unwrap_or(path.len())];
     let name = path.strip_prefix('/')?.rsplit('/').next()?;
-    (!name.is_empty() && !path.starts_with("//")).then_some(name)
+    (!name.is_empty() && !path.starts_with("//")).then_some(path)
+}
+
+fn file_name(url: &str) -> Option<&str> {
+    file_location(url)?.rsplit('/').next()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -987,11 +997,18 @@ mod tests {
             let link = WebLink::parse(url).unwrap();
             assert!(link.is_file() && link.is_local(), "{url}");
         }
+        let spaced = WebLink::parse("file:///tmp/a%20page.html?x=1").unwrap();
+        assert_eq!(spaced.authority, "a page.html");
         assert_eq!(
-            WebLink::parse("file:///tmp/a%20page.html?x=1")
+            spaced.file_path().unwrap(),
+            std::path::Path::new("/tmp/a page.html")
+        );
+        assert!(spaced.opens_outside());
+        assert!(
+            WebLink::parse("https://example.test/a")
                 .unwrap()
-                .authority,
-            "a page.html"
+                .file_path()
+                .is_none()
         );
         for url in [
             "file://fileserver.example.test/share/page.html",

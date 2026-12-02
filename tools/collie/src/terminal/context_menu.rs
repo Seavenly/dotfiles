@@ -76,7 +76,14 @@ fn items(selected: bool, history: bool, web_link: Option<&WebLink>, preview: boo
         if preview {
             menu = menu.item(PopupItem::new("open-collie-link", "Open in Collie"));
         }
-        if link.opens_in_browser() {
+        if link.is_file() {
+            menu = menu
+                .item(PopupItem::new(
+                    "open-link",
+                    format!("Open {} in its default app", link.authority),
+                ))
+                .item(PopupItem::new("reveal-link", REVEAL));
+        } else if link.opens_outside() {
             menu = menu.item(PopupItem::new(
                 "open-link",
                 format!("Open {} in browser", link.authority),
@@ -87,11 +94,21 @@ fn items(selected: bool, history: bool, web_link: Option<&WebLink>, preview: boo
     menu
 }
 
+const REVEAL: &str = if cfg!(target_os = "macos") {
+    "Show in Finder"
+} else {
+    "Show in folder"
+};
+
 fn link_action(action: Option<&str>, link: Option<WebLink>, tx: &mut Tx) -> Result<(), String> {
     match (action, link) {
-        (Some("open-link"), Some(link)) if link.opens_in_browser() => {
-            tx.open_url(&link.url).map_err(|error| error.to_string())
+        (Some("open-link"), Some(link)) if link.opens_outside() => {
+            crate::local_html::open_outside(&link, tx)
         }
+        (Some("reveal-link"), Some(link)) => match link.file_path() {
+            Some(path) => tx.reveal_path(path).map_err(|error| error.to_string()),
+            None => Ok(()),
+        },
         (Some("copy-link"), Some(link)) => {
             tx.copy(link.url);
             Ok(())
