@@ -6359,7 +6359,7 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
     })?;
     rt.key(app_chord('p'));
     step(rt);
-    tap(rt, "diff-pick-hunks")?;
+    crate::proof::return_on(rt, "diff-pick-hunks")?;
     rt.paste("check ratio");
     rt.key(Key::Enter.into());
     step(rt);
@@ -9907,7 +9907,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         .context("The multi-hunk patch fixture is missing its function context")?;
     rt.key(app_chord('p'));
     step(rt);
-    tap(rt, "diff-pick-hunks")?;
+    crate::proof::return_on(rt, "diff-pick-hunks")?;
     rt.paste("check ratio");
     step(rt);
     ensure!(

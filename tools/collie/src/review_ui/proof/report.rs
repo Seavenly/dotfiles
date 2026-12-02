@@ -423,13 +423,22 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Next unviewed should stay among the report's linked files"
     );
     tap(rt, "diff-report-files")?;
-    tap(rt, "diff-pick-files")?;
+    crate::proof::return_on(rt, "diff-pick-files")?;
     ensure!(
         rt.elements()
             .iter()
             .any(|item| item.text.as_deref() == Some("5 of 5 files")),
-        "The same chooser should still make the full PR patch accessible"
+        "Return should switch the same chooser to all changed PR files"
     );
+    crate::proof::return_on(rt, "diff-pick-report")?;
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|item| item.text.as_deref() == Some("2 of 2 linked files"))
+            && rt.state.review.report_origin.as_ref() == Some(&report),
+        "Return should restore the originally linked file set"
+    );
+    crate::proof::return_on(rt, "diff-pick-files")?;
     rt.paste("src/large.txt");
     step(rt);
     rt.key(Key::Enter.into());

@@ -143,6 +143,7 @@ fn scope_tab(scope: Scope, active: Scope) -> El {
             show(s, tx, scope);
         }
     })
+    .press_on_return()
 }
 
 fn close(s: &mut State, tx: &mut Tx) {
