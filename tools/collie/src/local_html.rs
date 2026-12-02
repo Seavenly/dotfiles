@@ -464,9 +464,7 @@ pub(super) fn copy_link(s: &mut State, tx: &mut Tx) {
                 .as_ref()
                 .and_then(|url| report_page(&report.binding, url));
             let id = &report.binding.id;
-            if let Some(link) = collie::report_link::ReportLink::new(id, page)
-                .or_else(|| collie::report_link::ReportLink::new(id, None))
-            {
+            if let Some(link) = collie::report_link::ReportLink::for_document(id, page) {
                 tx.copy(link.address());
             }
         }

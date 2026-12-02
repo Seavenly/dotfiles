@@ -44,14 +44,13 @@ pub(super) fn context(anchor: &Anchor) -> String {
 
 pub(super) fn export(note: &Note) -> String {
     let anchor = &note.anchor;
-    let source = if let Some(id) = anchor.excerpt.as_ref().and_then(Excerpt::report_id) {
-        let page = (anchor.path != "index.html").then_some(anchor.path.as_str());
-        collie::report_link::ReportLink::new(id, page)
-            .or_else(|| collie::report_link::ReportLink::new(id, None))
-            .map_or_else(
-                || "Task report".to_owned(),
-                |link| format!("Task report · {}", link.address()),
-            )
+    let source = if anchor
+        .excerpt
+        .as_ref()
+        .and_then(Excerpt::report_id)
+        .is_some()
+    {
+        "Task report".to_owned()
     } else {
         let context = context(anchor);
         collie::review::pull_url(&anchor.pr)

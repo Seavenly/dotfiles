@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use collie::{
+    report_link::ReportLink,
     review::pull_url,
     review_diff::{Diff, FileDiff, Kind, Line, escaped_path},
 };
@@ -85,7 +86,8 @@ impl Excerpt {
             Self::Code { .. } => {
                 pull_url(&anchor.pr).unwrap_or_else(|| "Local Git patch".to_owned())
             }
-            Self::Report { id, .. } => format!("collie://report/{id}"),
+            Self::Report { id, .. } => ReportLink::for_document(id, Some(&anchor.path))
+                .map_or_else(|| "Task report".to_owned(), ReportLink::address),
         };
         format!("{source}\n{}\n\n{}", self.location(anchor), self.text())
     }
@@ -491,4 +493,44 @@ pub(crate) fn report_selection(
     };
     open_excerpt(s, anchor, tx);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn report_question_cites_its_original_page_and_quote() {
+        let id = "a".repeat(48);
+        let report = Excerpt::Report {
+            text: "The café parser has one entry point.".into(),
+            id: id.clone(),
+            modified: None,
+            revision: None,
+            page_revision: None,
+            span: None,
+        };
+        let mut anchor = Anchor {
+            pr: format!("report/{id}"),
+            signature: format!("report/{id}"),
+            path: "appendix/route%20notes.html".into(),
+            left: false,
+            line: 0,
+            hunk: false,
+            excerpt: None,
+        };
+        assert_eq!(
+            report.context(&anchor),
+            format!(
+                "collie://report/{id}/appendix/route%20notes.html\n\
+                 Report · appendix/route notes.html\n\nThe café parser has one entry point."
+            )
+        );
+        anchor.path = "index.html".into();
+        assert!(
+            report
+                .context(&anchor)
+                .starts_with(&format!("collie://report/{id}\n"))
+        );
+    }
 }

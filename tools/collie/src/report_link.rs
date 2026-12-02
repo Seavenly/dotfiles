@@ -34,6 +34,11 @@ impl<'a> ReportLink<'a> {
         Some(Self { id, page })
     }
 
+    /// Address the current document, falling back to the report entry when necessary.
+    pub fn for_document(id: &'a str, page: Option<&'a str>) -> Option<Self> {
+        Self::new(id, page.filter(|page| *page != "index.html")).or_else(|| Self::new(id, None))
+    }
+
     pub fn parse(address: &'a str) -> Option<Self> {
         if address.len() > MAX_LINK_BYTES {
             return None;

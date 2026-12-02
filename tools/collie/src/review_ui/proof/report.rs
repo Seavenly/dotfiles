@@ -2393,6 +2393,7 @@ fn prove_report_browser_chain(
                 && rt.find("review-draft-batch-prepare").is_some()
                 && has_text(rt, quote)
                 && has_text(rt, another_quote)
+                && has_text(rt, &portable)
                 && !preview_contains(&rt.state.snapshot.review.agent, another_comment),
             "A batch of current report notes should preview the exact quotations with the web view covered"
         );
