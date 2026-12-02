@@ -2,7 +2,7 @@
 use crate::{
     State,
     proof::{
-        app_chord, command, discover_shortcut, resident_kib, screenshot, step, tap,
+        app_chord, command, discover_shortcut, resident_kib, return_on, screenshot, step, tap,
         terminal_prefix_chord, wait,
     },
 };
@@ -2371,10 +2371,12 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
     })
     .context("Reading the selected inbox source in Today")?;
     screenshot(rt, &dir.join("today-source.png"))?;
-    tap(rt, "today-source-back")?;
+    return_on(rt, "today-source-back")?;
     ensure!(
-        rt.state.today.source.is_none() && rt.state.today.selected.as_deref() == Some(item),
-        "Source preview did not close"
+        rt.state.today.source.is_none()
+            && rt.state.today.selected.as_deref() == Some(item)
+            && focused(rt, "today-triage"),
+        "Return on Back to triage should close the source and preserve its exact item"
     );
     rt.key(Key::Down.into());
     step(rt);
@@ -2409,8 +2411,12 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
             .is_some_and(|counts| counts.slice == pending - 1)
     })
     .context("Command's Today count did not update after Done")?;
-    tap(rt, "today-undo")?;
+    return_on(rt, "today-undo")?;
     wait(rt, |s| triage_count(s, 0)).context("Undo did not restore original slot")?;
+    ensure!(
+        focused(rt, &format!("triage/{item}")),
+        "Keyboard Undo should focus the restored item"
+    );
     wait(rt, |s| {
         s.attention
             .today_counts
@@ -2457,7 +2463,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
     }
     scroll_tap(rt, &format!("triage/{item}/tomorrow"))?;
     wait(rt, |s| triage_count(s, 2)).context("Snooze did not preserve both slots")?;
-    tap(rt, "today-history")?;
+    return_on(rt, "today-history")?;
     ensure!(
         rt.find("today-recent-actions").is_some()
             && rt.find(&format!("today-history/{item}")).is_some(),
@@ -2469,18 +2475,23 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         "Open recent actions or undo the focused decision",
     )?;
     screenshot(rt, &dir.join("today-recent-actions.png"))?;
-    scroll_tap(rt, &format!("today-history/{peer}"))?;
+    return_on(rt, &format!("today-history/{peer}"))?;
     wait(rt, |s| {
         triage_count(s, 1) && s.today.selected.as_deref() == Some(&peer)
     })
     .context("Undoing the older decision should select just that item")?;
+    ensure!(
+        focused(rt, &peer_key),
+        "The older Undo button should focus the restored item while keeping the newer decision"
+    );
     rt.repeat_key(Key::Text("u".into()).into());
     step(rt);
     ensure!(
         triage_count(&rt.state, 1),
         "A held Undo key acted on a second decision"
     );
-    tap(rt, "today-history")?;
+    return_on(rt, "today-history")?;
+    ensure!(rt.find("today-recent-actions").is_none());
     tap(rt, "today-skim")?;
     ensure!(
         rt.elements()

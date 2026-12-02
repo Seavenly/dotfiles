@@ -725,7 +725,7 @@ impl Today {
 
     fn close_source(&mut self, tx: &mut Tx) {
         self.source = None;
-        tx.focus("today-triage", false);
+        tx.focus_when_shown("today-triage", tx.by_keys());
     }
 
     fn triage(&self) -> Option<&today::Triage> {
@@ -923,6 +923,15 @@ impl Today {
             inbox_revision: snapshot.inbox_revision.clone(),
         };
         self.submit(choice)
+    }
+
+    fn undo(&mut self, token: String, follow_focus: bool, tx: &Tx) {
+        if self.change(Decision::Undo, token)
+            && follow_focus
+            && let Some(pending) = self.pending_decision.as_mut()
+        {
+            pending.restore_focus = tx.focused().map(str::to_owned);
+        }
     }
 
     fn submit(&mut self, choice: Choice) -> bool {
@@ -1187,11 +1196,15 @@ fn source_panel(s: &State, source: &SourceView) -> El {
                         };
                         s.edit_notes(source);
                     })
+                    .press_on_return()
                     .disabled(s.today.editing.is_some() || s.today.worker.is_none())
                 }))
-                .child(button("today-source-back", "Back to triage", |s, tx| {
-                    s.today.close_source(tx)
-                })),
+                .child(
+                    button("today-source-back", "Back to triage", |s, tx| {
+                        s.today.close_source(tx)
+                    })
+                    .press_on_return(),
+                ),
         )
         .child(scroll("today-source-scroll", body))
 }
@@ -1600,12 +1613,8 @@ fn triage_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 .as_ref()
                 .and_then(|s| s.triage.as_ref())
                 .and_then(|triage| triage.undo.as_ref());
-            if let Some(undo) = undo
-                && s.today.change(Decision::Undo, undo.token.clone())
-                && item_focused
-                && let Some(pending) = s.today.pending_decision.as_mut()
-            {
-                pending.restore_focus = Some(focus.to_owned());
+            if let Some(undo) = undo {
+                s.today.undo(undo.token.clone(), item_focused, tx);
             }
         }
         "K" if item_focused
@@ -1685,6 +1694,7 @@ fn triage_footer(s: &State) -> Option<El> {
             chrome_button("today-history", &caption, false, |s, tx| {
                 s.today.toggle_history(tx)
             })
+            .press_on_return()
             .expanded(s.today.show_history)
             .help("Show recent triage actions and undo individual decisions")
             .h(25.0),
@@ -1697,9 +1707,10 @@ fn triage_footer(s: &State) -> Option<El> {
     {
         let token = undo.token.clone();
         controls = controls.child(
-            button("today-undo", "Undo", move |s, _| {
-                s.today.change(Decision::Undo, token.clone());
+            button("today-undo", "Undo", move |s, tx| {
+                s.today.undo(token.clone(), tx.by_keys(), tx);
             })
+            .press_on_return()
             .label(format!("Undo {}", undo.title))
             .h(25.0),
         );
@@ -1784,9 +1795,10 @@ fn recent_actions(history: &[today::HistoryEntry]) -> El {
         if let Some(token) = &entry.undo_token {
             let token = token.clone();
             line = line.child(
-                button(&key, "Undo", move |s, _| {
-                    s.today.change(Decision::Undo, token.clone());
+                button(&key, "Undo", move |s, tx| {
+                    s.today.undo(token.clone(), tx.by_keys(), tx);
                 })
+                .press_on_return()
                 .label(format!("Undo {}", entry.title))
                 .h(27.0),
             );
