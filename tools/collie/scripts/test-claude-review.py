@@ -204,6 +204,10 @@ def interactive(root, work, env, command):
     config = root / "init.lua"
     config.touch()
     socket = root / "rex.sock"
+    env = dict(env, REX_SERVER=str(socket))
+    # Print-mode uses synthetic IDs. Interactive hooks must resolve the real fixture block.
+    env.pop("REX_SESSION", None)
+    env.pop("REX_BLOCK", None)
     with subprocess.Popen([
         rex, "server", "run", "--listen", f"unix://{socket}", "--state-dir", str(root / "rex-state"),
         "--config", str(config), "--restore=false",
@@ -238,16 +242,17 @@ def interactive(root, work, env, command):
                 with sqlite3.connect(root / "hq" / "attention.sqlite3") as db:
                     return db.execute("SELECT body, resolved FROM questions WHERE block = ?", (block,)).fetchone()
 
-            def wait_prompt():
-                if entry := question():
-                    return entry
+            def wait_prompt(visible):
                 screen = terminal().lower()
+                if (entry := question()) and visible(screen):
+                    return entry
                 accept_onboarding(screen, keys, accepted)
                 return None
 
             accepted = set()
             try:
-                assert until(wait_prompt) == (QUESTION, None)
+                assert until(lambda: wait_prompt(lambda screen: QUESTION.lower() in screen
+                                                and "1. keep" in screen)) == (QUESTION, None)
                 keys("enter")
                 until(lambda: question() and question()[1] is not None and Messages.received_answer)
                 print("PASS installed interactive Claude raised and cleared AskUserQuestion in its Rex terminal")
@@ -261,8 +266,8 @@ def interactive(root, work, env, command):
                 block = result["initial_windows"][0]["block_ids"][0]
                 address = {"session_id": session, "block_id": block}
                 accepted.clear()
-                assert until(wait_prompt) == ("Approve Bash in the Claude terminal.", None)
-                assert "do you want" in terminal().lower() or "allow" in terminal().lower()
+                assert until(lambda: wait_prompt(lambda screen: "do you want" in screen
+                                                 or "allow" in screen)) == ("Approve Bash in the Claude terminal.", None)
                 with sqlite3.connect(root / "hq" / "attention.sqlite3") as db:
                     event = db.execute("""
                         SELECT q.kind, q.body, q.event_key FROM questions q
