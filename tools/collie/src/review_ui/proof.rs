@@ -7655,6 +7655,17 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
             visible_text(rt, NOTE_HUNK) && rt.find("review-draft-find-hunk/0").is_some(),
             "The earlier hunk should remain reachable after its line numbers change",
         );
+        tap(rt, "review-draft-copy/0")?;
+        ensure!(
+            clipboard.text().is_some_and(|value| {
+                value.contains(NOTE_HUNK)
+                    && value.contains("@@ -1,5 +1,6 @@")
+                    && value.contains("+    42")
+                    && !value.contains("@@ -6,5 +6,6 @@")
+            }),
+            "A draft copied after restart should include the original question and its recorded hunk"
+        );
+        tap(rt, "review-draft-row/0")?;
         rt.key(Key::Enter.into());
         step(rt);
         ensure!(

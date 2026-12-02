@@ -58,7 +58,12 @@ pub(super) fn listed_notes<'a>(
                     .as_ref()
                     .map_or("", |conversation| conversation.label.as_str()),
                 note.body,
-                note.anchor.excerpt.as_ref().map_or("", Excerpt::text),
+                note.anchor
+                    .excerpt
+                    .as_ref()
+                    .map(Excerpt::text)
+                    .or(note.source_context.as_deref())
+                    .unwrap_or_default(),
             )
             .to_lowercase();
             terms.iter().all(|term| contents.contains(term))

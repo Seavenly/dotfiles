@@ -1539,8 +1539,9 @@ alongside the diff. **R** resumes the selected archived question from the
 draft list.
 **Drafts** lists the current patch's notes for editing,
 copying, and jumping to their code. **Copy all** collects the current patch's
-notes and their line locations for handoff. Notes from an earlier patch remain available
-with their original location and text. **Find current line** jumps to the same
+notes and their line locations for handoff. Saved code questions also include
+the original excerpt when you copy them after the patch changes. Notes from
+an earlier patch remain available with their original location and text. **Find current line** jumps to the same
 code when it has one match on the same side of the file's patch, including
 Git-detected renames. **Find current hunk** matches the same additions and
 deletions if the hunk moved. Use **Move to selected line…** to confirm a new

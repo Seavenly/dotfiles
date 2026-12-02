@@ -122,6 +122,8 @@ pub(crate) struct Note {
     code_fingerprint: Option<[u8; 32]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     local_patch: Option<super::GitPatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_context: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -184,16 +186,17 @@ impl Note {
     }
 
     fn body_with_source(&self) -> Cow<'_, str> {
-        self.anchor.excerpt.as_ref().map_or_else(
-            || Cow::Borrowed(self.body.as_str()),
-            |excerpt| {
-                Cow::Owned(format!(
-                    "{}\n\n{}",
-                    self.body,
-                    excerpt.context(&self.anchor)
-                ))
-            },
-        )
+        if let Some(excerpt) = &self.anchor.excerpt {
+            Cow::Owned(format!(
+                "{}\n\n{}",
+                self.body,
+                excerpt.context(&self.anchor)
+            ))
+        } else if let Some(context) = &self.source_context {
+            Cow::Owned(format!("{}\n\n{context}", self.body))
+        } else {
+            Cow::Borrowed(&self.body)
+        }
     }
 }
 
@@ -220,6 +223,7 @@ impl Notes {
         target: &Anchor,
         fingerprint: Option<[u8; 32]>,
         local_patch: Option<super::GitPatch>,
+        source_context: Option<String>,
     ) {
         if source.pr == target.pr
             && self.get(target).is_none()
@@ -227,6 +231,7 @@ impl Notes {
         {
             note.anchor = target.clone();
             note.code_fingerprint = fingerprint;
+            note.source_context = source_context;
             if local_patch.is_some() {
                 note.local_patch = local_patch;
             }
@@ -740,6 +745,10 @@ fn question_context(s: &State, anchor: &Anchor) -> Option<String> {
     if s.command.review_drafts().get(anchor)?.kind != Kind::Question {
         return None;
     }
+    code_context(s, anchor)
+}
+
+fn code_context(s: &State, anchor: &Anchor) -> Option<String> {
     let Detail::Diff(patch) = &s.review.detail else {
         return None;
     };
@@ -1115,6 +1124,18 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
             .then(|| super::GitPatch::capture(&s.review))
             .flatten()
             .or_else(|| previous.and_then(|note| note.local_patch.clone())),
+        source_context: (kind == Kind::Question && anchor.excerpt.is_none())
+            .then(|| {
+                previous
+                    .and_then(|note| note.source_context.clone())
+                    .or_else(|| {
+                        editor
+                            .question
+                            .as_ref()
+                            .map(|question| question.context.clone())
+                    })
+            })
+            .flatten(),
     };
     if let Some(position) = &mut position {
         position.anchor.pr.clone_from(&note.anchor.pr);
@@ -1657,12 +1678,19 @@ fn confirm_move(s: &mut State, tx: &mut Tx) {
     }
     let fingerprint = capture_fingerprint(&s.review, &movement.target);
     let local_patch = super::GitPatch::capture(&s.review);
+    let source_context = s
+        .command
+        .review_drafts()
+        .get(&movement.source)
+        .filter(|note| note.kind == Kind::Question)
+        .and_then(|_| code_context(s, &movement.target));
     if !CommandView::move_review_draft(
         s,
         movement.source.clone(),
         movement.target.clone(),
         fingerprint,
         local_patch,
+        source_context,
     ) {
         crate::command_ui::navigation::set_feedback(s, SAVE_UNAVAILABLE.into(), tx);
         return;
