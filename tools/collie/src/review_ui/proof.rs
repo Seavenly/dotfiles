@@ -1076,6 +1076,25 @@ pub fn local_fidelity(rt: &mut Runtime<State>, dir: &Path, block: &str) -> Resul
         "The paired layout should also distinguish the whitespace"
     );
     screenshot(rt, &dir.join("makefile-paired.png"))?;
+    let saved_line = rt
+        .state
+        .review
+        .file()
+        .and_then(|file| {
+            file.lines
+                .iter()
+                .position(|line| line.new == Some(2) && line.old.is_none())
+        })
+        .context("Unstaged Makefile addition")?;
+    rt.update(|s, tx| {
+        s.review.highlight = Some(saved_line);
+        tx.focus(super::diff::SCROLL, true);
+    });
+    rt.key(Key::Text("c".into()).into());
+    step(rt);
+    rt.paste("Keep the exact checkout and unstaged side.");
+    tap(rt, "review-draft-save")?;
+
     tap(rt, "review-back")?;
     tap(rt, "git-change/run-fixture")?;
     wait(rt, |s| {
@@ -1092,6 +1111,25 @@ pub fn local_fidelity(rt: &mut Runtime<State>, dir: &Path, block: &str) -> Resul
     ensure!(
         rt.find("diff-files").is_some(),
         "An explicit rail preference should still show the file"
+    );
+    rt.key(crate::proof::palette_chord());
+    step(rt);
+    rt.paste("all review drafts");
+    rt.key(Key::Enter.into());
+    wait(rt, super::drafts::library_open)?;
+    tap(rt, "review-draft-jump/0")
+        .context("A detached working-copy draft should offer its source")?;
+    wait(rt, |s| {
+        s.review.file().is_some_and(|file| file.path == "Makefile")
+            && s.review.highlight == Some(saved_line)
+            && s.review
+                .worktree_editor_target()
+                .is_some_and(|(target, _)| target.block == block)
+    })
+    .context("A working-tree draft should open its exact unstaged file and line")?;
+    screenshot(rt, &dir.join("worktree-draft-source.png"))?;
+    println!(
+        "PASS the library returns to a detached working-copy draft's exact file and unstaged line"
     );
     println!(
         "PASS native Git diff shows whitespace and mode changes and copies exact lines and scoped hunks"
@@ -3765,6 +3803,25 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     println!(
         "PASS the Git inspector reopens the exact saved patch after relocation and fences it from replacements"
     );
+    if let Some(destination) = &fixture.prepare_follow {
+        rt.update(super::drafts::list_all);
+        step(rt);
+        rt.key(Key::Text("/".into()).into());
+        step(rt);
+        rt.paste("Why does this local hunk change?");
+        step(rt);
+        tap(rt, "review-draft-jump/0")?;
+        wait(rt, |s| {
+            matches!(&s.review.selection, Some(super::Selection::Local { target, .. }) if target == destination)
+                && s.review_agent_route().is_some_and(|route| &route.target == destination)
+                && s.review.file().is_some_and(|file| {
+                    file.path == "src/a small b test.rs"
+                        && s.review.highlight.is_some_and(|row| file.hunks.contains(&row))
+                })
+        }).context("A detached draft must open the original owner's code after their terminal moves")?;
+        ensure!(rt.state.snapshot.selected.as_ref() == Some(original));
+        println!("PASS the library opens the saved hunk in the moved conversation's checkout");
+    }
     Ok(())
 }
 

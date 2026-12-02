@@ -27,7 +27,7 @@ mod status;
 mod syntax;
 mod thread_marks;
 pub(crate) use overview::inspector_view as inspector_overview;
-pub(crate) use reading_position::{Bookmark, GitBookmark, ReviewPositions};
+pub(crate) use reading_position::{Bookmark, GitBookmark, GitPatch, ReviewPositions};
 pub(crate) use sizing::{
     DEFAULT_AGENT_WIDTH, DEFAULT_COMPANION_HEIGHT, DEFAULT_QUEUE_WIDTH, DEFAULT_TUICR_WIDTH,
 };
@@ -1731,20 +1731,36 @@ impl State {
         {
             return;
         }
+        self.reopen_git_patch(&bookmark.patch, target, Some(&bookmark.position), tx);
+    }
+
+    fn reopen_git_patch(
+        &mut self,
+        patch: &GitPatch,
+        target: Target,
+        position: Option<&reading_position::Position>,
+        tx: &mut Tx,
+    ) {
         let selection = Selection::Local {
             target,
-            root: bookmark.root.clone(),
-            scope: bookmark.scope.clone(),
+            root: patch.root.clone(),
+            scope: patch.scope.clone(),
         };
         self.enter_review(tx);
-        self.select_review(selection.clone());
-        self.review.local_context = bookmark.context;
-        self.review.local_range.clone_from(&bookmark.range);
+        let owner = patch
+            .owner
+            .clone()
+            .or_else(|| self.local_draft_owner(&selection));
+        self.select_review_with_owner(selection.clone(), owner);
+        self.review.local_context = patch.context;
+        self.review.local_range.clone_from(&patch.range);
         self.review.focus = None;
         self.request_review();
-        self.review
-            .recent_visits
-            .remember_position(&selection, bookmark.position.clone());
+        if let Some(position) = position {
+            self.review
+                .recent_visits
+                .remember_position(&selection, position.clone());
+        }
     }
 
     pub(super) fn open_today_review(

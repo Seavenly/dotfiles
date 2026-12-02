@@ -100,19 +100,18 @@ impl ReviewPositions {
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub(crate) struct GitBookmark {
-    pub(super) target: Target,
+pub(crate) struct GitPatch {
+    target: Target,
     pub(super) root: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    owner: Option<String>,
+    pub(super) owner: Option<String>,
     pub(super) scope: DiffScope,
-    pub(super) position: Position,
     pub(super) context: PatchContext,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) range: Option<PinnedRange>,
 }
 
-impl GitBookmark {
+impl GitPatch {
     pub(super) fn capture(review: &ReviewState) -> Option<Self> {
         let Selection::Local {
             target,
@@ -127,31 +126,62 @@ impl GitBookmark {
             root: root.clone(),
             owner: review.draft_owner.clone(),
             scope: scope.clone(),
-            position: Position::capture(review)?,
             context: review.local_context,
             range: review.local_range.clone(),
         })
     }
 
-    pub(crate) fn matches(&self, target: &Target, root: &str, owner: Option<&str>) -> bool {
+    pub(super) fn live_target<'a>(&'a self, s: &'a crate::State) -> Option<&'a Target> {
+        if let Some(owner) = &self.owner {
+            return s.live_review_conversation(owner).map(|agent| &agent.target);
+        }
+        crate::ui::terminal_for(s, &self.target).map(|_| &self.target)
+    }
+
+    fn matches(&self, target: &Target, root: &str, owner: Option<&str>) -> bool {
         self.root == root
             && self
                 .owner
                 .as_deref()
                 .map_or(&self.target == target, |saved| Some(saved) == owner)
     }
+}
+
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) struct GitBookmark {
+    #[serde(flatten)]
+    pub(super) patch: GitPatch,
+    pub(super) position: Position,
+}
+
+impl GitBookmark {
+    pub(super) fn capture(review: &ReviewState) -> Option<Self> {
+        Some(Self {
+            patch: GitPatch::capture(review)?,
+            position: Position::capture(review)?,
+        })
+    }
+
+    pub(crate) fn matches(&self, target: &Target, root: &str, owner: Option<&str>) -> bool {
+        self.patch.matches(target, root, owner)
+    }
 
     pub(crate) fn matches_bookmark(&self, other: &Self) -> bool {
-        self.matches(&other.target, &other.root, other.owner.as_deref())
+        self.matches(
+            &other.patch.target,
+            &other.patch.root,
+            other.patch.owner.as_deref(),
+        )
     }
 
     pub(crate) fn caption(&self) -> String {
         let title = self
+            .patch
             .scope
             .comparison_title()
-            .unwrap_or_else(|| self.scope.label().to_owned());
+            .unwrap_or_else(|| self.patch.scope.label().to_owned());
         let file = escaped_path(&self.position.path);
-        if let Some(range) = &self.range {
+        if let Some(range) = &self.patch.range {
             format!("{title} · {} · {file}", range.abbreviated())
         } else {
             format!("{title} · {file}")

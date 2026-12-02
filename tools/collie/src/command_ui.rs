@@ -393,9 +393,12 @@ impl CommandView {
         source: crate::review_ui::drafts::Anchor,
         target: crate::review_ui::drafts::Anchor,
         fingerprint: Option<[u8; 32]>,
+        local_patch: Option<crate::review_ui::GitPatch>,
     ) -> bool {
         Self::change_drafts(s, preferences::EditKind::Draft, move |prefs| {
-            prefs.review_drafts.relocate(&source, &target, fingerprint)
+            prefs
+                .review_drafts
+                .relocate(&source, &target, fingerprint, local_patch.clone())
         })
     }
 

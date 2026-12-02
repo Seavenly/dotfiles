@@ -5,7 +5,11 @@ use rune::Tx;
 use super::{
     Anchor, Excerpt, LIST, Note, Page, current_source, finish_source, jump, matches_draft,
 };
-use crate::{State, command_ui::navigation, review_ui::drafts};
+use crate::{
+    State,
+    command_ui::navigation,
+    review_ui::{Detail, GitPatch, drafts},
+};
 
 pub(super) fn context(anchor: &Anchor) -> String {
     if anchor
@@ -76,6 +80,27 @@ fn recovering_capacity(s: &State) -> bool {
         .is_some_and(|panel| panel.paused_editor.is_some())
 }
 
+fn local_source<'a>(
+    s: &'a State,
+    anchor: &Anchor,
+) -> Option<(&'a GitPatch, &'a collie::backend::Target)> {
+    let patch = s
+        .command
+        .review_drafts()
+        .get(anchor)?
+        .local_patch
+        .as_ref()?;
+    Some((patch, patch.live_target(s)?))
+}
+
+fn restore_loaded_anchor(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
+    if s.review.pending && !s.review.pending_tuicr {
+        s.review.pending_draft_source = Some((s.review.request, anchor.clone()));
+    } else if matches!(s.review.detail, Detail::Diff(_)) {
+        finish_source(s, anchor, tx);
+    }
+}
+
 pub(super) fn source_action(s: &State, anchor: &Anchor) -> Option<&'static str> {
     if recovering_capacity(s) {
         return None;
@@ -93,8 +118,9 @@ pub(super) fn source_action(s: &State, anchor: &Anchor) -> Option<&'static str> 
     {
         return Some("Open report");
     }
-    (s.review.worker.is_some() && collie::review::pull_url(&anchor.pr).is_some())
-        .then_some("Open in patch")
+    (s.review.worker.is_some()
+        && (collie::review::pull_url(&anchor.pr).is_some() || local_source(s, anchor).is_some()))
+    .then_some("Open in patch")
 }
 
 pub(super) fn open_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
@@ -120,19 +146,24 @@ pub(super) fn open_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
         }
         return;
     }
+    if s.review.worker.is_some()
+        && let Some((patch, target)) = local_source(s, anchor)
+    {
+        let (patch, target) = (patch.clone(), target.clone());
+        s.review.draft_panel = None;
+        s.reopen_git_patch(&patch, target, None, tx);
+        restore_loaded_anchor(s, anchor, tx);
+        return;
+    }
     if s.review.worker.is_some() && collie::review::pull_url(&anchor.pr).is_some() {
         s.review.draft_panel = None;
         s.open_review_pr(anchor.pr.clone(), tx);
-        if !matches!(s.review.detail, crate::review_ui::Detail::Diff(_))
+        if !matches!(s.review.detail, Detail::Diff(_))
             && (!s.review.pending || s.review.pending_tuicr)
         {
             s.request_review();
         }
-        if s.review.pending && !s.review.pending_tuicr {
-            s.review.pending_draft_source = Some((s.review.request, anchor.clone()));
-        } else if matches!(s.review.detail, crate::review_ui::Detail::Diff(_)) {
-            finish_source(s, anchor, tx);
-        }
+        restore_loaded_anchor(s, anchor, tx);
         return;
     }
     let message = "The source is unavailable. You can still edit or copy the draft.";
