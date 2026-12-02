@@ -10695,14 +10695,23 @@ fn prove_wide_patch(rt: &mut Runtime<State>, dir: &Path, question: &str) -> Resu
     );
     screenshot(rt, &dir.join("10-review-wide-patch.png"))?;
     prove_unviewed_rail(rt, dir, question)?;
+    let reading = (rt.state.review.file, rt.state.review.highlight);
+    ensure!(
+        reading.0 == 1199,
+        "Within-file search fixture needs the last file"
+    );
     rt.key(crate::proof::app_chord('f'));
     step(rt);
     rt.paste("UNIQUE file content 000");
     rt.key(Key::Enter.into());
     step(rt);
     ensure!(
-        rt.state.review.file == 1199 && rt.state.review.highlight.is_none(),
-        "File search jumped outside the selected file without changing scope"
+        (rt.state.review.file, rt.state.review.highlight) == reading
+            && rt
+                .elements()
+                .iter()
+                .any(|node| node.text.as_deref() == Some("No matches")),
+        "Within-file search must report no matches, keep the selected file and preserve its code anchor"
     );
     tap(rt, "diff-find-scope")?;
     wait(rt, |s| s.review.file == 0 && s.review.highlight.is_some())
