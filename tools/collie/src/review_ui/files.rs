@@ -27,6 +27,21 @@ struct FileMatches {
     revision: u64,
     query: String,
     indices: Rc<[usize]>,
+    names: Option<Box<[SearchName]>>,
+}
+
+struct SearchName {
+    path: String,
+    previous: String,
+}
+
+impl From<&FileDiff> for SearchName {
+    fn from(file: &FileDiff) -> Self {
+        Self {
+            path: file.path.to_lowercase(),
+            previous: file.old_path.as_deref().unwrap_or_default().to_lowercase(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -40,7 +55,7 @@ impl Picker {
     fn options(&self, review: &ReviewState) -> Rc<[usize]> {
         let query = &self.query.text;
         if self.scope != Scope::Files {
-            return self.scope.options(review, query).into();
+            return self.scope.options(review, query, None).into();
         }
         let revision = review.patch_revision;
         let mut cached = self.files.borrow_mut();
@@ -50,11 +65,22 @@ impl Picker {
         {
             return Rc::clone(&matches.indices);
         }
-        let indices: Rc<[usize]> = self.scope.options(review, query).into();
+        let mut names = cached
+            .take()
+            .filter(|matches| matches.revision == revision)
+            .and_then(|matches| matches.names);
+        if names.is_none()
+            && !query.trim().is_empty()
+            && let Detail::Diff(diff) = &review.detail
+        {
+            names = Some(diff.files.iter().map(SearchName::from).collect());
+        }
+        let indices: Rc<[usize]> = self.scope.options(review, query, names.as_deref()).into();
         *cached = Some(FileMatches {
             revision,
             query: query.clone(),
             indices: Rc::clone(&indices),
+            names,
         });
         indices
     }
@@ -196,15 +222,20 @@ impl Scope {
         }
     }
 
-    fn options(self, review: &ReviewState, query: &str) -> Vec<usize> {
+    fn options(
+        self,
+        review: &ReviewState,
+        query: &str,
+        names: Option<&[SearchName]>,
+    ) -> Vec<usize> {
         match self {
             Self::Files => match &review.detail {
-                Detail::Diff(diff) => matching_files(diff, query, 0..diff.files.len()),
+                Detail::Diff(diff) => matching_files(diff, query, 0..diff.files.len(), names),
                 _ => Vec::new(),
             },
             Self::Report => match (&review.detail, &review.report_files) {
                 (Detail::Diff(diff), Some(group)) => {
-                    matching_files(diff, query, group.indices.iter().copied())
+                    matching_files(diff, query, group.indices.iter().copied(), None)
                 }
                 _ => Vec::new(),
             },
@@ -221,7 +252,12 @@ impl Scope {
     }
 }
 
-fn matching_files(diff: &Diff, query: &str, files: impl Iterator<Item = usize>) -> Vec<usize> {
+fn matching_files(
+    diff: &Diff,
+    query: &str,
+    files: impl Iterator<Item = usize>,
+    names: Option<&[SearchName]>,
+) -> Vec<usize> {
     let lower = query.to_lowercase();
     let words: Vec<_> = lower.split_whitespace().collect();
     if words.is_empty() {
@@ -229,17 +265,21 @@ fn matching_files(diff: &Diff, query: &str, files: impl Iterator<Item = usize>) 
     }
     let mut matches: Vec<_> = files
         .filter_map(|index| {
-            let file = diff.files.get(index)?;
-            let path = file.path.to_lowercase();
-            let leaf = path.rsplit('/').next().unwrap_or(&path);
-            let previous = file
-                .old_path
-                .as_deref()
-                .map(str::to_lowercase)
-                .unwrap_or_default();
+            let uncached;
+            let name = if let Some(names) = names {
+                names.get(index)?
+            } else {
+                uncached = SearchName::from(diff.files.get(index)?);
+                &uncached
+            };
+            let leaf = name.path.rsplit('/').next().unwrap_or(&name.path);
             match_words(
                 &words,
-                &[(leaf, 0, true), (&path, 5, true), (&previous, 10, true)],
+                &[
+                    (leaf, 0, true),
+                    (&name.path, 5, true),
+                    (&name.previous, 10, true),
+                ],
             )
             .map(|rank| (rank, index))
         })
@@ -654,4 +694,48 @@ fn picker_scopes(s: &State, scope: Scope) -> Option<El> {
             .children(show_all.then(|| scope_tab(Scope::Files, scope)))
             .children(show_hunks.then(|| scope_tab(Scope::Hunks, scope)))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_queries_follow_renames_and_the_current_patch_order() -> anyhow::Result<()> {
+        let rename = concat!(
+            "diff --git a/src/Café.rs b/src/Updated.rs\n",
+            "similarity index 100%\n",
+            "rename from src/Café.rs\n",
+            "rename to src/Updated.rs\n"
+        );
+        let added = concat!(
+            "diff --git a/src/Handler.rs b/src/Handler.rs\n",
+            "new file mode 100644\n",
+            "--- /dev/null\n+++ b/src/Handler.rs\n",
+            "@@ -0,0 +1 @@\n+new handler\n"
+        );
+        let mut review = ReviewState {
+            detail: Detail::Diff(Diff::parse(&format!("{rename}{added}"))?.into()),
+            ..Default::default()
+        };
+        let mut picker = Picker {
+            query: TextEdit::new("CAFÉ"),
+            selected: None,
+            scope: Scope::Files,
+            return_focus: None,
+            files: RefCell::default(),
+        };
+        assert_eq!(picker.options(&review).as_ref(), [0]);
+        picker.query = TextEdit::new("HANDLER");
+        assert_eq!(picker.options(&review).as_ref(), [1]);
+        picker.query = TextEdit::new("CAFÉ");
+        assert_eq!(picker.options(&review).as_ref(), [0]);
+
+        review.detail = Detail::Diff(Diff::parse(&format!("{added}{rename}"))?.into());
+        review.patch_revision += 1;
+        assert_eq!(picker.options(&review).as_ref(), [1]);
+        picker.query = TextEdit::new("");
+        assert_eq!(picker.options(&review).as_ref(), [0, 1]);
+        Ok(())
+    }
 }
