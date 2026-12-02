@@ -90,6 +90,7 @@ def run(root):
         page.write_text('<!doctype html><title>File fixture</title><style>body { margin: 0; font: 18px system-ui; }'
                         ' a { display: block; padding: 16px; }</style><a href="sibling.html">Sibling file</a>')
         (root / "file.txt").write_text(page.resolve().as_uri())
+        (root / "selection.js").write_text((Path(__file__).resolve().parent.parent / "native" / "report_selection.js").read_text())
         subprocess.run(["/usr/bin/open", "-g", "-n", str(app)], check=True, timeout=10)
         result = root / "result.txt"
         deadline = time.monotonic() + 32

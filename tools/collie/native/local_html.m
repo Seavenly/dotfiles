@@ -724,7 +724,8 @@ size_t collie_html_page_revision(uint8_t *buffer, size_t capacity) {
 
 size_t collie_html_page_url(uint8_t *buffer, size_t capacity) {
     NSURL *url = web.URL;
-    if (!(browserView || filePage) || status != HTMLReady || !isAllowedPage(url)) return 0;
+    // A report's page names what a comment quotes and which of its pages a draft marks.
+    if (!(browserView || filePage || reportID) || status != HTMLReady || !isAllowedPage(url)) return 0;
     return copyPageText(url.absoluteString, buffer, capacity);
 }
 

@@ -17,6 +17,9 @@ typedef NS_ENUM(NSUInteger, Stage) {
     BlockSiblingFile
 };
 static Stage stage;
+static NSString *selectionScript;
+// Commenting on the appendix: 0 before its text is selected, 1 while Collie reads it.
+static int appendixComment;
 static NSUInteger blockedAt;
 static NSString *const expected = @"collie-review?pr=sample%2Falpha%2342&file=src%2Fpatch%20sample.rs&line=7&side=old";
 
@@ -54,7 +57,9 @@ int main(void) {
             encoding:NSUTF8StringEncoding error:NULL];
         NSString *filePage = [NSString stringWithContentsOfURL:[fixture URLByAppendingPathComponent:@"file.txt"]
             encoding:NSUTF8StringEncoding error:NULL];
-        if (!url.length || !rebound.length || !filePage.length) return 2;
+        selectionScript = [NSString stringWithContentsOfURL:[fixture URLByAppendingPathComponent:@"selection.js"]
+            encoding:NSUTF8StringEncoding error:NULL];
+        if (!url.length || !rebound.length || !filePage.length || !selectionScript.length) return 2;
         NSNumber *newPort = [NSURL URLWithString:rebound].port;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -81,6 +86,40 @@ int main(void) {
             if (stage == OpenAppendix && [web.URL.path hasSuffix:@"/details/build notes.html"]) {
                 if (!collie_html_showing_subpage()) finish(@"The appendix lost its report scope", NO);
                 NSURL *appendix = web.URL;
+                // Comments, draft marks and report links all read the page a report shows.
+                uint8_t reportBytes[4096];
+                size_t reportCount = collie_html_page_url(reportBytes, sizeof(reportBytes));
+                NSString *reportAddress = [[NSString alloc] initWithBytes:reportBytes length:reportCount
+                                                                 encoding:NSUTF8StringEncoding];
+                if (![reportAddress isEqualToString:appendix.absoluteString]) {
+                    finish(@"A report page did not give its address", NO);
+                }
+                if (appendixComment == 0) {
+                    appendixComment = -1;
+                    [web evaluateJavaScript:@"const range = document.createRange();"
+                        "range.selectNodeContents(document.querySelector('a'));"
+                        "getSelection().removeAllRanges(); getSelection().addRange(range); true"
+                                    inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld
+                          completionHandler:^(id result, NSError *error) {
+                        if (error) finish(@"The fixture could not select appendix text", NO);
+                        // The Comment button takes focus from the page before Collie reads it.
+                        [testWindow makeFirstResponder:testWindow.contentView];
+                        if (!collie_html_capture_selection(selectionScript.UTF8String)) {
+                            finish(@"Commenting on a report page did not read its selection", NO);
+                        }
+                        appendixComment = 1;
+                    }];
+                    return;
+                }
+                if (appendixComment != 1 || !collie_html_selection_ready()) return;
+                uint8_t selected[4096];
+                int length = collie_html_take_selection(selected, sizeof(selected));
+                NSData *json = length > 0 ? [NSData dataWithBytes:selected length:length] : nil;
+                NSDictionary *quote = json ? [NSJSONSerialization JSONObjectWithData:json options:0 error:NULL] : nil;
+                if (![quote[@"text"] isEqualToString:@"View removed line"] || ![quote[@"span"] isKindOfClass:NSDictionary.class]) {
+                    finish(@"Commenting on a report page lost the selected text", NO);
+                }
+                appendixComment = 2;
                 NSUInteger before = generation;
                 collie_html_set_covered(1);
                 collie_html_layout(0, 0, 375, 220);
@@ -210,7 +249,7 @@ int main(void) {
                 if (![web.URL.lastPathComponent isEqualToString:@"flow fixture.html"]) {
                     finish(@"The file page navigated to another file", NO);
                 }
-                finish(@"PASS WebKit preserved report links, appendix and anchor across rebinding, restored the Browser URL after redirect and Find, and kept a file page to itself", YES);
+                finish(@"PASS WebKit preserved report links, appendix and anchor across rebinding, read a comment's selection on a report page, restored the Browser URL after redirect and Find, and kept a file page to itself", YES);
             }
             uint8_t content[4096];
             size_t size = collie_html_take_review_link(content, sizeof(content));
