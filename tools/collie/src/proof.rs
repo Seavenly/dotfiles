@@ -4304,6 +4304,9 @@ fn prove_terminal_report_link(
         rt.key(Key::Escape.into());
         step(rt);
         ensure!(rt.find("local-html-surface").is_none() && rt.find("terminal-grid").is_some());
+        if belongs && let Ok(file) = std::env::var("COLLIE_FILE_LINK_PROOF") {
+            prove_terminal_file_link(rt, dir, &file, open_palette)?;
+        }
         if belongs {
             const WEB: &str = "http://127.0.0.1:18000/browser/fixture?from=terminal";
             let (x, y) = terminal_link_point(rt, WEB, false)?;
@@ -4387,6 +4390,80 @@ fn prove_terminal_report_link(
         }
     }
     println!("PASS task report link hit testing and terminal scope (owner={belongs})");
+    Ok(())
+}
+
+/// A `file://` link an agent prints, such as an overview it wrote, opens inside Collie on a
+/// plain click, titled by the page, and stays there: the system browser takes web links only.
+fn prove_terminal_file_link(
+    rt: &mut Runtime<State>,
+    dir: &Path,
+    url: &str,
+    open_palette: impl Fn(&mut Runtime<State>),
+) -> Result<()> {
+    ensure!(rt.find("local-html-surface").is_none() && rt.find("terminal-grid").is_some());
+    let (x, y) = terminal_link_point(rt, url, false)?;
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    step(rt);
+    ensure!(
+        rt.resolve_popup(Some("open-link")).is_err(),
+        "The context menu shouldn't offer the system browser for a file"
+    );
+    rt.resolve_popup(Some("open-collie-link"))?;
+    step(rt);
+    ensure!(
+        rt.find("local-html-surface").is_some(),
+        "Open in Collie should open the file page"
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(rt.find("local-html-surface").is_none());
+    rt.pointer_move(x, y);
+    step(rt);
+    ensure!(
+        rt.cursor() == rune::Cursor::Pointer,
+        "A file link should show the pointing hand"
+    );
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    step(rt);
+    ensure!(
+        rt.find("local-html-surface").is_some() && rt.take_url_requests().is_empty(),
+        "A click on a file link should open it inside Collie, not the browser"
+    );
+    #[cfg(target_os = "macos")]
+    {
+        // The proof has no live WebKit view, so the caption names the file until a page
+        // reports its title; test-mac-report-bridge.py loads the file page in WebKit.
+        let file_name = url.rsplit('/').next().context("File name")?;
+        let caption = if crate::local_html::page_ready(&rt.state) {
+            "Flow fixture".to_owned()
+        } else {
+            format!("File · {file_name}")
+        };
+        ensure!(
+            rt.elements().iter().any(|item| {
+                item.key.as_deref() == Some("browser-page-title")
+                    && item.text.as_deref() == Some(caption.as_str())
+            }),
+            "The file page should be titled {caption:?}"
+        );
+        screenshot(rt, &dir.join("terminal-file-link.png"))?;
+        open_palette(rt);
+        rt.paste("Open page in system browser");
+        step(rt);
+        ensure!(
+            rt.find("palette-command/browser-open-external").is_none(),
+            "A file page shouldn't offer the system browser, which takes web links only"
+        );
+        rt.key(Key::Escape.into());
+        step(rt);
+    }
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(rt.find("local-html-surface").is_none() && rt.find("terminal-grid").is_some());
+    println!("PASS a file link opens its page inside Collie");
     Ok(())
 }
 

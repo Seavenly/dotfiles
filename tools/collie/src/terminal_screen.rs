@@ -250,6 +250,14 @@ impl WebLink {
                 authority: "Task report".into(),
             });
         }
+        if let Some(name) = file_name(url) {
+            return Some(Self {
+                url: url.to_owned(),
+                authority: percent_encoding::percent_decode_str(name)
+                    .decode_utf8_lossy()
+                    .into_owned(),
+            });
+        }
         let uri: ureq::http::Uri = url.parse().ok()?;
         let authority = uri.authority()?.as_str();
         (matches!(uri.scheme_str(), Some("http" | "https"))
@@ -261,6 +269,11 @@ impl WebLink {
         })
     }
 
+    /// Whether the link names a file on this Mac, such as an HTML overview an agent wrote.
+    pub fn is_file(&self) -> bool {
+        file_name(&self.url).is_some()
+    }
+
     pub fn report(&self) -> Option<ReportLink<'_>> {
         ReportLink::parse(&self.url)
     }
@@ -269,11 +282,23 @@ impl WebLink {
         self.report().map(|report| report.id)
     }
 
-    /// Whether the link is a page on this machine: a task report, or one a local server
-    /// such as a review's overview serves. Command-click opens these inside Collie and
+    /// Whether the system browser can open the link. A task report stays private to Collie,
+    /// and the browser opener takes web addresses, not files.
+    pub fn opens_in_browser(&self) -> bool {
+        !self.opens_on_click()
+    }
+
+    /// Whether a plain click opens the link inside Collie, as it does a task report or a
+    /// file. A web link needs Command, so a plain click still starts a text selection.
+    pub fn opens_on_click(&self) -> bool {
+        self.report_id().is_some() || self.is_file()
+    }
+
+    /// Whether the link is a page on this machine: a task report, a file, or a page a
+    /// local server such as a review's overview serves. Command-click opens these inside Collie and
     /// sends the rest to the browser.
     pub fn is_local(&self) -> bool {
-        if self.report_id().is_some() {
+        if self.report_id().is_some() || self.is_file() {
             return true;
         }
         let Ok(uri) = self.url.parse::<ureq::http::Uri>() else {
@@ -286,6 +311,16 @@ impl WebLink {
                 .parse::<std::net::IpAddr>()
                 .is_ok_and(|address| address.is_loopback())
     }
+}
+
+/// The file name of a `file:` URL for an absolute path on this machine, written as
+/// `file:///path` or `file://localhost/path`. A URL naming another host isn't a link.
+fn file_name(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("file://")?;
+    let path = rest.strip_prefix("localhost").unwrap_or(rest);
+    let path = &path[..path.find(['?', '#']).unwrap_or(path.len())];
+    let name = path.strip_prefix('/')?.rsplit('/').next()?;
+    (!name.is_empty() && !path.starts_with("//")).then_some(name)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -718,6 +753,7 @@ fn text_links<'a>(
             offset += 1;
             let prefixes: &[&[u8]] = match cell(start).text.as_str() {
                 "h" => &[b"http://", b"https://"],
+                "f" => &[b"file:///"],
                 "c" => &[b"collie://report/"],
                 "r" => &[b"rune-rex://report/"],
                 _ => continue,
@@ -944,7 +980,27 @@ mod tests {
             assert_eq!(WebLink::parse(url).unwrap().is_local(), local, "{url}");
         }
         assert!(WebLink::parse("collie://report/123").is_none());
-        assert!(WebLink::parse("file:///private/index.html").is_none());
+        for url in [
+            "file:///Users/example/Documents/overviews/flow.html",
+            "file://localhost/tmp/page.html#section",
+        ] {
+            let link = WebLink::parse(url).unwrap();
+            assert!(link.is_file() && link.is_local(), "{url}");
+        }
+        assert_eq!(
+            WebLink::parse("file:///tmp/a%20page.html?x=1")
+                .unwrap()
+                .authority,
+            "a page.html"
+        );
+        for url in [
+            "file://fileserver.example.test/share/page.html",
+            "file:///tmp/folder/",
+            "file:relative.html",
+            "file:////double/slash.html",
+        ] {
+            assert!(WebLink::parse(url).is_none(), "{url}");
+        }
         Ok(())
     }
 
@@ -997,6 +1053,23 @@ mod tests {
         let line = format!("https://example.test/first \x1b]8;;{latest}\x1b\\latest\x1b]8;;\x1b\\");
         let frame = TerminalScreen::from_vt(&target, 80, 2, line.as_bytes())?;
         assert_eq!(frame.last_screen_link().unwrap().url, latest);
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_link_in_an_agent_reply_is_a_local_link() -> Result<()> {
+        let target = Target {
+            session: "session:file-link".into(),
+            block: "block:file-link".into(),
+        };
+        let path = "file:///Users/example/Documents/overviews/flow.html";
+        let line = format!("     main commits. Diagram: {path}.\r\nsrc/file:///not-a-link");
+        let frame = TerminalScreen::from_vt(&target, 100, 3, line.as_bytes())?;
+        let column = line.find("file:").unwrap() as u16 + 2;
+        let link = frame.rows[0].web_link_at(column).unwrap();
+        assert_eq!(link.url, path);
+        assert!(link.is_local() && frame.rows[0].cells[usize::from(column)].underline);
+        assert_eq!(frame.last_screen_link().unwrap().url, path);
         Ok(())
     }
 

@@ -517,7 +517,8 @@ fn finish_report_focus(s: &mut State, tx: &mut Tx) {
 }
 
 pub(super) fn can_open_external(s: &State) -> bool {
-    matches!(s.html.mode, Mode::Web(_))
+    // A file page stays in Collie: the browser opener takes web addresses only.
+    matches!(&s.html.mode, Mode::Web(link) if !link.is_file())
 }
 
 pub(super) fn open_external(s: &mut State, tx: &mut Tx) {
@@ -1049,7 +1050,10 @@ pub(super) fn view(s: &State) -> El {
         }
         Mode::ConfiguredReport => ("Remote HTML preview".into(), None),
         Mode::Web(link) => view.page_caption.clone().map_or_else(
-            || (format!("Browser · {}", link.authority), None),
+            || {
+                let kind = if link.is_file() { "File" } else { "Browser" };
+                (format!("{kind} · {}", link.authority), None)
+            },
             |title| (title, Some(link.authority.clone())),
         ),
         _ => ("Local HTML preview".into(), None),

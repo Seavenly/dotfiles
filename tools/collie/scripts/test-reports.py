@@ -105,7 +105,11 @@ def prove(root, stack, binary):
     assert f"\x1b]8;;{address_link}\x1b\\Open task report in Collie\x1b]8;;\x1b\\" in result.stdout
     raw = cli(first, "publish-report", page.name, "--url")
     assert raw.returncode == 0 and raw.stdout.strip() == address_link, raw.stderr
-    first_output.write_text(result.stdout + "http://127.0.0.1:18000/browser/fixture?from=terminal\n")
+    flow = root / "flow-fixture.html"
+    flow.write_text("<!doctype html><title>Flow fixture</title><h1>Pin writer flow</h1>")
+    file_link = flow.resolve().as_uri()
+    first_output.write_text(result.stdout + "http://127.0.0.1:18000/browser/fixture?from=terminal\n"
+                            + f"  Diagram: {file_link}.\n")
     blank_output.write_text(result.stdout)
     location = f"/reports/{first_report['id']}/"
     got, headers = get(location + "index.html")
@@ -176,9 +180,10 @@ def prove(root, stack, binary):
             env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
             COLLIE_REPORT_PROOF=f"{first[1]},{other[1]},{blank[1]}",
             COLLIE_REPORT_VERSION_READY=str(ready),
+            COLLIE_FILE_LINK_PROOF=file_link,
         )) as ui:
             try:
-                deadline = time.monotonic() + 8
+                deadline = time.monotonic() + 30
                 while not ready.is_file():
                     assert ui.poll() is None and time.monotonic() < deadline, "Collie did not read the report"
                     time.sleep(.03)

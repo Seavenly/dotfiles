@@ -13,7 +13,8 @@ static NSUInteger attempts;
 typedef NS_ENUM(NSUInteger, Stage) {
     FindingAnchor, FirstReviewLink, RestoredReviewLink, OpenAppendix, RepublishedAppendix,
     BlockForeignReport, ReboundReport, BackToFinding, OpenBrowserDetails, FindMatch,
-    FindNoMatch, ReloadBrowserDetails, BackToBrowserIndex, BlockForeignSite
+    FindNoMatch, ReloadBrowserDetails, BackToBrowserIndex, BlockForeignSite, OpenFilePage,
+    BlockSiblingFile
 };
 static Stage stage;
 static NSUInteger blockedAt;
@@ -51,7 +52,9 @@ int main(void) {
             encoding:NSUTF8StringEncoding error:NULL];
         NSString *rebound = [NSString stringWithContentsOfURL:[fixture URLByAppendingPathComponent:@"rebound.txt"]
             encoding:NSUTF8StringEncoding error:NULL];
-        if (!url.length || !rebound.length) return 2;
+        NSString *filePage = [NSString stringWithContentsOfURL:[fixture URLByAppendingPathComponent:@"file.txt"]
+            encoding:NSUTF8StringEncoding error:NULL];
+        if (!url.length || !rebound.length || !filePage.length) return 2;
         NSNumber *newPort = [NSURL URLWithString:rebound].port;
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -67,7 +70,7 @@ int main(void) {
         collie_html_open_url(url.UTF8String);
         [NSTimer scheduledTimerWithTimeInterval:0.15 repeats:YES block:^(NSTimer *timer) {
             attempts++;
-            if (attempts >= 125 || status == HTMLFailed || status == HTMLMissing) {
+            if (attempts >= 175 || status == HTMLFailed || status == HTMLMissing) {
                 finish([NSString stringWithFormat:@"Failed during step %lu (HTML status %d)",
                     (unsigned long)stage, status], NO);
             }
@@ -185,7 +188,29 @@ int main(void) {
                 if (![web.URL.path isEqualToString:@"/browser/index.html"]) {
                     finish(@"The Browser preview navigated outside its origin", NO);
                 }
-                finish(@"PASS WebKit preserved report links, appendix and anchor across rebinding, and restored the Browser URL after redirect and Find", YES);
+                // A file link from the terminal opens the same way as a web link does.
+                stage = OpenFilePage;
+                collie_html_open_web(filePage.UTF8String);
+                return;
+            }
+            if (stage == OpenFilePage && web.URL.isFileURL) {
+                uint8_t bytes[384];
+                size_t count = collie_html_page_title(bytes, sizeof(bytes));
+                NSString *title = [[NSString alloc] initWithBytes:bytes length:count encoding:NSUTF8StringEncoding];
+                if (![title isEqualToString:@"File fixture"] ||
+                    ![web.URL.lastPathComponent isEqualToString:@"flow fixture.html"]) {
+                    finish([NSString stringWithFormat:@"The file page did not load with its title: %@ at %@", title, web.URL], NO);
+                }
+                stage = BlockSiblingFile;
+                blockedAt = attempts;
+                clickLink(28);
+                return;
+            }
+            if (stage == BlockSiblingFile && attempts >= blockedAt + 6) {
+                if (![web.URL.lastPathComponent isEqualToString:@"flow fixture.html"]) {
+                    finish(@"The file page navigated to another file", NO);
+                }
+                finish(@"PASS WebKit preserved report links, appendix and anchor across rebinding, restored the Browser URL after redirect and Find, and kept a file page to itself", YES);
             }
             uint8_t content[4096];
             size_t size = collie_html_take_review_link(content, sizeof(content));

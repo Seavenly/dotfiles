@@ -35,7 +35,7 @@ impl Visit {
     }
 
     pub(crate) fn can_open(&self, s: &State) -> bool {
-        self.link.report().is_none() || context_menu::can_preview(s, &self.terminal)
+        self.link.opens_in_browser() || context_menu::can_preview(s, &self.terminal)
     }
 
     pub(crate) fn address(&self) -> &str {
@@ -59,7 +59,7 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
         context_menu::open_in_collie(s, &visit.terminal, &visit.link, tx);
         return;
     }
-    if visit.link.report().is_none()
+    if visit.link.opens_in_browser()
         && let Err(error) = tx.open_url(&visit.link.url)
     {
         navigation::set_feedback(s, error.to_string(), tx);

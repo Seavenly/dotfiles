@@ -76,7 +76,7 @@ fn items(selected: bool, history: bool, web_link: Option<&WebLink>, preview: boo
         if preview {
             menu = menu.item(PopupItem::new("open-collie-link", "Open in Collie"));
         }
-        if link.report_id().is_none() {
+        if link.opens_in_browser() {
             menu = menu.item(PopupItem::new(
                 "open-link",
                 format!("Open {} in browser", link.authority),
@@ -89,7 +89,7 @@ fn items(selected: bool, history: bool, web_link: Option<&WebLink>, preview: boo
 
 fn link_action(action: Option<&str>, link: Option<WebLink>, tx: &mut Tx) -> Result<(), String> {
     match (action, link) {
-        (Some("open-link"), Some(link)) if link.report_id().is_none() => {
+        (Some("open-link"), Some(link)) if link.opens_in_browser() => {
             tx.open_url(&link.url).map_err(|error| error.to_string())
         }
         (Some("copy-link"), Some(link)) => {

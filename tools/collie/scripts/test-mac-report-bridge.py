@@ -83,9 +83,16 @@ def run(root):
             threading.Thread(target=server.serve_forever, daemon=True).start()
             stack.callback(server.shutdown)
             (root / filename).write_text(f"http://127.0.0.1:{server.server_port}{REPORT_PATH}")
+        pages = root / "overview pages"
+        pages.mkdir()
+        (pages / "sibling.html").write_text("<title>Sibling file</title>")
+        page = pages / "flow fixture.html"
+        page.write_text('<!doctype html><title>File fixture</title><style>body { margin: 0; font: 18px system-ui; }'
+                        ' a { display: block; padding: 16px; }</style><a href="sibling.html">Sibling file</a>')
+        (root / "file.txt").write_text(page.resolve().as_uri())
         subprocess.run(["/usr/bin/open", "-g", "-n", str(app)], check=True, timeout=10)
         result = root / "result.txt"
-        deadline = time.monotonic() + 24
+        deadline = time.monotonic() + 32
         while not result.is_file() and time.monotonic() < deadline:
             time.sleep(0.15)
         outcome = result.read_text() if result.is_file() else "No result from the Mac report fixture"

@@ -44,6 +44,8 @@ static BOOL visible;
 static BOOL covered;
 static BOOL localView;
 static BOOL browserView;
+// A file page opened from a terminal link: it shows its title and address as a web page does.
+static BOOL filePage;
 static BOOL reviewKeys;
 static BOOL reviewPrefix;
 static BOOL proofReloaded;
@@ -175,6 +177,7 @@ static void clearDocument(void) {
     page = nil;
     reportID = nil;
     browserView = NO;
+    filePage = NO;
     backPages = nil;
     configured = NO;
     [web stopLoading];
@@ -721,12 +724,12 @@ size_t collie_html_page_revision(uint8_t *buffer, size_t capacity) {
 
 size_t collie_html_page_url(uint8_t *buffer, size_t capacity) {
     NSURL *url = web.URL;
-    if (!browserView || status != HTMLReady || !isAllowedPage(url)) return 0;
+    if (!(browserView || filePage) || status != HTMLReady || !isAllowedPage(url)) return 0;
     return copyPageText(url.absoluteString, buffer, capacity);
 }
 
 size_t collie_html_page_title(uint8_t *buffer, size_t capacity) {
-    if (!browserView || status != HTMLReady || !isAllowedPage(web.URL)) return 0;
+    if (!(browserView || filePage) || status != HTMLReady || !isAllowedPage(web.URL)) return 0;
     NSString *title = [web.title stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     return copyPageText(title, buffer, capacity);
 }
@@ -789,6 +792,14 @@ void collie_html_open_web(const char *value) {
     if (!host || !value) return;
     localView = NO;
     NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:value]];
+    if (url.isFileURL && (!url.host.length || [url.host isEqualToString:@"localhost"]) &&
+        url.path.length > 1 && !url.hasDirectoryPath) {
+        // A page on this Mac, such as an overview an agent wrote, loads as a local preview
+        // does: with read access to its folder, and no navigation to other files.
+        configureDocument([NSURL fileURLWithPath:url.path].URLByResolvingSymlinksInPath, nil, NO, nil);
+        filePage = YES;
+        return;
+    }
     if (!isWebURL(url)) {
         clearDocument();
         present(HTMLFailed);
@@ -818,7 +829,9 @@ void collie_html_reload(void) {
         if (!localView && status == HTMLReady && isAllowedPage(web.URL)) page = web.URL;
         loadDocument();
     } else if (document.isFileURL) {
+        BOOL file = filePage;
         configureDocument(document, nil, NO, nil);
+        filePage = file;
     } else if (document) {
         configureDocument(document, reportID, browserView, page);
     }

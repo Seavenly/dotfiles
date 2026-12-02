@@ -112,7 +112,7 @@ fn drag(s: &mut State, terminal: RoutedTerminal, event: &Drag, tx: &mut Tx, cell
             && super::link_hover::permits_preview(mods)
         {
             link_at(frame, event, cells)
-                .filter(|link| link.report_id().is_some() || mods.cmd || mods.logo)
+                .filter(|link| link.opens_on_click() || mods.cmd || mods.logo)
                 .map(std::borrow::Cow::into_owned)
         } else {
             None

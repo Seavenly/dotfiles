@@ -14,7 +14,7 @@ pub(crate) struct LinkHover {
 
 struct Over {
     terminal: RoutedTerminal,
-    /// A report opens on a plain click while the program is not reading the mouse.
+    /// A report or file opens on a plain click while the program is not reading the mouse.
     plain: bool,
 }
 
@@ -73,7 +73,7 @@ fn track(
             let mouse = frame.wheel == WheelBehavior::Mouse && !frame.reading_history;
             Some(Over {
                 terminal: terminal.clone(),
-                plain: link.report_id().is_some() && !mouse,
+                plain: link.opens_on_click() && !mouse,
             })
         });
     let next = LinkHover {
