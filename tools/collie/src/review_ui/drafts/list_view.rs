@@ -1,6 +1,6 @@
 use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
-use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
+use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
 
 use super::{
     Anchor, Excerpt, FILTER, LIST, Note, Panel, Scope, archived_conversation, batch,
@@ -735,8 +735,11 @@ pub(super) fn footer(s: &State, panel: &Panel) -> El {
 }
 
 pub(super) fn view(s: &State, panel: &Panel) -> El {
-    let notes: Vec<_> = listed_notes(s, panel).collect();
-    let selected = panel.selected.min(notes.len().saturating_sub(1));
+    let indices = matching_indices(s, panel);
+    let selected = panel.selected.min(indices.len().saturating_sub(1));
+    let active_note = indices
+        .get(selected)
+        .map(|&index| &s.command.review_drafts().0[index]);
     let list = col()
         .key(LIST)
         .role("listbox")
@@ -746,13 +749,11 @@ pub(super) fn view(s: &State, panel: &Panel) -> El {
         .w_full()
         .min_h(0.0)
         .shrink()
-        .gap(2.0)
-        .padding(8.0)
         .max_h(410.0)
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
-    let list = if notes.is_empty() {
+    let list = if indices.is_empty() {
         #[cfg(target_os = "macos")]
         let report = s.html.in_review();
         #[cfg(not(target_os = "macos"))]
@@ -766,19 +767,31 @@ pub(super) fn view(s: &State, panel: &Panel) -> El {
         } else {
             "Select a code line and press C to draft a note."
         };
-        list.child(label(message).wrap().padding(6.0))
+        list.child(label(message).wrap().padding(14.0))
     } else {
-        list.active_descendant(row_key(selected))
-            .children(notes.iter().enumerate().map(|(index, note)| {
-                entry(
-                    s,
-                    note,
-                    index,
-                    index == selected,
-                    panel.marked.contains(&note.anchor),
-                    panel.library,
+        let library = panel.library;
+        list.active_descendant(row_key(selected)).child(
+            col()
+                .w_full()
+                .padding(8.0)
+                .gap(2.0)
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    indices.len(),
+                    55.0,
+                    |_: &State, index| row_key(index).into(),
+                    move |s: &State, index| {
+                        let note = &s.command.review_drafts().0[indices[index]];
+                        let marked = s
+                            .review
+                            .draft_panel
+                            .as_ref()
+                            .is_some_and(|panel| panel.marked.contains(&note.anchor));
+                        entry(s, note, index, index == selected, marked, library)
+                    },
                 )
-            }))
+                .virtual_overscan(1.0, 0.6),
+        )
     };
     col()
         .w_full()
@@ -797,7 +810,7 @@ pub(super) fn view(s: &State, panel: &Panel) -> El {
                 .map(|value| col().px(14.0).pt(10.0).child(filter_field(value))),
         )
         .child(list)
-        .children(notes.get(selected).map(|note| {
+        .children(active_note.map(|note| {
             col().w_full().child(divider()).child(
                 actions(s, note, selected, panel.library)
                     .key("review-draft-actions")

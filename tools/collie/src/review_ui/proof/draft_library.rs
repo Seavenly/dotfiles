@@ -38,6 +38,42 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     wait(rt, crate::review_ui::drafts::library_open)?;
     ensure!(!rt.state.review.open && showing(rt, "All review drafts"));
     if std::env::var_os("COLLIE_TEST_DRAFT_FILTER_STRESS").is_some() {
+        let mounted = rt
+            .elements()
+            .iter()
+            .filter(|element| {
+                element
+                    .key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("review-draft-row/"))
+            })
+            .count();
+        let mut timings: Vec<_> = (0..40)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                rt.update(|_, tx| tx.instant());
+                rt.frame(0.0);
+                start.elapsed().as_micros()
+            })
+            .collect();
+        timings.sort_unstable();
+        println!(
+            "Unfiltered library with 128 notes: {mounted} mounted, median {} us, p95 {} us",
+            timings[20], timings[37],
+        );
+        ensure!(
+            mounted <= 24,
+            "The library mounted all {mounted} draft rows"
+        );
+        rt.key(Key::End.into());
+        step(rt);
+        crate::proof::visible_controls(rt, &["review-draft-row/127"])
+            .context("End should bring the oldest draft into view")?;
+        ensure!(showing(rt, "Detached draft 127"));
+        rt.key(Key::Home.into());
+        step(rt);
+        crate::proof::visible_controls(rt, &["review-draft-row/0"])
+            .context("Home should return to the newest draft")?;
         filter(rt, "several words missing from stored questions");
         ensure!(showing(rt, "No drafts match."));
         let commits = rt.stats.commits;
