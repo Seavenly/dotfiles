@@ -68,7 +68,7 @@ def read_file(root, path):
         data = handle.read(FILE_LIMIT + 1)
         if len(data) > FILE_LIMIT:
             raise ValueError("Run evidence grew beyond 2 MiB while reading.")
-        return data.decode("utf-8"), int(info.st_mtime)
+        return data.decode("utf-8"), info.st_mtime_ns
 
 
 def has_report(root, path):
@@ -346,26 +346,30 @@ def runs_root(root=None):
 
 def records(root, agents):
     """Each epic's run summary and data, by key, with the live session holding it."""
+    root = Path(root)
     records = {}
+    newest = {}
     now = int(time.time())
-    for directory in Path(root).glob("epic-*"):
+    for directory in root.glob("epic-*"):
         try:
-            raw, modified = read_file(Path(root), directory / "epic.json")
+            raw, modified_ns = read_file(root, directory / "epic.json")
             data = obj(json.loads(raw))
             key = issue(data.get("epic")) or issue(directory.name.removeprefix("epic-"))
             if not data or not key:
                 continue
             agent = holder(data, agents)
+            modified = modified_ns // 1_000_000_000
             if modified < now - FRESH_SECONDS and agent is None:
                 continue
-            prior = records.get(key)
-            if prior and prior[0]["updated"] >= modified:
+            order = (modified_ns, directory.name == f"epic-{key}", directory.name)
+            if key in newest and newest[key] >= order:
                 continue
             summary = {
                 "key": key, "title": label(data.get("title") or data.get("summary")) or key,
                 "holder": agent, "updated": modified, "total": len(tracked_stories(data)),
             }
             records[key] = (summary, data)
+            newest[key] = order
         except (OSError, ValueError, RecursionError):
             continue
     return records

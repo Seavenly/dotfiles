@@ -35,6 +35,32 @@ def hashes(root):
             for path in root.rglob("*") if path.is_file() and not path.is_symlink()}
 
 
+def newest_record(root):
+    key = "DUPLICATE-1"
+    canonical = root / f"epic-{key}" / "epic.json"
+    copy = root / "epic-resumed-copy" / "epic.json"
+    put(canonical, {"epic": key, "title": "Original record", "stories": {"DUPLICATE-2": {}}})
+    put(copy, {"epic": key, "title": "Resumed record", "stories": {"DUPLICATE-3": {}}})
+    published = int(time.time()) * 1_000_000_000
+    observed = [directory / "epic.json" for directory in root.glob("epic-*")]
+    for index, path in enumerate(observed):
+        stamp = published + (index + 1) * 100_000_000
+        os.utime(path, ns=(stamp, stamp))
+    workspace = Workspace(root=root)
+    want = json.loads(observed[-1].read_text())
+    [entry] = workspace.list([])["entries"]
+    assert entry["title"] == want["title"], entry
+    assert entry["updated"] == published // 1_000_000_000
+    assert workspace.detail(key, [], {}, {})["stories"].keys() == want["stories"].keys()
+
+    os.utime(canonical, ns=(published, published))
+    os.utime(copy, ns=(published, published))
+    [entry] = workspace.list([])["entries"]
+    assert entry["title"] == "Original record", entry
+    assert list(workspace.detail(key, [], {}, {})["stories"]) == ["DUPLICATE-2"]
+    print("PASS Epic uses the newest record within the same second, with a stable tie-break", flush=True)
+
+
 def pure_model():
     data = {"stories": {
         "EPIC-2": {"jiraStatus": "Done", "pr": {"number": 10}},
@@ -664,6 +690,9 @@ if __name__ == "__main__":
     artifacts = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("artifacts/epic")
     with ExitStack() as stack:
         root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="collie-epic-")))
+        os.environ["XDG_CONFIG_HOME"] = str(root / "config")
+        os.environ.pop("COLLIE_EPIC_JIRA_URL", None)
+        newest_record(root / "duplicate-records")
         pr_identity(root / "cache-identity")
         jira_fixture(root)
         run(binary, artifacts, root, stack)
