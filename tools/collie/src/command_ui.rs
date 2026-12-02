@@ -159,6 +159,9 @@ impl CommandView {
     }
 
     pub(crate) fn wait_for_drafts_before_close(s: &mut State, tx: &mut Tx) -> bool {
+        if crate::review_ui::drafts::hold_edited_draft_on_close(s, tx) {
+            return true;
+        }
         let pending = s
             .command
             .settings

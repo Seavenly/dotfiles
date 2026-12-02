@@ -39,6 +39,7 @@ pub(super) use quote::KEY as SAVED_CODE_QUOTE;
 const MAX_DRAFTS: usize = 128;
 const MAX_BODY: usize = 4096;
 const DRAFTS_FULL: &str = "Draft limit reached. Remove a saved draft to make room.";
+const SAVE_BEFORE_CLOSE: &str = "Save or cancel this draft before closing Collie.";
 const INPUT: &str = "review-draft-input";
 const LIST: &str = "review-draft-list";
 const FILTER: &str = "review-draft-filter";
@@ -297,6 +298,7 @@ struct Question {
 pub(super) struct Panel {
     page: Page,
     paused_editor: Option<Box<Editor>>,
+    close_notice: bool,
     origin: Origin,
     selected: usize,
     filter: Option<TextEdit>,
@@ -713,6 +715,7 @@ fn open_list(s: &mut State, tx: &mut Tx, library: bool) {
     let mut panel = Panel {
         page: Page::List,
         paused_editor: None,
+        close_notice: false,
         origin: Origin::capture(s, tx),
         selected: 0,
         filter: None,
@@ -854,6 +857,7 @@ fn open_editor(
         s.review.draft_panel = Some(Panel {
             page,
             paused_editor: None,
+            close_notice: false,
             origin: Origin::capture(s, tx),
             selected: 0,
             filter: None,
@@ -872,6 +876,28 @@ fn matches_scope(r: &super::ReviewState, anchor: &Anchor) -> bool {
 
 fn matches_draft(s: &State, anchor: &Anchor) -> bool {
     matches_scope(&s.review, anchor) || matches_report(anchor, selected_report(s))
+}
+
+pub(crate) fn hold_edited_draft_on_close(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(panel) = &mut s.review.draft_panel else {
+        return false;
+    };
+    let notes = s.command.review_drafts();
+    let editing = matches!(&panel.page, Page::Editor(editor) if editor.has_edits(notes));
+    if !editing
+        && panel
+            .paused_editor
+            .as_ref()
+            .is_none_or(|editor| !editor.has_edits(notes))
+    {
+        return false;
+    }
+    panel.close_notice = true;
+    if editing {
+        tx.focus_when_shown(INPUT, tx.by_keys());
+    }
+    tx.announce(SAVE_BEFORE_CLOSE, rune::LiveRegion::Polite);
+    true
 }
 
 fn close(s: &mut State, tx: &mut Tx) {
@@ -903,6 +929,7 @@ fn close(s: &mut State, tx: &mut Tx) {
         Page::List => false,
     };
     if return_to_list {
+        panel.close_notice &= panel.paused_editor.is_some();
         panel.selected = panel
             .selected
             .min(listed_notes(s, &panel).count().saturating_sub(1));
@@ -2035,6 +2062,14 @@ pub(crate) fn view(s: &State, height: f32) -> Option<El> {
                         ),
                     )
                     .child(divider())
+                    .children(panel.close_notice.then(|| {
+                        text(SAVE_BEFORE_CLOSE)
+                            .font(font(12.0, 500.0))
+                            .color(color(theme::WORKING))
+                            .wrap()
+                            .px(14.0)
+                            .pt(9.0)
+                    }))
                     .child(content)
                     .child(divider())
                     .child(

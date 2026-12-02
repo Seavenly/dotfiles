@@ -7239,6 +7239,17 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
             rt.find("review-draft-input").is_some(),
             "Clicking outside a note being written must leave the same editor open"
         );
+        let mut deferred = false;
+        rt.update(|s, tx| {
+            deferred = crate::command_ui::CommandView::wait_for_drafts_before_close(s, tx);
+        });
+        step(rt);
+        ensure!(
+            deferred
+                && rt.find("review-draft-input").is_some()
+                && visible_text(rt, "Save or cancel this draft before closing Collie."),
+            "Closing Collie after typing a note should leave the composition open and explain why"
+        );
         screenshot(rt, &dir.join("review-draft-excerpt.png"))?;
         tap(rt, "review-draft-save")?;
         tap(rt, "diff-draft-new/3")?;
