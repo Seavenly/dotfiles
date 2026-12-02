@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Component, Path},
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -9,7 +10,9 @@ use collie::{
     repos,
     worker::{Command, Connection, ShellPlace},
 };
-use rune::{Color, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
+use rune::{
+    Color, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input,
+};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use super::{Catalog, CommandView, finder, inspector};
@@ -20,6 +23,8 @@ use crate::{
 
 const INPUT: &str = "repo-picker-input";
 const RESULTS: &str = "repo-picker-results";
+const ROW_HEIGHT: f32 = 39.0;
+const ROW_GAP: f32 = 3.0;
 
 #[derive(Default)]
 pub(super) struct Repositories {
@@ -546,103 +551,115 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
+fn candidate_row(s: &State, item: &Candidate, active: bool) -> El {
+    let pinned = s
+        .command
+        .preferences
+        .pinned_repositories
+        .iter()
+        .any(|path| path == &item.path);
+    let pin_path = item.path.clone();
+    let pin = button(
+        &format!("repo-picker-pin/{pin_path}"),
+        if pinned { "Unpin" } else { "Pin" },
+        move |s, tx| toggle_pin(s, &pin_path, tx),
+    )
+    .label(format!(
+        "{} {}",
+        if pinned { "Unpin" } else { "Pin" },
+        item.name()
+    ))
+    .h(25.0)
+    .px(7.0)
+    .fill(color(if pinned {
+        crate::theme::SELECTED
+    } else {
+        crate::theme::FIELD
+    }));
+    let detail = if item.target.is_some() {
+        "Open space"
+    } else if item.typed {
+        "Open folder"
+    } else {
+        "New space"
+    };
+    let choice = item.clone();
+    row()
+        .key(item.key())
+        .role("button")
+        .label(format!("{} · {}", item.name(), detail))
+        .w_full()
+        .h(ROW_HEIGHT)
+        .px(9.0)
+        .gap(12.0)
+        .items_center()
+        .radius(5.0)
+        .focusable(true)
+        .fill(color(if active {
+            crate::theme::SELECTED
+        } else {
+            crate::theme::CHROME
+        }))
+        .hover(color(crate::theme::SELECTED))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(3.0)
+                .child(
+                    text(item.name())
+                        .font(font(12.0, 650.0))
+                        .color(color("#edf2fa"))
+                        .truncate(),
+                )
+                .child(
+                    text(&item.path)
+                        .font(font(10.0, 450.0).mono())
+                        .color(color("#adb9cd"))
+                        .truncate(),
+                ),
+        )
+        .child(label(detail))
+        .child(pin)
+        .on_press_tx(crate::journal::press("repo-choice", move |s, tx| {
+            choose(s, choice.clone(), tx)
+        }))
+}
+
 pub(crate) fn view(s: &State) -> Option<El> {
     let repos = &s.command.repositories;
     let dialog = repos.dialog.as_ref()?;
-    let results = candidates(s, &dialog.query.text);
+    let results: Rc<[Candidate]> = candidates(s, &dialog.query.text).into();
     let active = active(dialog, &results);
     let count = results.len();
-    let mut list = col().w_full().px(8.0).py(6.0).gap(3.0);
-    for (index, item) in results.into_iter().enumerate() {
-        let pinned = s
-            .command
-            .preferences
-            .pinned_repositories
-            .iter()
-            .any(|path| path == &item.path);
-        let pin_path = item.path.clone();
-        let pin = button(
-            &format!("repo-picker-pin/{pin_path}"),
-            if pinned { "Unpin" } else { "Pin" },
-            move |s, tx| toggle_pin(s, &pin_path, tx),
-        )
-        .label(format!(
-            "{} {}",
-            if pinned { "Unpin" } else { "Pin" },
-            item.name()
-        ))
-        .h(25.0)
-        .px(7.0)
-        .fill(color(if pinned {
-            crate::theme::SELECTED
-        } else {
-            crate::theme::FIELD
-        }));
-        let detail = if item.target.is_some() {
-            "Open space"
-        } else if item.typed {
-            "Open folder"
-        } else {
-            "New space"
-        };
-        list = list.child(
-            row()
-                .key(item.key())
-                .role("button")
-                .label(format!("{} · {}", item.name(), detail))
-                .w_full()
-                .h(39.0)
-                .px(9.0)
-                .gap(12.0)
-                .items_center()
-                .radius(5.0)
-                .focusable(true)
-                .fill(color(if active == index {
-                    crate::theme::SELECTED
-                } else {
-                    crate::theme::CHROME
-                }))
-                .hover(color(crate::theme::SELECTED))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(3.0)
-                        .child(
-                            text(item.name())
-                                .font(font(12.0, 650.0))
-                                .color(color("#edf2fa"))
-                                .truncate(),
-                        )
-                        .child(
-                            text(&item.path)
-                                .font(font(10.0, 450.0).mono())
-                                .color(color("#adb9cd"))
-                                .truncate(),
-                        ),
-                )
-                .child(label(detail))
-                .child(pin)
-                .on_press_tx(crate::journal::press("repo-choice", move |s, tx| {
-                    choose(s, item.clone(), tx)
-                })),
-        );
-    }
-    if count == 0 {
-        list = list.child(
-            row()
-                .h(46.0)
-                .px(8.0)
-                .items_center()
-                .child(label(if repos.loading {
-                    "Looking for repositories on the Rex host…"
-                } else if dialog.query.text.trim().is_empty() {
-                    "Enter a folder on the Rex host"
-                } else {
-                    "No matching repositories"
-                })),
-        );
-    }
+    let rows = if count == 0 {
+        row()
+            .h(46.0)
+            .px(8.0)
+            .items_center()
+            .child(label(if repos.loading {
+                "Looking for repositories on the Rex host…"
+            } else if dialog.query.text.trim().is_empty() {
+                "Enter a folder on the Rex host"
+            } else {
+                "No matching repositories"
+            }))
+    } else {
+        let keys = Rc::clone(&results);
+        col()
+            .key("repo-picker-rows")
+            .w_full()
+            .gap(ROW_GAP)
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                count,
+                ROW_HEIGHT,
+                move |_: &State, index| keys[index].key().into(),
+                move |s: &State, index| candidate_row(s, &results[index], index == active),
+            )
+            .virtual_overscan(1.0, 0.6)
+    };
+    let list = col().w_full().px(8.0).py(6.0).child(rows);
     let mut controls = row()
         .h(43.0)
         .px(12.0)
@@ -716,7 +733,7 @@ pub(crate) fn view(s: &State) -> Option<El> {
                 .h(if count == 0 {
                     58.0
                 } else {
-                    12.0 + count.min(8) as f32 * 42.0
+                    12.0 + count.min(8) as f32 * (ROW_HEIGHT + ROW_GAP)
                 })
                 .scroll(ScrollSpec {
                     stick_bottom: false,

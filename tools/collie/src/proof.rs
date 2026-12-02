@@ -428,6 +428,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     if let Ok(path) = std::env::var("COLLIE_REPO_PROOF") {
         return prove_repositories(&mut rt, dir, &path);
     }
+    if let Ok(fixture) = std::env::var("COLLIE_REPOS_SCALE_PROOF") {
+        return prove_repository_scale(&mut rt, dir, &fixture);
+    }
     if let Ok(gate) = std::env::var("COLLIE_REPO_CONCURRENT_PROOF") {
         return prove_concurrent_repository_pin(&mut rt, dir, Path::new(&gate));
     }
@@ -3471,6 +3474,68 @@ fn prove_terminal_report_link(
     Ok(())
 }
 
+fn prove_repository_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        first: String,
+        last: String,
+        count: usize,
+    }
+    let fixture: Fixture = serde_json::from_str(fixture)?;
+    wait(rt, |s| s.snapshot.frame.is_some() && s.hq_worker.is_some())?;
+    let original = rt.state.snapshot.selected.clone();
+    tap_sidebar_option(rt, "show-repos")?;
+    let first = format!("repo-picker-result/{}", fixture.first);
+    let last = format!("repo-picker-result/{}", fixture.last);
+    let deadline = Instant::now() + Duration::from_secs(6);
+    while rt.find(&first).is_none() && Instant::now() < deadline {
+        step(rt);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    visible_controls(rt, &[&first])?;
+    let mounted = rt
+        .elements()
+        .iter()
+        .filter(|node| {
+            node.key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("repo-picker-result/"))
+        })
+        .count();
+    let mut times = Vec::with_capacity(24);
+    for _ in 0..24 {
+        let start = Instant::now();
+        rt.update(|_, tx| tx.instant());
+        rt.frame(0.0);
+        times.push(start.elapsed().as_micros());
+    }
+    times.sort_unstable();
+    println!(
+        "Repository picker with {} discovered repositories: {mounted} mounted, median {} us, p95 {} us",
+        fixture.count, times[12], times[22]
+    );
+    ensure!(
+        (1..=32).contains(&mounted) && rt.find(&last).is_none(),
+        "The picker should mount only nearby repository rows"
+    );
+    rt.key(Key::Up.into());
+    for _ in 0..12 {
+        step(rt);
+    }
+    visible_controls(rt, &[&last])?;
+    ensure!(rt.state.snapshot.selected == original);
+    screenshot(rt, &dir.join("repo-picker-large-last.png"))?;
+    rt.key(Key::Enter.into());
+    wait(rt, |s| {
+        s.snapshot.selected.as_ref().is_some_and(|target| {
+            s.working_directory(target)
+                .is_some_and(|path| same_folder(path, &fixture.last))
+        })
+    })?;
+    println!("PASS the repository picker reaches the exact last workspace by keyboard");
+    Ok(())
+}
+
 fn prove_repositories(rt: &mut Runtime<State>, dir: &Path, path: &str) -> Result<()> {
     wait(rt, |s| s.snapshot.frame.is_some() && s.hq_worker.is_some())?;
     let original = rt
@@ -3496,7 +3561,11 @@ fn prove_repositories(rt: &mut Runtime<State>, dir: &Path, path: &str) -> Result
             .any(|element| { element.focused && element.key.as_deref() == Some("show-repos") }),
         "Opening Sidebar options from the keyboard should focus Browse repositories"
     );
-    visible_controls(rt, &["show-repos", "group-agents"])?;
+    visible_controls(rt, &["show-repos"])?;
+    ensure!(
+        rt.find("group-agents").is_none(),
+        "A workspace with only a shell has no agents to group"
+    );
     screenshot(rt, &dir.join("command-sidebar-options-125.png"))?;
     rt.key(Key::Enter.into());
     step(rt);

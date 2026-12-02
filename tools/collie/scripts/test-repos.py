@@ -106,6 +106,16 @@ def run(root, stack, binary, output):
         else:
             settings = root / "config" / "collie" / "command.json"
         env.update(COLLIE_HQ_URL=f"http://{endpoint}", COLLIE_HQ_TOKEN_FILE=str(token_file))
+        if os.environ.get("COLLIE_TEST_REPOS_SCALE"):
+            count = 320
+            for index in range(count):
+                git(repos / "scale" / f"repo {index:03}")
+            last = repos / "scale" / f"repo {count - 1:03}"
+            assert len(settled(refresh=True)) == count + 3
+            fixture = json.dumps({"first": str(main), "last": str(last), "count": count + 3})
+            subprocess.run([str(binary), "--proof", str(output)], check=True, timeout=40,
+                           env=dict(env, COLLIE_REPOS_SCALE_PROOF=fixture))
+            return
         subprocess.run([str(binary), "--proof", str(output)], check=True, timeout=40,
                        env=dict(env, COLLIE_REPO_PROOF=str(worktree)))
         saved = json.loads(settings.read_text())
