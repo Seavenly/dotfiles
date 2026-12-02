@@ -38,6 +38,7 @@ pub(super) use quote::KEY as SAVED_CODE_QUOTE;
 
 const MAX_DRAFTS: usize = 128;
 const MAX_BODY: usize = 4096;
+const DRAFTS_FULL: &str = "Draft limit reached. Remove a saved draft to make room.";
 const INPUT: &str = "review-draft-input";
 const LIST: &str = "review-draft-list";
 const FILTER: &str = "review-draft-filter";
@@ -274,6 +275,7 @@ struct Question {
 
 pub(super) struct Panel {
     page: Page,
+    paused_editor: Option<Box<Editor>>,
     origin: Origin,
     selected: usize,
     filter: Option<TextEdit>,
@@ -648,6 +650,7 @@ pub(crate) fn list(s: &mut State, tx: &mut Tx) {
     let report = selected_report(s);
     let mut panel = Panel {
         page: Page::List,
+        paused_editor: None,
         origin: Origin::capture(s, tx),
         selected: 0,
         filter: None,
@@ -680,6 +683,7 @@ pub(crate) fn list(s: &mut State, tx: &mut Tx) {
 pub(crate) fn list_all(s: &mut State, tx: &mut Tx) {
     s.review.draft_panel = Some(Panel {
         page: Page::List,
+        paused_editor: None,
         origin: Origin::capture(s, tx),
         selected: 0,
         filter: None,
@@ -788,34 +792,28 @@ fn open_editor(
     } else {
         note.map_or(Kind::default(), |note| note.kind)
     };
-    let (origin, selected, filter, marked, library) = s.review.draft_panel.take().map_or_else(
-        || (Origin::capture(s, tx), 0, None, Vec::new(), false),
-        |panel| {
-            (
-                panel.origin,
-                panel.selected,
-                panel.filter,
-                panel.marked,
-                panel.library,
-            )
-        },
-    );
-    s.review.draft_panel = Some(Panel {
-        page: Page::Editor(Box::new(Editor {
-            anchor,
-            value,
-            kind,
-            from_list,
-            error: None,
-            question,
-        })),
-        origin,
-        selected,
-        filter,
-        marked,
-        preparing: None,
-        library,
-    });
+    let page = Page::Editor(Box::new(Editor {
+        anchor,
+        value,
+        kind,
+        from_list,
+        error: None,
+        question,
+    }));
+    if let Some(panel) = &mut s.review.draft_panel {
+        panel.page = page;
+    } else {
+        s.review.draft_panel = Some(Panel {
+            page,
+            paused_editor: None,
+            origin: Origin::capture(s, tx),
+            selected: 0,
+            filter: None,
+            marked: Vec::new(),
+            preparing: None,
+            library: false,
+        });
+    }
     tx.focus_when_shown(INPUT, false);
 }
 
@@ -836,30 +834,57 @@ fn close(s: &mut State, tx: &mut Tx) {
     {
         return;
     }
-    let Some(panel) = s.review.draft_panel.take() else {
+    let Some(mut panel) = s.review.draft_panel.take() else {
         return;
     };
+    if matches!(panel.page, Page::List)
+        && let Some(mut editor) = panel.paused_editor.take()
+    {
+        editor.error = (s.command.review_drafts().0.len() >= MAX_DRAFTS).then_some(DRAFTS_FULL);
+        panel.page = Page::Editor(editor);
+        panel.library = false;
+        panel.selected = 0;
+        panel.filter = None;
+        s.review.draft_panel = Some(panel);
+        tx.focus_when_shown(INPUT, tx.by_keys());
+        return;
+    }
     let return_to_list = match &panel.page {
         Page::Editor(editor) => editor.from_list,
         Page::Move(_) | Page::Batch(_) => true,
         Page::List => false,
     };
     if return_to_list {
-        let selected = panel
+        panel.selected = panel
             .selected
             .min(listed_notes(s, &panel).count().saturating_sub(1));
-        s.review.draft_panel = Some(Panel {
-            page: Page::List,
-            origin: panel.origin,
-            selected,
-            filter: panel.filter,
-            marked: panel.marked,
-            preparing: None,
-            library: panel.library,
-        });
+        panel.page = Page::List;
+        s.review.draft_panel = Some(panel);
         tx.focus_when_shown(LIST, false);
     } else {
         panel.origin.restore(s, tx);
+    }
+}
+
+fn manage_capacity(s: &mut State, tx: &mut Tx) {
+    let Some(panel) = &mut s.review.draft_panel else {
+        return;
+    };
+    if panel.paused_editor.is_some()
+        || panel.preparing.is_some()
+        || !matches!(&panel.page, Page::Editor(editor)
+            if !editor.from_list && editor.error == Some(DRAFTS_FULL))
+    {
+        return;
+    }
+    if let Page::Editor(editor) = std::mem::replace(&mut panel.page, Page::List) {
+        panel.paused_editor = Some(editor);
+        panel.library = true;
+        panel.selected = 0;
+        panel.filter = None;
+        panel.marked.clear();
+        tx.scroll_to_instant(LIST, 0.0, 0.0);
+        tx.focus_when_shown(LIST, tx.by_keys());
     }
 }
 
@@ -950,7 +975,7 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
     } else if body.len() > MAX_BODY {
         Some("Use up to 4 KiB of text per draft.")
     } else if saved.get(anchor).is_none() && saved.0.len() >= MAX_DRAFTS {
-        Some("Draft limit reached. Copy your text, then free space in All review drafts.")
+        Some(DRAFTS_FULL)
     } else {
         None
     };
@@ -1693,7 +1718,9 @@ pub(crate) fn view(s: &State, height: f32) -> Option<El> {
     let preparing = panel.preparing.is_some();
     let (title, content, actions) = match &panel.page {
         Page::List => (
-            if panel.library {
+            if panel.paused_editor.is_some() {
+                "Make room for this draft"
+            } else if panel.library {
                 "All review drafts"
             } else {
                 "Review drafts"
@@ -1839,6 +1866,13 @@ pub(crate) fn view(s: &State, height: f32) -> Option<El> {
             let actions = row()
                 .gap(7.0)
                 .children(delete_button)
+                .children((*error == Some(DRAFTS_FULL)).then(|| {
+                    button(
+                        "review-draft-manage-capacity",
+                        "Manage saved drafts",
+                        manage_capacity,
+                    )
+                }))
                 .child(button("review-draft-cancel", "Cancel", close))
                 .child(
                     button("review-draft-save", "Save draft", save).shortcut_hint(

@@ -1408,6 +1408,8 @@ agent placement directly.
 Press **O** in the diff to open Patch options, or **Return** or **Space**
 on the button. Use **Up/Down** to choose a command and **Return** to run it.
 Use **Left/Right** within the Layout, File rail, and Agent choice rows.
+Press **/** to filter patch actions by name or shortcut. Use **Up/Down**
+and **Return** to choose a match. **Escape** returns to Patch options.
 **O** or **Escape** closes the menu and returns you to where you opened it.
 Click elsewhere or switch panes to close the menu.
 **Wrap lines** shows long lines within each column.
@@ -1510,6 +1512,10 @@ comment. **Command-Shift-O** opens the report outline. Filter by a heading
 or its parent, then use **Up/Down** and **Enter** to jump to a section.
 Reopening the outline on the same report page restores your filter and selection.
 **Open Review drafts** in the command palette also works from either view.
+**All review drafts** opens the saved notes for this profile. Choose a note
+and press **O** to open its source. Collie jumps to the saved code when it
+can verify the location. If the draft limit is reached, **Manage saved drafts**
+lets you copy or remove existing notes and then return to the one you were writing.
 **Go to quote** brings the original highlighted passage back into view in
 the patch or its report page. In split view, Collie scrolls the quoted line
 within its own column. Older drafts offer **Open report** to return to their

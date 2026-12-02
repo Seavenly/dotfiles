@@ -59,7 +59,7 @@ pub(super) fn toggle(s: &mut State, tx: &mut Tx) {
     let Some(panel) = &mut s.review.draft_panel else {
         return;
     };
-    if !matches!(panel.page, Page::List) || !has_review {
+    if !matches!(panel.page, Page::List) || !has_review || panel.paused_editor.is_some() {
         return;
     }
     panel.library = !panel.library;
@@ -69,7 +69,17 @@ pub(super) fn toggle(s: &mut State, tx: &mut Tx) {
     tx.focus_when_shown(LIST, tx.by_keys());
 }
 
+fn recovering_capacity(s: &State) -> bool {
+    s.review
+        .draft_panel
+        .as_ref()
+        .is_some_and(|panel| panel.paused_editor.is_some())
+}
+
 pub(super) fn source_action(s: &State, anchor: &Anchor) -> Option<&'static str> {
+    if recovering_capacity(s) {
+        return None;
+    }
     if s.review.open && matches_draft(s, anchor) && current_source(s, anchor) {
         return Some("Go to source");
     }
@@ -88,6 +98,9 @@ pub(super) fn source_action(s: &State, anchor: &Anchor) -> Option<&'static str> 
 }
 
 pub(super) fn open_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
+    if recovering_capacity(s) {
+        return;
+    }
     if s.review.open && matches_draft(s, anchor) && current_source(s, anchor) && jump(s, anchor, tx)
     {
         return;

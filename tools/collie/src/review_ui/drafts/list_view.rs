@@ -556,7 +556,8 @@ fn entry(
 }
 
 fn can_toggle_scope(s: &State, panel: &Panel) -> bool {
-    s.review.open
+    panel.paused_editor.is_none()
+        && s.review.open
         && s.review.draft_scope().is_some()
         && (panel.library || s.command.review_drafts().0.len() > count(s))
 }
@@ -622,7 +623,12 @@ pub(super) fn footer(s: &State, panel: &Panel) -> El {
             ),
         );
     }
-    actions.child(button("review-draft-close", "Done", close))
+    let title = if panel.paused_editor.is_some() {
+        "Back to draft"
+    } else {
+        "Done"
+    };
+    actions.child(button("review-draft-close", title, close))
 }
 
 pub(super) fn view(s: &State, panel: &Panel) -> El {
@@ -675,6 +681,12 @@ pub(super) fn view(s: &State, panel: &Panel) -> El {
         .w_full()
         .min_h(0.0)
         .shrink()
+        .children(panel.paused_editor.is_some().then(|| {
+            label("Edit a saved draft to remove it. Your new draft stays open.")
+                .wrap()
+                .px(14.0)
+                .pt(10.0)
+        }))
         .children(
             panel
                 .filter

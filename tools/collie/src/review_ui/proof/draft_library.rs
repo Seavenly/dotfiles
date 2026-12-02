@@ -90,27 +90,23 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.paste(CURRENT);
         tap(rt, "review-draft-save").context("Save from the current patch")
     };
-    new_draft(rt)?;
-    ensure!(showing(rt, "Draft limit reached") && rt.find("review-draft-input").is_some());
-    tap(rt, "review-draft-cancel")?;
     rt.update(crate::review_ui::drafts::list);
     step(rt);
     ensure!(
         rt.find("review-draft-row/0").is_none() && rt.find("review-draft-library-toggle").is_some()
     );
     key(rt, "a");
+    ensure!(showing(rt, "All review drafts") && rt.find("review-draft-row/0").is_some());
+    tap(rt, "review-draft-close")?;
+    new_draft(rt)?;
+    ensure!(showing(rt, "Draft limit reached") && rt.find("review-draft-input").is_some());
+    tap(rt, "review-draft-manage-capacity")
+        .context("Manage saved drafts without leaving the composition")?;
     filter(rt, "sample/alpha#2");
     let viewport = rt.window_viewport();
     rt.set_viewport((1040.0, 640.0), 1.0);
     laptop_scale(rt, true);
-    visible_controls(
-        rt,
-        &[
-            "review-draft-library-toggle",
-            "review-draft-copy-all",
-            "review-draft-close",
-        ],
-    )?;
+    visible_controls(rt, &["review-draft-copy-all", "review-draft-close"])?;
     screenshot(rt, &dir.join("review-draft-library-laptop.png"))?;
     laptop_scale(rt, false);
     rt.set_viewport(viewport, 1.0);
@@ -123,7 +119,11 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "review-draft-edit/0")?;
     tap(rt, "review-draft-delete")?;
     tap(rt, "review-draft-close")?;
-    new_draft(rt)?;
+    ensure!(
+        rt.find("review-draft-input").is_some(),
+        "Return to the same new draft"
+    );
+    tap(rt, "review-draft-save")?;
     ensure!(rt.find("review-draft-input").is_none());
     rt.update(|s, _| s.review.highlight = Some(line + 3));
     step(rt);
@@ -141,7 +141,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     screenshot(rt, &dir.join("review-draft-library-source.png"))?;
     rt.state.command.close_settings();
     println!(
-        "PASS the draft library opens from Command, safely edits and exports a detached note, opens an exact code source, and retains text when a source is missing"
+        "PASS the draft library opens from Command, safely edits and exports a detached note, opens exact code sources, and keeps a new draft while making room"
     );
     Ok(())
 }
