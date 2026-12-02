@@ -42,9 +42,11 @@ mod tests {
     use super::*;
 
     fn luminance(color: &str) -> f64 {
+        let (channels, rest) = color.as_bytes()[1..].as_chunks::<2>();
+        assert!(channels.len() == 3 && rest.is_empty());
         [0.2126, 0.7152, 0.0722]
             .into_iter()
-            .zip(color.as_bytes()[1..].chunks_exact(2))
+            .zip(channels)
             .map(|(weight, channel)| {
                 let value = u8::from_str_radix(std::str::from_utf8(channel).unwrap(), 16).unwrap();
                 let value = f64::from(value) / 255.0;
