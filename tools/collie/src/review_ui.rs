@@ -2914,10 +2914,21 @@ impl State {
         }
         let notice = self.notice.clone();
         self.sync_review_previews();
+        let picker_closed = self.review.show_agent_picker && self.review_companions().len() <= 1;
+        if picker_closed {
+            self.review.show_agent_picker = false;
+            if tx
+                .focused()
+                .is_some_and(|key| key.starts_with("review-agent/") || key == "review-switch-agent")
+                && !self.focus_review_agent(tx)
+            {
+                tx.focus_when_shown("review-queue-toggle", tx.by_keys());
+            }
+        }
         if let Some(at) = self.review.preview_requests.retry_at {
             tx.wake_after(at.saturating_duration_since(Instant::now()));
         }
-        self.notice != notice
+        picker_closed || self.notice != notice
     }
 
     pub(super) fn reset_review_routes(&mut self) {
@@ -3373,6 +3384,7 @@ fn agents(s: &State) -> El {
             s.hide_review(tx);
             s.open_terminal(&target, tx);
         })
+        .press_on_return()
         .h(27.0)
         .help("Open this agent in Command");
         let actions = row()
@@ -3392,6 +3404,8 @@ fn agents(s: &State) -> El {
                         }
                     },
                 )
+                .press_on_return()
+                .expanded(s.review.show_agent_picker)
                 .h(27.0)
             }))
             .children(if native_patch {

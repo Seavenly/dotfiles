@@ -4347,6 +4347,38 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     if let Some(question) = mode.strip_prefix("agent-auto:") {
         return prove_auto_agent_placement(rt, dir, question);
     }
+    if mode == "agent-switch" {
+        tap(rt, "show-review")?;
+        wait(rt, |s| {
+            s.review
+                .feed()
+                .pulls
+                .iter()
+                .any(|pull| pull.key == "sample/alpha#1")
+                && s.attention
+                    .agents
+                    .iter()
+                    .any(|agent| agent.title == "Codex fixture")
+        })?;
+        prove_switch_agents(rt, dir)?;
+        wait(rt, |s| s.review_agent_route().is_some())?;
+        let target = rt
+            .state
+            .review_agent_route()
+            .context("Review companion")?
+            .target
+            .clone();
+        crate::proof::return_on(rt, "review-open-agent")?;
+        wait(rt, |s| {
+            !s.review.open
+                && s.snapshot
+                    .frame
+                    .as_ref()
+                    .is_some_and(|frame| frame.target == target)
+        })?;
+        println!("PASS Return opens the exact companion in Command");
+        return Ok(());
+    }
     if let Some(mode) = mode.strip_prefix("agent-side:") {
         return prove_agent_side(rt, dir, mode);
     }
@@ -12795,6 +12827,8 @@ pub(crate) fn reopen_pending_agent(rt: &mut Runtime<State>, dir: &Path, raw: &st
 }
 
 fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    use crate::proof::focused;
+
     let candidate = |title| {
         rt.state
             .attention
@@ -12839,15 +12873,53 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     }
     wait(rt, |s| s.review_tuicr_visit().is_some())?;
     let diff = rt.state.review_tuicr_visit();
-    tap(rt, "review-switch-agent")?;
+    let initial_route = rt
+        .state
+        .review_agent_route()
+        .cloned()
+        .context("Claude route")?;
+    crate::proof::return_on(rt, "review-switch-agent")?;
     ensure!(
-        rt.elements()
-            .iter()
-            .any(|item| item.text.as_deref() == Some("Codex fixture") && item.visible[2] > 0.0),
-        "The switcher did not label the other live provider"
+        rt.elements().iter().any(|item| item.focused
+            && item
+                .key
+                .as_deref()
+                .is_some_and(|key| { key.starts_with("review-agent/") && key != claude_key })),
+        "Return must open the switcher on a different agent"
     );
+    let focus_choice = |rt: &mut Runtime<State>, key: &str| -> Result<()> {
+        let count = rt.state.review_companions().len();
+        rt.key(Key::Home.into());
+        step(rt);
+        for _ in 0..count {
+            if focused(rt, key) {
+                return Ok(());
+            }
+            rt.key(Key::Down.into());
+            step(rt);
+        }
+        anyhow::bail!("Arrow navigation did not focus {key}")
+    };
+    focus_choice(rt, &claude_key)?;
+    focus_choice(rt, &codex_key)?;
+    ensure!(
+        rt.state.review_agent_route() == Some(&initial_route)
+            && rt.state.review_tuicr_visit() == diff,
+        "Moving focus must keep the same active terminal"
+    );
+    crate::proof::visible_controls(rt, &[&codex_key])?;
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.find("review-agent-choices").is_none()
+            && focused(rt, &super::agent::input_key(&initial_route))
+            && rt.state.review_tuicr_visit() == diff,
+        "Escape must put typing focus back in the exact companion"
+    );
+    crate::proof::return_on(rt, "review-switch-agent")?;
+    focus_choice(rt, &codex_key)?;
     screenshot(rt, &dir.join("review-switch-agent.png"))?;
-    tap(rt, &codex_key)?;
+    rt.key(Key::Enter.into());
     wait(rt, |s| {
         preview_contains(&s.snapshot.review.agent, "CODEX_REVIEW_AGENT")
     })?;
@@ -12918,6 +12990,14 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         .review_agent_route()
         .context("Codex route before unlink")?
         .clone();
+    let one_remaining = rt.state.review_companions().len() == 2;
+    if one_remaining {
+        crate::proof::return_on(rt, "review-switch-agent")?;
+        ensure!(
+            focused(rt, &claude_key),
+            "The chooser should focus the other provider"
+        );
+    }
     set_link(rt, true)?;
     wait(rt, |s| !linked(s))?;
     ensure!(
@@ -12935,6 +13015,22 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 .all(|agent| agent.target() != &codex.target),
         "Unlinking the visible agent must immediately remove its Review terminal",
     );
+    if one_remaining {
+        wait(rt, |s| {
+            s.review_agent_route()
+                .is_some_and(|route| route.target == claude.target)
+        })?;
+        let current = rt
+            .state
+            .review_agent_route()
+            .context("Remaining Claude route")?;
+        ensure!(
+            !rt.state.review.show_agent_picker
+                && rt.find("review-agent-choices").is_none()
+                && focused(rt, &super::agent::input_key(current)),
+            "Closing a chooser whose other agent was unlinked should restore the remaining terminal"
+        );
+    }
     rt.update(|s, _| {
         s.send(collie::worker::Command::ReviewAgentInput(
             previous.clone(),

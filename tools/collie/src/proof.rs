@@ -36,7 +36,7 @@ pub(super) fn step(rt: &mut Runtime<State>) {
     rt.frame(1.0 / 60.0);
 }
 
-fn focused(rt: &Runtime<State>, key: &str) -> bool {
+pub(super) fn focused(rt: &Runtime<State>, key: &str) -> bool {
     rt.elements()
         .iter()
         .any(|node| node.focused && node.key.as_deref() == Some(key))

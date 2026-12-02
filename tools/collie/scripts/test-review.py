@@ -1552,6 +1552,11 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                        env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF=f"agent-auto:{question}"),
                        check=True, timeout=35)
         return
+    if os.environ.get("COLLIE_TEST_REVIEW_AGENT_SWITCH"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
+        subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="agent-switch"))
+        return
     if os.environ.get("COLLIE_TEST_REVIEW_AGENT_SIDE"):
         proof_env.pop("COLLIE_REVIEW_PROOF")
         if sys.platform == "darwin":

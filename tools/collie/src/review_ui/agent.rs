@@ -125,6 +125,9 @@ pub(super) fn focus_choices(s: &State, tx: &mut Tx) {
 pub(super) fn choices(candidates: &[Companion<'_>], current: Option<Companion<'_>>) -> El {
     col()
         .key("review-agent-choices")
+        .role("listbox")
+        .label("Linked agents")
+        .focus_group()
         .w_full()
         .min_h(0.0)
         .max_h(124.0)
@@ -150,6 +153,9 @@ pub(super) fn choices(candidates: &[Companion<'_>], current: Option<Companion<'_
             chip(&candidate.choice_key(), &title, active, move |s, tx| {
                 s.pick_review_agent(&target, tx);
             })
+            .role("option")
+            .focus_selected(active)
+            .focus_ring(1.0, -1.0, color(theme::LINK))
             .w_full()
             .help(title)
         }))
