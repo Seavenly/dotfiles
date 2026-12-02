@@ -4383,19 +4383,23 @@ fn prove_split_takeover(
 
 fn assert_active_pane_caret(rt: &Runtime<State>, active: &str) -> Result<()> {
     let active = format!("split-pane/{active}");
-    let shapes: Vec<_> = rt
-        .elements()
-        .into_iter()
+    let elements = rt.elements();
+    let pane = elements
+        .iter()
+        .find(|node| node.key.as_deref() == Some(&active) && !node.exiting)
+        .with_context(|| format!("Cannot find active pane {active}"))?;
+    let shapes: Vec<_> = elements
+        .iter()
         .filter(|node| {
             node.key.as_deref() == Some("terminal-cursor-shape")
                 && !node.exiting
                 && node.visible[2] > 0.0
                 && node.visible[3] > 0.0
         })
-        .map(|node| node.path)
+        .map(|node| node.path.as_str())
         .collect();
     ensure!(
-        matches!(shapes.as_slice(), [path] if path.contains(&active)),
+        matches!(shapes.as_slice(), [path] if path.strip_prefix(&pane.path).is_some_and(|rest| rest.starts_with('/'))),
         "Only the input pane {active} should show a caret, found {shapes:?}"
     );
     Ok(())
@@ -5066,10 +5070,20 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
         step(rt);
     }
     tap_terminal_action(rt, "close-terminal")?;
+    let expected_prompt = if rt.state.native_close_available() {
+        "Close this pane?"
+    } else {
+        "Close this pane and its running process?"
+    };
     ensure!(
-        rt.elements().iter().any(|item| {
-            item.text.as_deref() == Some("Close this pane and its running process?")
-        }),
+        rt.state
+            .confirm_close
+            .as_ref()
+            .is_some_and(|confirm| confirm.target == added)
+            && rt
+                .elements()
+                .iter()
+                .any(|item| item.text.as_deref() == Some(expected_prompt)),
         "The close confirmation should identify the selected split pane."
     );
     tap(rt, "cancel-close")?;
