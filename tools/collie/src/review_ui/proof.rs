@@ -5887,14 +5887,16 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
         .review_agent_route()
         .cloned()
         .context("Automatic agent layout must retain its target")?;
-    let grid = rt
-        .state
-        .snapshot
-        .review
-        .agent
-        .as_ref()
-        .and_then(|frame| frame.as_ref().ok())
-        .map(|frame| (frame.columns, frame.height()));
+    let observed_grid = |s: &State| {
+        s.snapshot.review.agent.as_ref().and_then(|frame| {
+            let frame = frame.as_ref().ok()?;
+            Some((frame.columns, frame.height()))
+        })
+    };
+    wait(rt, |s| {
+        s.review.agent_size.is_some() && observed_grid(s) == s.review.agent_size
+    })?;
+    let original_grid = observed_grid(&rt.state);
     let anchor = rt.state.review.highlight;
     tap_patch_option(rt, "diff-files-hidden")?;
     wait(rt, agent_beside_patch)?;
@@ -5928,18 +5930,15 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
     ensure!(
         rt.state.command.review_agent_placement() == AgentPlacement::Auto
             && rt.state.review_agent_route() == Some(&route)
-            && rt.state.review.highlight == anchor
-            && rt
-                .state
-                .snapshot
-                .review
-                .agent
-                .as_ref()
-                .and_then(|frame| frame.as_ref().ok())
-                .map(|frame| (frame.columns, frame.height()))
-                == grid,
-        "Automatic layout, explicit placement, and window resizes should preserve the anchor, route and Rex grid",
+            && rt.state.review.highlight == anchor,
+        "Changing agent placement should preserve the exact route and selected line",
     );
+    wait(rt, |s| {
+        s.review.agent_size.is_some()
+            && observed_grid(s) == s.review.agent_size
+            && observed_grid(s) != original_grid
+    })
+    .context("Rex grid should settle at the fitted terminal size")?;
     screenshot(rt, &dir.join("review-agent-auto-wide.png"))?;
     let divider = rt
         .find("resize-review-native-agent")
@@ -5961,7 +5960,7 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
         preview_contains(&s.snapshot.review.agent, "AUTO_LAYOUT_READS_SAME_AGENT")
     })?;
     println!(
-        "PASS automatic patch companion placement, both overrides, exact linked input, and stable Rex sizing"
+        "PASS automatic patch companion placement, both overrides, exact linked input, and fitted Rex sizing"
     );
     Ok(())
 }
