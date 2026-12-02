@@ -827,7 +827,7 @@ fn step_row(dialog: &Dialog, step: &Step, index: usize, online: bool) -> El {
     element
 }
 
-pub(super) fn view(s: &State) -> Option<El> {
+pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     let dialog = s.task_cleanup.as_ref()?;
     let history = matches!(dialog.phase, Phase::History(_));
     let archived = dialog.address.archived_at.is_some();
@@ -984,8 +984,8 @@ pub(super) fn view(s: &State) -> Option<El> {
                         restore_focus,
                     )
                     .on_key(key)
-                    .w(560.0)
-                    .max_h(432.0)
+                    .w((width - 28.0).clamp(0.0, 560.0))
+                    .max_h((height - 28.0).clamp(0.0, 432.0))
                     .min_h(0.0)
                     .radius(9.0)
                     .border(1.0, color(theme::BORDER))
@@ -997,6 +997,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                             .key(LIST)
                             .w_full()
                             .min_h(0.0)
+                            .shrink()
                             .max_h(300.0)
                             .scroll(ScrollSpec {
                                 stick_bottom: false,

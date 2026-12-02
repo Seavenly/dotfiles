@@ -103,6 +103,27 @@ struct Fixture {
     confirmations: Vec<usize>,
 }
 
+fn controls_fit_window(rt: &Runtime<State>, keys: &[&str]) -> Result<()> {
+    let (width, height) = rt.window_viewport();
+    let (width, height) = (width / rt.zoom(), height / rt.zoom());
+    let elements = rt.elements();
+    for key in keys {
+        let rect = elements
+            .iter()
+            .find(|node| node.key.as_deref() == Some(key))
+            .with_context(|| format!("Missing compact control {key}"))?
+            .rect;
+        ensure!(
+            rect[0] >= 0.0
+                && rect[1] >= 0.0
+                && rect[0] + rect[2] <= width
+                && rect[1] + rect[3] <= height,
+            "{key} is clipped: {rect:?} outside {width}×{height}"
+        );
+    }
+    visible_controls(rt, keys)
+}
+
 pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {
     let Fixture {
         target,
@@ -180,6 +201,26 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     };
     open(rt)?;
     screenshot(rt, &dir.join("cleanup-preview.png"))?;
+    let full = rt.window_viewport();
+    rt.set_viewport((510.0, 430.0), 1.0);
+    for _ in 0..4 {
+        step(rt);
+    }
+    screenshot(rt, &dir.join("cleanup-preview-compact.png"))?;
+    let actions = ["cleanup-dialog", "cleanup-cancel", "cleanup-confirm"];
+    controls_fit_window(rt, &actions)?;
+    rt.update(|_, tx| tx.scroll_into_view_in("cleanup-steps", "cleanup-step/4"));
+    for _ in 0..4 {
+        step(rt);
+    }
+    controls_fit_window(rt, &actions)?;
+    visible_controls(rt, &["cleanup-step/4"])?;
+    screenshot(rt, &dir.join("cleanup-preview-compact-bottom.png"))?;
+    rt.update(|_, tx| tx.scroll_to_instant("cleanup-steps", 0.0, 0.0));
+    rt.set_viewport(full, 1.0);
+    for _ in 0..4 {
+        step(rt);
+    }
     ensure!(
         rt.find("cleanup-step/4").is_some(),
         "The five scoped steps should be listed."

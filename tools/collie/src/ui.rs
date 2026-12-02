@@ -851,7 +851,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::wait_editor_ui::view(s, width, height))
         .children(crate::command_ui::shortcuts::view(s, cx))
         .children(crate::connection_ui::dialog(s, height))
-        .children(crate::task_cleanup_ui::view(s))
+        .children(crate::task_cleanup_ui::view(s, width, height))
         .children(crate::archive_retention_ui::view(s));
     #[cfg(target_os = "macos")]
     let view = view.children(crate::local_html::cover_watch(s));
