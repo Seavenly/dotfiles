@@ -691,17 +691,7 @@ fn work_column(
         );
     }
     let terminal = crate::command_ui::split::layout(s, catalog, crate::terminal::view(s));
-    center = center.child(terminal).child(terminal_footer(s));
-    if !s.notice.is_empty() {
-        center = center.child(
-            text(&s.notice)
-                .font(font(12.0, 400.0))
-                .color(color("#f0c77c"))
-                .padding(12.0),
-        );
-    }
-
-    center
+    center.child(terminal).child(terminal_footer(s))
 }
 
 fn terminal_footer(s: &State) -> El {
@@ -826,6 +816,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::notifications::center(s, height))
         .children(
             crate::command_ui::split::layers::restoring(s)
+                .or_else(|| crate::command_ui::navigation::notice(s))
                 .or_else(|| crate::command_ui::navigation::feedback(s))
                 .or_else(|| {
                     crate::terminal::clipboard_image::uploading_here(s).then(|| {

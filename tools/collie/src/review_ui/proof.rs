@@ -4826,6 +4826,7 @@ fn prove_route_pressure(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(
         rt.state.review.selection_key() == Some("sample/alpha#2")
             && rt.state.notice.starts_with("Action was not sent")
+            && rt.find("collie-notice").is_some()
             && rt.state.review_agent_route().is_none(),
         "Switching PRs while Rex is full should make the old visit inaccessible immediately"
     );

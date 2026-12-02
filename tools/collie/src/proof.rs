@@ -1366,6 +1366,28 @@ fn prove_terminal_resize_retry(rt: &mut Runtime<State>, dir: &Path) -> Result<()
         rt.state.terminal_interaction_revision == input + 64,
         "Fill the ordered command queue with actual key actions"
     );
+    let viewport = rt
+        .presented("terminal")
+        .context("Live terminal before feedback")?
+        .0;
+    rt.key(Key::Text("x".into()).into());
+    for _ in 0..4 {
+        step(rt);
+    }
+    ensure!(
+        rt.state.terminal_interaction_revision == input + 64
+            && rt.elements().iter().any(|element| element
+                .text
+                .as_ref()
+                .is_some_and(|text| text.starts_with("Action was not sent"))),
+        "The rejected key should leave the accepted count alone and show the failure"
+    );
+    screenshot(rt, &dir.join("terminal-queue-full.png"))?;
+    ensure!(
+        rt.presented("terminal")
+            .is_some_and(|(rect, _)| rect == viewport),
+        "Reporting a queue failure should keep the terminal viewport in place"
+    );
     rt.set_viewport((1120.0, 710.0), 1.0);
     for _ in 0..5 {
         step(rt);

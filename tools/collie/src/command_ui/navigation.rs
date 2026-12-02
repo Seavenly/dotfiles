@@ -231,8 +231,28 @@ pub(crate) fn feedback(s: &State) -> Option<El> {
 }
 
 pub(crate) fn overlay_message(message: &str) -> El {
+    status_overlay(
+        "navigation-feedback-overlay",
+        "navigation-feedback",
+        message,
+        theme::MUTED,
+    )
+}
+
+pub(crate) fn notice(s: &State) -> Option<El> {
+    (!s.notice.is_empty()).then(|| {
+        status_overlay(
+            "collie-notice-overlay",
+            "collie-notice",
+            &s.notice,
+            theme::WORKING,
+        )
+    })
+}
+
+fn status_overlay(key: &str, text_key: &str, message: &str, tone: &str) -> El {
     row()
-        .key("navigation-feedback-overlay")
+        .key(key)
         .anchored("app-header", Side::Bottom, Align::Center, 6.0)
         .max_w(420.0)
         .px(10.0)
@@ -242,7 +262,8 @@ pub(crate) fn overlay_message(message: &str) -> El {
         .fill(color(theme::PANEL))
         .child(
             label(message)
-                .key("navigation-feedback")
+                .key(text_key)
+                .color(color(tone))
                 .role("status")
                 .min_w(0.0)
                 .help_when_truncated(message)
