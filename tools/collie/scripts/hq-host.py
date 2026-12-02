@@ -564,37 +564,56 @@ def begin_agent_turn(db, provider, conversation, address, turn=None):
     return started
 
 
+def reply_question_fingerprint(ref, text):
+    key = f"#{ref}" if ref else " ".join(text.split())[:300].rstrip()
+    return hashlib.sha256(key.casefold().encode()).hexdigest()
+
+
 def finish_agent_turn(db, provider, conversation, address, *, interrupted, turn=None, reply=None,
                       transcript=None):
     revision = hq_activity.finished(db, provider, conversation, address, interrupted=interrupted,
                                     turn=turn, reply=reply)
     if revision is not None:
-        # The cards found in the reply's text show at once; a turn brief, when one is
-        # configured, replaces them with what a small model reads in the session.
+        # Show questions from the reply immediately. A turn brief can enrich them later.
         hq_turn_briefs.request(db, provider, conversation, address, revision, transcript)
         prefix = f"reply:{provider}:{conversation}:{revision}:"
         for ask in hq_activity.reply_questions(reply):
-            fingerprint = hashlib.sha256((f"#{ask.ref}" if ask.ref else ask.text).casefold().encode()).hexdigest()
+            fingerprint = reply_question_fingerprint(ask.ref, ask.text)
             details = {"context": "", "groups": [], "recommendation": ask.recommendation} if ask.recommendation else None
             question(db, ask.body, prefix + fingerprint, kind="reply", details=details, notify=True,
-                     hook_owner=(provider, conversation))
+                     hook_owner=(provider, conversation), address=address)
 
 
 def land_turn_brief(db, job, brief):
-    """Replace a turn's reply cards with its brief's asks."""
-    address = (job["session"], job["block"])
+    """Enrich the turn's questions while preserving their IDs and dispositions."""
+    hq_task_attention.lock(db)
+    agent = db.execute("""
+        SELECT session, block FROM agent_sessions
+        WHERE id = ? AND provider = ? AND agent_id = ? AND archived_at IS NULL
+    """, (job["agent"], job["provider"], job["conversation"])).fetchone()
+    if agent is None:
+        return
+    address = (agent["session"], agent["block"])
+    if hq_task_attention.owner_id(db, address) != job["agent"]:
+        return
     prefix = f"reply:{job['provider']}:{job['conversation']}:{job['revision']}:"
-    shown = db.execute("""
-        SELECT count(*) AS n FROM hook_questions WHERE session = ? AND block = ?
-            AND substr(event_key, 1, ?) = ? AND resolved IS NULL
-    """, (*address, len(prefix), prefix)).fetchone()["n"]
-    resolve_prompts(db, address, prefix)
+    known = {row["event_key"][len(prefix):]: row["id"] for row in db.execute("""
+        SELECT id, event_key FROM questions
+        WHERE agent = ? AND substr(event_key, 1, ?) = ?
+    """, (job["agent"], len(prefix), prefix))}
     for ask in brief["asks"]:
         body, details = hq_turn_briefs.card(ask)
-        fingerprint = hashlib.sha256((f"#{ask['ref']}" if ask["ref"] else body).casefold().encode()).hexdigest()
-        # The reply's own cards already alerted; a brief that finds asks they missed does.
-        question(db, body, f"{prefix}brief:{fingerprint}", kind="reply", details=details,
-                 notify=shown == 0, hook_owner=(job["provider"], job["conversation"]), address=address)
+        fingerprint = reply_question_fingerprint(ask["ref"], ask["question"])
+        if identifier := known.get(fingerprint) or known.get(f"brief:{fingerprint}"):
+            db.execute("UPDATE questions SET body = ? WHERE id = ?", (body, identifier))
+            db.execute("""
+                INSERT INTO question_details (question, value) VALUES (?, ?)
+                ON CONFLICT(question) DO UPDATE SET value = excluded.value
+            """, (identifier, json.dumps(details, ensure_ascii=False)))
+        else:
+            key = f"brief:{fingerprint}"
+            known[key] = question(db, body, prefix + key, kind="reply", details=details,
+                                  notify=True, address=address)
 
 
 def claude_hook(db):

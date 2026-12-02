@@ -59,5 +59,58 @@ def main():
         print("PASS dismissing a reply's notification dismisses each of its questions, and only those")
 
 
+def verify_brief_enrichment():
+    job = dict(agent=AGENT, provider="claude", conversation="conversation-1",
+               session=ADDRESS[0], block=ADDRESS[1])
+    with tempfile.TemporaryDirectory() as directory, host["open_db"](Path(directory)) as db:
+        db.execute("""
+            INSERT INTO agent_sessions (id, provider, agent_id, session, block, cwd, title)
+            VALUES (?, 'claude', 'conversation-1', ?, ?, '/work/app', 'Cache expiry')
+        """, (AGENT, *ADDRESS))
+        for revision, disposition in enumerate(("open", "resolved", "dismissed"), 1):
+            job["revision"] = revision
+            db.execute("""
+                INSERT INTO agent_activity (agent, phase, revision) VALUES (?, 'working', ?)
+                ON CONFLICT(agent) DO UPDATE SET phase = excluded.phase, revision = excluded.revision
+            """, (AGENT, revision - 1))
+            host["finish_agent_turn"](db, "claude", "conversation-1", ADDRESS, interrupted=False,
+                                      reply="❓ Q1: Keep the old key format?")
+            original = db.execute("SELECT id FROM questions ORDER BY rowid DESC LIMIT 1").fetchone()["id"]
+            if disposition == "resolved":
+                db.execute("UPDATE questions SET resolved = 1 WHERE id = ?", (original,))
+            elif disposition == "dismissed":
+                hq_notifications.dismiss(db, original)
+            ask = dict(ref="q1", question="Keep the existing key format?", context="Migration risk.",
+                       options=[], recommended="")
+            brief = {"asks": [ask]}
+            host["land_turn_brief"](db, job, brief)
+            row = db.execute("""
+                SELECT q.body, q.resolved, d.value AS details, n.dismissed FROM questions q
+                JOIN question_notices n ON n.question = q.id
+                LEFT JOIN question_details d ON d.question = q.id WHERE q.id = ?
+            """, (original,)).fetchone()
+            assert row["body"] == "q1: Keep the existing key format?", dict(row)
+            assert "Migration risk." in row["details"], dict(row)
+            assert (row["resolved"] is not None) == (disposition == "resolved"), dict(row)
+            assert (row["dismissed"] is not None) == (disposition == "dismissed"), dict(row)
+            prefix = f"reply:claude:conversation-1:{revision}:"
+            assert db.execute("SELECT count(*) FROM questions WHERE event_key LIKE ?", (prefix + "%",)).fetchone()[0] == 1
+            if disposition == "open":
+                assert any(alert["question"] == original and alert["dismissed"] is None
+                           for alert in agent_alerts(db))
+                missing = dict(ask, ref="Q2", question="Can we delete the fallback?")
+                host["land_turn_brief"](db, job, {"asks": [missing]})
+                host["land_turn_brief"](db, job, {"asks": [missing]})
+                notice = db.execute("""
+                    SELECT q.resolved, n.dismissed FROM questions q JOIN question_notices n ON n.question = q.id
+                    WHERE q.event_key LIKE ? AND q.id != ?
+                """, (prefix + "%", original)).fetchall()
+                assert [tuple(item) for item in notice] == [(None, None)], notice
+                assert db.execute("SELECT resolved FROM questions WHERE id = ?",
+                                  (original,)).fetchone()[0] is None
+    print("PASS turn brief enrichment retains the original card, notice and disposition and alerts for new asks")
+
+
 if __name__ == "__main__":
     main()
+    verify_brief_enrichment()
