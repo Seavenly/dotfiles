@@ -184,3 +184,180 @@ pub(super) fn competing_tab_move(
     );
     Ok(())
 }
+
+/// Agent rows shown in the Agents list, top to bottom.
+fn agent_rows(rt: &Runtime<State>) -> Vec<(String, f32)> {
+    let mut rows: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter(|node| node.path.contains("/command-agents-scroll/") && node.visible[3] > 10.0)
+        .filter_map(|node| {
+            node.key
+                .filter(|key| key.starts_with("block/"))
+                .map(|key| (key, node.rect[1]))
+        })
+        .collect();
+    rows.sort_by(|a, b| a.1.total_cmp(&b.1));
+    rows
+}
+
+/// What a task row says about its task: every keyed part of it but its shortcut number
+/// and pin, which pinning is meant to change.
+fn row_state(rt: &Runtime<State>, block: &str) -> Vec<(String, Option<String>)> {
+    let suffix = format!("/{block}");
+    let mut parts: Vec<_> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|node| {
+            let key = node.key?;
+            (key.ends_with(&suffix)
+                && !["task-number/", "compact-task-number/", "task-pin/"]
+                    .iter()
+                    .any(|prefix| key.starts_with(prefix)))
+            .then_some((key, node.text))
+        })
+        .collect();
+    parts.sort();
+    parts
+}
+
+/// Pins the lowest agent row with Shift-P and unpins it from its right-click menu. Pinned
+/// leads the list and takes shortcut 1 while the row keeps its state mark and line; in a
+/// space the pinned row leads that space and shows its pin.
+pub(super) fn pins(rt: &mut Runtime<State>, dir: &Path, compact: bool) -> Result<()> {
+    let before = agent_rows(rt);
+    let [_, .., (row, _)] = before.as_slice() else {
+        anyhow::bail!("Two visible agent rows are needed to verify pinning");
+    };
+    let row = row.clone();
+    let block = row.strip_prefix("block/").unwrap_or_default().to_owned();
+    let state = row_state(rt, &block);
+    let live = rt.state.snapshot.selected.clone();
+    let shift_p = rune::KeyEvent {
+        key: Key::Text("P".into()),
+        mods: rune::Mods {
+            shift: true,
+            ..Default::default()
+        },
+    };
+    rt.update(|_, tx| tx.focus(&row, true));
+    step(rt);
+    rt.key(shift_p.clone());
+    step(rt);
+    let number = if compact {
+        "compact-task-number/"
+    } else {
+        "task-number/"
+    };
+    let shows = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|node| node.key.as_deref() == Some(key))
+    };
+    ensure!(
+        agent_rows(rt).first().map(|(key, _)| key) == Some(&row),
+        "Shift-P did not move the focused agent to the top of Agents"
+    );
+    ensure!(
+        shows(rt, &format!("{number}{block}")).and_then(|node| node.text) == Some("1".into()),
+        "The pinned agent should take shortcut 1"
+    );
+    let label = if compact {
+        format!("task-pin/{block}")
+    } else {
+        "agent-group/Pinned".into()
+    };
+    ensure!(
+        shows(rt, &label).is_some(),
+        "The pinned agent should be marked as pinned ({label})"
+    );
+    ensure!(
+        row_state(rt, &block) == state,
+        "Pinning changed what the agent row says about its state"
+    );
+    ensure!(
+        shows(rt, &row).is_some_and(|node| node.focused) && rt.state.snapshot.selected == live,
+        "Pinning lost the sidebar focus or switched terminals"
+    );
+    let name = if compact { "compact" } else { "full" };
+    screenshot(rt, &dir.join(format!("command-pinned-{name}.png")))?;
+    if !compact {
+        rt.key(Key::Text("v".into()).into());
+        step(rt);
+        // By space, a pinned task leads its own space: pin the last agent of a space
+        // with several, beside the one already pinned.
+        let space_of = |rt: &Runtime<State>, key: &str| {
+            let block = key.strip_prefix("block/")?;
+            rt.state
+                .snapshot
+                .sessions
+                .iter()
+                .find(|space| space.blocks.iter().any(|item| item.block_id == block))
+                .map(|space| space.session_id.clone())
+        };
+        let in_space = |rt: &Runtime<State>, session: &str| -> Vec<String> {
+            agent_rows(rt)
+                .into_iter()
+                .map(|(key, _)| key)
+                .filter(|key| space_of(rt, key).as_deref() == Some(session))
+                .collect()
+        };
+        let rows = agent_rows(rt);
+        let (session, shared) = rows
+            .iter()
+            .filter_map(|(key, _)| space_of(rt, key))
+            .find_map(|session| {
+                let keys = in_space(rt, &session);
+                (keys.len() > 1).then_some((session, keys))
+            })
+            .context("A space with two agents")?;
+        let last = shared.last().cloned().unwrap_or_default();
+        let last_block = last.strip_prefix("block/").unwrap_or_default().to_owned();
+        let last_state = row_state(rt, &last_block);
+        rt.update(|_, tx| tx.focus(&last, true));
+        step(rt);
+        rt.key(shift_p.clone());
+        step(rt);
+        ensure!(
+            in_space(rt, &session).first() == Some(&last)
+                && shows(rt, &format!("task-pin/{last_block}")).is_some()
+                && shows(rt, &format!("task-pin/{block}")).is_some()
+                && row_state(rt, &last_block) == last_state,
+            "By space, a pinned agent should lead its space in its own state and show its pin"
+        );
+        screenshot(rt, &dir.join("command-pinned-by-space.png"))?;
+        rt.key(shift_p.clone());
+        step(rt);
+        ensure!(
+            in_space(rt, &session) == shared,
+            "Shift-P did not unpin the agent back to its place in its space"
+        );
+        rt.key(Key::Text("v".into()).into());
+        step(rt);
+    }
+    let (x, y) = rt.find(&row).context("Pinned agent row")?;
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    step(rt);
+    rt.resolve_popup(Some("unpin-task"))?;
+    step(rt);
+    ensure!(
+        agent_rows(rt)
+            .iter()
+            .map(|(key, _)| key)
+            .eq(before.iter().map(|(key, _)| key))
+            && shows(rt, "agent-group/Pinned").is_none()
+            && shows(rt, &format!("task-pin/{block}")).is_none()
+            && rt.state.snapshot.selected == live,
+        "Unpin did not return the agent to its place in Agents"
+    );
+    println!(
+        "PASS a pinned agent leads {} in its own state and unpins from its menu",
+        if compact {
+            "the compact rail"
+        } else {
+            "Agents and its space"
+        }
+    );
+    Ok(())
+}

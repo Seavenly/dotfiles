@@ -175,6 +175,12 @@ fn command(id: &'static str, title: &'static str, terms: &'static str, run: Hand
     }
 }
 
+fn toggle_current_pin(s: &mut State, tx: &mut Tx) {
+    if let Some(target) = s.snapshot.selected.clone() {
+        super::order::toggle_pinned(s, &target.block, tx);
+    }
+}
+
 fn available(s: &State, visit: &Visit) -> Vec<Command> {
     use crate::review_ui::{drafts, patch_toolbar};
     use pane_sizes::Pane;
@@ -329,6 +335,29 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
                 navigation::step_agent(s, true, Some(Group::NeedsYou), tx);
             },
         ));
+    }
+    if terminal_commands
+        && shell
+        && let Some(pinned) = super::Catalog::new(s)
+            .all()
+            .find(|tab| tab.group.is_some() && tab.is_current(s))
+            .map(|tab| tab.pinned(s))
+    {
+        commands.push(if pinned {
+            command(
+                "unpin-task",
+                "Unpin this task",
+                "agents sidebar pinned top",
+                toggle_current_pin,
+            )
+        } else {
+            command(
+                "pin-task",
+                "Pin this task to the top",
+                "agents sidebar pinned top keep",
+                toggle_current_pin,
+            )
+        });
     }
     if s.epic.open && !s.show_notifications {
         let (index_key, index_title) = crate::epic_ui::panel_index_action(s);

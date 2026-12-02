@@ -180,6 +180,9 @@ pub(super) struct Preferences {
     pub spaces_collapsed: bool,
     pub folded_spaces: BTreeSet<String>,
     pub task_order: Vec<String>,
+    /// Agent tasks kept in Pinned at the top of Agents, by the ids `task_order` uses.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pinned_tasks: Vec<String>,
     pub last_target: Option<Target>,
     pub pinned_terminal: Option<Target>,
     pub repo_sessions: BTreeMap<String, String>,
@@ -242,6 +245,7 @@ impl Default for Preferences {
             spaces_collapsed: false,
             folded_spaces: BTreeSet::new(),
             task_order: Vec::new(),
+            pinned_tasks: Vec::new(),
             last_target: None,
             pinned_terminal: None,
             repo_sessions: BTreeMap::new(),

@@ -5,7 +5,7 @@ use collie::{
     backend::Target,
     hq::{Provider, Question, Wait},
 };
-use rune::{Color, El, Key, col, el, row, text};
+use rune::{Color, El, Key, PopupItem, PopupMenu, col, el, row, text};
 
 use super::{Background, Group, LinkedPulls, Tab, navigation, order, sidebar};
 use crate::{
@@ -170,6 +170,48 @@ static LINK_ICON: rune::Icon = rune::Icon {
     view: 24.0,
     body: r#"<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
+
+/// A pushpin, drawn as Lucide's `pin` (ISC license), on a pinned task's row.
+static PIN_ICON: rune::Icon = rune::Icon {
+    name: "collie-task-pin",
+    view: 24.0,
+    body: r#"<path d="M12 17v5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+
+/// The pin on a pinned task's row where no Pinned heading names it: in a space, or on
+/// the compact rail. It sits beside the title, so the state mark keeps saying what the
+/// task is doing.
+fn pin_cue(s: &State, tab: &Tab<'_>, headed: bool, size: f32) -> Option<El> {
+    let unheaded = !headed || s.command.preferences.by_space;
+    (unheaded && tab.pinned(s)).then(|| {
+        rune::icon(&PIN_ICON, size)
+            .key(format!("task-pin/{}", tab.block.block_id))
+            .color(color(theme::MUTED))
+            .help("Pinned")
+    })
+}
+
+/// A task row's right-click menu: pin it to the top of Agents, or unpin it.
+fn bind_pin_menu(card: El, s: &State, tab: &Tab<'_>) -> El {
+    if tab.group.is_none() {
+        return card;
+    }
+    let block = tab.block.block_id.clone();
+    let pinned = tab.pinned(s);
+    card.on_secondary_press(move |_: &mut State, press, tx| {
+        let menu = PopupMenu::new().item(if pinned {
+            PopupItem::new("unpin-task", "Unpin")
+        } else {
+            PopupItem::new("pin-task", "Pin to top")
+        });
+        let block = block.clone();
+        tx.popup_menu(menu, press, move |s: &mut State, item, tx| match item {
+            Some("pin-task") => order::set_pinned(s, &block, true, tx),
+            Some("unpin-task") => order::set_pinned(s, &block, false, tx),
+            _ => (),
+        });
+    })
+}
 
 /// The link a wait is on and its name: the one it keeps, else a kept link its note names.
 fn wait_link<'a>(s: &'a State, tab: &Tab<'_>, wait: &'a Wait) -> Option<(&'a str, &'a str)> {
@@ -529,6 +571,7 @@ pub(super) fn compact(
                         .min_w(0.0)
                         .truncate(),
                 )
+                .children(pin_cue(s, tab, false, pt(9.0)))
                 .children(cue)
                 .children(shortcut.map(|number| {
                     text(number.to_string())
@@ -571,7 +614,7 @@ pub(super) fn compact(
         let source = tab.block.block_id.clone();
         card = card.on_key(move |s, key, tx| order::key(s, &source, &peers, key, tx));
     }
-    card
+    bind_pin_menu(card, s, tab)
 }
 
 pub(super) fn view(
@@ -771,6 +814,7 @@ pub(super) fn view(
             .child(column(NUMBER_WIDTH, shortcut.map(number)).pr(NUMBER_GAP))
             .children(indicator.take())
             .child(contents.w(0.0).grow(1.0))
+            .children(pin_cue(s, tab, true, pt(10.5)))
             .children(question_cue(&target, tab, pt(10.5)))
             .children(pulls)
             .children(link.take());
@@ -840,7 +884,7 @@ pub(super) fn view(
     if let Some(peers) = peers {
         card = card.on_key(move |s, key, tx| order::key(s, &target_id, &peers, key, tx));
     }
-    card
+    bind_pin_menu(card, s, tab)
 }
 
 fn task_link(target: &Target, epic: Option<(&str, String)>, review: Option<&str>) -> Option<El> {

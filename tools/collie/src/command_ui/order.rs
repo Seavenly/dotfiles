@@ -19,15 +19,78 @@ pub(super) const ROW_GAP: f32 = 1.0;
 /// stand apart.
 pub(super) const GROUP_GAP: f32 = super::sidebar::pt(8.0);
 
+/// Whether a task row keeps the order you give it. By status, a timed hold follows its
+/// deadline instead, unless it is pinned: Pinned keeps your order whatever each task's state.
 pub(super) fn manually_ordered(s: &State, tab: &Tab<'_>) -> bool {
-    s.command.preferences.by_space || !tab.scheduled_hold()
+    s.command.preferences.by_space || tab.pinned(s) || !tab.scheduled_hold()
 }
 
-pub(super) fn peers(s: &State, tabs: &[&Tab<'_>]) -> Rc<[String]> {
-    tabs.iter()
-        .filter(|tab| manually_ordered(s, tab))
-        .map(|tab| tab.block.block_id.clone())
-        .collect()
+/// The rows of one section a task moves among with Alt-Up and Alt-Down. A space lists
+/// its pinned tasks first, so a task moves only among those on its side of the pins.
+pub(super) struct Peers {
+    pinned: Rc<[String]>,
+    rest: Rc<[String]>,
+}
+
+impl Peers {
+    pub(super) fn new(s: &State, tabs: &[&Tab<'_>]) -> Self {
+        let side = |pinned: bool| {
+            tabs.iter()
+                .filter(|tab| tab.pinned(s) == pinned && manually_ordered(s, tab))
+                .map(|tab| tab.block.block_id.clone())
+                .collect()
+        };
+        Self {
+            pinned: side(true),
+            rest: side(false),
+        }
+    }
+
+    /// The rows `tab` can move among, or none when it has no row to pass.
+    pub(super) fn of(&self, s: &State, tab: &Tab<'_>) -> Option<Rc<[String]>> {
+        let peers = if tab.pinned(s) {
+            &self.pinned
+        } else {
+            &self.rest
+        };
+        (peers.len() > 1 && manually_ordered(s, tab)).then(|| peers.clone())
+    }
+}
+
+/// Pins the task in `block`'s terminal, or unpins it if it is pinned.
+pub(super) fn toggle_pinned(s: &mut State, block: &str, tx: &mut Tx) {
+    let pinned = s
+        .command
+        .preferences
+        .pinned_tasks
+        .iter()
+        .any(|id| id == active_order_id(s, block));
+    set_pinned(s, block, !pinned, tx);
+}
+
+/// Pins or unpins the task in `block`'s terminal, keeping the keyboard cursor on its row
+/// as the row moves into or out of Pinned.
+pub(super) fn set_pinned(s: &mut State, block: &str, pinned: bool, tx: &mut Tx) {
+    reconcile(s);
+    let id = active_order_id(s, block).to_owned();
+    if s.command.preferences.pinned_tasks.contains(&id) == pinned {
+        return;
+    }
+    CommandView::change(s, move |prefs| {
+        prefs.pinned_tasks.retain(|pin| *pin != id);
+        if pinned {
+            prefs.pinned_tasks.push(id.clone());
+        }
+    });
+    tx.scroll_into_view_in(super::sidebar::AGENTS, format!("block/{block}"));
+    tx.announce(
+        if pinned {
+            "Task pinned"
+        } else {
+            "Task unpinned"
+        },
+        rune::LiveRegion::Polite,
+    );
 }
 
 pub(crate) fn reconcile(s: &mut State) {
@@ -70,9 +133,26 @@ pub(crate) fn reconcile(s: &mut State) {
             .map(|tab| tab.order_id()),
         s.hq_expected() && (!s.attention_loaded || s.archive_loading()),
     );
-    if next != *prior {
+    let pins = kept_pins(&s.command.preferences.pinned_tasks, &aliases, &next);
+    let reordered = next != *prior;
+    if pins != s.command.preferences.pinned_tasks {
+        CommandView::change(s, move |prefs| prefs.pinned_tasks = pins.clone());
+    }
+    if reordered {
         CommandView::change(s, move |prefs| prefs.task_order = next.clone());
     }
+}
+
+/// Pins follow a terminal once HQ names its conversation, as its place in the order
+/// does, and go when the order forgets the task.
+fn kept_pins(pins: &[String], aliases: &HashMap<&str, &str>, order: &[String]) -> Vec<String> {
+    let order: HashSet<_> = order.iter().map(String::as_str).collect();
+    let mut seen = HashSet::new();
+    pins.iter()
+        .map(|pin| aliases.get(pin.as_str()).copied().unwrap_or(pin))
+        .filter(|pin| order.contains(pin) && seen.insert(*pin))
+        .map(str::to_owned)
+        .collect()
 }
 
 fn ordered_tasks<'a>(
@@ -186,6 +266,14 @@ mod tests {
             false,
         );
         assert_eq!(order, ["new", "existing", "codex", "claude"]);
+    }
+
+    #[test]
+    fn pins_follow_a_named_conversation_and_drop_with_a_forgotten_task() {
+        let pins = ["block:new", "closed", "codex", "claude"].map(str::to_owned);
+        let aliases = HashMap::from([("block:new", "claude")]);
+        let order = ["claude", "codex", "other"].map(str::to_owned);
+        assert_eq!(kept_pins(&pins, &aliases, &order), ["claude", "codex"]);
     }
 
     #[test]

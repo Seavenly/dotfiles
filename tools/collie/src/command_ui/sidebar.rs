@@ -411,15 +411,14 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>) -> Option<El> {
             );
         }
         if !section.folded {
-            let peers = order::peers(s, &section.tabs);
+            let peers = order::Peers::new(s, &section.tabs);
             for tab in section.tabs {
                 count += 1;
-                let reorder = peers.len() > 1 && order::manually_ordered(s, tab);
                 agents = agents.child(task_row::compact(
                     s,
                     tab,
                     (count <= 9).then_some(count),
-                    reorder.then(|| peers.clone()),
+                    peers.of(s, tab),
                 ));
             }
         }
@@ -749,6 +748,9 @@ fn action(s: &mut State, row: &NavRow, key: &str, tx: &mut Tx) -> bool {
         }
         "X" => crate::task_cleanup_ui::open(s, &target, tx),
         "y" if row.section == Section::Agents => super::session_ref::copy(s, &target, tx),
+        "P" if row.section == Section::Agents && row.key.starts_with("block/") => {
+            order::toggle_pinned(s, &target.block, tx);
+        }
         _ => return false,
     }
     true
@@ -912,7 +914,8 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     let mods = event.mods;
-    let shifted_action = matches!(&event.key, Key::Text(key) if matches!(key.as_str(), "R" | "X"));
+    let shifted_action =
+        matches!(&event.key, Key::Text(key) if matches!(key.as_str(), "R" | "X" | "P"));
     if mods.alt
         || mods.cmd
         || mods.ctrl
@@ -978,7 +981,7 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(key)
             if matches!(
                 key.as_str(),
-                "r" | "c" | "t" | "w" | "u" | "a" | "p" | "e" | "R" | "x" | "X" | "y"
+                "r" | "c" | "t" | "w" | "u" | "a" | "p" | "P" | "e" | "R" | "x" | "X" | "y"
             ) =>
         {
             event.key.clone()

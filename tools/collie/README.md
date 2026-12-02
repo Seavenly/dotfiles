@@ -265,6 +265,14 @@ the connection indicator. Repeated failures show **HQ recovering**.
    on Linux). In **By status**, untimed
    holds use this order and timed holds follow in deadline order. Hover a timed
    hold for its deadline in the Rex host's timezone.
+   Pin a task you want to keep in view with **Shift-P** on its focused row,
+   **Pin to top** in its right-click menu, or **Pin this task to the top** in
+   the command palette. In **By status**, pinned tasks gather under **Pinned**
+   above every other group and stay there whatever their state. Each row's mark
+   and second line still show whether it needs you, works, or waits. In
+   **By space**, pinned tasks lead their space and show a pin. Pinned tasks keep
+   your Option-Up and Option-Down order and take the first shortcut numbers.
+   Pins are saved with your Command settings.
 2. Select a terminal and start typing after it opens. A click inside the
    terminal requests size control when no other client owns it. If another Rex
    client sets the size, you can still type and paste. Choose **Resize here** to

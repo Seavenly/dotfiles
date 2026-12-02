@@ -5284,6 +5284,7 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
     );
     println!("PASS sidebar shell reordering preserves the live agent and hidden tabs");
     space_order::agents(rt).context("Full sidebar agent order")?;
+    space_order::pins(rt, dir, false).context("Full sidebar pins")?;
     laptop_scale(rt, true);
     rt.set_viewport((1280.0, 800.0), 1.0);
     for _ in 0..20 {
@@ -8029,6 +8030,7 @@ fn prove_compact_sidebar(
         "The compact rail should distinguish agents with the same provider and status",
     );
     space_order::agents(rt).context("Compact sidebar agent order")?;
+    space_order::pins(rt, dir, true).context("Compact sidebar pins")?;
     tap(rt, &space)?;
     wait(rt, |s| {
         s.snapshot

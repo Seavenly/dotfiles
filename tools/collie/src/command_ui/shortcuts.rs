@@ -554,6 +554,10 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
         shortcut("Show the focused task’s pull requests", "P in sidebar"),
         shortcut("Open the focused agent’s epic", "E in Agents"),
         shortcut("Open the focused agent’s review", "Shift-R in Agents"),
+        shortcut(
+            "Pin or unpin the focused agent at the top",
+            "Shift-P in Agents",
+        ),
         shortcut("Toggle Spaces and Agents", format!("{PRIMARY}{ALT}S")),
         shortcut("Toggle the inspector", format!("{PRIMARY}I")),
         shortcut(

@@ -773,6 +773,16 @@ impl Tab<'_> {
             .find(|window| window.window_id == id)
     }
 
+    /// Whether you pinned this task to the top of Agents. Its state still shows on its row.
+    fn pinned(&self, s: &State) -> bool {
+        self.group.is_some()
+            && s.command
+                .preferences
+                .pinned_tasks
+                .iter()
+                .any(|id| id == self.order_id())
+    }
+
     fn scheduled_hold(&self) -> bool {
         self.group == Some(Group::Waiting) && self.wait.is_some_and(|wait| wait.until > 0)
     }
@@ -818,6 +828,9 @@ impl Tab<'_> {
 pub(crate) struct Catalog<'a> {
     spaces: Vec<(&'a Session, Vec<Tab<'a>>)>,
 }
+
+/// The heading, and section id, of the tasks pinned to the top of Agents.
+const PINNED: &str = "Pinned";
 
 struct AgentSection<'a> {
     id: &'a str,
@@ -1041,6 +1054,11 @@ impl<'a> Catalog<'a> {
             .map(|(index, id)| (id.as_str(), index + 1))
             .collect();
         let rank = |tab: &Tab<'_>| ranks.get(tab.order_id()).copied().unwrap_or_default();
+        let needing = |tabs: &[&Tab<'_>]| {
+            tabs.iter()
+                .filter(|tab| tab.group == Some(Group::NeedsYou))
+                .count()
+        };
         if prefs.by_space {
             self.spaces
                 .iter()
@@ -1049,16 +1067,13 @@ impl<'a> Catalog<'a> {
                     if tabs.is_empty() {
                         return None;
                     }
-                    tabs.sort_by_key(|tab| rank(tab));
-                    let needs_attention = tabs
-                        .iter()
-                        .filter(|tab| tab.group == Some(Group::NeedsYou))
-                        .count();
+                    // A space lists its pinned tasks first, each in its own state.
+                    tabs.sort_by_key(|tab| (!tab.pinned(s), rank(tab)));
                     Some(AgentSection {
                         id: &space.session_id,
                         title: &space.label,
                         tone: theme::MUTED,
-                        needs_attention,
+                        needs_attention: needing(&tabs),
                         foldable: false,
                         folded: false,
                         tabs,
@@ -1066,11 +1081,26 @@ impl<'a> Catalog<'a> {
                 })
                 .collect()
         } else {
-            Group::ALL
+            // Pinned comes first and holds its tasks whatever their state, in your order;
+            // each row's mark and line still say what its task is doing.
+            let mut pinned: Vec<_> = self.all().filter(|tab| tab.pinned(s)).collect();
+            pinned.sort_by_key(|tab| rank(tab));
+            let pinned = (!pinned.is_empty()).then(|| AgentSection {
+                id: PINNED,
+                title: PINNED,
+                tone: theme::TEXT,
+                needs_attention: needing(&pinned),
+                foldable: false,
+                folded: false,
+                tabs: pinned,
+            });
+            pinned
                 .into_iter()
-                .filter_map(|group| {
-                    let mut tabs: Vec<_> =
-                        self.all().filter(|tab| tab.group == Some(group)).collect();
+                .chain(Group::ALL.into_iter().filter_map(|group| {
+                    let mut tabs: Vec<_> = self
+                        .all()
+                        .filter(|tab| tab.group == Some(group) && !tab.pinned(s))
+                        .collect();
                     if tabs.is_empty() {
                         return None;
                     }
@@ -1094,7 +1124,7 @@ impl<'a> Catalog<'a> {
                         folded: foldable && prefs.fold_settled,
                         tabs,
                     })
-                })
+                }))
                 .collect()
         }
     }
@@ -1591,9 +1621,8 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
 
 fn task_rows(s: &State, mut section: El, tabs: Vec<&Tab<'_>>, ordinal: &mut usize) -> El {
     // The status view keeps timed waits in deadline order after manually ordered holds.
-    let ids = order::peers(s, &tabs);
+    let peers = order::Peers::new(s, &tabs);
     for tab in tabs {
-        let reorder = ids.len() > 1 && order::manually_ordered(s, tab);
         *ordinal += 1;
         let shortcut = (*ordinal <= 9).then_some(*ordinal);
         let inline_pulls = if tab.is_current(s) {
@@ -1604,7 +1633,7 @@ fn task_rows(s: &State, mut section: El, tabs: Vec<&Tab<'_>>, ordinal: &mut usiz
         let row = task_row::view(
             s,
             tab,
-            reorder.then(|| ids.clone()),
+            peers.of(s, tab),
             shortcut,
             tab.title(),
             inline_pulls.is_some(),
