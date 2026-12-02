@@ -747,6 +747,10 @@ def codex_hook(db, payload):
     if not os.environ.get("REX_BLOCK"):
         return
     event = payload.get("hook_event_name")
+    # Codex shares the root session ID with its children. Their prompts must
+    # leave the root turn and its outstanding questions intact.
+    if event == "UserPromptSubmit" and payload.get("agent_id") is not None:
+        return
     if event == "SessionStart":
         register_agent(db, "codex", payload)
         return

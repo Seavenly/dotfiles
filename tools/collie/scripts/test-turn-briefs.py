@@ -148,10 +148,10 @@ def verify_codex_source():
         def open_db():
             return host["open_db"](root)
 
-        def event(hook, turn, reply=None):
+        def event(hook, turn, reply=None, **payload):
             with open_db() as db:
                 host["codex_hook"](db, {"hook_event_name": hook, "session_id": conversation, "turn_id": turn,
-                                        "last_assistant_message": reply, "prompt": "Check the parser."})
+                                        "last_assistant_message": reply, "prompt": "Check the parser.", **payload})
 
         with open_db() as db:
             db.execute("""
@@ -175,6 +175,12 @@ def verify_codex_source():
             with open_db() as db:
                 assert db.execute("SELECT count(*) FROM turn_brief_jobs").fetchone()[0] == 0
             event("UserPromptSubmit", "completed")
+            event("UserPromptSubmit", "child-turn", agent_id="caf3b103-d6d2-4469-992b-f6182607605b",
+                  agent_type="explorer")
+            with open_db() as db:
+                row = db.execute("SELECT phase, turn FROM agent_activity WHERE agent = ?", (agent,)).fetchone()
+                root_turn = host["hq_activity"].turn_key("completed")
+                assert tuple(row) == ("working", root_turn), "A subagent took over the root turn"
             event("Stop", "completed", "Use the wider buffer. ❓ Q1: Ship it?")
             event("Stop", "completed", "A duplicate stop should never replace the queued reply.")
 
