@@ -6577,12 +6577,23 @@ fn prove_patch_refresh(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "A cross-file jump must clear the previous file's match count without moving the question's highlight"
     );
     screenshot(rt, &dir.join("review-question-search-scope.png"))?;
+    let code = (rt.state.review.file, rt.state.review.highlight);
     tap(rt, super::diff::FIND)?;
     rt.key(Key::Enter.into());
     step(rt);
     ensure!(
-        has_text(rt, "No matches") && rt.state.review.highlight.is_none(),
-        "Return should search the new file instead of using the previous file's matches"
+        has_text(rt, "No matches") && (rt.state.review.file, rt.state.review.highlight) == code,
+        "A failed search must preserve the agent question's highlighted code in the new file"
+    );
+    let mut all = app_chord('a');
+    all.mods.shift = false;
+    rt.key(all);
+    rt.key(Key::Backspace.into());
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(
+        has_text(rt, "↵ Find") && (rt.state.review.file, rt.state.review.highlight) == code,
+        "Clearing the search should leave the highlighted question's code in place"
     );
     println!(
         "PASS Review question jumps preserve the code target and clear stale per-file search results"

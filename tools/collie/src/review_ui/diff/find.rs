@@ -238,10 +238,6 @@ impl ReviewState {
         if wanted.trim().is_empty() {
             self.finder.applied.clear();
             self.finder.matches.clear();
-            if self.hunk_focus.is_none() {
-                self.highlight = None;
-                self.gaps.cursor = None;
-            }
             return;
         }
         let scope = (!self.finder.all_files).then_some(self.file);
@@ -270,10 +266,6 @@ impl ReviewState {
         }
         let matches = &self.finder.matches;
         if matches.is_empty() {
-            if self.hunk_focus.is_none() {
-                self.highlight = None;
-                self.gaps.cursor = None;
-            }
             return;
         }
         let count = matches.len();
