@@ -43,7 +43,7 @@ impl FocusOrigin {
     }
 }
 
-pub(super) const PRIMARY: &str = if cfg!(target_os = "macos") {
+pub(crate) const PRIMARY: &str = if cfg!(target_os = "macos") {
     "⌘"
 } else {
     "Ctrl+Shift+"

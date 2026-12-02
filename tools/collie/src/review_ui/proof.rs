@@ -5380,6 +5380,59 @@ fn prove_review_ime(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn prove_patch_action_filter(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let focused = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .iter()
+            .any(|node| node.key.as_deref() == Some(key) && node.focused)
+    };
+    let line = (rt.state.review.file, rt.state.review.highlight);
+    let route = rt.state.review_agent_route().cloned();
+    let wrap = rt.state.review.display.wrap_lines;
+    rt.key(Key::Text("/".into()).into());
+    step(rt);
+    ensure!(focused(rt, "patch-options-query"));
+    rt.key(Key::Text("o".into()).into());
+    rt.paste("zx-invalid");
+    step(rt);
+    ensure!(focused(rt, "patch-options-query"));
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| { node.text.as_deref() == Some("No matching patch actions") })
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(focused(rt, "diff-find"));
+    rt.key(Key::Text("/".into()).into());
+    step(rt);
+    rt.paste("wrap lines");
+    step(rt);
+    crate::proof::visible_controls(
+        rt,
+        &["patch-options-query", "patch-options-result/diff-wrap"],
+    )?;
+    screenshot(rt, &dir.join("review-laptop-125-options-filter.png"))?;
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(rt.state.review.display.wrap_lines != wrap);
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(rt.state.review.display.wrap_lines == wrap);
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        focused(rt, "diff-find")
+            && (rt.state.review.file, rt.state.review.highlight) == line
+            && rt.state.review_agent_route() == route.as_ref(),
+        "Filtering and choosing display actions should preserve the reading position and agent"
+    );
+    println!(
+        "PASS keyboard Patch options filter, no matches, real action, and focus return at 125%"
+    );
+    Ok(())
+}
+
 fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &str) -> Result<()> {
     use super::{AgentPlacement, sizing::agent_beside_patch};
     rt.set_viewport((1492.0, 933.0), 1.0);
@@ -5494,6 +5547,7 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
             &[
                 "diff-file-picker",
                 "diff-find",
+                "patch-options-filter",
                 "diff-files-auto",
                 "diff-files-hidden",
                 "diff-files-visible",
@@ -5536,6 +5590,8 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
             "Down should move to Find in patch without moving the highlighted line"
         );
         screenshot(rt, &dir.join("review-laptop-125-options-keyboard.png"))?;
+        prove_patch_action_filter(rt, dir)?;
+
         rt.key(Key::Escape.into());
         step(rt);
         ensure!(

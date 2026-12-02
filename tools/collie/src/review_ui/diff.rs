@@ -980,18 +980,14 @@ fn file_row(s: &State, index: usize, position: usize, threads: usize, show_count
         }))
 }
 
-pub(super) fn copy_path_action(r: &ReviewState) -> Option<El> {
-    r.file()?;
-    let address = FileAddress::current(r);
-    Some(
-        crate::ui::menu_control("diff-copy-path", "Copy path", false, move |s, tx| {
-            if address.copy_path(s, tx) {
-                s.review.patch_options_open = false;
-                tx.focus_when_shown(super::patch_toolbar::OPTIONS, tx.by_keys());
-            }
-        })
-        .disabled(r.pending),
-    )
+pub(super) fn copy_path(s: &mut State, tx: &mut Tx) {
+    if FileAddress::current(&s.review).copy_path(s, tx) {
+        s.review.patch_options_open = false;
+        tx.focus_when_shown(
+            super::patch_toolbar::options_origin(&s.review),
+            tx.by_keys(),
+        );
+    }
 }
 
 fn file_progress(s: &State, diff: &Diff) -> Option<El> {
