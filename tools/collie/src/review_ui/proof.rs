@@ -2610,12 +2610,24 @@ fn prove_calm_overview(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_viewport((900.0, 700.0), 1.0);
     step(rt);
 
-    tap(rt, "review-scope")?;
+    rt.update(|_, tx| tx.focus_when_shown("review-scope", true));
+    step(rt);
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(
+        rt.find("review-scope-options").is_some(),
+        "Return on the focused scope control should open its choices"
+    );
     crate::proof::visible_controls(rt, &["review-filter/team", "review-filter/saved"])?;
     rt.key(Key::Escape.into());
     step(rt);
-    ensure!(rt.find("review-scope-options").is_none());
-    tap(rt, "review-sort")?;
+    ensure!(
+        rt.find("review-scope-options").is_none() && focused(rt).as_deref() == Some("review-scope")
+    );
+    rt.update(|_, tx| tx.focus_when_shown("review-sort", true));
+    step(rt);
+    rt.key(Key::Enter.into());
+    step(rt);
     ensure!(
         ["repository", "newest", "oldest", "author"]
             .into_iter()
@@ -2677,7 +2689,10 @@ fn prove_calm_overview(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     };
     let before = positions(rt)?;
     std::fs::write(&failure, "")?;
-    tap(rt, "review-feed-status")?;
+    rt.update(|_, tx| tx.focus_when_shown("review-refresh", true));
+    step(rt);
+    rt.key(Key::Enter.into());
+    step(rt);
     wait(rt, |s| {
         s.review
             .feed

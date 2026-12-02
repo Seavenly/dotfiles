@@ -444,6 +444,7 @@ impl QueueRow {
                     .h(24.0)
                     .gap(4.0)
                     .expanded(s.review.picker == Some(Picker::Sort))
+                    .press_on_return()
                     .shortcut_hint("b from a Team PR")
                     .child(text("▾").font(font(10.0, 500.0)).color(color(theme::MUTED))),
                 )
@@ -1017,6 +1018,7 @@ pub(super) fn view(s: &State) -> El {
                     chrome_button(SCOPE_BUTTON, scope, scope_open, open_scope)
                         .label(format!("Review scope. {scope}"))
                         .expanded(scope_open)
+                        .press_on_return()
                         .shortcut_hint("f from a review row")
                         .h(25.0)
                         .px(4.0)
@@ -1406,6 +1408,7 @@ fn refresh_control(r: &ReviewState, compact: bool) -> El {
         .label("Refresh review queue")
         .shortcut_hint("g from a review row")
         .focusable(true)
+        .press_on_return()
         .focus_ring(1.0, 0.0, color(theme::LINK))
         .w(if compact { 99.0 } else { 110.0 })
         .min_w(0.0)
