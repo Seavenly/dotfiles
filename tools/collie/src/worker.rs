@@ -625,7 +625,14 @@ async fn connected(
                                 InputRequirement::Frame => state.frame.as_ref().is_some_and(|frame| frame.target == target),
                                 InputRequirement::Selection(serial) => state.selection_ack == serial && state.terminal_error.is_none(),
                             } => {
-                        let result = deliver_input(&mut backend, &target, input).await;
+                        let result = readers.preview.with_live_frames(
+                            &target, deliver_input(&mut backend, &target, input), |frame| {
+                                state.frame = Some(frame);
+                                state.terminal_error = None;
+                                tried_preview_again = false;
+                                publish(shared, state, wake);
+                            },
+                        ).await;
                         match result {
                             Ok(true) => readers.preview.scroll_to_bottom(),
                             Ok(false) => {},
@@ -672,7 +679,13 @@ async fn connected(
                     }
                     Command::ReviewAgentInput(visit, input)
                         if state.review.receives_agent_input(&visit) => {
-                        match deliver_input(&mut backend, &visit.target, input).await {
+                        let result = agent_preview.with_live_frames(
+                            &visit.target, deliver_input(&mut backend, &visit.target, input), |frame| {
+                                state.review.agent = Some(Ok(frame));
+                                publish(shared, state, wake);
+                            },
+                        ).await;
+                        match result {
                             Ok(true) => {
                                 state.review.agent_input_error = None;
                                 agent_preview.scroll_to_bottom();
@@ -773,7 +786,13 @@ async fn connected(
                     Command::ReviewTuicrInput(target, input)
                         if tuicr_target.as_ref() == Some(&target)
                             && let Some(controller) = &mut tuicr_controller => {
-                        match deliver_input(controller, &target, input).await {
+                        let result = tuicr_preview.with_live_frames(
+                            &target, deliver_input(controller, &target, input), |frame| {
+                                state.review.tuicr = Some(Ok(frame));
+                                publish(shared, state, wake);
+                            },
+                        ).await;
+                        match result {
                             Ok(true) => tuicr_preview.scroll_to_bottom(),
                             Ok(false) => {},
                             Err(error) => review_error(&mut state.review, &mut tuicr_controller, error),

@@ -379,6 +379,22 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         if mode == "divider-input" {
             return prove_divider_during_input(&mut rt, dir);
         }
+        if mode == "echo-before-ack" {
+            let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
+            wait(&mut rt, |s| {
+                s.snapshot
+                    .frame
+                    .as_ref()
+                    .is_some_and(|frame| frame.contents().contains("CATALOG_PTY_READY"))
+            })?;
+            tap(&mut rt, "terminal")?;
+            return prove_echo_before_reply(&mut rt, &root, "Command", |s, text| {
+                s.snapshot.frame.as_ref().is_some_and(|frame| {
+                    s.snapshot.selected.as_ref() == Some(&frame.target)
+                        && frame.contents().matches(text).count() == 1
+                })
+            });
+        }
         if mode == "resize-retry" {
             return prove_terminal_resize_retry(&mut rt, dir);
         }
@@ -1700,6 +1716,44 @@ fn prove_new_space_focus(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     })?;
     screenshot(rt, &dir.join("new-space-focus-after-catalog.png"))?;
     println!("PASS the first shell keeps keyboard focus and accepts input when its tab arrives");
+    Ok(())
+}
+
+pub(super) fn prove_echo_before_reply(
+    rt: &mut Runtime<State>,
+    root: &Path,
+    surface: &str,
+    echoed: impl Fn(&State, &str) -> bool,
+) -> Result<()> {
+    let held = root.join("echo-reply-held");
+    let release = root.join("echo-reply-release");
+    for signal in [&held, &release] {
+        if signal.is_file() {
+            std::fs::remove_file(signal)?;
+        }
+    }
+    let fault = root.join("catalog-fault");
+    std::fs::write(&fault, "echo-before-ack")?;
+    let start = Instant::now();
+    rt.paste("VISIBLE_BEFORE_INPUT_ACK");
+    wait(rt, |_| held.is_file())
+        .context("Rex must accept input and the relay must hold its response")?;
+    let result = wait_for(rt, Duration::from_millis(1400), false, |s| {
+        echoed(s, "VISIBLE_BEFORE_INPUT_ACK")
+    })
+    .with_context(|| {
+        format!("{surface} failed to show the PTY echo while the input response was held")
+    });
+    let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+    std::fs::write(&release, b"")?;
+    std::fs::remove_file(fault)?;
+    result?;
+    rt.paste("INPUT_AFTER_ACK_RELEASE");
+    wait(rt, |s| echoed(s, "INPUT_AFTER_ACK_RELEASE"))
+        .with_context(|| format!("{surface} input must remain live after the response"))?;
+    println!(
+        "PASS {surface} showed the exact PTY echo in {elapsed:.1} ms while the input response was held"
+    );
     Ok(())
 }
 

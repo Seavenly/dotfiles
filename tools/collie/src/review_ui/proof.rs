@@ -4821,6 +4821,9 @@ fn prove_route_pressure(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && preview_contains(&s.snapshot.review.agent, "CLAUDE_REVIEW_AGENT")
     })?;
     tap(rt, "review-agent-input")?;
+    crate::proof::prove_echo_before_reply(rt, &fixture.directory, "Review agent", |s, text| {
+        preview_contains(&s.snapshot.review.agent, text)
+    })?;
     let fault = hold_review_inputs(rt, &fixture.directory, "x")?;
     tap(rt, MINE)?;
     ensure!(
@@ -4914,6 +4917,9 @@ fn prove_tuicr_resize_pressure(rt: &mut Runtime<State>, dir: &Path, fixture: &Pa
                 .is_some_and(|frame| (frame.columns, frame.height()) == s.review.tuicr_size)
     };
     wait(rt, grid_matches)?;
+    crate::proof::prove_echo_before_reply(rt, fixture, "Review tuicr", |s, text| {
+        preview_contains(&s.snapshot.review.tuicr, text)
+    })?;
     let original = rt.state.review.tuicr_size;
     let visit = rt
         .state

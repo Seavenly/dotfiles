@@ -106,6 +106,10 @@ class CatalogRelay(socketserver.StreamRequestHandler):
                     count.write("1\n")
             if method == "session.resize_pane" and mode == "divider-input":
                 delayed_replies[value["id"]] = "divider"
+            if method == "block.event" and mode == "echo-before-ack":
+                event = value.get("payload", {}).get("event", {})
+                if event.get("payload", {}).get("text") == "VISIBLE_BEFORE_INPUT_ACK":
+                    delayed_replies[value["id"]] = "echo"
             return True
 
         def allow_response(value):
@@ -304,6 +308,6 @@ if __name__ == "__main__":
     assert mode in ("close", "timeout", "mutation", "shell-focus", "split-input", "layer-input",
                     "startup-target", "startup-relocated", "live-relocated", "reconnect-catalog", "reconnect-empty",
                     "resize-retry", "probe-input", "new-space-input", "new-window-input", "select-retry",
-                    "divider-input")
+                    "divider-input", "echo-before-ack")
     with tempfile.TemporaryDirectory(prefix="collie-catalog-recovery-") as directory:
         prove(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory), mode)

@@ -151,6 +151,33 @@ impl PreviewReader {
     pub fn epoch(&self) -> u64 {
         self.request.borrow().epoch
     }
+
+    pub async fn with_live_frames<F: Future>(
+        &self,
+        target: &Target,
+        operation: F,
+        mut show: impl FnMut(TerminalFrame),
+    ) -> F::Output {
+        let epoch = self.epoch();
+        // Successful PTY output can precede a delayed control reply. Leave errors
+        // and recovery to the main receiver, which can also update Rex control.
+        let mut frames = self.frames.clone();
+        tokio::pin!(operation);
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut operation => return result,
+                Ok(()) = frames.changed() => {
+                    let update = frames.borrow_and_update().clone();
+                    if let Some((current, Ok(frame))) = update
+                        && current == epoch && frame.target == *target
+                    {
+                        show(frame);
+                    }
+                }
+            }
+        }
+    }
 }
 
 async fn catalog_loop(
