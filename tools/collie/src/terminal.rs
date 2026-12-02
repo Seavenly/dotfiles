@@ -21,6 +21,7 @@ pub(crate) mod cursor;
 mod grid_rows;
 pub(crate) mod ime;
 pub(crate) mod link_hover;
+pub(crate) mod links;
 mod routes;
 mod scrollbar;
 pub(crate) mod search;

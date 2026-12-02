@@ -8,7 +8,7 @@ use collie::{
 use rune::{Key, Runtime};
 use serde_json::json;
 
-use super::{app_chord, drag_terminal, screenshot, step, tap, wait};
+use super::{app_chord, drag_terminal, palette_chord, screenshot, step, tap, wait};
 use crate::State;
 
 fn open(rt: &mut Runtime<State>, point: (f32, f32)) -> Result<()> {
@@ -99,6 +99,41 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resul
         }
     }
 
+    tap(rt, "terminal")?;
+    clipboard.set_text("before keyboard link copy");
+    rt.key(palette_chord());
+    step(rt);
+    rt.paste("Copy last terminal link");
+    step(rt);
+    ensure!(rt.find("palette-command/copy-last-terminal-link").is_some());
+    rt.key(Key::Enter.into());
+    wait(rt, |_| {
+        clipboard
+            .text()
+            .is_some_and(|text| text.as_str() == "https://example.com/review?q=1")
+    })
+    .context("The keyboard should copy the last supported link from this terminal")?;
+    rt.key(palette_chord());
+    step(rt);
+    rt.paste("Open last terminal link");
+    step(rt);
+    ensure!(rt.find("palette-command/open-last-terminal-link").is_some());
+    ensure!(rt.elements().iter().any(|element| {
+        element.text.as_deref() == Some("https://example.com/review?q=1")
+            && element.path.contains("palette-command")
+            && element.visible[2] > 0.0
+    }));
+    screenshot(rt, &dir.join("terminal-palette-link.png"))?;
+    rt.key(Key::Enter.into());
+    for _ in 0..4 {
+        step(rt);
+    }
+    ensure!(
+        rt.find("palette-query").is_none()
+            && rt.take_url_requests() == ["https://example.com/review?q=1"],
+        "The keyboard action should request the exact visible URL"
+    );
+
     clipboard.set_text("MENU_PASTE_ONCE");
     open(rt, (x, y))?;
     rt.resolve_popup(Some("paste"))?;
@@ -168,6 +203,26 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resul
             .is_err(),
         "An expired paste accepted a late clipboard response"
     );
+    tap(rt, &format!("block/{source}"))?;
+    wait(rt, |s| output(s, "MENU_SOURCE_READY"))?;
+    tap(rt, "terminal")?;
+    rt.key(palette_chord());
+    step(rt);
+    rt.paste("Open last terminal link");
+    step(rt);
+    ensure!(rt.find("palette-command/open-last-terminal-link").is_some());
+    rt.update(|s, tx| s.open_terminal(&other, tx));
+    wait(rt, |s| output(s, "MENU_OTHER_READY"))?;
+    ensure!(
+        rt.find("palette-command/open-last-terminal-link").is_none(),
+        "A palette opened on one terminal must drop its link after a terminal switch"
+    );
+    ensure!(rt.take_url_requests().is_empty());
+    if rt.find("palette-query").is_some() {
+        rt.key(Key::Escape.into());
+        step(rt);
+    }
+    println!("PASS keyboard link actions use the focused terminal and disappear after switching");
     println!("PASS the terminal menu and keyboard paste are scoped to the selected Rex terminal");
     Ok(())
 }

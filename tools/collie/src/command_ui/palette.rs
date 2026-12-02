@@ -50,6 +50,7 @@ struct Visit {
     terminal: Option<Target>,
     terminal_agent: Option<String>,
     review_agent: Option<(Target, u64)>,
+    terminal_link: Option<crate::terminal::links::Visit>,
     workspace_revision: u64,
     #[cfg(target_os = "macos")]
     report: Option<crate::reports::Binding>,
@@ -58,12 +59,13 @@ struct Visit {
 }
 
 impl Visit {
-    fn capture(s: &State) -> Self {
+    fn capture(s: &State, origin: Option<&str>) -> Self {
         Self {
             focus: navigation::FocusOrigin::capture(s),
             terminal: s.snapshot.selected.clone(),
             terminal_agent: Self::terminal_agent(s).map(str::to_owned),
             review_agent: review_agent(s).map(|(target, serial)| (target.clone(), serial)),
+            terminal_link: origin.and_then(|key| crate::terminal::links::Visit::capture(s, key)),
             workspace_revision: Self::revision(s),
             #[cfg(target_os = "macos")]
             report: s.review.report_origin().cloned(),
@@ -151,6 +153,8 @@ const FIND_IN_PATCH: &str = "review-find-patch";
 const GO_TO_PATCH_FILE: &str = "review-go-file";
 const REVIEW_DRAFTS: &str = "review-local-drafts";
 const ALL_REVIEW_DRAFTS: &str = "all-review-drafts";
+const OPEN_TERMINAL_LINK: &str = "open-last-terminal-link";
+const COPY_TERMINAL_LINK: &str = "copy-last-terminal-link";
 
 #[derive(Clone, Copy)]
 struct Command {
@@ -184,6 +188,24 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
         "search live archived resume",
         finder::toggle,
     )];
+    if terminal_commands
+        && let Some(link) = visit.terminal_link.as_ref().filter(|link| link.current(s))
+    {
+        if link.can_open(s) {
+            commands.push(command(
+                OPEN_TERMINAL_LINK,
+                "Open last terminal link",
+                "web report url visible",
+                crate::terminal::links::open,
+            ));
+        }
+        commands.push(command(
+            COPY_TERMINAL_LINK,
+            "Copy last terminal link",
+            "clipboard address report url visible",
+            crate::terminal::links::copy,
+        ));
+    }
     #[cfg(target_os = "macos")]
     if shell && !s.today.open {
         if s.html.open() {
@@ -798,11 +820,12 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) -> bool {
             .take_active_menu_trigger()
             .or_else(|| tx.focused())
             .map(|key| (key.to_owned(), tx.focus_visible()));
+        let visit = Visit::capture(s, origin.as_ref().map(|(key, _)| key.as_str()));
         s.command.palette = Some(Palette {
             query: TextEdit::new(""),
             active: None,
             origin,
-            visit: Visit::capture(s),
+            visit,
         });
         #[cfg(target_os = "macos")]
         crate::local_html::sync_cover(s);
@@ -822,10 +845,11 @@ fn choose(s: &mut State, id: &'static str, tx: &mut Tx) {
     {
         // Which commands are reached through the palette, by pointer or Return.
         crate::journal::pressed(s, &format!("palette-{id}"), tx);
+        let origin = palette.origin.as_ref().map(|(key, _)| key.clone());
         s.command.palette_activation = Some(Activation {
             id,
-            visit: Visit::capture(s),
-            origin: palette.origin.as_ref().map(|(key, _)| key.clone()),
+            visit: Visit::capture(s, origin.as_deref()),
+            origin,
         });
         // Let Rune restore the original focus before the next dialog records its opener.
         close(s, tx);
@@ -979,7 +1003,12 @@ fn shortcut(s: &State, id: &str, origin: Option<&str>) -> Option<String> {
     }
 }
 
-fn result(command: Command, selected: bool, binding: Option<String>) -> El {
+fn result(
+    command: Command,
+    selected: bool,
+    binding: Option<String>,
+    destination: Option<&str>,
+) -> El {
     let row = row()
         .key(result_key(command.id))
         .role("option")
@@ -1008,7 +1037,16 @@ fn result(command: Command, selected: bool, binding: Option<String>) -> El {
                 .min_w(0.0)
                 .help_when_truncated(command.title)
                 .truncate(),
-        );
+        )
+        .children(destination.map(|address| {
+            text(address)
+                .font(font(11.0, 500.0).mono())
+                .color(color(theme::secondary_text(selected)))
+                .min_w(0.0)
+                .max_w(290.0)
+                .truncate()
+                .help_when_truncated(address)
+        }));
     if let Some(binding) = binding {
         row.shortcut_hint(&binding).child(
             text(&binding)
@@ -1062,10 +1100,17 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     } else {
         results = results.children(options.iter().enumerate().map(|(index, &command)| {
             let origin = palette.origin.as_ref().map(|(key, _)| key.as_str());
+            let destination = palette
+                .visit
+                .terminal_link
+                .as_ref()
+                .filter(|_| matches!(command.id, OPEN_TERMINAL_LINK | COPY_TERMINAL_LINK))
+                .map(crate::terminal::links::Visit::address);
             result(
                 command,
                 active == Some(index),
                 shortcut(s, command.id, origin),
+                destination,
             )
         }));
     }

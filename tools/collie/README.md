@@ -788,6 +788,9 @@ browser for pages that need scripts or cross-site navigation. The Browser's
 command palette also offers **Open page in system browser**. Ordinary web
 addresses resolve from the Mac. Use `publish-report` to open an overview on
 the Rex host through Collie's existing connection.
+With the terminal focused, use **Open last terminal link** or
+**Copy last terminal link** from the command palette. These use the last
+supported link on the current terminal screen, including in scrollback.
 Open a task report link from the linked agent terminal to read it within
 Review. Ordinary web links still open in the Browser in Command.
 

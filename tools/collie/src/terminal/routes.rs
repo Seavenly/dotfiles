@@ -140,7 +140,11 @@ impl RoutedTerminal {
                     ReviewTerminal::Agent => &s.snapshot.review.agent,
                     ReviewTerminal::Tuicr => &s.snapshot.review.tuicr,
                 };
-                result.as_ref()?.as_ref().ok()
+                result
+                    .as_ref()?
+                    .as_ref()
+                    .ok()
+                    .filter(|frame| &frame.target == self.target())
             }
         }
     }

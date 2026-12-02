@@ -1205,6 +1205,29 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 "Codex inherited Claude's working-copy terminal"
             );
         }
+        let address = format!("https://example.test/review/{}", provider.to_lowercase());
+        rt.paste(&address);
+        rt.key(Key::Enter.into());
+        wait(rt, |s| {
+            s.snapshot.review.agent.as_ref().is_some_and(|result| {
+                result
+                    .as_ref()
+                    .is_ok_and(|frame| frame.logical_contents().contains(&address))
+            })
+        })
+        .with_context(|| format!("The {provider} terminal should show its fixture link"))?;
+        rt.key(crate::proof::palette_chord());
+        step(rt);
+        rt.paste("Copy last terminal link");
+        step(rt);
+        ensure!(rt.find("palette-command/copy-last-terminal-link").is_some());
+        rt.key(Key::Enter.into());
+        wait(rt, |_| {
+            clipboard
+                .text()
+                .is_some_and(|text| text.as_str() == address)
+        })
+        .with_context(|| format!("The palette should copy the exact link from {provider}"))?;
         let line = rt.state.review.highlight;
         tap(rt, "review-agent-toggle")?;
         wait(rt, |s| s.review_agent_route().is_none())?;

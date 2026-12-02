@@ -80,6 +80,42 @@ impl TerminalFrame {
         self.rows.len() as u16
     }
 
+    pub fn last_screen_link(&self) -> Option<Cow<'_, WebLink>> {
+        let width = usize::from(self.columns);
+        if width == 0 {
+            return None;
+        }
+        let mut end = self.rows.len();
+        while end > 0 {
+            let mut start = end - 1;
+            while start > 0 && self.rows[start - 1].wraps {
+                start -= 1;
+            }
+            let rows = &self.rows[start..end];
+            let reassemble = rows.len() > 1
+                && rows.len() <= 4096 / width
+                && rows.iter().all(|row| row.cells.len() == width);
+            let known = rows.iter().enumerate().rev().find_map(|(row, item)| {
+                item.links
+                    .iter()
+                    .filter(|link| !reassemble || link.explicit)
+                    .max_by_key(|link| link.columns.start)
+                    .map(|link| (row * width + usize::from(link.columns.start), &link.value))
+            });
+            if reassemble
+                && let Some((span, link)) = wrapped_text_links(rows, width).last()
+                && known.is_none_or(|(column, _)| span.start > column)
+            {
+                return Some(Cow::Owned(link));
+            }
+            if let Some((_, link)) = known {
+                return Some(Cow::Borrowed(link));
+            }
+            end = start;
+        }
+        None
+    }
+
     pub fn web_link_at(&self, column: u16, row: usize) -> Option<Cow<'_, WebLink>> {
         let line = self.rows.get(row)?;
         let local = line.link_span_at(column);
@@ -114,19 +150,10 @@ impl TerminalFrame {
             return fallback;
         }
         let hit = (row - first) * width + usize::from(column);
-        let cell = |index: usize| &lines[index / width].cells[index % width];
-        text_links(lines.len() * width, lines.last()?.wraps, cell)
+        wrapped_text_links(lines, width)
             .find(|(span, _)| {
                 let spans_rows = span.start / width != (span.end - 1) / width;
-                span.contains(&hit)
-                    && (local.is_none() || spans_rows)
-                    && !lines.iter().enumerate().any(|(row, line)| {
-                        line.links.iter().any(|link| {
-                            let start = row * width + usize::from(link.columns.start);
-                            let end = row * width + usize::from(link.columns.end);
-                            link.explicit && start < span.end && span.start < end
-                        })
-                    })
+                span.contains(&hit) && (local.is_none() || spans_rows)
             })
             .map(|(_, link)| Cow::Owned(link))
             .or(fallback)
@@ -158,6 +185,27 @@ impl TerminalFrame {
         }
         text
     }
+}
+
+fn wrapped_text_links(
+    lines: &[Arc<FrameRow>],
+    width: usize,
+) -> impl Iterator<Item = (Range<usize>, WebLink)> + '_ {
+    let cell = move |index: usize| &lines[index / width].cells[index % width];
+    text_links(
+        lines.len() * width,
+        lines.last().is_some_and(|row| row.wraps),
+        cell,
+    )
+    .filter(move |(span, _)| {
+        !lines.iter().enumerate().any(|(row, line)| {
+            line.links.iter().any(|link| {
+                let start = row * width + usize::from(link.columns.start);
+                let end = row * width + usize::from(link.columns.end);
+                link.explicit && start < span.end && span.start < end
+            })
+        })
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -877,6 +925,24 @@ mod tests {
     }
 
     #[test]
+    fn the_last_screen_link_preserves_wraps_and_visual_order() -> Result<()> {
+        let target = Target {
+            session: "session:screen-link".into(),
+            block: "block:screen-link".into(),
+        };
+        let wrapped = "https://example.test/some/long/page?where=terminal";
+        let frame = TerminalScreen::from_vt(&target, 24, 6, wrapped.as_bytes())?;
+        assert!(frame.rows[0].wraps);
+        assert_eq!(frame.last_screen_link().unwrap().url, wrapped);
+
+        let latest = "https://example.test/last";
+        let line = format!("https://example.test/first \x1b]8;;{latest}\x1b\\latest\x1b]8;;\x1b\\");
+        let frame = TerminalScreen::from_vt(&target, 80, 2, line.as_bytes())?;
+        assert_eq!(frame.last_screen_link().unwrap().url, latest);
+        Ok(())
+    }
+
+    #[test]
     fn opening_a_wrapped_report_link_keeps_its_complete_page_path() -> Result<()> {
         let target = Target {
             session: "session:report-page".into(),
@@ -894,6 +960,7 @@ mod tests {
             assert_eq!(link.url, page);
             assert_eq!(link.report_id(), Some(id.as_str()));
         }
+        assert_eq!(frame.last_screen_link().unwrap().url, page);
         Ok(())
     }
 
