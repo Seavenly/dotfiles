@@ -42,8 +42,7 @@ pub enum Change {
 }
 
 impl Change {
-    async fn apply(self, socket: &str) -> Result<u64> {
-        let mut client = Backend::connect(socket).await?;
+    async fn apply(self, client: &mut Backend) -> Result<u64> {
         match self {
             Self::ResizeSplit { boundary, ratio } => client.resize_split(&boundary, ratio).await,
             Self::ResizeFloating {
@@ -91,30 +90,88 @@ impl Change {
 
 type Reply = oneshot::Sender<Result<u64, String>>;
 
+pub(super) enum Job {
+    Revision(Change, Reply),
+    ReorderSpace {
+        session: String,
+        neighbor: String,
+        after: bool,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
+}
+
+impl Job {
+    fn is_closed(&self) -> bool {
+        match self {
+            Self::Revision(_, reply) => reply.is_closed(),
+            Self::ReorderSpace { reply, .. } => reply.is_closed(),
+        }
+    }
+
+    fn reject(self, message: String) -> bool {
+        match self {
+            Self::Revision(_, reply) => reply.send(Err(message)).is_ok(),
+            Self::ReorderSpace { reply, .. } => reply.send(Err(message)).is_ok(),
+        }
+    }
+
+    async fn apply(self, socket: &str, refresh_catalog: &(impl Fn() + Sync)) -> bool {
+        let mut client = match Backend::connect(socket).await {
+            Ok(client) => client,
+            Err(error) => {
+                refresh_catalog();
+                return self.reject(format!("{error:#}"));
+            }
+        };
+        match self {
+            Self::Revision(change, reply) => {
+                let result = change.apply(&mut client).await;
+                finish(reply, result, refresh_catalog)
+            }
+            Self::ReorderSpace {
+                session,
+                neighbor,
+                after,
+                reply,
+            } => {
+                let result = client.move_session(&session, &neighbor, after).await;
+                finish(reply, result, refresh_catalog)
+            }
+        }
+    }
+}
+
+fn finish<T>(
+    reply: oneshot::Sender<Result<T, String>>,
+    result: Result<T>,
+    refresh_catalog: &impl Fn(),
+) -> bool {
+    refresh_catalog();
+    reply
+        .send(result.map_err(|error| format!("{error:#}")))
+        .is_ok()
+}
+
 pub(super) struct Worker {
-    requests: mpsc::Sender<(Change, Reply)>,
+    requests: mpsc::Sender<Job>,
     task: JoinHandle<()>,
     wake: Wake,
 }
 
 impl Worker {
-    pub fn start(socket: &str, refresh_catalog: impl Fn() + Send + 'static, wake: Wake) -> Self {
+    pub fn start(
+        socket: &str,
+        refresh_catalog: impl Fn() + Send + Sync + 'static,
+        wake: Wake,
+    ) -> Self {
         let socket = socket.to_owned();
-        let (requests, mut jobs) = mpsc::channel::<(Change, Reply)>(4);
+        let (requests, mut jobs) = mpsc::channel::<Job>(4);
         let on_result = wake.clone();
-        // Apply pane and tab changes in order without holding the PTY input
+        // Apply layout changes in order without holding the PTY input
         // connection. Dropping this worker ends both the active and queued jobs.
         let task = tokio::spawn(async move {
-            while let Some((change, reply)) = jobs.recv().await {
-                if reply.is_closed() {
-                    continue;
-                }
-                let result = change
-                    .apply(&socket)
-                    .await
-                    .map_err(|error| format!("{error:#}"));
-                refresh_catalog();
-                if reply.send(result).is_ok() {
+            while let Some(job) = jobs.recv().await {
+                if !job.is_closed() && job.apply(&socket, &refresh_catalog).await {
                     on_result();
                 }
             }
@@ -126,18 +183,18 @@ impl Worker {
         }
     }
 
-    pub fn submit(&self, change: Change, reply: Reply) {
-        let (reply, message) = match self.requests.try_send((change, reply)) {
+    pub fn submit(&self, job: Job) {
+        let (job, message) = match self.requests.try_send(job) {
             Ok(()) => return,
-            Err(mpsc::error::TrySendError::Full((_, reply))) => {
-                (reply, "Rex is finishing other layout changes. Try again.")
+            Err(mpsc::error::TrySendError::Full(job)) => {
+                (job, "Rex is finishing other layout changes. Try again.")
             }
-            Err(mpsc::error::TrySendError::Closed((_, reply))) => (
-                reply,
+            Err(mpsc::error::TrySendError::Closed(job)) => (
+                job,
                 "Rex could not start the layout change. Reconnect and try again.",
             ),
         };
-        if reply.send(Err(message.into())).is_ok() {
+        if job.reject(message.into()) {
             (self.wake)();
         }
     }

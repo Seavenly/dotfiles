@@ -615,12 +615,7 @@ async fn connected(
                         if reply.send(result).is_ok() { wake(); }
                     },
                     Command::MoveSession { session, neighbor, after, reply } => {
-                        let result = backend.move_session(&session, &neighbor, after)
-                            .await.map_err(|error| format!("{error:#}"));
-                        if result.is_ok() { readers.refresh_catalog(); }
-                        if reply.send(result).is_ok() {
-                            wake();
-                        }
+                        layout.submit(layout::Job::ReorderSpace { session, neighbor, after, reply });
                     },
                     Command::ShowPanes { active, mut targets } if active == state.selected => {
                         targets.retain(|target| active.as_ref().is_some_and(|active| {
@@ -670,7 +665,7 @@ async fn connected(
                             terminal_disconnected(state, &readers, &mut backend, format!("{error:#}")).await?;
                         }
                     },
-                    Command::Layout(change, reply) => layout.submit(change, reply),
+                    Command::Layout(change, reply) => layout.submit(layout::Job::Revision(change, reply)),
                     Command::TerminalViewport { target, connection, selection, change }
                         if state.connection_epoch == connection && state.selection_ack == selection
                             && state.selected.as_ref() == Some(&target) =>

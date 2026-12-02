@@ -382,6 +382,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         if mode == "tab-order-input" {
             return prove_tab_order_during_input(&mut rt, dir);
         }
+        if mode == "space-order-input" {
+            return prove_space_order_during_input(&mut rt, dir);
+        }
         if mode == "echo-before-ack" {
             let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
             wait(&mut rt, |s| {
@@ -1760,20 +1763,56 @@ pub(super) fn prove_echo_before_reply(
     Ok(())
 }
 
-fn prove_tab_order_during_input(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
-    let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
+fn catalog_terminal(rt: &mut Runtime<State>) -> Result<collie::backend::Target> {
     wait(rt, |s| {
         s.snapshot
             .frame
             .as_ref()
             .is_some_and(|frame| frame.contents().contains("CATALOG_PTY_READY"))
     })?;
-    let original = rt
-        .state
+    rt.state
         .snapshot
         .selected
         .clone()
-        .context("Selected fixture terminal")?;
+        .context("Selected fixture terminal")
+}
+
+fn echo_during_layout_reply(
+    rt: &mut Runtime<State>,
+    root: &Path,
+    operation: &str,
+    original: &collie::backend::Target,
+) -> Result<()> {
+    let echoed = |s: &State, marker: &str| {
+        s.snapshot.frame.as_ref().is_some_and(|frame| {
+            &frame.target == original && frame.contents().matches(marker).count() == 1
+        })
+    };
+    wait(rt, |_| {
+        root.join(format!("{operation}-reply-held")).is_file()
+    })
+    .with_context(|| format!("Hold the successful {operation} reply at the relay"))?;
+    tap(rt, "terminal")?;
+    let start = Instant::now();
+    rt.paste("INPUT_WHILE_LAYOUT_HELD");
+    wait_for(rt, Duration::from_millis(1400), false, |s| {
+        echoed(s, "INPUT_WHILE_LAYOUT_HELD")
+    })
+    .with_context(|| {
+        format!("The selected terminal could not echo while the {operation} reply was held")
+    })?;
+    println!(
+        "PASS selected terminal echoed in {:.1} ms while the Rex {operation} reply was held",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+    std::fs::write(root.join(format!("{operation}-reply-release")), b"")?;
+    rt.paste("INPUT_AFTER_LAYOUT_REPLY");
+    wait(rt, |s| echoed(s, "INPUT_AFTER_LAYOUT_REPLY"))
+}
+
+fn prove_tab_order_during_input(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
+    let original = catalog_terminal(rt)?;
     let session = rt
         .state
         .snapshot
@@ -1796,11 +1835,6 @@ fn prove_tab_order_during_input(rt: &mut Runtime<State>, dir: &Path) -> Result<(
             block: first_block.block_id.clone(),
         },
     );
-    let echoed = |s: &State, marker: &str| {
-        s.snapshot.frame.as_ref().is_some_and(|frame| {
-            frame.target == original && frame.contents().matches(marker).count() == 1
-        })
-    };
     std::fs::write(root.join("catalog-fault"), "tab-order-input")?;
     rt.update(|_, tx| tx.focus_when_shown(&first_tab, true));
     step(rt);
@@ -1811,20 +1845,7 @@ fn prove_tab_order_during_input(rt: &mut Runtime<State>, dir: &Path) -> Result<(
     let mut move_right: rune::KeyEvent = Key::Right.into();
     move_right.mods.alt = true;
     rt.key(move_right);
-    wait(rt, |_| root.join("tab-order-reply-held").is_file())
-        .context("Hold the successful tab reorder reply at the relay")?;
-    tap(rt, "terminal")?;
-    let start = Instant::now();
-    rt.paste("INPUT_WHILE_TAB_ORDER_HELD");
-    wait_for(rt, Duration::from_millis(1400), false, |s| {
-        echoed(s, "INPUT_WHILE_TAB_ORDER_HELD")
-    })
-    .context("The selected terminal could not echo while the tab reorder response was held")?;
-    println!(
-        "PASS selected terminal echoed in {:.1} ms while the Rex tab order reply was held",
-        start.elapsed().as_secs_f64() * 1000.0
-    );
-    std::fs::write(root.join("tab-order-reply-release"), b"")?;
+    echo_during_layout_reply(rt, &root, "tab-order", &original)?;
     wait(rt, |s| {
         s.snapshot.sessions.iter().any(|space| {
             space.session_id == original.session
@@ -1832,9 +1853,29 @@ fn prove_tab_order_during_input(rt: &mut Runtime<State>, dir: &Path) -> Result<(
                 && space.windows.last().is_some_and(|w| w.window_id == first)
         })
     })?;
-    rt.paste("INPUT_AFTER_TAB_ORDER_REPLY");
-    wait(rt, |s| echoed(s, "INPUT_AFTER_TAB_ORDER_REPLY"))?;
     screenshot(rt, &dir.join("reorder-tab-while-typing.png"))?;
+    Ok(())
+}
+
+fn prove_space_order_during_input(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
+    let original = catalog_terminal(rt)?;
+    let [first, second] = rt.state.snapshot.sessions.as_ref() else {
+        anyhow::bail!("Expected two live Rex spaces");
+    };
+    let (first, second) = (first.session_id.clone(), second.session_id.clone());
+    let row = format!("space/{first}");
+    rt.update(|_, tx| tx.focus_when_shown(&row, true));
+    step(rt);
+    ensure!(
+        focused(rt, &row),
+        "The first space must have keyboard focus"
+    );
+    std::fs::write(root.join("catalog-fault"), "space-order-input")?;
+    rt.key(space_order::shift_arrow(Key::Down));
+    echo_during_layout_reply(rt, &root, "space-order", &original)?;
+    space_order::confirm(rt, [&second, &first])?;
+    screenshot(rt, &dir.join("reorder-space-while-typing.png"))?;
     Ok(())
 }
 

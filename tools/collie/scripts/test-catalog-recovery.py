@@ -66,7 +66,8 @@ class CatalogRelay(socketserver.StreamRequestHandler):
             method = value.get("method")
             if method not in ("server.version", "session.list", "session.set_label", "session.new_split",
                               "session.new_window", "session.create",
-                              "session.set_layer_state", "session.resize_pane", "session.move_window", "block.event"):
+                              "session.set_layer_state", "session.resize_pane", "session.move_window",
+                              "session.move", "block.event"):
                 return True
             try:
                 mode = (root / "catalog-fault").read_text().strip()
@@ -108,6 +109,8 @@ class CatalogRelay(socketserver.StreamRequestHandler):
                 delayed_replies[value["id"]] = "divider"
             if method == "session.move_window" and mode == "tab-order-input":
                 delayed_replies[value["id"]] = "tab-order"
+            if method == "session.move" and mode == "space-order-input":
+                delayed_replies[value["id"]] = "space-order"
             if method == "block.event" and mode == "echo-before-ack":
                 event = value.get("payload", {}).get("event", {})
                 if event.get("payload", {}).get("text") == "VISIBLE_BEFORE_INPUT_ACK":
@@ -191,7 +194,7 @@ def prove(binary, proof, root, mode):
                 ))
             opened = rpc("session.create", payload)
             backup = (rpc("session.create", dict(payload, label="Other live fixture space"))
-                      if mode in ("reconnect-catalog", "reconnect-empty") else None)
+                      if mode in ("reconnect-catalog", "reconnect-empty", "space-order-input") else None)
             selections = [opened] + [
                 rpc("session.create", dict(payload, label=f"Selection fixture {index}"))
                 for index in (1, 2)
@@ -312,6 +315,6 @@ if __name__ == "__main__":
     assert mode in ("close", "timeout", "mutation", "shell-focus", "split-input", "layer-input",
                     "startup-target", "startup-relocated", "live-relocated", "reconnect-catalog", "reconnect-empty",
                     "resize-retry", "probe-input", "new-space-input", "new-window-input", "select-retry",
-                    "divider-input", "echo-before-ack", "tab-order-input")
+                    "divider-input", "echo-before-ack", "tab-order-input", "space-order-input")
     with tempfile.TemporaryDirectory(prefix="collie-catalog-recovery-") as directory:
         prove(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory), mode)

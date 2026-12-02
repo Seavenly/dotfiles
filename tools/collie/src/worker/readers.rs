@@ -63,7 +63,7 @@ impl Readers {
         self.catalog_request.send_modify(|r| *r += 1);
     }
 
-    pub fn catalog_refresher(&self) -> impl Fn() + Send + 'static {
+    pub fn catalog_refresher(&self) -> impl Fn() + Send + Sync + 'static {
         let requests = self.catalog_request.clone();
         move || requests.send_modify(|r| *r += 1)
     }

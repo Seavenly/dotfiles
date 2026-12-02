@@ -13,7 +13,7 @@ pub(super) fn shift_arrow(key: Key) -> rune::KeyEvent {
     event
 }
 
-pub(super) fn confirm(rt: &mut Runtime<State>, order: [&str; 3]) -> Result<()> {
+pub(super) fn confirm<const N: usize>(rt: &mut Runtime<State>, order: [&str; N]) -> Result<()> {
     wait(rt, |s| {
         s.snapshot
             .sessions
