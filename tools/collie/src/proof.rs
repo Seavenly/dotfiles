@@ -8089,17 +8089,45 @@ fn prove_interface_size(rt: &mut Runtime<State>, dir: &Path, visit: &str) -> Res
     screenshot(rt, &dir.join("command-interface-90.png"))?;
 
     tap(rt, "show-shortcuts")?;
-    tap(rt, "ui-scale-reset")?;
+    return_on(rt, "ui-scale-reset")?;
     ensure!(
         (rt.zoom() - 1.0).abs() < 0.001,
-        "The percentage button should reset size"
+        "Return on the percentage button should reset the interface size"
+    );
+    return_on(rt, "ui-scale-down")?;
+    ensure!((rt.zoom() - 0.95).abs() < 0.001);
+    return_on(rt, "ui-scale-up")?;
+    rt.repeat_key(Key::Enter.into());
+    step(rt);
+    ensure!(
+        (rt.zoom() - 1.0).abs() < 0.001,
+        "A repeated Return should not change the scale again"
     );
     for _ in 0..5 {
-        tap(rt, "ui-scale-up")?;
+        return_on(rt, "ui-scale-up")?;
     }
     ensure!(
         (rt.zoom() - 1.25).abs() < 0.001,
         "The size control did not reach 125%"
+    );
+    ensure!(
+        focused(rt, "ui-scale-up"),
+        "Reaching the size limit should keep focus on the same control"
+    );
+    let prefix_label = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|entry| entry.key.as_deref() == Some("terminal-prefix-toggle"))
+            .and_then(|entry| entry.label)
+    };
+    let prior_prefix = prefix_label(rt).context("Shortcuts prefix setting")?;
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(
+        focused(rt, "ui-scale-up")
+            && (rt.zoom() - 1.25).abs() < 0.001
+            && prefix_label(rt).as_deref() == Some(prior_prefix.as_str()),
+        "Return at the size limit should leave the size and other settings alone"
     );
     let dialog = rt
         .elements()
@@ -8112,7 +8140,16 @@ fn prove_interface_size(rt: &mut Runtime<State>, dir: &Path, visit: &str) -> Res
         dialog.rect
     );
     screenshot(rt, &dir.join("shortcuts-interface-125.png"))?;
-    tap(rt, "close-shortcuts")?;
+    let prior_hints = rt.state.command.panel_hints();
+    return_on(rt, "panel-key-hints")?;
+    ensure!(rt.state.command.panel_hints() != prior_hints && focused(rt, "panel-key-hints"));
+    return_on(rt, "panel-key-hints")?;
+    ensure!(rt.state.command.panel_hints() == prior_hints);
+    return_on(rt, "close-shortcuts")?;
+    ensure!(
+        rt.find("shortcuts-dialog").is_none()
+            && rt.state.snapshot.selected.as_ref() == Some(&target)
+    );
     let bounds = |key| rt.presented(key).map(|(rect, _)| rect);
     let feedback = bounds("navigation-feedback").context("Size feedback at 125 percent")?;
     let header = bounds("app-header").context("App header")?;
@@ -9399,8 +9436,8 @@ fn prove_terminal_prefix(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     wait(rt, |s| output(s).matches("RECEIVED_01").count() == 1)
         .context("Default Ctrl-A did not reach the shell")?;
     tap(rt, "show-shortcuts")?;
-    tap(rt, "terminal-prefix-toggle")?;
-    tap(rt, "close-shortcuts")?;
+    return_on(rt, "terminal-prefix-toggle")?;
+    return_on(rt, "close-shortcuts")?;
     tap(rt, "terminal")?;
 
     rt.key(ctrl_a.clone());

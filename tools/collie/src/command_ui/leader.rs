@@ -722,5 +722,6 @@ pub(super) fn setting(s: &State) -> El {
             CommandView::change(s, move |prefs| prefs.terminal_leader = !enabled);
         },
     )
+    .press_on_return()
     .help("Use Ctrl-A as a shortcut prefix inside a Rex terminal. Press Ctrl-A twice to send it to the terminal.")
 }

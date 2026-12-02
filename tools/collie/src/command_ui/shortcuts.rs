@@ -784,7 +784,7 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
         .grow(1.0)
         .min_w(0.0)
         .truncate();
-    let close = button("close-shortcuts", "Close", toggle);
+    let close = button("close-shortcuts", "Close", toggle).press_on_return();
     let settings = row()
         .gap(8.0)
         .items_center()
@@ -799,6 +799,7 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
                     super::CommandView::change(s, move |prefs| prefs.panel_hints = visible);
                 },
             )
+            .press_on_return()
             .checked(s.command.panel_hints())
             .help("Show shortcut hints at the bottom of workspace panes"),
         )

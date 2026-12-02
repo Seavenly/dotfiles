@@ -63,28 +63,44 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 pub(super) fn controls(s: &State) -> El {
     let value = percent(s);
+    let step = |key, glyph, caption, direction, at_limit| {
+        let control = chrome_button(key, glyph, false, move |s, tx| adjust(s, direction, tx))
+            .press_on_return()
+            .label(caption);
+        if at_limit {
+            // Keep consecutive Return presses on the size control at the bound.
+            control.aria_disabled(true).on_press_tx_any(Tx::live_only)
+        } else {
+            control
+        }
+    };
     row()
         .role("group")
         .label("Interface size")
         .items_center()
         .gap(3.0)
         .child(label("Size"))
-        .child(
-            chrome_button("ui-scale-down", "−", false, |s, tx| adjust(s, -1, tx))
-                .label("Decrease interface size")
-                .disabled(value == MIN),
-        )
+        .child(step(
+            "ui-scale-down",
+            "−",
+            "Decrease interface size",
+            -1,
+            value == MIN,
+        ))
         .child(
             chrome_button("ui-scale-reset", &format!("{value}%"), false, |s, tx| {
                 adjust(s, 0, tx);
             })
+            .press_on_return()
             .w(49.0)
             .label(format!("Reset interface size. Currently {value} percent"))
             .help("Reset the interface size to 100%"),
         )
-        .child(
-            chrome_button("ui-scale-up", "+", false, |s, tx| adjust(s, 1, tx))
-                .label("Increase interface size")
-                .disabled(value == MAX),
-        )
+        .child(step(
+            "ui-scale-up",
+            "+",
+            "Increase interface size",
+            1,
+            value == MAX,
+        ))
 }
