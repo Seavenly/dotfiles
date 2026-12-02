@@ -884,7 +884,7 @@ pub fn review_agent(s: &State, frame: &TerminalFrame) -> El {
         .on_layout_tx(|s: &mut State, [_, _, w, h], tx| {
             let size =
                 CellSize::for_font(s.command.terminal_font_size()).fit(w, h, PREVIEW_PADDING);
-            s.fit_review_agent(size);
+            s.fit_review_agent(size, tx);
             tx.live_only();
         })
         .on_press_tx(move |s: &mut State, tx| {
@@ -892,7 +892,7 @@ pub fn review_agent(s: &State, frame: &TerminalFrame) -> El {
                 .is_some_and(|current| crate::review_ui::agent::input_key(current) == focus_key)
             {
                 crate::command_ui::leader::cancel(s);
-                s.refit_review_agent();
+                s.refit_review_agent(tx);
                 tx.focus(&focus_key, false);
             }
         })

@@ -300,15 +300,20 @@ impl State {
         let notice = self.notice.clone();
         self.terminal_resize = if self.send(Command::Resize(target.clone(), cols, rows)) {
             Some(TerminalResize::Queued(target, cols, rows))
-        } else if self.worker.as_ref().is_some_and(Worker::accepting_commands) {
-            let delay = Duration::from_millis(40);
-            let retry_at = Instant::now() + delay;
-            tx.wake_after(delay);
-            Some(TerminalResize::RetryAfter(retry_at))
         } else {
-            None
+            self.schedule_rex_retry(tx).map(TerminalResize::RetryAfter)
         };
         self.notice != notice
+    }
+
+    fn schedule_rex_retry(&self, tx: &mut Tx) -> Option<Instant> {
+        if !self.worker.as_ref().is_some_and(Worker::accepting_commands) {
+            return None;
+        }
+        let delay = Duration::from_millis(40);
+        let retry_at = Instant::now() + delay;
+        tx.wake_after(delay);
+        Some(retry_at)
     }
     fn record_terminal_interaction(&mut self) {
         self.terminal_interaction_revision = self.terminal_interaction_revision.wrapping_add(1);
@@ -1935,6 +1940,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= journal::poll(s, tx);
     changed |= terminal::ime::poll(s, tx);
     changed |= s.poll_review_previews(tx, changed);
+    changed |= s.poll_review_agent_size(tx);
     if changed {
         tx.instant();
     }

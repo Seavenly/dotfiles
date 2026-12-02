@@ -1114,7 +1114,9 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         proof_env.pop("COLLIE_REVIEW_PROOF")
         if route_pressure:
             mode = "route-pressure"
-            proof_env["COLLIE_REVIEW_ROUTE_PRESSURE"] = json.dumps({"directory": str(root), **first})
+            proof_env["COLLIE_REVIEW_ROUTE_PRESSURE"] = json.dumps({
+                "directory": str(root), "resize": route_pressure == "resize", **first,
+            })
         else:
             mode = f"launch-focus:{question}" if focus_fixture == "question" else "launch-focus"
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=45,

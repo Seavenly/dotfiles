@@ -364,6 +364,7 @@ pub struct ReviewState {
     pub(crate) agent_follow_cursor: bool,
     pub(crate) agent_size: Option<(u16, u16)>,
     sent_agent_size: Option<(u16, u16)>,
+    agent_resize_retry: Option<Instant>,
     requested_tuicr: Option<Target>,
     parked_tuicr: Option<Target>,
     parked_tuicr_pin: Option<PinnedRange>,
@@ -489,6 +490,7 @@ impl Default for ReviewState {
             agent_follow_cursor: false,
             agent_size: None,
             sent_agent_size: None,
+            agent_resize_retry: None,
             requested_tuicr: None,
             parked_tuicr: None,
             parked_tuicr_pin: None,
@@ -2837,6 +2839,7 @@ impl State {
             self.review.agent_scroll_points = 0.0;
             self.review.agent_follow_cursor = false;
             self.review.sent_agent_size = None;
+            self.review.agent_resize_retry = None;
             self.review.preview_requests.agent_pending = true;
         }
         let tuicr = match &self.review.detail {
@@ -2921,6 +2924,7 @@ impl State {
         self.review.agent_scroll_points = 0.0;
         self.review.agent_follow_cursor = false;
         self.review.sent_agent_size = None;
+        self.review.agent_resize_retry = None;
         self.review.requested_tuicr = None;
         self.review.tuicr_serial = self.review.tuicr_serial.wrapping_add(1);
         self.review.taking_tuicr = false;

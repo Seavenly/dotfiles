@@ -4771,10 +4771,36 @@ fn prove_idle_heartbeat(rt: &mut Runtime<State>, question: &str) -> Result<()> {
     anyhow::bail!("Review did not answer the Rex control ping while idle");
 }
 
+fn hold_review_inputs(
+    rt: &mut Runtime<State>,
+    directory: &Path,
+    text: &str,
+) -> Result<std::path::PathBuf> {
+    let held = directory.join("input-held");
+    if held.is_file() {
+        std::fs::remove_file(&held)?;
+    }
+    let fault = directory.join("catalog-fault");
+    std::fs::write(&fault, "review-route-retry")?;
+    rt.key(Key::Text(text.into()).into());
+    wait(rt, |_| held.is_file())?;
+    let before = rt.state.terminal_interaction_revision;
+    for _ in 0..64 {
+        rt.key(Key::Text(text.into()).into());
+    }
+    step(rt);
+    ensure!(
+        rt.state.terminal_interaction_revision == before + 64,
+        "The 64 ordered inputs should fill Rex's command queue"
+    );
+    Ok(fault)
+}
+
 fn prove_route_pressure(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     #[derive(serde::Deserialize)]
     struct Fixture {
         directory: std::path::PathBuf,
+        resize: bool,
         claude: Target,
         codex: Target,
     }
@@ -4794,19 +4820,7 @@ fn prove_route_pressure(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && preview_contains(&s.snapshot.review.agent, "CLAUDE_REVIEW_AGENT")
     })?;
     tap(rt, "review-agent-input")?;
-    let fault = fixture.directory.join("catalog-fault");
-    std::fs::write(&fault, "review-route-retry")?;
-    rt.key(Key::Text("x".into()).into());
-    wait(rt, |_| fixture.directory.join("input-held").is_file())?;
-    let before = rt.state.terminal_interaction_revision;
-    for _ in 0..64 {
-        rt.key(Key::Text("x".into()).into());
-    }
-    step(rt);
-    ensure!(
-        rt.state.terminal_interaction_revision == before + 64,
-        "The 64 ordered inputs should fill Rex's command queue"
-    );
+    let fault = hold_review_inputs(rt, &fixture.directory, "x")?;
     tap(rt, MINE)?;
     ensure!(
         rt.state.review.selection_key() == Some("sample/alpha#2")
@@ -4828,6 +4842,41 @@ fn prove_route_pressure(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     })?;
     ensure!(!preview_contains(&rt.state.snapshot.review.agent, "xxxxx"));
     screenshot(rt, &dir.join("review-route-after-backpressure.png"))?;
+    if fixture.resize {
+        wait(rt, agent_fills_panel)?;
+        let previous = rt.state.review.agent_size;
+        let active = rt
+            .state
+            .review_agent_route()
+            .cloned()
+            .context("Original Codex route")?;
+        let fault = hold_review_inputs(rt, &fixture.directory, "y")?;
+        rt.set_viewport((1040.0, 640.0), 1.0);
+        for _ in 0..5 {
+            step(rt);
+        }
+        ensure!(
+            rt.state.review.agent_size != previous
+                && rt.state.notice.starts_with("Action was not sent"),
+            "Review resize should encounter the full Rex queue"
+        );
+        std::fs::remove_file(fault)?;
+        wait(rt, |s| {
+            s.review_agent_route() == Some(&active)
+                && agent_fills_panel(s)
+                && s.snapshot
+                    .review
+                    .agent
+                    .as_ref()
+                    .and_then(|output| output.as_ref().ok())
+                    .is_some_and(|frame| frame.contents().matches('y').count() == 65)
+        })
+        .context("The same Codex preview should apply the new grid after the queue drains")?;
+        screenshot(rt, &dir.join("review-resize-after-backpressure.png"))?;
+        println!(
+            "PASS Review keeps the same live input route and applies the current grid after backpressure"
+        );
+    }
     rt.update(|s, tx| {
         s.show_command(tx);
         s.show_task(&fixture.claude, tx);
@@ -6515,14 +6564,23 @@ fn prove_agent_side(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
         .review_agent_route()
         .context("Native Review agent")?
         .clone();
-    let grid = rt
-        .state
-        .snapshot
-        .review
-        .agent
-        .as_ref()
-        .and_then(|frame| frame.as_ref().ok())
-        .map(|frame| (frame.columns, frame.height()));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let socket = std::env::var("COLLIE_SOCKET")?;
+    let mut peer = runtime.block_on(collie::backend::Backend::connect(&socket))?;
+    let grid = (102, 32);
+    runtime.block_on(peer.take_size(&route.target, grid.0, grid.1))?;
+    let current_grid = |s: &State| {
+        s.snapshot
+            .review
+            .agent
+            .as_ref()
+            .and_then(|frame| frame.as_ref().ok())
+            .map(|frame| (frame.columns, frame.height()))
+    };
+    wait(rt, |s| current_grid(s) == Some(grid))
+        .context("The other Rex client should hold the shared grid")?;
     ensure!(
         rt.find("diff-options").is_some()
             && rt.find("diff-option-controls").is_none()
@@ -6695,15 +6753,7 @@ fn prove_agent_side(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
         rt.state
             .review_agent_route()
             .is_some_and(|visit| visit.target == route.target)
-            && rt
-                .state
-                .snapshot
-                .review
-                .agent
-                .as_ref()
-                .and_then(|frame| frame.as_ref().ok())
-                .map(|frame| (frame.columns, frame.height()))
-                == grid,
+            && current_grid(&rt.state) == Some(grid),
         "Changing the native layout must preserve the exact live agent and shared Rex grid"
     );
     tap(rt, &super::agent::input_key(&route))?;

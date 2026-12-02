@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use collie::{
     backend::Target,
     hq::{Agent, Provider, ReviewLaunch},
@@ -310,8 +312,16 @@ impl State {
     /// Size the agent terminal to the Review panel. Collie only asks: Rex grants the size
     /// while no other client (Rex itself, or another Collie) holds it, so a refused request
     /// is tried again when the panel changes size or someone clicks into it.
-    pub(crate) fn fit_review_agent(&mut self, size: (u16, u16)) {
+    pub(crate) fn fit_review_agent(&mut self, size: (u16, u16), tx: &mut Tx) {
         self.review.agent_size = Some(size);
+        if self
+            .review
+            .agent_resize_retry
+            .is_some_and(|retry| Instant::now() < retry)
+        {
+            return;
+        }
+        self.review.agent_resize_retry = None;
         let Some(visit) = self.review_agent_route().cloned() else {
             return;
         };
@@ -333,7 +343,25 @@ impl State {
         };
         if sent {
             self.review.sent_agent_size = Some(size);
+        } else {
+            self.review.agent_resize_retry = self.schedule_rex_retry(tx);
         }
+    }
+
+    pub(crate) fn poll_review_agent_size(&mut self, tx: &mut Tx) -> bool {
+        if self
+            .review
+            .agent_resize_retry
+            .is_none_or(|retry| Instant::now() < retry)
+        {
+            return false;
+        }
+        self.review.agent_resize_retry = None;
+        let previous = self.notice.clone();
+        if let Some(size) = self.review.agent_size {
+            self.fit_review_agent(size, tx);
+        }
+        self.notice != previous
     }
 
     /// Review shows the terminal Command has selected, so Review decides its size.
@@ -343,10 +371,10 @@ impl State {
     }
 
     /// Ask again on a click: another client may have taken the size since, or let it go.
-    pub(crate) fn refit_review_agent(&mut self) {
+    pub(crate) fn refit_review_agent(&mut self, tx: &mut Tx) {
         if let Some(size) = self.review.agent_size {
             self.review.sent_agent_size = None;
-            self.fit_review_agent(size);
+            self.fit_review_agent(size, tx);
         }
     }
 
