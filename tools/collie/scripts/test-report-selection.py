@@ -146,6 +146,18 @@ try {
     check(run("section", null, null, document.URL, null, null, longOutline.at(-1)),
           "jump past the first 64 headings");
     check(last.getBoundingClientRect().top < window.innerHeight, "reveal the final heading");
+    const outlineSection = document.createElement("details");
+    outlineSection.innerHTML = `<summary>Follow-up findings</summary>
+        <h3 id="folded-heading">Follow-up context</h3>
+        <div style="display:none"><h4>Excluded context</h4></div>`;
+    document.body.append(outlineSection);
+    const outlineWithFolded = JSON.parse(run("outline", null, null, document.URL));
+    const foldedHeading = outlineWithFolded.find(entry => entry.title === "Follow-up context");
+    check(foldedHeading && !outlineSection.open, "find a heading inside a closed report section");
+    check(!outlineWithFolded.some(entry => entry.title === "Excluded context"),
+          "omit a deliberately hidden heading inside a closed section");
+    check(run("section", null, null, document.URL, null, null, foldedHeading) && outlineSection.open,
+          "open only the section that holds the requested heading");
     document.getElementById("result").textContent = "PASS";
 } catch (error) {
     document.getElementById("result").textContent = `FAIL ${error}`;
