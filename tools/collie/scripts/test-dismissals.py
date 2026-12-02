@@ -46,7 +46,8 @@ def main():
                 VALUES (?, 'claude', ?, ?, ?, '/work/app', 'Cache tidy')
             """, (AGENT, CONVERSATION, *ADDRESS))
             db.execute("""
-                INSERT INTO turn_brief_jobs VALUES (?, 'claude', ?, ?, ?, ?, 3, 0, NULL)
+                INSERT INTO turn_brief_jobs (agent, provider, conversation, session, block,
+                    transcript, revision, requested) VALUES (?, 'claude', ?, ?, ?, ?, 3, 0)
             """, (AGENT, CONVERSATION, *ADDRESS, str(transcript)))
             db.execute("""
                 INSERT INTO turn_briefs VALUES (?, 'm1', 3, 'The cache is tidy.', '[]', ?, 1764600000, 0.001)

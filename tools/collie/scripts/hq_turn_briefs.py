@@ -7,8 +7,8 @@ A turn's end only queues a brief (`request`); the hook returns at once. HQ's ser
 thread (`Service`) writes one brief at a time with `claude -p` on the engineer's own
 Claude Code login: no tools, no settings files (so none of the engineer's hooks run,
 and HQ never takes the brief for an agent), no session saved. A brief lands only if
-its conversation hasn't started another turn since; its asks then replace the cards
-HQ found in that reply's text, and its standing and decisions feed Where it stands.
+its conversation hasn't started another turn since; its asks enrich the cards HQ
+found in that reply's text, and its standing and decisions feed Where it stands.
 
 Off unless `turn-briefs.json` in Collie's configuration directory says
 `{"enabled": true}`. `provider` is "claude" (the default: Claude Haiku at low effort,
@@ -156,7 +156,8 @@ def migrate(db):
         CREATE TABLE IF NOT EXISTS turn_brief_jobs (
             agent TEXT PRIMARY KEY, provider TEXT NOT NULL, conversation TEXT NOT NULL,
             session TEXT NOT NULL, block TEXT NOT NULL, transcript TEXT NOT NULL,
-            revision INTEGER NOT NULL, requested INTEGER NOT NULL, failed INTEGER
+            revision INTEGER NOT NULL, requested INTEGER NOT NULL, failed INTEGER,
+            generation TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS turn_briefs (
             agent TEXT PRIMARY KEY, reply TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -164,6 +165,15 @@ def migrate(db):
             written INTEGER NOT NULL, cost REAL
         );
     """)
+    def has_generation():
+        return any(row["name"] == "generation" for row in db.execute("PRAGMA table_info(turn_brief_jobs)"))
+
+    if not has_generation():
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        if not has_generation():
+            db.execute("ALTER TABLE turn_brief_jobs ADD COLUMN generation TEXT NOT NULL DEFAULT ''")
+            db.execute("UPDATE turn_brief_jobs SET generation = lower(hex(randomblob(16)))")
 
 
 def request(db, provider, conversation, address, revision, transcript):
@@ -172,11 +182,12 @@ def request(db, provider, conversation, address, revision, transcript):
         return
     db.execute("""
         INSERT INTO turn_brief_jobs (agent, provider, conversation, session, block, transcript,
-            revision, requested)
-        SELECT id, ?, ?, session, block, ?, ?, ? FROM agent_sessions
+            revision, requested, generation)
+        SELECT id, ?, ?, session, block, ?, ?, ?, lower(hex(randomblob(16))) FROM agent_sessions
         WHERE provider = ? AND agent_id = ? AND session = ? AND block = ? AND archived_at IS NULL
         ON CONFLICT(agent) DO UPDATE SET transcript = excluded.transcript,
             revision = excluded.revision, requested = excluded.requested, failed = NULL,
+            generation = excluded.generation,
             session = excluded.session, block = excluded.block
     """, (provider, conversation, transcript, revision, int(time.time()), provider, conversation,
           *address))
@@ -453,17 +464,27 @@ class Service:
             brief = write(config, job["title"], excerpt(recent))
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             with self.open_db() as db:
-                db.execute("UPDATE turn_brief_jobs SET failed = ? WHERE agent = ? AND requested = ?",
-                           (now, job["agent"], job["requested"]))
+                failed = db.execute("""
+                    UPDATE turn_brief_jobs SET failed = ?
+                    WHERE agent = ? AND revision = ? AND generation = ?
+                """, (int(time.time()), job["agent"], job["revision"], job["generation"])).rowcount
+            if not failed:
+                return True
             raise ValueError(f"{job['title']}: {error}") from error
         with self.open_db() as db:
             if not db.in_transaction:
                 db.execute("BEGIN IMMEDIATE")
-            current = db.execute("SELECT revision FROM agent_activity WHERE agent = ?",
-                                 (job["agent"],)).fetchone()
+            # Claim this exact queue entry. The removal and publish commit together.
+            if not self._finish(db, job):
+                return True
+            current = db.execute("""
+                SELECT coalesce(p.revision, 0) AS revision FROM agent_sessions a
+                LEFT JOIN agent_activity p ON p.agent = a.id
+                WHERE a.id = ? AND a.archived_at IS NULL
+            """, (job["agent"],)).fetchone()
             # A new prompt moved the conversation on: this brief is about a reply already
             # behind it, and the next turn's end will ask for a fresh one.
-            if (current["revision"] if current else 0) == job["revision"]:
+            if current is not None and current["revision"] == job["revision"]:
                 db.execute("""
                     INSERT INTO turn_briefs (agent, reply, revision, standing, decisions, asks,
                         written, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -475,12 +496,13 @@ class Service:
                       json.dumps(brief["decisions"], ensure_ascii=False),
                       json.dumps(brief["asks"], ensure_ascii=False), int(time.time()), brief["cost"]))
                 self.land(db, job, brief)
-            self._finish(db, job)
+            else:
+                return True
         logging.info("Turn brief for %s in %.1fs: %d asks, %d decisions", job["title"],
                      time.monotonic() - started, len(brief["asks"]), len(brief["decisions"]))
         return True
 
     @staticmethod
     def _finish(db, job):
-        db.execute("DELETE FROM turn_brief_jobs WHERE agent = ? AND requested = ?",
-                   (job["agent"], job["requested"]))
+        return db.execute("DELETE FROM turn_brief_jobs WHERE agent = ? AND revision = ? AND generation = ?",
+                          (job["agent"], job["revision"], job["generation"])).rowcount > 0

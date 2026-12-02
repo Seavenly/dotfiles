@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Check turn briefs' transcript reading, output parsing and cards without a model call."""
 import json
+import runpy
 import sys
+import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hq_turn_briefs as briefs  # noqa: E402
@@ -75,7 +78,62 @@ def verify_schema_order():
     print("PASS turn briefs ask for decisions before asks")
 
 
+def verify_replaced_jobs():
+    host = runpy.run_path(str(Path(__file__).with_name("hq-host.py")), run_name="hq_host")
+    address = ("session:s", "block:b")
+    agent, conversation = "a" * 32, "conversation-1"
+    config = briefs.Settings("claude", "fixture", "low")
+    answer = {"standing": "Ready for QA.", "decisions": [], "asks": [], "cost": None}
+
+    for failure in (False, True):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "transcript.jsonl"
+            source.write_text(record("assistant", message={"id": "reply-3", "stop_reason": "end_turn",
+                              "content": [{"type": "text", "text": "Ready for QA."}]}) + "\n")
+
+            def open_db():
+                return host["open_db"](root)
+
+            def queue():
+                with open_db() as db:
+                    briefs.request(db, "claude", conversation, address, 3, str(source))
+
+            with open_db() as db:
+                db.execute("""
+                    INSERT INTO agent_sessions (id, provider, agent_id, session, block, cwd, title)
+                    VALUES (?, 'claude', ?, ?, ?, '/work', 'Fixture task')
+                """, (agent, conversation, *address))
+                db.execute("INSERT INTO agent_activity (agent, phase, revision) VALUES (?, 'done', 3)", (agent,))
+
+            landed = []
+            service = briefs.Service(open_db, lambda _, job, answer: landed.append((job, answer)))
+
+            def replaced_writer(*_args):
+                queue()
+                if failure:
+                    raise ValueError("Old model job timed out.")
+                return answer
+
+            with patch.object(briefs, "settings", return_value=config), \
+                 patch.object(briefs, "locate", return_value=source), \
+                 patch.object(briefs.time, "time", return_value=1764600000):
+                queue()
+                with patch.object(briefs, "write", side_effect=replaced_writer):
+                    assert service.tick()
+                with open_db() as db:
+                    remaining = db.execute("SELECT failed FROM turn_brief_jobs WHERE agent = ?", (agent,)).fetchone()
+                    assert remaining is not None and remaining["failed"] is None, remaining
+                    assert db.execute("SELECT count(*) FROM turn_briefs").fetchone()[0] == 0
+                assert not landed
+                with patch.object(briefs, "write", return_value=answer):
+                    assert service.tick() and not service.tick()
+                assert len(landed) == 1 and landed[0][1] == answer
+    print("PASS an old turn-brief success or failure cannot publish over or remove its same-second replacement")
+
+
 if __name__ == "__main__":
     verify_read_turn()
     verify_parse_and_cards()
     verify_schema_order()
+    verify_replaced_jobs()
