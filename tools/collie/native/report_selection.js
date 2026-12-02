@@ -80,6 +80,22 @@ if (action === "outline" || action === "section") {
         restore();
         return false;
     }
+    const previousFocus = globalThis.collieOutlineFocus;
+    if (previousFocus && previousFocus.target !== target) previousFocus.clear();
+    if (!target.hasAttribute("tabindex")) {
+        target.setAttribute("tabindex", "-1");
+        const clear = () => {
+            target.removeEventListener("blur", clear);
+            globalThis.collieOutlineFocus = null;
+            if (target.getAttribute("tabindex") === "-1") target.removeAttribute("tabindex");
+        };
+        globalThis.collieOutlineFocus = {target, clear};
+        target.addEventListener("blur", clear);
+    }
+    target.focus({preventScroll: true});
+    if (document.activeElement !== target && globalThis.collieOutlineFocus?.target === target) {
+        globalThis.collieOutlineFocus.clear();
+    }
     target.scrollIntoView({behavior: "instant", block: "start", inline: "nearest"});
     return true;
 }

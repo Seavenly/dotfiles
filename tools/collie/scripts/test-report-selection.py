@@ -132,6 +132,14 @@ try {
     window.scrollTo(0, 0);
     check(run("section", null, null, document.URL, null, null, headings[2]), "jump to a heading");
     check(target.getBoundingClientRect().top < window.innerHeight * 0.95, "show the correct heading");
+    check(document.activeElement === target && target.tabIndex === -1,
+          "focus the exact heading without adding a tab stop");
+    const continuation = document.createElement("a");
+    continuation.href = "#linked-diff";
+    continuation.textContent = "Review related code";
+    target.after(continuation);
+    continuation.focus();
+    check(document.activeElement === continuation, "focus a related link after returning to the report");
     for (let index = 0; index < 180; index++) {
         const section = document.createElement("h3");
         section.textContent = `Generated finding ${index + 1}`;
@@ -139,6 +147,7 @@ try {
     }
     const last = document.createElement("h2");
     last.textContent = "Final changes to review";
+    last.setAttribute("tabindex", "0");
     document.body.append(last);
     const longOutline = JSON.parse(run("outline", null, null, document.URL));
     check(longOutline.length === 184 && longOutline.at(-1).title === last.textContent,
@@ -146,6 +155,9 @@ try {
     check(run("section", null, null, document.URL, null, null, longOutline.at(-1)),
           "jump past the first 64 headings");
     check(last.getBoundingClientRect().top < window.innerHeight, "reveal the final heading");
+    check(document.activeElement === last && last.getAttribute("tabindex") === "0",
+          "honor a report's existing keyboard behavior");
+    check(!target.hasAttribute("tabindex"), "remove the previous heading's temporary focus anchor");
     const outlineSection = document.createElement("details");
     outlineSection.innerHTML = `<summary>Follow-up findings</summary>
         <h3 id="folded-heading">Follow-up context</h3>
@@ -158,6 +170,9 @@ try {
           "omit a deliberately hidden heading inside a closed section");
     check(run("section", null, null, document.URL, null, null, foldedHeading) && outlineSection.open,
           "open only the section that holds the requested heading");
+    check(document.activeElement.id === "folded-heading",
+          "focus the requested heading after opening the section");
+    check(last.getAttribute("tabindex") === "0", "preserve an existing tab stop after blur");
     document.getElementById("result").textContent = "PASS";
 } catch (error) {
     document.getElementById("result").textContent = `FAIL ${error}`;
