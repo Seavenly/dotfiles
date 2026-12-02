@@ -127,7 +127,7 @@ def known_review(db, root, number):
     except (OSError, KeyError, TypeError, ValueError):
         saved = None
     if saved:
-        _, _, groups, _ = saved
+        _, _, groups, _, _ = saved
         candidates.update(f"{repo}#{number}" for repo, rows in groups.items()
                           if any(row.get("number") == number for row in rows))
     return next(iter(candidates)) if len(candidates) == 1 else None

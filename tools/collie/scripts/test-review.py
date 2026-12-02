@@ -34,6 +34,13 @@ import json, os, re, sys, time
 from pathlib import Path
 root = Path(os.environ["REVIEW_FIXTURE"])
 args = sys.argv[1:]
+
+def activity_fixture(payload):
+    connection = (payload.get("data") or {}).get("search")
+    if connection is not None:
+        connection.setdefault("pageInfo", {"hasNextPage": False})
+    print(json.dumps(payload))
+
 if args[:2] == ["api","graphql"]:
     bot_operation = next((name for name in ["CollieBotTimeline", "CollieBotApprovals"]
                           if any(f"query {name}" in arg for arg in args)), None)
@@ -103,9 +110,9 @@ if args[:2] == ["api","graphql"]:
         assert fields["includeUpstream"] == "true"
         print((root / "branch-pulls.json").read_text())
     elif any(arg.startswith("search=repo:sample/alpha ") and " author:dev " in arg for arg in args):
-        print((root / "my-feedback.json").read_text())
+        activity_fixture(json.loads((root / "my-feedback.json").read_text()))
     elif not any(arg.startswith("search=repo:sample/beta ") for arg in args):
-        print(json.dumps({"data":{"search":{"nodes":[]}}}))
+        activity_fixture({"data":{"search":{"nodes":[]}}})
     elif (root / "rereview-failure").exists():
         print(json.dumps({"errors":[{"message":"Fixture unavailable"}]}))
     else:
@@ -116,7 +123,7 @@ if args[:2] == ["api","graphql"]:
         else:
             for entry in payload["data"]["search"]["nodes"]:
                 entry.pop("viewerReview", None)
-        print(json.dumps(payload))
+        activity_fixture(payload)
 elif args[:1] == ["api"]:
     if args[-1].startswith("repos/"):
         sys.exit(1)
@@ -130,6 +137,13 @@ elif args[:2] == ["pr","list"]:
         with (root / "review-bot-searches").open("a") as log:
             print(json.dumps([repo, search]), file=log)
         print((root / "bot-only-search.json").read_text())
+    elif repo == "sample/alpha" and search.startswith("review-requested:dev ") and (root / "limit-direct-search").exists():
+        limit = int(args[args.index("--limit") + 1])
+        print(json.dumps([{
+            "number": number, "title": f"Paginated request {number}", "author": {"login": "teammate"},
+            "isDraft": False, "reviewDecision": "REVIEW_REQUIRED", "reviewRequests": [{"login": "dev"}],
+            "assignees": [], "labels": [], "updatedAt": "2026-02-04T12:00:00Z",
+        } for number in list(range(101, 252))[:limit]]))
     elif repo.startswith("scale/"):
         group = repo.split("/")[1].removeprefix("repo")
         numbers = range(1, 51)
@@ -1050,6 +1064,13 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     proof_env = dict(env, COLLIE_SOCKET=str(socket), COLLIE_HQ_URL=url,
                      COLLIE_HQ_TOKEN_FILE=str(token_file),
                      COLLIE_REVIEW_PROOF=f"{question},{wide_question}")
+    if os.environ.get("COLLIE_TEST_REVIEW_SEARCH_COVERAGE"):
+        (root / "limit-direct-search").touch()
+        proof_env.pop("COLLIE_REVIEW_PROOF")
+        subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35, env=dict(
+            proof_env, COLLIE_REVIEW_RESTORE_PROOF="search-coverage",
+        ))
+        return
     if os.environ.get("COLLIE_TEST_REVIEW_FEED_SOURCES"):
         proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35, env=dict(

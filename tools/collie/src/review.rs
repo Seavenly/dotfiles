@@ -319,6 +319,8 @@ pub struct Feed {
     pub resumes_at: Option<String>,
     #[serde(default)]
     pub omitted_pulls: usize,
+    #[serde(default)]
+    pub search_limits: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

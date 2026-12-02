@@ -34,6 +34,9 @@ REGISTRY_SECONDS = 60
 DIFF_LIMIT = 8 * 1024 * 1024
 FEED_LIMIT = 2 * 1024 * 1024
 CACHE_LIMIT = 16 * 1024 * 1024
+SEARCH_LIMIT = 150
+ACTIVITY_PAGE_SIZE = 50
+ACTIVITY_PAGE_LIMIT = 3
 THREAD_PAGE_SIZE = 30
 THREAD_PAGE_LIMIT = 4
 THREAD_COMMENT_FIELDS = "id author { login __typename } createdAt bodyText body url"
@@ -48,8 +51,9 @@ OVERVIEW_FIELDS = (
     "additions,deletions,changedFiles,statusCheckRollup,body,labels"
 )
 ACTIVITY_QUERY = """
-query CollieReviewActivity($search: String!, $viewer: String!) {
-  search(query: $search, first: 50, type: ISSUE) {
+query CollieReviewActivity($search: String!, $viewer: String!, $pageSize: Int!, $cursor: String) {
+  search(query: $search, first: $pageSize, after: $cursor, type: ISSUE) {
+    pageInfo { hasNextPage endCursor }
     nodes {
       ... on PullRequest {
         number title updatedAt isDraft reviewDecision mergeable
@@ -389,28 +393,37 @@ def github_rows(run, repo, login, settings, previous, previous_approvals):
         gate = None
     eligible_teams = [team for team in settings.teams if team.split("/")[0] == org]
     searches = [
-        f"author:{login}", f"assignee:{login} draft:false", f"review-requested:{login} draft:false",
-        *(f"team-review-requested:{team} draft:false" for team in eligible_teams),
+        (f"author:{login}", "Your pull requests"),
+        (f"assignee:{login} draft:false", "Assigned to you"),
+        (f"review-requested:{login} draft:false", "Review requested"),
+        *((f"team-review-requested:{team} draft:false", f"Team request · {team}") for team in eligible_teams),
     ]
     entries = {}
     warnings = []
     approvals = {}
+    limited = {}
+    coverage = []
 
-    def read_search(search):
-        raw = run("gh", "pr", "list", "--repo", repo, "--state", "open", "--limit", "50",
+    def read_search(search, category):
+        # gh follows server cursors. The extra result tells us when our budget cut off a search.
+        raw = run("gh", "pr", "list", "--repo", repo, "--state", "open", "--limit", str(SEARCH_LIMIT + 1),
                   "--search", f"{search} sort:updated-desc", "--json", PR_FIELDS)
-        for entry in object_list(raw):
+        entries_read = object_list(raw)
+        if len(entries_read) > SEARCH_LIMIT:
+            limited[category] = entries_read[SEARCH_LIMIT - 1]["updatedAt"]
+            coverage.append(f"{repo} · {category}: fetched the newest {SEARCH_LIMIT}.")
+        for entry in entries_read[:SEARCH_LIMIT]:
             number = entry["number"]
             if type(number) is not int or not 1 <= number < 10**10:
                 raise ValueError("GitHub returned an invalid pull request number.")
             if number not in entries or entries[number]["updatedAt"] <= entry["updatedAt"]:
                 entries[number] = entry
-    for search in searches:
-        read_search(search)
+    for search, category in searches:
+        read_search(search, category)
     if gate is not None and gate.review_labels:
         labels = ",".join(json.dumps(label, ensure_ascii=False) for label in gate.review_labels)
         try:
-            read_search(f"review:approved label:{labels} draft:false")
+            read_search(f"review:approved label:{labels} draft:false", "Bot approvals")
         except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
             warnings.append(f"{repo} · Could not find approved PRs with review bot labels.")
 
@@ -451,7 +464,11 @@ def github_rows(run, repo, login, settings, previous, previous_approvals):
     seen = {row["number"] for row in rows}
     seen.update(number for number, entry in entries.items() if entry.get("reviewDecision") == "APPROVED")
     try:
-        rows.extend(github_rereviews(run, repo, login, settings.ignored, seen))
+        rereviews, incomplete = github_rereviews(run, repo, login, settings.ignored, seen)
+        rows.extend(rereviews)
+        if incomplete:
+            coverage.append(f"{repo} · Re-reviews: {incomplete}")
+            rows.extend(dict(row) for row in previous if row.get("rereview") and row["number"] not in seen)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         warnings.append(f"{repo} · Could not check re-reviews. {error}")
         rows.extend(dict(row) for row in previous if row.get("rereview") and row["number"] not in seen)
@@ -461,17 +478,35 @@ def github_rows(run, repo, login, settings, previous, previous_approvals):
             rescued, approvals, issues = bot_approved_rows(run, repo, approved, previous_approvals, settings.ignored)
             rows.extend(rescued)
             warnings.extend(issues)
+    # Recover older cached rows only where a capped search could still contain them.
+    # Prefer fresh data whenever another search returned the same PR.
+    present = set(entries) | {row["number"] for row in rows}
+    for row in previous:
+        if row["number"] in present:
+            continue
+        if row["lane"] == "mine":
+            categories = ("Your pull requests",)
+        elif row["decision"] == "APPROVED":
+            categories = ("Bot approvals",)
+        else:
+            categories = row["reasons"]
+        if any(category in limited and row["updated"] <= limited[category] for category in categories):
+            rows.append(dict(row))
     mine = [row for row in rows if row["lane"] == "mine"]
     if mine:
+        cached = {row["number"]: {"feedback_times": row["feedback_times"]} for row in previous
+                  if row["lane"] == "mine" and "feedback_times" in row}
         try:
-            activity = my_activity(run, repo, login, settings.ignored)
+            activity, incomplete = my_activity(run, repo, login, settings.ignored)
+            if incomplete:
+                coverage.append(f"{repo} · Feedback: {incomplete}")
+                activity = cached | activity
         except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
             warnings.append(f"{repo} · Could not check feedback. {error}")
-            activity = {row["number"]: {"feedback_times": row["feedback_times"]} for row in previous
-                        if row["lane"] == "mine" and "feedback_times" in row}
+            activity = cached
         for row in mine:
             row.update(activity.get(row["number"], {}))
-    return rows, warnings, approvals
+    return rows, warnings, approvals, coverage
 
 
 def nodes(entry, name):
@@ -781,16 +816,43 @@ def has_activity(entry, login, ignored):
 
 def activity_rows(run, repo, login, constraint):
     search = f"repo:{repo} is:pr is:open {constraint} sort:updated-desc"
-    raw = run("gh", "api", "graphql", "--hostname", "github.com",
-              "-f", f"query={ACTIVITY_QUERY}", "-f", f"search={search}", "-f", f"viewer={login}")
-    if raw.get("errors"):
-        raise ValueError("GitHub returned incomplete review activity.")
-    return nodes(raw["data"], "search")
+    entries = []
+    used_cursors = set()
+    cursor = ()
+    deadline = time.monotonic() + 15
+    for page in range(ACTIVITY_PAGE_LIMIT):
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ValueError("Search budget reached.")
+            raw = run("gh", "api", "graphql", "--hostname", "github.com",
+                      "-f", f"query={ACTIVITY_QUERY}", "-f", f"search={search}", "-f", f"viewer={login}",
+                      "-F", f"pageSize={ACTIVITY_PAGE_SIZE}", *cursor, timeout=remaining)
+            if raw.get("errors"):
+                raise ValueError("GitHub returned incomplete review activity.")
+            search_page = raw["data"]["search"]
+            info = search_page["pageInfo"]
+            if type(info["hasNextPage"]) is not bool:
+                raise ValueError("GitHub omitted the pagination status.")
+            entries.extend(object_list(search_page["nodes"]))
+            if not info["hasNextPage"]:
+                return entries, None
+            next_cursor = info.get("endCursor")
+            if not isinstance(next_cursor, str) or not next_cursor or next_cursor in used_cursors:
+                raise ValueError("GitHub returned an invalid pagination cursor.")
+            used_cursors.add(next_cursor)
+            cursor = ("-f", f"cursor={next_cursor}")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+            if page == 0 and not entries:
+                raise
+            return entries, "GitHub could not complete pagination."
+    return entries, f"fetched the newest {len(entries)}."
 
 
 def my_activity(run, repo, login, ignored):
     activity = {}
-    for entry in activity_rows(run, repo, login, f"author:{login}"):
+    entries, incomplete = activity_rows(run, repo, login, f"author:{login}")
+    for entry in entries:
         if author(entry) != login or type(entry.get("number")) is not int:
             continue
         events = note_events(entry)
@@ -804,16 +866,19 @@ def my_activity(run, repo, login, ignored):
             "feedback_times": human_feedback(events, login, ignored, max(own_times, default="")),
             "signals": pull_signals(entry, ignored),
         }
-    return activity
+    return activity, incomplete
 
 
 def github_rereviews(run, repo, login, ignored, seen):
     rows = []
-    for entry in activity_rows(run, repo, login, f"reviewed-by:{login} draft:false"):
+    entries, incomplete = activity_rows(run, repo, login, f"reviewed-by:{login} draft:false")
+    for entry in entries:
         number = entry.get("number")
         name = author(entry)
-        if (type(number) is not int or not 1 <= number < 10**10 or number in seen
-                or entry.get("isDraft") or entry.get("reviewDecision") == "APPROVED" or name == login
+        if type(number) is not int or not 1 <= number < 10**10 or number in seen:
+            continue
+        seen.add(number)
+        if (entry.get("isDraft") or entry.get("reviewDecision") == "APPROVED" or name == login
                 or not has_activity(entry, login, ignored)):
             continue
         rows.append({
@@ -824,8 +889,7 @@ def github_rereviews(run, repo, login, ignored, seen):
             "signals": pull_signals(entry, ignored),
             **label_fields(nodes(entry, "labels")),
         })
-        seen.add(number)
-    return rows
+    return rows, incomplete
 
 
 def github_overview(run, repo, number):
@@ -1277,9 +1341,13 @@ def load_feed_cache(path, settings):
     updated = data["updated"]
     by_repo = data["repositories"]
     errors = data["errors"]
+    search_limits = data.get("search_limits", {})
     if (type(attempted) is not int or (updated is not None and type(updated) is not int)
             or not isinstance(by_repo, dict) or not isinstance(errors, list)
-            or any(not isinstance(error, str) for error in errors)):
+            or any(not isinstance(error, str) for error in errors)
+            or not isinstance(search_limits, dict)
+            or any(not isinstance(limits, list) or any(not isinstance(limit, str) for limit in limits)
+                   for limits in search_limits.values())):
         return None
     groups = {}
     for repo in settings.repositories:
@@ -1287,13 +1355,13 @@ def load_feed_cache(path, settings):
         if not all(isinstance(row.get("updated"), str) for row in rows):
             return None
         groups[repo] = rows
-    return attempted, updated, groups, errors
+    return attempted, updated, groups, errors, {repo: search_limits[repo] for repo in groups if repo in search_limits}
 
 
-def save_feed_cache(path, key, attempted, updated, by_repo, errors):
+def save_feed_cache(path, key, attempted, updated, by_repo, errors, search_limits):
     data = json.dumps({
         "version": 1, "key": key, "attempted": attempted, "updated": updated,
-        "repositories": by_repo, "errors": errors,
+        "repositories": by_repo, "errors": errors, "search_limits": search_limits,
     }, ensure_ascii=False).encode()
     if len(data) > CACHE_LIMIT:
         return
@@ -1329,6 +1397,7 @@ class Review:
         self.registry = []
         self.agent_reviews = []
         self.github_errors = []
+        self.search_limits = {}
         self.saved_review_errors = []
         self.agent_review_errors = []
         self.updated = None
@@ -1344,7 +1413,7 @@ class Review:
             return  # A fresh read replaces a missing or invalid cache.
         if saved is None:
             return
-        attempted, self.updated, self.by_repo, self.github_errors = saved
+        attempted, self.updated, self.by_repo, self.github_errors, self.search_limits = saved
         self.repositories = settings.repositories
         self.cache_key = settings.feed_key()
         if self.repositories and settings.hours is not None:
@@ -1379,6 +1448,7 @@ class Review:
             return {
                 "repositories": self.repositories, "pulls": pulls[:3000],
                 "omitted_pulls": max(0, len(pulls) - 3000),
+                "search_limits": [limit for repo in self.repositories for limit in self.search_limits.get(repo, ())],
                 "registry": self.registry,
                 "agent_reviews": [
                     {field: row[field] for field in ("slug", "title", "branch", "worktree", "checkout_root", "status", "health",
@@ -1439,6 +1509,7 @@ class Review:
         with self.lock:
             repos, by_repo = self.repositories, self.by_repo.copy()
             approvals = self.bot_approvals.copy()
+            search_limits = self.search_limits.copy()
             updated, last_errors = self.updated, self.github_errors
         try:
             options = config()
@@ -1446,9 +1517,10 @@ class Review:
             key = options.feed_key()
             if key != self.cache_key:
                 updated, last_errors = None, []
-                by_repo, approvals = {}, {}
+                by_repo, approvals, search_limits = {}, {}, {}
             approvals = {repo: approvals[repo] for repo in repos if repo in approvals}
             by_repo = {repo: by_repo[repo] for repo in repos if repo in by_repo}
+            search_limits = {repo: search_limits[repo] for repo in repos if repo in search_limits}
             if repos and options.hours is not None:
                 resumes = options.hours.resumes(datetime.now())
             if repos and (forced or resumes is None):
@@ -1466,7 +1538,7 @@ class Review:
                              for repo in repos}
                     for repo, result in reads.items():
                         try:
-                            by_repo[repo], warnings, approvals[repo] = result.result()
+                            by_repo[repo], warnings, approvals[repo], search_limits[repo] = result.result()
                             observed[repo] = by_repo[repo]
                             errors.extend(warnings)
                         except (OSError, ValueError, KeyError, TypeError, AttributeError,
@@ -1482,12 +1554,13 @@ class Review:
             if attempted is not None:
                 self.observe_poll(key, login, observed, errors)
                 try:
-                    save_feed_cache(self.cache_path, key, attempted, updated, by_repo, errors)
+                    save_feed_cache(self.cache_path, key, attempted, updated, by_repo, errors, search_limits)
                 except (OSError, ValueError) as error:
                     errors = [*errors, f"Review cache · {error.strerror if isinstance(error, OSError) else error}"]
             with self.lock:
                 self.repositories, self.by_repo, self.bot_approvals = repos, by_repo, approvals
                 self.github_errors = errors
+                self.search_limits = search_limits
                 self.updated = updated
                 if key is not None:
                     self.cache_key = key

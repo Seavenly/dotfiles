@@ -3887,6 +3887,38 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     if mode == "feed-sources" {
         return prove_feed_sources(rt, dir);
     }
+    if mode == "search-coverage" {
+        tap(rt, "show-review")?;
+        tap(rt, "review-refresh")?;
+        wait(rt, |s| {
+            !s.review.feed.search_limits.is_empty() && !s.review.feed.refreshing
+        })?;
+        ensure!(
+            rt.state
+                .review
+                .feed
+                .pulls
+                .iter()
+                .any(|pull| pull.key == "sample/alpha#151")
+        );
+        ensure!(
+            rt.elements().iter().any(|element| {
+                element.key.as_deref() == Some("review-search-coverage")
+                    && element
+                        .help
+                        .as_deref()
+                        .is_some_and(|details| details.contains("sample/alpha · Review requested"))
+            }),
+            "The capped search should show which requests were partially scanned"
+        );
+        screenshot(rt, &dir.join("review-partial-github-coverage.png"))?;
+        select_scope(rt, "review-filter/saved")?;
+        ensure!(rt.find("review-search-coverage").is_none());
+        println!(
+            "PASS bounded GitHub coverage is visible on GitHub queues and hidden on Saved reviews"
+        );
+        return Ok(());
+    }
     if mode == "mouse-reporting" {
         return prove_review_mouse(rt);
     }

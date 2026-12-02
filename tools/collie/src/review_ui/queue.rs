@@ -1402,11 +1402,23 @@ fn contextual_hints(s: &State) -> Option<El> {
 
 fn footer(s: &State) -> Option<El> {
     let hints = contextual_hints(s);
-    let omitted = match s.review.filter {
-        Filter::Saved | Filter::Agents => 0,
-        _ => s.review.feed.omitted_pulls,
+    let github = !matches!(s.review.filter, Filter::Saved | Filter::Agents);
+    let omitted = if github {
+        s.review.feed.omitted_pulls
+    } else {
+        0
     };
-    if hints.is_none() && omitted == 0 {
+    let coverage = (github && !s.review.feed.search_limits.is_empty()).then(|| {
+        let summary = "Partial GitHub search results";
+        status_details(
+            label(summary)
+                .key("review-search-coverage")
+                .color(color(theme::WORKING)),
+            summary,
+            s.review.feed.search_limits.join("\n"),
+        )
+    });
+    if hints.is_none() && omitted == 0 && coverage.is_none() {
         return None;
     }
     Some(
@@ -1416,6 +1428,7 @@ fn footer(s: &State) -> Option<El> {
             .gap(4.0)
             .fill(color(theme::CHROME))
             .children(hints)
+            .children(coverage)
             .children((omitted > 0).then(|| label(format!("{omitted} older results omitted")))),
     )
 }
