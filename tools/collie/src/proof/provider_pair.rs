@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use collie::{
@@ -23,6 +23,7 @@ struct ProviderFixture {
 struct Fixture {
     claude: ProviderFixture,
     codex: ProviderFixture,
+    hq_restart: Option<PathBuf>,
 }
 
 pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {
@@ -60,6 +61,39 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     rt.set_viewport((1280.0, 800.0), 1.0);
     step(rt);
     screenshot(rt, &dir.join("claude-codex-live-requests.png"))?;
+    if let Some(root) = fixture.hq_restart {
+        let epoch = rt.state.snapshot.connection_epoch;
+        let terminal = rt
+            .state
+            .snapshot
+            .selected
+            .clone()
+            .context("Selected live provider")?;
+        let last_read = rt.state.last_attention_read();
+        let same_requests = |s: &State| {
+            ask(s).as_deref() == Some(ask_id.as_str())
+                && approval(s).as_deref() == Some(approval_id.as_str())
+                && s.snapshot.selected.as_ref() == Some(&terminal)
+                && s.snapshot.connection_epoch == epoch
+                && s.snapshot
+                    .frame
+                    .as_ref()
+                    .is_some_and(|frame| frame.target == terminal)
+        };
+        std::fs::write(root.join("hq-restart-ready"), b"ready")?;
+        wait(rt, |s| s.hq_error.is_some() && same_requests(s)).context(
+            "An HQ restart must preserve both cached provider requests and the live terminal",
+        )?;
+        screenshot(rt, &dir.join("claude-codex-hq-recovering.png"))?;
+        std::fs::write(root.join("hq-restart-offline"), b"offline")?;
+        wait(rt, |s| {
+            s.hq_error.is_none() && s.last_attention_read() > last_read && same_requests(s)
+        })
+        .context("Both exact provider requests should survive HQ reopening on the same socket")?;
+        println!(
+            "PASS a real HQ restart preserves both pending provider requests and their exact terminals"
+        );
+    }
     answer(
         rt,
         &claude,

@@ -212,21 +212,45 @@ def run(binary, captures, root):
                 "Codex returned command output before Collie approved the command", CodexModel.command_output,
             )
             hq_errors = resources.enter_context((captures / "hq.log").open("w"))
-            hq = resources.enter_context(child(
-                [sys.executable, str(SCRIPTS / "hq-host.py"), "serve", "--port", "0"],
-                env, stdout=subprocess.PIPE, stderr=hq_errors,
-            ))
-            assert select.select([hq.stdout], [], [], 8)[0], "The disposable HQ server did not start"
-            listen = hq.stdout.readline().strip()
-            assert listen.startswith("HQ listening on 127.0.0.1:"), listen
+            def start_hq(port=0):
+                server = resources.enter_context(child(
+                    [sys.executable, str(SCRIPTS / "hq-host.py"), "serve", "--port", str(port)],
+                    env, stdout=subprocess.PIPE, stderr=hq_errors,
+                ))
+                assert select.select([server.stdout], [], [], 8)[0], "The disposable HQ server did not start"
+                listen = server.stdout.readline().strip()
+                assert listen.startswith("HQ listening on 127.0.0.1:"), listen
+                return server, listen.split()[-1]
+
+            hq, listen = start_hq()
             fixture = {
                 "claude": {"target": claude_target, "prompt": CLAUDE["QUESTION"], "reply": CLAUDE["REPLY"]},
                 "codex": {"target": codex_target, "prompt": CODEX_APPROVAL, "reply": CODEX_REPLY},
             }
-            subprocess.run([str(binary), "--proof", str(captures)], timeout=50, check=True, env=dict(
-                env, COLLIE_SOCKET=str(sock), COLLIE_HQ_URL="http://" + listen.split()[-1],
+            restart = os.environ.get("COLLIE_TEST_PROVIDER_PAIR_RESTART") == "1"
+            if restart:
+                fixture["hq_restart"] = str(root)
+            proof_env = dict(
+                env, COLLIE_SOCKET=str(sock), COLLIE_HQ_URL="http://" + listen,
                 COLLIE_HQ_TOKEN_FILE=str(state / "token"), COLLIE_CLI_PAIR_PROOF=json.dumps(fixture),
-            ))
+            )
+            command = [str(binary), "--proof", str(captures)]
+            if restart:
+                with child(command, proof_env) as app:
+                    def phase(name):
+                        def ready():
+                            assert app.poll() is None, f"Collie exited before {name}"
+                            return (root / name).is_file()
+                        await_state(ready, name, 15)
+                    phase("hq-restart-ready")
+                    hq.terminate()
+                    hq.wait(timeout=6)
+                    phase("hq-restart-offline")
+                    _, resumed = start_hq(int(listen.rsplit(":", 1)[-1]))
+                    assert resumed == listen
+                    assert app.wait(timeout=50) == 0
+            else:
+                subprocess.run(command, timeout=50, check=True, env=proof_env)
             assert CLAUDE["Messages"].received_answer, "The real Claude model never received its choice"
             assert CODEX_MARKER in json.dumps(CodexModel.command_output), "The real Codex command never ran"
         except BaseException:
