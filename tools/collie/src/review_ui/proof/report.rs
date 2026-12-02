@@ -1889,12 +1889,12 @@ fn prove_report_browser_chain(
         rt.paste(body);
         tap(rt, "review-draft-save")?;
         ensure!(
-            rt.find("review-search").is_none(),
+            rt.find("review-search-toggle").is_none(),
             "Hide the unrelated queue in a report-only visit"
         );
         tap(rt, "review-queue-toggle")?;
         ensure!(
-            rt.find("review-search").is_some(),
+            rt.find("review-search-toggle").is_some(),
             "The queue remains available on demand"
         );
         tap(rt, "review-queue-toggle")?;

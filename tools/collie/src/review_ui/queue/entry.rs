@@ -6,7 +6,7 @@ use rune::{El, Key, KeyEvent, Tx, col, el, row, text};
 
 use super::{
     Filter, Selection, Sort, clear_filter, cycle_sort, move_focus, open_scope, refresh, set_author,
-    toggle_author,
+    show_filter, toggle_author,
 };
 use crate::{
     State,
@@ -254,7 +254,10 @@ impl Entry {
             .help(description)
             .on_press_tx(crate::journal::press(
                 "review-queue-pr",
-                move |s: &mut State, _| s.select_review(click_selection.clone()),
+                move |s: &mut State, _| {
+                    s.review.query_open = false;
+                    s.select_review(click_selection.clone());
+                },
             ))
             .on_double_press_tx(move |s: &mut State, tx| {
                 s.select_review(double_click_selection.clone());
@@ -283,7 +286,7 @@ impl Entry {
                             return true;
                         }
                         Key::Text(key) if key == "/" => {
-                            tx.focus("review-search", true);
+                            show_filter(s, tx);
                             return true;
                         }
                         _ => {}

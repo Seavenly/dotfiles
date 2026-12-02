@@ -331,6 +331,24 @@ fn inset_workspace(content: El, inset: f32) -> El {
         .child(content)
 }
 
+pub(crate) fn search_icon() -> El {
+    let handle = rune::Shape::new().line(
+        [9.5, 9.5],
+        [13.5, 13.5],
+        1.3,
+        rune::LineCap::Round,
+        color(theme::TEXT),
+    );
+    el().size(16.0, 15.0)
+        .child(
+            el().pin(Some(2.0), Some(2.0), None, None)
+                .size(9.0, 9.0)
+                .radius(4.5)
+                .border(1.3, color(theme::TEXT)),
+        )
+        .child(rune::canvas(handle).size(16.0, 15.0))
+}
+
 pub(super) fn button(key: &str, title: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     let control = key.to_owned();
     // Every button, chip and menu item goes through here, so the journal hears each choice.

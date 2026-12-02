@@ -5,7 +5,7 @@ use crate::{
     State, theme,
     ui::{
         anchored_menu, chrome_button, color, divider, font, form_field, label, menu_item,
-        relative_age, unix_time,
+        relative_age, search_icon, unix_time,
     },
 };
 use collie::review::{Action, AgentReview, FeedSource, Lane, Pull, pull_reference};
@@ -15,6 +15,8 @@ use std::{cell::RefCell, cmp::Reverse, num::NonZeroUsize, rc::Rc};
 
 const SORT_BUTTON: &str = "review-sort";
 const SCOPE_BUTTON: &str = "review-scope";
+const SEARCH: &str = "review-search";
+const SEARCH_BUTTON: &str = "review-search-toggle";
 
 #[derive(PartialEq, Eq)]
 pub(super) enum Picker {
@@ -169,7 +171,8 @@ fn is_row_key(key: &str) -> bool {
 pub(crate) fn owns_focus(key: &str) -> bool {
     matches!(
         key,
-        "review-search"
+        SEARCH
+            | SEARCH_BUTTON
             | "review-sort"
             | SCOPE_BUTTON
             | "review-clear-author"
@@ -187,7 +190,7 @@ pub(super) fn sync_hint_focus(s: &mut State, tx: &Tx) -> bool {
     let focused = tx.focused().filter(|key| {
         s.heading_focus == Some(crate::journal::Panel::Queue)
             && !crate::command_ui::workspace_overlay_open(s)
-            && (*key == "review-search" || is_row_key(key))
+            && (*key == SEARCH || is_row_key(key))
     });
     if s.review.queue_hint_focus.as_deref() == focused {
         return false;
@@ -337,7 +340,7 @@ impl Cursor {
             s.select_review(entry.selection.clone().into());
             reveal(tx, entry.key.clone(), self.keyboard);
         } else {
-            tx.focus("review-search", self.keyboard);
+            focus_filter_control(s, tx, self.keyboard);
         }
     }
 }
@@ -359,11 +362,11 @@ pub(super) fn reveal_selected(s: &State, tx: &mut Tx) -> bool {
     }
 }
 
-pub(super) fn focus(s: &State, tx: &mut Tx) {
+pub(super) fn focus(s: &mut State, tx: &mut Tx) {
     if let Some(key) = selected_row(s) {
         reveal(tx, key, true);
     } else {
-        tx.focus("review-search", false);
+        focus_filter_control(s, tx, false);
     }
 }
 
@@ -394,6 +397,9 @@ fn move_focus(s: &mut State, event: &KeyEvent, tx: &mut Tx, searching: bool) -> 
     let Some(entry) = plan.entry(next) else {
         return false;
     };
+    if searching {
+        s.review.query_open = false;
+    }
     s.select_review(entry.selection.clone().into());
     reveal(tx, entry.key.clone(), true);
     true
@@ -896,6 +902,89 @@ fn feed_list(s: &State, width: f32) -> El {
     })
 }
 
+fn filter_visible(r: &ReviewState) -> bool {
+    r.query_open || !r.query.text.is_empty()
+}
+
+pub(super) fn focus_filter_control(s: &mut State, tx: &mut Tx, by_keys: bool) {
+    if filter_visible(&s.review) {
+        s.review.query_open = true;
+        tx.focus_when_shown(SEARCH, by_keys);
+    } else {
+        tx.focus_when_shown(SEARCH_BUTTON, by_keys);
+    }
+}
+
+fn show_filter(s: &mut State, tx: &mut Tx) {
+    s.review.query_open = true;
+    focus_filter_control(s, tx, true);
+}
+
+fn paste_search(s: &mut State, content: &str, tx: &mut Tx) -> bool {
+    if tx.focused() != Some(SEARCH_BUTTON) || !s.review.open || !s.review.queue_visible() {
+        return false;
+    }
+    let content = content.trim();
+    if !content.is_empty() {
+        s.review.query = TextEdit::new(content.replace(['\r', '\n'], " "));
+        show_filter(s, tx);
+    }
+    true
+}
+
+fn search_button_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.edit_command() == Some('v') {
+        tx.read_clipboard(|s: &mut State, clipboard, tx| {
+            paste_search(s, clipboard.text(), tx);
+        });
+        return true;
+    }
+    if event.mods == Default::default() {
+        match &event.key {
+            Key::Text(key) if key == "/" => {
+                show_filter(s, tx);
+                return true;
+            }
+            Key::Text(text) if !text.trim().is_empty() => {
+                s.review.query = TextEdit::new(text);
+                show_filter(s, tx);
+                return true;
+            }
+            Key::Escape => return clear_filter(s, event, tx) || super::focus_next(s, tx),
+            _ => {}
+        }
+    }
+    move_focus(s, event, tx, false)
+}
+
+fn search_input(r: &ReviewState) -> El {
+    form_field(&r.query)
+        .h(30.0)
+        .w_full()
+        .min_w(0.0)
+        .key(SEARCH)
+        .label("Filter reviews or open a GitHub pull request")
+        .placeholder("Filter or paste PR link", color(theme::MUTED))
+        .on_edit(|s: &mut State| &mut s.review.query)
+        .on_input_key(|s: &mut State, event, tx| {
+            if event.key == Key::Enter && event.mods == Default::default() {
+                if tx.key_repeat() {
+                    return false;
+                }
+                if open_reference(s, tx) {
+                    return true;
+                }
+            }
+            if event.key == Key::Escape && event.mods == Default::default() {
+                clear_filter(s, event, tx);
+                s.review.query_open = false;
+                focus_filter_control(s, tx, true);
+                return true;
+            }
+            move_focus(s, event, tx, true)
+        })
+}
+
 pub(super) fn view(s: &State) -> El {
     let r = &s.review;
     let queue_width = super::sizing::width(s);
@@ -909,58 +998,41 @@ pub(super) fn view(s: &State) -> El {
         .child(
             row()
                 .items_center()
-                .gap(6.0)
+                .gap(4.0)
                 .child(
                     text(if compact { "Queue" } else { "Review queue" })
                         .font(font(15.0, 650.0))
                         .color(crate::ui::heading_color(s, crate::journal::Panel::Queue))
+                        .min_w(0.0)
+                        .shrink()
                         .truncate(),
                 )
                 .child(el().grow(1.0))
-                .child(refresh_control(r, compact)),
-        )
-        .child(
-            row()
-                .min_w(0.0)
-                .gap(4.0)
-                .items_center()
-                .child(
-                    form_field(&r.query)
-                        .h(30.0)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .key("review-search")
-                        .label("Filter reviews or open a GitHub pull request")
-                        .placeholder("Filter or paste PR link", color(theme::MUTED))
-                        .on_edit(|s: &mut State| &mut s.review.query)
-                        .on_input_key(|s: &mut State, event, tx| {
-                            if event.key == Key::Enter && event.mods == Default::default() {
-                                if tx.key_repeat() {
-                                    return false;
-                                }
-                                if open_reference(s, tx) {
-                                    return true;
-                                }
-                            }
-                            if move_focus(s, event, tx, true) {
-                                return true;
-                            }
-                            clear_filter(s, event, tx)
-                                || (event.key == Key::Escape
-                                    && event.mods == Default::default()
-                                    && super::focus_next(s, tx))
-                        }),
-                )
                 .child(
                     chrome_button(SCOPE_BUTTON, scope, scope_open, open_scope)
                         .label(format!("Review scope. {scope}"))
                         .expanded(scope_open)
                         .shortcut_hint("f from a review row")
-                        .h(28.0)
-                        .gap(4.0)
+                        .h(25.0)
+                        .px(4.0)
+                        .gap(3.0)
                         .child(text("▾").font(font(10.0, 500.0)).color(color(theme::MUTED))),
-                ),
+                )
+                .child(
+                    chrome_button(SEARCH_BUTTON, "", filter_visible(r), show_filter)
+                        .size(25.0, 25.0)
+                        .px(4.0)
+                        .label("Filter reviews or open a GitHub pull request")
+                        .help("Filter reviews or paste a pull request link")
+                        .expanded(filter_visible(r))
+                        .shortcut_hint("/")
+                        .press_on_return()
+                        .on_key(search_button_key)
+                        .child(search_icon()),
+                )
+                .child(refresh_control(r, compact)),
         )
+        .children(filter_visible(r).then(|| search_input(r)))
         .children(pull_reference(&r.query.text).map(|key| {
             row().w_full().child(chip(
                 "review-open-reference",
@@ -1031,6 +1103,7 @@ fn open_reference(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     };
     s.review.query = TextEdit::new("");
+    s.review.query_open = false;
     s.open_review_pr(key, tx);
     tx.focus_when_shown(super::detail_tools::BUTTON, true);
     true
@@ -1111,7 +1184,7 @@ pub(super) fn worktree_status(entry: &AgentReview) -> String {
 fn set_author(s: &mut State, author: Option<&str>, tx: &mut Tx) {
     s.review.author_filter = author.map(str::to_owned);
     tx.scroll_to_y("review-list", 0.0);
-    tx.focus("review-search", false);
+    show_filter(s, tx);
 }
 
 fn toggle_author(s: &mut State, tx: &mut Tx) -> bool {
@@ -1139,6 +1212,7 @@ fn clear_filter(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if !s.review.query.text.is_empty() {
         s.review.query = TextEdit::new("");
+        s.review.query_open = false;
         tx.scroll_to_y("review-list", 0.0);
         true
     } else if s.review.author_filter.is_some() {
@@ -1328,7 +1402,7 @@ fn refresh_control(r: &ReviewState, compact: bool) -> El {
         .shortcut_hint("g from a review row")
         .focusable(true)
         .focus_ring(1.0, 0.0, color(theme::LINK))
-        .w(if compact { 138.0 } else { 170.0 })
+        .w(if compact { 99.0 } else { 110.0 })
         .min_w(0.0)
         .h(24.0)
         .px(6.0)
@@ -1360,7 +1434,7 @@ fn contextual_hints(s: &State) -> Option<El> {
     let plan = projection(r);
     let has_rows = !plan.selectable.is_empty();
     let mut commands = Vec::with_capacity(5);
-    if focused == "review-search" {
+    if focused == SEARCH {
         if pull_reference(&r.query.text).is_some() {
             commands.push(("↵", "Open PR"));
         } else if has_rows {
@@ -1394,6 +1468,8 @@ fn contextual_hints(s: &State) -> Option<El> {
     }
     let escape = if !r.query.text.is_empty() || r.author_filter.is_some() {
         "Clear the filter"
+    } else if focused == SEARCH {
+        "Close the filter"
     } else {
         "Move focus to the next Review pane"
     };

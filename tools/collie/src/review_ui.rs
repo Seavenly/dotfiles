@@ -340,6 +340,7 @@ pub struct ReviewState {
     show_held_by_bot: bool,
     author_filter: Option<String>,
     query: TextEdit,
+    query_open: bool,
     selection: Option<Selection>,
     pub(crate) selection_revision: u64,
     requested_agent: Option<agent::Request>,
@@ -463,6 +464,7 @@ impl Default for ReviewState {
             show_held_by_bot: false,
             author_filter: None,
             query: TextEdit::new(""),
+            query_open: false,
             selection: None,
             selection_revision: 0,
             requested_agent: None,
@@ -1583,14 +1585,11 @@ impl State {
         }
         self.review.open = true;
         self.review.reveal(tx);
-        tx.focus(
-            if self.review.queue_visible() {
-                "review-search"
-            } else {
-                "review-queue-toggle"
-            },
-            false,
-        );
+        if self.review.queue_visible() {
+            queue::focus_filter_control(self, tx, false);
+        } else {
+            tx.focus("review-queue-toggle", false);
+        }
         self.sync_review_previews();
     }
 
@@ -1599,6 +1598,7 @@ impl State {
         authoring::cancel(self);
         self.save_review_bookmark();
         self.review.open = false;
+        self.review.query_open = false;
         self.review.epic_origin = false;
         self.review.epic_story = None;
         self.review.today_origin = None;

@@ -1663,29 +1663,13 @@ pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
 }
 
 pub(crate) fn finder_button() -> El {
-    let icon = rune::Shape::new().line(
-        [9.5, 9.5],
-        [13.5, 13.5],
-        1.3,
-        rune::LineCap::Round,
-        color(theme::TEXT),
-    );
     chrome_button("show-finder", "", false, finder::toggle)
         .label("Find tasks or terminals")
         .help("Find tasks or terminals")
         .shortcut_hint(format!("{}K", navigation::PRIMARY))
         .w(30.0)
         .px(4.0)
-        .child(
-            el().size(16.0, 15.0)
-                .child(
-                    el().pin(Some(2.0), Some(2.0), None, None)
-                        .size(9.0, 9.0)
-                        .radius(4.5)
-                        .border(1.3, color(theme::TEXT)),
-                )
-                .child(rune::canvas(icon).size(16.0, 15.0)),
-        )
+        .child(crate::ui::search_icon())
 }
 
 pub(crate) fn finder_view(s: &State, width: f32) -> Option<El> {

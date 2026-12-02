@@ -1713,7 +1713,7 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         (1..180).contains(&mounted),
         "Mounted {mounted} out of 1,200 PR cards"
     );
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     rt.key(Key::Down.into());
     step(rt);
     let first = rt
@@ -1780,7 +1780,7 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     screenshot(rt, &dir.join("review-queue-filter-return.png"))?;
     select_scope(rt, "review-filter/team")?;
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     rt.paste("perf unique 24");
     step(rt);
     ensure!(
@@ -1999,7 +1999,7 @@ fn prove_prompt_pr_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 tap(rt, "show-review")?;
                 let distractor = "sample/alpha#2";
                 ensure!(task.pr != distractor);
-                tap(rt, "review-search")?;
+                tap_review_search(rt)?;
                 rt.paste(distractor);
                 rt.key(Key::Enter.into());
                 wait(rt, |s| s.review.selection_key() == Some(distractor))?;
@@ -2329,6 +2329,17 @@ fn prove_feed_sources(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn tap_review_search(rt: &mut Runtime<State>) -> Result<()> {
+    tap(
+        rt,
+        if rt.find("review-search").is_some() {
+            "review-search"
+        } else {
+            "review-search-toggle"
+        },
+    )
+}
+
 fn prove_calm_overview(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_viewport((1492.0, 933.0), 1.0);
     step(rt);
@@ -2340,6 +2351,65 @@ fn prove_calm_overview(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .iter()
             .any(|pull| pull.key == "sample/beta#3")
     })?;
+    ensure!(
+        rt.find("review-search").is_none(),
+        "The idle Review queue added a second header row"
+    );
+    crate::proof::visible_controls(
+        rt,
+        &["review-search-toggle", "review-scope", "review-refresh"],
+    )?;
+    rt.key(Key::Text("/".into()).into());
+    step(rt);
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|element| element.key.as_deref() == Some("review-search") && element.focused),
+        "Slash from the idle queue should focus its filter"
+    );
+    rt.paste("sample/beta");
+    rt.key(Key::Down.into());
+    step(rt);
+    ensure!(rt.find("review-search").is_some());
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.find("review-search").is_none(),
+        "Clearing the filter from a result should collapse it"
+    );
+    tap(rt, "review-search-toggle")?;
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(rt.elements().iter().any(|element| {
+        element.key.as_deref() == Some("review-search-toggle") && element.focused
+    }));
+    let clipboard = rune::clipboard::memory();
+    clipboard.set_content(rune::ClipboardContent::new("sample/beta"));
+    rt.use_clipboard(&clipboard);
+    let mut paste = crate::proof::app_chord('v');
+    paste.mods.shift = false;
+    rt.key(paste);
+    wait(rt, |s| s.review.query.text == "sample/beta")
+        .context("A paste from the queue header should open and fill the filter")?;
+    let focused = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|element| element.focused)
+            .and_then(|element| element.key)
+    };
+    ensure!(
+        focused(rt).as_deref() == Some("review-search"),
+        "Paste focus: {:?}",
+        focused(rt)
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.state.review.query.text.is_empty()
+            && rt.find("review-search").is_none()
+            && focused(rt).as_deref() == Some("review-search-toggle"),
+        "Escape should clear the search, collapse the field, and restore the header focus"
+    );
     tap(rt, BETA)?;
     wait(rt, |s| {
         s.review.overview_columns
@@ -2524,18 +2594,23 @@ fn prove_calm_overview(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     .join("failure");
     let positions = |rt: &Runtime<State>| -> Result<Vec<Vec<f32>>> {
         let elements = rt.elements();
-        ["review-search", "review-list", "review-refresh", BETA]
-            .into_iter()
-            .map(|key| {
-                // The keyboard hint footer follows focus and can change the list height.
-                let axes = if key == "review-list" { 3 } else { 4 };
-                elements
-                    .iter()
-                    .find(|entry| entry.key.as_deref() == Some(key))
-                    .map(|entry| entry.rect[..axes].to_vec())
-                    .with_context(|| format!("Missing Review queue element {key}"))
-            })
-            .collect()
+        [
+            "review-search-toggle",
+            "review-list",
+            "review-refresh",
+            BETA,
+        ]
+        .into_iter()
+        .map(|key| {
+            // The keyboard hint footer follows focus and can change the list height.
+            let axes = if key == "review-list" { 3 } else { 4 };
+            elements
+                .iter()
+                .find(|entry| entry.key.as_deref() == Some(key))
+                .map(|entry| entry.rect[..axes].to_vec())
+                .with_context(|| format!("Missing Review queue element {key}"))
+        })
+        .collect()
     };
     let before = positions(rt)?;
     std::fs::write(&failure, "")?;
@@ -2735,7 +2810,7 @@ fn prove_bot_gate(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         s.review.feed.pulls.iter().any(|pull| pull.held_by_bot)
     })?;
     select_scope(rt, "review-filter/team")?;
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     rt.paste("Gate Review Requested");
     step(rt);
     crate::proof::laptop_scale(rt, true);
@@ -2757,10 +2832,10 @@ fn prove_bot_gate(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     crate::proof::laptop_scale(rt, false);
     rt.set_viewport((1492.0, 933.0), 1.0);
     step(rt);
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     rt.key(Key::Escape.into());
     step(rt);
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     rt.paste("Gate");
     step(rt);
     ensure!(
@@ -2803,10 +2878,10 @@ fn prove_bot_gate(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     screenshot(rt, &dir.join("review-held-by-bot.png"))?;
 
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     rt.key(Key::Escape.into());
     step(rt);
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     rt.paste("gate bot cleared");
     step(rt);
     ensure!(
@@ -4776,7 +4851,7 @@ fn prove_review_link_open(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let command = rt.state.snapshot.selected.clone();
     tap(rt, "show-review")?;
     wait(rt, |s| !s.review.feed().pulls.is_empty())?;
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     rt.paste("https://github.com.example.test/sample/alpha/pull/17");
     step(rt);
     ensure!(
@@ -4789,7 +4864,7 @@ fn prove_review_link_open(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.state.review.query.text.is_empty(),
         "Escape did not clear the invalid reference"
     );
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     rt.paste("https://GitHub.com/Sample/Alpha/pull/17/files?diff=split#diff-abc");
     step(rt);
     ensure!(
@@ -4817,7 +4892,7 @@ fn prove_review_link_open(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.state.snapshot.selected == command,
         "Opening a PR link replaced the selected Command terminal"
     );
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     rt.paste("Sample/Alpha#2");
     step(rt);
     tap(rt, "review-open-reference")?;
@@ -7939,7 +8014,7 @@ fn reopen_tuicr(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
             && rt
                 .elements()
                 .iter()
-                .any(|item| item.key.as_deref() == Some("review-search") && item.focused),
+                .any(|item| item.key.as_deref() == Some("review-search-toggle") && item.focused),
         "Reopening a parked split should preserve Command, queue focus, and terminal size ownership",
     );
     screenshot(rt, &dir.join("review-reopened-tuicr.png"))?;
@@ -8596,7 +8671,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
                 .any(|item| item.key.as_deref() == Some(&agent_input) && item.focused),
         "Return on a linked Team PR changed the selected PR or Command terminal",
     );
-    rt.update(|s, tx| super::queue::focus(s, tx));
+    rt.update(super::queue::focus);
     step(rt);
     rt.key(Key::Escape.into());
     step(rt);
@@ -8606,7 +8681,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             .any(|item| item.key.as_deref() == Some(&agent_input) && item.focused),
         "Escape on an unfiltered Review row should hand focus to the live review pane",
     );
-    rt.update(|s, tx| super::queue::focus(s, tx));
+    rt.update(super::queue::focus);
     step(rt);
     for sort in [
         super::Sort::Newest,
@@ -8952,7 +9027,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         rt.find(MINE).is_none() && rt.find(TEAM).is_some(),
         "Team filter"
     );
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     rt.paste("queue dispatch");
     step(rt);
     ensure!(
@@ -8968,7 +9043,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             .any(|item| item.key.as_deref() == Some(BETA) && item.focused),
         "Review stole keyboard focus from the selected queue row"
     );
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     rt.key(Key::Backspace.into());
     for _ in 0.."queue dispatch".len() {
         rt.key(Key::Backspace.into());
@@ -9199,7 +9274,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         rt.state.review.author_filter.is_none() && rt.find("review-pr/sample/alpha#7").is_some(),
         "Escape from the search input should restore the unfiltered Team queue",
     );
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     rt.paste("conflict");
     step(rt);
     ensure!(
@@ -9212,7 +9287,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         rt.state.review.query.text.is_empty() && rt.find(BETA).is_some(),
         "Escape should restore the queue after a status search",
     );
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     rt.paste("perf");
     step(rt);
     ensure!(
@@ -9582,7 +9657,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         rt.find("review-key-hints").is_none(),
         "Keyboard hints should make room for PR rows while working in the patch"
     );
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     step(rt);
     ensure!(
         rt.find("diff-option-controls").is_none(),
@@ -11136,7 +11211,7 @@ fn prove_queue_hints(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.find("review-key-hints").is_none(),
         "Queue filter buttons should not advertise row actions"
     );
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     rt.paste("cache prepared");
     step(rt);
     let caption = |rt: &Runtime<State>, text: &str| {
@@ -11168,7 +11243,7 @@ fn prove_queue_hints(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(rt.state.review.query.text.is_empty());
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     rt.paste("https://github.com/sample/alpha/pull/2");
     step(rt);
     ensure!(caption(rt, "Open PR") && !caption(rt, "First match") && !caption(rt, "tuicr"));
@@ -11191,7 +11266,7 @@ fn prove_queue_hints(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     rt.key(Key::Escape.into());
     step(rt);
-    tap(rt, "review-search")?;
+    tap_review_search(rt)?;
     open_palette(rt);
     tap(rt, "palette-command/review-native")?;
     wait(rt, |s| matches!(s.review.detail, Detail::Diff(_)))?;
@@ -11209,7 +11284,7 @@ fn prove_queue_hints(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "diff-find-input",
         ),
     ] {
-        tap(rt, "review-search")?;
+        tap_review_search(rt)?;
         rt.key(crate::proof::palette_chord());
         step(rt);
         rt.paste(query);
@@ -11392,7 +11467,7 @@ pub(crate) fn my_pr_feedback(rt: &mut Runtime<State>, dir: &Path) -> Result<()> 
         "Return on an unlinked My PR with new feedback should offer a feedback draft",
     );
     tap(rt, "launch-cancel")?;
-    rt.update(|s, tx| super::queue::focus(s, tx));
+    rt.update(super::queue::focus);
     step(rt);
     rt.key(Key::Text("d".into()).into());
     wait(rt, |s| {
@@ -11958,7 +12033,7 @@ pub(crate) fn reopen_pending_agent(rt: &mut Runtime<State>, dir: &Path, raw: &st
         rt.find("review-agent-questions").is_none(),
         "The pending Codex companion showed the linked Claude question",
     );
-    rt.update(|s, tx| super::queue::focus(s, tx));
+    rt.update(super::queue::focus);
     step(rt);
     rt.key(Key::Text("r".into()).into());
     step(rt);
@@ -12048,7 +12123,7 @@ pub(crate) fn reopen_pending_agent(rt: &mut Runtime<State>, dir: &Path, raw: &st
             question(rt, body) && !question(rt, other),
             "Questions should follow the exact selected companion"
         );
-        rt.update(|s, tx| super::queue::focus(s, tx));
+        rt.update(super::queue::focus);
         step(rt);
         rt.key(Key::Text("r".into()).into());
         step(rt);
@@ -12138,7 +12213,7 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .map(|frame| (frame.columns, frame.height()))
     };
     let previous_grid = grid(&rt.state).context("Original tuicr grid")?;
-    rt.update(|s, tx| super::queue::focus(s, tx));
+    rt.update(super::queue::focus);
     step(rt);
     rt.key(Key::Down.into());
     wait(rt, |s| {
@@ -12236,7 +12311,7 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "An input event from the unlinked visit reached a terminal after its route was revoked",
     );
     println!("PASS Review fences input to an agent whose PR link is removed while displayed");
-    rt.update(|s, tx| super::queue::focus(s, tx));
+    rt.update(super::queue::focus);
     step(rt);
     rt.key(Key::Down.into());
     wait(rt, |s| s.review.selection_key() != Some(pr))?;
