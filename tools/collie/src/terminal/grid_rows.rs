@@ -13,6 +13,7 @@ pub(super) struct RowCache(RefCell<CachedRows>);
 #[derive(Default)]
 struct CachedRows {
     size: u8,
+    top: usize,
     rows: Vec<ShapedRow>,
 }
 
@@ -21,6 +22,17 @@ struct ShapedRow {
     cursor: Option<FrameCursor>,
     found: Option<RangeInclusive<u16>>,
     drawn: Rc<GridRow>,
+}
+
+impl ShapedRow {
+    fn matches(
+        &self,
+        source: &Arc<FrameRow>,
+        cursor: Option<FrameCursor>,
+        found: &Option<RangeInclusive<u16>>,
+    ) -> bool {
+        Arc::ptr_eq(&self.source, source) && self.cursor == cursor && &self.found == found
+    }
 }
 
 impl RowCache {
@@ -36,6 +48,14 @@ impl RowCache {
             cached.rows.clear();
             cached.size = size;
         }
+        let top = frame.scrollback.map_or(0, |history| history.top);
+        let prior_top = std::mem::replace(&mut cached.top, top);
+        let distance = top.abs_diff(prior_top);
+        let shifted = (distance > 0 && distance < cached.rows.len())
+            .then(|| std::mem::take(&mut cached.rows));
+        if shifted.is_some() {
+            cached.rows.reserve(frame.rows.len());
+        }
         let cached = &mut cached.rows;
         let style = style(size);
         cached.truncate(frame.rows.len());
@@ -45,14 +65,17 @@ impl RowCache {
                 cursor.filter(|c| c.style == CursorVisualStyle::Block && usize::from(c.y) == index);
             let found = highlight.and_then(|found| found.columns(index as u16, frame.columns));
             if let Some(old) = cached.get(index)
-                && Arc::ptr_eq(&old.source, row)
-                && old.cursor == cursor
-                && old.found == found
+                && old.matches(row, cursor, &found)
             {
                 result.push(old.drawn.clone());
                 continue;
             }
-            let drawn = Rc::new(shape(row, cursor, found.as_ref(), style));
+            let drawn = shifted
+                .as_ref()
+                .and_then(|prior| prior.get(top.checked_add(index)?.checked_sub(prior_top)?))
+                .filter(|old| old.matches(row, cursor, &found))
+                .map(|old| old.drawn.clone())
+                .unwrap_or_else(|| Rc::new(shape(row, cursor, found.as_ref(), style)));
             result.push(drawn.clone());
             let shaped = ShapedRow {
                 source: row.clone(),
@@ -177,4 +200,53 @@ fn shape(
         shaped = shaped.cell(x, width, content, style, foreground);
     }
     shaped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use collie::{
+        backend::Target,
+        terminal_screen::{Scrollback, TerminalScreen},
+    };
+
+    #[test]
+    fn scrolling_reuses_shaped_rows_except_where_the_cursor_changed() -> anyhow::Result<()> {
+        let target = Target {
+            session: "session:grid-scroll".into(),
+            block: "block:grid-scroll".into(),
+        };
+        let mut first = TerminalScreen::from_vt(
+            &target,
+            12,
+            4,
+            b"One\r\nTwo\r\nThree\r\nFour\x1b[2;1H\x1b[2 q",
+        )?;
+        first.scrollback = Some(Scrollback {
+            rows: 5,
+            top: 0,
+            visible: 4,
+        });
+        let mut second = first.clone();
+        let extra = TerminalScreen::from_vt(&target, 12, 4, b"Five")?;
+        second.rows = first
+            .rows
+            .iter()
+            .skip(1)
+            .chain(&extra.rows[..1])
+            .cloned()
+            .collect();
+        second.scrollback.as_mut().unwrap().top = 1;
+        second.cursor = None;
+        let cache = RowCache::default();
+        let before = cache.rows(&first, first.cursor, None, 14);
+        let after = cache.rows(&second, None, None, 14);
+        assert!(!Rc::ptr_eq(&before[1], &after[0]));
+        assert!(Rc::ptr_eq(&before[2], &after[1]));
+        assert!(Rc::ptr_eq(&before[3], &after[2]));
+        let back = cache.rows(&first, first.cursor, None, 14);
+        assert!(Rc::ptr_eq(&after[1], &back[2]));
+        assert!(Rc::ptr_eq(&after[2], &back[3]));
+        Ok(())
+    }
 }

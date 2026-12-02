@@ -3,7 +3,8 @@ use anyhow::{Context, Result, ensure};
 use ghostty_vt::{
     Terminal, TerminalOptions,
     render::{
-        CellIterator, Colors, CursorVisualStyle, Dirty, RenderState, RowIteration, RowIterator,
+        CellIterator, Colors, CursorVisualStyle, Dirty, RenderState, RowId, RowIteration,
+        RowIterator,
     },
     screen::{CellWide, Screen},
     snapshot::Decoder,
@@ -308,7 +309,10 @@ pub struct TerminalScreen {
     search: Option<TerminalSearch>,
     search_update: Option<SearchUpdate>,
     last_rows: Arc<[Arc<FrameRow>]>,
+    last_row_ids: Vec<RowId>,
+    last_top: Option<usize>,
     last_colors: Option<(RgbColor, RgbColor)>,
+    rows_may_have_changed: bool,
 }
 
 impl TerminalScreen {
@@ -354,11 +358,15 @@ impl TerminalScreen {
             search: None,
             search_update: None,
             last_rows: Arc::from([]),
+            last_row_ids: Vec::new(),
+            last_top: None,
             last_colors: None,
+            rows_may_have_changed: false,
         })
     }
 
     pub fn feed(&mut self, bytes: &[u8]) -> Result<()> {
+        self.rows_may_have_changed = true;
         if let Some(search) = &mut self.search {
             search.changed();
         }
@@ -429,6 +437,7 @@ impl TerminalScreen {
     }
 
     pub fn select(&mut self, event: SelectionEvent) -> Result<()> {
+        self.rows_may_have_changed = true;
         if self.selection.is_none() {
             self.selection = Some(SelectionGesture::new()?);
         }
@@ -440,6 +449,7 @@ impl TerminalScreen {
 
     pub fn cancel_selection(&mut self) {
         if let Some(selection) = &mut self.selection {
+            self.rows_may_have_changed = true;
             let _ = selection.apply(&self.terminal, SelectionEvent::Cancel);
         }
     }
@@ -469,28 +479,55 @@ impl TerminalScreen {
         let caret = snapshot.cursor()?;
         let palette = snapshot.colors()?;
         let defaults = (palette.background, palette.foreground);
-        let rebuild = self.last_rows.len() != usize::from(height)
-            || self
+        let scrollbar = if active == Screen::Primary {
+            self.terminal.scrollbar().ok().filter(|bar| bar.len > 0)
+        } else {
+            None
+        };
+        let top = scrollbar
+            .as_ref()
+            .map(|bar| bar.offset.min(bar.total.saturating_sub(bar.len)) as usize);
+        let same_shape = self.last_rows.len() == usize::from(height)
+            && self
                 .last_rows
                 .first()
-                .is_none_or(|row| row.cells.len() != usize::from(columns))
-            || self.last_colors != Some(defaults)
-            || snapshot.dirty()? == Dirty::Full;
+                .is_some_and(|row| row.cells.len() == usize::from(columns))
+            && self.last_colors == Some(defaults);
+        let viewport_only = same_shape && !self.rows_may_have_changed;
+        let overlap = top.zip(self.last_top).filter(|(now, prior)| now != prior);
+        let rebuild = !same_shape || top != self.last_top || snapshot.dirty()? == Dirty::Full;
         let mut iter = self.rows.update(&snapshot)?;
         if rebuild {
             let mut rows = Vec::with_capacity(height.into());
+            let mut ids = Vec::with_capacity(height.into());
             while let Some(row) = iter.next() {
+                let index = rows.len();
+                let id = row.id()?;
+                ids.push(id);
+                let previous_index = overlap
+                    .and_then(|(top, prior_top)| top.checked_add(index)?.checked_sub(prior_top));
+                let overlapping = previous_index.and_then(|prior| self.last_rows.get(prior));
+                // Ghostty marks the viewport dirty when it scrolls. A matching
+                // row still has identical cells if only the viewport moved.
+                if viewport_only
+                    && !id.is_none()
+                    && let Some(prior) = previous_index
+                    && self.last_row_ids.get(prior) == Some(&id)
+                    && let Some(shared) = overlapping
+                {
+                    rows.push(shared.clone());
+                    continue;
+                }
                 let decoded = decode_row(
                     &mut self.cells,
                     row,
                     columns,
                     &palette,
-                    (&self.terminal, rows.len() as u32),
+                    (&self.terminal, index as u32),
                 )?;
-                let shared = self
-                    .last_rows
-                    .get(rows.len())
-                    .filter(|old| ***old == decoded);
+                let shared = overlapping
+                    .filter(|old| ***old == decoded)
+                    .or_else(|| self.last_rows.get(index).filter(|old| ***old == decoded));
                 rows.push(shared.cloned().unwrap_or_else(|| Arc::new(decoded)));
             }
             ensure!(
@@ -498,8 +535,10 @@ impl TerminalScreen {
                 "Ghostty returned incomplete terminal rows"
             );
             self.last_rows = rows.into();
+            self.last_row_ids = ids;
         } else {
             while let Some((index, row)) = iter.next_dirty() {
+                self.last_row_ids[usize::from(index)] = row.id()?;
                 let decoded = decode_row(
                     &mut self.cells,
                     row,
@@ -516,6 +555,8 @@ impl TerminalScreen {
         // Ghostty tracks which rows changed since the last published snapshot.
         snapshot.clean()?;
         self.last_colors = Some(defaults);
+        self.last_top = top;
+        self.rows_may_have_changed = false;
         let cursor = caret.viewport.filter(|_| caret.visible).map(|point| {
             let x = point.x.saturating_sub(u16::from(point.at_wide_tail));
             let width = self
@@ -532,19 +573,14 @@ impl TerminalScreen {
                 blinking: caret.blinking,
             }
         });
-        let scrollback = if active == Screen::Primary {
-            self.terminal
-                .scrollbar()
-                .ok()
-                .filter(|bar| bar.len > 0 && bar.total > bar.len)
-                .map(|bar| Scrollback {
-                    rows: bar.total as usize,
-                    visible: bar.len as usize,
-                    top: bar.offset.min(bar.total - bar.len) as usize,
-                })
-        } else {
-            None
-        };
+        let scrollback = scrollbar
+            .filter(|bar| bar.total > bar.len)
+            .zip(top)
+            .map(|(bar, top)| Scrollback {
+                rows: bar.total as usize,
+                visible: bar.len as usize,
+                top,
+            });
         Ok(TerminalFrame {
             wheel,
             target: target.clone(),
@@ -1058,6 +1094,67 @@ mod tests {
         assert!(!Arc::ptr_eq(&edited.rows[0], &recolored.rows[0]));
         let still = screen.frame(&target)?;
         assert!(Arc::ptr_eq(&recolored.rows, &still.rows));
+        Ok(())
+    }
+
+    #[test]
+    fn scrolling_keeps_the_unchanged_rows_and_their_links() -> Result<()> {
+        let target = Target {
+            session: "session:scroll-cache".into(),
+            block: "block:scroll-cache".into(),
+        };
+        let terminal = Terminal::new(TerminalOptions {
+            cols: 36,
+            rows: 6,
+            ..TerminalOptions::default()
+        })?;
+        let mut screen = TerminalScreen::new(terminal, 0)?;
+        for index in 0..24 {
+            if index > 0 {
+                screen.feed(b"\r\n")?;
+            }
+            screen.feed(
+                format!("\x1b]8;;https://fixture.test/{index}\x1b\\Row {index:02}\x1b]8;;\x1b\\")
+                    .as_bytes(),
+            )?;
+        }
+        let live = screen.frame(&target)?;
+        screen.scroll(-1);
+        let history = screen.frame(&target)?;
+        for (before, after) in live.rows.iter().zip(history.rows.iter().skip(1)) {
+            assert_eq!(before, after);
+            assert!(
+                Arc::ptr_eq(before, after),
+                "Scroll recreated an unchanged row"
+            );
+        }
+        assert_eq!(
+            history.web_link_at(2, 0).map(|link| link.url.clone()),
+            Some("https://fixture.test/17".into())
+        );
+
+        screen.scroll_to_bottom();
+        let live = screen.frame(&target)?;
+        screen.feed(b"\r\nNext visible row")?;
+        let advanced = screen.frame(&target)?;
+        for (before, after) in live.rows.iter().skip(1).zip(advanced.rows.iter()) {
+            assert_eq!(before, after);
+            assert!(
+                Arc::ptr_eq(before, after),
+                "Live output recreated an unchanged row"
+            );
+        }
+        assert!(advanced.contents().contains("Next visible row"));
+
+        screen.feed(b"\x1b[3;1H\x1b]8;;https://fixture.test/edited\x1b\\Edited\x1b]8;;\x1b\\")?;
+        screen.scroll(-1);
+        let edited = screen.frame(&target)?;
+        assert!(edited.contents().contains("Edited"));
+        assert_eq!(
+            edited.web_link_at(2, 3).map(|link| link.url.clone()),
+            Some("https://fixture.test/edited".into())
+        );
+        assert!(!Arc::ptr_eq(&advanced.rows[2], &edited.rows[3]));
         Ok(())
     }
 }
