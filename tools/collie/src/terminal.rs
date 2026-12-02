@@ -898,11 +898,18 @@ pub fn review_agent(s: &State, frame: &TerminalFrame) -> El {
         .role("terminal")
         .label("Linked agent terminal")
         .focusable(true)
+        .on_layout_tx(|s: &mut State, [_, _, w, h], tx| {
+            let size =
+                CellSize::for_font(s.command.terminal_font_size()).fit(w, h, PREVIEW_PADDING);
+            s.fit_review_agent(size);
+            tx.live_only();
+        })
         .on_press_tx(move |s: &mut State, tx| {
             if s.review_agent_route()
                 .is_some_and(|current| crate::review_ui::agent::input_key(current) == focus_key)
             {
                 crate::command_ui::leader::cancel(s);
+                s.refit_review_agent();
                 tx.focus(&focus_key, false);
             }
         })

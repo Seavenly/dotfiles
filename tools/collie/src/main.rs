@@ -266,6 +266,10 @@ impl State {
     // The next Rex frame carries the new grid. Only a changed connection
     // notice needs an immediate redraw from the layout handler.
     fn fit_terminal(&mut self) -> bool {
+        // Review sizes the terminal while it shows it; Command fits it again when it returns.
+        if self.review_shows_selected_terminal() {
+            return false;
+        }
         if self.snapshot.interactive
             && !command_ui::split::dragging_pane_layout(self)
             && let Some(target) = self.snapshot.selected.as_ref()

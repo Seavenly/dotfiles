@@ -307,6 +307,49 @@ impl State {
         (serial == route.serial).then_some(route)
     }
 
+    /// Size the agent terminal to the Review panel. Collie only asks: Rex grants the size
+    /// while no other client (Rex itself, or another Collie) holds it, so a refused request
+    /// is tried again when the panel changes size or someone clicks into it.
+    pub(crate) fn fit_review_agent(&mut self, size: (u16, u16)) {
+        self.review.agent_size = Some(size);
+        let Some(visit) = self.review_agent_route().cloned() else {
+            return;
+        };
+        if self.review.sent_agent_size == Some(size) {
+            return;
+        }
+        let sent = if self.review_shows_selected_terminal() {
+            // Command, hidden behind Review, holds this terminal: size it through Command's
+            // connection, and Command fits it to its own grid again when it shows.
+            self.last_resize = None;
+            self.send(Command::RequestTerminalSize(
+                visit.target,
+                size.0,
+                size.1,
+                self.snapshot.connection_epoch,
+            ))
+        } else {
+            self.send(Command::ReviewAgentResize(visit, size.0, size.1))
+        };
+        if sent {
+            self.review.sent_agent_size = Some(size);
+        }
+    }
+
+    /// Review shows the terminal Command has selected, so Review decides its size.
+    pub(crate) fn review_shows_selected_terminal(&self) -> bool {
+        self.review_agent_route()
+            .is_some_and(|visit| self.snapshot.selected.as_ref() == Some(&visit.target))
+    }
+
+    /// Ask again on a click: another client may have taken the size since, or let it go.
+    pub(crate) fn refit_review_agent(&mut self) {
+        if let Some(size) = self.review.agent_size {
+            self.review.sent_agent_size = None;
+            self.fit_review_agent(size);
+        }
+    }
+
     pub(crate) fn input_review_agent(&mut self, tx: &Tx, input: TerminalInput) -> bool {
         if let Some(visit) = self.focused_review_agent(tx).cloned() {
             self.send(Command::ReviewAgentInput(visit, input))

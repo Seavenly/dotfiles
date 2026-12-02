@@ -206,6 +206,7 @@ pub enum Command {
     },
     ReviewAgent(Option<ReviewAgentRoute>),
     ReviewAgentInput(ReviewAgentRoute, TerminalInput),
+    ReviewAgentResize(ReviewAgentRoute, u16, u16),
     ReviewAgentViewport(ReviewAgentRoute, ViewportChange),
     ReviewAgentSelection(ReviewAgentRoute, SelectionAction),
     ReviewAgentSearch(ReviewAgentRoute, SearchAction),
@@ -453,6 +454,8 @@ async fn connected(
     let mut pane_readers = panes::PaneReaders::new(socket, pane_changed.clone());
     let mut tuicr_target = None;
     let mut tuicr_controller = None::<Backend>;
+    // Its own connection, so sizing the review agent never releases the Command terminal.
+    let mut agent_controller = None::<Backend>;
     let mut tried_preview_again = false;
     let mut closed_active = None;
     let mut layout_commands = JoinSet::new();
@@ -699,6 +702,7 @@ async fn connected(
                         companion_preview.select(target);
                     },
                     Command::ReviewAgent(route) => {
+                        agent_controller = None;
                         state.review.agent = None;
                         state.review.agent_input_error = None;
                         agent_preview.select(route.as_ref().map(|visit| visit.target.clone()));
@@ -714,6 +718,25 @@ async fn connected(
                                 agent_preview.scroll_to_bottom();
                             }
                             Ok(false) => {},
+                            Err(error) => {
+                                state.review.agent_input_error = Some(format!("{error:#}"));
+                                if target_missing(&error) { readers.refresh_catalog(); }
+                            }
+                        }
+                    }
+                    Command::ReviewAgentResize(visit, cols, rows)
+                        if state.review.agent_route.as_ref() == Some(&visit) => {
+                        let result = async {
+                            let mut connection = match agent_controller.take() {
+                                Some(connection) => connection,
+                                None => Backend::connect(socket).await?,
+                            };
+                            // Refused while another client holds the size; Review asks again later.
+                            connection.request_size(&visit.target, cols, rows).await?;
+                            Ok::<_, anyhow::Error>(connection)
+                        }.await;
+                        match result {
+                            Ok(connection) => agent_controller = Some(connection),
                             Err(error) => {
                                 state.review.agent_input_error = Some(format!("{error:#}"));
                                 if target_missing(&error) { readers.refresh_catalog(); }

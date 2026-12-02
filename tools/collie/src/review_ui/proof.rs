@@ -1845,6 +1845,17 @@ fn prove_companion_height(rt: &mut Runtime<State>) -> Result<()> {
     Ok(())
 }
 
+/// The linked agent's Rex grid is the one its Review panel fits.
+fn agent_fills_panel(s: &State) -> bool {
+    s.review.agent_size.is_some_and(|(columns, rows)| {
+        s.snapshot.review.agent.as_ref().is_some_and(|frame| {
+            frame
+                .as_ref()
+                .is_ok_and(|frame| frame.columns == columns && frame.height() == rows)
+        })
+    })
+}
+
 fn prove_tuicr_width(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     use super::sizing::{DEFAULT_TUICR_WIDTH, tuicr_width};
     use crate::proof::drag_terminal;
@@ -1858,6 +1869,9 @@ fn prove_tuicr_width(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         .review_agent_route()
         .context("Linked agent")?
         .clone();
+    wait(rt, agent_fills_panel)
+        .context("The linked agent terminal should take its Review panel's grid")?;
+    let agent_columns = rt.state.review.agent_size.map_or(0, |size| size.0);
     tap(rt, "review-tuicr-input")?;
     wait(rt, |s| s.snapshot.review.tuicr_owns_size)
         .context("tuicr should request the free grid")?;
@@ -1889,6 +1903,13 @@ fn prove_tuicr_width(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     wait(rt, |s| {
         s.command.review_tuicr_width() == wider && tuicr_width(s) < f32::from(wider)
     })?;
+    wait(rt, |s| {
+        agent_fills_panel(s)
+            && s.review
+                .agent_size
+                .is_some_and(|size| size.0 < agent_columns)
+    })
+    .context("The linked agent terminal should follow its narrower panel")?;
     ensure!(
         rt.elements()
             .iter()
@@ -8944,6 +8965,19 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     println!(
         "PASS Review agent input reaches Claude and Codex independently and leaves Rex size alone"
     );
+    tap(rt, "review-agent-input")?;
+    wait(rt, agent_fills_panel).with_context(|| {
+        let frame = rt.state.snapshot.review.agent.as_ref().and_then(|frame| frame.as_ref().ok());
+        format!(
+            "Clicking the agent did not take its panel's grid once Rex freed it: panel {:?}, frame {:?}, error {:?}, command shows it {}, interactive {}",
+            rt.state.review.agent_size,
+            frame.map(|frame| (frame.columns, frame.height(), frame.rows.len())),
+            rt.state.snapshot.review.agent_input_error,
+            rt.state.snapshot.selected.as_ref() == Some(&agent),
+            rt.state.snapshot.interactive,
+        )
+    })?;
+    println!("PASS the linked agent terminal fills its Review panel once no other client sizes it");
     runtime.block_on(peer.take_size(&shared, 80, 24))?;
     tap(rt, "review-tuicr-input")?;
     discover_shortcut(rt, "paste", "Paste into the focused terminal")?;

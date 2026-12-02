@@ -129,11 +129,23 @@ fn pull_cue(target: &Target, tab: &Tab<'_>) -> Option<El> {
 fn second_line(tab: &Tab<'_>) -> bool {
     tab.group.is_some()
         && (tab.questions.latest_approval.is_some()
-            || (tab.group == Some(Group::Working)
-                && matches!(tab.background, Some(Background::Agents { .. })))
+            || subagent_line(tab)
             || (tab.questions.oldest.is_none() && signal(tab).is_some())
             || waiting_note(tab).is_some()
             || tab.agent.is_some_and(|agent| agent.background_viewer))
+}
+
+/// Subagents the agent started still work after its own turn ended.
+fn subagents(tab: &Tab<'_>) -> bool {
+    matches!(tab.background, Some(Background::Agents { .. }))
+}
+
+/// The second line says the subagents run: on a task at work, and on one that needs you
+/// unless it also waits on something of yours, whose note keeps the line.
+fn subagent_line(tab: &Tab<'_>) -> bool {
+    subagents(tab)
+        && (tab.group == Some(Group::Working)
+            || (tab.group == Some(Group::NeedsYou) && waiting_note(tab).is_none()))
 }
 
 /// A chain link, drawn as Lucide's `link` (ISC license), for a wait on a link.
@@ -379,10 +391,40 @@ fn status_mark(tab: &Tab<'_>, tone: Color, diameter: f32, glyph: El) -> El {
                 [half, side],
                 [0.0, half],
             ]);
-            box_().child(
-                el().size(side, side)
-                    .shape(rune::shape::Shape::new().fill_path(&diamond, tone)),
-            )
+            if !subagents(tab) {
+                return box_().child(
+                    el().size(side, side)
+                        .shape(rune::shape::Shape::new().fill_path(&diamond, tone)),
+                );
+            }
+            // Subagents still at work while it needs you: the diamond's outline round a
+            // small one, as the dot sits in the turning ring of a task whose subagents
+            // work. One even-odd fill (outline, hole, centre) paints in the headless renderer.
+            let side = diameter;
+            let half = side / 2.0;
+            let diamond = |reach: f32| {
+                vec![
+                    [half, half - reach],
+                    [half + reach, half],
+                    [half, half + reach],
+                    [half - reach, half],
+                ]
+            };
+            let outline = 1.5 * std::f32::consts::SQRT_2;
+            let marks = rune::shape::Path::new()
+                .polygon(diamond(half))
+                .polygon(diamond(half - outline))
+                .polygon(diamond((half - outline) * 0.5));
+            box_()
+                .key(format!("task-needs-you-subagents/{}", tab.block.block_id))
+                .child(
+                    el().size(side, side)
+                        .shape(rune::shape::Shape::new().fill_path_with(
+                            &marks,
+                            rune::shape::FillRule::EvenOdd,
+                            tone,
+                        )),
+                )
         }
         Some(Group::Done) => box_().child(dot(diameter * 0.62).fill(tone)),
         // A task watching something in the background (a shell following a PR) keeps the
@@ -577,7 +619,7 @@ pub(super) fn view(
         if let Some(question) = approval {
             status = status.child(approval_preview(&target, question, pt(10.5)));
         } else if let Some(Background::Agents { count, title }) =
-            tab.background.filter(|_| tab.group == Some(Group::Working))
+            tab.background.filter(|_| subagent_line(tab))
         {
             // The agent's turn is over but agents it started still work: say so, as a
             // waiting task says what it waits on.

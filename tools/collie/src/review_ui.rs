@@ -346,6 +346,8 @@ pub struct ReviewState {
     agent_serial: u64,
     pub(crate) agent_scroll_points: f32,
     pub(crate) agent_follow_cursor: bool,
+    pub(crate) agent_size: Option<(u16, u16)>,
+    sent_agent_size: Option<(u16, u16)>,
     requested_tuicr: Option<Target>,
     parked_tuicr: Option<Target>,
     parked_tuicr_pin: Option<PinnedRange>,
@@ -463,6 +465,8 @@ impl Default for ReviewState {
             agent_serial: 0,
             agent_scroll_points: 0.0,
             agent_follow_cursor: false,
+            agent_size: None,
+            sent_agent_size: None,
             requested_tuicr: None,
             parked_tuicr: None,
             parked_tuicr_pin: None,
@@ -2774,6 +2778,7 @@ impl State {
             self.review.agent_serial = self.review.agent_serial.wrapping_add(1);
             self.review.agent_scroll_points = 0.0;
             self.review.agent_follow_cursor = false;
+            self.review.sent_agent_size = None;
             if online {
                 self.send(Command::ReviewAgent(
                     self.review.requested_agent.as_ref().map(|request| {
@@ -2813,6 +2818,7 @@ impl State {
         self.review.agent_serial = self.review.agent_serial.wrapping_add(1);
         self.review.agent_scroll_points = 0.0;
         self.review.agent_follow_cursor = false;
+        self.review.sent_agent_size = None;
         self.review.requested_tuicr = None;
         self.review.tuicr_serial = self.review.tuicr_serial.wrapping_add(1);
         self.review.taking_tuicr = false;
