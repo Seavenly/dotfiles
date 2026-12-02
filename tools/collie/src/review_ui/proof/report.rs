@@ -2518,6 +2518,22 @@ fn prove_report_browser_chain(
         println!(
             "PASS a saved report draft restores the exact selected occurrence on its source page"
         );
+        let linked_review = rt.state.review.selection_key().map(str::to_owned);
+        std::fs::remove_file(&revealed_selection)?;
+        rt.update(|s, tx| {
+            s.hide_review(tx);
+            review_ui::drafts::list_all(s, tx);
+        });
+        step(rt);
+        tap(rt, "review-draft-jump/0").context("Open the original passage from Command")?;
+        wait(rt, |_| revealed_selection.exists())?;
+        ensure!(
+            rt.state.html.review_binding() == Some(report)
+                && rt.state.review.selection_key() == linked_review.as_deref()
+                && std::fs::read_to_string(&revealed_selection)? == reveal,
+            "The library should return to the same report quote beside its linked PR"
+        );
+        println!("PASS the draft library reopens the exact report passage from Command");
         tap(rt, "show-shortcuts")?;
         ensure!(covered() && rt.state.html.review_binding() == Some(report));
         tap(rt, "close-shortcuts")?;

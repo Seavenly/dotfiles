@@ -384,9 +384,16 @@ pub(crate) fn return_to_report_on_close(s: &mut State) {
     }
 }
 
+enum SourceList {
+    Review {
+        scope: String,
+        report: Option<String>,
+    },
+    Library,
+}
+
 pub(super) struct SourcePosition {
-    scope: String,
-    report: Option<String>,
+    list: SourceList,
     anchor: Anchor,
     filter: Option<String>,
     marked: Vec<Anchor>,
@@ -400,9 +407,16 @@ impl SourcePosition {
             Page::Editor(editor) if editor.from_list => {}
             _ => return None,
         }
+        let list = if panel.library {
+            SourceList::Library
+        } else {
+            SourceList::Review {
+                scope: s.review.draft_scope()?.key.into_owned(),
+                report: selected_report(s).map(str::to_owned),
+            }
+        };
         Some(Self {
-            scope: s.review.draft_scope()?.key.into_owned(),
-            report: selected_report(s).map(str::to_owned),
+            list,
             anchor: anchor.clone(),
             filter: panel
                 .filter
@@ -421,9 +435,26 @@ impl SourcePosition {
 
     fn close_panel(s: &mut State, position: Option<Self>) {
         if let Some(position) = position {
-            s.review.draft_source_position = Some(position);
+            let saved = match position.list {
+                SourceList::Review { .. } => &mut s.review.draft_source_position,
+                SourceList::Library => &mut s.review.draft_library_position,
+            };
+            *saved = Some(position);
         }
         s.review.draft_panel = None;
+    }
+
+    fn matches(&self, s: &State, library: bool) -> bool {
+        match &self.list {
+            SourceList::Library => library,
+            SourceList::Review { scope, report } => {
+                !library
+                    && s.review
+                        .draft_scope()
+                        .is_some_and(|current| current.key == *scope)
+                    && selected_report(s) == report.as_deref()
+            }
+        }
     }
 }
 
@@ -649,11 +680,21 @@ pub(crate) fn agent_shortcut(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn list(s: &mut State, tx: &mut Tx) {
-    let position = s.review.draft_source_position.take();
-    let Some(scope) = s.review.draft_scope() else {
-        return;
+    if s.review.draft_scope().is_some() {
+        open_list(s, tx, false);
+    }
+}
+
+pub(crate) fn list_all(s: &mut State, tx: &mut Tx) {
+    open_list(s, tx, true);
+}
+
+fn open_list(s: &mut State, tx: &mut Tx, library: bool) {
+    let position = if library {
+        s.review.draft_library_position.take()
+    } else {
+        s.review.draft_source_position.take()
     };
-    let report = selected_report(s);
     let mut panel = Panel {
         page: Page::List,
         paused_editor: None,
@@ -662,11 +703,9 @@ pub(crate) fn list(s: &mut State, tx: &mut Tx) {
         filter: None,
         marked: Vec::new(),
         preparing: None,
-        library: false,
+        library,
     };
-    if let Some(position) = position
-        .filter(|position| position.scope == scope.key && position.report.as_deref() == report)
-    {
+    if let Some(position) = position.filter(|position| position.matches(s, library)) {
         panel.filter = position.filter.map(|text| TextEdit::new(&text));
         panel.selected = listed_notes(s, &panel)
             .position(|note| note.anchor == position.anchor)
@@ -678,25 +717,9 @@ pub(crate) fn list(s: &mut State, tx: &mut Tx) {
                 matches_draft(s, anchor) && s.command.review_drafts().get(anchor).is_some()
             })
             .collect();
-    }
-    if panel.selected > 0 {
         tx.scroll_into_view_in(LIST, list_view::row_key(panel.selected));
     }
     s.review.draft_panel = Some(panel);
-    tx.focus_when_shown(LIST, false);
-}
-
-pub(crate) fn list_all(s: &mut State, tx: &mut Tx) {
-    s.review.draft_panel = Some(Panel {
-        page: Page::List,
-        paused_editor: None,
-        origin: Origin::capture(s, tx),
-        selected: 0,
-        filter: None,
-        marked: Vec::new(),
-        preparing: None,
-        library: true,
-    });
     tx.focus_when_shown(LIST, tx.by_keys());
 }
 

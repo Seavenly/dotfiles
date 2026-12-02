@@ -74,6 +74,15 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt,
         "The original draft location could not be matched"
     ));
+    rt.update(crate::review_ui::drafts::list_all);
+    step(rt);
+    ensure!(
+        rt.find("review-draft-filter").is_some()
+            && showing(rt, SAVED)
+            && rt.find("review-draft-row/1").is_none(),
+        "Returning from a source should restore the selected library note and its filter"
+    );
+    tap(rt, "review-draft-close")?;
 
     tap(rt, TEAM)?;
     tap_review_tool(rt, "review-native")?;

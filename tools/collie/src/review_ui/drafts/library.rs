@@ -3,7 +3,8 @@ use std::path::Path;
 use rune::Tx;
 
 use super::{
-    Anchor, Excerpt, LIST, Note, Page, current_source, finish_source, jump, matches_draft,
+    Anchor, Excerpt, LIST, Note, Page, SourcePosition, current_source, finish_source, jump,
+    matches_draft,
 };
 use crate::{
     State,
@@ -157,18 +158,29 @@ pub(super) fn open_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
     {
         return;
     }
+    let position = SourcePosition::capture(s, anchor);
     #[cfg(target_os = "macos")]
-    if let Some(id) = anchor.excerpt.as_ref().and_then(Excerpt::report_id)
+    if let Some(excerpt) = &anchor.excerpt
+        && let Some(id) = excerpt.report_id()
         && let Some(target) = crate::reports::live_report_target(s, id).cloned()
     {
         let owner = crate::reports::report_agent(s, &target).map(str::to_owned);
+        let linked_review = s.review.worker.as_ref().and_then(|_| {
+            crate::reports::sole_linked_review(s, owner.as_deref()?).map(str::to_owned)
+        });
         let binding = crate::reports::Binding {
             target,
             id: id.into(),
         };
-        s.review.draft_panel = None;
-        if s.open_report_for_comment(&binding, None, owner.as_deref(), tx) {
-            crate::local_html::visit_review_report_page(s, &anchor.path);
+        SourcePosition::close_panel(s, position);
+        if s.open_report_for_comment(&binding, linked_review, owner.as_deref(), tx)
+            && (excerpt.report_binding(s, &anchor.path).as_ref() != Some(&binding)
+                || !excerpt.reveal(s, &anchor.path))
+            && crate::local_html::visit_review_report_page(s, &anchor.path)
+        {
+            let message = "The report changed. Your draft keeps the original quote.";
+            navigation::set_feedback(s, message.into(), tx);
+            tx.announce(message, rune::LiveRegion::Polite);
         }
         return;
     }
@@ -176,7 +188,7 @@ pub(super) fn open_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
         && let Some((patch, target)) = local_source(s, anchor)
     {
         let (patch, target) = (patch.clone(), target.clone());
-        s.review.draft_panel = None;
+        SourcePosition::close_panel(s, position);
         s.reopen_git_patch(&patch, target, None, tx);
         restore_loaded_anchor(s, anchor, tx);
         return;
@@ -184,7 +196,7 @@ pub(super) fn open_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
     if s.review.worker.is_some()
         && let Some(selection) = hosted_source(s, anchor)
     {
-        s.review.draft_panel = None;
+        SourcePosition::close_panel(s, position);
         s.enter_review(tx);
         s.select_review(selection);
         if !matches!(s.review.detail, Detail::Diff(_))
