@@ -41,6 +41,22 @@ fn signal(tab: &Tab<'_>) -> Option<String> {
     if !tab.reason.is_empty() {
         return Some(tab.reason.to_owned());
     }
+    if tab.group == Some(Group::Working)
+        && let Some(delegation) = tab.agent?.delegation
+        && delegation.started > 0
+    {
+        let started = delegation.started;
+        let noun = if started == 1 {
+            "subagent"
+        } else {
+            "subagents"
+        };
+        return Some(if delegation.returned > 0 {
+            format!("{}/{started} agents back", delegation.returned)
+        } else {
+            format!("{started} {noun} delegated")
+        });
+    }
     None
 }
 

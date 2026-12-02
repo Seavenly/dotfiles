@@ -1006,8 +1006,12 @@ The archive covers tracked interactive sessions on the connected Rex host.
 Both agents can leave durable questions with `collie-hq ask`. Claude's
 `AskUserQuestion` and Codex's `request_user_input` hooks also record
 structured questions automatically and clear them when the tool returns.
-Codex's asynchronous questions stay open until your next prompt. Both
-providers surface approval requests as attention cards. Claude clears an
+Codex's asynchronous questions stay open until your next prompt. Questions
+from a delegated Codex turn also clear when that subagent returns. A working
+Codex task shows how many subagents it delegated and how many returned during
+its current turn. Review the Collie `SubagentStart` and `SubagentStop` entries
+in Codex's `/hooks` to enable the full lifecycle. Both providers surface
+approval requests as attention cards. Claude clears an
 approval when the tool completes or the turn ends. Codex clears it when the
 turn stops or is interrupted. Open the request to reach the originating
 terminal, where you can answer the question or decide the approval.

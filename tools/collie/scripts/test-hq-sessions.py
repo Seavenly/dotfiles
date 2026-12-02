@@ -580,7 +580,8 @@ module["main"]()
     command_width = os.environ.get("COLLIE_TEST_COMMAND_WIDTH")
     catch_up_scale = binary and os.environ.get("COLLIE_TEST_CATCH_UP_SCALE")
     attention_scale = binary and os.environ.get("COLLIE_TEST_ATTENTION_SCALE")
-    if binary and not any((command_width, resume_focus, catch_up_scale, attention_scale, archive_scale)):
+    delegation = binary and os.environ.get("COLLIE_TEST_CODEX_DELEGATION")
+    if binary and not any((command_width, resume_focus, catch_up_scale, attention_scale, archive_scale, delegation)):
         cold_env = dict(proof_env, XDG_CONFIG_HOME=str(root / "cold-config"),
                         COLLIE_SHELL_COLD_PROOF_CWD=str(work_dir))
         if sys.platform == "darwin":
@@ -648,6 +649,37 @@ module["main"]()
 
     def attention():
         return request("/v1/attention")
+
+    if delegation:
+        conversation, target = fixture["codex"]
+        hook_env = dict(env, REX_SESSION=target["session"], REX_BLOCK=target["block"])
+        first, second = str(uuid4()), str(uuid4())
+        gate = root / "codex-delegation"
+
+        def delegated_event(event, turn, child=None):
+            payload = dict(hook_event_name=event, session_id=conversation, turn_id=turn)
+            if child:
+                payload.update(agent_id=child, agent_type="worker")
+            subprocess.run(host + ["codex-hook"], env=hook_env, input=json.dumps(payload), text=True,
+                           stdout=subprocess.DEVNULL, check=True)
+
+        delegated_event("UserPromptSubmit", "root")
+        delegated_event("SubagentStart", "one", first)
+        delegated_event("SubagentStart", "two", second)
+
+        def advance_delegation():
+            eventually(gate.with_suffix(".started").is_file, seconds=12)
+            delegated_event("SubagentStop", "one", first)
+            eventually(gate.with_suffix(".returned").is_file, seconds=12)
+            delegated_event("UserPromptSubmit", "another-root-turn")
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            updates = pool.submit(advance_delegation)
+            subprocess.run([str(binary), "--profile", "codex-delegation-fixture", "--proof", "artifacts/codex-delegation"],
+                           timeout=30, check=True, env=dict(proof_env, COLLIE_AGENT_DELEGATION_PROOF=json.dumps(
+                               {"target": target, "gate": str(gate)})))
+            updates.result()
+        return
 
     if archive_scale:
         verify_scaled_archive(root, work_dir, binary, env, proof_env, host, fixture, request, attention)

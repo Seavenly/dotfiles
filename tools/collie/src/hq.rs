@@ -123,6 +123,8 @@ pub struct Agent {
     #[serde(default)]
     pub phase_changed_at: Option<u64>,
     #[serde(default)]
+    pub delegation: Option<Delegation>,
+    #[serde(default)]
     pub standing: Option<Standing>,
     #[serde(default)]
     pub recent_notes: Vec<TaskNote>,
@@ -130,6 +132,12 @@ pub struct Agent {
     pub closed_requests: Vec<ClosedRequest>,
     #[serde(default)]
     pub review_pr: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub struct Delegation {
+    pub started: u32,
+    pub returned: u32,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]

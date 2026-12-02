@@ -1,4 +1,4 @@
-"""Track accepted Codex prompts and retired turns across host restarts."""
+"""Track root and delegated Codex turns across host restarts."""
 
 from hq_task_attention import lock
 
@@ -43,3 +43,51 @@ def retired(db, conversation, turn):
     return db.execute("""
         SELECT 1 FROM codex_turns WHERE conversation = ? AND turn = ? AND retired = 1
     """, (conversation, turn)).fetchone() is not None
+
+
+def migrate_delegation(db):
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS codex_subagents (
+            conversation TEXT NOT NULL, parent_turn TEXT NOT NULL, turn TEXT NOT NULL,
+            child TEXT NOT NULL, returned INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (conversation, turn)
+        ) WITHOUT ROWID
+    """)
+    db.execute("""
+        CREATE INDEX IF NOT EXISTS codex_subagents_parent ON codex_subagents (conversation, parent_turn, child)
+    """)
+
+
+def delegate(db, conversation, child, turn):
+    if retired(db, conversation, turn):
+        return
+    db.execute("""
+        INSERT INTO codex_subagents (conversation, parent_turn, turn, child)
+        SELECT a.agent_id, p.turn, ?, ? FROM agent_sessions a JOIN agent_activity p ON p.agent = a.id
+        WHERE a.provider = 'codex' AND a.agent_id = ? AND a.archived_at IS NULL
+          AND p.phase = 'working' AND p.turn IS NOT NULL
+        ON CONFLICT (conversation, turn) DO NOTHING
+    """, (turn, child, conversation))
+
+
+def returned(db, conversation, child, turn):
+    db.execute("UPDATE codex_subagents SET returned = 1 WHERE conversation = ? AND turn = ? AND child = ?",
+               (conversation, turn, child))
+
+
+def prune_delegation(db, conversation, current_turn):
+    db.execute("DELETE FROM codex_subagents WHERE conversation = ? AND parent_turn IS NOT ?",
+               (conversation, current_turn))
+
+
+# A child can finish, receive another prompt, and return again in the same root
+# turn. Count it once, and as returned only after every observed turn ended.
+DELEGATION = """
+    CASE WHEN a.provider = 'codex' AND a.archived_at IS NULL AND p.phase IN ('working', 'done') THEN (
+        SELECT json_object('started', count(*), 'returned', sum(returned))
+        FROM (
+            SELECT min(returned) AS returned FROM codex_subagents
+            WHERE conversation = a.agent_id AND parent_turn = p.turn GROUP BY child
+        ) HAVING count(*) > 0
+    ) END
+"""

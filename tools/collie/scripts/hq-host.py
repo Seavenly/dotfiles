@@ -264,6 +264,7 @@ def initialize_db(connection):
         hq_codex_turns.migrate(connection)
         hq_cleanup.migrate_history(connection)
         hq_archive.migrate(connection)
+        hq_codex_turns.migrate_delegation(connection)
         connection.execute("""
             CREATE INDEX IF NOT EXISTS questions_recent_closed
             ON questions (agent, session, block, resolved) WHERE resolved IS NOT NULL
@@ -724,6 +725,7 @@ def codex_hooks():
                         {"matcher": "^(Bash|apply_patch|mcp__.*)$", "hooks": [guarded]}],
         "PermissionRequest": [{"hooks": hooks}],
         "Stop": [{"hooks": hooks}],
+        "SubagentStart": [{"hooks": hooks}],
         "SubagentStop": [{"hooks": hooks}],
         "Interrupt": [{"hooks": hooks}],
     }
@@ -751,9 +753,9 @@ def codex_hook(db, payload):
     child = payload.get("agent_id")
     # Codex shares the root session ID with its children. Their lifecycle
     # events must leave the root turn and its outstanding questions intact.
-    if child is not None and event in ("SessionStart", "UserPromptSubmit", "Stop", "Interrupt"):
+    if child is not None and event in ("SessionStart", "Stop", "Interrupt"):
         return
-    if event == "SubagentStop" and child is None:
+    if event in ("SubagentStart", "SubagentStop") and child is None:
         return
     if event == "SessionStart":
         register_agent(db, "codex", payload)
@@ -778,8 +780,13 @@ def codex_hook(db, payload):
     hook_owner = ("codex", session_id)
     turn_id = payload.get("turn_id")
     turn = hq_activity.turn_key(turn_id)
-    if child is not None and turn is not None:
+    if child is not None:
+        if turn is None:
+            return
         turn = hq_activity.turn_key(f"{child}:{turn}")
+        if event in ("SubagentStart", "UserPromptSubmit"):
+            hq_codex_turns.delegate(db, session_id, child, turn)
+            return
     if event == "UserPromptSubmit":
         if not hq_codex_turns.begin(db, session_id, turn):
             return
@@ -792,6 +799,7 @@ def codex_hook(db, payload):
         hq_titles.follow(db, "codex", session_id,
                          suggested=hq_titles.codex_name(hq_conversations.config_dir("codex"), session_id))
         if begin_agent_turn(db, "codex", session_id, address, turn_id):
+            hq_codex_turns.prune_delegation(db, session_id, turn)
             resolve_prompts(db, address, f"codex-async:{session_id}:")
             hq_codex_permissions.clear(db, root, address, session_id)
             hq_activity.link_review_request(db, root, "codex", session_id, address, payload.get("prompt"))
@@ -806,7 +814,9 @@ def codex_hook(db, payload):
         hq_codex_permissions.clear(db, root, address, session_id, turn)
         if event != "Stop":
             resolve_prompts(db, address, "codex-async:" + scope)
-        if event != "SubagentStop":
+        if event == "SubagentStop":
+            hq_codex_turns.returned(db, session_id, child, turn)
+        else:
             # Codex's thread name, from /rename or its own titling (its index doesn't say which),
             # names a session nobody has named.
             hq_titles.follow(db, "codex", session_id,
@@ -2578,6 +2588,7 @@ def agent_attention(db, inventory, now, *, live=False, archive=False, before=Non
                     WHERE t.agent = a.id ORDER BY t.opened DESC LIMIT 1)
             END AS review_pr,
             {hq_activity.STANDING} AS standing,
+            {hq_codex_turns.DELEGATION} AS delegation,
             CASE WHEN a.archived_at IS NULL THEN (
                 SELECT json_group_array(json_object('id', id, 'kind', kind, 'body', body, 'created', created))
                 FROM (
@@ -2624,6 +2635,7 @@ def agent_attention(db, inventory, now, *, live=False, archive=False, before=Non
                      archive_cleaning=bool(row["archive_cleaning"]),
                      archive_can_cleanup=bool(archived is not None and row["archive_can_cleanup"]),
                      background_viewer=bool(row["background_viewer"]), standing=json.loads(row["standing"]),
+                     delegation=json.loads(row["delegation"]) if row["delegation"] else None,
                      recent_notes=json.loads(row["recent_notes"]),
                      closed_requests=json.loads(row["closed_requests"]))
         conversation = entry.pop("conversation")

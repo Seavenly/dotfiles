@@ -791,6 +791,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         );
         return Ok(());
     }
+    if let Ok(fixture) = std::env::var("COLLIE_AGENT_DELEGATION_PROOF") {
+        return prove_agent_delegation(&mut rt, dir, &fixture);
+    }
     if let Ok(id) = std::env::var("COLLIE_ACTIVITY_PROOF") {
         return prove_agent_activity(&mut rt, dir, &id);
     }
@@ -2028,6 +2031,80 @@ pub(super) fn open_prefix_rename(
             .any(|node| node.key.as_deref() == Some("rename-value")
                 && node.text.as_deref() == Some(text)),
         "A held comma replaced the selected name"
+    );
+    Ok(())
+}
+
+fn prove_agent_delegation(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        target: collie::backend::Target,
+        gate: PathBuf,
+    }
+    let fixture: Fixture = serde_json::from_str(fixture)?;
+    let target = &fixture.target;
+    let current = |expected: Option<collie::hq::Delegation>| {
+        move |s: &State| {
+            s.attention.agents.iter().any(|agent| {
+                agent.target == *target
+                    && agent.phase == collie::hq::AgentPhase::Working
+                    && agent.delegation == expected
+            })
+        }
+    };
+    wait(
+        rt,
+        current(Some(collie::hq::Delegation {
+            started: 2,
+            returned: 0,
+        })),
+    )?;
+    rt.update(|s, tx| s.open_terminal(target, tx));
+    wait(rt, |s| {
+        s.snapshot
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.target == *target)
+    })?;
+    rt.set_viewport((1040.0, 640.0), 1.0);
+    laptop_scale(rt, true);
+    let key = format!("task-attention/{}", target.block);
+    let shows = |rt: &Runtime<State>, expected: &str| {
+        rt.elements().iter().any(|element| {
+            element.key.as_deref() == Some(key.as_str())
+                && element.text.as_deref() == Some(expected)
+                && !element.text_cut
+        })
+    };
+    ensure!(shows(rt, "2 subagents delegated"));
+    visible_controls(rt, &[&key])?;
+    std::fs::write(fixture.gate.with_extension("started"), "")?;
+    wait(
+        rt,
+        current(Some(collie::hq::Delegation {
+            started: 2,
+            returned: 1,
+        })),
+    )?;
+    screenshot(rt, &dir.join("command-codex-delegation-125.png"))?;
+    let current_row = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(&key));
+    ensure!(
+        shows(rt, "1/2 agents back"),
+        "The delegated count is missing or clipped: {:?}",
+        current_row.map(|row| (row.text, row.rect, row.text_size, row.text_cut))
+    );
+    visible_controls(rt, &[&key])?;
+    std::fs::write(fixture.gate.with_extension("returned"), "")?;
+    wait(rt, current(None))?;
+    ensure!(
+        !shows(rt, "1/2 agents back") && rt.state.snapshot.selected.as_ref() == Some(target),
+        "A new root turn should reset delegation without switching terminals"
+    );
+    println!(
+        "PASS the Codex sidebar reports delegated children and returns without moving the root terminal"
     );
     Ok(())
 }

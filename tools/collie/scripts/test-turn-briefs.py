@@ -5,6 +5,7 @@ import os
 import runpy
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -176,7 +177,18 @@ def verify_codex_source():
                 assert db.execute("SELECT count(*) FROM turn_brief_jobs").fetchone()[0] == 0
             event("UserPromptSubmit", "completed")
             child = dict(agent_id="caf3b103-d6d2-4469-992b-f6182607605b", agent_type="explorer")
+            sibling = dict(agent_id="325185c6-dab4-464b-a597-9a8de3722809", agent_type="worker")
+
+            def delegation():
+                with open_db() as db:
+                    agents, _ = host["agent_attention"](db, None, int(time.time()), live=True)
+                    assert [entry["id"] for entry in agents] == [agent]
+                    return agents[0].get("delegation")
+
+            event("SubagentStart", "child-turn", **child)
             event("UserPromptSubmit", "child-turn", **child)
+            event("UserPromptSubmit", "sibling-turn", **sibling)
+            assert delegation() == {"started": 2, "returned": 0}, "One turn per child should appear under its parent"
             with open_db() as db:
                 row = db.execute("SELECT phase, turn FROM agent_activity WHERE agent = ?", (agent,)).fetchone()
                 root_turn = host["hq_activity"].turn_key("completed")
@@ -196,6 +208,9 @@ def verify_codex_source():
             assert open_questions() == {"Root question", "Child question"}
             event("SubagentStop", "child-turn", "The child finished.", **child)
             assert open_questions() == {"Root question"}, "A completed child left a stale question"
+            event("SubagentStop", "child-turn", "Duplicate child delivery.", **child)
+            event("UserPromptSubmit", "child-turn", **child)
+            assert delegation() == {"started": 2, "returned": 1}, "Duplicate and delayed hooks changed progress"
             ask("child-turn", "Late child question", **child)
             assert open_questions() == {"Root question"}, "A retired child turn reopened its question"
             event("Stop", "completed", "Use the wider buffer. ❓ Q1: Ship it?")
@@ -221,6 +236,8 @@ def verify_codex_source():
             expected = {"standing": "Resumed task verified.", "decisions": [], "asks": [], "cost": None}
             with patch.dict(os.environ, {"REX_BLOCK": moved}), patch.object(briefs, "write", return_value=expected) as model:
                 event("UserPromptSubmit", "after-resume")
+                event("SubagentStop", "sibling-turn", **sibling)
+                assert delegation() is None, "An earlier turn's delegation followed the next turn"
                 event("Stop", "after-resume", "Checked the named working tree.")
                 assert service.tick() and not service.tick()
                 model.assert_called_once_with(briefs.Settings("codex", "fixture", "low", ("codex",)),
