@@ -71,9 +71,9 @@ class CatalogRelay(socketserver.StreamRequestHandler):
             if method == "session.list" and mode in ("close", "timeout"):
                 (root / "catalog-interrupted").touch()
                 return None if mode == "close" else False
-            if method == "session.list" and mode in ("shell-focus", "startup-target"):
+            if method == "session.list" and mode in ("shell-focus", "startup-target", "reconnect-catalog", "reconnect-empty"):
                 (root / "catalog-interrupted").touch()
-                deadline = time.monotonic() + (15 if mode == "startup-target" else 5)
+                deadline = time.monotonic() + (5 if mode == "shell-focus" else 15)
                 while (root / "catalog-fault").exists() and time.monotonic() < deadline:
                     time.sleep(.01)
             if method == "session.set_label" and value.get("payload", {}).get("label") == "Mutation reached Rex":
@@ -159,6 +159,8 @@ def prove(binary, proof, root, mode):
                     input=json.dumps(args), text=True,
                 ))
             opened = rpc("session.create", payload)
+            backup = (rpc("session.create", dict(payload, label="Other live fixture space"))
+                      if mode in ("reconnect-catalog", "reconnect-empty") else None)
             hidden = None
             if mode == "layer-input":
                 session = opened["session_id"]
@@ -186,6 +188,11 @@ def prove(binary, proof, root, mode):
                     env.pop("COLLIE_HQ_URL", None)
                     env.update(COLLIE_SOCKET=str(front), COLLIE_CATALOG_PROOF=mode,
                                COLLIE_CATALOG_ROOT=str(root))
+                    if backup is not None:
+                        env["COLLIE_CATALOG_OTHER_TARGET"] = json.dumps({
+                            "session": backup["session_id"],
+                            "block": backup["initial_windows"][0]["block_ids"][0],
+                        })
                     if hidden is not None:
                         env["COLLIE_CATALOG_HIDDEN_BLOCK"] = hidden
                     app = [binary, "--proof", proof]
@@ -230,6 +237,23 @@ def prove(binary, proof, root, mode):
                             finally:
                                 if process.poll() is None:
                                     process.terminate()
+                    elif mode == "reconnect-empty":
+                        with subprocess.Popen(app, env=env) as process:
+                            try:
+                                deadline = time.monotonic() + 12
+                                while not (root / "cached-rows-ready").is_file():
+                                    assert process.poll() is None and time.monotonic() < deadline, "Collie did not verify the cached rows"
+                                    time.sleep(.02)
+                                for session in (opened, backup):
+                                    rpc("block.close", {
+                                        "session_id": session["session_id"],
+                                        "block_id": session["initial_windows"][0]["block_ids"][0],
+                                    })
+                                (root / "catalog-fault").unlink()
+                                assert process.wait(timeout=18) == 0, "Collie did not discard the cached rows"
+                            finally:
+                                if process.poll() is None:
+                                    process.terminate()
                     else:
                         subprocess.run(app, env=env, timeout=45, check=True)
                     if mode == "mutation":
@@ -245,6 +269,6 @@ def prove(binary, proof, root, mode):
 if __name__ == "__main__":
     mode = sys.argv[3] if len(sys.argv) > 3 else "close"
     assert mode in ("close", "timeout", "mutation", "shell-focus", "split-input", "layer-input",
-                    "startup-target", "startup-relocated", "live-relocated")
+                    "startup-target", "startup-relocated", "live-relocated", "reconnect-catalog", "reconnect-empty")
     with tempfile.TemporaryDirectory(prefix="collie-catalog-recovery-") as directory:
         prove(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory), mode)

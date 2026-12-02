@@ -357,6 +357,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         if mode == "layer-input" {
             return prove_restore_focus_after_input(&mut rt, dir);
         }
+        if matches!(mode.as_str(), "reconnect-catalog" | "reconnect-empty") {
+            return prove_reconnecting_sidebar(&mut rt, dir, &mode);
+        }
         return prove_catalog_recovery(&mut rt, dir, &mode);
     }
     if let Ok(fixture) = std::env::var("COLLIE_GIT_BOOKMARK_PROOF") {
@@ -1184,6 +1187,103 @@ fn prove_catalog_relocated(rt: &mut Runtime<State>, dir: &Path, target: &str) ->
     println!(
         "PASS Collie kept exact terminal input after an external move (while open: {})",
         origin_epoch.is_some()
+    );
+    Ok(())
+}
+
+fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
+    let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
+    let other: collie::backend::Target =
+        serde_json::from_str(&std::env::var("COLLIE_CATALOG_OTHER_TARGET")?)?;
+    wait(rt, |s| {
+        s.snapshot.sessions.len() == 2 && s.snapshot.frame.is_some()
+    })?;
+    let current = rt
+        .state
+        .snapshot
+        .sessions
+        .iter()
+        .find(|space| space.session_id != other.session)
+        .and_then(|space| {
+            space
+                .blocks
+                .iter()
+                .find(|block| block.terminal())
+                .map(|block| collie::backend::Target {
+                    session: space.session_id.clone(),
+                    block: block.block_id.clone(),
+                })
+        })
+        .context("Original fixture shell")?;
+    rt.update(|s, tx| s.show_task(&current, tx));
+    wait(rt, |s| {
+        s.snapshot.selected.as_ref() == Some(&current) && s.snapshot.frame.is_some()
+    })?;
+    let other_row = format!("block/{}", other.block);
+    let original = rt
+        .presented(&other_row)
+        .context("Other live terminal row")?
+        .0;
+    let prior_epoch = rt.state.snapshot.connection_epoch;
+    let fault = root.join("catalog-fault");
+    std::fs::write(&fault, mode)?;
+    tap(rt, "connection-details")?;
+    rt.update(|_, tx| tx.focus("connection-reconnect", true));
+    step(rt);
+    rt.key(Key::Enter.into());
+    rt.key(Key::Escape.into());
+    wait(rt, |s| {
+        s.snapshot.connection_epoch > prior_epoch
+            && s.snapshot.sessions.is_empty()
+            && matches!(s.snapshot.connection, Connection::Online(_))
+            && root.join("catalog-interrupted").is_file()
+    })?;
+    screenshot(rt, &dir.join("rex-reconnecting-sidebar.png"))?;
+    ensure!(
+        rt.presented(&other_row)
+            .is_some_and(|(rect, _)| rect == original),
+        "Reconnecting to Rex should keep known terminal rows in place while its catalog loads"
+    );
+    let [x, y, width, height] = original;
+    rt.pointer_down(x + width / 2.0, y + height / 2.0);
+    rt.pointer_up(x + width / 2.0, y + height / 2.0);
+    step(rt);
+    ensure!(
+        rt.state.snapshot.selected.as_ref() == Some(&current)
+            && rt.state.snapshot.sessions.is_empty(),
+        "A cached row should be read-only until Rex returns current session addresses"
+    );
+    if mode == "reconnect-empty" {
+        std::fs::write(root.join("cached-rows-ready"), b"ready")?;
+        wait_through_reconnect(rt, |s| {
+            s.snapshot.cached_sessions.is_none() && s.snapshot.selected.is_none()
+        })?;
+        ensure!(rt.presented(&other_row).is_none());
+        println!("PASS an authoritative Rex catalog with no terminals replaces the cached rows");
+        return Ok(());
+    }
+    tap(rt, "terminal")?;
+    rt.paste("INPUT_WHILE_SPACES_LOAD");
+    wait(rt, |s| {
+        s.snapshot.sessions.is_empty()
+            && s.snapshot.frame.as_ref().is_some_and(|frame| {
+                frame.target == current && frame.contents().contains("INPUT_WHILE_SPACES_LOAD")
+            })
+    })?;
+    std::fs::remove_file(fault)?;
+    wait(rt, |s| {
+        s.snapshot.sessions.len() == 2 && s.snapshot.selected.as_ref() == Some(&current)
+    })?;
+    tap(rt, &other_row)?;
+    wait(rt, |s| {
+        s.snapshot.selected.as_ref() == Some(&other)
+            && s.snapshot
+                .frame
+                .as_ref()
+                .is_some_and(|frame| frame.target == other)
+    })?;
+    println!(
+        "PASS Rex reconnect keeps known rows visible and enables selection when metadata returns"
     );
     Ok(())
 }

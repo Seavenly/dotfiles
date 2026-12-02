@@ -831,6 +831,10 @@ struct AgentSection<'a> {
 
 impl<'a> Catalog<'a> {
     pub(crate) fn new(s: &'a State) -> Self {
+        Self::from_sessions(s, &s.snapshot.sessions)
+    }
+
+    pub(crate) fn from_sessions(s: &'a State, sessions: &'a [Session]) -> Self {
         let key = |target: &'a Target| (target.session.as_str(), target.block.as_str());
         let agents: HashMap<_, _> = s
             .attention
@@ -882,7 +886,7 @@ impl<'a> Catalog<'a> {
             }
         }
         let mut spaces = Vec::new();
-        for space in s.snapshot.sessions.iter() {
+        for space in sessions {
             let mut tabs = Vec::new();
             for block in space.blocks.iter().filter(|block| block.terminal()) {
                 let key = (space.session_id.as_str(), block.block_id.as_str());

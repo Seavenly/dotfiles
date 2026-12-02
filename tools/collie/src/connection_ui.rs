@@ -14,10 +14,16 @@ pub(super) struct View {
 
 fn status(s: &State) -> (&'static str, &'static str) {
     match &s.snapshot.connection {
+        Connection::Connecting if s.snapshot.cached_sessions.is_some() => {
+            ("Reconnecting", "working")
+        }
         Connection::Connecting => ("Connecting", "working"),
         Connection::Online(_) if s.demo => ("Demo", "idle"),
         Connection::Online(_) if s.snapshot.catalog_error.is_some() => {
             ("Catalog delayed", "working")
+        }
+        Connection::Online(_) if s.snapshot.cached_sessions.is_some() => {
+            ("Loading spaces", "working")
         }
         Connection::Online(_) if !s.hq_expected() => ("Terminal only", "done"),
         Connection::Online(_) if s.hq_error.is_some() => ("HQ recovering", "working"),

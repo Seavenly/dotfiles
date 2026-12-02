@@ -46,6 +46,8 @@ pub struct Snapshot {
     pub split_panes: HashMap<Target, Result<TerminalFrame, String>>,
     pub review: ReviewPreviews,
     pub sessions: Arc<[Session]>,
+    /// Display-only rows from the last catalog while a new control connection loads.
+    pub cached_sessions: Option<Arc<[Session]>>,
 }
 impl Default for Snapshot {
     fn default() -> Self {
@@ -56,6 +58,7 @@ impl Default for Snapshot {
             selection_ack: 0,
             native_window_ops: false,
             sessions: Arc::default(),
+            cached_sessions: None,
             selected: None,
             interactive: false,
             terminal_owned_elsewhere: false,
@@ -387,17 +390,24 @@ async fn run(
     let mut connection_epoch = 0u64;
     let first_retry = Duration::from_millis(450);
     let mut retry = first_retry;
+    let mut cached_sessions = None;
     loop {
         connection_epoch = connection_epoch.wrapping_add(1);
         let mut snapshot = Snapshot {
             selected,
             connection_epoch,
+            cached_sessions,
             ..Snapshot::default()
         };
         publish(&shared, &snapshot, &wake);
         let started = tokio::time::Instant::now();
         let result = connected(&socket, &mut rx, &mut snapshot, &shared, &wake).await;
         selected = snapshot.selected.clone();
+        cached_sessions = if snapshot.sessions.is_empty() {
+            snapshot.cached_sessions.clone()
+        } else {
+            Some(Arc::clone(&snapshot.sessions))
+        };
         match result {
             Ok(false) => return, // UI gone; dropping the connection releases ownership, never closes sessions.
             Ok(true) => retry = first_retry,
@@ -918,6 +928,7 @@ async fn connected(
                     if state.sessions.as_ref() != sessions.as_ref() {
                         state.sessions = sessions;
                     }
+                    state.cached_sessions = None;
                     closed_active = None;
                     if let Some(target) = &state.selected
                         && let Some((_, block)) = selection::locate(&state.sessions, target)
