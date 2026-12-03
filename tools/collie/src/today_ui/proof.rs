@@ -2077,6 +2077,61 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
             && s.today.snapshot.as_ref().is_some_and(|d| d.day == days[0])
     })
     .context("Reading older Markdown")?;
+    if std::env::var_os("COLLIE_LAPTOP_SCALE_PROOF").is_some() {
+        let viewport = rt.window_viewport();
+        crate::proof::laptop_scale(rt, true);
+        let revision = rt.state.terminal_interaction_revision;
+        let terminal = rt.state.snapshot.selected.clone();
+        let viewport_key = "today-brief-scroll";
+        let panel = "today-brief";
+        let block = "brief/markdown/4";
+        let geometry = |rt: &Runtime<State>, key: &str| -> Result<[f32; 4]> {
+            rt.elements()
+                .into_iter()
+                .find(|node| node.key.as_deref() == Some(key))
+                .map(|node| node.rect)
+                .with_context(|| format!("Missing Brief geometry for {key}"))
+        };
+        rt.update(|_, tx| {
+            tx.focus_when_shown(panel, true);
+            tx.scroll_to_instant(viewport_key, 0.0, 0.0);
+        });
+        step(rt);
+        let start = geometry(rt, block)?;
+        let height = geometry(rt, viewport_key)?[3];
+        ensure!(
+            start[3] > height * 2.0,
+            "The archived code block should span several pages"
+        );
+        let (x, y) = rt
+            .find("today-triage-scroll")
+            .context("Triage scroll area")?;
+        rt.pointer_move(x, y);
+        step(rt);
+        rt.key(Key::PageDown.into());
+        for _ in 0..8 {
+            step(rt);
+        }
+        ensure!(
+            geometry(rt, block)?[1] < start[1] - height * 0.5 && focused(rt, panel),
+            "PageDown should stay in the focused Brief when the pointer is over Triage"
+        );
+        screenshot(rt, &dir.join("today-brief-page-down-125.png"))?;
+        rt.key(Key::PageUp.into());
+        for _ in 0..8 {
+            step(rt);
+        }
+        ensure!(
+            (geometry(rt, block)?[1] - start[1]).abs() <= 1.0
+                && rt.state.snapshot.selected == terminal
+                && rt.state.terminal_interaction_revision == revision,
+            "Reading Brief should move only its viewport and leave the terminal alone"
+        );
+        println!("PASS Today pages the focused Brief while the pointer is over Triage");
+        crate::proof::laptop_scale(rt, false);
+        rt.set_viewport(viewport, 1.0);
+        step(rt);
+    }
     rt.key(Key::End.into());
     step(rt);
     ensure!(

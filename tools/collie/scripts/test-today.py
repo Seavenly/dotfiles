@@ -82,10 +82,11 @@ def snapshot_fixture(notes, day, ids):
     ]
     inbox.write_text("## Open\n" + "\n".join(tasks) + "\n\n## Done\n- [x] archived fixture\n")
     (notes / "wiki" / f"{old} morning.md").write_text("# Source note\n\nTrace the scheduler evidence.\n")
+    legacy_lines = "\n".join(f"printf 'Read archived result {index}'" for index in range(1, 25))
     (briefs / f"{before}.md").write_text(
         "# Earlier notes\n\nLegacy markdown still reads.\n\n"
         "- First legacy item\n  Continuation\n- Second legacy item\n\n"
-        "```sh\nprintf legacy\n\nprintf again\n```\n"
+        f"```sh\nprintf legacy\n{legacy_lines}\nprintf again\n```\n"
     )
     (briefs / f"{yday}.json").write_text("{ invalid")
     (briefs / f"{yday}.md").write_text("# Fallback\n\nThe Markdown copy is available.\n")

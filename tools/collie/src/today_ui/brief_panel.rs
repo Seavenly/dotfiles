@@ -827,6 +827,11 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             tx.focus("terminal", false);
             return true;
         }
+        Key::PageUp | Key::PageDown if !event.mods.shift => {
+            tx.scroll_page(SCROLL, if event.key == Key::PageDown { 1 } else { -1 });
+            tx.live_only();
+            return true;
+        }
         Key::Text(key) if key == "g" && !tx.key_repeat() => return s.generate_brief(tx),
         Key::Text(key) if key == "r" => {
             if !tx.key_repeat() {

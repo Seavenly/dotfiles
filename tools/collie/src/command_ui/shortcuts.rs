@@ -320,6 +320,10 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
             focus(),
             shortcut("Previous or next date", "P or N"),
             shortcut("Refresh the selected brief", "R in Brief"),
+            shortcut(
+                "Read the Brief one page at a time",
+                "Page Up · Page Down in Brief",
+            ),
             shortcut("Select a visible terminal tab", format!("{PRIMARY}1–9")),
             shortcut("New terminal in this space", format!("{PRIMARY}T")),
             shortcut(
