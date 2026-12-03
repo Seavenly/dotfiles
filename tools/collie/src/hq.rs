@@ -37,6 +37,9 @@ pub struct Attention {
     /// Links kept with each conversation, such as the Slack threads its task waits on.
     #[serde(default)]
     pub task_links: Vec<TaskLink>,
+    /// HTML pages each conversation wrote or named, such as an overview, while their files exist.
+    #[serde(default)]
+    pub task_pages: Vec<TaskPage>,
     #[serde(default)]
     pub review_launches: Vec<ReviewLaunch>,
     #[serde(default)]
@@ -63,6 +66,18 @@ pub struct TaskLink {
     pub url: String,
     /// Its label, or a name HQ gives it from the URL ("Slack thread · Dec 1").
     pub title: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct TaskPage {
+    /// The conversation that wrote or named it.
+    pub agent: String,
+    /// The page's file on the Rex host, resolved.
+    pub path: String,
+    /// When the agent last wrote or named it, in Unix milliseconds.
+    pub seen: u64,
+    /// When the file last changed, in Unix milliseconds.
+    pub modified: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]

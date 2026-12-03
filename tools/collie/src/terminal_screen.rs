@@ -269,6 +269,26 @@ impl WebLink {
         })
     }
 
+    /// The `file://` link for an absolute path on this machine, such as a page an agent wrote.
+    pub fn file(path: &std::path::Path) -> Option<Self> {
+        const PATH: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
+            .add(b' ')
+            .add(b'"')
+            .add(b'#')
+            .add(b'%')
+            .add(b'?')
+            .add(b'<')
+            .add(b'>')
+            .add(b'`')
+            .add(b'{')
+            .add(b'}');
+        let path = path.to_str().filter(|path| path.starts_with('/'))?;
+        Self::parse(&format!(
+            "file://{}",
+            percent_encoding::utf8_percent_encode(path, PATH)
+        ))
+    }
+
     /// Whether the link names a file on this Mac, such as an HTML overview an agent wrote.
     pub fn is_file(&self) -> bool {
         file_name(&self.url).is_some()
@@ -1071,6 +1091,19 @@ mod tests {
         let frame = TerminalScreen::from_vt(&target, 80, 2, line.as_bytes())?;
         assert_eq!(frame.last_screen_link().unwrap().url, latest);
         Ok(())
+    }
+
+    #[test]
+    fn a_page_path_becomes_the_file_link_that_names_it() {
+        let path = std::path::Path::new("/Users/example/Documents/overviews/a page #2?.html");
+        let link = WebLink::file(path).expect("an absolute path is a file link");
+        assert_eq!(
+            link.url,
+            "file:///Users/example/Documents/overviews/a%20page%20%232%3F.html"
+        );
+        assert_eq!(link.file_path().as_deref(), Some(path));
+        assert_eq!(link.authority, "a page #2?.html");
+        assert!(WebLink::file(std::path::Path::new("relative.html")).is_none());
     }
 
     #[test]

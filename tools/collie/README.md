@@ -1411,6 +1411,19 @@ collie-hq link --remove 'https://docs.example.test/rollout'
 collie-hq links   # the links this conversation keeps
 ```
 
+A task also keeps the HTML pages its agent makes, such as an overview of a
+review or a design, so you needn't scroll back through the session to find
+one. HQ adds a page when Claude Code writes an `.html` file (Write, Edit or
+MultiEdit) or Codex adds or updates one with `apply_patch`, and when the
+agent's reply at the end of a turn names one as a `file://` link or an
+absolute path. Agents launched before the hooks changed still have their
+replies read. In Activity, the footer's **N pages** lists them, newest first,
+with when each last changed and its folder. Choose a page to open it in the
+Browser view, which can hand it to its default app when it needs scripts. A
+page whose file is gone drops out of the list. Pages follow the conversation
+through archive and resume. The Browser view opens files on this computer, so
+pages from a remote Rex host don't open here.
+
 ### Session references
 
 To point another agent at a session, copy its reference: **Copy session

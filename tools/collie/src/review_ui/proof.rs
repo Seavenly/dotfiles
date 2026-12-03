@@ -9890,6 +9890,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     let original = rt.state.snapshot.selected.clone();
     prove_link_editor(rt)?;
     prove_task_links(rt, dir)?;
+    prove_task_pages(rt, dir)?;
     if let Some(target) = &original {
         tap(rt, &format!("block/{}", target.block))?;
         wait(rt, |s| {
@@ -11612,6 +11613,80 @@ fn prove_task_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         clipboard.text()
     );
     println!("PASS Y on an agent row copies a session reference that collie-hq session expands");
+    Ok(())
+}
+
+/// An HTML page the task's agent wrote lists under Pages in Activity and opens in the Browser
+/// view. HQ's hooks record real pages; here the fixture page is planted in the snapshot, again
+/// whenever HQ's refresh replaces it.
+fn prove_task_pages(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let agent = rt
+        .state
+        .attention
+        .agents
+        .iter()
+        .find(|agent| agent.title == "Codex fixture")
+        .context("Codex fixture is missing")?
+        .clone();
+    let page = dir.join("pages").join("design overview.html");
+    std::fs::create_dir_all(page.parent().context("Page folder")?)?;
+    std::fs::write(&page, "<title>Design overview</title><p>Fixture page</p>")?;
+    let page = page.canonicalize()?;
+    let path = page.to_string_lossy().into_owned();
+    let plant = |rt: &mut Runtime<State>| {
+        let planted = collie::hq::TaskPage {
+            agent: agent.id.clone(),
+            path: path.clone(),
+            seen: crate::ui::unix_time() * 1000,
+            modified: crate::ui::unix_time() * 1000,
+        };
+        rt.update(|s, _| {
+            if !s.attention.task_pages.contains(&planted) {
+                s.attention.task_pages.push(planted);
+            }
+        });
+        step(rt);
+    };
+    crate::proof::select_inspector_panel(rt, "inspector-activity")?;
+    plant(rt);
+    rt.update(|_, tx| tx.scroll_into_view_in("inspector-activity-scroll", "task-pages"));
+    step(rt);
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| node.text.as_deref() == Some("1 page")),
+        "A task with a page should count it in the Activity footer"
+    );
+    plant(rt);
+    tap(rt, "task-pages")?;
+    plant(rt);
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| node.text.as_deref() == Some("design overview.html")),
+        "The open list should name the page"
+    );
+    screenshot(rt, &dir.join("command-task-pages.png"))?;
+    tap(rt, "task-page/0")?;
+    #[cfg(target_os = "macos")]
+    {
+        ensure!(
+            rt.find("local-html-surface").is_some() && rt.take_url_requests().is_empty(),
+            "A page should open in the Browser view, not outside Collie"
+        );
+        ensure!(
+            matches!(&rt.state.html.web_link(), Some(link) if link.file_path().as_deref() == Some(page.as_path())),
+            "The Browser view should show the page's file"
+        );
+        rt.key(Key::Escape.into());
+        step(rt);
+        ensure!(rt.find("local-html-surface").is_none());
+    }
+    rt.update(|s, _| s.attention.task_pages.retain(|kept| kept.path != path));
+    if rt.find("task-page-list").is_some() {
+        tap(rt, "task-pages")?;
+    }
+    println!("PASS a page the task's agent wrote lists under Pages and opens in the Browser view");
     Ok(())
 }
 

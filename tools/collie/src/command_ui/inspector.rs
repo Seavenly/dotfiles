@@ -7,6 +7,7 @@ use super::{Catalog, CommandView, Tab, rename};
 mod archive;
 mod attention;
 pub(crate) mod links;
+mod pages;
 mod recent;
 mod standing;
 use crate::{
@@ -143,6 +144,7 @@ pub(super) struct Inspector {
     expanded_notes: Option<String>,
     expanded_closed_requests: Option<String>,
     links: links::Links,
+    pages: pages::Pages,
     terminal_details: Option<Target>,
     activity_hint: attention::HintFocus,
 }
@@ -297,6 +299,12 @@ pub(super) fn footer_keys(s: &State) -> Vec<&'static str> {
         keys.push(REPORT_LINK);
     }
     if s.hq_expected()
+        && let Some(agent) = tab.agent
+        && pages::any(s, agent)
+    {
+        keys.push(pages::PAGES);
+    }
+    if s.hq_expected()
         && tab.block.terminal()
         && let Some(agent) = tab.agent
     {
@@ -336,6 +344,11 @@ fn footer(s: &State, tab: &Tab<'_>, online: bool) -> El {
             .help(update.as_deref().unwrap_or("Open the task report")),
             s.hq_worker.is_some(),
         ));
+    }
+    if s.hq_expected()
+        && let Some(agent) = tab.agent
+    {
+        links.extend(pages::footer_link(s, agent));
     }
     if s.hq_expected()
         && online
@@ -388,6 +401,11 @@ fn footer(s: &State, tab: &Tab<'_>, online: bool) -> El {
         .child(line)
         .children(recent::notes(s, now))
         .children(recent::closed_requests(s, now))
+        .children(
+            tab.agent
+                .filter(|_| s.hq_expected())
+                .and_then(|agent| pages::body(s, agent)),
+        )
         .children(
             tab.agent
                 .filter(|_| s.hq_expected())

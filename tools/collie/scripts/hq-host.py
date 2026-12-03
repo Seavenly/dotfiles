@@ -56,6 +56,7 @@ import hq_schema
 import hq_today
 import hq_conversations
 import hq_created_pulls
+import hq_task_pages
 import hq_dismissals
 import hq_epic
 import hq_epic_sources
@@ -247,6 +248,7 @@ def initialize_db(connection):
                 """)
         hq_wait.migrate(connection)
         hq_task_links.migrate(connection)
+        hq_task_pages.migrate(connection)
         hq_dismissals.migrate(connection)
         if connection.execute("PRAGMA user_version").fetchone()[0] < 1:
             if not connection.in_transaction:
@@ -583,6 +585,8 @@ def reply_question_fingerprint(ref, text):
 
 def finish_agent_turn(db, provider, conversation, address, *, interrupted, turn=None, reply=None,
                       transcript=None):
+    # Pages the reply names, such as an overview the agent wrote with a script.
+    hq_task_pages.from_reply(db, provider, conversation, address, reply)
     revision = hq_activity.finished(db, provider, conversation, address, interrupted=interrupted,
                                     turn=turn, reply=reply)
     if revision is not None:
@@ -650,6 +654,8 @@ def claude_hook(db):
     if event in ("PostToolUse", "PostToolUseFailure"):
         hq_claude_permissions.complete(db, root, address, payload)
         hq_created_pulls.link(db, "claude", identity, address, payload)
+        if event == "PostToolUse":
+            hq_task_pages.from_tool(db, "claude", identity, address, payload)
     if event in ("UserPromptSubmit", "Stop"):
         # Claude names the conversation as it goes; the session takes that name until
         # someone gives it one.
@@ -696,11 +702,13 @@ def claude_settings():
                            "timeout": 2}]}
     pulls = {"matcher": "Bash", "hooks": [{"type": "command", "command": hq_created_pulls.guard(command),
                                            "timeout": 5}]}
+    pages = {"matcher": "|".join(hq_task_pages.WRITES),
+             "hooks": [{"type": "command", "command": hq_task_pages.guard(command), "timeout": 5}]}
     return {"hooks": {
         "SessionStart": [session_hook("claude")],
         "PreToolUse": [hook],
         "PermissionRequest": [activity],
-        "PostToolUse": [hook, guarded, pulls],
+        "PostToolUse": [hook, guarded, pulls, pages],
         "PostToolUseFailure": [hook, guarded, pulls],
         "UserPromptSubmit": [activity],
         "Stop": [activity],
@@ -728,7 +736,9 @@ def codex_hooks():
         "PostToolUse": [{"matcher": "^request_user_input$", "hooks": hooks},
                         {"matcher": "^(Bash|apply_patch|mcp__.*)$", "hooks": [guarded]},
                         {"matcher": "^Bash$", "hooks": [{"type": "command",
-                                                         "command": hq_created_pulls.guard(command)}]}],
+                                                         "command": hq_created_pulls.guard(command)}]},
+                        {"matcher": "^apply_patch$", "hooks": [{"type": "command",
+                                                                "command": hq_task_pages.guard(command)}]}],
         "PermissionRequest": [{"hooks": hooks}],
         "Stop": [{"hooks": hooks}],
         "SubagentStart": [{"hooks": hooks}],
@@ -838,6 +848,7 @@ def codex_hook(db, payload):
         return
     if event == "PostToolUse":
         hq_created_pulls.link(db, "codex", session_id, address, payload)
+        hq_task_pages.from_tool(db, "codex", session_id, address, payload)
     if event == "PermissionRequest":
         hq_codex_permissions.request(db, root, address, session_id, turn, payload, lambda body, key:
                                      question(db, body, key, kind="approval", notify=True, hook_owner=hook_owner))
@@ -2701,6 +2712,7 @@ def attention(root, db, background, *, live=False):
         "agents": agents,
         "review_links": [dict(row) for row in db.execute(links)],
         "task_links": task_links,
+        "task_pages": hq_task_pages.listed(db, live=live),
         "review_launches": [dict(row) for row in db.execute("""
             SELECT pr AS key, provider, session, block FROM review_launches ORDER BY rowid DESC
         """)],

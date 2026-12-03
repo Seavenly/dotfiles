@@ -136,6 +136,14 @@ impl View {
     }
 
     /// The task report the page shows, beside its terminal or in Review.
+    /// The web or file page the Browser view shows, if it shows one.
+    pub(crate) fn web_link(&self) -> Option<&WebLink> {
+        match &self.mode {
+            Mode::Web(link) => Some(link),
+            _ => None,
+        }
+    }
+
     pub(crate) fn shown_report(&self) -> Option<&Binding> {
         self.task_binding()
     }
