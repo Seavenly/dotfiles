@@ -1682,7 +1682,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
     let picker_in_rail = show_file_rail && !r.unviewed_only && r.scoped_file_rail().is_some();
     let stream = patch_stream::current(r, diff);
     let continuous = stream.file_count() > 1;
-    let show_current_file = !continuous || !show_file_rail;
+    let sticky_file = continuous && !show_file_rail;
     let selection = r.report_file(r.file);
     let refresh = r.pending.then(|| {
         label("Refreshing…")
@@ -1728,14 +1728,29 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
     .then(|| label("Linked changes"));
     let focused = r.hunk_focus.is_some().then(|| label("Focused hunk"));
     let status = [picker, hunks, missing, linked, focused];
-    let header = (show_current_file || status.iter().any(Option::is_some)).then(|| {
+    let summary = (!continuous || sticky_file || status.iter().any(Option::is_some)).then(|| {
         row()
-            .key("diff-patch-summary")
-            .h(if r.compact_patch { 26.0 } else { 34.0 })
+            .key(if sticky_file {
+                "diff-patch-position"
+            } else {
+                "diff-patch-summary"
+            })
+            .h(if r.compact_patch {
+                26.0
+            } else if sticky_file {
+                29.0
+            } else {
+                34.0
+            })
             .px(12.0)
             .gap(8.0)
             .items_center()
-            .children(show_current_file.then(|| {
+            .fill(color(if sticky_file {
+                theme::PANEL
+            } else {
+                theme::FIELD
+            }))
+            .children((!continuous || sticky_file).then(|| {
                 FileAddress::current(r).bind_caption(path_caption(file).key("diff-current-path"))
             }))
             .children(status.into_iter().flatten())
@@ -1749,6 +1764,11 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
             )
             .children(progress)
     });
+    let (header, footer) = if sticky_file {
+        (None, summary)
+    } else {
+        (summary, None)
+    };
     let mut detail = col()
         .on_key(thread_marks::key)
         .grow(1.0)
@@ -1788,6 +1808,9 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
         );
     } else {
         detail = detail.child(divider()).child(patch_stream_view(s, stream));
+    }
+    if let Some(footer) = footer {
+        detail = detail.child(divider()).child(footer);
     }
     let detail = detail.children(refresh);
     let mut layout = row()

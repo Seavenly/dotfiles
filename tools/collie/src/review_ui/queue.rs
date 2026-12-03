@@ -1108,10 +1108,7 @@ pub(super) fn view(s: &State) -> El {
                         .key("review-queue-heading")
                         .label("Review queue")
                         .font(font(15.0, 650.0))
-                        .color(crate::ui::heading_color(s, crate::journal::Panel::Queue))
-                        .min_w(0.0)
-                        .shrink()
-                        .truncate(),
+                        .color(crate::ui::heading_color(s, crate::journal::Panel::Queue)),
                 )
                 .child(el().grow(1.0))
                 .child(
@@ -1502,6 +1499,7 @@ fn feed_status(r: &ReviewState) -> Option<El> {
 
 fn refresh_control(r: &ReviewState, compact: bool) -> El {
     let status = feed_status(r);
+    let icon_only = compact && status.is_none();
     row()
         .key("review-refresh")
         .role("button")
@@ -1510,8 +1508,9 @@ fn refresh_control(r: &ReviewState, compact: bool) -> El {
         .focusable(true)
         .press_on_return()
         .focus_ring(1.0, 0.0, color(theme::LINK))
-        .w(if compact { 99.0 } else { 110.0 })
-        .min_w(0.0)
+        .w(if icon_only { 25.0 } else { 110.0 })
+        .min_w(25.0)
+        .shrink()
         .h(24.0)
         .px(6.0)
         .gap(6.0)
@@ -1522,12 +1521,12 @@ fn refresh_control(r: &ReviewState, compact: bool) -> El {
         .on_press_tx(crate::journal::press("review-refresh", |s, _| {
             refresh(s);
         }))
-        .child(
+        .children((!icon_only).then(|| {
             status
                 .unwrap_or_else(|| label("Refresh"))
                 .min_w(0.0)
-                .shrink(),
-        )
+                .shrink()
+        }))
         .child(
             text("↻")
                 .font(font(13.0, 600.0))

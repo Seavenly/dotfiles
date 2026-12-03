@@ -11791,6 +11791,25 @@ fn prove_continuous_scroll(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.update(|s, tx| s.review.set_file(after_scroll, tx));
     step(rt);
     let check_path = |rt: &Runtime<State>| -> Result<()> {
+        let [_, top, _, height] = rect(rt, super::diff::SCROLL)?;
+        let [_, footer, _, _] = rect(rt, "diff-patch-position")?;
+        ensure!(
+            footer >= top + height - 1.0,
+            "The file strip overlapped the patch"
+        );
+        crate::proof::visible_controls(
+            rt,
+            &[
+                "diff-viewed-count",
+                "diff-next-unviewed",
+                "review-queue-heading",
+                "review-refresh",
+            ],
+        )?;
+        ensure!(
+            rect(rt, "review-queue-heading")?[2] >= 40.0,
+            "Search and refresh should leave the queue title readable"
+        );
         let expected = &rt.state.review.file().context("Current patch file")?.path;
         ensure!(
             rt.elements().iter().any(|node| {
@@ -11837,6 +11856,12 @@ fn prove_continuous_scroll(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "The caption menu should mark its file without moving the patch"
         );
     }
+    rt.update(|_, tx| tx.focus_when_shown("diff-next-unviewed", true));
+    step(rt);
+    rt.key(Key::Enter.into());
+    wait(rt, |s| s.review.file > active)
+        .context("Pressing Return on Next should advance to the next unviewed file")?;
+    check_path(rt)?;
     rt.set_viewport(viewport, 1.0);
     crate::proof::laptop_scale(rt, false);
     step(rt);
