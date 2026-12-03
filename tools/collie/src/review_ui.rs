@@ -3490,9 +3490,10 @@ fn questions_toggle(s: &State, compact: bool) -> Option<El> {
     let verb = if open { "Hide" } else { "Show" };
     let description = format!("{verb} agent questions ({count})");
     Some(
-        chip(agent::QUESTIONS_TOGGLE, &title, open, |s, tx| {
+        chrome_button(agent::QUESTIONS_TOGGLE, &title, open, |s, tx| {
             s.toggle_review_questions(tx);
         })
+        .press_on_return()
         .h(27.0)
         .label(&description)
         .help(description)
@@ -3547,8 +3548,11 @@ fn questions(s: &State) -> Option<El> {
     }
     let mut questions = review_questions(s).peekable();
     questions.peek()?;
-    let mut cards = col().w_full().min_w(0.0).gap(5.0).padding(8.0);
-    for question in questions {
+    let mut cards = col().w_full().min_w(0.0).gap(6.0).padding(8.0);
+    for (index, question) in questions.enumerate() {
+        if index > 0 {
+            cards = cards.child(divider());
+        }
         let expanded = s.review.expanded_question.as_ref() == Some(&question.id);
         let mut card = col()
             .key(anchor_marks::card_key(&question.id))
@@ -3567,13 +3571,14 @@ fn questions(s: &State) -> Option<El> {
         if let Some(focus) = &question.review {
             let focus = focus.clone();
             actions = actions.child(
-                chip(
+                chrome_button(
                     &format!("review-question/{}", question.id),
                     "Jump to change",
                     false,
                     move |s, tx| s.focus_question(focus.clone(), tx),
                 )
-                .h(25.0),
+                .h(25.0)
+                .press_on_return(),
             );
         }
         if question.details.is_some() {
@@ -3591,6 +3596,7 @@ fn questions(s: &State) -> Option<El> {
                     },
                 )
                 .h(25.0)
+                .press_on_return()
                 .expanded(expanded),
             );
         }
