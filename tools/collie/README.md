@@ -1078,6 +1078,9 @@ The macOS packaging script produces a locally installable app.
 
 ## Compatibility and verification
 
+See [the Collie design system](DESIGN.md) for interaction patterns, semantic
+colors, and the steps to rebuild the component board from Rune captures.
+
 - Rust **1.99.1**; Rune pinned to
   `bf546c9688c9d2cdcdb2663c3b6bb258b8419bbe`.
 - The graphics crates are pinned in `Cargo.lock` to Rune's own **30.0.1**

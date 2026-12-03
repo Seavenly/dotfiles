@@ -20,3 +20,8 @@ Triage uses the standard five-role label vocabulary. See
 
 This is a single-context repository. Read `GLOSSARY.md` and relevant decisions
 under `docs/adr/`; see `docs/agents/domain.md`.
+
+### Collie interface
+
+Use `tools/collie/DESIGN.md` for Collie's visual hierarchy, keyboard behavior,
+and component capture recipes when changing its interface.
