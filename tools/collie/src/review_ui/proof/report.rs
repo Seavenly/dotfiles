@@ -1,7 +1,7 @@
 //! Follow a published task report from its Rex terminal into Review.
 use std::path::Path;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use collie::backend::Target;
 use rune::{Key, Runtime};
 
@@ -393,18 +393,47 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     screenshot(rt, &dir.join("report-patch-linked-files.png"))?;
     let before = rt.window_viewport();
+    crate::proof::laptop_scale(rt, true);
     rt.set_viewport((510.0, 430.0), 1.0);
-    step(rt);
+    for _ in 0..4 {
+        step(rt);
+    }
     crate::proof::visible_controls(
         rt,
         &[
             "diff-file-picker-dialog",
             "diff-file-query",
+            "diff-pick-report",
             "diff-pick-files",
             "diff-file-picker-close",
         ],
     )?;
+    let a11y = rt.accessibility_json();
+    let linked = crate::proof::accessibility_node(&a11y, "diff-pick-report")
+        .context("Linked scope should appear in the accessibility tree")?;
+    ensure!(
+        linked["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|state| state == "selected")),
+        "The linked scope should announce itself as selected"
+    );
     screenshot(rt, &dir.join("report-patch-linked-files-narrow.png"))?;
+    rt.update(|_, tx| tx.focus("diff-pick-report", true));
+    step(rt);
+    rt.key(Key::Right.into());
+    step(rt);
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|item| { item.focused && item.key.as_deref() == Some("diff-pick-files") })
+            && rt
+                .elements()
+                .iter()
+                .any(|item| item.text.as_deref() == Some("2 of 2 linked files")),
+        "Arrows should browse scope tabs without leaving the linked files"
+    );
+    rt.update(|_, tx| tx.focus("diff-file-query", false));
+    crate::proof::laptop_scale(rt, false);
     rt.set_viewport(before, 1.0);
     step(rt);
     rt.key(Key::Down.into());
@@ -435,6 +464,21 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .iter()
             .any(|item| item.text.as_deref() == Some("5 of 5 files")),
         "Return should switch the same chooser to all changed PR files"
+    );
+    let Detail::Diff(patch) = &rt.state.review.detail else {
+        bail!("Expected the report's revision in the file picker");
+    };
+    let rename = patch
+        .files
+        .iter()
+        .position(|file| file.path == "src/café relocated.txt")
+        .context("The report fixture should include a renamed file")?;
+    let a11y = rt.accessibility_json();
+    let rename = crate::proof::accessibility_node(&a11y, &format!("diff-file-pick/{rename}"))
+        .context("Renamed file should appear among the changes")?;
+    ensure!(
+        rename["name"] == "src/café.txt → src/café relocated.txt",
+        "A renamed file should announce both paths, got {rename}"
     );
     crate::proof::return_on(rt, "diff-pick-report")?;
     ensure!(

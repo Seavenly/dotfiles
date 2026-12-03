@@ -3,12 +3,12 @@ use std::{cell::RefCell, rc::Rc};
 use collie::review_diff::{Diff, FileDiff, escaped_path};
 use rune::{Color, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
 
-use super::{Detail, ReviewState, chip, empty, subhead};
+use super::{Detail, ReviewState, empty};
 use crate::{
     State,
     command_ui::match_words,
     theme,
-    ui::{chrome_button, color, divider, font, form_field, label},
+    ui::{browse_tabs, chrome_button, color, divider, font, form_field, label},
 };
 
 const INPUT: &str = "diff-file-query";
@@ -155,12 +155,12 @@ fn show(s: &mut State, tx: &mut Tx, scope: Scope) {
 }
 
 fn scope_tab(scope: Scope, active: Scope) -> El {
-    let (key, name) = match scope {
-        Scope::Files => ("diff-pick-files", "Files"),
-        Scope::Report => ("diff-pick-report", "Linked"),
-        Scope::Hunks => ("diff-pick-hunks", "Hunks"),
+    let name = match scope {
+        Scope::Files => "Files",
+        Scope::Report => "Linked",
+        Scope::Hunks => "Hunks",
     };
-    chrome_button(key, name, scope == active, move |s, tx| {
+    chrome_button(scope.tab_key(), name, scope == active, move |s, tx| {
         if s.review
             .file_picker
             .as_ref()
@@ -169,6 +169,8 @@ fn scope_tab(scope: Scope, active: Scope) -> El {
             show(s, tx, scope);
         }
     })
+    .role("tab")
+    .focus_selected(scope == active)
     .press_on_return()
 }
 
@@ -197,6 +199,14 @@ fn key(scope: Scope, position: usize) -> String {
 }
 
 impl Scope {
+    fn tab_key(self) -> &'static str {
+        match self {
+            Self::Files => "diff-pick-files",
+            Self::Report => "diff-pick-report",
+            Self::Hunks => "diff-pick-hunks",
+        }
+    }
+
     fn only_missing(self, review: &ReviewState) -> Option<&[String]> {
         review
             .report_files
@@ -412,13 +422,24 @@ fn file_result(s: &State, file: usize, choice: Choice, active: bool) -> El {
         return el();
     };
     let path = escaped_path(&patch.path);
-    option_row(path.as_ref(), active, choice, file)
-        .child(subhead(patch.status.letter()))
+    let full_path = patch
+        .old_path
+        .as_deref()
+        .filter(|&old| old != patch.path)
+        .map(|old| format!("{} → {path}", escaped_path(old)));
+    let full_path = full_path.as_deref().unwrap_or(path.as_ref());
+    option_row(full_path, active, choice, file)
         .child(
-            text(path)
+            label(patch.status.letter())
+                .font(font(11.0, 600.0).mono())
+                .color(color(theme::PROSE)),
+        )
+        .child(
+            text(path.as_ref())
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate_head()
+                .help_when_truncated(full_path)
                 .font(font(12.0, 500.0))
                 .color(color(theme::TEXT)),
         )
@@ -430,6 +451,7 @@ fn option_row(title: &str, active: bool, choice: Choice, position: usize) -> El 
         .role("option")
         .focusable(true)
         .focus_selected(active)
+        .focus_ring(1.0, 0.0, color(theme::LINK))
         .press_on_return()
         .label(title)
         .w_full()
@@ -438,12 +460,21 @@ fn option_row(title: &str, active: bool, choice: Choice, position: usize) -> El 
         .gap(8.0)
         .items_center()
         .radius(4.0)
-        .fill(color(if active {
+        .fill(if active {
+            color(theme::SELECTED)
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover(color(if active {
             theme::SELECTED
         } else {
-            theme::PANEL
+            theme::BORDER
         }))
-        .hover(color(theme::SELECTED))
+        .child(el().w(2.0).h(17.0).radius(1.0).fill(if active {
+            color(theme::ACCENT)
+        } else {
+            Color::TRANSPARENT
+        }))
         .on_press_tx(crate::journal::press("file-choice", move |s, tx| {
             choice.open(s, position, tx)
         }))
@@ -464,8 +495,16 @@ fn result(s: &State, selection: usize, choice: Choice, active: bool) -> El {
     let range = range.trim();
     let context = context.trim();
     option_row(header, active, choice, selection)
-        .child(label(range).truncate())
-        .children((!context.is_empty()).then(|| subhead(context).grow(1.0).min_w(0.0).truncate()))
+        .child(label(range).color(color(theme::PROSE)).truncate())
+        .children((!context.is_empty()).then(|| {
+            text(context)
+                .font(font(12.0, 500.0).mono())
+                .color(color(theme::TEXT))
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate()
+                .help_when_truncated(header)
+        }))
 }
 
 pub(crate) fn view(s: &State) -> Option<El> {
@@ -632,7 +671,7 @@ pub(crate) fn view(s: &State) -> Option<El> {
                                     .grow(1.0),
                             )
                             .children(picker_scopes(s, scope))
-                            .child(chip(CLOSE, "Close", false, close)),
+                            .child(chrome_button(CLOSE, "Close", false, close).press_on_return()),
                     )
                     .children(search.map(|search| col().w_full().px(10.0).pb(8.0).child(search)))
                     .child(divider())
@@ -671,11 +710,12 @@ pub(crate) fn view(s: &State) -> Option<El> {
                             .px(12.0)
                             .gap(12.0)
                             .items_center()
-                            .children(
-                                missing_files
-                                    .is_none()
-                                    .then(|| label(format!("{count} of {total} {unit}")).grow(1.0)),
-                            )
+                            .children(missing_files.is_none().then(|| {
+                                label(format!("{count} of {total} {unit}"))
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .truncate()
+                            }))
                             .children(
                                 s.review
                                     .report_files
@@ -693,7 +733,7 @@ pub(crate) fn view(s: &State) -> Option<El> {
                             .children(
                                 missing_files
                                     .is_none()
-                                    .then(|| label("↑ ↓  Select   Return  Open")),
+                                    .then(|| label("↑ ↓ Select   ↵ Open").truncate()),
                             ),
                     ),
             ),
@@ -705,12 +745,23 @@ fn picker_scopes(s: &State, scope: Scope) -> Option<El> {
         scope == Scope::Hunks || s.review.file().is_some_and(|file| !file.hunks.is_empty());
     let show_report = s.review.report_files.is_some();
     let show_all = !show_report || !s.review.is_local_diff();
-    (show_hunks || (show_report && show_all)).then(|| {
+    let scopes: Vec<_> = [
+        show_report.then_some(Scope::Report),
+        show_all.then_some(Scope::Files),
+        show_hunks.then_some(Scope::Hunks),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (scopes.len() > 1).then(|| {
+        let keys: Vec<_> = scopes.iter().copied().map(Scope::tab_key).collect();
         row()
+            .role("tablist")
+            .label("Change scope")
+            .focus_group()
+            .on_key(move |_: &mut State, event, tx| browse_tabs(&keys, event, tx, None))
             .gap(4.0)
-            .children(show_report.then(|| scope_tab(Scope::Report, scope)))
-            .children(show_all.then(|| scope_tab(Scope::Files, scope)))
-            .children(show_hunks.then(|| scope_tab(Scope::Hunks, scope)))
+            .children(scopes.into_iter().map(|item| scope_tab(item, scope)))
     })
 }
 
