@@ -69,11 +69,13 @@ CURRENT = [
         ("ask-error.png", "A paste that needs a retry", "The short editor keeps the source, note, error and actions visible. The draft still has its full context for copying or retrying.", "494:416:8:7"),
         ("paste-wait.png", "A paste in progress", "The footer shows the paste in progress and keeps every action in place until Rex responds.", "494:325:8:52"),
         ("paste-ready.png", "Ready in the linked terminal", "The receiving terminal shows when the prompt is ready for a final Return.", "418:84:622:504"),
+        ("side-handoff.png", "Send cue beside the patch", "The short cue leaves room for the receiving agent, Questions, and the route to Command.", "375:98:1125:114"),
         ("agent-questions.png", "A question from the linked agent", "The compact preview gives the recommended choice. Keyboard focus enters the reading pane so paging leaves the patch and terminal in place.", "301:153:738:485"),
         ("agent-switcher.png", "Switch the linked terminal", "The current agent's name opens the chooser. Keyboard focus distinguishes the next choice from the active terminal.", "460:145:316:490"),
         ("review-threads.png", "Discussion and source", "The author and the exact patch link share one line. The thread text has the width of the pane.", "696:245:337:383"),
         ("drafts.png", "Filtered review drafts", "Source and Edit stay beside the selected draft. Filter and scope belong in the header.", "602:204:219:218"),
         ("draft-actions.png", "Draft action scopes", "More separates actions on the selected draft from actions on the review. Deleting a filtered set asks for the exact count.", "602:314:219:163"),
+        ("entry-removal.png", "Queue entry confirmation", "The destructive action uses a danger fill. The quieter Cancel receives keyboard focus.", "460:112:333:112"),
     ]),
     ("Today", None, [
         ("triage.png", "Expanded item and focus", "The accent edge marks the expanded item, while the outline marks the next keyboard target. The actions come before scrollable history.", "552:346:13:441"),
@@ -252,8 +254,14 @@ def capture_current(binary, destination):
         ("review", ".", {"COLLIE_TEST_REVIEW_COMPACT_AGENT_BAR": "1"}, {
             "agent-switcher.png": "review-agent-switcher-laptop-125.png",
         }),
+        ("review", ".", {"COLLIE_TEST_REVIEW_AGENT_SIDE": "1"}, {
+            "side-handoff.png": "review-agent-handoff-beside-125.png",
+        }),
         ("review", ".", {"COLLIE_TEST_REVIEW_CALM": "1"}, {
             "review-threads.png": "review-overview-laptop-125.png",
+        }),
+        ("review", ".", {"COLLIE_TEST_AGENT_ACTIONS": "1"}, {
+            "entry-removal.png": "agent-review-removal.png",
         }),
         ("hq-diff-context", ".", {}, {
             "empty-queue.png": "context-empty-queue.png",

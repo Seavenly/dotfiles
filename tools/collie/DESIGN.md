@@ -148,11 +148,13 @@ Use `--current` for the current component board, with these capture names.
 | `ask-error.png` | Review linked report routes `review-long-ask-error-125.png` |
 | `paste-wait.png` | Review with the paste transport gate `review-paste-pending-125.png` |
 | `paste-ready.png` | Review linked report routes `review-paste-ready-125.png` |
+| `side-handoff.png` | Review side companion `review-agent-handoff-beside-125.png` |
 | `agent-questions.png` | Review questions pane `questions-keyboard-focus.png` |
 | `agent-switcher.png` | Review companion switch `review-agent-switcher-laptop-125.png` |
 | `review-threads.png` | Review overview `review-overview-laptop-125.png` |
 | `drafts.png` | Review drafts `review-drafts-filter-laptop-125.png` |
 | `draft-actions.png` | Review drafts `review-drafts-actions-laptop-125.png` |
+| `entry-removal.png` | Saved Review entry actions `agent-review-removal.png` |
 | `triage.png` | Today `today-keyboard-focused-item.png` |
 | `latest-update.png` | Today `today-update-preview-125.png` |
 | `inbox-source.png` | Today `today-source-line-125.png` |
