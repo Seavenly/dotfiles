@@ -1057,7 +1057,11 @@ fn graph_status(s: &State, model: &Model, compact: bool) -> El {
         chips = chips.child(
             text(format!("{n} {}", status.label().to_lowercase()))
                 .font(font(11.0, 500.0))
-                .color(graph::tone(status)),
+                .color(color(match status {
+                    Status::Stuck => theme::ERROR_TEXT,
+                    Status::You => theme::ACCENT_TEXT,
+                    _ => theme::MUTED,
+                })),
         );
         if !matches!(status, Status::Ready | Status::Blocked) {
             progress = progress.child(

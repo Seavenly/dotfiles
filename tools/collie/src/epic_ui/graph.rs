@@ -115,7 +115,8 @@ pub(super) fn tone(status: Status) -> Color {
         Status::Pr => theme::INFO,
         Status::Built => theme::LINK,
         Status::Building | Status::Jira => theme::WORKING,
-        Status::Stuck | Status::You => theme::BLOCKED,
+        Status::Stuck => theme::BLOCKED,
+        Status::You => theme::ACCENT,
         Status::Ready => theme::TEXT,
         Status::Blocked => theme::MUTED,
     })
@@ -129,11 +130,11 @@ pub(super) fn evidence_tone(story: &Story) -> Color {
                 .as_ref()
                 .is_some_and(|review| review.status == "changes_requested")
     });
-    if problem {
-        color(theme::BLOCKED)
-    } else {
-        tone(story.status)
-    }
+    color(match (problem, story.status) {
+        (true, _) | (_, Status::Stuck) => theme::ERROR_TEXT,
+        (_, Status::You) => theme::ACCENT_TEXT,
+        _ => theme::PROSE,
+    })
 }
 
 pub(super) fn legend() -> El {
@@ -209,9 +210,7 @@ fn card(story: &Story, current: bool, focused: bool, [x, y]: [f32; 2], width: f3
         .border(
             1.0,
             color(if current && focused {
-                theme::ACCENT
-            } else if current {
-                theme::MUTED
+                theme::LINK
             } else {
                 theme::BORDER
             }),
@@ -233,6 +232,12 @@ fn card(story: &Story, current: bool, focused: bool, [x, y]: [f32; 2], width: f3
             "epic-story",
             move |s: &mut State, tx| s.choose_story(&key, tx),
         ))
+        .children(current.then(|| {
+            el().pin(Some(0.0), Some(9.0), None, None)
+                .size(2.0, 14.0)
+                .radius(1.0)
+                .fill(color(theme::ACCENT))
+        }))
         .child(
             row()
                 .w_full()
@@ -241,18 +246,20 @@ fn card(story: &Story, current: bool, focused: bool, [x, y]: [f32; 2], width: f3
                 .child(
                     text(&story.key)
                         .font(font(10.0, 600.0).mono())
-                        .color(color(if current { theme::TEXT } else { theme::MUTED }))
+                        .color(color(theme::secondary_text(current)))
                         .truncate(),
                 )
                 .child(
-                    text(format!(
-                        "{} {}",
-                        mark(status),
-                        status.label().to_lowercase()
-                    ))
-                    .font(font(10.0, 650.0))
-                    .color(tone(status))
-                    .truncate(),
+                    text(mark(status))
+                        .font(font(11.0, 650.0))
+                        .color(tone(status))
+                        .a11y_hidden(),
+                )
+                .child(
+                    text(status.label().to_lowercase())
+                        .font(font(10.0, 600.0))
+                        .color(color(theme::secondary_text(current)))
+                        .truncate(),
                 )
                 .child(el().grow(1.0))
                 .children(badge.map(|badge| label(badge).font(font(10.0, 500.0)))),

@@ -56,7 +56,7 @@ fn prove_failure_cues(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     })?;
     crate::proof::laptop_scale(rt, true);
     tap_panel_action(rt, "epic-index-hide")?;
-    let red = crate::ui::color(crate::theme::BLOCKED);
+    let red = crate::ui::color(crate::theme::ERROR_TEXT);
     for (key, status, evidence, file) in [
         (
             "EPIC-3",
@@ -853,7 +853,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         shows("Blocked on GitHub") && shows("Approved · ≥1 unresolved") && !shows("Ready to merge"),
         "Epic presented a blocked PR or its sampled threads as complete",
     );
-    let blocked = crate::ui::color(crate::theme::BLOCKED);
+    let blocked = crate::ui::color(crate::theme::ERROR_TEXT);
     screenshot(rt, &dir.join("04-epic-pr-detail.png"))?;
     for (key, expected) in [
         ("epic-story-progress/EPIC-4", "Merge blocked · #72"),
