@@ -29,7 +29,7 @@ Keep Return and Escape predictable. Return activates the focused control. Escape
 
 When arrow keys browse results while a search field keeps focus, expose the highlighted result and its list to assistive technology. Clear the active result when the query has no matches.
 
-Shortcuts opens with search and the key reference. Its Settings disclosure holds interface size, panel hints, the optional terminal prefix, and the local journal. Escape folds Settings before returning to the pane that opened Shortcuts.
+Shortcuts opens with search and the key reference. Settings groups size and theme above panel hints, the optional terminal prefix, and the local journal. The Theme menu shows the saved choice and previews all four palettes. Arrow keys browse, Return applies, and Escape closes one layer at a time. Choosing a theme or closing the menu returns focus to Theme and preserves the shortcut search.
 
 Cycle panes from the surface that owns the focused control. Terminal Find and its match buttons belong to the terminal being searched, including the linked agent and independent tuicr panes. A pane shortcut closes an open terminal Actions menu. Keep the Find query available after focus moves.
 
@@ -50,6 +50,8 @@ Use a bounded dialog for a decision that needs confirmation. The live and passiv
 Use the available space in the app header for short confirmations. Keep the full meaning in the announcement and tooltip. Longer instructions and errors need room to wrap. Keep both kinds clear of the selected file and its controls when the layout allows.
 
 Patch options opens on Go to file and keeps Find in patch directly available. Group occasional actions under More navigation, Copy, Review, and Display. Report-linked working-copy changes also have a Compare group. The groups reuse the same anchored menu, and Search finds actions across every group. Escape returns from a group to its trigger, then from the menu to the patch or toolbar button that opened it.
+
+The file and hunk chooser marks the selected scope and active match independently. The scope tabs let arrows move focus and Return change scope. Keep the path’s ending readable when it truncates and include both paths when announcing a rename.
 
 Drafts puts scope and filtering in the header. The footer keeps the exact source, Edit, and conversation close to the selected draft. More groups actions for that draft separately from actions for the review or profile. Copy all includes drafts outside the filter. Confirm bulk deletion against the counted set of visible drafts and focus Keep first. Leave Undo visible after the deletion. When the user needs room for a new draft, keep Delete selected and Back to draft directly available.
 
@@ -98,6 +100,7 @@ Use `--current` for the current component board, with these capture names.
 | `approval.png` | Command approvals `command-compact-requests-125.png` |
 | `empty-command.png` | Terminal first space `command-empty-125.png` |
 | `patch-options.png` | Review at laptop scale `review-laptop-125-options-keyboard.png` |
+| `patch-picker.png` | Review linked report routes `report-patch-linked-files-narrow.png` |
 | `linked-patch.png` | Review linked report routes `patch-theme-moon.png` |
 | `ask.png` | Review linked report routes `review-ask-narrow-125.png` |
 | `agent-questions.png` | Review questions pane `questions-visible.png` |
@@ -112,6 +115,7 @@ Use `--current` for the current component board, with these capture names.
 | `close.png` | Git inspector `command-close-assessment-125.png` |
 | `shortcuts.png` | Interface size fixture `shortcuts-interface-125.png` |
 | `shortcuts-settings.png` | Interface size fixture `shortcuts-settings-narrow-125.png` |
+| `shortcuts-theme.png` | Interface size fixture `shortcuts-theme-125.png` |
 
 On Linux, generate the current board directly from a Collie executable built from the same revision. With Rex, tuicr, tuicr-reviews, and ffmpeg on your path, run the following from the Collie directory.
 
@@ -124,7 +128,7 @@ This runs the named proofs in disposable sessions and saves the selected PNGs in
 
 ## Compare the built-in themes
 
-Search for **Interface theme** in the command palette to compare Rosé Pine Moon, Graphite, Warm Charcoal, and Paper. The palette previews the surface, accent, and focus colors, and labels the active theme **Current**. Collie saves the choice in its Command profile and keeps the focused control and working context when the palette closes.
+Open **Theme** in Shortcuts Settings or search for **Interface theme** in the command palette. Both show the surface, accent, and focus colors for Rosé Pine Moon, Graphite, Warm Charcoal, and Paper. Collie saves the choice in its Command profile and keeps the working context.
 
 Run the Review fixture with `COLLIE_TEST_LARGE_QUEUE=only COLLIE_TEST_INTERFACE_THEME=live` to produce `theme-moon.png`, `theme-graphite.png`, `theme-warm.png`, and `theme-paper.png`. It also checks scrolling to rows outside the initial viewport, returning to the default theme, and reopening the profile. Run `python3 scripts/design-board.py --compare-themes CAPTURES src/theme.rs REVISION OUTPUT.html` for a phone-readable comparison. The board keeps the data, viewport, and selected row constant.
 

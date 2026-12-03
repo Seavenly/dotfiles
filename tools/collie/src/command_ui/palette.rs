@@ -5,14 +5,14 @@ use collie::{
     worker::Connection,
 };
 use rune::{
-    Chord, ChordKey, ChordMod, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text,
+    Chord, ChordKey, ChordMod, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text,
     text_input,
 };
 
 use super::{Group, finder, leader, navigation, pane_sizes, rename, repositories, split};
 use crate::{
     State, theme,
-    ui::{color, divider, font, label, search_overlay, terminal_for},
+    ui::{color, divider, font, label, search_overlay, terminal_for, theme_swatches},
 };
 
 const INPUT: &str = "palette-query";
@@ -1159,16 +1159,7 @@ fn result(
                 .truncate(),
         )
         .children(command.appearance.map(|appearance| {
-            row()
-                .key(format!("palette-swatches/{}", command.id))
-                .a11y_hidden()
-                .gap(3.0)
-                .children([theme::PANEL, theme::ACCENT, theme::LINK].map(|role| {
-                    el().size(12.0, 12.0)
-                        .radius(3.0)
-                        .border(1.0, color(theme::HIGHLIGHT_HIGH))
-                        .fill(color(role.in_theme(appearance)))
-                }))
+            theme_swatches(appearance).key(format!("palette-swatches/{}", command.id))
         }))
         .children(
             destination

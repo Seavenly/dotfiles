@@ -59,6 +59,7 @@ CURRENT = [
     ]),
     ("Review", None, [
         ("patch-options.png", "Patch options", "Go to file and Find in patch are one step away. Other actions open in the same menu, and Search covers every group.", "416:351:621:44"),
+        ("patch-picker.png", "Files and hunks from a report", "The chosen scope and highlighted match are distinct. The count keeps missing files visible while the user browses the linked changes.", "478:250:16:91"),
         ("linked-patch.png", "Linked excerpt", "The report link opens the related files and hunks. A slim edge marks the exact change.", "660:221:3:88"),
         ("ask.png", "Question with exact context", "The editor names the file, side, line and recipient. Prepare for agent places the draft in the linked terminal for a final Return.", "550:336:5:142"),
         ("agent-questions.png", "A question from the linked agent", "The compact preview gives the recommended choice. Escape closes Details before closing the questions pane.", "301:153:738:485"),
@@ -78,7 +79,8 @@ CURRENT = [
     ("Shared controls", None, [
         ("close.png", "Safe confirmation", "The close dialog reads checkout details over a stable terminal grid. Cancel keeps keyboard focus while details appear.", "637:302:201:170"),
         ("shortcuts.png", "Search shortcuts", "The reference opens on search. Settings is a separate disclosure, and Escape folds it before leaving Shortcuts.", "714:263:163:63"),
-        ("shortcuts-settings.png", "Shortcut settings", "Interface size and the three profile switches remain readable when the window is narrow.", "532:159:14:62"),
+        ("shortcuts-settings.png", "Shortcut settings", "Size and Theme share a row above three profile switches, even in a narrow window.", "532:159:14:62"),
+        ("shortcuts-theme.png", "Theme choices", "The current theme has a check mark. Arrows browse the swatches, and Return applies the choice while keeping the shortcut search.", "343:213:85:117"),
     ]),
 ]
 
@@ -201,6 +203,7 @@ def capture_current(binary, destination):
         ("terminal-exit", "--ui-scale", {}, {
             "shortcuts.png": "artifacts/terminal-ui-scale/shortcuts-interface-125.png",
             "shortcuts-settings.png": "artifacts/terminal-ui-scale/shortcuts-settings-narrow-125.png",
+            "shortcuts-theme.png": "artifacts/terminal-ui-scale/shortcuts-theme-125.png",
         }),
         ("git-inspector", ".", {}, {
             "git-find.png": "command-git-search-125.png",
@@ -221,6 +224,7 @@ def capture_current(binary, destination):
         }, {
             "linked-patch.png": "patch-theme-moon.png",
             "ask.png": "review-ask-narrow-125.png",
+            "patch-picker.png": "report-patch-linked-files-narrow.png",
         }),
         ("review", ".", {"COLLIE_TEST_REVIEW_QUESTION_PANE": "1"}, {
             "agent-questions.png": "questions-visible.png",
@@ -355,7 +359,7 @@ def render_themes(captures, theme_source, revision):
 </div>
 <section class="theme-switch">
 <h2>Switch themes in Collie</h2>
-<p>Open the command palette and search for <strong>interface theme</strong>.</p>
+<p>Open <strong>Theme</strong> in Shortcuts Settings, or search for <strong>interface theme</strong> in the command palette.</p>
 {palette}
 </section>
 </main>

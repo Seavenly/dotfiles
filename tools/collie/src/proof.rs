@@ -9316,6 +9316,7 @@ fn prove_interface_size(rt: &mut Runtime<State>, dir: &Path, visit: &str) -> Res
         rt,
         &[
             "shortcut-settings",
+            "shortcut-theme",
             "panel-key-hints",
             "terminal-prefix-toggle",
             "ui-scale-up",
@@ -9324,6 +9325,64 @@ fn prove_interface_size(rt: &mut Runtime<State>, dir: &Path, visit: &str) -> Res
         ],
     )?;
     screenshot(rt, &dir.join("shortcuts-settings-narrow-125.png"))?;
+    let initial_theme = rt.state.command.interface_theme();
+    let themes = crate::theme::Theme::ALL;
+    let alternate = themes[(themes
+        .iter()
+        .position(|&theme| theme == initial_theme)
+        .unwrap()
+        + 1)
+        % themes.len()];
+    let initial_option = format!("shortcut-theme/{}", initial_theme.key());
+    let alternate_option = format!("shortcut-theme/{}", alternate.key());
+    tap(rt, "shortcut-filter")?;
+    rt.paste("terminal output");
+    step(rt);
+    return_on(rt, "shortcut-theme")?;
+    ensure!(
+        focused(rt, &initial_option),
+        "The theme chooser should focus the saved theme"
+    );
+    visible_controls(
+        rt,
+        &["shortcut-theme-menu", &initial_option, &alternate_option],
+    )?;
+    rt.pointer_move(0.0, 0.0);
+    step(rt);
+    screenshot(rt, &dir.join("shortcuts-theme-125.png"))?;
+    rt.key(Key::Down.into());
+    step(rt);
+    ensure!(focused(rt, &alternate_option) && rt.state.command.interface_theme() == initial_theme);
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.find("shortcut-theme-menu").is_none()
+            && rt.find("shortcut-settings-controls").is_some()
+            && focused(rt, "shortcut-theme")
+            && rt.state.command.interface_theme() == initial_theme,
+        "Escape should return to Theme without changing the profile"
+    );
+    return_on(rt, "shortcut-theme")?;
+    rt.key(Key::Down.into());
+    step(rt);
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(
+        focused(rt, "shortcut-theme")
+            && rt.state.command.interface_theme() == alternate
+            && rt.state.snapshot.selected.as_ref() == Some(&target),
+        "Return should apply the theme and keep the same Settings and terminal"
+    );
+    let a11y = rt.accessibility_json();
+    let query = accessibility_node(&a11y, "shortcut-filter").context("Missing shortcut search")?;
+    ensure!(
+        query["value"] == "terminal output",
+        "Changing theme should preserve the shortcut filter"
+    );
+    tap(rt, "shortcut-theme")?;
+    tap(rt, &initial_option)?;
+    ensure!(rt.state.command.interface_theme() == initial_theme);
+    tap(rt, "clear-shortcut-filter")?;
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(

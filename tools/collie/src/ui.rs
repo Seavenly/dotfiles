@@ -18,6 +18,18 @@ pub fn color(source: impl theme::ColorSource) -> Color {
     rune::color::hex(source.hex()).unwrap_or(Color::WHITE)
 }
 
+pub(super) fn theme_swatches(appearance: theme::Theme) -> El {
+    row()
+        .a11y_hidden()
+        .gap(3.0)
+        .children([theme::PANEL, theme::ACCENT, theme::LINK].map(|role| {
+            el().size(12.0, 12.0)
+                .radius(3.0)
+                .border(1.0, color(theme::HIGHLIGHT_HIGH))
+                .fill(color(role.in_theme(appearance)))
+        }))
+}
+
 /// Keep the source hue when possible while meeting the target contrast on a known fill.
 pub(crate) fn readable_ink(preferred: Color, surface: Color, ratio: f32) -> Color {
     let source = preferred.luminance();

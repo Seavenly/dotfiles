@@ -3,19 +3,25 @@ use rune::{Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, 
 use super::navigation::{ALT, PRIMARY};
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, font, label, search_overlay},
+    ui::{
+        anchored_menu, chrome_button, color, divider, font, label, menu_item, search_overlay,
+        theme_swatches,
+    },
 };
 
 const INPUT: &str = "shortcut-filter";
 const RESULTS: &str = "shortcut-results";
 const TRIGGER: &str = "show-shortcuts";
 const SETTINGS: &str = "shortcut-settings";
+const THEME: &str = "shortcut-theme";
+const THEME_MENU: &str = "shortcut-theme-menu";
 
 pub(super) struct Dialog {
     origin: Option<(String, bool)>,
     query: TextEdit,
     displayed_query: String,
     settings_open: bool,
+    theme_open: bool,
 }
 
 pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
@@ -48,6 +54,7 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
             query: TextEdit::new(""),
             displayed_query: String::new(),
             settings_open: false,
+            theme_open: false,
         });
         tx.focus(INPUT, false);
         tx.scroll_to_instant(RESULTS, 0.0, 0.0);
@@ -724,23 +731,88 @@ fn page(_: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 fn toggle_settings(s: &mut State, tx: &mut Tx) {
     if let Some(dialog) = &mut s.command.shortcuts {
         dialog.settings_open = !dialog.settings_open;
+        dialog.theme_open = false;
         tx.focus_when_shown(SETTINGS, tx.by_keys());
     }
 }
 
 fn dismiss(s: &mut State, tx: &mut Tx) {
-    if s.command
-        .shortcuts
-        .as_ref()
-        .is_some_and(|dialog| dialog.settings_open)
-    {
-        toggle_settings(s, tx);
-    } else {
-        toggle(s, tx);
+    match s.command.shortcuts.as_ref() {
+        Some(dialog) if dialog.theme_open => close_theme(s, tx),
+        Some(dialog) if dialog.settings_open => toggle_settings(s, tx),
+        _ => toggle(s, tx),
     }
 }
 
-fn settings(s: &State, compact: bool) -> El {
+fn theme_option(theme: theme::Theme) -> String {
+    format!("shortcut-theme/{}", theme.key())
+}
+
+fn close_theme(s: &mut State, tx: &mut Tx) {
+    if let Some(dialog) = &mut s.command.shortcuts {
+        dialog.theme_open = false;
+        tx.focus_when_shown(THEME, tx.by_keys());
+    }
+}
+
+fn open_theme(s: &mut State, tx: &mut Tx) {
+    let current = s.command.interface_theme();
+    if let Some(dialog) = &mut s.command.shortcuts {
+        dialog.theme_open = true;
+        tx.focus_when_shown(theme_option(current), tx.by_keys());
+    }
+}
+
+fn theme_control(s: &State, open: bool) -> El {
+    let current = s.command.interface_theme();
+    chrome_button(
+        THEME,
+        &format!("Theme · {} ▾", current.name()),
+        open,
+        open_theme,
+    )
+    .label(format!(
+        "Interface theme. Current theme is {}",
+        current.name()
+    ))
+    .has_popup(rune::HasPopup::Menu)
+    .controls(THEME_MENU)
+    .expanded(open)
+    .press_on_return()
+}
+
+fn theme_menu(current: theme::Theme) -> El {
+    anchored_menu(THEME_MENU, "Interface theme", THEME)
+        .anchored_in("shortcuts-dialog")
+        .modal_tx(true, close_theme)
+        .w(196.0)
+        .children(theme::Theme::ALL.map(|theme| {
+            let selected = current == theme;
+            menu_item(
+                &theme_option(theme),
+                theme.name(),
+                selected,
+                move |s, tx| {
+                    super::CommandView::set_interface_theme(s, theme, tx);
+                    close_theme(s, tx);
+                },
+            )
+            .role("menuitemradio")
+            .checked(selected)
+            .focus_selected(selected)
+            .press_on_return()
+            .child(el().grow(1.0))
+            .child(
+                el().w(18.0)
+                    .a11y_hidden()
+                    .center()
+                    .children(selected.then(|| label("✓").color(color(theme::PROSE)))),
+            )
+            .child(theme_swatches(theme))
+        }))
+}
+
+fn settings(s: &State, dialog: &Dialog) -> El {
     let switches = row()
         .gap(6.0)
         .items_center()
@@ -761,18 +833,17 @@ fn settings(s: &State, compact: bool) -> El {
             .help("Show shortcut hints at the bottom of workspace panes"),
         )
         .children((!s.demo).then(|| crate::journal::setting(s)));
-    let size = super::ui_scale::controls(s);
-    let content = if compact {
-        col().gap(4.0).child(size).child(switches)
-    } else {
-        row()
-            .gap(6.0)
-            .items_center()
-            .child(size)
-            .child(el().grow(1.0))
-            .child(switches)
-    };
-    content
+    col()
+        .gap(4.0)
+        .child(
+            row()
+                .gap(12.0)
+                .items_center()
+                .flex_wrap()
+                .child(super::ui_scale::controls(s))
+                .child(theme_control(s, dialog.theme_open)),
+        )
+        .child(switches)
         .key("shortcut-settings-controls")
         .role("group")
         .label("Shortcut and interface settings")
@@ -799,17 +870,8 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
     .flatten()
     .collect();
     let matches: usize = sections.iter().map(|(_, count)| count).sum();
-    let (width, height) = cx
-        .layout_with("root", |rect| (rect[2], rect[3]))
-        .unwrap_or((640.0, 640.0));
-    let compact = width < 500.0;
-    let settings_room = if !dialog.settings_open {
-        0.0
-    } else if compact {
-        84.0
-    } else {
-        43.0
-    };
+    let height = cx.layout_with("root", |rect| rect[3]).unwrap_or(640.0);
+    let settings_room = if dialog.settings_open { 84.0 } else { 0.0 };
     let max_results = (height - 184.0 - settings_room).clamp(72.0, 464.0);
     let results_height = (30 * matches + 36 * sections.len() + 24) as f32;
     let contents = if sections.is_empty() {
@@ -903,7 +965,7 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
                 .children(
                     dialog
                         .settings_open
-                        .then(|| [divider(), settings(s, compact)])
+                        .then(|| [divider(), settings(s, dialog)])
                         .into_iter()
                         .flatten(),
                 )
@@ -919,6 +981,11 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
                             stick_bottom: false,
                         })
                         .child(contents),
+                )
+                .children(
+                    dialog
+                        .theme_open
+                        .then(|| theme_menu(s.command.interface_theme())),
                 ),
         ),
     )
