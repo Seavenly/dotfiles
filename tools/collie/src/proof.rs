@@ -16276,12 +16276,11 @@ fn prove_approval_action(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resul
     visible_controls(rt, &[&body, &action, &dismiss])?;
     let expected = format!("Open {provider} prompt");
     let nodes = rt.elements();
-    let action_top = |key: &str| {
-        nodes
-            .iter()
-            .find(|node| node.key.as_deref() == Some(key))
-            .map(|node| node.rect[1])
-    };
+    let element = |key: &str| nodes.iter().find(|node| node.key.as_deref() == Some(key));
+    screenshot(
+        rt,
+        &dir.join(format!("command-approval-{}.png", provider.to_lowercase())),
+    )?;
     ensure!(
         nodes
             .iter()
@@ -16296,16 +16295,19 @@ fn prove_approval_action(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resul
                 .iter()
                 .any(|node| node.key.as_deref() == Some(body.as_str())
                     && node.text.as_deref() == Some("Approve Bash"))
-            && action_top(&action)
-                .zip(action_top(&dismiss))
-                .is_some_and(|(a, b)| (a - b).abs() < 1.0),
-        "The compact approval should name its exact agent and give the provider prompt priority"
+            && element(&body)
+                .zip(element(&action))
+                .is_some_and(|(body, action)| { body.rect[1] + body.rect[3] <= action.rect[1] })
+            && element(&body)
+                .zip(element(&dismiss))
+                .is_some_and(|(body, dismiss)| { body.rect[1] + body.rect[3] <= dismiss.rect[1] }),
+        "The compact approval should name its exact agent and show the provider actions below the request. Origin {:?}, body {:?}, actions {:?} {:?}",
+        element(&origin).map(|node| (&node.text, node.visible)),
+        element(&body).map(|node| (&node.text, node.rect)),
+        element(&action).map(|node| (&node.label, node.rect)),
+        element(&dismiss).map(|node| (&node.label, node.rect))
     );
-    screenshot(
-        rt,
-        &dir.join(format!("command-approval-{}.png", provider.to_lowercase())),
-    )?;
-    tap(rt, &action)?;
+    return_on(rt, &action)?;
     wait(rt, |s| {
         s.snapshot
             .frame
@@ -16797,6 +16799,35 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
     );
     let sibling_card = format!("question-card/{sibling}");
     let sibling_preview = format!("question-preview/{sibling}");
+    let category = format!("question-category/{id}");
+    let body = format!("question-body/{id}");
+    let go = format!("question-go/{id}");
+    let dismiss = format!("question-resolve/{id}");
+    visible_controls(rt, &[&category, &body, &go, &dismiss])?;
+    let approval_layout = |rt: &Runtime<State>, key: &str| {
+        rt.presented(key)
+            .map(|(rect, _)| rect)
+            .with_context(|| format!("Missing {key}"))
+    };
+    let request = approval_layout(rt, &body)?;
+    let actions = approval_layout(rt, &go)?;
+    ensure!(
+        request[1] + request[3] <= actions[1]
+            && (approval_layout(rt, &dismiss)?[1] - actions[1]).abs() <= 1.0,
+        "The approval must be readable above a single line of actions at 125%"
+    );
+    let sibling_y = approval_layout(rt, &sibling_card)?[1];
+    rt.update(|_, tx| tx.focus(&dismiss, true));
+    step(rt);
+    ensure!(
+        focused(rt, &dismiss)
+            && approval_layout(rt, &body)? == request
+            && approval_layout(rt, &go)? == actions
+            && approval_layout(rt, &sibling_card)?[1] == sibling_y,
+        "Approval actions should keep the request and neighboring card in place when they get focus"
+    );
+    rt.update(|_, tx| tx.focus(&card, true));
+    step(rt);
     let layout = rt.elements();
     ensure!(
         !layout
@@ -17037,18 +17068,19 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
         "All tasks should keep the other requests concise even when the inspector has more width"
     );
     let action_key = format!("question-actions/{id}");
-    let action_opacity = |rt: &Runtime<State>| {
+    let action_layout = |rt: &Runtime<State>| {
         rt.presented(&action_key)
-            .map(|(_, opacity)| opacity)
-            .context("Approval actions in the expanded header")
+            .context("Approval actions below the expanded request")
     };
+    let before_actions = action_layout(rt)?;
+    ensure!(before_actions.1 > 0.99);
     let ([card_x, card_y, _, card_height], _) =
         rt.presented(&card).context("Expanded approval card")?;
     rt.pointer_move(card_x + 8.0, card_y + card_height / 2.0);
     rt.frame(1.0 / 120.0);
     ensure!(
-        action_opacity(rt)? > 0.99,
-        "The actions should fully replace the timestamp on the first hovered frame"
+        action_layout(rt)? == before_actions,
+        "Hovering an expanded request should keep its actions in place"
     );
     let ([terminal_x, terminal_y, terminal_width, terminal_height], _) =
         rt.presented("terminal").context("Command terminal")?;
@@ -17058,8 +17090,8 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
     );
     rt.frame(1.0 / 120.0);
     ensure!(
-        action_opacity(rt)? < 0.01,
-        "The timestamp should be legible on the first frame after leaving the card"
+        action_layout(rt)? == before_actions,
+        "Moving away should keep the same expanded actions and timestamp visible"
     );
     screenshot(rt, &dir.join("command-populated-125-approval.png"))?;
     tap(rt, "toggle-inspector")?;

@@ -518,26 +518,23 @@ fn question_card(
         } else {
             "Go to terminal"
         };
-        let title = if approval {
+        let accessible = if approval {
             provider.map_or_else(
                 || "Open prompt".to_owned(),
                 |provider| format!("Open {provider} prompt"),
             )
         } else {
-            "Terminal".to_owned()
+            terminal_action.to_owned()
         };
-        let accessible = if approval {
-            title.as_str()
-        } else {
-            terminal_action
-        };
+        let title = if approval { "Open prompt" } else { "Terminal" };
         let request = id.clone();
         has_actions = true;
         actions = actions.child(
             chrome_button(&format!("question-go/{id}"), &title, false, move |s, tx| {
                 open_request_terminal(s, tx, &request);
             })
-            .label(accessible)
+            .press_on_return()
+            .label(&accessible)
             .help(accessible)
             .h(20.0)
             .px(5.0),
@@ -553,6 +550,7 @@ fn question_card(
                 false,
                 move |s, tx| s.review_question(&question_id, tx),
             )
+            .press_on_return()
             .h(20.0)
             .px(5.0),
             s.review.worker.is_some(),
@@ -574,6 +572,7 @@ fn question_card(
                 false,
                 move |s, tx| resolve(s, tx, &dismiss),
             )
+            .press_on_return()
             .label(dismiss_label)
             .help(dismiss_label)
             .h(20.0)
@@ -581,25 +580,20 @@ fn question_card(
             s.hq_worker.is_some(),
         ));
     }
-    // The actions show in the age's place only while the request is pointed at or focus is
-    // in it, since Return and X already do what they do. They sit over the header's end, so
-    // the card keeps its height and nothing below it moves. Switch them immediately
-    // to keep the timestamp legible as the pointer or focus leaves.
-    let age = if expanded || !narrow_activity(s) {
-        age.map(|age| age.group_opacity(1.0, 0.0))
+    let actions = has_actions.then(|| actions.key(format!("question-actions/{id}")));
+    let (row_actions, header_actions) = if expanded {
+        (actions.map(|row| row.w_full().flex_wrap()), None)
     } else {
-        None
+        let header_actions = actions.map(|actions| {
+            actions
+                .pin(None, Some(0.0), Some(0.0), None)
+                .h(20.0)
+                .pl(6.0)
+                .fill(color(theme::PANEL))
+                .group_opacity(0.0, 1.0)
+        });
+        (None, header_actions)
     };
-    let actions = has_actions.then(|| {
-        actions
-            .key(format!("question-actions/{id}"))
-            .pin(None, Some(0.0), Some(0.0), None)
-            .h(20.0)
-            .pl(6.0)
-            .fill(color(theme::PANEL))
-            .group_opacity(0.0, 1.0)
-    });
-    let trailing = age.into_iter().chain(actions);
     let mut content = col().w_full().min_w(0.0).gap(4.0);
     if expanded {
         content = content
@@ -607,6 +601,7 @@ fn question_card(
                 header
                     .child(
                         text(category)
+                            .key(format!("question-category/{id}"))
                             .font(font(11.0, 500.0))
                             .color(color(theme::MUTED)),
                     )
@@ -615,10 +610,13 @@ fn question_card(
                     } else {
                         el().grow(1.0)
                     })
-                    .children(trailing),
+                    .children(age),
             )
             .children((!grouped_body).then_some(body));
     } else {
+        let age = age
+            .filter(|_| !narrow_activity(s))
+            .map(|age| age.group_opacity(1.0, 0.0));
         content = content.child(
             header
                 .gap(5.0)
@@ -635,12 +633,14 @@ fn question_card(
                         .max_lines(2)
                         .help_when_truncated(&question.body),
                 )
-                .children(trailing),
+                .children(age)
+                .children(header_actions),
         );
     }
     if let Some(details) = &question.details {
         content = content.child(crate::ui::question_details::view(details, id, expanded));
     }
+    let content = content.children(row_actions);
     let local = id.clone();
     let keyboard = id.clone();
     let source = number.map_or_else(
