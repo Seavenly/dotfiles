@@ -409,7 +409,11 @@ class Monitor:
 
     def poll(self):
         with self.open_db() as db:
-            waits = db.execute("SELECT id, pr FROM active_waits WHERE pr IS NOT NULL AND result IS NULL").fetchall()
+            # A wait that fired while its PR was open stays watched until the PR merges or closes.
+            waits = db.execute("""
+                SELECT id, pr FROM active_waits WHERE pr IS NOT NULL
+                AND (result IS NULL OR json_extract(baseline, '$.fired_open'))
+            """).fetchall()
         if not waits:
             return
         by_pr = defaultdict(list)
@@ -437,8 +441,14 @@ class Monitor:
 
     @staticmethod
     def observe(db, identifier, pull, now):
-        wait = db.execute("SELECT * FROM active_waits WHERE id = ? AND result IS NULL", (identifier,)).fetchone()
+        wait = db.execute("SELECT * FROM active_waits WHERE id = ?", (identifier,)).fetchone()
         if wait is None:
+            return
+        if wait["result"] is not None:
+            # It fired on an approval or a change. Once the PR merges or closes there is nothing
+            # left to return for, so the task stops reading as ready.
+            if pull is not None and pull.state in ("MERGED", "CLOSED"):
+                db.execute("DELETE FROM waits WHERE id = ? AND result IS NOT NULL", (identifier,))
             return
         if pull is None:
             if wait["watch_error"] is None:
@@ -451,6 +461,11 @@ class Monitor:
         event = result(wait["pr"], wait["condition"], baseline, pull)
         if event is not None:
             complete(db, wait, event, now, pull.title)
+            if pull.state == "OPEN":
+                db.execute("""
+                    UPDATE waits SET baseline = json_set(baseline, '$.fired_open', json('true'))
+                    WHERE id = ? AND baseline IS NOT NULL
+                """, (identifier,))
         elif baseline is None or wait["watch_error"]:
             db.execute("UPDATE waits SET baseline = ?, watch_error = NULL WHERE id = ?",
                        (wait["baseline"] or json.dumps(pull.baseline()), identifier))

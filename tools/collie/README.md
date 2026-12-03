@@ -948,7 +948,9 @@ Entering a new relative duration starts it from the new save time.
 Timed waits become ready based on host time,
 including while the desktop is closed. A ready task keeps saying what it
 waited for on its row, such as "Ready · Rollout sign-off". A PR wait HQ named
-itself says what happened instead, such as "Ready · Approved". Use **Return to task** (or **Return now**
+itself reads "Ready to return", since the PR's mark on the row shows how it stands. If
+that PR merges or closes before you return, HQ clears the wait, since there's nothing
+left to return for; a wait for the merge itself stays ready. Use **Return to task** (or **Return now**
 before the timer ends) to clear the wait and reopen the same live terminal.
 **Edit wait** also offers **Clear wait** for the saved wait.
 Choose **Until cleared** when the task has no deadline. **At a time** also

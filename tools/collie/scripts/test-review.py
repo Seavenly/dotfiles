@@ -2504,6 +2504,31 @@ def verify_wait_rules(work):
     assert wait_reference("www.github.com/sample/alpha/pulls/1/files", None) == key
     print("PASS wait rules distinguish existing failures from new failures, bot approval from human approval, and closure from merge")
 
+    # A wait that fired while its PR was open clears once the PR merges or closes; a wait for the
+    # merge itself stays ready.
+    hq = runpy.run_path(str(Path(__file__).resolve().parent / "hq-host.py"), run_name="hq_waits")
+    from hq_wait import Monitor
+    with tempfile.TemporaryDirectory() as state, hq["open_db"](Path(state)) as db:
+        for identifier, block, condition in (("approved", "block:b", "approval"),
+                                             ("merging", "block:m", "merge")):
+            db.execute("""INSERT INTO agent_sessions (id, provider, agent_id, session, block, cwd, title)
+                          VALUES (?, 'claude', ?, 'session:s', ?, '/', 'Fixture')""", (identifier, identifier, block))
+            db.execute("""INSERT INTO waits (session, block, note, until, id, pr, condition, agent, baseline)
+                          VALUES ('session:s', ?, '', 0, ?, ?, ?, ?, ?)""",
+                       (block, identifier, key, condition, identifier, json.dumps(baseline)))
+        watched = """SELECT id FROM waits WHERE pr IS NOT NULL
+                     AND (result IS NULL OR json_extract(baseline, '$.fired_open')) ORDER BY id"""
+        Monitor.observe(db, "approved", parse(approval), 1)
+        assert db.execute("SELECT result FROM waits WHERE id = 'approved'").fetchone()[0] == "PR #1 approved by reviewer"
+        Monitor.observe(db, "approved", parse(approval), 2)
+        assert [row[0] for row in db.execute(watched)] == ["approved", "merging"]
+        Monitor.observe(db, "merging", merged, 3)
+        Monitor.observe(db, "approved", merged, 3)
+        remaining = {row[0]: row[1] for row in db.execute("SELECT id, result FROM waits")}
+        assert remaining == {"merging": "PR #1 merged"}, remaining
+        assert [row[0] for row in db.execute(watched)] == [], "a wait that fired on the merge needn't be watched"
+    print("PASS a PR wait that fired while open clears when the PR merges, and a merge wait stays ready")
+
 
 def verify_wait_links(root, env, host, request, targets, restart_service):
     def attention():

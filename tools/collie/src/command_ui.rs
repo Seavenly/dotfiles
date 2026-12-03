@@ -748,18 +748,11 @@ const READY: &str = "Ready to return";
 
 /// What a finished wait was for, so returning to the task needn't start from scratch:
 /// "Ready · Rollout sign-off", with a link it keeps shown by name. A PR wait HQ named itself
-/// says what happened instead, such as "Ready · Approved".
+/// stays "Ready to return": the PR's mark on the row says how it stands.
 fn ready_reason<'a>(s: &'a State, agent: Option<&hq::Agent>, wait: &'a hq::Wait) -> Cow<'a, str> {
-    let said = if wait.default_note {
-        wait.result.as_deref().map(Cow::Borrowed)
-    } else {
-        None
-    }
-    .or_else(|| {
-        let note = wait.note.trim();
-        (!note.is_empty())
-            .then(|| inspector::links::note_text(s, agent.map(|agent| agent.id.as_str()), note))
-    });
+    let note = wait.note.trim();
+    let said = (!wait.default_note && !note.is_empty())
+        .then(|| inspector::links::note_text(s, agent.map(|agent| agent.id.as_str()), note));
     match said {
         Some(said) => Cow::Owned(format!("Ready · {said}")),
         None => Cow::Borrowed(READY),
