@@ -14813,6 +14813,71 @@ fn prove_notification_routes(rt: &mut Runtime<State>, dir: &Path, events: &str) 
     };
     tap(rt, "show-epic")?;
     ensure!(rt.state.epic.open && rt.find("terminal").is_none());
+    tap(rt, "show-notifications")?;
+    let dialog = |rt: &Runtime<State>| {
+        rt.presented("notification-dialog")
+            .map(|(rect, _)| rect)
+            .context("Notification dialog bounds")
+    };
+    let full = dialog(rt)?;
+    let mut row_bottom = 0.0_f32;
+    for id in [claude, codex] {
+        let (rect, _) = rt
+            .presented(&format!("notification-row/{id}"))
+            .context("Timed alert row")?;
+        row_bottom = row_bottom.max(rect[1] + rect[3]);
+    }
+    ensure!(
+        full[1] + full[3] - row_bottom <= 24.0,
+        "Two notifications should fit without an empty lower panel"
+    );
+    rt.key(Key::Text("a".into()).into());
+    step(rt);
+    let filtered = dialog(rt)?;
+    ensure!(
+        filtered[1] == full[1] && filtered[3] < full[3] && focused(rt, "notification-needs-you"),
+        "Filtering to an empty scope should shrink the dialog and keep its heading still"
+    );
+    rt.key(Key::Text("a".into()).into());
+    step(rt);
+    let viewport = rt.window_viewport();
+    laptop_scale(rt, true);
+    rt.set_viewport((510.0, 430.0), 1.0);
+    for _ in 0..4 {
+        step(rt);
+    }
+    visible_controls(
+        rt,
+        &[
+            "notification-dialog",
+            "notification-all",
+            "notification-heading",
+            "close-notifications",
+        ],
+    )?;
+    let bounds = |key| {
+        rt.presented(key)
+            .map(|(rect, _)| rect)
+            .with_context(|| format!("Missing {key}"))
+    };
+    let heading = bounds("notification-heading")?;
+    let close = bounds("close-notifications")?;
+    ensure!(
+        (heading[1] + heading[3] / 2.0 - close[1] - close[3] / 2.0).abs() <= 1.0,
+        "Close should remain on the same line as the Notifications title"
+    );
+    let compact = dialog(rt)?;
+    ensure!(
+        (compact[1] + compact[3]) * rt.zoom() <= 431.0,
+        "Notifications should fit the same controls in a short window at 125 percent"
+    );
+    screenshot(rt, &dir.join("notification-center-compact-125.png"))?;
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(!rt.state.show_notifications && rt.state.epic.open);
+    laptop_scale(rt, false);
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
     open_alert(rt, claude)?;
     wait(rt, |s| {
         !s.show_notifications && s.snapshot.selected.as_ref() == Some(&expected)

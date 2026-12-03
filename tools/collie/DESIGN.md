@@ -51,6 +51,8 @@ Keep the exact pull request in the review launch header while instructions or va
 
 Use the available space in the app header for short confirmations. Keep the full meaning in the announcement and tooltip. Longer instructions and errors need room to wrap. Keep both kinds clear of the selected file and its controls when the layout allows.
 
+Notifications keeps its heading and Close control in place when filtering or dismissing a row. A short list fits its content. Longer histories scroll, and the scope controls keep the current filter visible above the list.
+
 Patch options opens on Go to file and keeps Find in patch directly available. Group occasional actions under More navigation, Copy, Review, and Display. Report-linked working-copy changes also have a Compare group. The groups reuse the same anchored menu, and Search finds actions across every group. Escape returns from a group to its trigger, then from the menu to the patch or toolbar button that opened it.
 
 The file and hunk chooser marks the selected scope and active match independently. The scope tabs let arrows move focus and Return change scope. Keep the path’s ending readable when it truncates and include both paths when announcing a rename.
@@ -120,6 +122,7 @@ Use `--current` for the current component board, with these capture names.
 | `shortcuts.png` | Interface size fixture `shortcuts-interface-125.png` |
 | `shortcuts-settings.png` | Interface size fixture `shortcuts-settings-narrow-125.png` |
 | `shortcuts-theme.png` | Interface size fixture `shortcuts-theme-125.png` |
+| `notifications.png` | Timed notification routes `notification-center-compact-125.png` |
 
 On Linux, generate the current board directly from a Collie executable built from the same revision. With Rex, tuicr, tuicr-reviews, and ffmpeg on your path, run the following from the Collie directory.
 

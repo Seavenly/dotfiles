@@ -1,12 +1,14 @@
 use std::{collections::HashSet, rc::Rc};
 
 use collie::{backend::Target, hq::Notification};
-use rune::{Color, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 
 use super::notification_dot;
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, font, label, terminal_for, with_availability},
+    ui::{
+        chrome_button, color, divider, font, label, search_overlay, terminal_for, with_availability,
+    },
 };
 
 const LIST: &str = "notification-list";
@@ -446,7 +448,7 @@ fn event_row(s: &State, event: &Notification, now: u64) -> El {
         .radius(6.0)
         .focusable(true)
         .label(&event.title)
-        .focus_ring(1.0, -1.0, color(theme::PANE_FOCUS))
+        .focus_ring(1.0, -1.0, color(theme::LINK))
         .fill(color(if unread { theme::PANEL } else { theme::FIELD }))
         .child(
             row()
@@ -461,15 +463,18 @@ fn event_row(s: &State, event: &Notification, now: u64) -> El {
                         .color(color(if unread { theme::TEXT } else { theme::MUTED }))
                         .grow(1.0)
                         .min_w(0.0)
-                        .truncate(),
+                        .truncate()
+                        .help_when_truncated(&event.title),
                 )
-                .children((unread && agent_request(event)).then(|| {
-                    label("Needs you")
-                        .color(color(theme::WORKING))
-                        .px(6.0)
-                        .radius(4.0)
-                        .fill(color(theme::CHROME))
-                }))
+                .children(
+                    (unread && !s.notification_needs_you && agent_request(event)).then(|| {
+                        label("Needs you")
+                            .color(color(theme::WORKING))
+                            .px(6.0)
+                            .radius(4.0)
+                            .fill(color(theme::CHROME))
+                    }),
+                )
                 .children(
                     crate::ui::relative_age(event.at, now)
                         .map(|age| label(age).font(font(11.0, 500.0).mono())),
@@ -528,6 +533,7 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
         .w_full()
         .gap(6.0)
         .items_center()
+        .flex_wrap()
         .child(
             chrome_button(
                 "notification-all",
@@ -549,51 +555,43 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
             .checked(s.notification_needs_you)
             .help("Show questions and approvals from agents. Press A to switch back to All."),
         )
-        .children(s.show_dismissed.then(|| {
-            label(format!("{} kept", s.attention.notifications.len() - unread))
-                .grow(1.0)
-                .min_w(0.0)
-                .truncate()
-        }));
-    let mut controls = row()
-        .w_full()
-        .gap(8.0)
-        .items_center()
-        .flex_wrap()
-        .child(
-            text("Notifications")
-                .font(font(17.0, 650.0))
-                .color(color(theme::TEXT)),
-        )
         .child(el().grow(1.0))
         .child(
             chrome_button(
                 "notification-filter",
-                if s.show_dismissed {
-                    "Hide dismissed"
-                } else {
-                    "Show dismissed"
-                },
+                "Dismissed",
                 s.show_dismissed,
                 toggle_history,
             )
             .press_on_return()
-            .checked(s.show_dismissed),
-        );
-    #[cfg(target_os = "macos")]
-    if let Some(alerts) = super::desktop::controls(s) {
-        controls = controls.child(alerts);
-    }
-    if unread > 0 && !s.notification_needs_you {
-        controls = controls.child(
+            .checked(s.show_dismissed)
+            .label("Include dismissed notifications")
+            .help(format!(
+                "Include {} dismissed notifications",
+                s.attention.notifications.len() - unread
+            )),
+        )
+        .children((unread > 0 && !s.notification_needs_you).then(|| {
             chrome_button(
                 "notification-dismiss-all",
                 "Dismiss all",
                 false,
                 dismiss_all,
             )
-            .press_on_return(),
-        );
+            .press_on_return()
+        }));
+    let mut controls = row().w_full().gap(6.0).items_center().child(
+        text("Notifications")
+            .key("notification-heading")
+            .font(font(17.0, 650.0))
+            .color(color(theme::TEXT))
+            .grow(1.0)
+            .min_w(0.0)
+            .truncate(),
+    );
+    #[cfg(target_os = "macos")]
+    if let Some(alerts) = super::desktop::controls(s) {
+        controls = controls.child(alerts);
     }
     controls = controls.child(
         chrome_button(
@@ -643,11 +641,8 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
         );
     }
     Some(
-        el().key("notification-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.54))
+        search_overlay("notification-overlay", available)
             .px(18.0)
-            .center()
             .child(
                 col()
                     .key("notification-dialog")
@@ -657,7 +652,7 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
                     .on_key(key)
                     .w_full()
                     .max_w(650.0)
-                    .h((available * 0.70).clamp(260.0, 620.0))
+                    .max_h((available * 0.80).min(620.0))
                     .min_h(0.0)
                     .radius(10.0)
                     .border(1.0, color(theme::BORDER))
@@ -667,12 +662,18 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
                     .child(controls)
                     .child(scopes)
                     .child(divider())
-                    .children(s.hq_error.as_ref().map(label))
+                    .children(s.hq_error.as_ref().map(|error| {
+                        label(error)
+                            .color(color(theme::ERROR_TEXT))
+                            .wrap()
+                            .max_lines(2)
+                            .help_when_truncated(error)
+                    }))
                     .child(
                         col()
                             .key(LIST)
                             .w_full()
-                            .grow(1.0)
+                            .shrink()
                             .min_h(0.0)
                             .scroll(ScrollSpec {
                                 stick_bottom: false,
