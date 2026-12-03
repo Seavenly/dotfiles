@@ -1,7 +1,7 @@
-use super::{ReviewState, Selection, chip};
+use super::{ReviewState, Selection};
 use crate::{
     State, theme,
-    ui::{chrome_button, color, label},
+    ui::{chrome_button, color, danger_button, label},
 };
 use collie::review::{Action, AgentReview, AgentReviewAction, Feed};
 use rune::{El, Key, KeyEvent, Tx, col, row};
@@ -166,16 +166,22 @@ pub(super) fn button(r: &ReviewState, entry: &AgentReview) -> Option<El> {
     if r.worktree_actions.changing.is_some() {
         return Some(label("Updating local review…"));
     }
-    Some(chrome_button(
-        "review-worktree-actions",
-        "Review actions",
-        r.worktree_actions.expanded,
-        |s, _| {
-            let controls = &mut s.review.worktree_actions;
-            controls.expanded = !controls.expanded;
-            controls.remove = None;
-        },
-    ))
+    let expanded = r.worktree_actions.expanded || r.worktree_actions.confirms(entry);
+    Some(
+        chrome_button(
+            "review-worktree-actions",
+            "Queue entry",
+            expanded,
+            |s, _| {
+                let controls = &mut s.review.worktree_actions;
+                controls.expanded = !(controls.expanded || controls.remove.is_some());
+                controls.remove = None;
+            },
+        )
+        .label("Queue entry actions")
+        .help("Manage this entry in Agent reviews")
+        .expanded(expanded),
+    )
 }
 
 pub(super) fn panel(r: &ReviewState, entry: &AgentReview) -> Option<El> {
@@ -201,21 +207,23 @@ pub(super) fn panel(r: &ReviewState, entry: &AgentReview) -> Option<El> {
                     row()
                         .gap(6.0)
                         .flex_wrap()
-                        .child(chip(
-                            "review-remove-worktree-confirm",
-                            "Remove entry",
-                            true,
-                            |s, _| {
-                                confirm_remove(s);
-                            },
-                        ))
-                        .child(chip(
+                        .child(
+                            danger_button(
+                                "review-remove-worktree-confirm",
+                                "Remove entry",
+                                |s, _| {
+                                    confirm_remove(s);
+                                },
+                            )
+                            .h(28.0),
+                        )
+                        .child(chrome_button(
                             "review-remove-worktree-cancel",
                             "Cancel",
                             false,
                             |s, tx| {
                                 cancel(s);
-                                tx.focus("review-worktree-actions", true);
+                                tx.focus("review-worktree-actions", tx.by_keys());
                             },
                         )),
                 ),
@@ -228,7 +236,7 @@ pub(super) fn panel(r: &ReviewState, entry: &AgentReview) -> Option<El> {
     if entry.kind.as_deref() == Some("legacy")
         && (entry.health == "current" || entry.status == "approved")
     {
-        actions = actions.child(chip(
+        actions = actions.child(chrome_button(
             "review-approve-worktree",
             if entry.status == "approved" {
                 "Unapprove"
@@ -243,7 +251,7 @@ pub(super) fn panel(r: &ReviewState, entry: &AgentReview) -> Option<El> {
     }
     Some(
         actions
-            .child(chip(
+            .child(chrome_button(
                 "review-copy-worktree",
                 "Copy token",
                 false,
@@ -251,7 +259,7 @@ pub(super) fn panel(r: &ReviewState, entry: &AgentReview) -> Option<El> {
                     s.copy_review_reference(tx);
                 },
             ))
-            .child(chip(
+            .child(chrome_button(
                 "review-remove-worktree",
                 "Remove from queue…",
                 false,

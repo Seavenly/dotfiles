@@ -3066,17 +3066,17 @@ fn prove_agent_actions(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .worktree()
             .is_some_and(|entry| entry.status == "approved")
     })?;
-    tap(rt, "review-worktree-actions")?;
+    crate::proof::return_on(rt, "review-worktree-actions")?;
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
-    tap(rt, "review-copy-worktree")?;
+    crate::proof::return_on(rt, "review-copy-worktree")?;
     ensure!(
         clipboard
             .text()
             .is_some_and(|value| value.as_str() == "fixture-feature"),
-        "Copy the registry's human token"
+        "Return should copy the exact review entry's token"
     );
-    tap(rt, "review-approve-worktree")?;
+    crate::proof::return_on(rt, "review-approve-worktree")?;
     wait(rt, |s| {
         s.review
             .worktree()
@@ -3113,14 +3113,34 @@ fn prove_agent_actions(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.find("review-remove-worktree-confirm").is_none(),
         "Escape should cancel removal"
     );
-    tap(rt, "review-worktree-actions")?;
-    tap(rt, "review-remove-worktree")?;
-    screenshot(rt, &dir.join("agent-review-removal.png"))?;
-    tap(rt, "review-remove-worktree-cancel")?;
+    let viewport = rt.window_viewport();
+    crate::proof::laptop_scale(rt, true);
+    crate::proof::return_on(rt, "review-worktree-actions")?;
+    crate::proof::return_on(rt, "review-remove-worktree")?;
+    crate::proof::visible_controls(
+        rt,
+        &[
+            "review-remove-worktree-cancel",
+            "review-remove-worktree-confirm",
+        ],
+    )?;
     ensure!(
-        rt.find(&pipeline).is_some(),
-        "Cancel should keep the selected review in the queue"
+        crate::proof::focused(rt, "review-remove-worktree-cancel")
+            && rt.elements().iter().any(|node| {
+                node.key.as_deref() == Some("review-remove-worktree-confirm")
+                    && node.fill == crate::ui::color(crate::theme::DANGER)
+            }),
+        "Removal should focus Cancel and style the explicit destructive action"
     );
+    screenshot(rt, &dir.join("agent-review-removal.png"))?;
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(
+        rt.find(&pipeline).is_some() && crate::proof::focused(rt, "review-worktree-actions"),
+        "Return on Cancel should keep the review and return to its Queue entry control"
+    );
+    rt.set_viewport(viewport, 1.0);
+    crate::proof::laptop_scale(rt, false);
     tap(rt, &pipeline)?;
     remove(rt);
     remove(rt);

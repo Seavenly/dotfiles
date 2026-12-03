@@ -84,6 +84,8 @@ The file and hunk chooser marks the selected scope and active match independentl
 
 Give an empty Review scope a short explanation. Show lane headings when they describe available reviews, search counts, or a source error. Keep the active patch available while browsing an empty queue.
 
+Group saved worktree actions under Queue entry. Keep approval and copy quiet. Removal uses an explicit danger action, with Cancel focused in the confirmation.
+
 When the window is too narrow for the queue's usual minimum, leave most of its width to the detail. Keep the saved queue width for the next wider window. Shorten the sort and pull request references while retaining their full descriptions in help. Let the linked agent's name open its switcher. At the tightest split, use the provider name when it identifies one agent and keep the full name on the control and in the list.
 
 The command palette exposes the same Review queue and agent visibility controls as the workspace header. If a pane closes with keyboard focus inside it, move focus to its visibility control and keep the patch position.
