@@ -257,13 +257,13 @@ fn focus_row(tx: &mut Tx, key: &str) {
     tx.scroll_into_view_in(OUTER_SCROLL, key);
 }
 
-pub(super) fn disclosure(
+fn disclosure(
     key: &'static str,
     title: &str,
     open: bool,
     action: impl Fn(&mut State, &mut Tx) + Clone + 'static,
 ) -> El {
-    chrome_button(key, title, open, action.clone())
+    chrome_button(key, title, false, action.clone())
         .expanded(open)
         .on_key(move |s, event, tx| {
             if event.key == Key::Enter && event.mods == Default::default() {
@@ -693,10 +693,15 @@ fn wait_deadline(wait: &Wait, deadline: &str, relative: bool, now: u64) -> El {
     } else {
         deadline.to_owned()
     };
-    text(caption)
+    text(&caption)
         .key(format!("wait-deadline/{}", wait.id))
         .font(font(11.0, 500.0))
         .color(color(theme::MUTED))
+        .label(if relative {
+            format!("{caption}. Until {deadline}")
+        } else {
+            format!("Until {deadline}")
+        })
         .help(format!("Until {deadline}"))
 }
 
@@ -737,9 +742,11 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
         });
     let name = origin_name(s, target, origin);
     let current = s.snapshot.selected.as_ref() == Some(target);
-    let compact_deadline = wait.deadline_label.as_deref().filter(|_| {
-        !current && !wait.ready && wait.pr.is_none() && wait.until != 0 && origin.is_some()
-    });
+    let header_deadline = wait
+        .deadline_label
+        .as_deref()
+        .filter(|_| !wait.ready && wait.pr.is_none() && wait.until != 0 && origin.is_some());
+    let compact_note = !current && header_deadline.is_some();
     let emphasis = if wait.ready {
         theme::DONE
     } else {
@@ -758,7 +765,7 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
                 .truncate()
                 .help_when_truncated(name),
         )
-        .children(compact_deadline.map(|deadline| wait_deadline(wait, deadline, true, now)))
+        .children(header_deadline.map(|deadline| wait_deadline(wait, deadline, true, now)))
         .children(
             wait.ready
                 .then(|| text("Ready").font(font(11.0, 650.0)).color(color(emphasis))),
@@ -769,7 +776,7 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
             .color(color(theme::TEXT))
     };
     let mut entry = col().gap(5.0).min_w(0.0).child(heading);
-    if compact_deadline.is_none() {
+    if !compact_note {
         let note = note().wrap();
         entry = entry.child(if current || wait.ready {
             note
@@ -830,14 +837,17 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
     } else if wait.until == 0 {
         controls = controls.child(label("Until cleared"));
     } else if let Some(deadline) = &wait.deadline_label {
-        let summary = if compact_deadline.is_some() {
+        let summary = if compact_note {
             note()
                 .key(format!("wait-note/{}", wait.id))
                 .help_when_truncated(&wait.note)
+                .truncate()
+        } else if header_deadline.is_none() {
+            wait_deadline(wait, deadline, narrow_activity(s) && !wait.ready, now).truncate()
         } else {
-            wait_deadline(wait, deadline, narrow_activity(s) && !wait.ready, now)
+            el()
         };
-        controls = controls.child(summary.w(0.0).min_w(0.0).grow(1.0).truncate());
+        controls = controls.child(summary.w(0.0).min_w(0.0).grow(1.0));
     }
     if let Some((url, title)) = linked {
         let help = url.to_owned();
@@ -1067,6 +1077,7 @@ fn parked_waits(s: &State, positions: &[usize], now: u64) -> Option<El> {
         },
     )
     .h(23.0)
+    .px(5.0)
     .label(format!("Parked waits ({count})"))
     .help("Upcoming deadlines, then waits without a deadline");
     let mut heading = row().w_full().gap(5.0).items_center().child(toggle);

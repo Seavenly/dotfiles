@@ -17007,6 +17007,34 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
     println!("PASS the compact terminal header opens its exact request by click or Return");
     let agent_only = std::env::var_os("COLLIE_TEST_COMMAND_WIDTH").is_some();
     if agent_only {
+        let inset = crate::APP_CHROME.titlebar_inset();
+        rt.set_titlebar_inset(inset);
+        step(rt);
+        let width = rt.window_viewport().0 / rt.zoom();
+        let reserved = inset / rt.zoom();
+        let chrome = rt.elements();
+        for key in [
+            "workspace-tabs",
+            "connection-details",
+            "show-finder",
+            "show-shortcuts",
+            "show-notifications",
+            "toggle-sidebar",
+            "toggle-inspector",
+        ] {
+            let rect = chrome
+                .iter()
+                .find(|node| node.key.as_deref() == Some(key))
+                .context(key)?
+                .rect;
+            ensure!(
+                rect[0] >= reserved - 1.0 && rect[0] + rect[2] <= width - 1.0,
+                "{key} must fit beside the Mac window controls at the supported minimum size"
+            );
+        }
+        screenshot(rt, &dir.join("command-laptop-with-titlebar-inset-125.png"))?;
+        rt.set_titlebar_inset(0.0);
+        step(rt);
         let layout = rt.elements();
         let top = |key: &str| {
             layout
@@ -17221,6 +17249,30 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
         "The compact inspector should leave the request count to the sidebar and keep task actions"
     );
     screenshot(rt, &dir.join("command-compact-requests-125.png"))?;
+    let timed_waits: Vec<_> = rt
+        .state
+        .attention
+        .waits
+        .iter()
+        .filter(|wait| !wait.ready && wait.pr.is_none() && wait.until > 0)
+        .filter_map(|wait| {
+            let card = layout
+                .iter()
+                .find(|node| node.key.as_deref() == Some(&format!("wait-card/{}", wait.id)))?;
+            let time = layout
+                .iter()
+                .find(|node| node.key.as_deref() == Some(&format!("wait-deadline/{}", wait.id)))?;
+            Some((wait.target == target, time.rect[1] - card.rect[1]))
+        })
+        .collect();
+    if timed_waits.iter().any(|(current, _)| *current)
+        && timed_waits.iter().any(|(current, _)| !current)
+    {
+        ensure!(
+            timed_waits.iter().all(|(_, offset)| *offset <= 15.0),
+            "Both parked deadlines should sit beside their task titles at 125%: {timed_waits:?}"
+        );
+    }
     ensure!(
         layout
             .iter()
@@ -17253,7 +17305,8 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
                     .help
                     .as_deref()
                     .is_some_and(|text| text.starts_with("Until "))
-                && node.rect[2] > 36.0
+                && node.rect[2] > 24.0
+                && node.visible[2] >= node.rect[2] - 1.0
         }),
         "A narrow Inspector should show a readable countdown and keep the exact wall-clock deadline"
     );

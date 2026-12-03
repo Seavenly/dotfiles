@@ -40,6 +40,11 @@ enum TerminalResize {
 }
 
 const SELECTION_PENDING_STATUS: &str = "Rex is busy. Switching terminals when ready…";
+const APP_CHROME: rune::Chrome = rune::Chrome {
+    full_size_content: true,
+    traffic_lights: Some((14.0, 13.0)),
+    drag_regions: true,
+};
 
 #[derive(Clone, Copy)]
 struct SelectionVisit {
@@ -2156,11 +2161,7 @@ fn main() {
         })
         // The window buttons sit in the middle of Collie's own top row (`ui::app`), which
         // moves the window, so no title strip takes room above it.
-        .chrome(rune::Chrome {
-            full_size_content: true,
-            traffic_lights: Some((14.0, 13.0)),
-            drag_regions: true,
-        });
+        .chrome(APP_CHROME);
     #[cfg(target_os = "macos")]
     let app = app.on_window(local_html::attach);
     #[cfg(target_os = "macos")]
