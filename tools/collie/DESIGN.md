@@ -25,6 +25,8 @@ Use 4–6 logical points between adjacent controls, 8–12 for panel insets and 
 
 Keep Return and Escape predictable. Return activates the focused control. Escape closes the smallest open layer and restores its launcher where appropriate. Use a clear safe action as initial focus before destructive confirmation. Preserve keyboard access, tooltips, and exact source or terminal identity when moving actions into a menu.
 
+Use the available space in the app header for short confirmations. Keep the full meaning in the announcement and tooltip. Longer instructions and errors need room to wrap. Keep both kinds clear of the selected file and its controls when the layout allows.
+
 ## Baseline and audit
 
 The baseline is `0583d38`. The board uses crops from actual Rune fixtures and the checked-in report example rendered in Chromium. The example is report content. Capturing the native WebKit surface and its comment placement requires macOS.
@@ -61,9 +63,11 @@ Run `python3 scripts/design-board.py CAPTURES THEME_RS REVISION OUTPUT.html` fro
 
 ## Compare the built-in themes
 
-Search for **Interface theme** in the command palette to compare Rosé Pine Moon, Graphite, and Warm Charcoal. The active theme is labeled **Current**. Collie saves the choice in its Command profile and keeps the focused control and working context when the palette closes.
+Search for **Interface theme** in the command palette to compare Rosé Pine Moon, Graphite, and Warm Charcoal. The palette previews the surface, accent, and focus colors, and labels the active theme **Current**. Collie saves the choice in its Command profile and keeps the focused control and working context when the palette closes.
 
 Run the Review fixture with `COLLIE_TEST_LARGE_QUEUE=only COLLIE_TEST_INTERFACE_THEME=live` to produce `theme-moon.png`, `theme-graphite.png`, and `theme-warm.png`. It also checks scrolling to rows outside the initial viewport, returning to the default theme, and reopening the profile. Run `python3 scripts/design-board.py --compare-themes CAPTURES src/theme.rs REVISION OUTPUT.html` for a phone-readable comparison. The board keeps the data, viewport, and selected row constant.
+
+Add `patch-theme-moon.png`, `patch-theme-graphite.png`, and `patch-theme-warm.png` from the Review fixture with `COLLIE_TEST_REPORT_REVIEW_LINKS=1 COLLIE_TEST_PATCH_THEME_CAPTURE=1` to show the same report-linked change in each theme. The patch keeps a narrow focus edge so the edit colors can stay soft. Syntax, line numbers, and inline changes remain readable together.
 
 ## Compare component changes
 

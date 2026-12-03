@@ -159,6 +159,7 @@ THEMES = [
 
 def render_themes(captures, theme_source, revision):
     choices, panels = [], []
+    show_patch = all((captures / f"patch-theme-{key}.png").is_file() for key, _, _ in THEMES)
     for index, (key, title, description) in enumerate(THEMES):
         checked = " checked" if index == 0 else ""
         choices.append(f'<input class="theme-input" type="radio" name="theme" id="pick-{key}"{checked}>'
@@ -167,6 +168,11 @@ def render_themes(captures, theme_source, revision):
         queue = picture(source, f"Focused Review queue in {title}", "326:282:3:44")
         detail = picture(source, f"Review overview and action in {title}", "516:370:330:44")
         full = picture(source, f"Complete Review window in {title}")
+        patch = ""
+        if show_patch:
+            patch = picture(captures / f"patch-theme-{key}.png",
+                            f"Report-linked patch with a selected addition in {title}", "560:246:237:97")
+            patch = f"<details><summary>Report-linked patch</summary>{patch}</details>"
         tokens = swatches(palette_values(theme_source, index),
                           ("CANVAS", "PANEL", "CHROME", "SELECTED", "LINK", "ACCENT", "TEXT", "BLOCKED"))
         panels.append(f'<section id="theme-{key}"><h2>{title}</h2>'
@@ -175,8 +181,13 @@ def render_themes(captures, theme_source, revision):
                       f'<figure>{queue}<figcaption>Queue selection and keyboard focus</figcaption></figure>'
                       f'<figure>{detail}<figcaption>Primary action, status and thread link</figcaption></figure>'
                       '</div>'
+                      f'{patch}'
                       f'<details><summary>Color roles</summary><ul class="swatches">{tokens}</ul></details>'
                       f'<details><summary>Full capture</summary>{full}</details></section>')
+    palette_source = captures / "theme-command-palette.png"
+    palette = ""
+    if palette_source.is_file():
+        palette = picture(palette_source, "Theme choices in the command palette", "558:196:401:69")
     return f"""<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -204,7 +215,11 @@ def render_themes(captures, theme_source, revision):
 {"".join(choices)}
 <div class="theme-panels">{"".join(panels)}</div>
 </div>
-<section><p>To switch in Collie, open the command palette and search for <strong>interface theme</strong>.</p></section>
+<section>
+<h2>Switch themes in Collie</h2>
+<p>Open the command palette and search for <strong>interface theme</strong>.</p>
+{palette}
+</section>
 </main>
 </html>
 """
