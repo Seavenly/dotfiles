@@ -429,6 +429,9 @@ pub(super) fn layout_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn command(s: &mut State, tx: &mut Tx) {
+    if super::worktrees::return_to_search(s, tx) {
+        return;
+    }
     if let Some(target) = s
         .snapshot
         .selected

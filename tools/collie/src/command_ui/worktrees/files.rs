@@ -1,6 +1,9 @@
 use std::time::Duration;
 
-use collie::worktree::Repository;
+use collie::{
+    backend::Target,
+    worktree::{DiffScope, Repository},
+};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, row};
 
 use super::{SCROLL, WorktreeView, file_diff, file_row_key};
@@ -11,6 +14,7 @@ use crate::{
 
 const INPUT: &str = "git-file-search-input";
 const OPEN: &str = "git-file-search-open";
+pub(super) const RESULTS: &str = "git-changed-files";
 pub(super) const DEBOUNCE: Duration = Duration::from_millis(180);
 
 #[derive(Default)]
@@ -20,6 +24,7 @@ pub(super) struct Search {
     pub(super) requested: Option<String>,
     pub(super) loaded: Option<String>,
     pub(super) highlighted: Option<String>,
+    review_visit: Option<u64>,
 }
 
 impl Search {
@@ -36,6 +41,7 @@ impl Search {
         }
         self.requested = query;
         self.highlighted = None;
+        self.review_visit = None;
         true
     }
 
@@ -48,6 +54,7 @@ impl Search {
             self.root = None;
             self.requested = None;
             self.highlighted = None;
+            self.review_visit = None;
             return true;
         }
         false
@@ -77,7 +84,72 @@ fn close(s: &mut State, tx: &mut Tx) {
     let files = &mut s.command.worktree.files;
     files.root = None;
     files.highlighted = None;
+    files.review_visit = None;
     tx.focus_when_shown(OPEN, false);
+}
+
+pub(super) fn open_file(
+    s: &mut State,
+    target: &Target,
+    root: &str,
+    scope: DiffScope,
+    path: &str,
+    tx: &mut Tx,
+) {
+    let git = &s.command.worktree;
+    let from_search = git.is_current(s)
+        && git.files.root.as_deref() == Some(root)
+        && git.files.query().is_some()
+        && git
+            .value
+            .as_ref()
+            .and_then(|value| value.repository.as_ref())
+            .is_some_and(|repo| {
+                repo.root == root && git.files.message(repo, git.error.is_some()).is_none()
+            });
+    let revision = s.review.selection_revision;
+    s.open_local_diff(
+        target.clone(),
+        root.to_owned(),
+        scope,
+        Some(path.to_owned()),
+        tx,
+    );
+    if from_search && revision != s.review.selection_revision {
+        let search = &mut s.command.worktree.files;
+        search.highlighted = Some(path.to_owned());
+        search.review_visit = Some(s.review.selection_revision);
+    }
+}
+
+pub(crate) fn return_to_search(s: &mut State, tx: &mut Tx) -> bool {
+    if !s.review.open {
+        return false;
+    }
+    let visit = s.command.worktree.files.review_visit.take();
+    let git = &s.command.worktree;
+    if visit != Some(s.review.selection_revision) || !git.is_current(s) {
+        return false;
+    }
+    let key = git
+        .value
+        .as_ref()
+        .and_then(|value| value.repository.as_ref())
+        .filter(|repo| git.files.root.as_deref() == Some(repo.root.as_str()))
+        .and_then(|repo| {
+            let path = git.files.highlighted.as_deref()?;
+            repo.files.iter().find(|file| file.path == path)
+        })
+        .map(file_row_key);
+    let Some(key) = key else {
+        return false;
+    };
+    s.show_command(tx);
+    crate::command_ui::pane_sizes::show(s, crate::command_ui::pane_sizes::Pane::Inspector);
+    s.command.inspector.panel = crate::command_ui::inspector::Panel::Git;
+    tx.focus_when_shown(INPUT, tx.by_keys());
+    tx.scroll_center_in_instant(SCROLL, key);
+    true
 }
 
 fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -116,13 +188,13 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 repo.files.first()
             };
             if let Some(file) = selected {
-                s.open_local_diff(
+                let (target, root, scope, path) = (
                     target.clone(),
                     repo.root.clone(),
                     file_diff(file),
-                    Some(file.path.clone()),
-                    tx,
+                    file.path.clone(),
                 );
+                open_file(s, &target, &root, scope, &path, tx);
             }
         }
     } else {
@@ -158,6 +230,7 @@ pub(super) fn open_button(git: &WorktreeView, repo: &Repository) -> Option<El> {
             files.root = Some(root.clone());
             files.input = TextEdit::new("");
             files.highlighted = None;
+            files.review_visit = None;
             tx.focus_when_shown(INPUT, false);
         })
         .label("Find changed files")
@@ -171,6 +244,24 @@ pub(super) fn open_button(git: &WorktreeView, repo: &Repository) -> Option<El> {
 
 pub(super) fn search_field(git: &WorktreeView, repo: &Repository) -> Option<El> {
     (git.files.root.as_ref() == Some(&repo.root)).then(|| {
+        let mut input = form_field(&git.files.input)
+            .key(INPUT)
+            .role("searchbox")
+            .label("Find changed files")
+            .controls(RESULTS)
+            .help("Use Up and Down to select a matching file, then Return to open it")
+            .placeholder("File path or name…", color(theme::MUTED))
+            .grow(1.0)
+            .min_w(0.0)
+            .h(29.0)
+            .on_edit(|s: &mut State| &mut s.command.worktree.files.input)
+            .on_input_key(key);
+        if git.files.message(repo, git.error.is_some()).is_none()
+            && let Some(path) = git.files.highlighted.as_deref()
+            && let Some(file) = repo.files.iter().find(|file| file.path == path)
+        {
+            input = input.active_descendant(file_row_key(file));
+        }
         row()
             .key("git-file-search")
             .w_full()
@@ -179,19 +270,7 @@ pub(super) fn search_field(git: &WorktreeView, repo: &Repository) -> Option<El> 
             .py(4.0)
             .fill(color(theme::PANEL))
             .sticky_top(0.0)
-            .child(
-                form_field(&git.files.input)
-                    .key(INPUT)
-                    .role("searchbox")
-                    .label("Find changed files")
-                    .help("Use Up and Down to select a matching file, then Return to open it")
-                    .placeholder("File path or name…", color(theme::MUTED))
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .h(29.0)
-                    .on_edit(|s: &mut State| &mut s.command.worktree.files.input)
-                    .on_input_key(key),
-            )
+            .child(input)
             .child(
                 chrome_button("git-file-search-close", "Close", false, close)
                     .press_on_return()

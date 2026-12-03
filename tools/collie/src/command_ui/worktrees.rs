@@ -20,6 +20,7 @@ mod branch_launch;
 mod branches;
 mod checkouts;
 mod files;
+pub(crate) use files::return_to_search;
 
 #[derive(Default)]
 pub(super) struct WorktreeView {
@@ -573,13 +574,7 @@ fn file_row(
             .on_press_tx(crate::journal::press(
                 "git-file",
                 move |s: &mut State, tx| {
-                    s.open_local_diff(
-                        target.clone(),
-                        root.clone(),
-                        diff.clone(),
-                        Some(path.clone()),
-                        tx,
-                    )
+                    files::open_file(s, &target, &root, diff.clone(), &path, tx);
                 },
             ));
     }
@@ -795,6 +790,7 @@ fn repository(repo: &Repository, s: &State) -> El {
     }
     details = details.children(files::search_field(git, repo));
     let mut files = col()
+        .key(files::RESULTS)
         .role("list")
         .label("Changed files")
         .focus_group()

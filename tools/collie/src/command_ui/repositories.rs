@@ -630,6 +630,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     let dialog = repos.dialog.as_ref()?;
     let results: Rc<[Candidate]> = candidates(s, &dialog.query.text).into();
     let active = active(dialog, &results);
+    let active_key = results.get(active).map(Candidate::key);
     let count = results.len();
     let rows = if count == 0 {
         row()
@@ -683,6 +684,35 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
             .h(27.0),
         );
     }
+    let mut query = text_input(&dialog.query, font(15.0, 500.0))
+        .key(INPUT)
+        .role("searchbox")
+        .label("Go to a repo")
+        .controls(RESULTS)
+        .single_line()
+        .grow(1.0)
+        .min_w(0.0)
+        .color(color(theme::TEXT))
+        .placeholder("Repository name or absolute path…", color(theme::MUTED))
+        .on_edit(|s: &mut State| {
+            &mut s
+                .command
+                .repositories
+                .dialog
+                .as_mut()
+                .expect("Repo picker is open")
+                .query
+        })
+        .on_input_change(|s: &mut State, tx| {
+            if let Some(dialog) = &mut s.command.repositories.dialog {
+                dialog.selected = None;
+            }
+            tx.scroll_to_instant(RESULTS, 0.0, 0.0);
+        })
+        .on_input_key(input_key);
+    if let Some(active_key) = active_key {
+        query = query.active_descendant(active_key);
+    }
     let mut modal = col()
         .key("repo-picker")
         .w((width - 24.0).clamp(0.0, 610.0))
@@ -703,39 +733,15 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 .px(12.0)
                 .gap(8.0)
                 .items_center()
-                .child(
-                    text_input(&dialog.query, font(15.0, 500.0))
-                        .key(INPUT)
-                        .role("searchbox")
-                        .label("Go to a repo")
-                        .single_line()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .color(color(theme::TEXT))
-                        .placeholder("Repository name or absolute path…", color(theme::MUTED))
-                        .on_edit(|s: &mut State| {
-                            &mut s
-                                .command
-                                .repositories
-                                .dialog
-                                .as_mut()
-                                .expect("Repo picker is open")
-                                .query
-                        })
-                        .on_input_change(|s: &mut State, tx| {
-                            if let Some(dialog) = &mut s.command.repositories.dialog {
-                                dialog.selected = None;
-                            }
-                            tx.scroll_to_instant(RESULTS, 0.0, 0.0);
-                        })
-                        .on_input_key(input_key),
-                )
+                .child(query)
                 .child(chrome_button("repo-picker-close", "Close", false, close).press_on_return()),
         )
         .child(divider())
         .child(
             col()
                 .key(RESULTS)
+                .role("group")
+                .label("Repository results")
                 .w_full()
                 .h(if count == 0 {
                     58.0

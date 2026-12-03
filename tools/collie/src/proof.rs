@@ -4173,6 +4173,15 @@ fn prove_tracked_file(rt: &mut Runtime<State>, dir: &Path, block: &str) -> Resul
         highlighted(rt, &key),
         "The highlighted Git file should scroll into view"
     );
+    let tree = rt.accessibility_json();
+    let field = accessibility_node(&tree, "git-file-search-input")
+        .context("The Git inspector should expose its search field")?;
+    ensure!(
+        field["controls"] == serde_json::json!(["git-changed-files"])
+            && field["activeDescendant"] == key
+            && focused(rt, "git-file-search-input"),
+        "Git search should expose the exact highlighted change while keeping the search field focused"
+    );
     rt.key(Key::Up.into());
     step(rt);
     ensure!(highlighted(rt, "git-untracked/extra/draft-024.md"));
@@ -5248,6 +5257,18 @@ fn prove_repositories(rt: &mut Runtime<State>, dir: &Path, path: &str) -> Result
     );
     rt.paste("team fixture-worktree");
     step(rt);
+    let tree = rt.accessibility_json();
+    let field = accessibility_node(&tree, "repo-picker-input")
+        .context("The repository picker should expose its search field")?;
+    let candidate =
+        accessibility_node(&tree, &key).context("The highlighted checkout is inaccessible")?;
+    ensure!(
+        field["controls"] == serde_json::json!(["repo-picker-results"])
+            && field["activeDescendant"] == key
+            && candidate["role"] == "button"
+            && focused(rt, "repo-picker-input"),
+        "Repository search should expose a highlighted checkout and keep its pin separate from opening it"
+    );
     screenshot(rt, &dir.join("repo-picker.png"))?;
     rt.key(Key::Enter.into());
     wait(rt, |s| {
