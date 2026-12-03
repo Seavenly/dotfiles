@@ -215,6 +215,41 @@ pub(super) fn visible_controls(rt: &Runtime<State>, keys: &[&str]) -> Result<()>
     Ok(())
 }
 
+pub(super) fn accessibility_node<'a>(
+    root: &'a serde_json::Value,
+    key: &str,
+) -> Option<&'a serde_json::Value> {
+    if root["key"].as_str() == Some(key) {
+        return Some(root);
+    }
+    root["children"]
+        .as_array()?
+        .iter()
+        .find_map(|child| accessibility_node(child, key))
+}
+
+fn search_highlight(rt: &Runtime<State>, input: &str, list: &str) -> Result<Option<String>> {
+    let tree = rt.accessibility_json();
+    let field = accessibility_node(&tree, input).context("Search field is inaccessible")?;
+    ensure!(
+        focused(rt, input) && field["controls"] == serde_json::json!([list]),
+        "{input} should keep focus and name its accessible result list"
+    );
+    let active = field["activeDescendant"].as_str();
+    if let Some(active) = active {
+        let row =
+            accessibility_node(&tree, active).context("Highlighted result is inaccessible")?;
+        ensure!(
+            row["role"] == "list-box-option"
+                && row["states"]
+                    .as_array()
+                    .is_some_and(|states| states.iter().any(|state| state == "selected")),
+            "Expected the highlighted result to be an accessible selected option, got {row}"
+        );
+    }
+    Ok(active.map(str::to_owned))
+}
+
 pub(super) fn fractional_wheel_commits(rt: &mut Runtime<State>, key: &str) -> Result<u64> {
     let (x, y) = rt
         .find(key)
@@ -7968,6 +8003,11 @@ fn prove_command_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         focus(rt, "palette-query"),
         "Holding the palette shortcut dismissed the dialog"
     );
+    let first_result = search_highlight(rt, "palette-query", "palette-results")?;
+    rt.key(Key::Down.into());
+    step(rt);
+    let next_result = search_highlight(rt, "palette-query", "palette-results")?;
+    ensure!(first_result.is_some() && next_result.is_some() && first_result != next_result);
     if !rt.state.hq_expected() {
         ensure!(
             rt.find("palette-command/new-agent").is_none(),
@@ -7981,7 +8021,7 @@ fn prove_command_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.elements()
             .iter()
             .any(|node| node.text.as_deref() == Some("No matching commands"))
-            && focus(rt, "palette-query"),
+            && search_highlight(rt, "palette-query", "palette-results")?.is_none(),
         "An empty command result should retain search focus"
     );
     rt.key(Key::Escape.into());
@@ -8376,6 +8416,11 @@ fn prove_finder(
         focused(rt, "finder-input"),
         "Find shortcut did not focus search"
     );
+    let first_result = search_highlight(rt, "finder-input", "finder-results")?;
+    rt.key(Key::Down.into());
+    step(rt);
+    let next_result = search_highlight(rt, "finder-input", "finder-results")?;
+    ensure!(first_result.is_some() && next_result.is_some() && first_result != next_result);
     let query_frame = rt
         .presented("finder-input")
         .context("Finder search field")?
@@ -8390,8 +8435,10 @@ fn prove_finder(
         "Finder rendered a result for text that matches no terminal"
     );
     ensure!(
-        rt.presented("finder-input")
-            .is_some_and(|(frame, _)| frame == query_frame),
+        search_highlight(rt, "finder-input", "finder-results")?.is_none()
+            && rt
+                .presented("finder-input")
+                .is_some_and(|(frame, _)| frame == query_frame),
         "The Finder field should keep its position when there are no matches"
     );
     rt.key(Key::Escape.into());
@@ -15075,7 +15122,7 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Opening the toast selected the wrong PR"
     );
     tap(rt, "review-back")?;
-    tap(rt, "hide-toasts")?;
+    return_on(rt, "hide-toasts")?;
     ensure!(
         rt.find("notification-toasts").is_none()
             && rt

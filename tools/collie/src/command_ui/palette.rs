@@ -1198,29 +1198,30 @@ fn result(
 
 pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     let palette = s.command.palette.as_ref()?;
-    let search = row().w_full().h(44.0).px(14.0).items_center().child(
-        text_input(&palette.query, font(15.0, 500.0))
-            .key(INPUT)
-            .role("searchbox")
-            .label("Search commands")
-            .single_line()
-            .h(22.0)
-            .w_full()
-            .color(color(theme::TEXT))
-            .placeholder("Search commands…", color(theme::MUTED))
-            .on_edit(|s: &mut State| {
-                &mut s.command.palette.as_mut().expect("palette is open").query
-            })
-            .on_input_key(input_key)
-            .on_input_change(|s: &mut State, tx| {
-                if let Some(palette) = &mut s.command.palette {
-                    palette.active = None;
-                }
-                tx.scroll_to_instant(RESULTS, 0.0, 0.0);
-            }),
-    );
     let options = matches(s, palette);
     let active = palette.index(&options);
+    let mut query = text_input(&palette.query, font(15.0, 500.0))
+        .key(INPUT)
+        .role("searchbox")
+        .label("Search commands")
+        .controls(RESULTS)
+        .single_line()
+        .h(22.0)
+        .w_full()
+        .color(color(theme::TEXT))
+        .placeholder("Search commands…", color(theme::MUTED))
+        .on_edit(|s: &mut State| &mut s.command.palette.as_mut().expect("palette is open").query)
+        .on_input_key(input_key)
+        .on_input_change(|s: &mut State, tx| {
+            if let Some(palette) = &mut s.command.palette {
+                palette.active = None;
+            }
+            tx.scroll_to_instant(RESULTS, 0.0, 0.0);
+        });
+    if let Some(active) = active {
+        query = query.active_descendant(result_key(options[active].id));
+    }
+    let search = row().w_full().h(44.0).px(14.0).items_center().child(query);
     let origin_changed = !palette.visit.matches_view(s);
     let rows = ((height - if origin_changed { 224.0 } else { 188.0 }) / ROW_HEIGHT).clamp(3.0, 8.0)
         as usize;

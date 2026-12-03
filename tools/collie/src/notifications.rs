@@ -188,6 +188,7 @@ fn toast(s: &State, event: &Notification) -> El {
             chrome_button(&format!("toast-dismiss/{id}"), "×", false, move |s, tx| {
                 s.dismiss_notification(Some(&id), tx);
             })
+            .press_on_return()
             .w(24.0)
             .h(24.0)
             .px(0.0)
@@ -217,12 +218,12 @@ pub(super) fn toasts(s: &State) -> Option<El> {
             .gap(8.0)
             .pin(None, None, Some(22.0), Some(22.0));
     if !s.toast_ids.is_empty() {
-        stack = stack.child(row().w_full().justify_end().child(chrome_button(
-            "hide-toasts",
-            "Hide toasts",
-            false,
-            |s, _| hide_toasts(s),
-        )));
+        stack = stack.child(
+            row().w_full().justify_end().child(
+                chrome_button("hide-toasts", "Hide toasts", false, |s, _| hide_toasts(s))
+                    .press_on_return(),
+            ),
+        );
     }
     stack = stack.children(archive::card(s)).children(today);
     for event in s

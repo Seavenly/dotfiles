@@ -555,11 +555,12 @@ impl ResultRow {
             accessible.push_str(&format!(" · {note}"));
         }
         row()
-            .role("button")
+            .role("option")
             .label(&accessible)
             .help(&accessible)
             .focusable(true)
             .focus_selected(active)
+            .press_on_return()
             .h(RESULT_HEIGHT)
             .w_full()
             .px(9.0)
@@ -713,6 +714,29 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 .virtual_rows_version(row_version),
         );
     }
+    let mut query = text_input(&finder.query, font(15.0, 500.0))
+        .key(INPUT)
+        .role("searchbox")
+        .label("Search open tasks and archived sessions")
+        .controls(RESULTS)
+        .single_line()
+        .grow(1.0)
+        .min_w(0.0)
+        .color(color(theme::TEXT))
+        .placeholder("Task, space, folder, or wait note…", color(theme::MUTED))
+        .on_edit(|s: &mut State| &mut s.command.finder.as_mut().expect("finder is open").query)
+        .on_input_change(|s: &mut State, tx| {
+            if let Some(finder) = &mut s.command.finder {
+                finder.selected = None;
+                finder.archive_search.submit_when_ready = false;
+                finder.archive_search.sync(&s.archive, &finder.query.text);
+            }
+            tx.scroll_to_instant(RESULTS, 0.0, 0.0);
+        })
+        .on_input_key(input_key);
+    if let Some(&active) = options.get(active) {
+        query = query.active_descendant(active.key());
+    }
     let dialog = col()
         .key("terminal-finder")
         .w(dialog_width)
@@ -729,35 +753,15 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 .items_center()
                 .gap(8.0)
                 .child(search_icon().a11y_hidden())
-                .child(
-                    text_input(&finder.query, font(15.0, 500.0))
-                        .key(INPUT)
-                        .role("searchbox")
-                        .label("Search open tasks and archived sessions")
-                        .single_line()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .color(color(theme::TEXT))
-                        .placeholder("Task, space, folder, or wait note…", color(theme::MUTED))
-                        .on_edit(|s: &mut State| {
-                            &mut s.command.finder.as_mut().expect("finder is open").query
-                        })
-                        .on_input_change(|s: &mut State, tx| {
-                            if let Some(finder) = &mut s.command.finder {
-                                finder.selected = None;
-                                finder.archive_search.submit_when_ready = false;
-                                finder.archive_search.sync(&s.archive, &finder.query.text);
-                            }
-                            tx.scroll_to_instant(RESULTS, 0.0, 0.0);
-                        })
-                        .on_input_key(input_key),
-                )
+                .child(query)
                 .child(chrome_button("finder-close", "Close", false, cancel).press_on_return()),
         )
         .child(divider())
         .child(
             col()
                 .key(RESULTS)
+                .role("listbox")
+                .label("Matching tasks")
                 .w_full()
                 .h(result_height)
                 .scroll(ScrollSpec {
