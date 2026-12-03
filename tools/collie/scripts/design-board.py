@@ -68,7 +68,7 @@ CURRENT = [
         ("ask-error.png", "A paste that needs a retry", "The short editor keeps the source, note, error and actions visible. The draft still has its full context for copying or retrying.", "494:416:8:7"),
         ("paste-wait.png", "A paste in progress", "The footer shows the paste in progress and keeps every action in place until Rex responds.", "494:325:8:52"),
         ("paste-ready.png", "Ready in the linked terminal", "The receiving terminal shows when the prompt is ready for a final Return.", "418:84:622:504"),
-        ("agent-questions.png", "A question from the linked agent", "The compact preview gives the recommended choice. Escape closes Details before closing the questions pane.", "301:153:738:485"),
+        ("agent-questions.png", "A question from the linked agent", "The compact preview gives the recommended choice. Keyboard focus enters the reading pane so paging leaves the patch and terminal in place.", "301:153:738:485"),
         ("review-threads.png", "Discussion and source", "The author and the exact patch link share one line. The thread text has the width of the pane.", "696:245:337:383"),
         ("drafts.png", "Filtered review drafts", "Source and Edit stay beside the selected draft. Filter and scope belong in the header.", "602:204:219:218"),
         ("draft-actions.png", "Draft action scopes", "More separates actions on the selected draft from actions on the review. Deleting a filtered set asks for the exact count.", "602:314:219:163"),
@@ -244,7 +244,7 @@ def capture_current(binary, destination):
             "patch-picker.png": "report-patch-linked-files-narrow.png",
         }),
         ("review", ".", {"COLLIE_TEST_REVIEW_QUESTION_PANE": "1"}, {
-            "agent-questions.png": "questions-visible.png",
+            "agent-questions.png": "questions-keyboard-focus.png",
         }),
         ("review", ".", {"COLLIE_TEST_REVIEW_CALM": "1"}, {
             "review-threads.png": "review-overview-laptop-125.png",

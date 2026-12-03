@@ -19,7 +19,9 @@ mod focus;
 mod labels;
 mod local;
 mod local_comments;
-pub(crate) use focus::next as focus_next;
+pub(crate) use focus::{
+    next as focus_next, owns_questions as question_focus, sync_questions as sync_question_focus,
+};
 mod overview;
 mod patch_stream;
 pub(crate) mod patch_toolbar;
@@ -3498,6 +3500,11 @@ fn questions_toggle(s: &State, compact: bool) -> Option<El> {
     };
     let verb = if open { "Hide" } else { "Show" };
     let description = format!("{verb} agent questions ({count})");
+    let help = if open {
+        description.clone()
+    } else {
+        "Open questions and read with Page Up and Page Down".into()
+    };
     Some(
         chrome_button(agent::QUESTIONS_TOGGLE, &title, open, |s, tx| {
             s.toggle_review_questions(tx);
@@ -3505,7 +3512,7 @@ fn questions_toggle(s: &State, compact: bool) -> Option<El> {
         .press_on_return()
         .h(27.0)
         .label(&description)
-        .help(description)
+        .help(help)
         .shortcut_hint("q in diff")
         .expanded(open),
     )
@@ -3525,6 +3532,9 @@ impl State {
             if visible && !self.review.show_agent {
                 self.review.show_agent = true;
                 self.sync_review_previews();
+            }
+            if visible && tx.by_keys() {
+                tx.focus_when_shown(anchor_marks::QUESTION_LIST, true);
             }
             tx.announce(
                 if visible {
@@ -3666,6 +3676,10 @@ fn questions(s: &State) -> Option<El> {
             .child(
                 col()
                     .key(anchor_marks::QUESTION_LIST)
+                    .role("region")
+                    .label("Read agent questions")
+                    .focusable(true)
+                    .focus_ring(1.0, -1.0, color(theme::PANE_FOCUS))
                     .grow(1.0)
                     .min_h(0.0)
                     .scroll(ScrollSpec {

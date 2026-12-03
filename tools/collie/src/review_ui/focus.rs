@@ -17,7 +17,9 @@ impl Pane {
         match self {
             Self::Queue => queue::owns_focus(key),
             Self::Agent => {
-                agent::owns_focus(key) || key.starts_with("terminal-scrollback/review-agent/")
+                agent::owns_focus(key)
+                    || owns_questions(key)
+                    || key.starts_with("terminal-scrollback/review-agent/")
             }
             Self::Overview => {
                 matches!(
@@ -59,6 +61,48 @@ impl Pane {
             }
         }
     }
+}
+
+pub(crate) fn owns_questions(key: &str) -> bool {
+    key == super::anchor_marks::QUESTION_LIST
+        || key.starts_with("review-ask/")
+        || key.starts_with("review-question/")
+        || key.starts_with("review-question-details/")
+}
+
+pub(crate) fn sync_questions(s: &mut State, tx: &mut Tx) {
+    let Some(focused) = tx.focused().filter(|key| owns_questions(key)) else {
+        return;
+    };
+    if super::review_questions(s).next().is_some() {
+        if let Some((action, id)) = focused.split_once('/')
+            && !super::review_questions(s).any(|question| {
+                question.id == id
+                    && match action {
+                        "review-question" => question.review.is_some(),
+                        "review-question-details" => question.details.is_some(),
+                        _ => true,
+                    }
+            })
+        {
+            s.review.expanded_question = None;
+            tx.focus_when_shown(super::anchor_marks::QUESTION_LIST, tx.focus_visible());
+        }
+        return;
+    }
+
+    s.review.expanded_question = None;
+    #[cfg(target_os = "macos")]
+    if s.html.in_review() {
+        crate::local_html::focus_returned_report(s, tx);
+        return;
+    }
+    let fallback = if matches!(s.review.detail, Detail::Diff(_)) {
+        s.review.patch_keyboard_target()
+    } else {
+        "review-queue-toggle"
+    };
+    tx.focus_when_shown(fallback, tx.focus_visible());
 }
 
 pub(crate) fn next(s: &mut State, tx: &mut Tx) -> bool {

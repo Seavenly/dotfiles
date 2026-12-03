@@ -12663,6 +12663,62 @@ fn prove_question_pane(rt: &mut Runtime<State>, dir: &Path, question: &str) -> R
         "Collapsing questions should free terminal width while keeping the exact companion"
     );
     screenshot(rt, &dir.join("questions-hidden.png"))?;
+    crate::proof::return_on(rt, super::agent::QUESTIONS_TOGGLE)?;
+    let list = super::anchor_marks::QUESTION_LIST;
+    ensure!(
+        crate::proof::focused(rt, list),
+        "Opening Questions by keyboard should focus its reading viewport"
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.find("review-agent-questions").is_none()
+            && crate::proof::focused(rt, super::agent::QUESTIONS_TOGGLE),
+        "Escape from the reading viewport should restore the Questions toggle"
+    );
+    rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+    rt.key(Key::Text("q".into()).into());
+    step(rt);
+    ensure!(
+        crate::proof::focused(rt, list) && rt.state.review_agent_route() == Some(&route),
+        "Q from the patch should focus the questions for the same agent"
+    );
+    screenshot(rt, &dir.join("questions-keyboard-focus.png"))?;
+    rt.key(app_chord('/'));
+    step(rt);
+    ensure!(
+        crate::proof::focused(rt, "shortcut-filter")
+            && rt.elements().iter().any(|node| {
+                node.text.as_deref() == Some("Read more of the question") && node.visible[3] > 0.0
+            }),
+        "Questions should have paging shortcuts in the contextual reference"
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(crate::proof::focused(rt, list));
+    let cycle = app_chord('\\');
+    rt.key(cycle.clone());
+    step(rt);
+    ensure!(
+        rt.elements().iter().any(|node| {
+            node.focused && node.key.as_deref().is_some_and(super::queue::owns_focus)
+        }) && !crate::proof::focused(rt, &input),
+        "Cycling out of Questions should go to the visible queue without focusing the terminal"
+    );
+    tap(rt, "review-queue-toggle")?;
+    rt.update(|_, tx| tx.focus(list, true));
+    step(rt);
+    rt.key(cycle);
+    step(rt);
+    ensure!(
+        crate::proof::focused(rt, super::diff::SCROLL),
+        "Cycling out of Questions without the queue should return to the patch"
+    );
+    tap(rt, "review-queue-toggle")?;
+    rt.update(|_, tx| tx.focus(list, true));
+    step(rt);
+    rt.key(Key::Escape.into());
+    step(rt);
     tap(rt, &input)?;
     rt.paste("REVIEW_INPUT_WITH_HIDDEN_QUESTIONS");
     rt.key(Key::Enter.into());
@@ -12697,6 +12753,49 @@ fn prove_question_pane(rt: &mut Runtime<State>, dir: &Path, question: &str) -> R
     );
     crate::proof::return_on(rt, &details)?;
     ensure!(rt.state.review.expanded_question.as_deref() == Some(question));
+    let terminal_before = rt.state.snapshot.review.agent.clone();
+    let input_before = rt.state.terminal_interaction_revision;
+    let recommendation = format!("question-option/{question}/0/1");
+    let position = |rt: &Runtime<State>| -> Result<f32> {
+        rt.elements()
+            .iter()
+            .find(|node| node.key.as_deref() == Some(&recommendation))
+            .map(|node| node.rect[1])
+            .context("The expanded recommendation is missing")
+    };
+    let start = position(rt)?;
+    rt.key(Key::PageDown.into());
+    for _ in 0..6 {
+        step(rt);
+    }
+    ensure!(
+        position(rt)? < start - 12.0 && crate::proof::focused(rt, &details),
+        "PageDown should read the rest of the question while holding focus on Details"
+    );
+    rt.key(Key::End.into());
+    for _ in 0..6 {
+        step(rt);
+    }
+    crate::proof::visible_controls(rt, &[&recommendation])?;
+    ensure!(
+        (rt.state.review.file, rt.state.review.highlight) == reading
+            && rt.state.review_agent_route() == Some(&route),
+        "Reading the question should leave the patch and its terminal in place"
+    );
+    screenshot(rt, &dir.join("questions-keyboard-end.png"))?;
+    rt.key(Key::Home.into());
+    for _ in 0..6 {
+        step(rt);
+    }
+    ensure!(
+        (position(rt)? - start).abs() <= 1.0 && crate::proof::focused(rt, &details),
+        "Home should return to the start of the question and keep keyboard focus"
+    );
+    ensure!(
+        rt.state.snapshot.review.agent == terminal_before
+            && rt.state.terminal_interaction_revision == input_before,
+        "Page keys in Questions should leave the terminal frame, cursor and scrollback unchanged"
+    );
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(
@@ -12719,8 +12818,24 @@ fn prove_question_pane(rt: &mut Runtime<State>, dir: &Path, question: &str) -> R
             && rt.state.review_agent_route() == Some(&route),
         "Escape from questions should return to its toggle without changing the patch or agent"
     );
+    crate::proof::return_on(rt, super::agent::QUESTIONS_TOGGLE)?;
+    let attention = rt.state.attention.clone();
+    let mut resolved = attention.clone();
+    resolved.questions.clear();
+    rt.update(|s, tx| s.update_attention(resolved, tx));
+    step(rt);
+    ensure!(
+        rt.find("review-agent-questions").is_none()
+            && crate::proof::focused(rt, super::diff::SCROLL)
+            && !crate::proof::focused(rt, &input)
+            && (rt.state.review.file, rt.state.review.highlight) == reading,
+        "When the last question disappears, the keyboard should return to the same patch"
+    );
+    rt.update(|s, tx| s.update_attention(attention, tx));
+    step(rt);
+    crate::proof::return_on(rt, super::agent::QUESTIONS_TOGGLE)?;
     println!(
-        "PASS Review questions preserve the linked patch and terminal through details, Escape and reopening"
+        "PASS Review questions keep keyboard paging, focus cycling and disappearance in the exact patch and linked agent"
     );
     Ok(())
 }

@@ -337,6 +337,19 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
         return ("Today", rows);
     }
     if s.review.open {
+        if crate::review_ui::question_focus(origin) {
+            return (
+                "Review · Agent questions",
+                vec![
+                    shortcut("Read more of the question", "Page Up · Page Down"),
+                    shortcut("Jump to the start or end of the questions", "Home · End"),
+                    shortcut("Move between question actions", "Tab · Shift-Tab"),
+                    shortcut("Open the focused action", "Return"),
+                    shortcut("Close details or return to the Questions toggle", "Esc"),
+                    focus(),
+                ],
+            );
+        }
         if origin == "review-tuicr-input" || origin.starts_with("review-agent-terminal/") {
             let mut rows = vec![
                 find(),

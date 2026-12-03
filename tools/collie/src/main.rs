@@ -1428,6 +1428,7 @@ impl State {
         }
         self.attention_loaded = true;
         self.attention = attention;
+        review_ui::sync_question_focus(self, tx);
     }
 
     fn hq_expected(&self) -> bool {
