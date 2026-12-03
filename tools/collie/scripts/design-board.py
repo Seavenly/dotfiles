@@ -55,12 +55,14 @@ CURRENT = [
         ("terminal-tabs.png", "Terminal selection", "The active tab stays selected under the pointer. The task rail keeps the active shell visible while a different agent needs attention.", "508:179:2:42"),
         ("git-find.png", "Inspector search", "Find leaves room for the matching files. Escape restores the Git toolbar and returns focus to Find.", "260:328:780:48"),
         ("approval.png", "A pending approval", "The agent and request stay visible above the actions. Moving keyboard focus leaves the neighboring requests in place.", "260:284:780:48"),
+        ("empty-command.png", "An empty workspace", "A terminal-only profile offers one main action after Rex confirms the space list. If a space survives, the action opens a shell there.", "330:188:464:238"),
     ]),
     ("Review", None, [
         ("patch-options.png", "Patch options", "Go to file and Find in patch are one step away. Other actions open in the same menu, and Search covers every group.", "416:351:621:44"),
         ("linked-patch.png", "Linked excerpt", "The report link opens the related files and hunks. A slim edge marks the exact change.", "660:221:3:88"),
         ("ask.png", "Question with exact context", "The editor names the file, side, line and recipient. Prepare for agent places the draft in the linked terminal for a final Return.", "550:336:5:142"),
         ("agent-questions.png", "A question from the linked agent", "The compact preview gives the recommended choice. Escape closes Details before closing the questions pane.", "301:153:738:485"),
+        ("review-threads.png", "Discussion and source", "The author and the exact patch link share one line. The thread text has the width of the pane.", "696:245:337:383"),
         ("drafts.png", "Filtered review drafts", "Source and Edit stay beside the selected draft. Filter and scope belong in the header.", "602:204:219:218"),
         ("draft-actions.png", "Draft action scopes", "More separates actions on the selected draft from actions on the review. Deleting a filtered set asks for the exact count.", "602:314:219:163"),
     ]),
@@ -190,6 +192,9 @@ def capture_current(binary, destination):
         ("terminal-exit", "--workspace", {}, {
             "terminal-tabs.png": "artifacts/terminal-workspace/terminal-tab-selected-hover.png",
         }),
+        ("terminal-exit", "--first-space", {}, {
+            "empty-command.png": "artifacts/terminal-first-space/command-empty-125.png",
+        }),
         ("git-inspector", ".", {}, {
             "git-find.png": "command-git-search-125.png",
             "close.png": "command-close-assessment-125.png",
@@ -212,6 +217,9 @@ def capture_current(binary, destination):
         }),
         ("review", ".", {"COLLIE_TEST_REVIEW_QUESTION_PANE": "1"}, {
             "agent-questions.png": "questions-visible.png",
+        }),
+        ("review", ".", {"COLLIE_TEST_REVIEW_CALM": "1"}, {
+            "review-threads.png": "review-overview-laptop-125.png",
         }),
         ("review", ".", {"COLLIE_TEST_REVIEW_DRAFTS": "1"}, {
             "drafts.png": "review-drafts-filter-laptop-125.png",

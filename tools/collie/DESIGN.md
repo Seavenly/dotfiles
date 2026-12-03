@@ -33,7 +33,7 @@ Cycle panes from the surface that owns the focused control. Terminal Find and it
 
 In a compact Command inspector, keep the branch visible while Git Find uses the toolbar's space for matches. Returning from a patch restores its search. Show an expanded approval's actions below the request and keep adjacent requests still under hover and focus.
 
-Wait for Rex's catalog before showing an empty workspace. In a terminal-only profile, give the empty terminal one primary action. Open a shell in the only existing space, or create a space when the user needs one. Keep separate connection errors beside the connection controls and preserve cached space positions during recovery.
+Wait for Rex's catalog before showing an empty workspace. In a terminal-only profile, give the empty terminal one primary action. Open a shell in the only existing space, or create a space when the user needs one. Keep one connection error visible while Rex is offline and preserve cached space positions during recovery.
 
 In Today, show the latest inbox update with one control for opening the dated history. On short windows the default split leaves more room for triage and keeps Brief readable. A saved split takes priority, and selecting an item leaves the divider in place.
 
@@ -88,10 +88,12 @@ Use `--current` for the current component board, with these capture names.
 | `terminal-tabs.png` | Command workspace `terminal-tab-selected-hover.png` |
 | `git-find.png` | Git inspector `command-git-search-125.png` |
 | `approval.png` | Command approvals `command-compact-requests-125.png` |
+| `empty-command.png` | Terminal first space `command-empty-125.png` |
 | `patch-options.png` | Review at laptop scale `review-laptop-125-options-keyboard.png` |
 | `linked-patch.png` | Review linked report routes `patch-theme-moon.png` |
 | `ask.png` | Review linked report routes `review-ask-narrow-125.png` |
 | `agent-questions.png` | Review questions pane `questions-visible.png` |
+| `review-threads.png` | Review overview `review-overview-laptop-125.png` |
 | `drafts.png` | Review drafts `review-drafts-filter-laptop-125.png` |
 | `draft-actions.png` | Review drafts `review-drafts-actions-laptop-125.png` |
 | `triage.png` | Today `today-keyboard-focused-item.png` |
