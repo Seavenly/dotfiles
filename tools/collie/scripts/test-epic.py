@@ -483,6 +483,11 @@ host["main"]()
             VALUES (?, ?, ?, ?, ?, ?, ?)
         """, ("ad" * 16, "db" * 16, session, block, "epic-older-request", "Check the prior branch name.",
               int(time.time()) - 300))
+        db.execute("""
+            INSERT INTO questions (id,agent,session,block,event_key,body,created)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, ("ac" * 16, "db" * 16, session, block, "epic-middle-request", "Confirm the compatibility check.",
+              int(time.time()) - 150))
 
     def get(path, authenticated=True):
         headers = {"Authorization": "Bearer " + token} if authenticated else {}

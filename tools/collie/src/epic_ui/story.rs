@@ -254,7 +254,7 @@ fn driver_question(question: &Question, earlier: &[&Question], agent: &str) -> E
             let count = earlier.len() + 1;
             chrome_button(
                 "epic-open-older-request",
-                &format!("{count} requests"),
+                &format!("Oldest of {count}"),
                 false,
                 move |s, tx| s.open_holder_question(&agent, &id, tx),
             )

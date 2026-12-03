@@ -82,7 +82,7 @@ Drafts puts scope and filtering in the header. The footer keeps the exact source
 
 In Review discussions, keep the author and source link on the same line when space allows. State how many threads are loaded when only some are available so expanding the list has a clear scope.
 
-Epic uses its progress bar for completed stories and keeps actionable counts beside it. Card states and the dependency legend explain the graph. Story details put pull request evidence and any open question from the Epic driver before file shortcuts.
+Epic uses its progress bar for completed stories and keeps actionable counts beside it. Card states and the dependency legend explain the graph. Story details put pull request evidence and any open question from the Epic driver before file shortcuts. When there are multiple requests, the shortcut names the oldest request it will open and shows the total.
 
 ## Baseline and audit
 

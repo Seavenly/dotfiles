@@ -1289,6 +1289,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "epic-story/EPIC-5")?;
     let question = "be".repeat(16);
     let older = "ad".repeat(16);
+    let middle = "ac".repeat(16);
     let request = format!("epic-open-request/{question}");
     let card = format!("question-card/{question}");
     let provider = std::env::var("COLLIE_EPIC_HOLDER_PROVIDER").unwrap_or_else(|_| "claude".into());
@@ -1327,6 +1328,15 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     crate::proof::laptop_scale(rt, true);
     let older_request = "epic-open-older-request";
     crate::proof::visible_controls(rt, &[&request, older_request])?;
+    ensure!(
+        rt.elements().iter().any(|node| {
+            node.key.as_deref() == Some(older_request)
+                && node.label.as_deref() == Some("Open the oldest of 3 driver requests in Command")
+        }) && rt.elements().iter().any(|node| {
+            node.text.as_deref() == Some("Oldest of 3") && node.visible[3] >= node.rect[3] - 1.0
+        }),
+        "The compact shortcut should identify the oldest request and show the total"
+    );
     screenshot(rt, &dir.join("epic-laptop-request-125.png"))?;
     tap(rt, &request)?;
     wait(rt, |s| {
@@ -1337,7 +1347,8 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .iter()
             .any(|node| node.focused && node.key.as_deref() == Some(&card))
             && rt.find(&format!("question-resolve/{question}")).is_some()
-            && rt.find(&format!("question-resolve/{older}")).is_none(),
+            && rt.find(&format!("question-resolve/{older}")).is_none()
+            && rt.find(&format!("question-resolve/{middle}")).is_none(),
         "The story request should open the linked terminal and focus only that request in Activity"
     );
     screenshot(rt, &dir.join("epic-request-in-command-125.png"))?;
@@ -1375,8 +1386,9 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 .elements()
                 .iter()
                 .any(|node| { node.focused && node.key.as_deref() == Some(&older_card) })
-            && rt.find(&format!("question-resolve/{older}")).is_some(),
-        "The request count should open the oldest exact request in Command"
+            && rt.find(&format!("question-resolve/{older}")).is_some()
+            && rt.find(&format!("question-resolve/{middle}")).is_none(),
+        "Oldest of 3 should open the oldest exact request in Command"
     );
     crate::proof::laptop_scale(rt, false);
     println!(
