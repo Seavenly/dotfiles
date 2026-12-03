@@ -542,6 +542,22 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
             ),
         ]);
     }
+    if s.review.open && !s.show_notifications && visit.matches_workspace(s) {
+        commands.push(command(
+            "review-queue-pane",
+            crate::review_ui::queue_action(s),
+            "review queue sidebar panel",
+            crate::review_ui::toggle_queue,
+        ));
+        if let Some(title) = crate::review_ui::agent_action(s) {
+            commands.push(command(
+                "review-agent-pane",
+                title,
+                "review linked companion terminal panel",
+                crate::review_ui::toggle_agent,
+            ));
+        }
+    }
     #[cfg(target_os = "macos")]
     if !s.show_notifications
         && visit.matches_workspace(s)

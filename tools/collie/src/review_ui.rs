@@ -3931,50 +3931,78 @@ pub(crate) fn focus_queue(s: &mut State, tx: &mut Tx) {
     queue::focus(s, tx);
 }
 
+pub(crate) fn queue_action(s: &State) -> &'static str {
+    if s.review.queue_visible() {
+        "Hide Review queue"
+    } else {
+        "Show Review queue"
+    }
+}
+
+pub(crate) fn agent_action(s: &State) -> Option<&'static str> {
+    if s.review.is_local_diff() && s.review_companions().is_empty() {
+        return None;
+    }
+    Some(if s.review.show_agent {
+        "Hide Review agent"
+    } else {
+        "Show Review agent"
+    })
+}
+
+pub(crate) fn toggle_queue(s: &mut State, tx: &mut Tx) {
+    let visible = !s.review.queue_visible();
+    set_queue_visible(s, visible);
+    if visible {
+        queue::reveal_selected(s, tx);
+    } else if tx.focused().is_some_and(queue::owns_focus) {
+        tx.focus_when_shown("review-queue-toggle", tx.focus_visible());
+    }
+}
+
+pub(crate) fn toggle_agent(s: &mut State, tx: &mut Tx) {
+    let owns_focus = tx.focused().is_some_and(|key| {
+        let key = crate::terminal::search::focus_origin(s, key).unwrap_or(key);
+        focus::agent_owns_focus(key)
+            || matches!(
+                key,
+                "resize-review-companion" | "resize-review-native-agent" | "resize-review-tuicr"
+            )
+    });
+    let visible = !s.review.show_agent;
+    s.review.show_agent = visible;
+    crate::command_ui::CommandView::save_review_agent_visibility(s, visible);
+    s.review.show_agent_picker = false;
+    s.review.companion_size.cancel();
+    s.review.agent_split.cancel();
+    s.review.tuicr_split.cancel();
+    s.sync_review_previews();
+    if !visible && owns_focus {
+        tx.focus_when_shown("review-agent-toggle", tx.focus_visible());
+    }
+}
+
 pub fn toolbar(s: &State, header: El) -> El {
     if !s.review.open {
         return header;
     }
     let queue_visible = s.review.queue_visible();
-    let queue = chrome_button("review-queue-toggle", "", false, |s, tx| {
-        let visible = !s.review.queue_visible();
-        set_queue_visible(s, visible);
-        if visible {
-            queue::reveal_selected(s, tx);
-        }
-    })
-    .press_on_return()
-    .label(if queue_visible {
-        "Hide Review queue"
-    } else {
-        "Show Review queue"
-    })
-    .help("Toggle Review queue visibility")
-    .expanded(queue_visible);
-    let header = header.child(crate::command_ui::panel_icon(queue, true, queue_visible));
-    if s.review.is_local_diff() && s.review_companions().is_empty() {
-        header
-    } else {
-        let agent_visible = s.review.show_agent;
-        let agent = chrome_button("review-agent-toggle", "", false, |s, _| {
-            s.review.show_agent = !s.review.show_agent;
-            let visible = s.review.show_agent;
-            crate::command_ui::CommandView::save_review_agent_visibility(s, visible);
-            s.review.show_agent_picker = false;
-            s.review.companion_size.cancel();
-            s.review.agent_split.cancel();
-            s.review.tuicr_split.cancel();
-            s.sync_review_previews();
-        })
+    let queue = chrome_button("review-queue-toggle", "", false, toggle_queue)
         .press_on_return()
-        .label(if agent_visible {
-            "Hide Review agent"
-        } else {
-            "Show Review agent"
-        })
-        .help("Toggle Review agent visibility")
-        .expanded(agent_visible);
+        .label(queue_action(s))
+        .help("Toggle Review queue visibility")
+        .expanded(queue_visible);
+    let header = header.child(crate::command_ui::panel_icon(queue, true, queue_visible));
+    if let Some(label) = agent_action(s) {
+        let agent_visible = s.review.show_agent;
+        let agent = chrome_button("review-agent-toggle", "", false, toggle_agent)
+            .press_on_return()
+            .label(label)
+            .help("Toggle Review agent visibility")
+            .expanded(agent_visible);
         header.child(crate::command_ui::panel_icon(agent, false, agent_visible))
+    } else {
+        header
     }
 }
 

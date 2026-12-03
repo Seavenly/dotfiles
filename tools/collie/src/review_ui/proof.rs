@@ -12778,6 +12778,54 @@ fn prove_queue_hints(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         ensure!(rt.state.review.selection_key() == Some("sample/alpha#1"));
     }
     println!("PASS Review palette opens both patch navigation tools on the selected PR");
+    let panel_command = |rt: &mut Runtime<State>, query: &str, key: &str| -> Result<()> {
+        rt.key(crate::proof::palette_chord());
+        step(rt);
+        rt.paste(query);
+        step(rt);
+        ensure!(
+            rt.find(key).is_some(),
+            "Missing visible palette action {query}"
+        );
+        rt.key(Key::Enter.into());
+        step(rt);
+        Ok(())
+    };
+    let reading = (rt.state.review.file, rt.state.review.highlight);
+    let selected = rt.state.review.selection_key().map(str::to_owned);
+    let input_revision = rt.state.terminal_interaction_revision;
+    tap_review_search(rt)?;
+    panel_command(rt, "Hide Review queue", "palette-command/review-queue-pane")?;
+    wait(rt, |s| !s.review.queue_visible())?;
+    ensure!(crate::proof::focused(rt, "review-queue-toggle"));
+    panel_command(rt, "Show Review queue", "palette-command/review-queue-pane")?;
+    wait(rt, |s| {
+        s.review.queue_visible() && s.review_agent_route().is_some()
+    })?;
+    let target = rt
+        .state
+        .review_agent_route()
+        .context("Linked Review agent")?
+        .clone();
+    let input = super::agent::input_key(&target);
+    rt.update(|_, tx| tx.focus_when_shown(&input, true));
+    step(rt);
+    panel_command(rt, "Hide Review agent", "palette-command/review-agent-pane")?;
+    wait(rt, |s| !s.review.show_agent)?;
+    ensure!(crate::proof::focused(rt, "review-agent-toggle") && rt.find(&input).is_none());
+    panel_command(rt, "Show Review agent", "palette-command/review-agent-pane")?;
+    wait(rt, |s| {
+        s.review_agent_route()
+            .is_some_and(|route| route.target == target.target)
+    })?;
+    ensure!(
+        crate::proof::focused(rt, "review-agent-toggle")
+            && rt.state.review.selection_key() == selected.as_deref()
+            && (rt.state.review.file, rt.state.review.highlight) == reading
+            && rt.state.terminal_interaction_revision == input_revision,
+        "Toggling Review panes from the palette should keep the reading position and exact agent"
+    );
+    println!("PASS Review palette toggles both panes with the exact patch and terminal preserved");
     for (trigger, item, menu) in [
         ("review-scope", "review-filter/team", "review-scope-options"),
         (

@@ -16,11 +16,7 @@ impl Pane {
     fn owns(self, key: &str, tx: &Tx) -> bool {
         match self {
             Self::Queue => queue::owns_focus(key),
-            Self::Agent => {
-                agent::owns_focus(key)
-                    || super::questions::owns_focus(key)
-                    || key.starts_with("terminal-scrollback/review-agent/")
-            }
+            Self::Agent => agent_owns_focus(key),
             Self::Overview => {
                 matches!(
                     key,
@@ -61,6 +57,12 @@ impl Pane {
             }
         }
     }
+}
+
+pub(super) fn agent_owns_focus(key: &str) -> bool {
+    agent::owns_focus(key)
+        || super::questions::owns_focus(key)
+        || key.starts_with("terminal-scrollback/review-agent/")
 }
 
 pub(crate) fn next(s: &mut State, tx: &mut Tx) -> bool {
