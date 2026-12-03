@@ -1680,6 +1680,45 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
     if let Some(date) = item.strip_prefix("copy:") {
         return prove_copy(rt, date);
     }
+    if let Some(more) = item.strip_prefix("complete:") {
+        let more: usize = more.parse().context("Completed Today backlog count")?;
+        tap(rt, "show-today")?;
+        wait(rt, |s| {
+            s.today
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.triage.as_ref())
+                .is_some_and(|triage| {
+                    triage.items.is_empty()
+                        && triage.brief.is_empty()
+                        && triage.had_items
+                        && triage.more == more
+                })
+        })?;
+        crate::proof::laptop_scale(rt, true);
+        let remainder = if more == 1 {
+            "item remains"
+        } else {
+            "items remain"
+        };
+        let message = format!("Today's list is complete. {more} {remainder} in the inbox.");
+        screenshot(rt, &dir.join("today-finished-inbox-backlog-125.png"))?;
+        ensure!(
+            rt.elements().iter().any(|node| {
+                node.text.as_deref() == Some(&message) && node.visible[3] >= node.rect[3] - 1.0
+            }),
+            "The completed list should explain where the additional inbox items remain"
+        );
+        ensure!(
+            rt.elements().iter().all(|node| {
+                node.text.as_deref() != Some("0 to look at")
+                    && node.text.as_deref() != Some("New afternoon work")
+            }),
+            "Afternoon arrivals should leave a single completion message for today's fixed list"
+        );
+        println!("PASS Today keeps its completed list separate from later inbox arrivals");
+        return Ok(());
+    }
     wait(rt, |s| {
         s.snapshot.frame.is_some()
             && s.attention.agents.len() == 2
@@ -1760,6 +1799,23 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         rt.find("today-remaining-count").is_some(),
         "Today's tab dropped its triage count while selected"
     );
+    if let Some(more) = rt
+        .state
+        .today
+        .snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.triage.as_ref())
+        .map(|triage| triage.more)
+        .filter(|&more| more > 0)
+    {
+        let caption = format!("{more} more in inbox");
+        ensure!(
+            rt.elements()
+                .iter()
+                .any(|node| node.text.as_deref() == Some(&caption)),
+            "The triage header should identify where items outside today's list remain"
+        );
+    }
     if editor_case.as_deref() == Some("focus") {
         return prove_delayed_editor(rt, dir);
     }

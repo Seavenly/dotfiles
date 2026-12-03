@@ -1427,7 +1427,11 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     assert not result["triage"]["items"] and not result["triage"]["brief"]
     inbox.write_text(inbox.read_text().replace("## Open\n", f"## Open\n- [ ] {day} #mine New afternoon work\n"))
     after = http()["triage"]
-    assert not after["items"] and after["had_items"]
+    assert not after["items"] and after["had_items"] and after["more"] > 0
+    if binary:
+        subprocess.run([str(binary), "--profile", "fixture-today-complete", "--proof", str(artifacts)],
+                       env=dict(proof_env, COLLIE_TODAY_PROOF=f"complete:{after['more']}"),
+                       check=True, timeout=25)
     print("PASS finishing today's slice leaves it finished after afternoon additions")
     large = "\n".join(f"- [ ] {day} #mine Work item {index} with fixture details" for index in range(4000))
     inbox.write_text("## Open\n" + large + "\n")

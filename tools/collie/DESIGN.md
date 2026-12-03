@@ -44,6 +44,8 @@ Wait for Rex's catalog before showing an empty workspace. In a terminal-only pro
 
 In Today, show the latest inbox update with one control for opening the dated history. On short windows the default split leaves more room for triage and keeps Brief readable. A saved split takes priority, and selecting an item leaves the divider in place.
 
+Name the inbox separately from today's triage list. While the list is active, show how many additional items are in the inbox. After the list is complete, use one message and keep the remaining inbox count in that message.
+
 Page Up and Page Down scroll Brief while it has keyboard focus, including when the pointer rests over Triage. Arrow keys continue to move between Brief rows and references.
 
 Escape folds the selected item’s update history or Recent actions before moving focus back to the terminal. Keep the history launcher focused and leave previous decisions intact.

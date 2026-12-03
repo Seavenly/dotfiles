@@ -703,9 +703,12 @@ pub(super) fn view(s: &State) -> El {
         .and_then(|snapshot| snapshot.triage.as_ref())
     {
         let count = triage.items.len() + triage.brief.len();
-        let summary = (triage.more > 0).then(|| format!("{} more open", triage.more));
+        let summary =
+            (count > 0 && triage.more > 0).then(|| format!("{} more in inbox", triage.more));
         header = header
-            .child(label(format!("{count} to look at")).font(font(11.5, 560.0)))
+            .children(
+                (count > 0).then(|| label(format!("{count} to look at")).font(font(11.5, 560.0))),
+            )
             .child(el().grow(1.0))
             .children(summary.map(|caption| {
                 label(caption)
@@ -713,6 +716,7 @@ pub(super) fn view(s: &State) -> El {
                     .min_w(0.0)
                     .shrink()
                     .truncate()
+                    .help("Items outside today's triage list")
             }));
         if let Some(issue) = &triage.issue {
             content = content.child(warning(issue));
@@ -729,11 +733,17 @@ pub(super) fn view(s: &State) -> El {
             content = content.child(recent_actions(&triage.history));
         }
         if count == 0 && triage.issue.is_none() {
-            content = content.child(copy(if triage.had_items {
-                "All done for today."
+            let message = if triage.had_items {
+                "Today's list is complete."
             } else {
                 "Nothing needs a look today."
-            }));
+            };
+            let message = match triage.more {
+                0 => message.to_owned(),
+                1 => format!("{message} 1 item remains in the inbox."),
+                more => format!("{message} {more} items remain in the inbox."),
+            };
+            content = content.child(copy(&message));
         }
         for item in &triage.items {
             content = content.child(triage_item(s, item));
