@@ -14,6 +14,7 @@ import time
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+import fixture_login
 
 # A pane that only marks a folder. On macOS Rex starts a pane's command under login, which
 # runs as root, and reports that process without a folder unless the command is an
@@ -118,6 +119,7 @@ else:
 """)
     socket = root / "rex.sock"
     env.update(PATH=f"{bin_dir}{os.pathsep}{env['PATH']}", REX_SERVER=str(socket), COLLIE_SOCKET=str(socket))
+    fixture_login.keep_path(env, root / "login-profile")
     config = root / "rex.lua"
     config.touch()
     rex = subprocess.Popen([real_rex, "server", "run", "--listen", f"unix://{socket}", "--state-dir",

@@ -16,6 +16,7 @@ import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import uuid4
+import fixture_login
 
 
 def stop(process):
@@ -55,6 +56,7 @@ def run(root, stack, binary=None, output=None):
     fixture_bin = root / "bin"
     fixture_bin.mkdir()
     env["PATH"] = f"{fixture_bin}{os.pathsep}{env['PATH']}"
+    fixture_login.keep_path(env, root / "login-profile")
     tuicr = fixture_bin / "tuicr-reviews"
     registry = root / "reviews.json"
     entry = json.dumps([{"kind": "legacy", "worktree": str(linked), "base": "main",

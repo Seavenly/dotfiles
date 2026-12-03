@@ -8,6 +8,7 @@ import json
 import logging
 import mimetypes
 import os
+import pwd
 from pathlib import Path
 import re
 import secrets
@@ -1627,6 +1628,24 @@ def set_archive_visibility(db, entry, hidden, archived_at):
         db.execute("DELETE FROM agent_archive_hidden WHERE agent = ?", (entry,))
 
 
+# Shells that run `-l -c 'exec "$@"' name args…` as a login shell, reading the user's profile.
+LOGIN_SHELLS = ("zsh", "bash", "sh", "ksh", "dash")
+
+
+def login_command(program):
+    """`program`, started from the user's login shell. Rex runs a bare command with its own
+    minimal PATH, and the user's PATH, such as Homebrew, ~/.local/bin and mise's shims, comes
+    from their login profile. Without it the provider, and every command its terminal runs,
+    can't find those tools."""
+    try:
+        shell = pwd.getpwuid(os.getuid()).pw_shell
+    except KeyError:
+        return program
+    if not shell or Path(shell).name not in LOGIN_SHELLS or not os.access(shell, os.X_OK):
+        return program
+    return [shell, "-l", "-c", 'exec "$@"', Path(shell).name, *program]
+
+
 def open_agent_terminal(root, session, title, cwd, arguments, workspace_label=None, *, position=None, split=None):
     program = [sys.executable or executable("python3"), str(Path(__file__).resolve()), *arguments,
                "--state", str(root.resolve())]
@@ -1639,7 +1658,7 @@ def terminal_layout(title, cwd, program):
     return {"block": {
         "flavor": "com.superlogical.terminal.shell",
         "label": title,
-        "options": {"shell": "none", "cwd": cwd, "command": program},
+        "options": {"shell": "none", "cwd": cwd, "command": login_command(program)},
     }}
 
 
@@ -2548,10 +2567,11 @@ def agent_command(provider, session_id=None):
 
 
 def launch_stamp(provider):
-    """A digest of the hooks and flags HQ launches `provider` with. Claude and Codex read them
-    once, at launch, so a session started before they changed lacks the newer hooks until it
-    restarts. The interpreter is left out: it follows the folder's Python, not HQ's hooks."""
-    shape = claude_settings() if provider == "claude" else codex_flags()
+    """A digest of the hooks and flags HQ launches `provider` with, and of the login shell its
+    terminal starts from. Claude and Codex read them once, at launch, so a session started
+    before they changed lacks the newer ones until it restarts. The interpreter is left out: it
+    follows the folder's Python, not HQ's hooks."""
+    shape = [claude_settings() if provider == "claude" else codex_flags(), login_command([])]
     text = json.dumps(shape, sort_keys=True)
     if sys.executable:
         text = text.replace(sys.executable, "python")

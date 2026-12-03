@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+import fixture_login
 
 QUESTION = "ace0" * 8
 LATER_QUESTION = "bdec" * 8
@@ -204,6 +205,7 @@ def package_environment(root):
             path.write_text(f"#!/bin/sh\n{command}\n")
             path.chmod(0o700)
         env["PATH"] = f"{stubs}:{env['PATH']}"
+    fixture_login.keep_path(env, root / "login-profile")
     return env
 
 

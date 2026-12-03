@@ -20,6 +20,7 @@ from urllib.request import Request, urlopen
 from unittest.mock import patch
 from uuid import uuid4
 
+import fixture_login
 import hq_today
 import hq_notes_git
 
@@ -985,6 +986,7 @@ def run(root, binary, artifacts, stack):
     env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", REX_SERVER=str(socket),
                XDG_CONFIG_HOME=str(config), XDG_STATE_HOME=str(root / "state"),
                XDG_DATA_HOME=str(root / "data"), COLLIE_HQ_STATE=str(root / "hq"))
+    fixture_login.keep_path(env, Path(root) / "login-profile")
     env.pop("COLLIE_NOTES_DIR", None)
     conversation_test = os.environ.get("COLLIE_TEST_TODAY_CONVERSATIONS") and sys.platform.startswith("linux")
     if conversation_test:

@@ -1016,9 +1016,14 @@ Claude and Codex resume in their recorded working directory. If a linked
 worktree has been removed, HQ uses the main checkout it recorded for that
 conversation when available.
 
+HQ starts each terminal it opens, such as a task's agent, a review or an editor,
+from your login shell, so it has the PATH your own terminals get from your
+profile: Homebrew, `~/.local/bin` and mise's shims. Rex alone would start it
+with only the system folders.
+
 Claude and Codex read the hooks HQ gives them once, when they launch, so a
-session started before HQ's hooks changed misses the newer ones, such as the
-hook that links the PRs it opens. Its **Actions** menu then offers **Restart
+session started before HQ's hooks or its login shell changed misses the newer
+ones, such as the hook that links the PRs it opens. Its **Actions** menu then offers **Restart
 to update**; other tracked sessions offer **Restart session**. A restart closes
 the terminal and resumes the same conversation in a new one at the same tab
 position, with the current hooks. The task keeps its PRs, epics, questions,

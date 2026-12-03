@@ -25,6 +25,7 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
+import fixture_login
 from hq_review import read_command
 from hq_wait import Pull as WatchedPull, reference as wait_reference, result as wait_result
 from terminal_mouse_fixture import write_receiver
@@ -862,6 +863,7 @@ def run(root, binary, artifacts, stack):
                REVIEW_FIXTURE=str(root), REVIEW_REAL_TUICR=real_tuicr, REVIEW_HQ=host[1],
                CLAUDE_CONFIG_DIR=str(root / "claude"), CODEX_HOME=str(root / "codex"),
                TUICR_REVIEWS_FILE=str(root / "local-reviews.jsonl"))
+    fixture_login.keep_path(env, Path(root) / "login-profile")
     env.pop("REX_SESSION", None)
     env.pop("REX_BLOCK", None)
     if sys.platform == "darwin":

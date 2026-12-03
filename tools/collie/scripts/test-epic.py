@@ -18,6 +18,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from urllib.parse import parse_qs, urlsplit
 
+import fixture_login
 from hq_epic import Workspace, derive
 from hq_epic_sources import GitHub, Jira, brief_pull
 from hq_review import Review, agent_rows
@@ -416,6 +417,7 @@ else:
                XDG_CONFIG_HOME=str(root / "config"), COLLIE_EPIC_ROOT=str(runs), EPIC_PROOF_MODE=str(mode),
                COLLIE_PROJECTS_DIR=str(root), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
                TUICR_REVIEWS_FILE=str(root / "local-reviews.jsonl"))
+    fixture_login.keep_path(env, Path(root) / "login-profile")
     worktree = root / "checkout"
     git = ["git", "-C", str(worktree), "-c", "user.name=Epic Fixture", "-c", "user.email=fixture@example.invalid"]
     worktree.mkdir()

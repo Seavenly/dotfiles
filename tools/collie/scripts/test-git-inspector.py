@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+import fixture_login
 
 # A pane that only marks a folder. On macOS Rex starts a pane's command under login, which
 # runs as root, and reports that process without a folder unless the command is an
@@ -255,6 +256,7 @@ os.execv("/bin/cat", ["/bin/cat"])
     env = dict(environment, REX_SERVER=str(socket), COLLIE_SOCKET=str(socket), COLLIE_HQ_STATE=str(state),
                XDG_CONFIG_HOME=str(root / "config"), GIT_DIR=str(root / "incorrect-ambient-directory"),
                PATH=str(fixture_bin) + os.pathsep + environment["PATH"])
+    fixture_login.keep_path(env, root / "login-profile")
     if editor_provider:
         env.update(CLAUDE_CONFIG_DIR=str(root / "claude"), CODEX_HOME=str(root / "codex"))
     host_script = Path(__file__).with_name("hq-host.py").resolve()

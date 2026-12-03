@@ -19,6 +19,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
+import fixture_login
 import hq_brief
 import hq_brief_document
 import hq_today
@@ -260,6 +261,7 @@ time.sleep(60)
     env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", REX_SERVER=str(socket),
                COLLIE_SOCKET=str(socket), COLLIE_HQ_STATE=str(state), XDG_CONFIG_HOME=str(config),
                XDG_STATE_HOME=str(root / "state"), BRIEF_HOST=str(HOST), BRIEF_FIXTURE=str(root))
+    fixture_login.keep_path(env, Path(root) / "login-profile")
     rex_process = subprocess.Popen([rex, "server", "run", "--listen", f"unix://{socket}",
                                     "--state-dir", str(root / "rex"), "--config", str(rex_config),
                                     "--restore=false"], env=env, stdout=subprocess.DEVNULL,

@@ -6,6 +6,7 @@ from datetime import date, timedelta
 import base64
 import json
 import os
+import pwd
 from pathlib import Path
 import runpy
 import shutil
@@ -274,6 +275,9 @@ def run(root, binary, stack):
     shell_config = root / "shell-config"
     shell_config.mkdir()
     (shell_config / ".zshrc").touch()
+    # The user's login profile, which sets PATH as Homebrew and mise do.
+    login_marker = root / "login-profile-bin"
+    (shell_config / ".zprofile").write_text(f'export PATH="{login_marker}:$PATH"\n')
     env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", REX_SERVER=str(socket),
                COLLIE_HQ_STATE=str(root / "hq"), HQ_PROOF_DIR=str(root), COLLIE_PROJECTS_DIR=str(work_dir),
                ZDOTDIR=str(shell_config), CLAUDE_CONFIG_DIR=str(root / "claude"), CODEX_HOME=str(root / "codex"))
@@ -289,7 +293,8 @@ if provider == "claude" and sys.argv[1:] == ["agents", "--json"]:
 result = pathlib.Path(os.environ["HQ_PROOF_DIR"]) / f"{provider}-{os.getpid()}.json"
 pending = result.with_suffix(".pending")
 pending.write_text(json.dumps({"argv":sys.argv[1:], "cwd":os.getcwd(), "config":config,
-                               "launch":os.environ.get("COLLIE_HQ_LAUNCH")}))
+                               "launch":os.environ.get("COLLIE_HQ_LAUNCH"),
+                               "path":os.environ.get("PATH", "")}))
 pending.replace(result)
 if sys.argv[1] not in ("--resume", "resume"):
     if provider == "claude":
@@ -1581,6 +1586,9 @@ Should I start a canary after review?
         assert restarted["session"] == session and restarted["block"] != first["block"], restarted
         record = json.loads(next(iter(eventually(lambda: set(root.glob(f"{provider}-*.json")) - before))).read_text())
         assert record["argv"][1] == conversation and record["launch"], record
+        if Path(pwd.getpwuid(os.getuid()).pw_shell).name == "zsh":
+            assert str(login_marker) in record["path"].split(":"), (
+                f"{provider} started without the user's login PATH: {record['path']}")
         try:
             os.kill(old_pid, 0)
         except ProcessLookupError:
