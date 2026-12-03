@@ -15,6 +15,11 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+# A pane that only marks a folder. On macOS Rex starts a pane's command under login, which
+# runs as root, and reports that process without a folder unless the command is an
+# interactive shell holding the terminal, as a real shell pane is.
+ANCHOR = ["/bin/zsh", "-f", "-i"] if sys.platform == "darwin" else ["/bin/cat"]
+
 
 REPO = "sample/context"
 FILE = "src/café notes.txt"
@@ -186,11 +191,24 @@ else:
         [real_rex, "--server", str(socket), "api", "call", "session.create", "-"], env=env, text=True,
         input=json.dumps({"label": "Local context", "initial_windows": [{"layout": {"block": {
             "flavor": "com.superlogical.terminal.shell", "options": {
-                "shell": "none", "cwd": str(project), "command": ["/bin/cat"],
+                "shell": "none", "cwd": str(project), "command": ANCHOR,
             },
         }}}]}),
     ))
     target = {"session": created["session_id"], "block": created["initial_windows"][0]["block_ids"][0]}
+    # The pane's folder is known once its program holds the terminal, which takes a moment
+    # for the interactive shell the pane runs on macOS.
+    deadline = time.monotonic() + 10
+    while True:
+        process = json.loads(subprocess.check_output(
+            [real_rex, "--server", str(socket), "api", "call", "com.superlogical.terminal.process", "-"],
+            env=env, text=True,
+            input=json.dumps({"session_id": target["session"], "block_id": target["block"], "args": {}}),
+        ))
+        if (process.get("foreground") or {}).get("cwd"):
+            break
+        assert time.monotonic() < deadline, f"The pane never reported its folder: {process}"
+        time.sleep(.05)
 
     def local_patch(scope, **locators):
         return read("/v1/worktree/diff?" + urlencode(dict(
@@ -255,4 +273,5 @@ if __name__ == "__main__":
     binary = str(Path(sys.argv[1]).resolve()) if len(sys.argv) > 1 else None
     screenshots = str(Path(sys.argv[2]).resolve()) if len(sys.argv) > 2 else "artifacts/review-context"
     with TemporaryDirectory(prefix="collie-gap-") as directory, ExitStack() as resources:
-        verify(Path(directory), resources, binary, screenshots)
+        # Resolved, as HQ reports checkouts: macOS keeps temporary folders behind a link.
+        verify(Path(directory).resolve(), resources, binary, screenshots)

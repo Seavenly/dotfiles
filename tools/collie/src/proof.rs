@@ -17090,6 +17090,8 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
     } else {
         tap_sidebar_option(rt, "group-agents")?;
     }
+    // The sidebar regroups on the frame after the window resizes.
+    step(rt);
     ensure!(
         rt.state.snapshot.selected.as_ref() == Some(&target)
             && rt.elements().iter().any(|node| {

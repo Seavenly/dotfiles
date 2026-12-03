@@ -14,6 +14,11 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+# A pane that only marks a folder. On macOS Rex starts a pane's command under login, which
+# runs as root, and reports that process without a folder unless the command is an
+# interactive shell holding the terminal, as a real shell pane is.
+ANCHOR = ["/bin/zsh", "-f", "-i"] if sys.platform == "darwin" else ["/bin/cat"]
+
 from hq_git import parse_numstat, parse_status
 
 
@@ -188,7 +193,7 @@ def run(root, stack, binary, output):
             [rex, "--server", str(socket), "api", "call", "session.create", "-"], text=True,
             input=json.dumps({"label": title, "initial_windows": [{"layout": {"block": {
                 "flavor": "com.superlogical.terminal.shell", "options": {"shell": "none", "cwd": str(path),
-                                                                        "command": ["/bin/cat"]},
+                                                                        "command": ANCHOR},
             }}}]}),
         ))
         return {"session": result["session_id"], "block": result["initial_windows"][0]["block_ids"][0]}
@@ -206,7 +211,7 @@ def run(root, stack, binary, output):
 
         def pane(path):
             return {"block": {"flavor": "com.superlogical.terminal.shell", "options": {
-                "shell": "none", "cwd": str(path), "command": ["/bin/cat"],
+                "shell": "none", "cwd": str(path), "command": ANCHOR,
             }}}
 
         def open_tab(name, layout):
@@ -722,5 +727,6 @@ if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
     output = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else Path("artifacts/git-inspector")
     with ExitStack() as stack:
-        root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="collie-git-proof-")))
+        # Resolved, as HQ reports checkouts: macOS keeps temporary folders behind a link.
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="collie-git-proof-"))).resolve()
         run(root, stack, binary, output)
