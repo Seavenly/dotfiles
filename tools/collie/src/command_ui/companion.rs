@@ -10,7 +10,7 @@ use rune::{El, Tx, WheelEvent, col, row, text};
 use super::{CommandView, pane_sizes, tab_name, vertical_rule};
 use crate::{
     State, terminal, theme,
-    ui::{button, color, divider, font, label, menu_item, terminal_for},
+    ui::{chrome_button, color, divider, font, label, menu_item, primary_button, terminal_for},
 };
 
 #[derive(Default)]
@@ -180,7 +180,9 @@ fn pane(s: &State, target: &Target) -> El {
                 .font(font(12.0, 650.0))
                 .color(color(theme::TEXT))
                 .grow(1.0)
-                .truncate(),
+                .min_w(0.0)
+                .truncate()
+                .help_when_truncated(name),
         )
         .children(reading_history.then(|| {
             terminal::passive_return_live(
@@ -193,7 +195,7 @@ fn pane(s: &State, target: &Target) -> El {
             .px(8.0)
         }))
         .child(
-            button("activate-companion", "Make active", move |s, tx| {
+            chrome_button("activate-companion", "Make active", false, move |s, tx| {
                 activate(s, &open, tx)
             })
             .press_on_return()
@@ -202,7 +204,7 @@ fn pane(s: &State, target: &Target) -> El {
             .px(8.0),
         )
         .child(
-            button("unpin-companion", "Unpin", unpin)
+            chrome_button("unpin-companion", "Unpin", false, unpin)
                 .press_on_return()
                 .focus_ring(1.0, -1.0, color(theme::LINK))
                 .h(27.0)
@@ -216,18 +218,14 @@ fn pane(s: &State, target: &Target) -> El {
             .gap(8.0)
             .child(label(error).wrap())
             .child(
-                row().child(
-                    button("retry-companion", "Retry output", |s, _| {
-                        s.command.companion.requested = None
-                    })
-                    .press_on_return()
-                    .focus_ring(1.0, -1.0, color(theme::LINK)),
-                ),
+                row().child(primary_button("retry-companion", "Retry output", |s, _| {
+                    s.command.companion.requested = None
+                })),
             ),
         None => col()
             .grow(1.0)
             .padding(12.0)
-            .child(label("Reading terminal output…")),
+            .child(label("Reading terminal output…").role("status")),
     };
     col()
         .key("pinned-terminal")
@@ -265,6 +263,6 @@ pub(crate) fn layout(s: &State, work: El) -> El {
             .min_h(0.0)
             .child(work)
             .child(divider())
-            .child(output.w_full().h(235.0))
+            .child(output.w_full().h_frac(0.36).min_h(108.0).max_h(235.0))
     }
 }

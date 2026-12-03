@@ -9297,6 +9297,19 @@ fn prove_companion(
         rt.find("companion-stacked").is_some(),
         "The pinned output did not stack at minimum width"
     );
+    laptop_scale(rt, true);
+    ensure!(
+        rt.presented("companion-stacked")
+            .zip(rt.presented("pinned-terminal"))
+            .is_some_and(|((work, _), (pinned, _))| pinned[3] > 0.0 && pinned[3] <= work[3] * 0.37),
+        "The pinned output should leave most of the laptop's height to the active terminal"
+    );
+    visible_controls(rt, &["activate-companion", "unpin-companion"])?;
+    screenshot(rt, &dir.join("command-pinned-output-125.png"))?;
+    laptop_scale(rt, false);
+    println!(
+        "PASS the pinned terminal keeps its actions visible and makes room for the active shell at 125%"
+    );
     if rt.state.review.worker.is_some() {
         tap(rt, "show-review")?;
         wait(rt, |s| s.snapshot.companion.is_none())?;
