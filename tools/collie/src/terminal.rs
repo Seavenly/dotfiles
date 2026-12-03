@@ -27,6 +27,7 @@ mod scrollbar;
 pub(crate) mod search;
 mod selection;
 use grid_rows::RowCache;
+use routes::Surface;
 pub(crate) use selection::{CopyRequest, DragVisit, poll_copy};
 use selection::{command_drag as selection_drag, copy_command as copy_selection};
 
@@ -219,7 +220,7 @@ pub fn view(s: &State) -> El {
         });
     if let Some(frame) = &s.snapshot.frame {
         let highlight = search::highlight(s);
-        let painted_cursor = cursor::visible(s, frame.cursor);
+        let painted_cursor = cursor::visible(s, Surface::Command, frame.cursor);
         let mut content = grid(
             frame.columns,
             cells.width,
@@ -257,7 +258,7 @@ pub fn view(s: &State) -> El {
             content = content.grid_caret(caret.x, caret.y);
             canvas = canvas.child(ime::cursor(
                 s,
-                ime::Surface::Command,
+                Surface::Command,
                 el().key(CURSOR_ANCHOR)
                     .absolute(
                         f32::from(caret.x) * cells.width,
@@ -277,7 +278,7 @@ pub fn view(s: &State) -> El {
         }
         let marked = frame.cursor.and_then(|caret| {
             let x = f32::from(caret.x) * cells.width;
-            ime::marked(s, ime::Surface::Command, size).map(|text| {
+            ime::marked(s, Surface::Command, size).map(|text| {
                 text.absolute(x, f32::from(caret.y) * cells.height)
                     .max_w((f32::from(frame.columns) * cells.width - x).max(cells.width))
             })
@@ -303,7 +304,7 @@ pub fn view(s: &State) -> El {
                 frame
                     .cursor
                     .is_none()
-                    .then(|| ime::hidden_cursor(s, ime::Surface::Command, size, cells, PADDING))
+                    .then(|| ime::hidden_cursor(s, Surface::Command, size, cells, PADDING))
                     .flatten(),
             )
             .children(frame.scrollback.map(|history| {
@@ -781,7 +782,9 @@ fn preview_window(
         search::anchor(found, cells, frame.columns, visible_columns)
     });
     let cursor = interactive.and(frame.cursor);
-    let mut rows = cache.rows(frame, cursor, highlight, size);
+    let painted_cursor =
+        interactive.and_then(|terminal| cursor::visible(s, Surface::Review(terminal), cursor));
+    let mut rows = cache.rows(frame, painted_cursor, highlight, size);
     rows.truncate(window.end);
     rows.drain(..window.start);
     let height = rows.len() as f32 * cells.height;
@@ -799,7 +802,7 @@ fn preview_window(
         .map(|(terminal, (x, y, width))| {
             ime::cursor(
                 s,
-                ime::Surface::Review(terminal),
+                Surface::Review(terminal),
                 el().key(match terminal {
                     ReviewTerminal::Agent => REVIEW_AGENT_CARET,
                     ReviewTerminal::Tuicr => "review-tuicr-caret",
@@ -811,7 +814,7 @@ fn preview_window(
     let marked = interactive
         .zip(caret_position)
         .and_then(|(terminal, (x, y, _))| {
-            ime::marked(s, ime::Surface::Review(terminal), size)
+            ime::marked(s, Surface::Review(terminal), size)
                 .map(|text| text.absolute(x, y).max_w((width - x).max(cells.width)))
         });
     let mut viewport = col()
@@ -828,7 +831,11 @@ fn preview_window(
         .size(width, height)
         .child(grid(frame.columns, cells.width, cells.height, rows).size(width, height))
         .children(caret_anchor)
-        .children(caret.and_then(|caret| cursor::styled(caret, cells, window.start)))
+        .children(
+            painted_cursor
+                .filter(|caret| window.contains(&usize::from(caret.y)))
+                .and_then(|caret| cursor::styled(caret, cells, window.start)),
+        )
         .children(marked)
         .children(match_anchor);
     if let Some(terminal) = interactive {
@@ -885,7 +892,7 @@ fn preview_window(
                     .then(|| {
                         ime::hidden_cursor(
                             s,
-                            ime::Surface::Review(terminal),
+                            Surface::Review(terminal),
                             size,
                             cells,
                             PREVIEW_PADDING,
@@ -914,6 +921,7 @@ pub fn tuicr(s: &State, frame: &TerminalFrame) -> El {
         .on_press_tx(|s: &mut State, tx| {
             crate::command_ui::leader::cancel(s);
             s.focus_tuicr(tx);
+            cursor::restart_for(s, Surface::Review(ReviewTerminal::Tuicr), tx);
         })
         .on_key(|s: &mut State, event, tx| {
             if crate::command_ui::leader::key(
@@ -967,6 +975,7 @@ pub fn review_agent(s: &State, frame: &TerminalFrame) -> El {
                 crate::command_ui::leader::cancel(s);
                 s.refit_review_agent(tx);
                 tx.focus(&focus_key, false);
+                cursor::restart_for(s, Surface::Review(ReviewTerminal::Agent), tx);
             }
         })
         .on_key(|s: &mut State, event, tx| {
@@ -1022,13 +1031,14 @@ fn forward_review_key(
     if handled && terminal == ReviewTerminal::Agent {
         follow_review_agent(s, tx);
     }
+    let revealed = handled && cursor::restart_for(s, Surface::Review(terminal), tx);
     let handoff_sent = handled
         && terminal == ReviewTerminal::Agent
         && event.key == Key::Enter
         && !event.mods.shift
         && !event.mods.alt
         && crate::command_ui::navigation::clear_review_handoff(s);
-    if handled && steady && s.notice.is_empty() && !handoff_sent {
+    if handled && steady && s.notice.is_empty() && !handoff_sent && !revealed {
         tx.live_only();
     }
     handled
@@ -1255,8 +1265,12 @@ fn follow_clipboard(s: &mut State, tx: &mut Tx, preview: Option<ReviewTerminal>)
         None => {
             follow_cursor(s, tx);
         }
-        Some(ReviewTerminal::Agent) => follow_review_agent(s, tx),
-        Some(ReviewTerminal::Tuicr) => {}
+        Some(terminal) => {
+            if terminal == ReviewTerminal::Agent {
+                follow_review_agent(s, tx);
+            }
+            cursor::restart_for(s, Surface::Review(terminal), tx);
+        }
     }
 }
 

@@ -1,16 +1,10 @@
 use rune::{El, Ime, Span, Tx, el, text};
 
 use super::{
-    CellSize, ReviewTerminal, TerminalVisit, follow_clipboard, input_target, paste_event,
-    routes::{ReviewVisit, RoutedTerminal},
+    CellSize, TerminalVisit, follow_clipboard, input_target, paste_event,
+    routes::{ReviewVisit, RoutedTerminal, Surface, focused_surface},
 };
-use crate::{State, command_ui, theme, ui::color};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Surface {
-    Command,
-    Review(ReviewTerminal),
-}
+use crate::{State, theme, ui::color};
 
 #[derive(Default)]
 pub(crate) struct Composition {
@@ -24,31 +18,6 @@ struct Marked {
     cancelled: bool,
 }
 
-fn focus(s: &State, tx: &Tx) -> Option<Surface> {
-    if s.window_focused == Some(false) {
-        return None;
-    }
-    if s.review.open {
-        if s.review_overlay_open(tx) {
-            return None;
-        }
-        if s.focused_review_agent(tx).is_some() {
-            return Some(Surface::Review(ReviewTerminal::Agent));
-        }
-        return (tx.focused() == Some(crate::review_ui::TUICR_INPUT)
-            && s.review_tuicr_visit().is_some())
-        .then_some(Surface::Review(ReviewTerminal::Tuicr));
-    }
-    if tx.focused() == Some("terminal")
-        && command_ui::showing_shell_workspace(s)
-        && super::can_input(s)
-        && s.snapshot.frame.is_some()
-    {
-        return Some(Surface::Command);
-    }
-    None
-}
-
 fn capture(s: &State, focus: Surface) -> Option<RoutedTerminal> {
     match focus {
         Surface::Command => Some(RoutedTerminal::Main(TerminalVisit::capture(
@@ -60,7 +29,7 @@ fn capture(s: &State, focus: Surface) -> Option<RoutedTerminal> {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &Tx) -> bool {
-    let focused = focus(s, tx);
+    let focused = focused_surface(s, tx);
     let changed = s.terminal_ime.focused != focused;
     s.terminal_ime.focused = focused;
     let cancel = s.terminal_ime.marked.as_ref().is_some_and(|marked| {

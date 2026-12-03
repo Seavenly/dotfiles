@@ -6,9 +6,38 @@ use collie::{
         TerminalInput, ViewportChange,
     },
 };
+use rune::Tx;
 
 use super::{ReviewTerminal, TerminalVisit, viewport_command};
-use crate::{State, review_ui};
+use crate::{State, command_ui, review_ui};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Surface {
+    Command,
+    Review(ReviewTerminal),
+}
+
+pub(super) fn focused_surface(s: &State, tx: &Tx) -> Option<Surface> {
+    if s.window_focused == Some(false) {
+        return None;
+    }
+    if s.review.open {
+        if s.review_overlay_open(tx) {
+            return None;
+        }
+        if s.focused_review_agent(tx).is_some() {
+            return Some(Surface::Review(ReviewTerminal::Agent));
+        }
+        return (tx.focused() == Some(review_ui::TUICR_INPUT)
+            && s.review_tuicr_visit_ref().is_some())
+        .then_some(Surface::Review(ReviewTerminal::Tuicr));
+    }
+    (tx.focused() == Some("terminal")
+        && command_ui::showing_shell_workspace(s)
+        && super::can_input(s)
+        && s.snapshot.frame.is_some())
+    .then_some(Surface::Command)
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum RoutedTerminal {

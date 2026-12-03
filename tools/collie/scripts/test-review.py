@@ -252,6 +252,8 @@ elif (len(sys.argv) == 4 and sys.argv[1] == "pr" and sys.argv[3] == "--no-update
         for i in range(160):
             print(f"tuicr history {i:03d}")
     print("TUICR REVIEW FIXTURE" if number == "1" else f"FIRST REVIEW #{number}", flush=True)
+    if (root / "review-cursor").is_file():
+        print("\\x1b[?25h\\x1b[5 q", end="", flush=True)
     if number == "1":
         print("\\x1b]8;;https://example.test/collie-review\\x07Review fixture link\\x1b]8;;\\x07", flush=True)
     if os.environ.get("COLLIE_TEST_REVIEW_ROUTE_PRESSURE") == "resize-tuicr":
@@ -997,6 +999,9 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     fullscreen = os.environ.get("COLLIE_REVIEW_FULLSCREEN")
     route_pressure = os.environ.get("COLLIE_TEST_REVIEW_ROUTE_PRESSURE")
     mouse_fixture = write_receiver(root) if os.environ.get("COLLIE_TEST_REVIEW_MOUSE") else None
+    review_cursor = os.environ.get("COLLIE_TEST_REVIEW_CURSOR")
+    if review_cursor:
+        (root / "review-cursor").touch()
     scrollbar = os.environ.get("COLLIE_TEST_REVIEW_SCROLLBAR")
     if scrollbar:
         (root / "scrollbar-history").touch()
@@ -1010,11 +1015,14 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             cwd = work / "packages" / provider
             cwd.mkdir(parents=True)
         script = f"echo {provider.upper()}_REVIEW_AGENT; exec /bin/cat"
+        if review_cursor:
+            script = (r"printf '\033[?25h\033[5 q'; "
+                      f"echo {provider.upper()}_REVIEW_AGENT; stty -echo; exec /bin/cat")
         if route_pressure:
             script = f"echo {provider.upper()}_REVIEW_AGENT; stty raw -echo; exec /bin/cat"
         if os.environ.get("COLLIE_TEST_REPORT_REVIEW_LINKS") or os.environ.get("COLLIE_TEST_REVIEW_QUESTION_OWNER"):
             script = f"echo {provider.upper()}_REVIEW_AGENT; stty -echo; exec /bin/cat"
-        if scrollbar:
+        if scrollbar or review_cursor:
             history = f'printf "{provider} history %03d\\n" "$i";'
             script = 'i=0; while [ "$i" -lt 160 ]; do ' + history + ' i=$((i + 1)); done; ' + script
         if provider == "claude" and os.environ.get("COLLIE_TEST_REVIEW_CARET"):
@@ -1557,6 +1565,11 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
                        env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF=f"initial-patch-focus:{focus}"))
+        return
+    if review_cursor:
+        proof_env.pop("COLLIE_REVIEW_PROOF")
+        subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="agent-cursor"))
         return
     if os.environ.get("COLLIE_TEST_REVIEW_QUESTION_PANE"):
         proof_env.pop("COLLIE_REVIEW_PROOF")

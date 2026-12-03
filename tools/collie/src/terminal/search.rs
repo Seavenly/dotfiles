@@ -143,9 +143,7 @@ fn close(s: &mut State, tx: &mut Tx) {
     if let Some(target) = retire(s) {
         s.record_terminal_interaction();
         tx.focus(target.focus(), false);
-        if target.preview().is_none() {
-            super::cursor::restart(s, tx);
-        }
+        super::cursor::restart(s, tx);
     }
 }
 

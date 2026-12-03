@@ -1841,6 +1841,7 @@ fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> boo
             .map(|frame| (frame.columns, frame.height(), frame.cursor))
     };
     let cursor_changed = cursor_rect(&snapshot) != cursor_rect(&s.snapshot);
+    let blink_changed = terminal::cursor::frame_changed(s, &snapshot);
     let review_caret_changed = s.review.agent_follow_cursor
         && terminal::review_caret_position(snapshot.review.agent.as_ref())
             != terminal::review_caret_position(s.snapshot.review.agent.as_ref());
@@ -1881,6 +1882,8 @@ fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> boo
     s.restore_focus_after_close(tx);
     if cursor_changed {
         terminal::reveal_cursor(s, tx);
+    }
+    if blink_changed {
         terminal::cursor::restart(s, tx);
     }
     if review_caret_changed {

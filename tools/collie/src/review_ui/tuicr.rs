@@ -55,6 +55,11 @@ impl State {
     }
 
     pub(crate) fn review_tuicr_target(&self) -> Option<Target> {
+        self.review_tuicr_visit_ref()
+            .map(|(target, _)| target.clone())
+    }
+
+    pub(crate) fn review_tuicr_visit_ref(&self) -> Option<(&Target, u64)> {
         if !self.review.open
             || self.show_notifications
             || !matches!(self.snapshot.connection, Connection::Online(_))
@@ -69,11 +74,12 @@ impl State {
             .as_ref()
             .ok()
             .filter(|frame| &frame.target == target)
-            .map(|_| target.clone())
+            .map(|_| (target, self.review.tuicr_serial))
     }
 
     pub(crate) fn review_tuicr_visit(&self) -> Option<(Target, u64)> {
-        Some((self.review_tuicr_target()?, self.review.tuicr_serial))
+        self.review_tuicr_visit_ref()
+            .map(|(target, serial)| (target.clone(), serial))
     }
 
     fn request_tuicr_size(&mut self, target: Target, take: bool) -> bool {

@@ -4667,6 +4667,9 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     if mode == "key-render" {
         return prove_review_typing(rt, dir);
     }
+    if mode == "agent-cursor" {
+        return prove_review_cursor(rt, dir);
+    }
     if mode == "scrollbar" {
         return prove_review_scrollbar(rt, dir);
     }
@@ -6271,6 +6274,160 @@ fn prove_review_typing(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     if std::env::var_os("COLLIE_TEST_REVIEW_IME").is_some() {
         prove_review_ime(rt, dir)?;
     }
+    Ok(())
+}
+
+fn prove_review_cursor(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    use ghostty_vt::render::CursorVisualStyle::Bar;
+
+    let shape = |rt: &Runtime<State>, grid: &str| {
+        rt.elements().iter().any(|node| {
+            node.key.as_deref() == Some("terminal-cursor-shape")
+                && node.path.to_string().contains(grid)
+        })
+    };
+    let has_shape = |rt: &Runtime<State>| shape(rt, "review-agent-grid-content/");
+    let tuicr_shape = |rt: &Runtime<State>| shape(rt, "review-tuicr-input-content/");
+    let advance = |rt: &mut Runtime<State>, seconds: f64| {
+        rt.frame(seconds);
+        rt.update_if(crate::terminal::cursor::poll);
+        rt.frame(0.0);
+    };
+    wait(rt, |s| s.snapshot.frame.is_some())?;
+    tap(rt, "show-review")?;
+    wait(rt, |s| !s.review.feed().pulls.is_empty())?;
+    tap(rt, TEAM)?;
+    tap_review_tool(rt, "review-native")?;
+    let blinking = |s: &State, marker: &str| {
+        preview_contains(&s.snapshot.review.agent, marker)
+            && s.snapshot
+                .review
+                .agent
+                .as_ref()
+                .and_then(|result| result.as_ref().ok())
+                .and_then(|frame| frame.cursor)
+                .is_some_and(|cursor| cursor.blinking && cursor.style == Bar)
+    };
+    wait(rt, |s| blinking(s, "CLAUDE_REVIEW_AGENT"))?;
+    rt.window_focus(true);
+    tap(rt, "review-agent-input")?;
+    let anchor = rt
+        .presented("review-agent-caret")
+        .context("Review agent IME anchor")?;
+    ensure!(has_shape(rt));
+    screenshot(rt, &dir.join("review-claude-bar-visible.png"))?;
+    let worker = rt.state.worker.take();
+    advance(rt, 0.56);
+    ensure!(
+        !has_shape(rt) && rt.presented("review-agent-caret") == Some(anchor),
+        "The focused Review caret should blink while retaining its exact IME anchor"
+    );
+    screenshot(rt, &dir.join("review-claude-bar-hidden.png"))?;
+    let mut background = rt.state.snapshot.clone();
+    background
+        .frame
+        .as_mut()
+        .context("Command terminal frame")?
+        .columns += 1;
+    rt.update(|s, tx| {
+        crate::apply_rex_snapshot(s, background, tx);
+    });
+    step(rt);
+    ensure!(
+        !has_shape(rt),
+        "Updating Command's background cursor dimensions should leave the Review blink phase alone"
+    );
+    rt.state.worker = worker;
+    rt.key(Key::Text("x".into()).into());
+    step(rt);
+    ensure!(
+        has_shape(rt),
+        "A key accepted by Claude should reveal its cursor immediately"
+    );
+    advance(rt, 0.38);
+    tap(rt, MINE)?;
+    tap_review_tool(rt, "review-native")?;
+    wait(rt, |s| blinking(s, "CODEX_REVIEW_AGENT"))?;
+    tap(rt, "review-agent-input")?;
+    let worker = rt.state.worker.take();
+    advance(rt, 0.0);
+    advance(rt, 0.18);
+    ensure!(
+        has_shape(rt),
+        "A previous visit's wake should leave Codex's fresh cursor visible"
+    );
+    advance(rt, 0.37);
+    ensure!(
+        !has_shape(rt),
+        "The focused Codex cursor should blink on its own visit"
+    );
+    rt.state.worker = worker;
+    step(rt);
+    let route = rt
+        .state
+        .review_agent_route()
+        .context("Codex cursor visit")?;
+    let scrollbar = format!("terminal-scrollback/review-agent/{}", route.serial);
+    let input = super::agent::input_key(route);
+    rt.update(|_, tx| tx.focus_when_shown(&scrollbar, true));
+    step(rt);
+    ensure!(crate::proof::focused(rt, &scrollbar));
+    rt.key(Key::Home.into());
+    let history = |s: &State| {
+        s.snapshot
+            .review
+            .agent
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .is_some_and(|frame| frame.reading_history)
+    };
+    wait(rt, history).context("Scroll Codex into its recorded transcript")?;
+    rt.update(|_, tx| tx.focus_when_shown(&input, true));
+    step(rt);
+    let history_shape = has_shape(rt);
+    advance(rt, 0.56);
+    ensure!(
+        has_shape(rt) == history_shape,
+        "The historical viewport should stay still"
+    );
+    rt.update(|_, tx| tx.focus_when_shown(&scrollbar, true));
+    step(rt);
+    rt.key(Key::End.into());
+    wait(rt, |s| !history(s)).context("Return to the live Codex viewport")?;
+    rt.update(|_, tx| tx.focus_when_shown(&input, true));
+    step(rt);
+    ensure!(
+        has_shape(rt),
+        "Returning live should restart with the cursor visible"
+    );
+
+    tap(rt, TEAM)?;
+    tap_review_tool(rt, "review-tuicr")?;
+    wait(rt, |s| {
+        blinking(s, "CLAUDE_REVIEW_AGENT")
+            && preview_contains(&s.snapshot.review.tuicr, "TUICR REVIEW FIXTURE")
+    })?;
+    tap(rt, "review-tuicr-input")?;
+    wait(rt, |s| s.snapshot.review.tuicr_interactive)?;
+    let worker = rt.state.worker.take();
+    advance(rt, 0.0);
+    ensure!(has_shape(rt) && tuicr_shape(rt));
+    advance(rt, 0.56);
+    ensure!(
+        !tuicr_shape(rt) && has_shape(rt) && rt.find("review-tuicr-caret").is_some(),
+        "Only the focused tuicr bar should blink while both anchors stay available"
+    );
+    rt.window_focus(false);
+    step(rt);
+    advance(rt, 0.56);
+    ensure!(
+        tuicr_shape(rt) && has_shape(rt),
+        "An inactive window should keep its cursors steady"
+    );
+    rt.state.worker = worker;
+    println!(
+        "PASS the active Review cursor follows Claude, Codex and tuicr without animating passive views"
+    );
     Ok(())
 }
 
