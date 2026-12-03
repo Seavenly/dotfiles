@@ -6334,12 +6334,19 @@ fn prove_review_cursor(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     wait(rt, |s| blinking(s, "CLAUDE_REVIEW_AGENT"))?;
     rt.window_focus(true);
     tap(rt, "review-agent-input")?;
+    let input = super::agent::input_key(
+        rt.state
+            .review_agent_route()
+            .context("Claude Review visit")?,
+    );
+    ensure!(crate::proof::focused(rt, &input));
+    let worker = rt.state.worker.take();
+    advance(rt, 0.0);
+    ensure!(has_shape(rt));
+    screenshot(rt, &dir.join("review-claude-bar-visible.png"))?;
     let anchor = rt
         .presented("review-agent-caret")
         .context("Review agent IME anchor")?;
-    ensure!(has_shape(rt));
-    screenshot(rt, &dir.join("review-claude-bar-visible.png"))?;
-    let worker = rt.state.worker.take();
     advance(rt, 0.56);
     ensure!(
         !has_shape(rt) && rt.presented("review-agent-caret") == Some(anchor),

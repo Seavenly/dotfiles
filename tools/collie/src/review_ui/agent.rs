@@ -5,11 +5,12 @@ use collie::{
     hq::{Agent, Provider, ReviewLaunch},
     worker::{Command, Connection, ReviewAgentRoute, TerminalInput},
 };
-use rune::{El, Key, ScrollSpec, Tx, col};
+use rune::{El, Key, ScrollSpec, Tx, col, row, text};
 
+use super::{Detail, empty, preview_card, questions, subhead, terminal_content};
 use crate::{
-    State, theme,
-    ui::{chrome_button, color, terminal_for},
+    State, terminal, theme,
+    ui::{chrome_button, color, font, label, terminal_for},
 };
 
 const INPUT_PREFIX: &str = "review-agent-terminal/";
@@ -133,7 +134,7 @@ pub(super) fn owns_focus(key: &str) -> bool {
         )
 }
 
-pub(super) fn focus_choices(s: &State, tx: &mut Tx) {
+fn focus_choices(s: &State, tx: &mut Tx) {
     let current = s.review_companion().map(Companion::target);
     if let Some(other) = s
         .review_companions()
@@ -144,7 +145,7 @@ pub(super) fn focus_choices(s: &State, tx: &mut Tx) {
     }
 }
 
-pub(super) fn choices(candidates: &[Companion<'_>], current: Option<Companion<'_>>) -> El {
+fn choices(candidates: &[Companion<'_>], current: Option<Companion<'_>>) -> El {
     col()
         .key("review-agent-choices")
         .role("listbox")
@@ -184,6 +185,151 @@ pub(super) fn choices(candidates: &[Companion<'_>], current: Option<Companion<'_
             .justify_start()
             .help(title)
         }))
+}
+
+pub(super) fn view(s: &State) -> El {
+    let candidates = s.review_companions();
+    if let Some(agent) = s.review_companion() {
+        let native_patch = matches!(s.review.detail, Detail::Diff(_));
+        let compact = s.review.compact_patch && native_patch;
+        let narrow_header = matches!(
+            s.review.agent_header_width,
+            HeaderWidth::Compact | HeaderWidth::Tight
+        );
+        let title = agent.label();
+        let short_caption = s.review.agent_header_width == HeaderWidth::Tight
+            && candidates
+                .iter()
+                .filter(|other| other.provider() == agent.provider())
+                .count()
+                == 1;
+        let caption = if short_caption {
+            agent.provider().name()
+        } else {
+            &title
+        };
+        let title = if candidates.len() > 1 {
+            let open = s.review.show_agent_picker;
+            chrome_button("review-switch-agent", caption, open, |s, tx| {
+                s.review.show_agent_picker = !s.review.show_agent_picker;
+                if s.review.show_agent_picker {
+                    focus_choices(s, tx);
+                } else {
+                    s.focus_review_agent(tx);
+                }
+            })
+            .press_on_return()
+            .expanded(open)
+            .label(format!("Switch linked agent. Current agent is {title}"))
+            .help(format!("{title} · Switch linked agent"))
+            .h(26.0)
+            .px(4.0)
+            .gap(4.0)
+            .justify_start()
+            .child(
+                text("▾")
+                    .font(font(10.0, 550.0))
+                    .color(color(theme::MUTED))
+                    .a11y_hidden(),
+            )
+        } else {
+            subhead(caption)
+                .label(&title)
+                .color(color(theme::TEXT))
+                .help_when_truncated(&title)
+        };
+        let target = agent.target().clone();
+        let handoff = crate::command_ui::navigation::review_handoff_hint(
+            s,
+            s.review.agent_header_width != HeaderWidth::Wide,
+        );
+        let compact_command = narrow_header
+            || (s.review.agent_header_width == HeaderWidth::Full && handoff.is_some());
+        let caption = if compact_command { "↗" } else { "Command" };
+        let open = chrome_button("review-open-agent", caption, false, move |s, tx| {
+            s.hide_review(tx);
+            s.open_terminal(&target, tx);
+        })
+        .press_on_return()
+        .h(27.0)
+        .label("Open linked agent in Command")
+        .help("Open this agent in Command");
+        let open = if compact_command {
+            open.w(25.0).px(0.0)
+        } else {
+            open
+        };
+        let actions = row()
+            .gap(4.0)
+            .items_center()
+            .children(handoff)
+            .children(if native_patch {
+                questions::toggle(s, narrow_header)
+            } else {
+                None
+            })
+            .child(open);
+        let content = terminal_content(s.snapshot.review.agent.as_ref(), agent.target(), |frame| {
+            terminal::review_agent(s, frame)
+        });
+        let content = col()
+            .w_full()
+            .min_w(0.0)
+            .grow(1.0)
+            .min_h(0.0)
+            .children(agent.tracking_hint().map(|message| {
+                text(message)
+                    .key("review-tracking-pending")
+                    .font(font(12.0, 500.0))
+                    .color(color(theme::WORKING))
+                    .padding(8.0)
+                    .wrap()
+            }))
+            .children(
+                (candidates.len() > 1 && s.review.show_agent_picker)
+                    .then(|| choices(&candidates, Some(agent))),
+            )
+            .children(
+                s.snapshot
+                    .review
+                    .agent_input_error
+                    .as_ref()
+                    .map(|error| label(error).wrap().padding(7.0)),
+            )
+            .child(content);
+        return preview_card(
+            "review-agent",
+            title,
+            (s.review.agent_header_width != HeaderWidth::Tight).then_some(theme::ACCENT),
+            actions,
+            content,
+            compact,
+        )
+        .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
+            let size = HeaderWidth::for_width(width);
+            if width > 0.0 && s.review.agent_header_width != size {
+                s.review.agent_header_width = size;
+            } else {
+                tx.live_only();
+            }
+        });
+    }
+    if candidates.is_empty() {
+        empty(if s.review.worktree().is_some() {
+            "No live agent is running in this worktree."
+        } else {
+            "No live agent is linked to this pull request."
+        })
+    } else {
+        col()
+            .w_full()
+            .min_w(0.0)
+            .grow(1.0)
+            .padding(14.0)
+            .gap(7.0)
+            .child(subhead("Choose a linked agent"))
+            .child(choices(&candidates, None))
+    }
 }
 
 impl State {

@@ -1,7 +1,7 @@
 use collie::worker::Connection;
 use rune::{El, col, row};
 
-use super::{Detail, agents, diff, empty, overview, questions, sizing, tuicr, vertical_rule};
+use super::{Detail, agent, diff, empty, overview, questions, sizing, tuicr, vertical_rule};
 use crate::{
     State, theme,
     ui::{color, divider},
@@ -39,7 +39,7 @@ pub(super) fn view(s: &State, key: Option<&str>, local: bool, linked: bool) -> E
                                 .child(review.w_full()),
                         )
                         .child(sizing::tuicr_handle())
-                        .child(agents(s)),
+                        .child(agent::view(s)),
                 )
             } else {
                 body.child(horizontal().child(review))
@@ -78,14 +78,14 @@ fn patch_panes(s: &State, body: El, patch: El, linked: bool) -> El {
                 .w(sizing::agent_width(s))
                 .h_full()
                 .min_h(0.0)
-                .child(agents(s).w_full().h(0.0))
+                .child(agent::view(s).w_full().h(0.0))
         } else {
             row()
                 .w_full()
                 .h(sizing::companion_height(s))
                 .min_h(0.0)
                 .shrink()
-                .child(agents(s))
+                .child(agent::view(s))
         };
         if let Some(view) = questions::view(s) {
             companion = if beside {
@@ -123,7 +123,7 @@ fn overview_panes(s: &State, key: Option<&str>, local: bool, linked: bool) -> El
     }
     let Some(key) = key else {
         return if r.show_agent {
-            horizontal().child(agents(s))
+            horizontal().child(agent::view(s))
         } else {
             empty("Open this saved review in tuicr.")
         };
@@ -140,7 +140,7 @@ fn overview_panes(s: &State, key: Option<&str>, local: bool, linked: bool) -> El
     if !linked {
         return horizontal().child(context());
     }
-    let primary = horizontal().child(agents(s));
+    let primary = horizontal().child(agent::view(s));
     if r.show_pr_context {
         primary.child(vertical_rule()).child(context().grow(0.65))
     } else {
