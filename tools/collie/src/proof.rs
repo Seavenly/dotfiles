@@ -13293,6 +13293,28 @@ fn prove_activity_priority(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -
             && rt.state.snapshot.selected.as_ref() == Some(&fixture.keep),
         "When the last hidden wait becomes ready, focus should stay in Activity"
     );
+    // A ready task still says what it waited for, rather than only "Ready to return".
+    let ready_notes: Vec<String> = rt
+        .state
+        .attention
+        .waits
+        .iter()
+        .filter(|wait| wait.ready && !wait.default_note && !wait.note.trim().is_empty())
+        .map(|wait| format!("Ready · {}", wait.note.trim()))
+        .collect();
+    ensure!(
+        !ready_notes.is_empty()
+            && ready_notes.iter().any(|reason| {
+                rt.elements()
+                    .iter()
+                    .any(|node| node.text.as_deref() == Some(reason.as_str()))
+            })
+            && !rt
+                .elements()
+                .iter()
+                .any(|node| node.text.as_deref() == Some("Ready to return")),
+        "A task whose wait came due should keep the wait's note, expected one of {ready_notes:?}"
+    );
     println!(
         "PASS Activity prioritizes ready work, can hide parked waits, and preserves keyboard focus as they become ready"
     );

@@ -39,7 +39,7 @@ fn signal(tab: &Tab<'_>) -> Option<String> {
         );
     }
     if !tab.reason.is_empty() {
-        return Some(tab.reason.to_owned());
+        return Some(tab.reason.to_string());
     }
     if tab.group == Some(Group::Working)
         && let Some(delegation) = tab.agent?.delegation

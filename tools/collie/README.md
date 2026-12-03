@@ -946,7 +946,9 @@ or `at 9`. The preview shows the resolved deadline in the Rex host's timezone as
 edit. **Edit wait** preserves the original deadline when you change the note.
 Entering a new relative duration starts it from the new save time.
 Timed waits become ready based on host time,
-including while the desktop is closed. Use **Return to task** (or **Return now**
+including while the desktop is closed. A ready task keeps saying what it
+waited for on its row, such as "Ready · Rollout sign-off". A PR wait HQ named
+itself says what happened instead, such as "Ready · Approved". Use **Return to task** (or **Return now**
 before the timer ends) to clear the wait and reopen the same live terminal.
 **Edit wait** also offers **Clear wait** for the saved wait.
 Choose **Until cleared** when the task has no deadline. **At a time** also

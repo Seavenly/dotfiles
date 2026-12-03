@@ -88,7 +88,7 @@ impl<'a> Entry<'a> {
                     }
                 })
                 .filter(|note| !note.is_empty())
-                .or_else(|| (!tab.reason.is_empty()).then_some(tab.reason)),
+                .or_else(|| (!tab.reason.is_empty()).then(|| tab.reason.as_ref())),
             Self::Archived(_, agent, _) => archive
                 .waits
                 .get(&agent.id)

@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     cmp::Reverse,
     collections::{HashMap, HashSet},
     path::Path,
@@ -743,6 +744,28 @@ struct LinkedPulls<'a> {
 /// own note, such as "Approval on #42", for a PR with a mark. The row then says nothing
 /// under its title, as for a task waiting on its open pull requests, and the mark's
 /// description says what the task waits for.
+const READY: &str = "Ready to return";
+
+/// What a finished wait was for, so returning to the task needn't start from scratch:
+/// "Ready · Rollout sign-off", with a link it keeps shown by name. A PR wait HQ named itself
+/// says what happened instead, such as "Ready · Approved".
+fn ready_reason<'a>(s: &'a State, agent: Option<&hq::Agent>, wait: &'a hq::Wait) -> Cow<'a, str> {
+    let said = if wait.default_note {
+        wait.result.as_deref().map(Cow::Borrowed)
+    } else {
+        None
+    }
+    .or_else(|| {
+        let note = wait.note.trim();
+        (!note.is_empty())
+            .then(|| inspector::links::note_text(s, agent.map(|agent| agent.id.as_str()), note))
+    });
+    match said {
+        Some(said) => Cow::Owned(format!("Ready · {said}")),
+        None => Cow::Borrowed(READY),
+    }
+}
+
 fn restates_marks(wait: &hq::Wait, pulls: &LinkedPulls<'_>) -> bool {
     wait.default_note
         && wait.watch_error.is_none()
@@ -794,7 +817,8 @@ struct Tab<'a> {
     agent: Option<&'a hq::Agent>,
     provider: Option<Provider>,
     group: Option<Group>,
-    reason: &'a str,
+    /// The line under the title, such as why it waits or what a finished wait was for.
+    reason: Cow<'a, str>,
     wait: Option<&'a hq::Wait>,
     /// What runs in the background while the agent's own turn is over.
     background: Option<Background<'a>>,
@@ -857,7 +881,7 @@ impl Tab<'_> {
 
     fn status_label(&self) -> &str {
         if !self.reason.is_empty() && self.group != Some(Group::Waiting) {
-            return self.reason;
+            return &self.reason;
         }
         match self.group {
             Some(Group::Settled) => "Idle",
@@ -1002,7 +1026,7 @@ impl<'a> Catalog<'a> {
                     };
                     (Some(Group::NeedsYou), reason)
                 } else if wait.is_some_and(|wait| wait.ready) {
-                    (Some(Group::Done), "Ready to return")
+                    (Some(Group::Done), READY)
                 } else if agent.is_some_and(|agent| agent.starting) || pending_review.is_some() {
                     (Some(Group::Working), "Starting")
                 } else if background == Some(hq::BackgroundPhase::Working) {
@@ -1046,6 +1070,11 @@ impl<'a> Catalog<'a> {
                         _ if agent.is_some() || provider.is_some() => (Some(Group::Settled), ""),
                         _ => (None, ""),
                     }
+                };
+                // A finished wait keeps saying what it was for.
+                let reason = match wait {
+                    Some(wait) if reason == READY => ready_reason(s, agent, wait),
+                    _ => Cow::Borrowed(reason),
                 };
                 tabs.push(Tab {
                     space,
