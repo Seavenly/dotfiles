@@ -4,7 +4,7 @@ use rune::{El, Key, Tx, col, el, row, text};
 
 use crate::{
     State, theme,
-    ui::{chrome_button, color, font, menu_control},
+    ui::{chrome_button, color, font, keycap, menu_control},
 };
 
 type Activate = Rc<dyn Fn(&mut State, &mut Tx)>;
@@ -107,7 +107,7 @@ pub(super) enum Control {
 }
 
 pub(super) fn option(mut item: Item, shortcut: Option<&str>) -> Control {
-    item.shortcut = shortcut.map(str::to_owned);
+    item.shortcut = shortcut.map(|shortcut| keycap(shortcut).into_owned());
     Control::Row(item)
 }
 

@@ -119,7 +119,7 @@ pub(super) fn view(s: &State) -> El {
             .a11y_hidden(),
     )
     .press_on_return()
-    .shortcut_hint("O in diff")
+    .shortcut_hint("o in diff")
     .expanded(options)
     .on_key(dismiss_options);
     let trigger = if options {
@@ -146,7 +146,7 @@ fn report_scope_button(r: &super::ReviewState, height: f32) -> Option<El> {
             .h(height)
             .press_on_return()
             .label("Exit hunk focus")
-            .shortcut_hint("H or Escape"),
+            .shortcut_hint("h or Escape"),
         );
     }
     let title = if r.linked_patch_expanded()? {

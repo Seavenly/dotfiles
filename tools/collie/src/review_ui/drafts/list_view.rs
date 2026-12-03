@@ -511,7 +511,7 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
                     edit(s, edit_anchor.clone(), true, tx);
                 },
             )
-            .shortcut_hint("E"),
+            .shortcut_hint("e"),
         )
         .child(
             draft_action(
@@ -523,7 +523,7 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
                     }
                 },
             )
-            .shortcut_hint("Y"),
+            .shortcut_hint("y"),
         );
 
     if library_view {
@@ -537,7 +537,7 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
                         library::open_source(s, &anchor, tx);
                     },
                 )
-                .shortcut_hint("O")
+                .shortcut_hint("o")
             }))
             .child(delete_button(anchor, index));
     }
@@ -551,7 +551,7 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
                     source(s, &jump_anchor, tx);
                 },
             )
-            .shortcut_hint("O"),
+            .shortcut_hint("o"),
         );
     } else {
         #[cfg(target_os = "macos")]
@@ -568,7 +568,7 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
                     "Find in current report",
                     move |s, tx| source(s, &anchor, tx),
                 )
-                .shortcut_hint("O"),
+                .shortcut_hint("o"),
             );
         }
         if note.code_fingerprint.is_some() {
@@ -629,7 +629,7 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
                 "Resume conversation",
                 move |s, tx| resume_conversation(s, &anchor, archived_at, tx),
             )
-            .shortcut_hint("R")
+            .shortcut_hint("r")
             .disabled(s.hq_worker.is_none()),
         );
     }
@@ -770,7 +770,7 @@ pub(super) fn footer(s: &State, panel: &Panel) -> El {
             "All drafts"
         };
         actions = actions.child(
-            draft_action("review-draft-library-toggle", title, library::toggle).shortcut_hint("A"),
+            draft_action("review-draft-library-toggle", title, library::toggle).shortcut_hint("a"),
         );
     }
     if panel.filter.is_some() {
@@ -811,7 +811,7 @@ pub(super) fn footer(s: &State, panel: &Panel) -> El {
                 draft_action("review-draft-batch-preview", &title, |s, tx| {
                     batch::preview(s, tx);
                 })
-                .shortcut_hint("P"),
+                .shortcut_hint("p"),
             );
     }
     if panel.confirm_delete_all && has_notes {

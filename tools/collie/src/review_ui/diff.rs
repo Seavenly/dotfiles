@@ -1188,7 +1188,7 @@ fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff) -> El {
         .radius(4.0)
         .hover(color(theme::SELECTED))
         .disabled(s.review.pending)
-        .shortcut_hint("V")
+        .shortcut_hint("v")
         .help(if viewed {
             "Mark this file unviewed (V)"
         } else {
