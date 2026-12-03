@@ -4,9 +4,13 @@
 import argparse
 import base64
 from html import escape
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import sys
+import tempfile
 
 
 def picture(source, alt, crop=None):
@@ -175,6 +179,68 @@ def render_current(captures, theme_source, revision):
     return render(captures, theme_source, revision, CURRENT, "Collie design system")
 
 
+def capture_current(binary, destination):
+    """Capture the current board from the same disposable fixtures used for UI proofs."""
+    fixtures = [
+        ("terminal-exit", "--workspace", {}, {
+            "terminal-tabs.png": "artifacts/terminal-workspace/terminal-tab-selected-hover.png",
+        }),
+        ("git-inspector", ".", {}, {
+            "git-find.png": "command-git-search-125.png",
+            "close.png": "command-close-assessment-125.png",
+        }),
+        ("review", ".", {
+            "COLLIE_TEST_REVIEW_AGENT_AUTO": "1",
+            "COLLIE_LAPTOP_SCALE_PROOF": "1",
+        }, {
+            "patch-options.png": "review-laptop-125-options-keyboard.png",
+        }),
+        ("review", ".", {
+            "COLLIE_TEST_REPORT_REVIEW_LINKS": "1",
+            "COLLIE_TEST_PATCH_THEME_CAPTURE": "1",
+        }, {
+            "linked-patch.png": "patch-theme-moon.png",
+            "ask.png": "review-ask-narrow-125.png",
+        }),
+        ("today", ".", {}, {
+            "triage.png": "today-keyboard-focused-item.png",
+        }),
+        ("today", ".", {"COLLIE_TEST_INBOX_COMMITS": "1"}, {
+            "saving.png": "today-inbox-saving.png",
+        }),
+        ("epic", ".", {}, {
+            "epic.png": "epic-laptop-request-125.png",
+        }),
+    ]
+    excluded = ("COLLIE_", "RUNE_REX_", "REX_", "TUICR_", "GIT_", "GH_", "GITHUB_",
+                "CODEX_", "CLAUDE_", "OPENAI_", "ANTHROPIC_")
+    environment = {
+        key: value for key, value in os.environ.items() if not key.startswith(excluded)
+    }
+    scripts = Path(__file__).resolve().parent
+    # Each fixture appends its own directory and socket name to TMPDIR.
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="cb-") as root:
+        captures = {}
+        for index, (name, argument, flags, names) in enumerate(fixtures):
+            work = Path(root) / str(index)
+            work.mkdir()
+            env = dict(environment, **flags, TMPDIR=str(work),
+                       XDG_CONFIG_HOME=str(work / "config"),
+                       XDG_DATA_HOME=str(work / "data"),
+                       XDG_STATE_HOME=str(work / "state"),
+                       GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
+                       PYTHONUNBUFFERED="1")
+            subprocess.run([sys.executable, scripts / f"test-{name}.py", binary, argument],
+                           cwd=work, env=env, check=True)
+            captures.update({label: work / image for label, image in names.items()})
+        missing = [name for name, path in captures.items() if not path.is_file()]
+        if missing:
+            raise FileNotFoundError(f"Proof captures missing: {', '.join(missing)}")
+        destination.mkdir(parents=True, exist_ok=True)
+        for name, source in captures.items():
+            shutil.copyfile(source, destination / name)
+
+
 THEMES = [
     ("moon", "Rosé Pine Moon", "The default. Violet surfaces, salmon selection, and lavender focus."),
     ("graphite", "Graphite", "Blue-grey surfaces with a mint selection and focus."),
@@ -312,11 +378,22 @@ if __name__ == "__main__":
     modes.add_argument("--compare-themes", action="store_true")
     modes.add_argument("--compare-polish", action="store_true")
     modes.add_argument("--current", action="store_true")
+    parser.add_argument("--capture-with", type=Path,
+                        help="Capture the current components from a built Linux Collie executable")
     parser.add_argument("captures", type=Path)
     parser.add_argument("theme_source", type=Path)
     parser.add_argument("revision")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
+    if args.capture_with:
+        if not args.current:
+            parser.error("--capture-with requires --current")
+        if not sys.platform.startswith("linux"):
+            parser.error("Automatic fixture captures require Linux")
+        binary = args.capture_with.resolve()
+        if not binary.is_file() or not os.access(binary, os.X_OK):
+            parser.error("--capture-with requires an executable Collie binary")
+        capture_current(binary, args.captures)
     renderer = render
     if args.compare_themes:
         renderer = render_themes

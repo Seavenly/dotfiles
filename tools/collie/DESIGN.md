@@ -83,6 +83,15 @@ Use `--current` for the current component board, with these capture names.
 | `epic.png` | Epic `epic-laptop-request-125.png` |
 | `close.png` | Git inspector `command-close-assessment-125.png` |
 
+On Linux, generate the current board directly from a Collie executable built from the same revision. With Rex, tuicr, tuicr-reviews, and ffmpeg on your path, run the following from the Collie directory.
+
+```sh
+python3 scripts/design-board.py --current --capture-with COLLIE_BIN \
+  CAPTURES src/theme.rs REVISION OUTPUT.html
+```
+
+This runs the named proofs in disposable sessions and saves the selected PNGs in `CAPTURES`.
+
 ## Compare the built-in themes
 
 Search for **Interface theme** in the command palette to compare Rosé Pine Moon, Graphite, Warm Charcoal, and Paper. The palette previews the surface, accent, and focus colors, and labels the active theme **Current**. Collie saves the choice in its Command profile and keeps the focused control and working context when the palette closes.
