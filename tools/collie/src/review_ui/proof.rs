@@ -11459,7 +11459,7 @@ pub(crate) fn prove_inspector_anchors(
         let key = format!("inspector-pr-thread/{thread}");
         rt.update(|_, tx| tx.scroll_into_view_in("inspector-pr-scroll", &key));
         step(rt);
-        tap(rt, &key)?;
+        crate::proof::return_on(rt, &key)?;
         wait(rt, |s| {
             s.review.open
                 && s.review.selection_key() == Some("sample/alpha#1")
@@ -11549,12 +11549,21 @@ pub(crate) fn prove_inspector_anchors(
             );
         } else {
             tap(rt, key)?;
+            let browser = format!("diff-thread-browser/{thread}");
+            rt.update(|_, tx| tx.scroll_into_view_in("diff-discussion-scroll", &browser));
+            step(rt);
+            let _ = rt.take_url_requests();
+            crate::proof::return_on(rt, &browser)?;
+            ensure!(
+                rt.take_url_requests() == ["https://github.com/sample/alpha/pull/1#discussion_r13"],
+                "Return on GitHub should open the exact discussion source"
+            );
             let clipboard = rune::clipboard::memory();
             rt.use_clipboard(&clipboard);
             let copy = format!("diff-thread-copy/{thread}");
             rt.update(|_, tx| tx.scroll_into_view_in("diff-discussion-scroll", &copy));
             step(rt);
-            tap(rt, &copy)?;
+            crate::proof::return_on(rt, &copy)?;
             let context = clipboard.text().context("Copied discussion excerpt")?;
             ensure!(
                 context.contains("https://github.com/sample/alpha/pull/1")

@@ -1,4 +1,4 @@
-use super::{ReviewState, chip, labels, subhead};
+use super::{ReviewState, labels, subhead};
 use crate::{
     State, theme,
     ui::{chrome_button, color, divider, font, label, primary_button},
@@ -510,12 +510,14 @@ fn thread_location(thread: &Thread, location: &str) -> El {
 fn inspector_patch_action(thread: &Thread, inspector: InspectorDiscussion<'_>) -> El {
     let key = inspector.pr.to_owned();
     let id = thread.id.clone();
-    chip(
+    chrome_button(
         &format!("inspector-pr-thread/{id}"),
         "View in diff",
         false,
         move |s, tx| crate::command_ui::pulls::open_thread_patch(s, &key, &id, tx),
     )
+    .role("link")
+    .press_on_return()
     .h(27.0)
     .px(8.0)
 }
@@ -559,7 +561,7 @@ pub(super) fn patch_thread(thread: &Thread, seen: Option<&str>) -> El {
     let id = thread.id.clone();
     let actions = action_row()
         .child(
-            chip(
+            chrome_button(
                 &format!("diff-thread-copy/{id}"),
                 "Copy for agent",
                 false,
@@ -567,6 +569,7 @@ pub(super) fn patch_thread(thread: &Thread, seen: Option<&str>) -> El {
                     super::thread_marks::copy_feedback(s, &id, tx);
                 },
             )
+            .press_on_return()
             .h(27.0)
             .px(8.0),
         )
@@ -595,15 +598,15 @@ fn browser_action(key: &str, note: &Note, pane: DiscussionPane<'_>, compact: boo
             }
         }
     };
+    let button = chrome_button(key, if compact { "↗" } else { "GitHub" }, false, open)
+        .role("link")
+        .press_on_return()
+        .label("Open discussion on GitHub")
+        .help("Open discussion on GitHub");
     Some(if compact {
-        chrome_button(key, "↗", false, open)
-            .size(24.0, 22.0)
-            .px(4.0)
-            .press_on_return()
-            .label("Open discussion on GitHub")
-            .help("Open discussion on GitHub")
+        button.size(24.0, 22.0).px(4.0)
     } else {
-        chip(key, "GitHub", false, open).h(27.0).px(8.0)
+        button.h(27.0).px(8.0)
     })
 }
 

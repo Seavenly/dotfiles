@@ -49,7 +49,7 @@ Use a bounded dialog for a decision that needs confirmation. The live and passiv
 
 Keep the exact pull request in the review launch header while instructions or validation scroll. Provider and review depth are mutually exclusive choices, and a separate agent is a setting applied by the main action. A rejected launch preserves the submitted draft, reveals the error, and restores the control that submitted it.
 
-Park keeps validation next to its actions while the form scrolls. If Rex rejects the wait, return focus to the field or action that submitted it and keep the entered values.
+Park keeps validation next to its actions while the form scrolls. If HQ rejects the wait, return focus to the field or action that submitted it and keep the entered values.
 
 Use the available space in the app header for short confirmations. Keep the full meaning in the announcement and tooltip. Longer instructions and errors need room to wrap. Keep both kinds clear of the selected file and its controls when the layout allows.
 
