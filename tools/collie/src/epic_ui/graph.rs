@@ -10,7 +10,7 @@ use crate::{
 
 const MIN_WIDTH: f32 = 192.0;
 const MAX_WIDTH: f32 = 300.0;
-const HEIGHT: f32 = 72.0;
+const HEIGHT: f32 = 75.0;
 const MIN_GAP: f32 = 36.0;
 const MAX_GAP: f32 = 80.0;
 const V_GAP: f32 = 10.0;
