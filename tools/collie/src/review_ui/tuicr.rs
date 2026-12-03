@@ -10,7 +10,7 @@ use rune::{El, Tx, col, row};
 use super::{Detail, TUICR_INPUT, preview_card, terminal_content};
 use crate::{
     State, terminal, theme,
-    ui::{chrome_button, label, terminal_for},
+    ui::{chrome_button, color, label, terminal_for},
 };
 
 impl State {
@@ -199,8 +199,8 @@ pub(super) fn pane(s: &State, target: &Target) -> El {
     });
     preview_card(
         "review-tuicr-preview",
-        "tuicr",
-        theme::DONE,
+        super::subhead("tuicr").color(color(theme::TEXT)),
+        Some(theme::DONE),
         bar,
         content.child(terminal),
         false,

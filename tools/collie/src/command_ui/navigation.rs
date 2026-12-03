@@ -442,10 +442,11 @@ pub(crate) fn clear_review_handoff(s: &mut State) -> bool {
     true
 }
 
-pub(crate) fn review_handoff_hint(s: &State) -> Option<El> {
+pub(crate) fn review_handoff_hint(s: &State, compact: bool) -> Option<El> {
     let hint = review_handoff(s)?;
+    let message = if compact { "↵ Send" } else { &hint.message };
     Some(
-        label(&hint.message)
+        label(message)
             .key("review-agent-handoff-ready")
             .role("status")
             .label(REVIEW_HANDOFF_DETAILS)

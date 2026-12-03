@@ -122,23 +122,47 @@ const TUICR: Limits = Limits {
 pub(super) fn width(s: &State) -> f32 {
     s.review
         .queue_size
-        .size(s.command.review_queue_width(), LIMITS)
+        .size(s.command.review_queue_width(), queue_limits(&s.review))
+}
+
+fn queue_limits(r: &ReviewState) -> Limits {
+    let Some(viewport) = r.queue_size.viewport() else {
+        return LIMITS;
+    };
+    // When both minimums cannot fit, leave most of the window to the active file.
+    let compact_width = (f32::from(viewport) * 0.38).round() as u16;
+    if compact_width < LIMITS.min {
+        Limits {
+            min: compact_width,
+            ..LIMITS
+        }
+    } else {
+        LIMITS
+    }
 }
 
 pub(super) fn handle() -> El {
     pane_resize::gutter("resize-review-queue", "Resize Review queue", LIMITS.edge)
         .on_drag(|s: &mut State, gesture, tx| {
             let saved = s.command.review_queue_width();
-            if let Some(width) = s.review.queue_size.drag(saved, LIMITS, gesture, tx) {
+            let limits = queue_limits(&s.review);
+            if let Some(width) = s.review.queue_size.drag(saved, limits, gesture, tx)
+                && (width == limits.default || f32::from(width) != gesture.data)
+            {
                 CommandView::save_review_queue_width(s, width);
             }
         })
         .on_key(|s: &mut State, event, tx| {
             let saved = s.command.review_queue_width();
-            let Some(width) = s.review.queue_size.keyboard(saved, LIMITS, event) else {
+            let limits = queue_limits(&s.review);
+            let Some(width) = s.review.queue_size.keyboard(saved, limits, event) else {
                 return false;
             };
-            CommandView::save_review_queue_width(s, width);
+            if event.key == rune::Key::Home
+                || f32::from(width) != s.review.queue_size.size(saved, limits)
+            {
+                CommandView::save_review_queue_width(s, width);
+            }
             tx.instant();
             true
         })

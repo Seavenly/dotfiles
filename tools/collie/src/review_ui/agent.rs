@@ -7,14 +7,33 @@ use collie::{
 };
 use rune::{El, Key, ScrollSpec, Tx, col};
 
-use super::chip;
 use crate::{
     State, theme,
-    ui::{color, terminal_for},
+    ui::{chrome_button, color, terminal_for},
 };
 
 const INPUT_PREFIX: &str = "review-agent-terminal/";
 pub(super) const QUESTIONS_TOGGLE: &str = "review-agent-questions-toggle";
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum HeaderWidth {
+    #[default]
+    Full,
+    Compact,
+    Tight,
+}
+
+impl HeaderWidth {
+    pub(super) fn for_width(width: f32) -> Self {
+        if width < 170.0 {
+            Self::Tight
+        } else if width < 290.0 {
+            Self::Compact
+        } else {
+            Self::Full
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Request {
@@ -132,7 +151,7 @@ pub(super) fn choices(candidates: &[Companion<'_>], current: Option<Companion<'_
         .min_h(0.0)
         .max_h(124.0)
         .gap(4.0)
-        .padding(7.0)
+        .padding(5.0)
         .fill(color(theme::CHROME))
         .scroll(ScrollSpec {
             stick_bottom: false,
@@ -150,13 +169,16 @@ pub(super) fn choices(candidates: &[Companion<'_>], current: Option<Companion<'_
             let target = candidate.target().clone();
             let active = current.is_some_and(|agent| agent.target() == &target);
             let title = candidate.label();
-            chip(&candidate.choice_key(), &title, active, move |s, tx| {
+            chrome_button(&candidate.choice_key(), &title, active, move |s, tx| {
                 s.pick_review_agent(&target, tx);
             })
             .role("option")
+            .press_on_return()
             .focus_selected(active)
             .focus_ring(1.0, -1.0, color(theme::LINK))
             .w_full()
+            .h(26.0)
+            .justify_start()
             .help(title)
         }))
 }

@@ -450,6 +450,7 @@ pub struct ReviewState {
     file_rail_size: PaneSize,
     file_rail_height: u16,
     compact_patch: bool,
+    agent_header_width: agent::HeaderWidth,
     companion_size: PaneSize,
     agent_split: PaneSize,
     tuicr_split: PaneSize,
@@ -578,6 +579,7 @@ impl Default for ReviewState {
             file_rail_size: PaneSize::default(),
             file_rail_height: 0,
             compact_patch: false,
+            agent_header_width: agent::HeaderWidth::Full,
             companion_size: PaneSize::default(),
             agent_split: PaneSize::default(),
             tuicr_split: PaneSize::default(),
@@ -3342,8 +3344,8 @@ fn empty(message: &str) -> El {
 
 fn preview_card(
     key: &str,
-    title: &str,
-    tone: theme::Role,
+    title: El,
+    tone: Option<theme::Role>,
     actions: El,
     content: El,
     compact: bool,
@@ -3352,18 +3354,12 @@ fn preview_card(
         .w_full()
         .min_w(0.0)
         .h(if compact { 30.0 } else { 37.0 })
-        .px(12.0)
-        .gap(8.0)
+        .px(if compact { 7.0 } else { 12.0 })
+        .gap(if compact { 5.0 } else { 8.0 })
         .items_center()
         .fill(color(theme::CHROME))
-        .child(el().size(6.0, 6.0).radius(3.0).fill(color(tone)))
-        .child(
-            subhead(title)
-                .grow(1.0)
-                .min_w(0.0)
-                .color(color(theme::TEXT))
-                .help_when_truncated(title),
-        )
+        .children(tone.map(|tone| el().size(6.0, 6.0).radius(3.0).fill(color(tone))))
+        .child(title.w(0.0).grow(1.0).min_w(0.0))
         .child(actions);
     col()
         .key(key)
@@ -3396,38 +3392,73 @@ fn agents(s: &State) -> El {
     if let Some(agent) = s.review_companion() {
         let native_patch = matches!(s.review.detail, Detail::Diff(_));
         let compact = s.review.compact_patch && native_patch;
+        let narrow_header = s.review.agent_header_width != agent::HeaderWidth::Full;
+        let title = agent.label();
+        let short_caption = s.review.agent_header_width == agent::HeaderWidth::Tight
+            && candidates
+                .iter()
+                .filter(|other| other.provider() == agent.provider())
+                .count()
+                == 1;
+        let caption = if short_caption {
+            agent.provider().name()
+        } else {
+            &title
+        };
+        let title = if candidates.len() > 1 {
+            let open = s.review.show_agent_picker;
+            chrome_button("review-switch-agent", caption, open, |s, tx| {
+                s.review.show_agent_picker = !s.review.show_agent_picker;
+                if s.review.show_agent_picker {
+                    agent::focus_choices(s, tx);
+                } else {
+                    s.focus_review_agent(tx);
+                }
+            })
+            .press_on_return()
+            .expanded(open)
+            .label(format!("Switch linked agent. Current agent is {title}"))
+            .help(format!("{title} · Switch linked agent"))
+            .h(26.0)
+            .px(4.0)
+            .gap(4.0)
+            .justify_start()
+            .child(
+                text("▾")
+                    .font(font(10.0, 550.0))
+                    .color(color(theme::MUTED))
+                    .a11y_hidden(),
+            )
+        } else {
+            subhead(caption)
+                .label(&title)
+                .color(color(theme::TEXT))
+                .help_when_truncated(&title)
+        };
         let target = agent.target().clone();
-        let open = chrome_button("review-open-agent", "Command", false, move |s, tx| {
+        let caption = if narrow_header { "↗" } else { "Command" };
+        let open = chrome_button("review-open-agent", caption, false, move |s, tx| {
             s.hide_review(tx);
             s.open_terminal(&target, tx);
         })
         .press_on_return()
         .h(27.0)
+        .label("Open linked agent in Command")
         .help("Open this agent in Command");
+        let open = if narrow_header {
+            open.w(25.0).px(0.0)
+        } else {
+            open
+        };
         let actions = row()
             .gap(4.0)
             .items_center()
-            .children(crate::command_ui::navigation::review_handoff_hint(s))
-            .children((candidates.len() > 1).then(|| {
-                chrome_button(
-                    "review-switch-agent",
-                    "Switch agent",
-                    s.review.show_agent_picker,
-                    |s, tx| {
-                        s.review.show_agent_picker = !s.review.show_agent_picker;
-                        if s.review.show_agent_picker {
-                            agent::focus_choices(s, tx);
-                        } else {
-                            s.focus_review_agent(tx);
-                        }
-                    },
-                )
-                .press_on_return()
-                .expanded(s.review.show_agent_picker)
-                .h(27.0)
-            }))
+            .children(crate::command_ui::navigation::review_handoff_hint(
+                s,
+                narrow_header,
+            ))
             .children(if native_patch {
-                questions_toggle(s, compact)
+                questions_toggle(s, compact || narrow_header)
             } else {
                 None
             })
@@ -3462,12 +3493,20 @@ fn agents(s: &State) -> El {
             .child(content);
         return preview_card(
             "review-agent",
-            &agent.label(),
-            theme::ACCENT,
+            title,
+            (s.review.agent_header_width != agent::HeaderWidth::Tight).then_some(theme::ACCENT),
             actions,
             content,
             compact,
-        );
+        )
+        .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
+            let size = agent::HeaderWidth::for_width(width);
+            if width > 0.0 && s.review.agent_header_width != size {
+                s.review.agent_header_width = size;
+            } else {
+                tx.live_only();
+            }
+        });
     }
     if candidates.is_empty() {
         empty(if s.review.worktree().is_some() {
@@ -3670,7 +3709,16 @@ fn questions(s: &State) -> Option<El> {
                     .px(12.0)
                     .items_center()
                     .fill(color(theme::CHROME))
-                    .child(subhead("Agent questions").color(color(theme::PROSE))),
+                    .child(
+                        subhead(
+                            if s.review.agent_header_width == agent::HeaderWidth::Tight {
+                                "Questions"
+                            } else {
+                                "Agent questions"
+                            },
+                        )
+                        .color(color(theme::PROSE)),
+                    ),
             )
             .child(divider())
             .child(
@@ -3971,14 +4019,21 @@ fn detail(s: &State) -> El {
                     .min_w(0.0),
             )
             .children(key.filter(|key| *key != title).map(|key| {
-                text(key)
+                let compact_reference = r.agent_split.viewport().is_some_and(|width| width < 360);
+                let caption = if compact_reference {
+                    key.rfind('#').map_or(key, |start| &key[start..])
+                } else {
+                    key
+                };
+                text(caption)
                     .key("review-detail-pr-reference")
+                    .label(key)
                     .font(font(11.0, 500.0).mono())
                     .color(color(theme::MUTED))
                     .min_w(0.0)
                     .max_w(138.0)
                     .truncate_head()
-                    .help_when_truncated(key)
+                    .help(key)
             }))
             .children(local.map(|_| {
                 subhead(&meta)

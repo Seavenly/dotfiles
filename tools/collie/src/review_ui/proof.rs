@@ -2058,6 +2058,18 @@ fn prove_queue_width(rt: &mut Runtime<State>) -> Result<()> {
         }),
         "Resizing the window squeezed the Review workspace below its reading width",
     );
+    crate::proof::laptop_scale(rt, true);
+    rt.set_viewport((510.0, 430.0), 1.0);
+    wait(rt, |s| width(s) <= 158.0)?;
+    rt.update(|_, tx| tx.focus("resize-review-queue", true));
+    step(rt);
+    rt.key(Key::Right.into());
+    step(rt);
+    ensure!(
+        rt.state.command.review_queue_width() == 404,
+        "A blocked resize at the compact limit should preserve the full-size preference"
+    );
+    crate::proof::laptop_scale(rt, false);
     rt.set_viewport((1360.0, 840.0), 1.0);
     wait(rt, |s| width(s) == 404.0)?;
     rt.update(|_, tx| tx.focus("resize-review-queue", true));
@@ -13656,6 +13668,62 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     wait(rt, |s| {
         preview_contains(&s.snapshot.review.agent, "CLAUDE_REVIEW_AGENT")
     })?;
+    if std::env::var_os("COLLIE_TEST_REVIEW_COMPACT_AGENT_BAR").is_some() {
+        tap_review_tool(rt, "review-native")?;
+        wait(rt, |s| s.review.file().is_some())?;
+        crate::proof::laptop_scale(rt, true);
+        rt.set_viewport((510.0, 430.0), 1.0);
+        for _ in 0..8 {
+            step(rt);
+        }
+        let header = |rt: &Runtime<State>, title: &str, caption: &str| -> Result<()> {
+            crate::proof::visible_controls(rt, &["review-switch-agent", "review-open-agent"])?;
+            let label = format!("Switch linked agent. Current agent is {title}");
+            ensure!(
+                rt.elements().iter().any(|node| {
+                    node.text.as_deref() == Some(caption) && node.visible[2] >= 41.0
+                }) && rt.elements().iter().any(|node| {
+                    node.key.as_deref() == Some("review-switch-agent")
+                        && node.label.as_deref() == Some(&label)
+                }),
+                "The compact agent header should identify {title} alongside the actions"
+            );
+            Ok(())
+        };
+        header(rt, "Claude fixture", "Claude fixture")?;
+        crate::proof::visible_controls(rt, &[super::agent::QUESTIONS_TOGGLE])?;
+        ensure!(
+            rt.elements().iter().any(|node| {
+                node.key.as_deref() == Some("review-detail-title") && node.visible[2] > 116.0
+            }),
+            "The compact layout should leave room for a recognizable pull request title"
+        );
+        screenshot(rt, &dir.join("review-compact-agent-bar-125.png"))?;
+        let reading = (rt.state.review.file, rt.state.review.highlight);
+        crate::proof::return_on(rt, super::agent::QUESTIONS_TOGGLE)?;
+        screenshot(rt, &dir.join("review-compact-questions-125.png"))?;
+        header(rt, "Claude fixture", "Claude")?;
+        crate::proof::visible_controls(rt, &[super::agent::QUESTIONS_TOGGLE])?;
+        crate::proof::return_on(rt, "review-switch-agent")?;
+        screenshot(rt, &dir.join("review-compact-agent-picker-125.png"))?;
+        ensure!(focused(rt, &codex_key));
+        crate::proof::visible_controls(rt, &[&claude_key, &codex_key])?;
+        rt.key(Key::Enter.into());
+        wait(rt, |s| {
+            s.review_agent_route()
+                .is_some_and(|route| route.target == codex.target)
+                && preview_contains(&s.snapshot.review.agent, "CODEX_REVIEW_AGENT")
+        })?;
+        header(rt, "Codex fixture", "Codex fixture")?;
+        ensure!(
+            rt.state.review.selection_key() == Some(pr)
+                && (rt.state.review.file, rt.state.review.highlight) == reading
+                && rt.find("review-agent-questions").is_none(),
+            "Switching the compact companion should keep the patch and only show that agent's questions"
+        );
+        println!("PASS the compact review names the exact companion before and after switching");
+        return Ok(());
+    }
     if !matches!(rt.state.review.detail, Detail::Tuicr(_)) {
         tap_review_tool(rt, "review-tuicr")?;
     }

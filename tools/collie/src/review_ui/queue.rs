@@ -22,6 +22,7 @@ const SORT_BUTTON: &str = "review-sort";
 const SCOPE_BUTTON: &str = "review-scope";
 const SEARCH: &str = "review-search";
 const SEARCH_BUTTON: &str = "review-search-toggle";
+const NARROW_WIDTH: f32 = 205.0;
 
 #[derive(PartialEq, Eq)]
 pub(super) enum Picker {
@@ -89,6 +90,15 @@ impl Sort {
             Self::Newest => "Newest first",
             Self::Oldest => "Oldest first",
             Self::Author => "By author",
+        }
+    }
+
+    fn short_label(self) -> &'static str {
+        match self {
+            Self::Repo => "Repo",
+            Self::Newest => "Newest",
+            Self::Oldest => "Oldest",
+            Self::Author => "Author",
         }
     }
 }
@@ -467,27 +477,35 @@ impl QueueRow {
     fn view(&self, s: &State) -> El {
         match self {
             Self::Group(key, title, count) if key == "review-group/team" => {
-                group(title, *count).child(el().grow(1.0)).child(
-                    chrome_button(
-                        SORT_BUTTON,
-                        s.review.sort.label(),
-                        s.review.picker == Some(Picker::Sort),
-                        |s, tx| {
-                            s.review.picker = Some(Picker::Sort);
-                            tx.focus_when_shown(s.review.sort.option_key(), tx.by_keys());
-                        },
+                let sort = s.review.sort;
+                let narrow = super::sizing::width(s) < NARROW_WIDTH;
+                let caption = if narrow {
+                    sort.short_label()
+                } else {
+                    sort.label()
+                };
+                group(if narrow { "Team" } else { title }, *count)
+                    .label(title)
+                    .child(el().grow(1.0))
+                    .child(
+                        chrome_button(
+                            SORT_BUTTON,
+                            caption,
+                            s.review.picker == Some(Picker::Sort),
+                            |s, tx| {
+                                s.review.picker = Some(Picker::Sort);
+                                tx.focus_when_shown(s.review.sort.option_key(), tx.by_keys());
+                            },
+                        )
+                        .label(format!("Sort Team pull requests. {}", sort.label()))
+                        .help(format!("Sort Team pull requests · {}", sort.label()))
+                        .h(24.0)
+                        .gap(4.0)
+                        .expanded(s.review.picker == Some(Picker::Sort))
+                        .press_on_return()
+                        .shortcut_hint("b from a Team PR")
+                        .child(text("▾").font(font(10.0, 500.0)).color(color(theme::MUTED))),
                     )
-                    .label(format!(
-                        "Sort Team pull requests. {}",
-                        s.review.sort.label()
-                    ))
-                    .h(24.0)
-                    .gap(4.0)
-                    .expanded(s.review.picker == Some(Picker::Sort))
-                    .press_on_return()
-                    .shortcut_hint("b from a Team PR")
-                    .child(text("▾").font(font(10.0, 500.0)).color(color(theme::MUTED))),
-                )
             }
             Self::Group(key, title, (matched, total))
                 if matches!(
@@ -1150,7 +1168,7 @@ pub(super) fn view(s: &State) -> El {
                         .on_key(search_button_key)
                         .child(search_icon()),
                 )
-                .child(refresh_control(r, compact)),
+                .child(refresh_control(r, compact, queue_width < NARROW_WIDTH)),
         )
         .children(filter_visible(r).then(|| search_input(r)))
         .children(pull_reference(&r.query.text).map(|key| {
@@ -1472,16 +1490,19 @@ fn local_feed_status(r: &ReviewState, source: FeedSource, key: &str, title: &str
     ))
 }
 
-fn feed_status(r: &ReviewState) -> Option<El> {
+fn feed_status(r: &ReviewState) -> Option<(String, theme::Role)> {
     let local = match r.filter {
         Filter::Saved => Some(FeedSource::Saved),
         Filter::Agents => Some(FeedSource::Agents),
         Filter::All | Filter::Team | Filter::Mine => None,
     };
     if let Some(source) = local {
-        return r.feed.refreshing_for(source).then(|| label("Checking…"));
+        return r
+            .feed
+            .refreshing_for(source)
+            .then(|| ("Checking…".into(), theme::MUTED));
     }
-    let (status, tone) = if r.github_feed_delayed() {
+    Some(if r.github_feed_delayed() {
         ("GitHub delayed".into(), theme::BLOCKED)
     } else if r.feed.refreshing_for(FeedSource::GitHub) {
         ("Checking…".into(), theme::MUTED)
@@ -1502,25 +1523,28 @@ fn feed_status(r: &ReviewState) -> Option<El> {
         (status, theme::MUTED)
     } else {
         ("Waiting for feed".into(), theme::MUTED)
-    };
-    let item = text(&status)
+    })
+}
+
+fn queue_freshness(r: &ReviewState, status: &str, tone: theme::Role) -> El {
+    let item = text(status)
         .key("review-feed-status")
         .font(font(10.5, 500.0))
         .color(color(tone))
         .min_w(0.0)
         .truncate();
-    Some(if r.github_feed_delayed() {
+    if tone == theme::BLOCKED {
         let details = r.github_feed_errors().collect::<Vec<_>>().join("\n");
-        status_details(item, &status, details)
+        status_details(item, status, details)
     } else {
         item.help_when_truncated(status)
-    })
+    }
 }
 
-fn refresh_control(r: &ReviewState, compact: bool) -> El {
+fn refresh_control(r: &ReviewState, compact: bool, narrow: bool) -> El {
     let status = feed_status(r);
-    let icon_only = compact && status.is_none();
-    row()
+    let icon_only = narrow || (compact && status.is_none());
+    let mut control = row()
         .key("review-refresh")
         .role("button")
         .label("Refresh review queue")
@@ -1540,19 +1564,35 @@ fn refresh_control(r: &ReviewState, compact: bool) -> El {
         .hover(color(theme::BORDER))
         .on_press_tx(crate::journal::press("review-refresh", |s, _| {
             refresh(s);
-        }))
-        .children((!icon_only).then(|| {
-            status
-                .unwrap_or_else(|| label("Refresh"))
-                .min_w(0.0)
-                .shrink()
-        }))
-        .child(
-            text("↻")
-                .font(font(13.0, 600.0))
-                .color(color(theme::MUTED))
-                .a11y_hidden(),
-        )
+        }));
+    if icon_only {
+        if let Some((status, tone)) = &status {
+            let label = format!("Refresh review queue. {status}");
+            let help = if *tone == theme::BLOCKED {
+                format!(
+                    "{label}\n{}",
+                    r.github_feed_errors().collect::<Vec<_>>().join("\n")
+                )
+            } else {
+                label.clone()
+            };
+            control = control.label(label).help(help);
+        }
+    } else {
+        let label = status.as_ref().map_or_else(
+            || label("Refresh"),
+            |(status, tone)| queue_freshness(r, status, *tone),
+        );
+        control = control.child(label.min_w(0.0).shrink());
+    }
+    control.child(
+        text("↻")
+            .font(font(13.0, 600.0))
+            .color(color(
+                status.as_ref().map_or(theme::MUTED, |(_, tone)| *tone),
+            ))
+            .a11y_hidden(),
+    )
 }
 
 fn contextual_hints(s: &State) -> Option<El> {
