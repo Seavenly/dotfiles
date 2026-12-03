@@ -53,13 +53,22 @@ ROLES = (
 )
 
 
-def swatches(theme_source):
-    values = dict(re.findall(r'pub const (\w+): &str = "(#[0-9a-fA-F]{6})";',
-                             theme_source.read_text()))
+def palette_values(theme_source, index=0):
+    source = theme_source.read_text()
+    if "palette! {" in source:
+        colors = re.findall(
+            r'^    (\w+): \w+ = \["(#[\da-fA-F]{6})", "(#[\da-fA-F]{6})", "(#[\da-fA-F]{6})"\];',
+            source, re.MULTILINE,
+        )
+        return {color[0]: color[index + 1] for color in colors}
+    return dict(re.findall(r'pub const (\w+): &str = "(#[0-9a-fA-F]{6})";', source))
+
+
+def swatches(values, roles=ROLES):
     return "".join(
         f'<li><i style="background:{values[role]}"></i>'
         f'<span>{role.replace("_", " ").title()}<br><code>{values[role]}</code></span></li>'
-        for role in ROLES
+        for role in roles
     )
 
 
@@ -134,8 +143,68 @@ def render(captures, theme_source, revision):
 <section id="colors">
 <h2>Color roles</h2>
 <p class="description">Rosé Pine Moon chrome. Terminal programs and report content have their own colors.</p>
-<ul class="swatches">{swatches(theme_source)}</ul>
+<ul class="swatches">{swatches(palette_values(theme_source))}</ul>
 </section>
+</main>
+</html>
+"""
+
+
+THEMES = [
+    ("moon", "Rosé Pine Moon", "The default. Violet surfaces, salmon selection, and lavender focus."),
+    ("graphite", "Graphite", "Blue-grey surfaces with a mint selection and focus."),
+    ("warm", "Warm Charcoal", "Warm-grey surfaces with a peach selection and cream text."),
+]
+
+
+def render_themes(captures, theme_source, revision):
+    choices, panels = [], []
+    for index, (key, title, description) in enumerate(THEMES):
+        checked = " checked" if index == 0 else ""
+        choices.append(f'<input class="theme-input" type="radio" name="theme" id="pick-{key}"{checked}>'
+                       f'<label for="pick-{key}">{title}</label>')
+        source = captures / f"theme-{key}.png"
+        queue = picture(source, f"Focused Review queue in {title}", "326:282:3:44")
+        detail = picture(source, f"Review overview and action in {title}", "516:370:330:44")
+        full = picture(source, f"Complete Review window in {title}")
+        tokens = swatches(palette_values(theme_source, index),
+                          ("CANVAS", "PANEL", "CHROME", "SELECTED", "LINK", "ACCENT", "TEXT", "BLOCKED"))
+        panels.append(f'<section id="theme-{key}"><h2>{title}</h2>'
+                      f'<p class="description">{description}</p>'
+                      '<div class="specimens">'
+                      f'<figure>{queue}<figcaption>Queue selection and keyboard focus</figcaption></figure>'
+                      f'<figure>{detail}<figcaption>Primary action, status and thread link</figcaption></figure>'
+                      '</div>'
+                      f'<details><summary>Color roles</summary><ul class="swatches">{tokens}</ul></details>'
+                      f'<details><summary>Full capture</summary>{full}</details></section>')
+    return f"""<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Collie theme comparison</title>
+<style>{STYLES}
+.theme-input {{ position:absolute; width:1px; height:1px; opacity:0; }}
+.theme-input + label {{ display:inline-flex; align-items:center; min-height:42px; margin:0 4px 10px 0;
+                        padding:6px 9px; border:1px solid var(--line); border-radius:6px;
+                        cursor:pointer; font-size:14px; }}
+.theme-input:focus-visible + label {{ outline:2px solid var(--primary, #7a66c4); outline-offset:2px; }}
+.theme-input:checked + label {{ border-color:currentColor; font-weight:650; }}
+.theme-panels section {{ display:none; }}
+#pick-moon:checked ~ .theme-panels #theme-moon,
+#pick-graphite:checked ~ .theme-panels #theme-graphite,
+#pick-warm:checked ~ .theme-panels #theme-warm {{ display:block; }}
+.specimens {{ align-items:start; margin-top:12px; }}
+</style>
+<main>
+<header>
+<h1>Collie theme comparison</h1>
+<p>The same Review queue, selection and overview in three built-in themes. Rendered in Rune from {escape(revision)}.</p>
+</header>
+<div role="group" aria-label="Theme">
+{"".join(choices)}
+<div class="theme-panels">{"".join(panels)}</div>
+</div>
+<section><p>To switch in Collie, open the command palette and search for <strong>interface theme</strong>.</p></section>
 </main>
 </html>
 """
@@ -143,12 +212,14 @@ def render(captures, theme_source, revision):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compare-themes", action="store_true")
     parser.add_argument("captures", type=Path)
     parser.add_argument("theme_source", type=Path)
     parser.add_argument("revision")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    board = render(args.captures, args.theme_source, args.revision)
+    renderer = render_themes if args.compare_themes else render
+    board = renderer(args.captures, args.theme_source, args.revision)
     if len(board.encode()) >= 512_000:
         parser.error("The inline board must be under 512 KB")
     args.output.write_text(board, encoding="utf-8")

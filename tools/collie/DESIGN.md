@@ -56,3 +56,9 @@ Place these proof captures in one directory under the following names. Symbolic 
 | `report.png` | Chromium 480×660 capture of `examples/pr-overview.html` |
 
 Run `python3 scripts/design-board.py CAPTURES THEME_RS REVISION OUTPUT.html` from the Collie directory. It uses ffmpeg to embed the captures as WebP and checks the Moshi size limit. The crop boxes describe the baseline captures. Update them deliberately when replacing a specimen.
+
+## Compare the built-in themes
+
+Search for **Interface theme** in the command palette to compare Rosé Pine Moon, Graphite, and Warm Charcoal. The active theme is labeled **Current**. Collie saves the choice in its Command profile and keeps the focused control and working context when the palette closes.
+
+Run the Review fixture with `COLLIE_TEST_LARGE_QUEUE=only COLLIE_TEST_INTERFACE_THEME=live` to produce `theme-moon.png`, `theme-graphite.png`, and `theme-warm.png`. It also checks scrolling to rows outside the initial viewport, returning to the default theme, and reopening the profile. Run `python3 scripts/design-board.py --compare-themes CAPTURES src/theme.rs REVISION OUTPUT.html` for a phone-readable comparison. The board keeps the data, viewport, and selected row constant.
