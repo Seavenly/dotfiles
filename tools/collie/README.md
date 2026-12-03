@@ -1519,12 +1519,12 @@ lines in the current patch. Use **[** and **]** in the diff, or **Previous
 thread** and **Next thread** in **Patch options**, to move between those
 discussions across files.
 Press **A** on a highlighted line or hunk, or use its context menu to
-**Ask agent** from a PR or working-tree diff. **Prepare for agent** or
+**Ask agent** from a PR or working-tree diff. **Paste to agent** or
 **Command-Shift-Enter** on Mac saves the question as a local draft and pastes
-it with the relevant code into the
-linked Claude or Codex terminal. Review the prompt and press **Enter** there
-to send it. **Copy with context** saves the draft and copies the question and
-code when you want to paste it yourself.
+it with the relevant code into the linked Claude or Codex terminal. Review the
+prompt and press **Enter** there to send it. **Copy with context**, labeled
+**Copy** in a narrow window, saves the draft and copies the question and code
+when you want to paste it yourself.
 Press **C** on a highlighted line or use the line number's context menu to
 write a local review draft. Choose **Issue**, **Suggestion**, or **Nit** to
 carry the type into the preview and copied handoff. **Note** keeps the standard

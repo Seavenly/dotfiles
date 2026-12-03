@@ -63,7 +63,8 @@ CURRENT = [
         ("find-match.png", "Exact match in the patch", "The outline follows the matching text into view, including on long lines in a split patch. Escape keeps the selected line in place.", "416:180:734:91"),
         ("patch-picker.png", "Files and hunks from a report", "The chosen scope and highlighted match are distinct. The count keeps missing files visible while the user browses the linked changes.", "478:250:16:91"),
         ("linked-patch.png", "Linked excerpt", "The report link opens the related files and hunks. A slim edge marks the exact change.", "660:221:3:88"),
-        ("ask.png", "Question with exact context", "The editor names the file, side, line and recipient. Prepare for agent places the draft in the linked terminal for a final Return.", "550:336:5:142"),
+        ("ask.png", "Question with exact context", "The editor names the file, side, line and recipient. Paste to agent places the draft in the linked terminal for a final Return.", "550:336:5:142"),
+        ("ask-error.png", "A paste that needs a retry", "The short editor keeps the source, note, error and actions visible. The draft still has its full context for copying or retrying.", "494:416:8:7"),
         ("agent-questions.png", "A question from the linked agent", "The compact preview gives the recommended choice. Escape closes Details before closing the questions pane.", "301:153:738:485"),
         ("review-threads.png", "Discussion and source", "The author and the exact patch link share one line. The thread text has the width of the pane.", "696:245:337:383"),
         ("drafts.png", "Filtered review drafts", "Source and Edit stay beside the selected draft. Filter and scope belong in the header.", "602:204:219:218"),
@@ -233,6 +234,7 @@ def capture_current(binary, destination):
         }, {
             "linked-patch.png": "patch-theme-moon.png",
             "ask.png": "review-ask-narrow-125.png",
+            "ask-error.png": "review-long-ask-error-125.png",
             "patch-picker.png": "report-patch-linked-files-narrow.png",
         }),
         ("review", ".", {"COLLIE_TEST_REVIEW_QUESTION_PANE": "1"}, {

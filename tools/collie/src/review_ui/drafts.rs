@@ -2153,13 +2153,7 @@ fn compact_editor(
             preparing,
             &placeholder,
             (2, if height < 550.0 { 5 } else { 8 }),
-        ))
-        .children(error.map(|error| {
-            text(error)
-                .font(font(12.0, 500.0))
-                .color(color(theme::WORKING))
-                .wrap()
-        }));
+        ));
     let saved = s.command.review_drafts().get(anchor).is_some();
     let actions = row()
         .items_center()
@@ -2221,10 +2215,22 @@ fn draft_input(value: &TextEdit, preparing: bool, placeholder: &str, rows: (usiz
                     editor.error = None;
                 }
             })
+            .on_submit(|s: &mut State, _| {
+                if let Some(Panel {
+                    page: Page::Editor(editor),
+                    preparing: None,
+                    ..
+                }) = &mut s.review.draft_panel
+                {
+                    editor.value.insert("\n");
+                    editor.error = None;
+                }
+            })
             .on_input_key(editor_key),
         rows.0,
         rows.1,
     )
+    .key("review-draft-field")
     .fill(color(theme::FIELD))
     .radius(5.0)
 }
@@ -2237,6 +2243,20 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         return None;
     }
     let preparing = panel.preparing.is_some();
+    let editor_error = match &panel.page {
+        Page::Editor(editor) => editor.error,
+        _ => None,
+    };
+    let remove_draft = match &panel.page {
+        Page::Editor(editor) if !preparing && in_place.is_none() => s
+            .command
+            .review_drafts()
+            .get(&editor.anchor)
+            .map(|_| draft_action("review-draft-delete", "Remove draft", delete)),
+        _ => None,
+    };
+    let short_editor = height < 440.0;
+    let compact_actions = width < 440.0;
     let dismiss_on_click = !preparing
         && !matches!(&panel.page, Page::Editor(editor)
         if editor.has_edits(s.command.review_drafts()));
@@ -2310,36 +2330,53 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
             if in_place.is_some() {
                 compact_editor(s, editor, in_place == Some(None), preparing, height)
             } else {
-                let delete_button = s
-                    .command
-                    .review_drafts()
-                    .get(anchor)
-                    .map(|_| draft_action("review-draft-delete", "Remove draft", delete));
                 let recipient = question
                     .as_ref()
                     .and_then(|question| question.recipient.as_ref())
                     .map(|(_, name)| name);
+                let source = anchor.location();
+                let source_line = |value: String| {
+                    let line = label(&value).w_full().min_w(0.0);
+                    if short_editor {
+                        line.truncate_head().help_when_truncated(&value)
+                    } else {
+                        line.wrap()
+                    }
+                };
                 let content = col()
                     .w_full()
-                    .gap(8.0)
-                    .padding(14.0)
-                    .child(label(anchor.location()).wrap())
-                    .children(
-                        panel
-                            .library
-                            .then(|| label(library::context(anchor)).wrap()),
-                    )
+                    .gap(if short_editor { 6.0 } else { 8.0 })
+                    .px(14.0)
+                    .py(if short_editor { 10.0 } else { 14.0 })
+                    .child(source_line(source).key("review-draft-source"))
+                    .children(panel.library.then(|| source_line(library::context(anchor))))
                     .children(question.is_none().then(|| kind_picker(*kind)))
-                    .children(recipient.map(|name| label(format!("To {name}")).wrap()))
+                    .children(recipient.map(|name| {
+                        let value = format!("To {name}");
+                        let text = label(&value).w_full().min_w(0.0);
+                        (if short_editor {
+                            text.truncate().help_when_truncated(&value)
+                        } else {
+                            text.wrap()
+                        })
+                        .key("review-draft-recipient")
+                    }))
                     .children(question.as_ref().map(|question| {
                         let code = question
                             .context
                             .split_once("\n\n")
                             .map_or(question.context.as_str(), |(_, code)| code);
-                        text(draft_preview(code, 220))
+                        let preview = text(draft_preview(code, 220))
+                            .key("review-draft-quote")
+                            .w_full()
                             .font(font(12.0, 500.0).mono())
                             .color(color(theme::MUTED))
-                            .wrap()
+                            .wrap();
+                        if short_editor {
+                            preview.max_lines(2)
+                        } else {
+                            preview
+                        }
                     }))
                     .child(draft_input(
                         value,
@@ -2349,37 +2386,47 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                         } else {
                             "Write a note about this code"
                         },
-                        (4, if height < 550.0 { 7 } else { 11 }),
-                    ))
-                    .children(error.map(|error| {
-                        text(error)
-                            .font(font(12.0, 500.0))
-                            .color(color(theme::WORKING))
-                            .wrap()
-                    }));
+                        if short_editor {
+                            (3, 5)
+                        } else {
+                            (4, if height < 550.0 { 7 } else { 11 })
+                        },
+                    ));
                 let actions = row()
+                    .items_center()
                     .gap(7.0)
-                    .children(delete_button)
                     .children(capacity_error(*error).then(|| {
                         draft_action(
                             "review-draft-manage-capacity",
-                            "Manage saved drafts",
+                            if compact_actions {
+                                "Manage drafts"
+                            } else {
+                                "Manage saved drafts"
+                            },
                             manage_capacity,
                         )
                     }))
                     .child(draft_action("review-draft-cancel", "Cancel", close))
                     .child(save_action("Save draft", recipient.is_some()))
                     .children(question.is_some().then(|| {
-                        draft_action("review-question-copy", "Copy with context", |s, tx| {
-                            save_with(s, tx, Save::CopyQuestion)
-                        })
+                        draft_action(
+                            "review-question-copy",
+                            if compact_actions {
+                                "Copy"
+                            } else {
+                                "Copy with context"
+                            },
+                            |s, tx| save_with(s, tx, Save::CopyQuestion),
+                        )
+                        .label("Copy question with source context")
+                        .help("Copy the question and its source context")
                     }))
                     .children(recipient.is_some().then(|| {
-                        let button = primary_button(
-                            "review-question-prepare",
-                            "Prepare for agent",
-                            |s, tx| save_with(s, tx, Save::PrepareQuestion),
-                        );
+                        let button =
+                            primary_button("review-question-prepare", "Paste to agent", |s, tx| {
+                                save_with(s, tx, Save::PrepareQuestion)
+                            })
+                            .help("Paste the question into the linked terminal, ready for Enter");
                         if cfg!(target_os = "macos") {
                             button.shortcut_hint("Command-Shift-Enter")
                         } else {
@@ -2480,11 +2527,15 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                                         .font(font(16.0, 650.0))
                                         .color(color(theme::TEXT)),
                                 )
-                                .children(matches!(panel.page, Page::List).then(|| el().grow(1.0)))
+                                .children(
+                                    (matches!(panel.page, Page::List) || remove_draft.is_some())
+                                        .then(|| el().grow(1.0)),
+                                )
                                 .children(
                                     matches!(panel.page, Page::List)
                                         .then(|| list_view::header(s, panel)),
-                                ),
+                                )
+                                .children(remove_draft),
                         )
                         .child(divider())
                 }))
@@ -2498,6 +2549,18 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 }))
                 .child(content)
                 .children((!compact).then(divider))
+                .children(editor_error.map(|message| {
+                    text(message)
+                        .key("review-draft-error")
+                        .role("alert")
+                        .font(font(12.0, 500.0))
+                        .color(color(theme::WORKING))
+                        .w_full()
+                        .min_w(0.0)
+                        .px(if compact { 10.0 } else { 14.0 })
+                        .pt(7.0)
+                        .wrap()
+                }))
                 .child(if compact {
                     col()
                         .w_full()

@@ -1287,33 +1287,97 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             });
             rt.key(Key::Text("a".into()).into());
             step(rt);
-            rt.set_viewport((560.0, 620.0), 1.0);
+            rt.set_viewport((510.0, 430.0), 1.0);
             step(rt);
-            rt.paste(format!(
-                "Could this hunk be simpler?{}",
-                "\nInclude this detail in the review discussion.".repeat(12)
-            ));
+            let mut save = crate::proof::app_chord('s');
+            save.mods.shift = false;
+            rt.key(save.clone());
             step(rt);
-            let (dialog, _) = rt
-                .presented("review-draft-dialog")
-                .context("Missing the long Ask dialog")?;
-            for key in ["review-question-copy", "review-question-prepare"] {
-                let (action, _) = rt
-                    .presented(key)
-                    .with_context(|| format!("Missing {key} below a long draft"))?;
-                ensure!(
-                    action[1] + action[3] <= dialog[1] + dialog[3],
-                    "{key} must stay reachable below a long draft"
-                );
-            }
+            crate::proof::visible_controls(rt, &["review-draft-error"])?;
+            ensure!(
+                rt.elements()
+                    .iter()
+                    .any(|node| { node.text.as_deref() == Some("Enter a note before saving.") })
+            );
+            rt.paste("Review detail. ".repeat(320));
+            rt.key(save);
+            step(rt);
+            crate::proof::visible_controls(rt, &["review-draft-error"])?;
+            ensure!(rt.elements().iter().any(|node| {
+                node.text.as_deref() == Some("Use up to 4 KiB of text per draft.")
+            }));
+            let mut all = crate::proof::app_chord('a');
+            all.mods.shift = false;
+            rt.key(all);
+            let question = "Could this hunk be simpler?";
+            let details = ["Include this detail in the review discussion."; 12].join("\n");
+            rt.paste(question);
+            rt.key(Key::Enter.into());
+            rt.paste(&details);
+            step(rt);
+            let source = review_ui::diff::question_context(
+                &rt.state.review,
+                rt.state.review.file,
+                hunk,
+                true,
+                true,
+            )
+            .context("The exact hunk context before copying")?;
+            let expected_copy = format!("{question}\n{details}\n\n{source}");
+            let worker = rt.state.worker.take();
+            let result = tap(rt, "review-question-prepare");
+            rt.state.worker = worker;
+            result?;
+            screenshot(rt, &dir.join("review-long-ask-error-125.png"))?;
+            let elements = rt.elements();
+            let notice = elements
+                .iter()
+                .find(|node| {
+                    node.text
+                        .as_deref()
+                        .is_some_and(|text| text.contains("Couldn't prepare the question."))
+                })
+                .context("Preparing with Rex unavailable should leave a retry message")?;
+            ensure!(
+                notice.visible[3] >= notice.rect[3] - 1.0,
+                "The preparation error should stay in view below a long draft. Bounds {:?}, visible {:?}",
+                notice.rect,
+                notice.visible,
+            );
+            crate::proof::visible_controls(
+                rt,
+                &[
+                    "review-draft-cancel",
+                    "review-draft-save",
+                    "review-question-copy",
+                    "review-question-prepare",
+                    "review-draft-source",
+                    "review-draft-recipient",
+                    "review-draft-quote",
+                    "review-draft-field",
+                ],
+            )?;
+            let center_y = |key| {
+                let ([_, y, _, height], _) = rt.presented(key).context("Ask action geometry")?;
+                Ok::<_, anyhow::Error>(y + height * 0.5)
+            };
+            let paste_y = center_y("review-question-prepare")?;
+            ensure!(
+                [
+                    center_y("review-draft-cancel")?,
+                    center_y("review-draft-save")?,
+                    center_y("review-question-copy")?,
+                ]
+                .iter()
+                .all(|y| (y - paste_y).abs() < 1.0),
+                "Saving, copying, canceling and pasting should keep one action row"
+            );
             screenshot(rt, &dir.join("review-long-ask-narrow-125.png"))?;
             tap(rt, "review-question-copy")?;
             rt.set_viewport((1040.0, 640.0), 1.0);
             step(rt);
             ensure!(rt.find(&format!("diff-draft-hunk/{hunk}")).is_some());
-            ensure!(clipboard.text().is_some_and(
-                |text| text.contains("Could this hunk be simpler?") && text.contains("+    65")
-            ));
+            ensure!(clipboard.text().as_deref() == Some(&expected_copy));
         }
         rt.update(|s, tx| {
             s.focus_review_agent(tx);
