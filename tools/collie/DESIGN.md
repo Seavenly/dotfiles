@@ -36,6 +36,8 @@ Cycle panes from the surface that owns the focused control. Terminal Find and it
 
 In a compact Command inspector, keep the branch visible while Git Find uses the toolbar's space for matches. Arrow keys browse visible files even when the field is empty. Return opens the selected change, and Back restores the search and selected file. Show an expanded approval's actions below the request and keep adjacent requests still under hover and focus.
 
+Use the same quiet ellipsis for terminal, sidebar and inspector menus. Preserve the name and help of each control for keyboard and pointer discovery.
+
 Wait for Rex's catalog before showing an empty workspace. In a terminal-only profile, give the empty terminal one primary action. Open a shell in the only existing space, or create a space when the user needs one. Keep one connection error visible while Rex is offline and preserve cached space positions during recovery.
 
 In Today, show the latest inbox update with one control for opening the dated history. On short windows the default split leaves more room for triage and keeps Brief readable. A saved split takes priority, and selecting an item leaves the divider in place.
@@ -54,7 +56,7 @@ Park keeps validation next to its actions while the form scrolls. If HQ rejects 
 
 Use the available space in the app header for short confirmations. Keep the full meaning in the announcement and tooltip. Longer instructions and errors need room to wrap. Keep both kinds clear of the selected file and its controls when the layout allows.
 
-Notifications keeps its heading and Close control in place when filtering or dismissing a row. A short list fits its content. Longer histories scroll, and the scope controls keep the current filter visible above the list.
+Notifications keeps its heading and Close control in place when filtering or dismissing a row. A short list fits its content. Longer histories scroll. History includes dismissed items and Dismiss unread acts on the current unread list from All.
 
 Patch options opens on Go to file and keeps Find in patch directly available. Group occasional actions under More navigation, Copy, Review, and Display. Report-linked working-copy changes also have a Compare group. The groups reuse the same anchored menu, and Search finds actions across every group. Escape returns from a group to its trigger, then from the menu to the patch or toolbar button that opened it.
 

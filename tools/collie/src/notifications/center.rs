@@ -559,7 +559,7 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
         .child(
             chrome_button(
                 "notification-filter",
-                "Dismissed",
+                "History",
                 s.show_dismissed,
                 toggle_history,
             )
@@ -574,11 +574,13 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
         .children((unread > 0 && !s.notification_needs_you).then(|| {
             chrome_button(
                 "notification-dismiss-all",
-                "Dismiss all",
+                "Dismiss unread",
                 false,
                 dismiss_all,
             )
             .press_on_return()
+            .label("Dismiss all unread notifications")
+            .help("Dismiss all unread notifications")
         }));
     let mut controls = row().w_full().gap(6.0).items_center().child(
         text("Notifications")

@@ -8017,6 +8017,16 @@ fn prove_menu_overlays(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .iter()
             .any(|node| node.focused && node.key.as_deref() == Some(key))
     };
+    visible_controls(rt, &["terminal-actions", "terminal-task-title"])?;
+    let controls = rt.elements();
+    let menu = controls
+        .iter()
+        .find(|node| node.key.as_deref() == Some("terminal-actions"))
+        .context("The terminal actions control")?;
+    ensure!(
+        menu.rect[2] <= 29.0 && menu.label.as_deref() == Some("Show terminal actions"),
+        "The compact terminal menu should have room and an accessible name"
+    );
     tap(rt, "terminal-actions")?;
     let input = rt.state.terminal_interaction_revision;
     rt.key(Key::End.into());
@@ -14934,6 +14944,8 @@ fn prove_notification_routes(rt: &mut Runtime<State>, dir: &Path, events: &str) 
             "notification-all",
             "notification-heading",
             "close-notifications",
+            "notification-filter",
+            "notification-dismiss-all",
         ],
     )?;
     let bounds = |key| {
@@ -14943,6 +14955,22 @@ fn prove_notification_routes(rt: &mut Runtime<State>, dir: &Path, events: &str) 
     };
     let heading = bounds("notification-heading")?;
     let close = bounds("close-notifications")?;
+    let scope = bounds("notification-all")?;
+    let history = bounds("notification-filter")?;
+    let dismiss = bounds("notification-dismiss-all")?;
+    ensure!(
+        (scope[1] - history[1]).abs() < 0.5 && (scope[1] - dismiss[1]).abs() < 0.5,
+        "History and unread dismissal should fit on the scope row"
+    );
+    let entries = rt.elements();
+    for title in ["History", "Dismiss unread"] {
+        ensure!(
+            entries
+                .iter()
+                .any(|node| node.text.as_deref() == Some(title) && !node.text_cut),
+            "The short Notification center should show {title}"
+        );
+    }
     ensure!(
         (heading[1] + heading[3] / 2.0 - close[1] - close[3] / 2.0).abs() <= 1.0,
         "Close should remain on the same line as the Notifications title"

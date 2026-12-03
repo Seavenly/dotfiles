@@ -62,7 +62,7 @@ fn escape(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn trigger(s: &State) -> El {
-    chrome_button(TRIGGER, "Actions", expanded(s), |s, tx| {
+    chrome_button(TRIGGER, "⋯", expanded(s), |s, tx| {
         if expanded(s) {
             reset(s);
             return;
@@ -78,12 +78,15 @@ pub(crate) fn trigger(s: &State) -> El {
         tx.focus_when_shown(first, tx.by_keys());
     })
     .press_on_return()
+    .w(28.0)
     .h(26.0)
+    .px(4.0)
     .label(if expanded(s) {
         "Hide terminal actions"
     } else {
         "Show terminal actions"
     })
+    .help("Terminal actions")
     .expanded(expanded(s))
     .on_key(escape)
 }
