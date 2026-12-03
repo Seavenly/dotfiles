@@ -4429,7 +4429,8 @@ fn prove_comment_over_report(rt: &mut Runtime<State>, dir: &Path, first: &str) -
         rt.elements()
             .iter()
             .find(|node| node.key.as_deref() == Some(key))
-            .map(|node| node.rect[1])
+            // Quiet and filled actions differ in height, so compare their middles.
+            .map(|node| (node.rect[1] + node.rect[3] / 2.0).round())
     };
     ensure!(
         row_of("review-draft-cancel").is_some()
@@ -4504,12 +4505,16 @@ fn prove_drafts_over_report(
         "Drafts should open over the report in Command with its comments"
     );
     screenshot(rt, &dir.join("report-drafts-in-place.png"))?;
+    // Per-draft and whole-list actions sit behind More.
     tap(rt, "review-draft-row/0")?;
+    tap(rt, "review-draft-more")?;
     tap(rt, "review-draft-remove/0")?;
     ensure!(
         in_command(rt) && crate::review_ui::drafts::count(&rt.state) == 1,
         "Delete should remove the selected draft and keep the list open in Command"
     );
+    tap(rt, "review-draft-row/0")?;
+    tap(rt, "review-draft-more")?;
     tap(rt, "review-draft-delete-all")?;
     ensure!(
         crate::review_ui::drafts::count(&rt.state) == 1
