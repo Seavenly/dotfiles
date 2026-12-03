@@ -1760,9 +1760,37 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         use crate::theme::Theme;
         prove_theme_row(rt, &first, Theme::Moon)?;
         screenshot(rt, &dir.join("theme-moon.png"))?;
-        change_theme(rt, &first, "warm", Theme::Warm)?;
+        rt.key(crate::proof::palette_chord());
+        step(rt);
+        rt.paste("interface theme");
+        step(rt);
+        crate::proof::visible_controls(
+            rt,
+            &[
+                "palette-swatches/theme-moon",
+                "palette-swatches/theme-graphite",
+                "palette-swatches/theme-warm",
+            ],
+        )?;
+        ensure!(
+            rt.elements().iter().any(|node| {
+                node.key.as_deref() == Some("palette-command/theme-moon")
+                    && node
+                        .label
+                        .as_deref()
+                        .is_some_and(|label| label.ends_with(", current theme"))
+            }),
+            "The selected profile theme should be identified in the palette"
+        );
+        screenshot(rt, &dir.join("theme-command-palette.png"))?;
+        rt.key(Key::Escape.into());
+        step(rt);
+        prove_theme_row(rt, &first, Theme::Moon)?;
+        change_theme(rt, "warm", Theme::Warm)?;
+        prove_theme_row(rt, &first, Theme::Warm)?;
         screenshot(rt, &dir.join("theme-warm.png"))?;
-        change_theme(rt, &first, "graphite", Theme::Graphite)?;
+        change_theme(rt, "graphite", Theme::Graphite)?;
+        prove_theme_row(rt, &first, Theme::Graphite)?;
         screenshot(rt, &dir.join("theme-graphite.png"))?;
     }
     rt.key(Key::End.into());
@@ -1791,8 +1819,10 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     if theme_proof.as_deref() == Some("live") {
         use crate::theme::Theme;
         prove_theme_row(rt, &last, Theme::Graphite)?;
-        change_theme(rt, &last, "moon", Theme::Moon)?;
-        change_theme(rt, &last, "graphite", Theme::Graphite)?;
+        change_theme(rt, "moon", Theme::Moon)?;
+        prove_theme_row(rt, &last, Theme::Moon)?;
+        change_theme(rt, "graphite", Theme::Graphite)?;
+        prove_theme_row(rt, &last, Theme::Graphite)?;
         println!("PASS themes preserve the exact Review row, terminal, and recolor deferred rows");
     }
     select_scope(rt, "review-filter/mine")?;
@@ -1846,19 +1876,15 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn change_theme(
-    rt: &mut Runtime<State>,
-    pr: &str,
-    id: &str,
-    theme: crate::theme::Theme,
-) -> Result<()> {
+fn change_theme(rt: &mut Runtime<State>, id: &str, theme: crate::theme::Theme) -> Result<()> {
     let terminal = rt.state.snapshot.selected.clone();
     let epoch = rt.state.snapshot.connection_epoch;
+    let focus = rt.presented_focus_key().map(str::to_owned);
     rt.key(crate::proof::palette_chord());
     step(rt);
     ensure!(
         crate::proof::focused(rt, "palette-query"),
-        "The palette did not take focus from Review row {pr}: {:?}",
+        "The palette did not take focus from {focus:?}: {:?}",
         rt.elements()
             .into_iter()
             .filter(|element| element.focused)
@@ -1881,8 +1907,12 @@ fn change_theme(
     );
     rt.key(Key::Enter.into());
     wait(rt, |s| s.command.interface_theme() == theme)?;
-    prove_theme_row(rt, pr, theme)?;
-    ensure!(rt.state.snapshot.selected == terminal && rt.state.snapshot.connection_epoch == epoch);
+    ensure!(
+        rt.presented_focus_key() == focus.as_deref()
+            && rt.state.snapshot.selected == terminal
+            && rt.state.snapshot.connection_epoch == epoch,
+        "Changing appearance should preserve the origin and its live terminal"
+    );
     Ok(())
 }
 
@@ -3821,7 +3851,7 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             s.pending_resume.is_some(),
             s.tracked_agent(&owner).map(|agent| (agent.archived_at.is_some(), &agent.target)),
             s.review_agent_route(),
-            crate::command_ui::navigation::feedback(s).is_some(),
+            rt.find("navigation-feedback").is_some(),
         )
     })?;
     let review = &rt.state.review;
@@ -7288,7 +7318,7 @@ fn prove_patch_refresh(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     if !rt.state.review.questions_visible() {
         tap(rt, super::agent::QUESTIONS_TOGGLE)?;
     }
-    tap(
+    crate::proof::return_on(
         rt,
         &jump(&rt.state).context("Question linked to a different file")?,
     )?;
@@ -7608,7 +7638,9 @@ fn prove_patch_refresh(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         }),
         "The wider field should keep the exact matching line selected"
     );
-    wait(rt, |s| crate::command_ui::navigation::feedback(s).is_none())?;
+    wait(rt, |s| {
+        crate::command_ui::navigation::feedback(s, false).is_none()
+    })?;
     screenshot(rt, &dir.join("review-find-laptop-125.png"))?;
     println!(
         "PASS the laptop patch search gives the query room while keeping scope and traversal in view"
@@ -10123,7 +10155,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             })
         };
         has("fn", crate::theme::LINK)
-            && has("// A long normal line", crate::theme::MUTED)
+            && has("// A long normal line", crate::theme::PROSE)
             && has("42", crate::theme::WORKING)
     })
     .context("Syntax colors for a Rust keyword, comment, and changed literal")?;
@@ -12164,7 +12196,7 @@ fn prove_question_pane(rt: &mut Runtime<State>, dir: &Path, question: &str) -> R
     let full = width(rt)?;
     ensure!(rt.find("review-agent-questions").is_some());
     screenshot(rt, &dir.join("questions-visible.png"))?;
-    tap(rt, "review-agent-questions-toggle")?;
+    crate::proof::return_on(rt, "review-agent-questions-toggle")?;
     step(rt);
     ensure!(
         rt.find("review-agent-questions").is_none()

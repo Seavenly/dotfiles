@@ -5,7 +5,7 @@ use collie::{
     worker::Connection,
 };
 use rune::{
-    Chord, ChordKey, ChordMod, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text,
+    Chord, ChordKey, ChordMod, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text,
     text_input,
 };
 
@@ -162,6 +162,14 @@ struct Command {
     title: &'static str,
     terms: &'static str,
     run: Handler,
+    appearance: Option<theme::Theme>,
+}
+
+impl Command {
+    fn with_appearance(mut self, appearance: theme::Theme) -> Self {
+        self.appearance = Some(appearance);
+        self
+    }
 }
 
 type Handler = fn(&mut State, &mut Tx);
@@ -172,6 +180,7 @@ fn command(id: &'static str, title: &'static str, terms: &'static str, run: Hand
         title,
         terms,
         run,
+        appearance: None,
     }
 }
 
@@ -187,28 +196,31 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
     commands.extend([
         command(
             "theme-moon",
-            "Interface theme · Rosé Pine Moon",
-            "appearance colors rose pine moon default",
+            Theme::Moon.name(),
+            "interface theme appearance colors rose pine moon default",
             |s, tx| {
                 super::CommandView::set_interface_theme(s, Theme::Moon, tx);
             },
-        ),
+        )
+        .with_appearance(Theme::Moon),
         command(
             "theme-graphite",
-            "Interface theme · Graphite",
-            "appearance colors mint dark",
+            Theme::Graphite.name(),
+            "interface theme appearance colors mint dark",
             |s, tx| {
                 super::CommandView::set_interface_theme(s, Theme::Graphite, tx);
             },
-        ),
+        )
+        .with_appearance(Theme::Graphite),
         command(
             "theme-warm",
-            "Interface theme · Warm Charcoal",
-            "appearance colors warm cream",
+            Theme::Warm.name(),
+            "interface theme appearance colors warm cream",
             |s, tx| {
                 super::CommandView::set_interface_theme(s, Theme::Warm, tx);
             },
-        ),
+        )
+        .with_appearance(Theme::Warm),
     ]);
     commands
 }
@@ -1087,11 +1099,16 @@ fn result(
     selected: bool,
     binding: Option<String>,
     destination: Option<&str>,
+    current_appearance: bool,
 ) -> El {
     let row = row()
         .key(result_key(command.id))
         .role("option")
-        .label(command.title)
+        .label(if current_appearance {
+            format!("{}, current theme", command.title)
+        } else {
+            command.title.to_owned()
+        })
         .focusable(true)
         .focus_selected(selected)
         .w_full()
@@ -1117,15 +1134,31 @@ fn result(
                 .help_when_truncated(command.title)
                 .truncate(),
         )
-        .children(destination.map(|address| {
-            text(address)
-                .font(font(11.0, 500.0).mono())
-                .color(color(theme::secondary_text(selected)))
-                .min_w(0.0)
-                .max_w(290.0)
-                .truncate()
-                .help_when_truncated(address)
-        }));
+        .children(command.appearance.map(|appearance| {
+            row()
+                .key(format!("palette-swatches/{}", command.id))
+                .a11y_hidden()
+                .gap(3.0)
+                .children([theme::PANEL, theme::ACCENT, theme::LINK].map(|role| {
+                    el().size(12.0, 12.0)
+                        .radius(3.0)
+                        .border(1.0, color(theme::HIGHLIGHT_HIGH))
+                        .fill(color(role.in_theme(appearance)))
+                }))
+        }))
+        .children(
+            destination
+                .or(current_appearance.then_some("Current"))
+                .map(|address| {
+                    text(address)
+                        .font(font(11.0, 500.0).mono())
+                        .color(color(theme::secondary_text(selected)))
+                        .min_w(0.0)
+                        .max_w(290.0)
+                        .truncate()
+                        .help_when_truncated(address)
+                }),
+        );
     if let Some(binding) = binding {
         row.shortcut_hint(&binding).child(
             text(&binding)
@@ -1177,11 +1210,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 .child(label("No matching commands")),
         );
     } else {
-        let current_theme = match s.command.interface_theme() {
-            crate::theme::Theme::Moon => "theme-moon",
-            crate::theme::Theme::Graphite => "theme-graphite",
-            crate::theme::Theme::Warm => "theme-warm",
-        };
+        let current_theme = Some(s.command.interface_theme());
         results = results.children(options.iter().enumerate().map(|(index, &command)| {
             let origin = palette.origin.as_ref().map(|(key, _)| key.as_str());
             let destination = palette
@@ -1189,13 +1218,13 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 .terminal_link
                 .as_ref()
                 .filter(|_| matches!(command.id, OPEN_TERMINAL_LINK | COPY_TERMINAL_LINK))
-                .map(crate::terminal::links::Visit::address)
-                .or((command.id == current_theme).then_some("Current"));
+                .map(crate::terminal::links::Visit::address);
             result(
                 command,
                 active == Some(index),
                 shortcut(s, command.id, origin),
                 destination,
+                command.appearance == current_theme,
             )
         }));
     }

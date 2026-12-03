@@ -1746,6 +1746,73 @@ fn prove_selection_report_link(
             "The copy shortcut should link the highlighted hunk or line without a text selection"
         );
     }
+    let profile = rt.state.profile.replace("laptop-review-proof".into());
+    rt.set_viewport((1040.0, 640.0), 1.0);
+    crate::proof::laptop_scale(rt, true);
+    step(rt);
+    rt.update(|_, tx| tx.focus(review_ui::diff::SCROLL, true));
+    step(rt);
+    let expected = review_ui::diff::highlight_report_href(&rt.state.review)
+        .context("The laptop patch should preserve the highlighted change")?;
+    clipboard.set_text("");
+    rt.key(copy.clone());
+    step(rt);
+    ensure!(
+        clipboard.text().as_deref().map(String::as_str) == Some(expected.0.as_str()),
+        "Copy the exact highlighted line on a laptop before checking its status"
+    );
+    let bounds = |key| rt.presented(key).map(|(rect, _)| rect);
+    let header = bounds("app-header").context("App header")?;
+    let tabs = bounds("workspace-tabs").context("Workspace tabs")?;
+    let connection = bounds("connection-details").context("Connection controls")?;
+    let (full_caption, details) = if expected.1 {
+        (
+            "Verified link copied",
+            "Copied a report link with line verification",
+        )
+    } else {
+        (
+            "Line link copied",
+            "Copied a line-number link for the report",
+        )
+    };
+    let feedback = rt
+        .elements()
+        .into_iter()
+        .find(|node| node.key.as_deref() == Some("navigation-feedback"))
+        .context("No copy confirmation in the laptop view")?;
+    let caption = feedback
+        .text
+        .as_deref()
+        .context("The copy confirmation needs a visible caption")?;
+    ensure!(
+        caption == "Copied" || caption == full_caption,
+        "Unexpected confirmation at 125%: {:?}",
+        feedback.text
+    );
+    ensure!(feedback.help.as_deref() == Some(details));
+    let [x, y, w, h] = feedback.visible;
+    let text_width = rune::text::measure(caption, &[], crate::ui::font(12.0, 500.0), None).0;
+    screenshot(rt, &dir.join("report-copy-header-125.png"))?;
+    ensure!(
+        x >= tabs[0] + tabs[2] - 1.0
+            && x + w <= connection[0] + 1.0
+            && y >= header[1]
+            && y + h <= header[1] + header[3]
+            && w >= text_width - 2.0
+            && rt.find("navigation-feedback-overlay").is_none(),
+        "Copy confirmation must fit in the header. Header {header:?}, tabs {tabs:?}, connection {connection:?}, feedback {:?} ({text_width:.1} text)",
+        feedback.visible,
+    );
+    ensure!(
+        clipboard.text().as_deref().map(String::as_str) == Some(expected.0.as_str())
+            && crate::proof::focused(rt, review_ui::diff::SCROLL),
+        "Copying the confirmed link must keep the exact line and focus"
+    );
+    crate::proof::laptop_scale(rt, false);
+    rt.state.profile = profile;
+    rt.set_viewport((1480.0, 1000.0), 1.0);
+    step(rt);
     rt.update(|s, tx| {
         s.review.align_file(tx);
     });
@@ -1817,6 +1884,9 @@ fn prove_selection_report_link(
         "The generated link should restore only the selected hunks and the report's agent"
     );
     screenshot(rt, &dir.join("report-selection-linked-hunks.png"))?;
+    if std::env::var_os("COLLIE_TEST_PATCH_THEME_CAPTURE").is_some() {
+        capture_patch_themes(rt, dir)?;
+    }
     rt.update(|s, tx| {
         s.review.display.layout = layout;
         s.review.reveal(tx);
@@ -1826,6 +1896,98 @@ fn prove_selection_report_link(
     println!(
         "PASS the report link shortcut handles highlights, and copied selections reopen exact hunks across files"
     );
+    Ok(())
+}
+
+fn capture_patch_themes(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    use crate::theme::Theme;
+
+    let viewport = rt.window_viewport();
+    rt.set_viewport((1040.0, 640.0), 1.0);
+    rt.update(|s, tx| {
+        s.review.reveal(tx);
+        tx.focus_when_shown(review_ui::diff::SCROLL, true);
+    });
+    step(rt);
+    let review_position = |s: &State| (s.review.file, s.review.highlight);
+    let anchor = review_position(&rt.state);
+    let route = rt.state.review_agent_route().cloned();
+    let scope = rt.state.review.scoped_file_rail().cloned();
+    let initial = rt.state.command.interface_theme();
+    for (id, theme) in [
+        ("moon", Theme::Moon),
+        ("graphite", Theme::Graphite),
+        ("warm", Theme::Warm),
+    ] {
+        if rt.state.command.interface_theme() != theme {
+            super::change_theme(rt, id, theme)?;
+        }
+        ensure!(
+            review_position(&rt.state) == anchor
+                && rt.state.review_agent_route() == route.as_ref()
+                && rt.state.review.scoped_file_rail() == scope.as_ref(),
+            "Changing the theme should preserve the exact report-linked patch and agent"
+        );
+        screenshot(rt, &dir.join(format!("patch-theme-{id}.png")))?;
+    }
+    let key = match initial {
+        Theme::Moon => "moon",
+        Theme::Graphite => "graphite",
+        Theme::Warm => "warm",
+    };
+    if rt.state.command.interface_theme() != initial {
+        super::change_theme(rt, key, initial)?;
+    }
+    prove_patch_footer_horizontal(rt)?;
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
+    println!("PASS named themes preserve the exact linked patch position, scope and agent");
+    Ok(())
+}
+
+fn prove_patch_footer_horizontal(rt: &mut Runtime<State>) -> Result<()> {
+    let rail = rt.state.review.display.file_rail();
+    tap_patch_option(rt, "diff-files-hidden")?;
+    let r = &rt.state.review;
+    let (long, _) = r
+        .file()
+        .context("Linked patch file")?
+        .lines
+        .iter()
+        .enumerate()
+        .find(|(_, line)| line.text.contains("A long normal line"))
+        .context("Long line in the linked patch")?;
+    let key = review_ui::diff::code_text_key(r, r.file, long, false);
+    let bounds = |rt: &Runtime<State>, key: &str| {
+        rt.presented(key)
+            .map(|(rect, _)| rect)
+            .with_context(|| format!("Missing {key} during horizontal patch scroll"))
+    };
+    let footer = bounds(rt, "diff-patch-position")?;
+    let filename = bounds(rt, "diff-current-path")?;
+    let line = bounds(rt, &key)?;
+    let [x, y, w, h] = bounds(rt, review_ui::diff::SCROLL)?;
+    rt.wheel_began();
+    rt.wheel_xy(x + w / 2.0, y + h / 2.0, -180.0, 0.0);
+    rt.wheel_ended();
+    for _ in 0..12 {
+        step(rt);
+    }
+    ensure!(
+        bounds(rt, &key)?[0] < line[0] - 5.0
+            && bounds(rt, "diff-patch-position")? == footer
+            && bounds(rt, "diff-current-path")? == filename,
+        "Horizontal patch scrolling must leave the active file strip in place"
+    );
+    tap_patch_option(
+        rt,
+        match rail {
+            review_ui::FileRail::Auto => "diff-files-auto",
+            review_ui::FileRail::Hidden => "diff-files-hidden",
+            review_ui::FileRail::Visible => "diff-files-visible",
+        },
+    )?;
+    println!("PASS horizontal patch scrolling keeps the file and progress strip fixed");
     Ok(())
 }
 
