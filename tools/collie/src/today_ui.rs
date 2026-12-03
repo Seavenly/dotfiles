@@ -1274,10 +1274,10 @@ fn triage_item(s: &State, item: &Item) -> El {
         .min_h(27.0)
         .radius(4.0)
         .hover(color(theme::CHROME))
-        .focus_fill(color(theme::SELECTED))
-        .focus_ring(1.0, -1.0, color(theme::ACCENT))
+        .focus_ring(1.0, -1.0, color(theme::LINK))
         .role("button")
         .label(&item.title)
+        .expanded(expanded)
         .key(&key)
         .focusable(true)
         .on_press_tx(crate::journal::press(
@@ -1334,13 +1334,15 @@ fn triage_item(s: &State, item: &Item) -> El {
     };
     let mut card = col().w_full().radius(4.0).child(head);
     if expanded {
-        card = card.fill(color(theme::CHROME));
+        card = card.fill(color(theme::CHROME)).child(
+            el().pin(Some(0.0), Some(6.0), None, None)
+                .size(2.0, 14.0)
+                .radius(1.0)
+                .fill(color(theme::ACCENT)),
+        );
         let mut details = col().w_full().gap(6.0).pl(62.0).pr(9.0).pb(8.0);
         if !item.text.is_empty() {
             details = details.child(copy(&item.text).color(color(theme::MUTED)).max_lines(4));
-        }
-        if !item.updates.is_empty() {
-            details = details.child(item_updates(&key, &item.updates));
         }
         let mut metadata = Vec::new();
         if !item.source.is_empty() {
@@ -1391,10 +1393,6 @@ fn triage_item(s: &State, item: &Item) -> El {
                 .disabled(s.today.worker.is_none()),
             );
         }
-        if !metadata.is_empty() || (inbox_context && item.line.is_some()) {
-            details = details.child(source);
-        }
-        details = details.children(refs(s, &key, &item.refs));
         let mut actions = row().w_full().flex_wrap().gap(5.0);
         let can_commit = s
             .today
@@ -1471,7 +1469,16 @@ fn triage_item(s: &State, item: &Item) -> El {
                 .disabled(s.hq_worker.is_none()),
             );
         }
-        card = card.child(details.child(actions));
+        card = card.child(
+            details
+                .child(actions)
+                .children((!item.updates.is_empty()).then(|| item_updates(&key, &item.updates)))
+                .children(
+                    (!metadata.is_empty() || (inbox_context && item.line.is_some()))
+                        .then_some(source),
+                )
+                .children(refs(s, &key, &item.refs)),
+        );
     }
     if saving { card.opacity(0.58) } else { card }
 }

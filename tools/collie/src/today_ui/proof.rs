@@ -2116,6 +2116,13 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         updates.rect[3] <= 120.0 && updates.visible[3] > 20.0 && !last_update_shown(rt),
         "Inline history should keep the expanded row compact",
     );
+    let done = format!("triage/{item}/done");
+    ensure!(
+        rt.elements().iter().any(|node| {
+            node.key.as_deref() == Some(&done) && node.rect[1] + node.rect[3] <= updates.rect[1]
+        }),
+        "The expanded item's main action should come before its scrollable history"
+    );
     let [x, y, w, h] = updates.visible;
     rt.wheel(x + w / 2.0, y + h / 2.0, -270.0);
     step(rt);

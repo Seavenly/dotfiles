@@ -210,7 +210,7 @@ fn card(
         .role("button")
         .label(title)
         .focusable(true)
-        .focus_ring(1.0, 0.0, color(theme::ACCENT))
+        .focus_ring(1.0, 0.0, color(theme::LINK))
         .radius(4.0)
         .border(
             1.0,
