@@ -351,7 +351,7 @@ const PANE_RADIUS: f32 = 6.0;
 pub(super) fn workspace_pane(content: El) -> El {
     content
         .radius(PANE_RADIUS)
-        .border(1.0, color(theme::BORDER))
+        .border(1.0, color(theme::PANE_EDGE))
 }
 
 /// The panels sit `inset` in from every window edge, the same as the gap between two

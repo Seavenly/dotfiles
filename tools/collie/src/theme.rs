@@ -139,6 +139,7 @@ palette! {
     ERROR_TEXT: ErrorText = ["#e8a3b8", "#ffacb1", "#f5b1b6", "#842d42"];
     DONE: Done = ["#9ccfd8", "#a4c8e3", "#a7c9b2", "#2a6267"];
     LINK: Link = ["#c6b7ff", "#a9e6ce", "#ffcfaf", "#5e4279"];
+    PANE_EDGE: PaneEdge = ["#302c44", "#2b3537", "#3c322d", "#dedad7"];
     PANE_FOCUS: PaneFocus = ["#8776b5", "#6f9e96", "#967865", "#796888"];
     INFO: Info = ["#b7c9f4", "#b4d4ed", "#b6c9e8", "#435a83"];
     PINE: Pine = ["#3e8fb0", "#66a8ab", "#75a99d", "#246374"];
@@ -227,6 +228,7 @@ mod tests {
         }
         check(ERROR_TEXT, ERROR_PANEL, 4.5);
         check(PROSE, ERROR_PANEL, 4.5);
+        check(PANE_FOCUS, PANEL, 3.0);
     }
 
     #[test]

@@ -4,13 +4,13 @@ Collie is a keyboard-first workspace for following agents and doing the work aro
 
 ## Visual hierarchy
 
-- **Workspace**. Canvas separates panes. Panel holds content. Chrome groups navigation and field distinguishes editable text. Use hairlines sparingly to separate genuinely different surfaces.
+- **Workspace**. Canvas separates panes. Panel holds content. Chrome groups navigation and field distinguishes editable text. Use the quieter pane edge for workspace frames and reserve the stronger border for controls and internal dividers.
 - **Type**. Use Inter for interface text and the existing monospace face for code, shortcuts, timestamps and identifiers. Use the heading's size and weight to lead. Compact labels and metadata must remain readable on selected and hovered rows.
 - **Selection**. Show the current destination with the selected fill and a short accent edge or underline. Preserve selection while focus is in a nearby terminal, dialog, or pane.
 - **Search results**. Give hover its own lighter-weight fill. Keep the active keyboard result visible when the pointer passes over another row.
 - **Focus**. Outline the exact keyboard target. A pane may show a softer outline when focus enters it. Focus and selection must be independently visible, including under hover and at 125% scale.
 - **State**. Color and a word or glyph tell the same story. Reserve urgency colors for requests or failures that need attention. A connected service, an idle pane, and a successfully completed item should each read without a bright fill.
-- **Density**. Keep repeated actions compact. At the 1040×640 minimum and 125% interface scale, wrap only when doing so preserves a meaningful label or a safe action. Collapse optional detail consistently.
+- **Density**. Keep repeated actions compact. At 125% interface scale, check workspaces at 1040×640 and short dialogs at 510×430. Wrap when it preserves a meaningful label or a safe action. Collapse optional detail consistently.
 
 Use 4–6 logical points between adjacent controls, 8–12 for panel insets and related content, and 14–16 for dialog padding. A quiet toolbar control is normally 24–28 points high. A form's main action is 30 points high. Use rounded 4–6 point control corners and 8-point search dialogs. Keep footer metadata at 11–12 points and main content at 13–14 unless the surface has its own reading scale. Treat these as starting dimensions and check fitted layouts around long titles, selected rows, and failure copy.
 
