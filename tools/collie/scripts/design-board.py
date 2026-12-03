@@ -56,11 +56,9 @@ ROLES = (
 def palette_values(theme_source, index=0):
     source = theme_source.read_text()
     if "palette! {" in source:
-        colors = re.findall(
-            r'^    (\w+): \w+ = \["(#[\da-fA-F]{6})", "(#[\da-fA-F]{6})", "(#[\da-fA-F]{6})"\];',
-            source, re.MULTILINE,
-        )
-        return {color[0]: color[index + 1] for color in colors}
+        roles = re.findall(r'^    (\w+): \w+ = \[([^\]\n]+)\];', source, re.MULTILINE)
+        return {role: re.findall(r'"(#[\da-fA-F]{6})"', values)[index]
+                for role, values in roles}
     return dict(re.findall(r'pub const (\w+): &str = "(#[0-9a-fA-F]{6})";', source))
 
 
@@ -154,6 +152,7 @@ THEMES = [
     ("moon", "Rosé Pine Moon", "The default. Violet surfaces, salmon selection, and lavender focus."),
     ("graphite", "Graphite", "Blue-grey surfaces with a mint selection and focus."),
     ("warm", "Warm Charcoal", "Warm-grey surfaces with a peach selection and cream text."),
+    ("paper", "Paper", "Ivory surfaces, plum focus, and soft green and rose diff lanes."),
 ]
 
 
@@ -187,7 +186,9 @@ def render_themes(captures, theme_source, revision):
     palette_source = captures / "theme-command-palette.png"
     palette = ""
     if palette_source.is_file():
-        palette = picture(palette_source, "Theme choices in the command palette", "558:196:401:69")
+        palette = picture(palette_source, "Theme choices in the command palette", "558:228:401:69")
+    active_theme = ",\n".join(f"#pick-{key}:checked ~ .theme-panels #theme-{key}"
+                              for key, _, _ in THEMES)
     return f"""<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -195,27 +196,29 @@ def render_themes(captures, theme_source, revision):
 <title>Collie theme comparison</title>
 <style>{STYLES}
 .theme-input {{ position:absolute; width:1px; height:1px; opacity:0; }}
-.theme-input + label {{ display:inline-flex; align-items:center; min-height:42px; margin:0 4px 10px 0;
+.theme-picker {{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }}
+@media (max-width:540px) {{ .theme-picker {{ grid-template-columns:repeat(2,minmax(0,1fr)); }} }}
+.theme-input + label {{ display:flex; justify-content:center; align-items:center; min-height:42px;
                         padding:6px 9px; border:1px solid var(--line); border-radius:6px;
                         cursor:pointer; font-size:14px; }}
 .theme-input:focus-visible + label {{ outline:2px solid var(--primary, #7a66c4); outline-offset:2px; }}
 .theme-input:checked + label {{ border-color:currentColor; font-weight:650; }}
+.theme-panels {{ grid-column:1 / -1; margin-top:6px; }}
 .theme-panels section {{ display:none; }}
-#pick-moon:checked ~ .theme-panels #theme-moon,
-#pick-graphite:checked ~ .theme-panels #theme-graphite,
-#pick-warm:checked ~ .theme-panels #theme-warm {{ display:block; }}
+{active_theme} {{ display:block; }}
 .specimens {{ align-items:start; margin-top:12px; }}
+.theme-switch img {{ margin-top:10px; }}
 </style>
 <main>
 <header>
 <h1>Collie theme comparison</h1>
-<p>The same Review queue, selection and overview in three built-in themes. Rendered in Rune from {escape(revision)}.</p>
+<p>The same Review queue, selection and overview in four built-in themes. Rendered in Rune from {escape(revision)}.</p>
 </header>
-<div role="group" aria-label="Theme">
+<div class="theme-picker" role="group" aria-label="Theme">
 {"".join(choices)}
 <div class="theme-panels">{"".join(panels)}</div>
 </div>
-<section>
+<section class="theme-switch">
 <h2>Switch themes in Collie</h2>
 <p>Open the command palette and search for <strong>interface theme</strong>.</p>
 {palette}

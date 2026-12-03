@@ -1,17 +1,26 @@
 use collie::{terminal_screen::Scrollback, worker::ViewportChange};
-use rune::{Drag, El, Key, KeyEvent, Phase, Tx, col, el};
+use rune::{Color, Drag, El, Key, KeyEvent, Phase, Tx, col, el};
 
 use super::{ReviewTerminal, routes::RoutedTerminal};
-use crate::{State, theme, ui::color};
+use crate::{
+    State, theme,
+    ui::{color, readable_ink},
+};
 
 const TRACK_WIDTH: f32 = 11.0;
 const MIN_THUMB: f32 = 18.0;
 
-pub(super) fn view(visit: RoutedTerminal, history: Scrollback, inset: f32) -> El {
+pub(super) fn view(
+    visit: RoutedTerminal,
+    history: Scrollback,
+    inset: f32,
+    background: Color,
+) -> El {
     let drag_visit = visit.clone();
     let step_visit = visit.clone();
     let key = visit.scrollbar_key();
     let width = TRACK_WIDTH.min(inset);
+    let thumb = readable_ink(color(theme::QUIET), background, 3.0);
     let fraction = |rows: usize| (rows as f64 / history.rows as f64) as f32;
     col()
         .key(&key)
@@ -27,8 +36,12 @@ pub(super) fn view(visit: RoutedTerminal, history: Scrollback, inset: f32) -> El
         .range_value(history.top as f64, 0.0, history.end() as f64)
         .range_step(1.0)
         .preserve_focus_on_press(true)
-        .focus_ring(1.0, -1.0, color(theme::PANE_FOCUS))
-        .hover(color(theme::BORDER).alpha(0.65))
+        .focus_ring(
+            1.0,
+            -1.0,
+            readable_ink(color(theme::PANE_FOCUS), background, 3.0),
+        )
+        .hover(background.mix(thumb, 0.18))
         .on_drag(move |s, drag, tx| drag_thumb(s, &drag_visit, drag, tx))
         .on_step(move |s, steps, tx| {
             scroll(s, &step_visit, ViewportChange::Scroll(steps as isize), tx);
@@ -41,7 +54,7 @@ pub(super) fn view(visit: RoutedTerminal, history: Scrollback, inset: f32) -> El
                 .h(MIN_THUMB)
                 .grow(fraction(history.visible))
                 .radius(2.0)
-                .fill(color(theme::QUIET))
+                .fill(thumb)
                 .a11y_hidden(),
         )
         .child(el().grow(fraction(history.end() - history.top)))

@@ -1506,7 +1506,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
             .child(sidebar::space_avatar(&space.label))
             .child(
                 text(&space.label)
-                    .color(color(if current { "#f2f5fc" } else { "#c5cedd" }))
+                    .color(color(if current { theme::TEXT } else { theme::PROSE }))
                     .font(font(pt(12.0), if current { 500.0 } else { 400.0 }))
                     .truncate()
                     .grow(1.0),

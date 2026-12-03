@@ -705,7 +705,7 @@ fn description(pr: &Overview) -> Option<El> {
     if source.trim().is_empty() {
         return None;
     }
-    let style = rune_kit::MarkdownStyle::neutral(true)
+    let style = rune_kit::MarkdownStyle::neutral(theme::active().is_dark())
         .text(color(theme::TEXT))
         .muted(color(theme::MUTED))
         .heading_color(color(theme::TEXT))

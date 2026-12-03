@@ -221,6 +221,15 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
             },
         )
         .with_appearance(Theme::Warm),
+        command(
+            "theme-paper",
+            Theme::Paper.name(),
+            "interface theme appearance colors light ivory",
+            |s, tx| {
+                super::CommandView::set_interface_theme(s, Theme::Paper, tx);
+            },
+        )
+        .with_appearance(Theme::Paper),
     ]);
     commands
 }

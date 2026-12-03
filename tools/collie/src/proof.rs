@@ -9820,25 +9820,31 @@ fn prove_terminal_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     screenshot(rt, &dir.join("terminal-program-background.png"))?;
     let epoch = rt.state.snapshot.connection_epoch;
     let target = rt.state.snapshot.selected.clone();
-    rt.key(palette_chord());
-    step(rt);
-    rt.paste("interface theme graphite");
-    step(rt);
-    rt.key(Key::Enter.into());
-    wait(rt, |s| {
-        s.command.interface_theme() == crate::theme::Theme::Graphite
-    })?;
-    ensure!(
-        focused(rt, "terminal")
-            && rt.state.snapshot.selected == target
-            && rt.state.snapshot.connection_epoch == epoch
-            && rt.state.snapshot.frame.as_ref().is_some_and(|frame| {
-                frame.background == override_color
-                    && frame.contents().contains("PROGRAM_BACKGROUND")
-            }),
-        "Changing the interface theme must leave the exact live terminal, its focus and colors intact"
-    );
-    screenshot(rt, &dir.join("terminal-graphite-program-background.png"))?;
+    for appearance in [crate::theme::Theme::Graphite, crate::theme::Theme::Paper] {
+        rt.key(palette_chord());
+        step(rt);
+        rt.paste(format!("interface theme {}", appearance.key()));
+        step(rt);
+        rt.key(Key::Enter.into());
+        wait(rt, |s| s.command.interface_theme() == appearance)?;
+        ensure!(
+            focused(rt, "terminal")
+                && rt.state.snapshot.selected == target
+                && rt.state.snapshot.connection_epoch == epoch
+                && rt.state.snapshot.frame.as_ref().is_some_and(|frame| {
+                    frame.background == override_color
+                        && frame.contents().contains("PROGRAM_BACKGROUND")
+                }),
+            "Changing the interface theme must leave the exact live terminal, its focus and colors intact"
+        );
+        screenshot(
+            rt,
+            &dir.join(format!(
+                "terminal-{}-program-background.png",
+                appearance.key()
+            )),
+        )?;
+    }
     rt.update(|s, _| {
         s.send(Command::Reconnect);
     });

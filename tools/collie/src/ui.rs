@@ -16,6 +16,22 @@ pub(crate) mod question_details;
 pub fn color(source: impl theme::ColorSource) -> Color {
     rune::color::hex(source.hex()).unwrap_or(Color::WHITE)
 }
+
+/// Keep the source hue when possible while meeting the target contrast on a known fill.
+pub(crate) fn readable_ink(preferred: Color, surface: Color, ratio: f32) -> Color {
+    let source = preferred.luminance();
+    let surface = surface.luminance() + 0.05;
+    let lighter = surface * ratio - 0.05;
+    let darker = surface / ratio - 0.05;
+    if source >= lighter || source <= darker {
+        return preferred;
+    }
+    if lighter <= 1.0 && (darker < 0.0 || lighter - source <= source - darker) {
+        preferred.mix(Color::WHITE, (lighter - source) / (1.0 - source))
+    } else {
+        preferred.mix(Color::BLACK, (source - darker.max(0.0)) / source)
+    }
+}
 pub fn font(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight)
 }
@@ -851,12 +867,13 @@ fn terminal_workspace(
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    theme::install(s.command.interface_theme());
+    let appearance = s.command.interface_theme();
+    theme::install(appearance);
     cx.zoom(crate::command_ui::ui_scale::factor(s));
     cx.foreground(color(theme::TEXT));
     cx.focus_ring(1.0, -1.0, color(theme::LINK));
     cx.help_look(
-        rune::HelpLook::system(true)
+        rune::HelpLook::system(appearance.is_dark())
             .fill(color(theme::CHROME))
             .ink(color(theme::TEXT))
             .ring(1.0, color(theme::SELECTED))

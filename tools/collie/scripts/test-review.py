@@ -169,6 +169,7 @@ elif args[:2] == ["pr","view"]:
         while not (root / "overview-release-old").exists() and time.monotonic() < until:
             time.sleep(.03)
     closed = (root / f"closed-pull-{number}").exists()
+    theme_body = root / "theme-overview.md"
     print(json.dumps({
         "number": number, "title": "Review fixture overview", "author": {"login":"teammate"},
         "isDraft": number == 2, "state": "CLOSED" if closed else "OPEN",
@@ -182,7 +183,8 @@ elif args[:2] == ["pr","view"]:
             {"context":"lint","state":lint},
             {"name":"lint","status":"COMPLETED","conclusion":"SUCCESS"}
         ],
-        "body": "<!--hidden template--> Use a bounded cache for prepared statements.",
+        "body": (theme_body.read_text() if theme_body.exists()
+                 else "<!--hidden template--> Use a bounded cache for prepared statements."),
     }))
 elif args[:2] == ["pr","diff"]:
     number = int(args[2])
@@ -1076,7 +1078,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                      COLLIE_HQ_TOKEN_FILE=str(token_file),
                      COLLIE_REVIEW_PROOF=f"{question},{wide_question}")
     if os.environ.get("COLLIE_TEST_LARGE_QUEUE") == "only":
-        verify_large_queue(settings, binary, artifacts, proof_env)
+        verify_large_queue(root, settings, binary, artifacts, proof_env)
         return
     if os.environ.get("COLLIE_TEST_REVIEW_SEARCH_COVERAGE"):
         (root / "limit-direct-search").touch()
@@ -1789,10 +1791,10 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     verify_queue_mutations(root, request, expect_error)
     check_schedule(root, host, env, stack, ["sample/alpha"])
     if os.environ.get("COLLIE_TEST_LARGE_QUEUE"):
-        verify_large_queue(settings, binary, artifacts, proof_env)
+        verify_large_queue(root, settings, binary, artifacts, proof_env)
 
 
-def verify_large_queue(settings, binary, artifacts, env):
+def verify_large_queue(root, settings, binary, artifacts, env):
     (settings / "review.json").write_text(json.dumps({
         "repositories": [f"scale/repo{index:02}" for index in range(1, 25)],
         "working_hours": None,
@@ -1801,6 +1803,12 @@ def verify_large_queue(settings, binary, artifacts, env):
     scale_env.pop("COLLIE_REVIEW_PROOF")
     command = [str(binary), "--proof", str(artifacts)]
     if os.environ.get("COLLIE_TEST_INTERFACE_THEME") == "live":
+        (root / "theme-overview.md").write_text(
+            "Use a bounded cache for prepared statements.\n\n"
+            "| Check | Expected |\n| --- | --- |\n| Capacity | 32 entries |\n\n"
+            "```rust\nlet capacity = 32;\n```\n\n"
+            "- [x] Keep query results unchanged\n"
+        )
         command.extend(["--profile", "appearance-fixture"])
         subprocess.run(command, env=scale_env, check=True, timeout=35)
         scale_env["COLLIE_TEST_INTERFACE_THEME"] = "reopen"

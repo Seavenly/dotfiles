@@ -316,7 +316,7 @@ the connection indicator. Repeated failures show **HQ recovering**.
    Use **Size** in Shortcuts or **Command-Option-Minus**, **Command-Option-Equals**,
    and **Command-Option-0** to adjust or reset the interface size for this profile.
    Search **Interface theme** in the command palette to switch this profile
-   between **Rosé Pine Moon** (the default), **Graphite**, and **Warm Charcoal**.
+   between **Rosé Pine Moon** (the default), **Graphite**, **Warm Charcoal**, and **Paper**.
    Collie applies the theme immediately. Terminal programs and authored reports
    retain their own colors.
    Turn on **Journal** in Shortcuts to keep a local record of workspace focus,

@@ -193,7 +193,6 @@ impl Entry {
             )
             .key(format!("review-queue-label/{}/{name}", self.key))
             .max_w(width)
-            .opacity(if dimmed { 0.65 } else { 1.0 })
         };
         let updated = age.as_ref().map(|age| format!("Updated {age}"));
         let description = [

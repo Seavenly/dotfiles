@@ -144,7 +144,7 @@ fn line_content(
         };
         spans.push(
             Span::new(change.start, change.end.min(end))
-                .bg(color(tint), theme::DIFF_INLINE_OPACITY),
+                .bg(color(tint).alpha(theme::DIFF_INLINE_OPACITY), 0.5),
         );
     }
     let text = text.spans(spans).text_highlights(quote);

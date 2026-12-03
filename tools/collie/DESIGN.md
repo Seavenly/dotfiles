@@ -63,11 +63,11 @@ Run `python3 scripts/design-board.py CAPTURES THEME_RS REVISION OUTPUT.html` fro
 
 ## Compare the built-in themes
 
-Search for **Interface theme** in the command palette to compare Rosé Pine Moon, Graphite, and Warm Charcoal. The palette previews the surface, accent, and focus colors, and labels the active theme **Current**. Collie saves the choice in its Command profile and keeps the focused control and working context when the palette closes.
+Search for **Interface theme** in the command palette to compare Rosé Pine Moon, Graphite, Warm Charcoal, and Paper. The palette previews the surface, accent, and focus colors, and labels the active theme **Current**. Collie saves the choice in its Command profile and keeps the focused control and working context when the palette closes.
 
-Run the Review fixture with `COLLIE_TEST_LARGE_QUEUE=only COLLIE_TEST_INTERFACE_THEME=live` to produce `theme-moon.png`, `theme-graphite.png`, and `theme-warm.png`. It also checks scrolling to rows outside the initial viewport, returning to the default theme, and reopening the profile. Run `python3 scripts/design-board.py --compare-themes CAPTURES src/theme.rs REVISION OUTPUT.html` for a phone-readable comparison. The board keeps the data, viewport, and selected row constant.
+Run the Review fixture with `COLLIE_TEST_LARGE_QUEUE=only COLLIE_TEST_INTERFACE_THEME=live` to produce `theme-moon.png`, `theme-graphite.png`, `theme-warm.png`, and `theme-paper.png`. It also checks scrolling to rows outside the initial viewport, returning to the default theme, and reopening the profile. Run `python3 scripts/design-board.py --compare-themes CAPTURES src/theme.rs REVISION OUTPUT.html` for a phone-readable comparison. The board keeps the data, viewport, and selected row constant.
 
-Add `patch-theme-moon.png`, `patch-theme-graphite.png`, and `patch-theme-warm.png` from the Review fixture with `COLLIE_TEST_REPORT_REVIEW_LINKS=1 COLLIE_TEST_PATCH_THEME_CAPTURE=1` to show the same report-linked change in each theme. The patch keeps a narrow focus edge so the edit colors can stay soft. Syntax, line numbers, and inline changes remain readable together.
+Add the `patch-theme-*.png` captures from the Review fixture with `COLLIE_TEST_REPORT_REVIEW_LINKS=1 COLLIE_TEST_PATCH_THEME_CAPTURE=1` to show the same report-linked change in each theme. The patch keeps a narrow focus edge so the edit colors can stay soft. Syntax, line numbers, and inline changes remain readable together. Paper exercises both dark text on light surfaces and the dark terminal embedded beside a light patch.
 
 ## Compare component changes
 

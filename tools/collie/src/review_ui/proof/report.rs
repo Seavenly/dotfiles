@@ -1914,11 +1914,8 @@ fn capture_patch_themes(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let route = rt.state.review_agent_route().cloned();
     let scope = rt.state.review.scoped_file_rail().cloned();
     let initial = rt.state.command.interface_theme();
-    for (id, theme) in [
-        ("moon", Theme::Moon),
-        ("graphite", Theme::Graphite),
-        ("warm", Theme::Warm),
-    ] {
+    for theme in Theme::ALL {
+        let id = theme.key();
         if rt.state.command.interface_theme() != theme {
             super::change_theme(rt, id, theme)?;
         }
@@ -1930,13 +1927,8 @@ fn capture_patch_themes(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         );
         screenshot(rt, &dir.join(format!("patch-theme-{id}.png")))?;
     }
-    let key = match initial {
-        Theme::Moon => "moon",
-        Theme::Graphite => "graphite",
-        Theme::Warm => "warm",
-    };
     if rt.state.command.interface_theme() != initial {
-        super::change_theme(rt, key, initial)?;
+        super::change_theme(rt, initial.key(), initial)?;
     }
     prove_patch_footer_horizontal(rt)?;
     rt.set_viewport(viewport, 1.0);

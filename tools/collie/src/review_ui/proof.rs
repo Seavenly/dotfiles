@@ -1752,13 +1752,20 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         .to_owned();
     let theme_proof = std::env::var("COLLIE_TEST_INTERFACE_THEME").ok();
     if theme_proof.as_deref() == Some("reopen") {
-        prove_theme_row(rt, &first, crate::theme::Theme::Graphite)?;
-        println!("PASS Graphite persisted to a fresh Collie process");
+        prove_theme_row(rt, &first, crate::theme::Theme::Paper)?;
+        println!("PASS Paper persisted to a fresh Collie process");
         return Ok(());
     }
     if theme_proof.as_deref() == Some("live") {
         use crate::theme::Theme;
         prove_theme_row(rt, &first, Theme::Moon)?;
+        wait(rt, |s| {
+            s.review.overview.as_ref().is_some_and(|result| {
+                result
+                    .as_ref()
+                    .is_ok_and(|pr| pr.description.contains("Keep query results unchanged"))
+            })
+        })?;
         screenshot(rt, &dir.join("theme-moon.png"))?;
         rt.key(crate::proof::palette_chord());
         step(rt);
@@ -1770,6 +1777,7 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 "palette-swatches/theme-moon",
                 "palette-swatches/theme-graphite",
                 "palette-swatches/theme-warm",
+                "palette-swatches/theme-paper",
             ],
         )?;
         ensure!(
@@ -1792,6 +1800,10 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         change_theme(rt, "graphite", Theme::Graphite)?;
         prove_theme_row(rt, &first, Theme::Graphite)?;
         screenshot(rt, &dir.join("theme-graphite.png"))?;
+        change_theme(rt, "paper", Theme::Paper)?;
+        prove_theme_row(rt, &first, Theme::Paper)?;
+        screenshot(rt, &dir.join("theme-paper.png"))?;
+        prove_paper_layout(rt, &first, dir)?;
     }
     rt.key(Key::End.into());
     step(rt);
@@ -1818,11 +1830,11 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     }
     if theme_proof.as_deref() == Some("live") {
         use crate::theme::Theme;
-        prove_theme_row(rt, &last, Theme::Graphite)?;
+        prove_theme_row(rt, &last, Theme::Paper)?;
         change_theme(rt, "moon", Theme::Moon)?;
         prove_theme_row(rt, &last, Theme::Moon)?;
-        change_theme(rt, "graphite", Theme::Graphite)?;
-        prove_theme_row(rt, &last, Theme::Graphite)?;
+        change_theme(rt, "paper", Theme::Paper)?;
+        prove_theme_row(rt, &last, Theme::Paper)?;
         println!("PASS themes preserve the exact Review row, terminal, and recolor deferred rows");
     }
     select_scope(rt, "review-filter/mine")?;
@@ -1931,6 +1943,34 @@ fn prove_theme_row(rt: &Runtime<State>, pr: &str, theme: crate::theme::Theme) ->
         theme.name()
     );
     Ok(())
+}
+
+fn prove_paper_layout(rt: &mut Runtime<State>, pr: &str, dir: &Path) -> Result<()> {
+    let viewport = rt.window_viewport();
+    rt.set_viewport((1040.0, 640.0), 1.0);
+    crate::proof::laptop_scale(rt, true);
+    step(rt);
+    ensure!(rt.find("review-description").is_some());
+    screenshot(rt, &dir.join("theme-paper-overview-125.png"))?;
+    crate::proof::return_on(rt, "connection-details")?;
+    crate::proof::visible_controls(
+        rt,
+        &[
+            "connection-copy",
+            "connection-reconnect",
+            "connection-close",
+        ],
+    )?;
+    ensure!(crate::proof::focused(rt, "connection-close"));
+    screenshot(rt, &dir.join("theme-paper-dialog-125.png"))?;
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(crate::proof::focused(rt, "connection-details"));
+    crate::proof::laptop_scale(rt, false);
+    rt.set_viewport(viewport, 1.0);
+    rt.update(|_, tx| tx.focus_when_shown(format!("review-pr/{pr}"), true));
+    step(rt);
+    prove_theme_row(rt, pr, crate::theme::Theme::Paper)
 }
 
 fn prove_queue_width(rt: &mut Runtime<State>) -> Result<()> {

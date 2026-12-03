@@ -308,19 +308,24 @@ pub fn view(s: &State) -> El {
             )
             .children(frame.scrollback.map(|history| {
                 let visit = TerminalVisit::capture(s, frame.target.clone());
-                scrollbar::view(routes::RoutedTerminal::Main(visit), history, PADDING)
+                scrollbar::view(
+                    routes::RoutedTerminal::Main(visit),
+                    history,
+                    PADDING,
+                    terminal_color(frame.background),
+                )
             }));
     } else if let Some(error) = &s.snapshot.terminal_error {
         surface = surface
             .child(
                 text("Terminal preview disconnected")
                     .font(crate::ui::font(16.0, 600.0))
-                    .color(color("#e1e7ee")),
+                    .color(color(crate::theme::TEXT)),
             )
             .child(
                 text(error)
                     .font(crate::ui::font(12.0, 450.0))
-                    .color(color("#a7b1bd"))
+                    .color(color(crate::theme::PROSE))
                     .wrap(),
             );
         if let Some(target) = s.snapshot.selected.clone() {
@@ -336,12 +341,12 @@ pub fn view(s: &State) -> El {
             .child(
                 text("Your terminals live in Rex.")
                     .font(crate::ui::font(22.0, 500.0))
-                    .color(color("#d9dce5")),
+                    .color(color(crate::theme::TEXT)),
             )
             .child(
                 text("Select a terminal or create a new session.")
                     .font(crate::ui::font(14.0, 400.0))
-                    .color(color("#798292")),
+                    .color(color(crate::theme::MUTED)),
             )
             .child(el().grow(1.0));
     }
@@ -775,6 +780,7 @@ fn preview_window(
                     routes::RoutedTerminal::Review(visit.clone()),
                     history,
                     PREVIEW_PADDING,
+                    terminal_color(frame.background),
                 )
             });
             content = link_hover::bind(
