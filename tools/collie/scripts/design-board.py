@@ -56,6 +56,7 @@ CURRENT = [
         ("palette-hover.png", "Keyboard result and pointer hover", "The accent edge and stronger fill show which command Return will run. The pointer can skim another result without moving keyboard selection.", "548:132:406:74"),
         ("git-find.png", "Inspector search", "Find leaves room for the matching files. Escape restores the Git toolbar and returns focus to Find.", "260:328:780:48"),
         ("approval.png", "A pending approval", "The agent and request stay visible above the actions. Moving keyboard focus leaves the neighboring requests in place.", "260:284:780:48"),
+        ("approval.png", "Parked tasks", "Each countdown sits beside its task. The current task can show more of its note, and help gives the exact deadline.", "260:178:780:315"),
         ("empty-command.png", "An empty workspace", "A terminal-only profile offers one main action after Rex confirms the space list. If a space survives, the action opens a shell there.", "330:188:464:238"),
     ]),
     ("Review", None, [
@@ -69,6 +70,7 @@ CURRENT = [
         ("paste-wait.png", "A paste in progress", "The footer shows the paste in progress and keeps every action in place until Rex responds.", "494:325:8:52"),
         ("paste-ready.png", "Ready in the linked terminal", "The receiving terminal shows when the prompt is ready for a final Return.", "418:84:622:504"),
         ("agent-questions.png", "A question from the linked agent", "The compact preview gives the recommended choice. Keyboard focus enters the reading pane so paging leaves the patch and terminal in place.", "301:153:738:485"),
+        ("agent-switcher.png", "Switch the linked terminal", "The current agent's name opens the chooser. Keyboard focus distinguishes the next choice from the active terminal.", "460:145:316:490"),
         ("review-threads.png", "Discussion and source", "The author and the exact patch link share one line. The thread text has the width of the pane.", "696:245:337:383"),
         ("drafts.png", "Filtered review drafts", "Source and Edit stay beside the selected draft. Filter and scope belong in the header.", "602:204:219:218"),
         ("draft-actions.png", "Draft action scopes", "More separates actions on the selected draft from actions on the review. Deleting a filtered set asks for the exact count.", "602:314:219:163"),
@@ -78,6 +80,7 @@ CURRENT = [
         ("latest-update.png", "Latest inbox update", "The selected item shows its latest update and the count. The full history opens from the same row.", "460:416:0:224"),
         ("inbox-source.png", "Exact source line", "The source starts at the cited line number even when the raw note wraps. Page Down moves the source pane.", "460:154:0:49"),
         ("saving.png", "Pending inbox write", "Saving stays beside the item while its title and actions remain readable.", "552:196:13:440"),
+        ("today-complete.png", "A completed triage list", "Later arrivals stay in the inbox. The completion message shows how many remain.", "460:120:0:218"),
     ]),
     ("Epic", None, [
         ("epic.png", "Epic completion", "The bar measures completed stories. The summary calls out work that needs attention, and cards retain their named states.", "554:230:192:51"),
@@ -246,6 +249,9 @@ def capture_current(binary, destination):
         ("review", ".", {"COLLIE_TEST_REVIEW_QUESTION_PANE": "1"}, {
             "agent-questions.png": "questions-keyboard-focus.png",
         }),
+        ("review", ".", {"COLLIE_TEST_REVIEW_COMPACT_AGENT_BAR": "1"}, {
+            "agent-switcher.png": "review-agent-switcher-laptop-125.png",
+        }),
         ("review", ".", {"COLLIE_TEST_REVIEW_CALM": "1"}, {
             "review-threads.png": "review-overview-laptop-125.png",
         }),
@@ -267,6 +273,7 @@ def capture_current(binary, destination):
             "triage.png": "today-keyboard-focused-item.png",
             "latest-update.png": "today-update-preview-125.png",
             "inbox-source.png": "today-source-line-125.png",
+            "today-complete.png": "today-finished-inbox-backlog-125.png",
         }),
         ("today", ".", {"COLLIE_TEST_INBOX_COMMITS": "1"}, {
             "saving.png": "today-inbox-saving.png",

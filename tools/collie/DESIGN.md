@@ -34,6 +34,8 @@ Shortcuts opens with search and the key reference. Settings groups size and them
 
 Cycle panes from the surface that owns the focused control. Terminal Find and its match buttons belong to the terminal being searched, including the linked agent and independent tuicr panes. A pane shortcut closes an open terminal Actions menu. Keep the Find query available after focus moves.
 
+Follow the program's VT cursor settings. Blink only the focused live cursor in the active window. Keep the caret's IME position available during the hidden phase and leave passive terminal previews steady.
+
 In a compact Command inspector, keep the branch visible while Git Find uses the toolbar's space for matches. Arrow keys browse visible files even when the field is empty. Return opens the selected change, and Back restores the search and selected file. Show an expanded approval's actions below the request and keep adjacent requests still under hover and focus.
 
 Place a parked task's countdown beside its name in Activity. Keep the exact deadline in help and the accessible description. Give the current task's note more room while keeping its countdown in the same place. Use a quiet chevron and count to disclose the parked group.
@@ -139,6 +141,7 @@ Use `--current` for the current component board, with these capture names.
 | `paste-wait.png` | Review with the paste transport gate `review-paste-pending-125.png` |
 | `paste-ready.png` | Review linked report routes `review-paste-ready-125.png` |
 | `agent-questions.png` | Review questions pane `questions-keyboard-focus.png` |
+| `agent-switcher.png` | Review companion switch `review-agent-switcher-laptop-125.png` |
 | `review-threads.png` | Review overview `review-overview-laptop-125.png` |
 | `drafts.png` | Review drafts `review-drafts-filter-laptop-125.png` |
 | `draft-actions.png` | Review drafts `review-drafts-actions-laptop-125.png` |
@@ -146,6 +149,7 @@ Use `--current` for the current component board, with these capture names.
 | `latest-update.png` | Today `today-update-preview-125.png` |
 | `inbox-source.png` | Today `today-source-line-125.png` |
 | `saving.png` | Today with inbox writes `today-inbox-saving.png` |
+| `today-complete.png` | Today with later inbox arrivals `today-finished-inbox-backlog-125.png` |
 | `epic.png` | Epic `epic-laptop-request-125.png` |
 | `close.png` | Git inspector `command-close-assessment-125.png` |
 | `shortcuts.png` | Interface size fixture `shortcuts-interface-125.png` |

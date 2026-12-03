@@ -13829,6 +13829,11 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         tap_review_tool(rt, "review-native")?;
         wait(rt, |s| s.review.file().is_some())?;
         crate::proof::laptop_scale(rt, true);
+        crate::proof::return_on(rt, "review-switch-agent")?;
+        crate::proof::visible_controls(rt, &[&claude_key, &codex_key])?;
+        screenshot(rt, &dir.join("review-agent-switcher-laptop-125.png"))?;
+        rt.key(Key::Escape.into());
+        step(rt);
         rt.set_viewport((510.0, 430.0), 1.0);
         for _ in 0..8 {
             step(rt);
