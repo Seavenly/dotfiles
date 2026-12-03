@@ -74,7 +74,8 @@ CURRENT = [
         ("saving.png", "Pending inbox write", "Saving stays beside the item while its title and actions remain readable.", "552:196:13:440"),
     ]),
     ("Epic", None, [
-        ("epic.png", "Story evidence", "The story detail shows the agent's request beside the dependency graph.", "460:369:579:51"),
+        ("epic.png", "Epic completion", "The bar measures completed stories. The summary calls out work that needs attention, and cards retain their named states.", "554:230:192:51"),
+        ("epic.png", "Story evidence", "The story detail shows the Epic driver's request beside the dependency graph.", "460:369:579:51"),
     ]),
     ("Shared controls", None, [
         ("close.png", "Safe confirmation", "The close dialog reads checkout details over a stable terminal grid. Cancel keeps keyboard focus while details appear.", "637:302:201:170"),

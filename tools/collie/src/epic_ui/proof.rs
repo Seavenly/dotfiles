@@ -191,11 +191,18 @@ fn prove_driver_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             agent.id == owner && agent.archived_at.is_none() && agent.target == fixture.relocated
         })
     })?;
-    tap(rt, "epic-graph-driver")?;
+    crate::proof::return_on(rt, "epic-graph-driver")?;
     wait(rt, |s| {
         !s.epic.open && s.snapshot.selected.as_ref() == Some(&fixture.relocated)
     })
     .context("Epic should follow its original conversation to the new Rex block")?;
+    tap(rt, "show-epic")?;
+    wait(rt, |s| s.epic.open && s.epic.model().is_some())?;
+    rt.key(Key::Text("a".into()).into());
+    wait(rt, |s| {
+        !s.epic.open && s.snapshot.selected.as_ref() == Some(&fixture.relocated)
+    })
+    .context("A should open the same Epic driver after relocation")?;
     println!("PASS Epic revalidates the exact driver through replacement and relocation");
     Ok(())
 }
@@ -841,9 +848,9 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let question = story_node("epic-holder-question")?;
     ensure!(
         evidence.rect[1] < summary.rect[1]
-            && summary.rect[1] + summary.rect[3] <= files.rect[1]
-            && files.rect[1] + files.rect[3] <= question.rect[1],
-        "Story should show PR summary and changed files between status and driver requests",
+            && summary.rect[1] + summary.rect[3] <= question.rect[1]
+            && question.rect[1] + question.rect[3] <= files.rect[1],
+        "Story should show PR status and the driver’s question before changed files",
     );
     ensure!(
         selected_story(&rt.state)
@@ -1097,6 +1104,29 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "PASS Epic's focused action and keyboard shortcut open the same registered local review"
     );
 
+    let completion = |rt: &Runtime<State>| -> Result<f32> {
+        let (track, _) = rt
+            .presented("epic-completion")
+            .context("Epic completion track")?;
+        let (fill, _) = rt
+            .presented("epic-completion-fill")
+            .context("Epic completion fill")?;
+        let tree = rt.accessibility_json();
+        let meter = crate::proof::accessibility_node(&tree, "epic-completion")
+            .context("Epic completion should be exposed to accessibility")?;
+        ensure!(
+            meter["role"] == "progress-indicator"
+                && meter["range"][0].as_f64() == Some(1.0)
+                && meter["range"][2].as_f64() == Some(7.0),
+            "Completion should announce one of seven stories: {meter}"
+        );
+        Ok(fill[2] / track[2])
+    };
+    let ratio = completion(rt)?;
+    ensure!(
+        (ratio - 1.0 / 7.0).abs() < 0.01,
+        "Only completed stories should fill the progress meter"
+    );
     tap(rt, "epic-story/EPIC-2")?;
     ensure!(
         selected_story(&rt.state).is_some_and(|story| story.status == Status::Done),
@@ -1118,6 +1148,10 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(
         selected_story(&rt.state).is_some_and(|story| story.status != Status::Done),
         "Hidden story remained selected"
+    );
+    ensure!(
+        (completion(rt)? - ratio).abs() < 0.01 && crate::proof::focused(rt, super::FOCUS),
+        "Hiding completed cards should preserve the progress scale and graph keyboard focus"
     );
     tap(rt, "epic-story/EPIC-7")?;
     rt.key(Key::Text("/".into()).into());
@@ -1390,15 +1424,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         crate::proof::laptop_scale(rt, true);
         screenshot(rt, &dir.join("epic-resized-laptop-125.png"))?;
         let elements = rt.elements();
-        for summary in [
-            "1 done",
-            "1 pr open",
-            "1 built",
-            "1 building",
-            "1 stuck",
-            "1 needs you",
-            "1 blocked",
-        ] {
+        for summary in ["1/7 done", "1 needs you", "1 stuck"] {
             ensure!(
                 elements.iter().any(|node| {
                     node.text.as_deref() == Some(summary)
@@ -1408,6 +1434,16 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 "The Epic graph status should keep {summary} in view at laptop scale"
             );
         }
+        ensure!(
+            elements.iter().any(|node| {
+                node.key.as_deref() == Some("epic-progress-summary")
+                    && node.help.as_deref()
+                        == Some(
+                            "1 pr open · 1 built · 1 building · 1 stuck · 1 needs you · 1 blocked",
+                        )
+            }),
+            "The compact summary should still provide all remaining status counts"
+        );
         let rail = index_width(rt)?;
         let graph = rt.state.epic.graph_width;
         let saved = rt.state.command.epic_index_width();

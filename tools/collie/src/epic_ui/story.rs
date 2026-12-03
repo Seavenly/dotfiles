@@ -70,9 +70,6 @@ pub(super) fn view(
     );
     if let Some(key) = &story.pr_key {
         body = body.child(pull_card(s, key, story.pr.as_ref(), &story.key));
-        if let Some(pull) = &story.pr {
-            body = body.children(pull_files(s, key, pull));
-        }
     }
     if let Some(agent) = live_driver(s, &model.entry) {
         let provider = agent.provider.name();
@@ -113,12 +110,15 @@ pub(super) fn view(
         let mut agent_block = col()
             .w_full()
             .gap(4.0)
-            .child(label("Agent").font(font(11.0, 600.0)))
+            .child(label("Epic driver").font(font(11.0, 600.0)))
             .child(driver);
         if let Some((latest, earlier)) = requests.split_first() {
             agent_block = agent_block.child(driver_question(latest, earlier, &agent.id));
         }
         body = body.child(agent_block).child(divider());
+    }
+    if let Some((key, pull)) = story.pr_key.as_deref().zip(story.pr.as_ref()) {
+        body = body.children(pull_files(s, key, pull));
     }
     if !story.tracker_status.is_empty() {
         body = body.child(field("Jira", &story.tracker_status));
@@ -206,7 +206,11 @@ pub(super) fn view(
                 .children(
                     (s.heading_focus == Some(crate::journal::Panel::Graph)
                         && story.pr_key.as_deref().and_then(pull_url).is_some())
-                    .then(|| label("↵ opens PR").font(font(11.0, 500.0))),
+                    .then(|| {
+                        label("↵ GitHub")
+                            .font(font(11.0, 500.0))
+                            .help("Return opens the selected pull request on GitHub")
+                    }),
                 ),
         )
         .child(divider())

@@ -109,7 +109,7 @@ fn horizontal_fit(available: f32, wave_count: usize) -> (f32, f32) {
     (width, gap)
 }
 
-pub(super) fn tone(status: Status) -> Color {
+fn tone(status: Status) -> Color {
     color(match status {
         Status::Done => theme::DONE,
         Status::Pr => theme::INFO,
@@ -135,6 +135,73 @@ pub(super) fn evidence_tone(story: &Story) -> Color {
         (_, Status::You) => theme::ACCENT_TEXT,
         _ => theme::PROSE,
     })
+}
+
+pub(super) fn progress(model: &Model) -> El {
+    let count = |status| super::count(model, status);
+    let total = model.entry.total;
+    let done = count(Status::Done);
+    let summary = format!("{done}/{total} done");
+    let breakdown = Status::ALL
+        .into_iter()
+        .filter(|&status| status != Status::Done && count(status) > 0)
+        .map(|status| format!("{} {}", count(status), status.label().to_lowercase()))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let track = row()
+        .key("epic-completion")
+        .role("progressbar")
+        .label("Stories completed")
+        .a11y_value(format!("{done} of {total} stories done"))
+        .w_full()
+        .h(4.0)
+        .radius(2.0)
+        .clip_rounded(2.0)
+        .fill(color(theme::BORDER));
+    let track = if total == 0 {
+        track
+    } else {
+        track.range_value(done.min(total) as f64, 0.0, total as f64)
+    };
+    let track = track.children((done > 0 && total > 0).then(|| {
+        el().key("epic-completion-fill")
+            .h_full()
+            .w_frac(done.min(total) as f32 / total as f32)
+            .fill(color(theme::LINK))
+    }));
+    let needs_you = count(Status::You);
+    let stuck = count(Status::Stuck);
+    let summary_row = row()
+        .key("epic-progress-summary")
+        .w_full()
+        .min_w(0.0)
+        .items_center()
+        .flex_wrap()
+        .gap(9.0)
+        .py(6.0)
+        .child(
+            text(summary)
+                .font(font(12.0, 650.0))
+                .color(color(theme::TEXT)),
+        )
+        .children((needs_you > 0).then(|| {
+            let verb = if needs_you == 1 { "needs" } else { "need" };
+            label(format!("{needs_you} {verb} you")).color(color(theme::ACCENT_TEXT))
+        }))
+        .children(
+            (stuck > 0).then(|| label(format!("{stuck} stuck")).color(color(theme::ERROR_TEXT))),
+        );
+    let summary_row = if breakdown.is_empty() {
+        summary_row
+    } else {
+        summary_row.help(breakdown)
+    };
+    col()
+        .w_full()
+        .px(12.0)
+        .pb(5.0)
+        .child(summary_row)
+        .child(track)
 }
 
 pub(super) fn legend() -> El {

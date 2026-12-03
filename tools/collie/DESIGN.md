@@ -59,6 +59,8 @@ Drafts puts scope and filtering in the header. The footer keeps the exact source
 
 In Review discussions, keep the author and source link on the same line when space allows. State how many threads are loaded when only some are available so expanding the list has a clear scope.
 
+Epic uses its progress bar for completed stories and keeps actionable counts beside it. Card states and the dependency legend explain the graph. Story details put pull request evidence and any open question from the Epic driver before file shortcuts.
+
 ## Baseline and audit
 
 The baseline is `0583d38`. The board uses crops from actual Rune fixtures and the checked-in report example rendered in Chromium. The example is report content. Capturing the native WebKit surface and its comment placement requires macOS.

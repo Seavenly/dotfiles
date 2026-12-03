@@ -879,7 +879,7 @@ fn graph_hints(s: &State, compact: bool) -> Option<El> {
                 hints.push((
                     "↵",
                     if story.pr_key.as_deref().and_then(pull_url).is_some() {
-                        "PR"
+                        "GitHub"
                     } else {
                         "Jira"
                     },
@@ -892,7 +892,7 @@ fn graph_hints(s: &State, compact: bool) -> Option<El> {
                 .model()
                 .is_some_and(|model| live_driver(s, &model.entry).is_some())
             {
-                hints.push(("A", "Agent"));
+                hints.push(("A", "Driver"));
             }
             if s.epic.entries().len() > 1 {
                 hints.push(("[ ]", "Epics"));
@@ -952,6 +952,7 @@ fn graph_driver(s: &State, model: &Model, compact: bool) -> Option<El> {
         chrome_button("epic-graph-driver", &caption, false, move |s, tx| {
             s.open_holder(&id, tx);
         })
+        .press_on_return()
         .h(27.0)
         .max_w(if compact { 152.0 } else { 220.0 })
         .min_w(0.0)
@@ -1027,50 +1028,6 @@ pub(super) fn panels_menu(s: &State) -> Option<El> {
 }
 
 fn graph_status(s: &State, model: &Model, compact: bool) -> El {
-    let mut chips = row()
-        .w_full()
-        .min_w(0.0)
-        .flex_wrap()
-        .gap(9.0)
-        .items_center()
-        .py(6.0)
-        .child(
-            text(format!(
-                "{}/{}",
-                count(model, Status::Done),
-                model.entry.total
-            ))
-            .font(font(12.0, 650.0).mono())
-            .color(color(theme::TEXT)),
-        );
-    let mut progress = row()
-        .w_full()
-        .h(4.0)
-        .radius(2.0)
-        .clip_rounded(2.0)
-        .fill(color(theme::BORDER));
-    for status in Status::ALL {
-        let n = count(model, status);
-        if n == 0 {
-            continue;
-        }
-        chips = chips.child(
-            text(format!("{n} {}", status.label().to_lowercase()))
-                .font(font(11.0, 500.0))
-                .color(color(match status {
-                    Status::Stuck => theme::ERROR_TEXT,
-                    Status::You => theme::ACCENT_TEXT,
-                    _ => theme::MUTED,
-                })),
-        );
-        if !matches!(status, Status::Ready | Status::Blocked) {
-            progress = progress.child(
-                el().h_full()
-                    .w_frac(n as f32 / model.entry.total.max(1) as f32)
-                    .fill(graph::tone(status)),
-            );
-        }
-    }
     let key_tone = crate::ui::heading_color(s, crate::journal::Panel::Graph);
     let mut header = col()
         .w_full()
@@ -1100,7 +1057,7 @@ fn graph_status(s: &State, model: &Model, compact: bool) -> El {
                 .children(graph_driver(s, model, compact)),
         )
         .child(divider())
-        .child(col().w_full().px(12.0).pb(5.0).child(chips).child(progress));
+        .child(graph::progress(model));
     if model.cycle {
         header = header.child(
             label("Some stories have circular dependencies")
