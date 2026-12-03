@@ -1,0 +1,58 @@
+# Collie design system
+
+Collie is a keyboard-first workspace for following agents and doing the work around them. The active terminal, patch, report, or story should get the most space and attention. Keep the chrome still when a connection recovers, a feed refreshes, or an agent changes state.
+
+## Visual hierarchy
+
+- **Workspace**. Canvas separates panes. Panel holds content. Chrome groups navigation and field distinguishes editable text. Use hairlines sparingly to separate genuinely different surfaces.
+- **Type**. Use Inter for interface text and the existing monospace face for code, shortcuts, timestamps and identifiers. Use the heading's size and weight to lead. Compact labels and metadata must remain readable on selected and hovered rows.
+- **Selection**. Show the current destination with the selected fill and a short accent edge or underline. Preserve selection while focus is in a nearby terminal, dialog, or pane.
+- **Focus**. Outline the exact keyboard target. A pane may show a softer outline when focus enters it. Focus and selection must be independently visible, including under hover and at 125% scale.
+- **State**. Color and a word or glyph tell the same story. Reserve urgency colors for requests or failures that need attention. A connected service, an idle pane, and a successfully completed item should each read without a bright fill.
+- **Density**. Keep repeated actions compact. At the 1040×640 minimum and 125% interface scale, wrap only when doing so preserves a meaningful label or a safe action. Collapse optional detail consistently.
+
+## Actions
+
+| Kind | Treatment | Examples |
+| --- | --- | --- |
+| Main action | Filled, one per pane or dialog when needed | Start review, save a draft, confirm Park |
+| Secondary action | Quiet text or small icon with an accessible label and help | Copy, refresh, back, open tools |
+| Selection or disclosure | Persistent selected state or visible disclosure glyph | Workspace tab, scope, expand history |
+| Destructive action | Quiet until a clear confirmation, then an explicit danger treatment | Close a terminal, delete drafts |
+| Feedback | Small, nearby text. Offer Undo when supported | Draft saved, action failed, queue item snoozed |
+
+Keep Return and Escape predictable. Return activates the focused control. Escape closes the smallest open layer and restores its launcher where appropriate. Use a clear safe action as initial focus before destructive confirmation. Preserve keyboard access, tooltips, and exact source or terminal identity when moving actions into a menu.
+
+## Baseline and audit
+
+The baseline is `0583d38`. The board uses crops from actual Rune fixtures and the checked-in report example rendered in Chromium. The example is report content. Capturing the native WebKit surface and its comment placement requires macOS.
+
+| Area | Baseline finding | Acceptance |
+| --- | --- | --- |
+| Shared focus | Framework blue can appear inside the muted violet pane outline | Separate focus from selection consistently, at normal and 125% scale |
+| Command and dialogs | Older blue primaries, field ghost text, and several equal-weight actions | Reuse semantic field and action treatments; make the intended action clear |
+| Review | Tight row metadata, repeated chrome around a patch, and duplicate emphasis for retry and main action | Keep the reason readable, leave room for the code, and preserve the exact selected line |
+| Report and comments | The report, chrome, and companion editor have distinct ownership | Theme Collie controls consistently; preserve authored page styling, selection and focus return |
+| Today | Expanded history occupies space while another row has keyboard focus; feedback actions compete | Keep the next triage action visible and make Undo easy to find |
+| Epic | Saturated state colors recur across graph and story details; a dependency resembles a primary action | Give the story and next decision hierarchy, keep dependencies readable and distinct |
+| Color | Baseline muted text on selected fill can be 4.02:1 | Aim for at least 4.5:1 for compact text, including combined states |
+
+Astra's independent review recommended preserving Rosé Pine Moon as the starting palette, addressing focus and action hierarchy before introducing new colors, and comparing candidate palettes using identical content. A profile theme should cover Collie's semantic color roles, including patch treatments. Terminal ANSI styles, syntax semantics, and authored report CSS should retain their own meaning. Keep named built-in themes and a clear default.
+
+## Rebuild the mobile board
+
+Place these proof captures in one directory under the following names. Symbolic links are fine. Use the named source revision's `src/theme.rs` for the swatches.
+
+| Board image | Proof capture |
+| --- | --- |
+| `command.png` | Demo `demo.png` |
+| `review-queue.png` | Review `review-queue-keyboard-heading.png` |
+| `review-patch.png` | Review `03-review-native-split.png` |
+| `today.png` | Today `today-keyboard-focused-item.png` |
+| `today-feedback.png` | Today `today-triage-room.png` |
+| `epic.png` | Epic `04-epic-pr-detail.png` |
+| `park.png` | Review `park-task-link.png` |
+| `connection.png` | Terminal menu-overlays `connection-keyboard.png` |
+| `report.png` | Chromium 480×660 capture of `examples/pr-overview.html` |
+
+Run `python3 scripts/design-board.py CAPTURES THEME_RS REVISION OUTPUT.html` from the Collie directory. It uses ffmpeg to embed the captures as WebP and checks the Moshi size limit. The crop boxes describe the baseline captures. Update them deliberately when replacing a specimen.
