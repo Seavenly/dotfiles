@@ -268,6 +268,7 @@ THEMES = [
 def render_themes(captures, theme_source, revision):
     choices, panels = [], []
     show_patch = all((captures / f"patch-theme-{key}.png").is_file() for key, _, _ in THEMES)
+    show_command = all((captures / f"command-theme-{key}.png").is_file() for key, _, _ in THEMES)
     for index, (key, title, description) in enumerate(THEMES):
         checked = " checked" if index == 0 else ""
         choices.append(f'<input class="theme-input" type="radio" name="theme" id="pick-{key}"{checked}>'
@@ -281,6 +282,11 @@ def render_themes(captures, theme_source, revision):
             patch = picture(captures / f"patch-theme-{key}.png",
                             f"Report-linked patch with a selected addition in {title}", "560:246:237:97")
             patch = f"<details><summary>Report-linked patch</summary>{patch}</details>"
+        command = ""
+        if show_command:
+            command = picture(captures / f"command-theme-{key}.png",
+                              f"The same pending agent approval in {title}")
+            command = f'<details class="theme-approval"><summary>Command approval</summary>{command}</details>'
         tokens = swatches(palette_values(theme_source, index),
                           ("CANVAS", "PANEL", "CHROME", "SELECTED", "LINK", "ACCENT", "TEXT", "BLOCKED"))
         panels.append(f'<section id="theme-{key}"><h2>{title}</h2>'
@@ -289,7 +295,7 @@ def render_themes(captures, theme_source, revision):
                       f'<figure>{queue}<figcaption>Queue selection and keyboard focus</figcaption></figure>'
                       f'<figure>{detail}<figcaption>Primary action, status and thread link</figcaption></figure>'
                       '</div>'
-                      f'{patch}'
+                      f'{patch}{command}'
                       f'<details><summary>Color roles</summary><ul class="swatches">{tokens}</ul></details>'
                       f'<details><summary>Full capture</summary>{full}</details></section>')
     palette_source = captures / "theme-command-palette.png"
@@ -298,6 +304,9 @@ def render_themes(captures, theme_source, revision):
         palette = picture(palette_source, "Theme choices in the command palette", "558:228:401:69")
     active_theme = ",\n".join(f"#pick-{key}:checked ~ .theme-panels #theme-{key}"
                               for key, _, _ in THEMES)
+    overview = "Compare the same Review queue, selection and overview in four built-in themes."
+    if show_command:
+        overview += " Expand Command approval to see the same agent request in each palette."
     return f"""<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -316,12 +325,13 @@ def render_themes(captures, theme_source, revision):
 .theme-panels section {{ display:none; }}
 {active_theme} {{ display:block; }}
 .specimens {{ align-items:start; margin-top:12px; }}
+.theme-approval img {{ max-width:260px; }}
 .theme-switch img {{ margin-top:10px; }}
 </style>
 <main>
 <header>
 <h1>Collie theme comparison</h1>
-<p>The same Review queue, selection and overview in four built-in themes. Rendered in Rune from {escape(revision)}.</p>
+<p>{overview} Rendered in Rune from {escape(revision)}.</p>
 </header>
 <div class="theme-picker" role="group" aria-label="Theme">
 {"".join(choices)}

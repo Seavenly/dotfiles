@@ -115,6 +115,8 @@ Run the Review fixture with `COLLIE_TEST_LARGE_QUEUE=only COLLIE_TEST_INTERFACE_
 
 Add the `patch-theme-*.png` captures from the Review fixture with `COLLIE_TEST_REPORT_REVIEW_LINKS=1 COLLIE_TEST_PATCH_THEME_CAPTURE=1` to show the same report-linked change in each theme. The patch keeps a narrow focus edge so the edit colors can stay soft. Syntax, line numbers, and inline changes remain readable together. Paper exercises both dark text on light surfaces and the dark terminal embedded beside a light patch.
 
+Add the short-laptop approvals as `command-theme-*.png` to compare the agent inspector too. For each palette use `command-compact-requests-125.png` with that theme in the disposable `command-preview` profile. Crop the focused approval card with the same insets in every image.
+
 ## Compare component changes
 
 Run `python3 scripts/design-board.py --compare-polish CAPTURES src/theme.rs REVISION OUTPUT.html` with the capture pairs below. Use the same fixtures and viewports for each pair. The open Finder anchors at a different height between revisions, so its crop coordinates differ.
