@@ -1197,6 +1197,8 @@ pub(super) fn view(s: &State) -> El {
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
+                .scroll_edge_fade(10.0)
+                .scroll_margin(10.0)
                 .child(contents.child(feed_list(s, queue_width))),
         )
         .children(footer(s))

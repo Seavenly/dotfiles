@@ -597,6 +597,8 @@ pub(super) fn scroll(key: &str, contents: El) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
+        .scroll_edge_fade(10.0)
+        .scroll_margin(10.0)
         .child(col().w_full().px(10.0).pb(INSET * 2.0).child(contents))
 }
 

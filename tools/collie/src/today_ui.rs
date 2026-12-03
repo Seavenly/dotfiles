@@ -1042,6 +1042,8 @@ fn scroll(key: &str, content: El) -> El {
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
+        .scroll_edge_fade(10.0)
+        .scroll_margin(10.0)
         .child(content)
 }
 fn surface() -> El {
