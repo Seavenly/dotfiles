@@ -802,6 +802,8 @@ fn terminal_workspace(
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.zoom(crate::command_ui::ui_scale::factor(s));
+    cx.foreground(color(theme::TEXT));
+    cx.focus_ring(1.0, -1.0, color(theme::LINK));
     let (width, height) = cx
         .layout_with("root", |rect| (rect[2], rect[3]))
         .unwrap_or((1360.0, 840.0));
