@@ -1,8 +1,4 @@
-use std::{
-    collections::HashMap,
-    rc::Rc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{collections::HashMap, rc::Rc};
 
 use collie::{
     backend::Target,
@@ -16,7 +12,7 @@ use crate::{
     command_ui::{AgentBadge, CommandView, match_words},
     pane_resize::{self, Edge, Limits},
     theme,
-    ui::{color, divider, font, form_field, label},
+    ui::{color, divider, font, form_field, label, relative_age, unix_time},
 };
 
 const INPUT: &str = "epic-index-search";
@@ -144,8 +140,8 @@ fn search_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
     } else {
         let offset = match (cursor, event.key == Key::Down) {
-            (Some(index), true) => (index + 1).min(entries.len() - 1),
-            (Some(index), false) => index.saturating_sub(1),
+            (Some(index), true) => (index + 1) % entries.len(),
+            (Some(index), false) => (index + entries.len() - 1) % entries.len(),
             (None, true) => 0,
             (None, false) => entries.len() - 1,
         };
@@ -198,16 +194,7 @@ fn card(
         .map(|model| (count(model, Status::Done), model.entry.total));
     let (done, total) = counts.map_or((None, entry.total), |(done, total)| (Some(done), total));
     let progress = done.map_or_else(|| total.to_string(), |done| format!("{done}/{total}"));
-    let age = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |now| now.as_secs().saturating_sub(entry.updated));
-    let age = if age < 3600 {
-        format!("{}m", age / 60)
-    } else if age < 86400 {
-        format!("{}h", age / 3600)
-    } else {
-        format!("{}d", age / 86400)
-    };
+    let age = relative_age(entry.updated, unix_time());
     let driver = live_driver(s, entry);
     let asks = driver.map_or(0, |agent| holder_questions(s, agent).count());
     col()
@@ -320,12 +307,17 @@ fn card(
                     .font(font(11.0, 550.0))
                     .color(color(theme::ERROR_TEXT))
                 }))
-                .child(
-                    label(&age)
+                .children(age.map(|age| {
+                    let help = if age == "now" {
+                        "Updated just now".into()
+                    } else {
+                        format!("Updated {age} ago")
+                    };
+                    label(age)
                         .font(font(10.5, 500.0).mono())
                         .color(metadata)
-                        .help(format!("Updated {age} ago")),
-                ),
+                        .help(help)
+                })),
         )
 }
 
