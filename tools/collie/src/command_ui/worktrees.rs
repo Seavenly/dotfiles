@@ -459,28 +459,31 @@ fn title(content: &str) -> El {
 }
 
 fn count_row(scope: &str, count: &LineCount) -> El {
-    let mut parts = row().gap(6.0).items_center().child(label(scope));
-    if count.added > 0 || count.removed > 0 || count.binary == 0 {
-        parts = parts
-            .child(
-                text(format!("+{}", count.added))
+    row()
+        .gap(6.0)
+        .items_center()
+        .child(label(scope).color(color(theme::PROSE)))
+        .children(
+            [
+                (count.added, "+", theme::DONE),
+                (count.removed, "−", theme::ERROR_TEXT),
+            ]
+            .into_iter()
+            .filter(|(count, _, _)| *count > 0)
+            .map(|(count, sign, tone)| {
+                text(format!("{sign}{count}"))
                     .font(font(10.5, 550.0).mono())
-                    .color(color(theme::DONE)),
-            )
-            .child(
-                text(format!("−{}", count.removed))
-                    .font(font(10.5, 550.0).mono())
-                    .color(color(theme::BLOCKED)),
-            );
-    }
-    if count.binary > 0 {
-        parts = parts.child(label(if count.binary == 1 {
-            "Binary".to_owned()
-        } else {
-            format!("{} binary", count.binary)
-        }));
-    }
-    parts
+                    .color(color(tone))
+            }),
+        )
+        .children(
+            (count.binary > 0)
+                .then(|| label(format!("{} binary", count.binary)).color(color(theme::PROSE))),
+        )
+        .children(
+            (count.added == 0 && count.removed == 0 && count.binary == 0)
+                .then(|| label("No line changes").color(color(theme::PROSE))),
+        )
 }
 
 pub(super) const SCROLL: &str = "inspector-git-scroll";
@@ -500,8 +503,8 @@ fn file_row(
     highlighted: bool,
 ) -> El {
     let (activity, tone) = match file.kind {
-        Kind::Conflict => ("Conflict".to_owned(), theme::BLOCKED),
-        Kind::Untracked => ("Untracked".to_owned(), theme::MUTED),
+        Kind::Conflict => ("Conflict".to_owned(), theme::ERROR_TEXT),
+        Kind::Untracked => ("Untracked".to_owned(), theme::PROSE),
         Kind::Tracked if file.index != '.' && file.worktree != '.' => {
             ("Staged + edited".to_owned(), theme::WORKING)
         }
@@ -521,7 +524,7 @@ fn file_row(
         path = path.child(
             text(&title)
                 .font(font(10.0, 450.0))
-                .color(color(theme::MUTED))
+                .color(color(theme::PROSE))
                 .truncate_head()
                 .help_when_truncated(&title),
         );

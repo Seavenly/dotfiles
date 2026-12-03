@@ -3494,8 +3494,16 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
     ensure!(
         rt.elements()
             .iter()
-            .any(|element| element.text.as_deref() == Some("+1")),
-        "Git Inspector did not show added lines"
+            .any(|element| element.text.as_deref() == Some("+1"))
+            && rt
+                .elements()
+                .iter()
+                .any(|element| element.text.as_deref() == Some("No line changes"))
+            && !rt
+                .elements()
+                .iter()
+                .any(|element| matches!(element.text.as_deref(), Some("+0" | "−0"))),
+        "Git Inspector should distinguish edited lines from a rename without line changes"
     );
     screenshot(rt, &dir.join("command-git-line-counts.png"))?;
     tap(rt, "git-line-counts")?;

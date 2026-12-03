@@ -844,9 +844,9 @@ fn focus_file_row(index: usize, tx: &mut Tx) {
     tx.focus_when_shown(key, true);
 }
 
-fn parent_path_span(path: &str, offset: usize) -> Option<Span> {
+fn parent_path_span(path: &str, offset: usize, ink: theme::Role) -> Option<Span> {
     let end = path.rfind('/')? + 1;
-    Some(Span::new(offset, offset + end).color(color(theme::MUTED)))
+    Some(Span::new(offset, offset + end).color(color(ink)))
 }
 
 fn file_row(s: &State, index: usize, position: usize, threads: usize, show_counts: bool) -> El {
@@ -857,12 +857,14 @@ fn file_row(s: &State, index: usize, position: usize, threads: usize, show_count
     let viewed = progress::current(s).is_some_and(|files| files.contains(&file.signature));
     let drafts = super::drafts::count_on_file(s, file);
     let path = escaped_path(&file.path);
+    let chosen = index == s.review.file;
+    let metadata = theme::secondary_text(chosen);
     let (status, tone) = match file.status {
         Status::Added => ("added", theme::DONE),
-        Status::Deleted => ("deleted", theme::BLOCKED),
+        Status::Deleted => ("deleted", theme::ERROR_TEXT),
         Status::Renamed => ("renamed", theme::LINK),
         Status::Copied => ("copied", theme::LINK),
-        Status::Modified => ("modified", theme::MUTED),
+        Status::Modified => ("modified", metadata),
     };
     let mut description = format!("{path}, {status}");
     if viewed {
@@ -885,7 +887,7 @@ fn file_row(s: &State, index: usize, position: usize, threads: usize, show_count
     row()
         .role("button")
         .focusable(true)
-        .focus_selected(index == s.review.file)
+        .focus_selected(chosen)
         .label(description)
         .help(help)
         .on_press_tx(crate::journal::press(
@@ -947,7 +949,7 @@ fn file_row(s: &State, index: usize, position: usize, threads: usize, show_count
         .gap(6.0)
         .h(32.0)
         .radius(4.0)
-        .fill(color(if index == s.review.file {
+        .fill(color(if chosen {
             theme::SELECTED
         } else {
             theme::PANEL
@@ -961,7 +963,11 @@ fn file_row(s: &State, index: usize, position: usize, threads: usize, show_count
             text(path.as_ref())
                 .font(font(12.0, 500.0))
                 .color(color(theme::TEXT))
-                .spans(parent_path_span(&path, 0).into_iter().collect::<Vec<_>>())
+                .spans(
+                    parent_path_span(&path, 0, metadata)
+                        .into_iter()
+                        .collect::<Vec<_>>(),
+                )
                 .grow(1.0)
                 .min_w(0.0)
                 .truncate_head(),
@@ -985,7 +991,7 @@ fn file_row(s: &State, index: usize, position: usize, threads: usize, show_count
             row().gap(4.0).items_center().children(
                 [
                     ("added", "+", file.added, theme::DONE),
-                    ("removed", "−", file.removed, theme::BLOCKED),
+                    ("removed", "−", file.removed, theme::ERROR_TEXT),
                 ]
                 .into_iter()
                 .filter(|(_, _, count, _)| *count > 0)
@@ -1173,7 +1179,7 @@ fn path_caption(file: &FileDiff) -> El {
             (offset > 0)
                 .then(|| Span::new(0, offset).color(color(theme::MUTED)))
                 .into_iter()
-                .chain(parent_path_span(&current_name, offset))
+                .chain(parent_path_span(&current_name, offset, theme::MUTED))
                 .collect::<Vec<_>>(),
         )
         .grow(1.0)

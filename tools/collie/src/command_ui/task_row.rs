@@ -346,7 +346,7 @@ fn question_cue(target: &Target, tab: &Tab<'_>, size: f32) -> Option<El> {
         (format!("? {count}"), format!("Open {count} questions"))
     };
     Some(
-        request_control(target, first, &caption, &label, size, theme::BLOCKED)
+        request_control(target, first, &caption, &label, size, theme::ERROR_TEXT)
             .font(font(size, 650.0).mono()),
     )
 }
@@ -587,7 +587,7 @@ pub(super) fn compact(
                     text(number.to_string())
                         .key(format!("compact-task-number/{}", tab.block.block_id))
                         .font(font(pt(9.0), 500.0).mono())
-                        .color(color(theme::MUTED))
+                        .color(color(theme::secondary_text(current)))
                 })),
         )
         .child(
@@ -607,13 +607,13 @@ pub(super) fn compact(
                         Provider::Codex => "Cx",
                     })
                     .font(font(pt(9.0), 500.0).mono())
-                    .color(color(theme::MUTED))
+                    .color(color(theme::secondary_text(current)))
                 }))
                 .children(request)
                 .children(tab.review_pr.filter(|_| show_review_label).map(|key| {
                     text("Review")
                         .font(font(pt(9.0), 500.0))
-                        .color(color(theme::BLOCKED))
+                        .color(color(theme::LINK))
                         .help(key)
                 })),
         );
@@ -716,7 +716,7 @@ pub(super) fn view(
                     text(&line)
                         .key(format!("task-attention/{}", tab.block.block_id))
                         .font(font(pt(10.5), 400.0))
-                        .color(color(theme::MUTED))
+                        .color(color(theme::secondary_text(current)))
                         .min_w(0.0)
                         .grow(1.0)
                         .truncate()
@@ -734,7 +734,7 @@ pub(super) fn view(
             (None, None) => None,
         } {
             let tone = if tab.group == Some(Group::NeedsYou) && !labelled {
-                theme::BLOCKED
+                theme::ERROR_TEXT
             } else {
                 theme::secondary_text(current)
             };
@@ -806,7 +806,7 @@ pub(super) fn view(
             status = status.child(
                 text(caption)
                     .font(font(pt(10.0), 500.0))
-                    .color(color(theme::MUTED))
+                    .color(color(theme::secondary_text(current)))
                     .grow(1.0)
                     .min_w(0.0)
                     .truncate(),
@@ -946,7 +946,7 @@ fn task_link(target: &Target, epic: Option<(&str, String)>, review: Option<&str>
             .child(
                 text("Review")
                     .font(font(pt(9.0), 500.0))
-                    .color(color(theme::ACCENT)),
+                    .color(color(theme::LINK)),
             )
             .on_press_tx(crate::journal::press(
                 "task-review",
