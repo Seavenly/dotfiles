@@ -14335,9 +14335,13 @@ fn prove_notification_routes(rt: &mut Runtime<State>, dir: &Path, events: &str) 
     let card = format!("wait-card/{}", timer.id);
     let deadline = format!("wait-deadline/{}", timer.id);
     let nodes = rt.elements();
-    let mut visible_card = nodes
+    let card_node = nodes
         .iter()
-        .filter(|node| node.path.contains(&card) && node.visible[2] > 0.0 && node.visible[3] > 0.0);
+        .find(|node| node.key.as_deref() == Some(&card))
+        .context("The ready timer card is visible in Command")?;
+    let mut visible_card = nodes.iter().filter(|node| {
+        node.path.starts_with(&card_node.path) && node.visible[2] > 0.0 && node.visible[3] > 0.0
+    });
     ensure!(
         visible_card
             .clone()
@@ -14345,7 +14349,8 @@ fn prove_notification_routes(rt: &mut Runtime<State>, dir: &Path, events: &str) 
             && visible_card
                 .clone()
                 .any(|node| node.key.as_deref() == Some(&deadline)),
-        "The ready timer should show its note and host-local deadline"
+        "The ready timer should show its note and host-local deadline within {}",
+        card_node.path,
     );
     ensure!(
         !visible_card.any(|node| node.text.as_deref() == Some(result)),
