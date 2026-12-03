@@ -303,6 +303,7 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                 vec![
                     focus(),
                     shortcut("Move through inbox items", "↑ ↓ or J K"),
+                    shortcut("Page through Triage", "Page Up · Page Down"),
                     shortcut("Mark the item done today", "D"),
                     shortcut("Snooze the item until tomorrow", "S"),
                     shortcut("Snooze the item until next Monday", "Shift-S"),

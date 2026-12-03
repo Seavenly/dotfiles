@@ -11,6 +11,8 @@ use crate::{
     ui::{chrome_button, color, font, label, primary_button},
 };
 
+const SCROLL: &str = "today-triage-scroll";
+
 fn item_metadata(item: &Item, inbox_context: bool) -> String {
     let mut metadata = Vec::new();
     if !item.source.is_empty() {
@@ -297,7 +299,7 @@ fn update_history(s: &State, item: &today::Item, key: &str) -> Option<El> {
             s.today.updates_open = (!open).then(|| id.clone());
             let control = format!("triage/{id}/update-history");
             tx.focus_when_shown(&control, tx.by_keys());
-            tx.scroll_into_view_in("today-triage-scroll", &control);
+            tx.scroll_into_view_in(SCROLL, &control);
         }
     })
     .press_on_return()
@@ -384,6 +386,11 @@ fn triage_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !plain_key(event) {
         return false;
     }
+    if matches!(event.key, Key::PageUp | Key::PageDown) && !event.mods.shift {
+        tx.scroll_page(SCROLL, if event.key == Key::PageDown { 1 } else { -1 });
+        tx.live_only();
+        return true;
+    }
     if event.key == Key::Escape {
         if tx.key_repeat() {
             tx.live_only();
@@ -397,7 +404,7 @@ fn triage_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             let toggle = format!("triage/{id}/update-history");
             s.today.updates_open = None;
             tx.focus_when_shown(&toggle, true);
-            tx.scroll_into_view_in("today-triage-scroll", &toggle);
+            tx.scroll_into_view_in(SCROLL, &toggle);
         } else if s.today.show_history && history_focus(focus) {
             s.today.toggle_history(tx);
             tx.focus_when_shown("today-history", true);
@@ -788,6 +795,6 @@ pub(super) fn view(s: &State) -> El {
                 .max_lines(3)
                 .help_when_truncated(error)
         }))
-        .child(scroll("today-triage-scroll", content))
+        .child(scroll(SCROLL, content))
         .children(triage_footer(s))
 }

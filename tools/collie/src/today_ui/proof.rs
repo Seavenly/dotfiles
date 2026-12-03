@@ -2184,6 +2184,46 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
             "Reading Brief should move only its viewport and leave the terminal alone"
         );
         println!("PASS Today pages the focused Brief while the pointer is over Triage");
+        let split = rt.state.command.today_triage_height();
+        let triage = "today-triage";
+        let triage_scroll = "today-triage-scroll";
+        let row = format!("triage/{item}");
+        rt.update(|s, tx| {
+            crate::command_ui::CommandView::save_today_triage_height(s, Some(160));
+            tx.focus_when_shown(triage, true);
+            tx.scroll_to_instant(triage_scroll, 0.0, 0.0);
+        });
+        step(rt);
+        let (x, y) = rt.find(viewport_key).context("Brief scroll area")?;
+        rt.pointer_move(x, y);
+        step(rt);
+        let brief_before = geometry(rt, block)?;
+        let triage_before = geometry(rt, &row)?;
+        rt.key(Key::PageDown.into());
+        for _ in 0..8 {
+            step(rt);
+        }
+        ensure!(
+            geometry(rt, &row)?[1] < triage_before[1] - 10.0
+                && geometry(rt, block)? == brief_before
+                && focused(rt, triage),
+            "PageDown should stay in the focused Triage pane when the pointer is over Brief"
+        );
+        rt.key(Key::PageUp.into());
+        for _ in 0..8 {
+            step(rt);
+        }
+        ensure!(
+            (geometry(rt, &row)?[1] - triage_before[1]).abs() <= 1.0
+                && rt.state.snapshot.selected == terminal
+                && rt.state.terminal_interaction_revision == revision,
+            "Paging Triage should keep the exact Rex terminal in place"
+        );
+        println!("PASS Today pages the focused Triage while the pointer is over Brief");
+        rt.update(|s, tx| {
+            crate::command_ui::CommandView::save_today_triage_height(s, split);
+            tx.focus_when_shown(panel, true);
+        });
         crate::proof::laptop_scale(rt, false);
         rt.set_viewport(viewport, 1.0);
         step(rt);
