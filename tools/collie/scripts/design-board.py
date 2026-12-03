@@ -59,6 +59,7 @@ CURRENT = [
     ]),
     ("Review", None, [
         ("patch-options.png", "Patch options", "Go to file and Find in patch are one step away. Other actions open in the same menu, and Search covers every group.", "416:351:621:44"),
+        ("find-match.png", "Exact match in the patch", "The outline follows the matching text into view, including on long lines in a split patch. Escape keeps the selected line in place.", "416:180:734:91"),
         ("patch-picker.png", "Files and hunks from a report", "The chosen scope and highlighted match are distinct. The count keeps missing files visible while the user browses the linked changes.", "478:250:16:91"),
         ("linked-patch.png", "Linked excerpt", "The report link opens the related files and hunks. A slim edge marks the exact change.", "660:221:3:88"),
         ("ask.png", "Question with exact context", "The editor names the file, side, line and recipient. Prepare for agent places the draft in the linked terminal for a final Return.", "550:336:5:142"),
@@ -242,6 +243,7 @@ def capture_current(binary, destination):
             "park-error.png": "park-error-125.png",
         }),
         ("review", ".", {"COLLIE_TEST_REVIEW_DRAFTS": "1"}, {
+            "find-match.png": "review-find-unicode-split-125.png",
             "drafts.png": "review-drafts-filter-laptop-125.png",
             "draft-actions.png": "review-drafts-actions-laptop-125.png",
         }),

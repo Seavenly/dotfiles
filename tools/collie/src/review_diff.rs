@@ -57,6 +57,17 @@ impl Line {
         self.source.as_deref().unwrap_or(&self.text)
     }
 
+    /// Map source byte offsets through the display's tab and control-character escapes.
+    pub fn display_range(&self, source: ByteRange<usize>) -> Option<ByteRange<usize>> {
+        let raw = self.source_text();
+        let matched = raw.get(source.clone())?;
+        if self.source.is_none() {
+            return Some(source);
+        }
+        let start = display(&raw[..source.start], self.marked_whitespace).len();
+        Some(start..start + display(matched, self.marked_whitespace).len())
+    }
+
     fn search_text(&self) -> Cow<'_, str> {
         if self.marked_whitespace {
             Cow::Owned(printable(self.source_text()))

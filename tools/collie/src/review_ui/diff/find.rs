@@ -1,7 +1,9 @@
-use collie::review_diff::{FileDiff, Kind, Line};
-use rune::{El, Key, KeyEvent, TextEdit, Tx, row};
+use std::ops::Range;
 
-use super::{FIND, SCROLL};
+use collie::review_diff::{FileDiff, Kind, Line};
+use rune::{Color, El, Key, KeyEvent, TextEdit, TextHighlight, Tx, row};
+
+use super::{FIND, LINE_RENDER_LIMIT, SCROLL};
 use crate::{
     State,
     review_ui::{Detail, ReviewState, chip, context_gaps::Cursor, patch_toolbar},
@@ -19,7 +21,10 @@ pub(in crate::review_ui) struct Finder {
     file: Option<usize>,
     matches: Vec<Match>,
     index: usize,
+    marked: Option<(Match, Range<usize>)>,
 }
+
+pub(in crate::review_ui) const MATCH_MARK: &str = "diff-find-match";
 
 impl Default for Finder {
     fn default() -> Self {
@@ -33,12 +38,13 @@ impl Default for Finder {
             file: None,
             matches: Vec::new(),
             index: 0,
+            marked: None,
         }
     }
 }
 
-#[derive(Clone, Copy)]
-enum Match {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Match {
     Patch { file: usize, line: usize },
     Context(Cursor),
 }
@@ -50,6 +56,17 @@ enum AtPatchRow {
 }
 
 impl Match {
+    fn line(self, review: &ReviewState) -> Option<&Line> {
+        match self {
+            Self::Patch { file, line } => review.patch_file(file)?.lines.get(line),
+            Self::Context(cursor) => {
+                review
+                    .gaps
+                    .line_by_number(cursor.file, cursor.gap, cursor.number)
+            }
+        }
+    }
+
     fn file(self) -> usize {
         match self {
             Self::Patch { file, .. } => file,
@@ -102,6 +119,41 @@ impl Finder {
             && self.file == (!self.all_files).then_some(review.file)
     }
 
+    pub(super) fn paint(&self, review: &ReviewState, point: Match) -> Option<TextHighlight> {
+        let (shown, range) = self.marked.as_ref()?;
+        if *shown != point || !point.selected(review) || !self.current(review) {
+            return None;
+        }
+        Some(
+            TextHighlight::new(range.clone(), Color::TRANSPARENT)
+                .ring(color(theme::WORKING), 1.0)
+                .pad(0.0)
+                .radius(2.0)
+                .vpad(0.0)
+                .key(MATCH_MARK),
+        )
+    }
+
+    pub(in crate::review_ui) fn reveal_mark(
+        &self,
+        review: &ReviewState,
+        row: &str,
+        tx: &mut Tx,
+    ) -> bool {
+        if self
+            .marked
+            .as_ref()
+            .is_some_and(|(point, _)| point.selected(review))
+            && self.current(review)
+        {
+            tx.scroll_into_view_in(SCROLL, row);
+            tx.scroll_center_in_instant(SCROLL, MATCH_MARK);
+            true
+        } else {
+            false
+        }
+    }
+
     fn status(&self, review: &ReviewState) -> String {
         if !self.current(review) {
             "↵ Find".into()
@@ -117,6 +169,26 @@ impl Finder {
             format!("{} matches", self.matches.len())
         }
     }
+}
+
+fn source_match_range(source: &str, lowercase: &str) -> Option<Range<usize>> {
+    let start = source.to_lowercase().find(lowercase)?;
+    let end = start + lowercase.len();
+    if source.is_ascii() {
+        return Some(start..end);
+    }
+    let mut lowered = 0;
+    let mut source_start = None;
+    for (byte, character) in source.char_indices() {
+        lowered += character.to_lowercase().map(char::len_utf8).sum::<usize>();
+        if lowered > start {
+            let from = *source_start.get_or_insert(byte);
+            if lowered >= end {
+                return Some(from..byte + character.len_utf8());
+            }
+        }
+    }
+    None
 }
 
 struct Query {
@@ -217,6 +289,7 @@ impl ReviewState {
 
     pub(in crate::review_ui) fn close_find(&mut self, tx: &mut Tx, restore_origin: bool) {
         self.finder.open = false;
+        self.finder.marked = None;
         let origin = self.finder.return_focus.take();
         if let Some(trigger) = origin.filter(|_| restore_origin) {
             tx.focus_when_shown(trigger, tx.by_keys());
@@ -244,6 +317,7 @@ impl ReviewState {
         if wanted.trim().is_empty() {
             self.finder.applied.clear();
             self.finder.matches.clear();
+            self.finder.marked = None;
             return;
         }
         let scope = (!self.finder.all_files).then_some(self.file);
@@ -272,6 +346,7 @@ impl ReviewState {
         }
         let matches = &self.finder.matches;
         if matches.is_empty() {
+            self.finder.marked = None;
             return;
         }
         let count = matches.len();
@@ -298,6 +373,15 @@ impl ReviewState {
             matches.partition_point(|point| point.file() < self.file) % count
         };
         let found = matches[self.finder.index];
+        self.finder.marked = found.line(self).and_then(|line| {
+            let source =
+                source_match_range(line.source_text(), &self.finder.applied.to_lowercase())?;
+            let range = line.display_range(source)?;
+            let end = range
+                .end
+                .min(line.text.floor_char_boundary(LINE_RENDER_LIMIT));
+            (range.start < end).then_some((found, range.start..end))
+        });
         let file = found.file();
         if file != self.file {
             self.select_file(file, tx);
@@ -457,7 +541,7 @@ pub(crate) fn focus_find(s: &mut State, tx: &mut Tx) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::Query;
+    use super::{Line, Query, source_match_range};
 
     #[test]
     fn patch_find_keeps_unicode_case_matching_without_copying_ascii_misses() {
@@ -467,6 +551,17 @@ mod tests {
         assert!(accented.matches("served in the café"));
         assert!(Query::new("K").matches("K changes"));
         assert!(Query::new("patch").matches("PATCH 01"));
+    }
+
+    #[test]
+    fn active_match_maps_lowercase_expansion_to_its_displayed_bytes() {
+        let source = "let\tİzmir = café;";
+        let line = Line::unchanged(4, 4, source);
+        let range = source_match_range(source, "i\u{307}z").unwrap();
+        assert_eq!(&source[range.clone()], "İz");
+        assert_eq!(&line.text[line.display_range(range).unwrap()], "İz");
+        assert_eq!(&source[source_match_range(source, "café").unwrap()], "café");
+        assert_eq!(source_match_range("ΟΣ", "ος"), Some(0..4));
     }
 
     #[test]

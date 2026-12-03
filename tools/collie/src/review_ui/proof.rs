@@ -370,6 +370,7 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
             .any(|node| node.text.as_deref() == Some("1 of 1")),
         "Patch Find should match and reveal the exact expanded unchanged line"
     );
+    crate::proof::visible_controls(rt, &[super::diff::MATCH_MARK])?;
     screenshot(rt, &dir.join("context-find-split.png"))?;
     rt.key(Key::Escape.into());
     step(rt);
@@ -8024,6 +8025,123 @@ fn prove_long_code_quote(rt: &mut Runtime<State>, dir: &Path, file: usize) -> Re
     Ok(())
 }
 
+fn prove_find_mark(rt: &mut Runtime<State>, dir: &Path, file: usize) -> Result<()> {
+    use super::diff::{FIND, MATCH_MARK, SCROLL, code_text_key};
+    let display = rt.state.review.display;
+    let highlight = rt.state.review.highlight;
+    let viewport = rt.window_viewport();
+    rt.update(|s, tx| {
+        s.review.display.layout = Layout::Stacked;
+        s.review.display.wrap_lines = false;
+        s.review.select_file(file, tx);
+        tx.scroll_to_x(SCROLL, 0.0);
+        tx.focus(SCROLL, true);
+    });
+    step(rt);
+    let (index, line) = rt
+        .state
+        .review
+        .file()
+        .context("Find fixture patch")?
+        .lines
+        .iter()
+        .enumerate()
+        .find(|(_, line)| line.new == Some(2))
+        .context("Long code line for Find")?;
+    let start = line
+        .text
+        .find("Find café checkpoint")
+        .context("Far Unicode match marker")?;
+    let left = rune::text::measure(&line.text[..start], &[], crate::ui::mono(), None).0;
+    let code = code_text_key(&rt.state.review, file, index, false);
+    let before = rt
+        .elements()
+        .into_iter()
+        .find(|node| node.key.as_deref() == Some(&code))
+        .context("Long code line before Find")?;
+    ensure!(
+        before.rect[0] + left > before.visible[0] + before.visible[2],
+        "The Unicode phrase should start beyond the horizontal viewport"
+    );
+    rt.key(crate::proof::app_chord('f'));
+    step(rt);
+    rt.paste("find CAFÉ checkpoint");
+    rt.key(Key::Enter.into());
+    for _ in 0..6 {
+        step(rt);
+    }
+    ensure!(rt.state.review.highlight == Some(index) && crate::proof::focused(rt, FIND));
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| node.text.as_deref() == Some("1 of 1"))
+    );
+    crate::proof::visible_controls(rt, &[MATCH_MARK])?;
+    screenshot(rt, &dir.join("review-find-unicode-stacked.png"))?;
+
+    crate::proof::laptop_scale(rt, true);
+    rt.set_viewport((1150.0, 640.0), 1.0);
+    rt.update(|s, tx| {
+        s.review.display.layout = Layout::Split;
+        s.review.reveal(tx);
+    });
+    for _ in 0..6 {
+        step(rt);
+    }
+    ensure!(rt.state.review.split());
+    crate::proof::visible_controls(rt, &[MATCH_MARK])?;
+    screenshot(rt, &dir.join("review-find-unicode-split-125.png"))?;
+
+    rt.key(Key::Command('a').into());
+    rt.paste("    12");
+    rt.key(Key::Enter.into());
+    for _ in 0..6 {
+        step(rt);
+    }
+    let patch = rt
+        .state
+        .review
+        .file()
+        .context("Find should keep the same file")?;
+    let old = rt
+        .state
+        .review
+        .highlight
+        .context("Find should select the old side")?;
+    ensure!(patch.lines[old].old == Some(2) && patch.lines[old].new.is_none());
+    crate::proof::visible_controls(rt, &[MATCH_MARK])?;
+    let mark = rt
+        .elements()
+        .into_iter()
+        .find(|node| node.key.as_deref() == Some(MATCH_MARK))
+        .context("Old-side mark")?
+        .rect;
+    let pane = rt.presented(SCROLL).context("Split patch viewport")?.0;
+    ensure!(
+        mark[0] + mark[2] <= pane[0] + pane[2] / 2.0,
+        "Find should mark the removed side"
+    );
+    screenshot(rt, &dir.join("review-find-old-side-125.png"))?;
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(rt.find(MATCH_MARK).is_none() && rt.state.review.highlight == Some(old));
+    crate::proof::laptop_scale(rt, false);
+    rt.set_viewport(viewport, 1.0);
+    rt.update(|s, tx| {
+        s.review.display = display;
+        s.review.highlight = highlight;
+        s.review.reveal(tx);
+        tx.scroll_to_x(SCROLL, 0.0);
+    });
+    for _ in 0..4 {
+        step(rt);
+    }
+    println!(
+        "PASS Find reveals the exact Unicode text outside the horizontal viewport and marks the split deletion"
+    );
+    Ok(())
+}
+
 fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     const NOTE_OLD: &str = "Keep the old behavior as a fallback.";
     const NOTE_NEW: &str = "Check rollback when the writer fails.";
@@ -8188,6 +8306,7 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
         tap(rt, "review-draft-close")?;
         prove_multiline_quote(rt, dir, file)?;
         prove_long_code_quote(rt, dir, file)?;
+        prove_find_mark(rt, dir, file)?;
         println!(
             "PASS a code selection can be commented on by pointer and keyboard, reopened from its line, found by quote, and copied with source"
         );
@@ -10822,11 +10941,16 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         ))
         .context("Find did not reveal its result")?;
     ensure!((253.0..675.0).contains(&y), "Find result is not visible");
+    crate::proof::visible_controls(rt, &[super::diff::MATCH_MARK])?;
     screenshot(rt, &dir.join("09-review-find.png"))?;
     tap(rt, "diff-find-input")?;
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(!rt.state.review.finder.open, "Escape did not close Find");
+    ensure!(
+        rt.find(super::diff::MATCH_MARK).is_none(),
+        "Closing Find should remove its text mark"
+    );
     tap(rt, &format!("review-question/{question}"))?;
     ensure!(
         rt.state.review.highlight == Some(line),

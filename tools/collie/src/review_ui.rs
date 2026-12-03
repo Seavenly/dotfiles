@@ -1169,6 +1169,9 @@ impl ReviewState {
     fn reveal(&self, tx: &mut Tx) {
         if let (Some(file), Some(line)) = (self.file(), self.highlight) {
             let row = diff_key(self.file, file.row(line, self.split()));
+            if self.finder.reveal_mark(self, &row, tx) {
+                return;
+            }
             if !file
                 .lines
                 .get(line)
@@ -1178,6 +1181,9 @@ impl ReviewState {
             }
         } else if let Some(cursor) = self.context_cursor() {
             let row = cursor.key();
+            if self.finder.reveal_mark(self, &row, tx) {
+                return;
+            }
             if !self
                 .gaps
                 .line_by_number(cursor.file, cursor.gap, cursor.number)

@@ -437,7 +437,7 @@ def prepare(root, work, fake_bin):
     git("add", ".")
     git("commit", "-qm", "Base for Collie fixture")
     git("branch", "fixture-base")
-    explanation = "A long normal line of Rust documentation. " * 11
+    explanation = "A long normal line of Rust documentation. " * 11 + "Find café checkpoint"
     small.write_text(f"fn example() -> i32 {{\n    // {explanation}\n    42\n}}\n{tail}    27\n}}\n"
                      + extra.replace("BATCH: u32 = 11", "BATCH: u32 = 33"))
     git("mv", "src/café.txt", "src/café relocated.txt")

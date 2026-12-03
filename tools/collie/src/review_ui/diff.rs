@@ -13,8 +13,8 @@ use collie::review::ContextTake;
 use collie::review_diff::{Diff, FileDiff, Kind, Line, SplitRow, Status, escaped_path};
 use collie::worktree::DiffScope;
 use rune::{
-    Color, El, GrowthSpec, Key, KeyEvent, PopupItem, PopupMenu, ScrollSpec, Span, Tx, col, el, row,
-    text,
+    Color, El, GrowthSpec, Key, KeyEvent, PopupItem, PopupMenu, ScrollSpec, Span, TextHighlight,
+    Tx, col, el, row, text,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -26,8 +26,8 @@ pub(super) use clipboard::{
     copy_highlight_hunk, copy_highlight_report_link, copy_linked_changes, has_editor_line,
     highlight_report_href, line_context, open_highlight_editor, question_context,
 };
-pub(super) use find::Finder;
 pub(crate) use find::focus_find;
+pub(super) use find::{Finder, MATCH_MARK};
 
 pub(super) const FIND: &str = "diff-find-input";
 pub(super) const SCROLL: &str = "diff-scroll";
@@ -38,6 +38,7 @@ pub(super) const REPORT_FILE_PICKER: &str = "report-patch-file-picker";
 const LINE_NUMBER_WIDTH: f32 = 49.0;
 const LINE_SIGN_WIDTH: f32 = 18.0;
 const LINE_PADDING: f32 = 8.0;
+const LINE_RENDER_LIMIT: usize = 8192;
 
 pub(super) fn minimum_reading_width(split: bool) -> f32 {
     // A 13-point monospace glyph fits in an 8-point cell on our UI font stack.
@@ -121,10 +122,10 @@ fn line_content(
     ink: theme::Role,
     fit: Fit,
     syntax: impl Iterator<Item = Span>,
-    quote: Option<rune::TextHighlight>,
+    highlights: impl IntoIterator<Item = TextHighlight>,
     background: Color,
 ) -> El {
-    let end = line.text.floor_char_boundary(8192);
+    let end = line.text.floor_char_boundary(LINE_RENDER_LIMIT);
     let content = if end < line.text.len() {
         format!("{}…", &line.text[..end])
     } else {
@@ -150,7 +151,7 @@ fn line_content(
                 .bg(background.mix(color(tint), theme::DIFF_INLINE_OPACITY), 0.5),
         );
     }
-    let text = text.spans(spans).text_highlights(quote);
+    let text = text.spans(spans).text_highlights(highlights);
     match fit {
         Fit::Wrap => text.wrap(),
         Fit::Clip => text.truncate(),
@@ -167,24 +168,31 @@ fn code_cell(
     line: &Line,
     fit: Fit,
     syntax: impl Iterator<Item = Span>,
-    quote: Option<rune::TextHighlight>,
+    highlights: [Option<TextHighlight>; 2],
     key: String,
     gap: Option<(usize, usize)>,
     background: Color,
 ) -> El {
-    // Pan only the quoted split cell. Give it a code-sized child so Rune can
+    // Pan only a marked split cell. Give it a code-sized child so Rune can
     // measure its scrollable extent without changing the surrounding row.
-    let pan = fit == Fit::Clip && quote.is_some();
+    let pan = fit == Fit::Clip && highlights.iter().any(Option::is_some);
     let fit = if pan { Fit::Scroll } else { fit };
     let code = code_menu(
-        line_content(line, theme::TEXT, fit, syntax, quote, background),
+        line_content(
+            line,
+            theme::TEXT,
+            fit,
+            syntax,
+            highlights.into_iter().flatten(),
+            background,
+        ),
         key,
         gap,
     );
     if !pan {
         return code;
     }
-    let end = line.text.floor_char_boundary(8192);
+    let end = line.text.floor_char_boundary(LINE_RENDER_LIMIT);
     let (width, height) = rune::text::measure(&line.text[..end], &[], crate::ui::mono(), None);
     col()
         .w(0.0)
@@ -314,6 +322,17 @@ fn split_cell(
     };
     let line = &file.lines[index];
     let highlighted = r.file == address.index() && r.highlight == Some(index);
+    let found = if old == line.new.is_none() {
+        r.finder.paint(
+            r,
+            find::Match::Patch {
+                file: address.index(),
+                line: index,
+            },
+        )
+    } else {
+        None
+    };
     let background = color(line_background(line.kind, highlighted));
     base.fill(background)
         .children(highlighted.then(line_focus_indicator))
@@ -332,7 +351,7 @@ fn split_cell(
             line,
             fit(r),
             r.syntax.spans((r.patch_revision, address.index()), index),
-            r.code_quote.paint(address.index(), line, old, false),
+            [r.code_quote.paint(address.index(), line, old, false), found],
             code_text_key(r, address.index(), index, old),
             None,
             background,
@@ -518,8 +537,17 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
                 line,
                 fit(r),
                 r.syntax.spans((r.patch_revision, file_index), i),
-                r.code_quote
-                    .paint(file_index, line, line.new.is_none(), true),
+                [
+                    r.code_quote
+                        .paint(file_index, line, line.new.is_none(), true),
+                    r.finder.paint(
+                        r,
+                        find::Match::Patch {
+                            file: file_index,
+                            line: i,
+                        },
+                    ),
+                ],
                 code_text_key(r, file_index, i, line.new.is_none()),
                 None,
                 background,
@@ -743,12 +771,12 @@ pub(super) fn context_code_key(
 fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &Decorations) -> El {
     let r = &s.review;
     let new_number = line.new.expect("unchanged code has a new line number");
-    let highlighted = r.context_cursor()
-        == Some(context_gaps::Cursor {
-            file,
-            gap,
-            number: new_number,
-        });
+    let cursor = context_gaps::Cursor {
+        file,
+        gap,
+        number: new_number,
+    };
+    let highlighted = r.context_cursor() == Some(cursor);
     let background = color(if highlighted {
         theme::SELECTED
     } else {
@@ -779,7 +807,12 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &De
             line,
             fit(r),
             std::iter::empty(),
-            r.code_quote.paint(file, line, old, !r.split()),
+            [
+                r.code_quote.paint(file, line, old, !r.split()),
+                (!old)
+                    .then(|| r.finder.paint(r, find::Match::Context(cursor)))
+                    .flatten(),
+            ],
             context_code_key(r, file, gap, new_number, old),
             Some((file, gap)),
             background,
