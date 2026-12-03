@@ -510,6 +510,13 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .is_some_and(|file| file.path == "src/removed.txt"),
         "Finding no linked match should preserve the exact linked deletion"
     );
+    ensure!(
+        nodes.iter().any(|node| node.text.as_deref() == Some("−1"))
+            && nodes
+                .iter()
+                .all(|node| node.text.as_deref() != Some("+0 −1")),
+        "A deleted file's heading should show the number of removed lines"
+    );
     crate::proof::visible_controls(rt, &["diff-find-scope", "diff-find-next"])?;
     screenshot(rt, &dir.join("report-find-linked-changes-125.png"))?;
     tap(rt, "diff-find-scope")?;

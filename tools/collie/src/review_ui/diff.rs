@@ -1230,14 +1230,24 @@ fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff) -> El {
         )
 }
 
+fn line_counts(file: &FileDiff) -> Option<El> {
+    let added = file.added;
+    let removed = file.removed;
+    let counts = match (added, removed) {
+        (0, 0) => return None,
+        (0, removed) => format!("−{removed}"),
+        (added, 0) => format!("+{added}"),
+        (added, removed) => format!("+{added} −{removed}"),
+    };
+    Some(label(counts).color(color(theme::PROSE)))
+}
+
 fn file_header(s: &State, index: usize) -> El {
     let r = &s.review;
     let file = r.patch_file(index).expect("stream header has a diff");
     if !r.has_continuous_files() {
         return el().h(0.0);
     }
-    let stats = (file.added > 0 || file.removed > 0)
-        .then(|| label(format!("+{} −{}", file.added, file.removed)));
     let metadata = file.mode_change().or_else(|| {
         file.lines.is_empty().then(|| {
             if file.binary {
@@ -1258,7 +1268,7 @@ fn file_header(s: &State, index: usize) -> El {
         .fill(color(theme::PANEL))
         .child(FileAddress::for_file(r, index).bind_caption(path_caption(file)))
         .children(metadata.map(label))
-        .children(stats)
+        .children(line_counts(file))
         .children(
             r.selection_key()
                 .map(|_| viewed_button(s, &format!("diff-file-viewed/{index}"), index, file)),
@@ -1780,8 +1790,9 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
             }))
             .children(status.into_iter().flatten())
             .children(
-                (!continuous && r.hunk_focus.is_none() && (file.added > 0 || file.removed > 0))
-                    .then(|| label(format!("+{} −{}", file.added, file.removed))),
+                (!continuous && r.hunk_focus.is_none())
+                    .then(|| line_counts(file))
+                    .flatten(),
             )
             .children(
                 (!continuous && r.hunk_focus.is_none() && r.selection_key().is_some())
