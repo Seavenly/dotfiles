@@ -15252,14 +15252,33 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     rt.paste(" invalid ");
     step(rt);
-    tap(rt, "wait-save")?;
-    wait(rt, |s| s.wait_error.is_some() && s.wait_target.is_some())?;
+    let viewport = rt.window_viewport();
+    laptop_scale(rt, true);
+    rt.set_viewport((510.0, 430.0), 1.0);
+    for _ in 0..4 {
+        step(rt);
+    }
+    for control in ["wait-save", "wait-pr"] {
+        rt.update(|_, tx| tx.scroll_into_view_in("wait-fields", control));
+        step(rt);
+        return_on(rt, control)?;
+        wait(rt, |s| s.wait_error.is_some() && s.wait_target.is_some())?;
+        visible_controls(rt, &["wait-error", "wait-cancel", control])?;
+        ensure!(
+            focused(rt, control),
+            "A rejected PR wait should restore focus to {control}"
+        );
+    }
+    screenshot(rt, &dir.join("park-error-125.png"))?;
     return_on(rt, "wait-cancel")?;
     ensure!(
         rt.state.wait_target.is_none()
             && rt.state.attention.waits.iter().all(|w| w.target != claude),
         "Return on Cancel should close the form without parking the task"
     );
+    laptop_scale(rt, false);
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
     tap_terminal_action(rt, "park-task")?;
     return_on(rt, "wait-mode-time")?;
     return_on(rt, "wait-two-hours")?;

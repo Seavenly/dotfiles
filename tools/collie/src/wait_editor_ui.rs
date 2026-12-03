@@ -138,7 +138,7 @@ fn methods(s: &State) -> El {
     for (key, title, mode, focus) in [
         ("wait-mode-manual", "Until cleared", WaitMode::Manual, NOTE),
         ("wait-mode-time", "At a time", WaitMode::Timer, TIME),
-        ("wait-mode-pr", "When a PR changes", WaitMode::Pull, PULL),
+        ("wait-mode-pr", "PR changes", WaitMode::Pull, PULL),
     ] {
         let current = s.wait_mode == mode;
         modes = modes.child(
@@ -353,6 +353,7 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         .key("wait-fields")
         .w_full()
         .min_h(0.0)
+        .shrink()
         .max_h((height - 150.0).max(90.0))
         .padding(16.0)
         .gap(18.0)
@@ -371,16 +372,22 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                         Some(label("Stays parked until you clear it or return to the task.").wrap())
                     }
                 }),
-        )
-        .children(s.wait_error.as_ref().map(|error| {
-            text(error)
-                .key("wait-error")
-                .role("alert")
-                .font(font(12.0, 500.0))
-                .color(color(theme::BLOCKED))
-                .wrap()
-        }));
+        );
+    let error = s.wait_error.as_ref().map(|error| {
+        text(error)
+            .key("wait-error")
+            .role("alert")
+            .font(font(12.0, 500.0))
+            .color(color(theme::ERROR_TEXT))
+            .w_full()
+            .px(16.0)
+            .pt(8.0)
+            .wrap()
+            .max_lines(3)
+            .help_when_truncated(error)
+    });
     let can_write = s.wait_pending.is_none() && s.hq_worker.is_some() && terminal.is_some();
+    let writing = s.wait_pending.as_ref().map(|pending| pending.write);
     let actions = row()
         .w_full()
         .h(56.0)
@@ -391,7 +398,7 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
             with_availability(
                 chrome_button(
                     "wait-clear",
-                    if s.wait_pending == Some(WaitWrite::Clear) {
+                    if writing == Some(WaitWrite::Clear) {
                         "Clearing…"
                     } else {
                         "Clear wait"
@@ -412,7 +419,7 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         .child(with_availability(
             primary_button(
                 "wait-save",
-                if s.wait_pending == Some(WaitWrite::Save) {
+                if writing == Some(WaitWrite::Save) {
                     "Saving…"
                 } else if waiting {
                     "Save"
@@ -433,6 +440,8 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 col()
                     .key("wait-dialog")
                     .w((width - 32.0).clamp(0.0, 520.0))
+                    .max_h((height - 24.0).max(0.0))
+                    .min_h(0.0)
                     .role("dialog")
                     .label(title)
                     .modal_tx(s.wait_pending.is_none(), cancel)
@@ -446,6 +455,7 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                     .child(divider())
                     .child(fields)
                     .child(divider())
+                    .children(error)
                     .child(actions),
             ),
     )

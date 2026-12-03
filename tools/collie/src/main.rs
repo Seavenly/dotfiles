@@ -100,7 +100,7 @@ pub struct State {
     wait_pr: TextEdit,
     wait_mode: WaitMode,
     wait_condition: hq::PrCondition,
-    wait_pending: Option<WaitWrite>,
+    wait_pending: Option<PendingWait>,
     wait_error: Option<String>,
     show_notifications: bool,
     show_dismissed: bool,
@@ -227,6 +227,29 @@ enum WaitMode {
 enum WaitWrite {
     Save,
     Clear,
+}
+
+struct PendingWait {
+    write: WaitWrite,
+    origin: Option<(String, bool)>,
+}
+
+impl PendingWait {
+    fn new(write: WaitWrite, tx: &Tx) -> Self {
+        Self {
+            write,
+            origin: tx.focused().map(|key| (key.to_owned(), tx.focus_visible())),
+        }
+    }
+
+    fn restore_focus(self, can_retry: bool, tx: &mut Tx) {
+        let origin = self
+            .origin
+            .filter(|(key, _)| can_retry || !matches!(key.as_str(), "wait-save" | "wait-clear"));
+        let (key, ring) = origin.unwrap_or_else(|| ("wait-note".into(), false));
+        tx.scroll_into_view_in("wait-fields", &key);
+        tx.focus_when_shown(key, ring);
+    }
 }
 
 impl Default for LaunchDraft {
@@ -1271,7 +1294,7 @@ impl State {
                 self.wait_link.text.trim().to_owned(),
             ) {
                 Ok(()) => {
-                    self.wait_pending = Some(WaitWrite::Save);
+                    self.wait_pending = Some(PendingWait::new(WaitWrite::Save, tx));
                     self.wait_error = None;
                 }
                 Err(error) => self.wait_error = Some(error.to_string()),
@@ -1279,7 +1302,7 @@ impl State {
         }
     }
 
-    fn clear_edited_wait(&mut self, _: &mut Tx) {
+    fn clear_edited_wait(&mut self, tx: &mut Tx) {
         if self.wait_pending.is_some() {
             return;
         }
@@ -1301,7 +1324,7 @@ impl State {
         }
         match worker.clear_wait_from_editor(id) {
             Ok(()) => {
-                self.wait_pending = Some(WaitWrite::Clear);
+                self.wait_pending = Some(PendingWait::new(WaitWrite::Clear, tx));
                 self.wait_error = None;
             }
             Err(error) => self.wait_error = Some(error.to_string()),
@@ -1740,14 +1763,17 @@ fn poll_bundle_tunnel(s: &mut State, tx: &mut Tx) -> bool {
                     tx,
                 );
             }
-            if let Some(action) = s.wait_pending.take() {
-                let verb = match action {
+            if let Some(pending) = s.wait_pending.take() {
+                let verb = match pending.write {
                     WaitWrite::Save => "saved",
                     WaitWrite::Clear => "cleared",
                 };
                 s.wait_error = Some(format!(
                     "The connection was interrupted. Check whether the wait was {verb}."
                 ));
+                if s.wait_target.is_some() {
+                    pending.restore_focus(false, tx);
+                }
             }
         }
     }
@@ -1935,12 +1961,17 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= command_ui::pulls::link_editor::poll(s, tx);
     changed |= command_ui::inspector::links::poll(s);
     if let Some(result) = s.hq_worker.as_ref().and_then(hq::Worker::take_wait_result)
-        && s.wait_pending.take().is_some()
+        && let Some(pending) = s.wait_pending.take()
     {
         match result {
             Ok(()) if s.dismiss_wait(true) => tx.focus("terminal", false),
             Ok(()) => {}
-            Err(error) => s.wait_error = Some(error),
+            Err(error) => {
+                s.wait_error = Some(error);
+                if let Some(target) = &s.wait_target {
+                    pending.restore_focus(ui::terminal_for(s, target).is_some(), tx);
+                }
+            }
         }
         changed = true;
     }

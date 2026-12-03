@@ -83,6 +83,7 @@ CURRENT = [
         ("shortcuts-settings.png", "Shortcut settings", "Size and Theme share a row above three profile switches, even in a narrow window.", "532:159:14:62"),
         ("shortcuts-theme.png", "Theme choices", "The current theme has a check mark. Arrows browse the swatches, and Return applies the choice while keeping the shortcut search.", "250:212:172:117"),
         ("notifications.png", "Short notification list", "The heading and Close stay put when filtering. A short list shows its full alerts and their actions.", "466:347:22:42"),
+        ("park-error.png", "Park validation", "The rejected wait keeps the entered PR and keyboard focus. The error stays above the actions as the form scrolls.", "472:402:19:14"),
     ]),
 ]
 
@@ -236,6 +237,9 @@ def capture_current(binary, destination):
         }),
         ("review", ".", {"COLLIE_TEST_NOTIFICATION_ROUTE": "1"}, {
             "notifications.png": "notification-center-compact-125.png",
+        }),
+        ("review", ".", {"COLLIE_PR_WAIT_PROOF": "1", "COLLIE_LAPTOP_SCALE_PROOF": "1"}, {
+            "park-error.png": "park-error-125.png",
         }),
         ("review", ".", {"COLLIE_TEST_REVIEW_DRAFTS": "1"}, {
             "drafts.png": "review-drafts-filter-laptop-125.png",

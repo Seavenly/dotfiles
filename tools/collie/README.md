@@ -953,7 +953,7 @@ offers one- and two-hour presets and a **Tomorrow 9am** preset. Open
 Use **Tab** and **Return** to choose a mode, preset, or calendar control.
 **Return** in a text field saves the wait.
 
-In **Park task**, choose **When a PR changes** to wait for **Approval**, **Merge**,
+In **Park task**, choose **PR changes** to wait for **Approval**, **Merge**,
 or **Any change**. You can use a GitHub URL, `owner/repository#42`, or
 `#42` in a tracked agent's GitHub checkout. A single linked PR is prefilled.
 **Find by branch** shows open PRs for the task's exact checkout. Choosing
