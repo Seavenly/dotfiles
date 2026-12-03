@@ -33,6 +33,8 @@ Use a bounded dialog for a decision that needs confirmation. The live and passiv
 
 Use the available space in the app header for short confirmations. Keep the full meaning in the announcement and tooltip. Longer instructions and errors need room to wrap. Keep both kinds clear of the selected file and its controls when the layout allows.
 
+Patch options opens on Go to file and keeps Find in patch directly available. Group occasional actions under More navigation, Copy, Review, and Display. Report-linked working-copy changes also have a Compare group. The groups reuse the same anchored menu, and Search finds actions across every group. Escape returns from a group to its trigger, then from the menu to the patch or toolbar button that opened it.
+
 ## Baseline and audit
 
 The baseline is `0583d38`. The board uses crops from actual Rune fixtures and the checked-in report example rendered in Chromium. The example is report content. Capturing the native WebKit surface and its comment placement requires macOS.

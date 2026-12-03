@@ -141,24 +141,18 @@ pub(super) fn section(title: &'static str, controls: impl IntoIterator<Item = Co
 }
 
 impl Section {
-    pub(super) fn view(&self, header_control: Option<El>) -> El {
+    pub(super) fn view(&self) -> El {
         col()
             .w_full()
             .min_w(0.0)
             .gap(1.0)
             .child(
-                row()
-                    .min_w(0.0)
-                    .min_h(20.0)
-                    .items_center()
-                    .px(7.0)
-                    .child(
-                        text(self.title)
-                            .font(font(10.5, 650.0))
-                            .color(color(theme::MUTED))
-                            .grow(1.0),
-                    )
-                    .children(header_control),
+                row().min_w(0.0).min_h(20.0).items_center().px(7.0).child(
+                    text(self.title)
+                        .font(font(10.5, 650.0))
+                        .color(color(theme::MUTED))
+                        .grow(1.0),
+                ),
             )
             .children(self.controls.iter().map(Control::view))
     }

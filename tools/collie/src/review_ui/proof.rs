@@ -38,7 +38,7 @@ pub(crate) fn tap_review_tool(rt: &mut Runtime<State>, key: &str) -> Result<()> 
     tap(rt, key)
 }
 
-fn tap_patch_option(rt: &mut Runtime<State>, key: &str) -> Result<()> {
+pub(crate) fn tap_patch_option(rt: &mut Runtime<State>, key: &str) -> Result<()> {
     if rt.find("diff-option-controls").is_none() {
         tap(rt, "diff-options")?;
     }
@@ -51,6 +51,16 @@ fn tap_patch_option(rt: &mut Runtime<State>, key: &str) -> Result<()> {
     } else {
         key
     };
+    if rt.find(control).is_none() {
+        if rt.find("patch-options-back").is_some() {
+            tap(rt, "patch-options-back")?;
+        }
+        if let Some(group) = super::patch_toolbar::group_for_action(&rt.state, control) {
+            tap(rt, group.key())?;
+        }
+    }
+    rt.update(|_, tx| tx.scroll_into_view_in("diff-option-controls", control));
+    step(rt);
     tap(rt, control)
 }
 
@@ -6436,13 +6446,16 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
                 "diff-file-picker",
                 "diff-find",
                 "patch-options-filter",
-                "diff-files-auto",
-                "diff-files-hidden",
-                "diff-files-visible",
-                "diff-wrap",
-                "diff-copy-hunk-context",
+                "patch-options-navigate",
+                "patch-options-display",
+                "patch-options-copy",
+                "patch-options-review",
+                "diff-refresh",
             ],
         )?;
+        ensure!(
+            rt.find("diff-files-auto").is_none() && rt.find("diff-copy-hunk-context").is_none()
+        );
         ensure!(
             (rt.state.review.file, rt.state.review.highlight) == anchor
                 && rt.state.review_agent_route() == agent.as_ref(),
@@ -6493,6 +6506,26 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
         );
         rt.key(Key::Enter.into());
         step(rt);
+        crate::proof::return_on(rt, "patch-options-display")?;
+        crate::proof::visible_controls(
+            rt,
+            &[
+                "patch-options-back",
+                "diff-files-auto",
+                "diff-files-hidden",
+                "diff-files-visible",
+                "diff-wrap",
+            ],
+        )?;
+        rt.key(Key::Escape.into());
+        step(rt);
+        ensure!(
+            crate::proof::focused(rt, "patch-options-display")
+                && (rt.state.review.file, rt.state.review.highlight) == anchor
+                && panel_bounds(rt) == reading_bounds,
+            "Escape from Display should restore its launcher and keep the exact patch in place"
+        );
+        crate::proof::return_on(rt, "patch-options-display")?;
         for [first, middle, last] in [
             [
                 "diff-layout-auto",
@@ -6557,19 +6590,30 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
                 && (rt.state.review.file, rt.state.review.highlight) == anchor,
             "O should also close Patch options and restore the same patch line"
         );
-        rt.key(Key::Text("o".into()).into());
-        step(rt);
-        rt.key(app_chord('\\'));
-        step(rt);
-        ensure!(
-            rt.find("diff-option-controls").is_none()
-                && rt
-                    .presented_focus_key()
-                    .is_some_and(super::agent::owns_focus)
-                && rt.state.review_agent_route() == agent.as_ref()
-                && (rt.state.review.file, rt.state.review.highlight) == anchor,
-            "Cycling to the linked agent should leave the menu and preserve the same patch line"
-        );
+        for action in [
+            None,
+            Some("patch-options-display"),
+            Some("patch-options-filter"),
+        ] {
+            rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+            step(rt);
+            rt.key(Key::Text("o".into()).into());
+            step(rt);
+            if let Some(action) = action {
+                crate::proof::return_on(rt, action)?;
+            }
+            rt.key(app_chord('\\'));
+            step(rt);
+            ensure!(
+                rt.find("diff-option-controls").is_none()
+                    && rt
+                        .presented_focus_key()
+                        .is_some_and(super::agent::owns_focus)
+                    && rt.state.review_agent_route() == agent.as_ref()
+                    && (rt.state.review.file, rt.state.review.highlight) == anchor,
+                "Cycling to the linked agent from {action:?} should leave the menu at the same patch line"
+            );
+        }
         rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
         step(rt);
         rt.key(Key::Text("o".into()).into());
@@ -6623,7 +6667,7 @@ fn prove_auto_agent_placement(rt: &mut Runtime<State>, dir: &Path, question: &st
         rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
         rt.key(Key::Text("o".into()).into());
         step(rt);
-        tap(rt, "diff-drafts")?;
+        tap_patch_option(rt, "diff-drafts")?;
         rt.key(Key::Escape.into());
         step(rt);
         ensure!(
@@ -8214,9 +8258,10 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
             "Adding local drafts should keep Patch options the same width"
         );
         tap(rt, "diff-options")?;
+        tap(rt, "patch-options-review")?;
         ensure!(
             visible_text(rt, "Local drafts (2)"),
-            "The drafts command should show the count within Patch options"
+            "The Review group should show the count for Local drafts"
         );
         tap(rt, "diff-drafts")?;
         ensure!(
@@ -10373,6 +10418,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         "wrap did not create a multi-line diff row"
     );
     tap(rt, "diff-options")?;
+    tap(rt, "patch-options-navigate")?;
     let (x, y) = rt
         .find("diff-next-hunk")
         .context("narrow layout hides hunk navigation")?;

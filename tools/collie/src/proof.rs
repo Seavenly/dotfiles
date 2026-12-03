@@ -4024,7 +4024,7 @@ fn prove_tracked_file(rt: &mut Runtime<State>, dir: &Path, block: &str) -> Resul
     );
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
-    tap(rt, "diff-copy-path")?;
+    crate::review_ui::proof::tap_patch_option(rt, "diff-copy-path")?;
     ensure!(
         clipboard
             .text()

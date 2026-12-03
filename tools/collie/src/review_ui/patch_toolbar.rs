@@ -9,7 +9,7 @@ use crate::{
     State,
     command_ui::CommandView,
     theme,
-    ui::{chrome_button, color, divider, font},
+    ui::{chrome_button, color, divider, font, menu_item},
 };
 
 mod filter;
@@ -25,8 +25,48 @@ pub(super) struct Filter {
     origin: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Group {
+    Navigate,
+    Copy,
+    Review,
+    Compare,
+    Display,
+}
+
+impl Group {
+    const ALL: [Self; 5] = [
+        Self::Navigate,
+        Self::Copy,
+        Self::Review,
+        Self::Compare,
+        Self::Display,
+    ];
+
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Self::Navigate => "patch-options-navigate",
+            Self::Copy => "patch-options-copy",
+            Self::Review => "patch-options-review",
+            Self::Compare => "patch-options-compare",
+            Self::Display => "patch-options-display",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Navigate => "More navigation",
+            Self::Copy => "Copy",
+            Self::Review => "Review",
+            Self::Compare => "Compare",
+            Self::Display => "Display",
+        }
+    }
+}
+
 pub(super) fn toggle_options(s: &mut State, tx: &mut Tx, from_patch: bool) {
     s.review.patch_options_open = !s.review.patch_options_open;
+    s.review.patch_options_group = None;
     s.review.patch_options_filter = None;
     if s.review.patch_options_open {
         s.review.patch_options_from_patch = from_patch;
@@ -58,6 +98,8 @@ fn dismiss_options(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if tx.key_repeat() {
         tx.live_only();
+    } else if event.key == Key::Escape && s.review.patch_options_group.is_some() {
+        leave_group(s, tx);
     } else {
         s.review.patch_options_open = false;
         s.review.patch_options_filter = None;
@@ -511,7 +553,7 @@ fn review(s: &State) -> Option<Section> {
             Some("E"),
         ));
     }
-    (!controls.is_empty()).then(|| section("Review", controls))
+    (!controls.is_empty()).then(|| section("Notes and questions", controls))
 }
 
 fn copy(s: &State) -> Option<Section> {
@@ -646,8 +688,64 @@ fn other_views(s: &State) -> Option<Section> {
 }
 
 struct Menu {
-    sections: [Vec<Section>; 2],
+    navigation: Section,
+    other_views: Option<Section>,
+    review: Option<Section>,
+    display: Section,
+    compare: Option<Section>,
+    copy: Option<Section>,
     refresh: Option<Control>,
+}
+
+impl Menu {
+    fn actions(&self) -> impl Iterator<Item = &Control> {
+        [
+            Some(&self.navigation),
+            self.other_views.as_ref(),
+            self.review.as_ref(),
+            Some(&self.display),
+            self.compare.as_ref(),
+            self.copy.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .flat_map(|section| &section.controls)
+        .chain(self.refresh.iter())
+    }
+
+    fn sections(&self, group: Group) -> [Option<&Section>; 2] {
+        match group {
+            Group::Navigate => [Some(&self.navigation), None],
+            Group::Copy => [self.copy.as_ref(), None],
+            Group::Review => [self.other_views.as_ref(), self.review.as_ref()],
+            Group::Compare => [self.compare.as_ref(), None],
+            Group::Display => [Some(&self.display), None],
+        }
+    }
+
+    fn primary_actions(&self, group: Group) -> impl Iterator<Item = &Control> {
+        self.sections(group)[0]
+            .into_iter()
+            .flat_map(|section| &section.controls)
+            .skip(if group == Group::Navigate { 2 } else { 0 })
+    }
+
+    fn group_actions(&self, group: Group) -> impl Iterator<Item = &Control> {
+        self.primary_actions(group).chain(
+            self.sections(group)[1]
+                .into_iter()
+                .flat_map(|section| &section.controls),
+        )
+    }
+}
+
+pub(super) fn group_for_action(s: &State, key: &str) -> Option<Group> {
+    let menu = menu(s);
+    Group::ALL.into_iter().find(|&group| {
+        menu.group_actions(group)
+            .flat_map(Control::candidates)
+            .any(|(item, _)| item.key == key)
+    })
 }
 
 fn menu(s: &State) -> Menu {
@@ -670,62 +768,84 @@ fn menu(s: &State) -> Menu {
         )
     });
     Menu {
-        sections: [
-            std::iter::once(navigation(s))
-                .chain(other_views(s))
-                .chain(review(s))
-                .collect(),
-            std::iter::once(display(s))
-                .chain(working_copy(s))
-                .chain(copy(s))
-                .collect(),
-        ],
+        navigation: navigation(s),
+        other_views: other_views(s),
+        review: review(s),
+        display: display(s),
+        compare: working_copy(s),
+        copy: copy(s),
         refresh,
     }
 }
 
-fn menu_body(menu: &Menu, width: f32) -> El {
-    let [left, right] = &menu.sections;
-    let left = col().min_w(0.0).gap(8.0).children(
-        left.iter()
-            .enumerate()
-            .map(|(i, section)| section.view((i == 0).then(filter::trigger))),
-    );
-    let right = col()
-        .min_w(0.0)
-        .gap(8.0)
-        .children(right.iter().map(|section| section.view(None)));
-    let column_threshold = if cfg!(target_os = "macos") {
-        338.0
-    } else {
-        414.0
-    };
-    let body = if width >= column_threshold {
-        row()
+const MENU: &str = "diff-option-controls";
+const BACK: &str = "patch-options-back";
+
+pub(super) fn owns_focus(tx: &Tx) -> bool {
+    tx.focus_within(MENU)
+}
+
+fn leave_group(s: &mut State, tx: &mut Tx) {
+    if let Some(group) = s.review.patch_options_group.take() {
+        tx.scroll_to_y(MENU, 0.0);
+        tx.focus_when_shown(group.key(), tx.by_keys());
+    }
+}
+
+fn group_trigger(group: Group) -> El {
+    menu_item(group.key(), group.title(), false, move |s, tx| {
+        s.review.patch_options_group = Some(group);
+        tx.scroll_to_y(MENU, 0.0);
+        tx.focus_when_shown(BACK, tx.by_keys());
+    })
+    .press_on_return()
+    .h(24.0)
+    .px(7.0)
+    .gap(5.0)
+    .child(
+        text("›")
+            .font(font(12.0, 550.0))
+            .color(color(theme::MUTED))
+            .a11y_hidden(),
+    )
+}
+
+fn menu_body(menu: &Menu, group: Option<Group>) -> El {
+    let header = row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .children(group.map(|group| {
+            chrome_button(BACK, &format!("‹  {}", group.title()), false, leave_group)
+                .label(format!("Back from {}", group.title()))
+                .shortcut_hint("Escape")
+                .press_on_return()
+                .h(24.0)
+        }))
+        .child(rune::el().grow(1.0))
+        .child(filter::trigger());
+    if let Some(group) = group {
+        return col()
             .w_full()
-            .min_w(0.0)
-            .gap(8.0)
-            .child(left.w(0.0).grow(1.0))
-            .child(super::vertical_rule())
-            .child(right.w(0.0).grow(1.0))
-    } else {
-        col()
-            .w_full()
-            .gap(8.0)
-            .child(left.w_full())
-            .child(right.w_full())
-    };
+            .gap(5.0)
+            .child(header)
+            .child(divider())
+            .children(menu.primary_actions(group).map(Control::view))
+            .children(menu.sections(group)[1].map(Section::view));
+    }
     col()
         .w_full()
-        .gap(7.0)
-        .child(body)
-        .children(menu.refresh.as_ref().map(|refresh| {
-            col()
-                .w_full()
-                .gap(5.0)
-                .child(divider())
-                .child(refresh.view())
-        }))
+        .gap(4.0)
+        .child(header)
+        .children(menu.navigation.controls.iter().take(2).map(Control::view))
+        .child(divider())
+        .children(
+            Group::ALL
+                .into_iter()
+                .filter(|&group| menu.group_actions(group).next().is_some())
+                .map(group_trigger),
+        )
+        .children(menu.refresh.as_ref().map(Control::view))
 }
 
 pub(crate) fn popover(s: &State) -> Option<El> {
@@ -739,11 +859,7 @@ pub(crate) fn popover(s: &State) -> Option<El> {
     {
         return None;
     }
-    let preferred: f32 = if r.compact_patch && cfg!(target_os = "macos") {
-        376.0
-    } else {
-        426.0
-    };
+    let preferred: f32 = 312.0;
     let width = r.queue_size.viewport().map_or(preferred, |viewport| {
         let queue = if r.queue_visible() {
             sizing::width(s) + f32::from(crate::pane_resize::DIVIDER_THICKNESS)
@@ -752,17 +868,17 @@ pub(crate) fn popover(s: &State) -> Option<El> {
         };
         preferred.min((f32::from(viewport) - queue - 12.0).max(0.0))
     });
-    let height = r.companion_size.viewport().map_or(360.0, |viewport| {
-        (f32::from(viewport) - 12.0).clamp(150.0, 400.0)
+    let height = r.companion_size.viewport().map_or(285.0, |viewport| {
+        (f32::from(viewport) - 12.0).clamp(150.0, 285.0)
     });
     let menu = menu(s);
     let body = r.patch_options_filter.as_ref().map_or_else(
-        || menu_body(&menu, width),
+        || menu_body(&menu, r.patch_options_group),
         |search| filter::view(search, &menu, height),
     );
     Some(
         col()
-            .key("diff-option-controls")
+            .key(MENU)
             .role(if r.patch_options_filter.is_some() {
                 "dialog"
             } else {

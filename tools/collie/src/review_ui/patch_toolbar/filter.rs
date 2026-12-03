@@ -70,11 +70,7 @@ fn matches<'a>(menu: &'a super::Menu, query: &str) -> Vec<Candidate<'a>> {
     let query = query.to_lowercase();
     let words: Vec<_> = query.split_whitespace().collect();
     let mut matched: Vec<_> = menu
-        .sections
-        .iter()
-        .flatten()
-        .flat_map(|section| section.controls.iter())
-        .chain(menu.refresh.iter())
+        .actions()
         .flat_map(super::options::Control::candidates)
         .filter(|(item, _)| !item.disabled)
         .filter_map(|(item, group)| {

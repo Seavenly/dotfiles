@@ -13,7 +13,7 @@ enum Pane {
 }
 
 impl Pane {
-    fn owns(self, key: &str) -> bool {
+    fn owns(self, key: &str, tx: &Tx) -> bool {
         match self {
             Self::Queue => queue::owns_focus(key),
             Self::Agent => {
@@ -26,7 +26,8 @@ impl Pane {
                 ) || key.starts_with("review-thread/")
             }
             Self::Diff => {
-                key.starts_with("diff-")
+                super::patch_toolbar::owns_focus(tx)
+                    || key.starts_with("diff-")
                     || matches!(key, "resize-review-native-agent" | diff::REPORT_FILE_PICKER)
             }
             Self::Tuicr => {
@@ -99,7 +100,7 @@ pub(crate) fn next(s: &mut State, tx: &mut Tx) -> bool {
     let index = tx
         .focused()
         .map(|key| crate::terminal::search::focus_origin(s, key).unwrap_or(key))
-        .and_then(|key| panes.iter().position(|pane| pane.owns(key)))
+        .and_then(|key| panes.iter().position(|pane| pane.owns(key, tx)))
         .map_or(0, |index| (index + 1) % panes.len());
     super::take_menu_focus_trigger(s);
     panes[index].focus(s, tx);

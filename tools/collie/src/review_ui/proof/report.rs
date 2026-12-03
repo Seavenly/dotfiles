@@ -1057,6 +1057,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             );
             screenshot(rt, &dir.join("report-worktree-agent-laptop-125.png"))?;
             tap(rt, "diff-options")?;
+            tap(rt, "patch-options-compare")?;
             crate::proof::visible_controls(
                 rt,
                 &[
@@ -1065,6 +1066,9 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                     "local-diff-unstaged",
                 ],
             )?;
+            rt.key(Key::Escape.into());
+            step(rt);
+            ensure!(crate::proof::focused(rt, "patch-options-compare"));
             rt.key(Key::Escape.into());
             step(rt);
             let heading_height = rt
