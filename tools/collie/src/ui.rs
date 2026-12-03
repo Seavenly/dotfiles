@@ -956,12 +956,10 @@ fn workspace_tabs(s: &State, compact: bool) -> El {
         let mut control = col()
             .key(key)
             .role("tab")
-            .label(match (pending, current) {
-                (Some(count), true) => format!("{title}, selected, {count} to triage"),
-                (Some(count), false) => format!("{title}, {count} to triage"),
-                (None, true) => format!("{title}, selected"),
-                (None, false) => title.to_owned(),
-            })
+            .label(pending.map_or_else(
+                || title.to_owned(),
+                |count| format!("{title}, {count} to triage"),
+            ))
             .focusable(true)
             .focus_selected(current)
             .press_on_return()
