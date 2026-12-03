@@ -397,11 +397,11 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
     rt.paste("What calls this unchanged code?");
     tap(rt, "review-draft-save")?;
     let pencil = format!("diff-draft-context/{index}/old/107");
+    screenshot(rt, &dir.join("context-selection-mark.png"))?;
     ensure!(
         presented(rt, &pencil),
-        "Saving the draft moved its pencil outside the patch viewport"
+        "The saved draft should show a pencil on the original old line"
     );
-    screenshot(rt, &dir.join("context-selection-mark.png"))?;
     tap(rt, &pencil)?;
     screenshot(rt, &dir.join("context-selection-draft.png"))?;
     ensure!(rt.find("review-draft-delete").is_some());

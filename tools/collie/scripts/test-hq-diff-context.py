@@ -240,7 +240,8 @@ else:
     if binary:
         env.update(COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token),
                    COLLIE_DIFF_CONTEXT_PROOF=f"{REPO}#7")
-        subprocess.run([binary, "--proof", screenshots], env=env, timeout=40, check=True)
+        subprocess.run([binary, "--profile", "pr-context-fixture", "--proof", screenshots],
+                       env=env, timeout=40, check=True)
         (project / FILE).write_text("\n".join(staged) + "\n")
         git(project, "add", "--", FILE)
         (project / FILE).write_text("\n".join(working) + "\n")
