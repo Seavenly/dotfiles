@@ -356,7 +356,11 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>) -> Option<El> {
             } else {
                 theme::PANEL
             }))
-            .hover(color(theme::CHROME))
+            .hover(color(if current {
+                theme::SELECTED
+            } else {
+                theme::CHROME
+            }))
             .child(space_avatar(&space.label))
             .child(
                 text(&space.label)

@@ -562,7 +562,11 @@ pub(super) fn compact(
         } else {
             theme::PANEL
         }))
-        .hover(color(theme::CHROME))
+        .hover(color(if current {
+            theme::SELECTED
+        } else {
+            theme::CHROME
+        }))
         .child(
             row()
                 .w_full()
@@ -876,7 +880,11 @@ pub(super) fn view(
         } else {
             crate::theme::PANEL
         }))
-        .hover(color(theme::CHROME))
+        .hover(color(if current {
+            theme::SELECTED
+        } else {
+            theme::CHROME
+        }))
         .child(
             el().pin(Some(0.0), Some(6.0), None, Some(6.0))
                 .w(2.0)

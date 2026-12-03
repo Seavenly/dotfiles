@@ -272,7 +272,7 @@ fn item(s: &State, tab: WindowTab<'_>, index: usize, all_shells: bool) -> El {
         "working" | "waiting" | "blocked" | "error" | "done" => dot(tab.status),
         _ => text("›_")
             .font(font(10.0, 600.0).mono())
-            .color(color(theme::MUTED)),
+            .color(color(theme::secondary_text(current))),
     };
     let mut element = row()
         .key(tab.key())
@@ -298,7 +298,11 @@ fn item(s: &State, tab: WindowTab<'_>, index: usize, all_shells: bool) -> El {
         } else {
             Color::TRANSPARENT
         })
-        .hover(color(theme::BORDER))
+        .hover(color(if current {
+            theme::SELECTED
+        } else {
+            theme::CHROME
+        }))
         .child(indicator)
         .child(
             text(tab.title)

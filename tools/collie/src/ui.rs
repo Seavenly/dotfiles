@@ -440,7 +440,11 @@ pub(super) fn chrome_button(
         } else {
             Color::TRANSPARENT
         })
-        .hover(color(theme::BORDER))
+        .hover(color(if selected {
+            theme::SELECTED
+        } else {
+            theme::BORDER
+        }))
 }
 
 pub(super) fn anchored_menu(key: &str, heading: &str, anchor: &str) -> El {
@@ -1021,7 +1025,7 @@ fn app(
                 .child(
                     text(profile)
                         .font(font(11.0, 550.0))
-                        .color(color(theme::WORKING))
+                        .color(color(theme::PROSE))
                         .truncate()
                         .help_when_truncated(profile),
                 ),

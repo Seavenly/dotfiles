@@ -1062,6 +1062,29 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         })
         .context("Select the second terminal from the tab strip")?;
         println!("PASS: Command tabs switch live terminals within a space");
+        let active_tab = crate::command_ui::tabs::key_for(&rt.state, &second);
+        let (x, y) = rt.find(&active_tab).context("Selected terminal tab")?;
+        let ([_, top, _, _], _) = rt.presented(&active_tab).context("Selected tab bounds")?;
+        rt.pointer_move(0.0, 0.0);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let (before, width) = capture_presented(&mut rt, &dir.join("terminal-tab-selected.png"))?;
+        let sample_x = (x * rt.zoom()).round() as usize;
+        let sample_y = ((top + 4.0) * rt.zoom()).round() as usize;
+        let sample = 4 * (sample_y * width as usize + sample_x);
+        rt.pointer_move(x, y);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        let (hover, _) = capture_presented(&mut rt, &dir.join("terminal-tab-selected-hover.png"))?;
+        ensure!(
+            before[sample..sample + 4] == hover[sample..sample + 4]
+                && rt.state.snapshot.selected.as_ref() == Some(&second),
+            "Hovering the selected terminal tab should keep its rendered selection fill and live target"
+        );
+        rt.pointer_move(0.0, 0.0);
+        step(&mut rt);
         prove_finder(&mut rt, dir, &target, &second)?;
         prove_view_history(&mut rt, &target, &second)?;
         prove_companion(&mut rt, dir, &target, &second)?;

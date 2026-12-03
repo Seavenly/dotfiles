@@ -721,7 +721,11 @@ fn row_view(
         } else {
             theme::CHROME
         }))
-        .hover(color(theme::BORDER))
+        .hover(color(if selected {
+            theme::SELECTED
+        } else {
+            theme::BORDER
+        }))
         .child(heading)
         .child(caption)
 }
