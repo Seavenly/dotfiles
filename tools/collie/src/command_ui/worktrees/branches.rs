@@ -374,8 +374,10 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository) -> El
             .map_or_else(|| name.to_string(), |kind| format!("{name}, {kind} branch"));
         let mut item = row()
             .key(option_key(&reference))
-            .role("button")
+            .role("option")
             .focusable(true)
+            .focus_selected(active == Some(index))
+            .press_on_return()
             .label(description)
             .help(escaped_path(&reference))
             .w_full()
@@ -455,10 +457,11 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository) -> El
             "Back",
         ),
     };
-    let search = text_input(&picker.query, font(12.0, 500.0))
+    let mut search = text_input(&picker.query, font(12.0, 500.0))
         .key(INPUT)
         .role("searchbox")
         .label(placeholder)
+        .controls(LIST)
         .help("Use Up, Down, Page Up, or Page Down to browse the matching branches")
         .single_line()
         .h(28.0)
@@ -484,6 +487,9 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository) -> El
             tx.scroll_to_instant(LIST, 0.0, 0.0);
         })
         .on_input_key(input_key);
+    if let Some(active) = active {
+        search = search.active_descendant(option_key(choices[active].reference));
+    }
     let mut panel = col().key("git-branch-picker").w_full().gap(6.0);
     if matches!(picker.mode, Mode::Topic) {
         panel = panel.child(
@@ -519,6 +525,8 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository) -> El
         .child(
             col()
                 .key(LIST)
+                .role("listbox")
+                .label("Matching branches")
                 .w_full()
                 .h((choices.len().clamp(1, PAGE_ROWS) as f32) * 28.0)
                 .scroll(ScrollSpec {

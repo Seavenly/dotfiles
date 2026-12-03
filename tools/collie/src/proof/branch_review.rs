@@ -76,13 +76,15 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &Fixture) -> R
             && rt.find("git-base/refs/remotes/origin/main").is_some(),
         "Filtering by remote should select only the matching remote-tracking ref"
     );
+    let active = super::search_highlight(rt, "git-base-input", "git-base-options")?;
+    ensure!(active.as_deref() == Some("git-base/refs/remotes/origin/main"));
     for _ in 0.."remote origin main".len() {
         rt.key(Key::Backspace.into());
     }
     rt.paste("origin main");
     step(rt);
     expect(rt, "git-base/refs/heads/origin/main")?;
-    tap(rt, "git-base/refs/remotes/origin/main")?;
+    super::return_on(rt, "git-base/refs/remotes/origin/main")?;
     expect(rt, "git-base/refs/heads/feature/command")?;
     rt.key(Key::Escape.into());
     step(rt);
