@@ -946,6 +946,7 @@ fn workspace_tabs(s: &State, compact: bool) -> El {
                 (None, false) => title.to_owned(),
             })
             .focusable(true)
+            .focus_selected(current)
             .press_on_return()
             .on_press_tx(crate::journal::press("workspace-tab", action))
             .h(WORKSPACE_TAB_HEIGHT)
@@ -1018,10 +1019,36 @@ fn workspace_tabs(s: &State, compact: bool) -> El {
     } else {
         "workspace-command"
     };
+    let keys = [command_key, "show-today", "show-review", "show-epic"];
+    let count = if s.hq_expected() { keys.len() } else { 1 };
     let mut tabs = row()
         .key("workspace-tabs")
         .role("tablist")
         .label("Workspaces")
+        .focus_group()
+        // Tabs open workspaces that may load independently. Browse with arrows and
+        // deliberately open the focused workspace with Return.
+        .on_key(move |_: &mut State, event, tx| {
+            if event.mods != Default::default() {
+                return false;
+            }
+            let Some(index) = keys[..count]
+                .iter()
+                .position(|&key| tx.focused() == Some(key))
+            else {
+                return false;
+            };
+            let next = match event.key {
+                Key::Left | Key::Up => (index + count - 1) % count,
+                Key::Right | Key::Down => (index + 1) % count,
+                Key::Home => 0,
+                Key::End => count - 1,
+                _ => return false,
+            };
+            tx.focus(keys[next], true);
+            tx.live_only();
+            true
+        })
         .h(WORKSPACE_TAB_HEIGHT)
         .gap(3.0)
         .child(tab(

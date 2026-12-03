@@ -824,6 +824,29 @@ fn prove_workspace_cycle(rt: &mut Runtime<State>) -> Result<()> {
     rt.key(cycle);
     step(rt);
     ensure!(Layout::shown(&rt.state) == Layout::Today);
+    rt.update(|_, tx| tx.focus_when_shown("show-today", true));
+    step(rt);
+    for (key, target) in [
+        (Key::Right, "show-review"),
+        (Key::Right, "show-epic"),
+        (Key::Home, "today-command"),
+        (Key::End, "show-epic"),
+        (Key::Left, "show-review"),
+    ] {
+        rt.key(key.into());
+        step(rt);
+        ensure!(
+            crate::proof::focused(rt, target) && Layout::shown(&rt.state) == Layout::Today,
+            "Workspace arrows should move focus to {target} without switching layouts"
+        );
+    }
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(
+        Layout::shown(&rt.state) == Layout::Review && rt.state.snapshot.selected == chosen,
+        "Return on a focused workspace should switch views and keep the same live terminal"
+    );
+    return_on(rt, "show-today")?;
     tap(rt, "terminal")?;
     println!(
         "PASS Next workspace preserves the live tab, skips unavailable layouts, and respects modal focus"

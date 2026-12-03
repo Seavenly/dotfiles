@@ -304,6 +304,8 @@ the connection indicator. Repeated failures show **HQ recovering**.
    **Shortcuts** or press **Command-/** to see the keys for your current view.
    **Command-Shift-L** cycles through the workspaces in toolbar order
    (**Ctrl-Shift-PageDown** on Linux).
+   With the workspace tabs focused, use **Left** and **Right** to choose a tab
+   and **Return** to open it.
    **Command-Shift-P** opens the command palette (**Ctrl-Shift-Space** on
    Linux). In Review, search for **Native diff**, **Open tuicr**, or
    **PR details**. In Today, search for **Copy brief**, **Edit brief**, or
