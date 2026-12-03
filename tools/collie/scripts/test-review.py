@@ -864,6 +864,12 @@ def run(root, binary, artifacts, stack):
                TUICR_REVIEWS_FILE=str(root / "local-reviews.jsonl"))
     env.pop("REX_SESSION", None)
     env.pop("REX_BLOCK", None)
+    if sys.platform == "darwin":
+        # On macOS Collie keeps its profile under ~/Library, which ignores XDG, so a proof
+        # that loads and saves it would otherwise rewrite the real one: task order, pins
+        # and interface size included. Modes that need their own home still set one.
+        (root / "home").mkdir(exist_ok=True)
+        env["HOME"] = str(root / "home")
     register_local_reviews(root, work, registry, env)
     agent_actions = os.environ.get("COLLIE_TEST_AGENT_ACTIONS")
     if agent_actions:
