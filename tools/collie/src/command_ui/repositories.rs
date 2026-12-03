@@ -17,8 +17,8 @@ use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use super::{Catalog, CommandView, finder, inspector};
 use crate::{
-    State,
-    ui::{button, color, divider, font, label},
+    State, theme,
+    ui::{button, chrome_button, color, divider, font, label},
 };
 
 const INPUT: &str = "repo-picker-input";
@@ -611,13 +611,13 @@ fn candidate_row(s: &State, item: &Candidate, active: bool) -> El {
                 .child(
                     text(item.name())
                         .font(font(12.0, 650.0))
-                        .color(color("#edf2fa"))
+                        .color(color(theme::TEXT))
                         .truncate(),
                 )
                 .child(
                     text(&item.path)
                         .font(font(10.0, 450.0).mono())
-                        .color(color("#adb9cd"))
+                        .color(color(theme::PROSE))
                         .truncate(),
                 ),
         )
@@ -714,8 +714,8 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                         .single_line()
                         .grow(1.0)
                         .min_w(0.0)
-                        .color(color("#edf2fa"))
-                        .placeholder("Repository name or absolute path…", color("#a3afc4"))
+                        .color(color(theme::TEXT))
+                        .placeholder("Repository name or absolute path…", color(theme::MUTED))
                         .on_edit(|s: &mut State| {
                             &mut s
                                 .command
@@ -733,7 +733,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                         })
                         .on_input_key(input_key),
                 )
-                .child(button("repo-picker-close", "Close", close).press_on_return()),
+                .child(chrome_button("repo-picker-close", "Close", false, close).press_on_return()),
         )
         .child(divider())
         .child(
@@ -757,7 +757,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
             row().key("repo-picker-error").px(12.0).py(6.0).child(
                 text(error)
                     .font(font(11.0, 500.0))
-                    .color(color("#f5b497"))
+                    .color(color(theme::WORKING))
                     .wrap(),
             ),
         );

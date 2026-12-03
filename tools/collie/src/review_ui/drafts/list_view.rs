@@ -13,7 +13,7 @@ use crate::{
     State,
     command_ui::navigation,
     theme,
-    ui::{color, divider, font, label},
+    ui::{color, danger_button, divider, font, label},
 };
 
 pub(super) fn row_key(index: usize) -> String {
@@ -821,10 +821,11 @@ pub(super) fn footer(s: &State, panel: &Panel) -> El {
             count => format!("Delete {count} drafts"),
         };
         actions = actions
-            .child(
-                button("review-draft-delete-all-confirm", &title, delete_all)
-                    .fill(color("#7a3049")),
-            )
+            .child(danger_button(
+                "review-draft-delete-all-confirm",
+                &title,
+                delete_all,
+            ))
             .child(button("review-draft-delete-all-keep", "Keep", |s, tx| {
                 confirm_delete_all(s, false, tx)
             }));

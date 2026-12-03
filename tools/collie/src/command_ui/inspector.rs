@@ -433,7 +433,7 @@ fn activity(
         task = task.child(
             text(&block.warning)
                 .font(font(11.0, 400.0))
-                .color(color("#f0c77c"))
+                .color(color(theme::WORKING))
                 .wrap(),
         );
     }
@@ -462,7 +462,7 @@ fn program_reports(block: &Block) -> Option<El> {
             .child(
                 text(if app.is_empty() { "Program" } else { app })
                     .font(font(13.0, 600.0))
-                    .color(color("#e0e5ef")),
+                    .color(color(theme::TEXT)),
             )
             .child(
                 text(if status.kind.is_empty() {
@@ -477,14 +477,14 @@ fn program_reports(block: &Block) -> Option<El> {
             report = report.child(
                 text(&status.title)
                     .font(font(12.0, 500.0))
-                    .color(color("#cbd3e3")),
+                    .color(color(theme::PROSE)),
             );
         }
         if !status.msg.is_empty() {
             report = report.child(
                 text(&status.msg)
                     .font(font(12.0, 400.0))
-                    .color(color("#aeb8ca")),
+                    .color(color(theme::MUTED)),
             );
         }
         if let Some(progress) = status.progress {
@@ -493,7 +493,7 @@ fn program_reports(block: &Block) -> Option<El> {
                     .h(4.0)
                     .w_full()
                     .radius(2.0)
-                    .fill(color("#2d3544"))
+                    .fill(color(theme::BORDER))
                     .child(
                         el().w_frac(progress.min(100) as f32 / 100.0)
                             .h(4.0)

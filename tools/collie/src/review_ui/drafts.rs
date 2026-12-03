@@ -15,7 +15,7 @@ use crate::{
     State,
     command_ui::CommandView,
     theme,
-    ui::{chrome_button, color, divider, font, label},
+    ui::{chrome_button, color, divider, font, label, primary_button},
 };
 
 use super::{Detail, agent, diff};
@@ -2173,13 +2173,12 @@ fn compact_editor(
             },
         ))
         .children(provider.map(|provider| {
-            let button = button(
+            let button = primary_button(
                 "review-question-prepare",
                 &format!("Paste to {provider}"),
                 |s, tx| save_with(s, tx, Save::PrepareQuestion),
             )
-            .help("Paste the comment into the agent's terminal, ready for Enter")
-            .fill(color("#34507b"));
+            .help("Paste the comment into the agent's terminal, ready for Enter");
             if cfg!(target_os = "macos") {
                 button.shortcut_hint("Command-Shift-Enter")
             } else {
@@ -2287,8 +2286,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                     .gap(7.0)
                     .child(button("review-draft-move-cancel", "Cancel", close))
                     .child(
-                        button("review-draft-move-confirm", "Move draft", confirm_move)
-                            .fill(color("#34507b"))
+                        primary_button("review-draft-move-confirm", "Move draft", confirm_move)
                             .disabled(!available),
                     ),
             )
@@ -2381,11 +2379,11 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                         })
                     }))
                     .children(recipient.is_some().then(|| {
-                        let button =
-                            button("review-question-prepare", "Prepare for agent", |s, tx| {
-                                save_with(s, tx, Save::PrepareQuestion)
-                            })
-                            .fill(color("#34507b"));
+                        let button = primary_button(
+                            "review-question-prepare",
+                            "Prepare for agent",
+                            |s, tx| save_with(s, tx, Save::PrepareQuestion),
+                        );
                         if cfg!(target_os = "macos") {
                             button.shortcut_hint("Command-Shift-Enter")
                         } else {

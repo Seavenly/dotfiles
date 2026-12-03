@@ -4,7 +4,7 @@ use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 use crate::{
     State, WaitMode, WaitWrite, theme,
     ui::{
-        button, chrome_button, color, divider, font, form_field, label, terminal_for,
+        chrome_button, color, divider, font, form_field, label, primary_button, terminal_for,
         with_availability,
     },
 };
@@ -20,8 +20,6 @@ const NOTE: &str = "wait-note";
 const TIME: &str = "wait-time";
 const PULL: &str = "wait-pr";
 const LINK: &str = "wait-link";
-/// The launch dialog's primary action colour, so the two dialogs' main buttons match.
-const PRIMARY: &str = "#34507b";
 
 fn cancel(s: &mut State, tx: &mut Tx) {
     if s.wait_pending.is_some() {
@@ -407,12 +405,12 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         }))
         .child(el().grow(1.0))
         .child(
-            button("wait-cancel", "Cancel", cancel)
+            chrome_button("wait-cancel", "Cancel", false, cancel)
                 .press_on_return()
                 .disabled(s.wait_pending.is_some()),
         )
         .child(with_availability(
-            button(
+            primary_button(
                 "wait-save",
                 if s.wait_pending == Some(WaitWrite::Save) {
                     "Saving…"
@@ -423,8 +421,6 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 },
                 State::save_wait,
             )
-            .press_on_return()
-            .fill(color(PRIMARY))
             .help("Return saves"),
             can_write,
         ));

@@ -6,8 +6,11 @@ use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, auto_grow, col, el, row, te
 
 use super::repositories;
 use crate::{
-    State,
-    ui::{button, chrome_button, color, divider, font, form_field, label, with_availability},
+    State, theme,
+    ui::{
+        button, chrome_button, color, divider, font, form_field, label, primary_button,
+        with_availability,
+    },
 };
 
 const HEADER_HEIGHT: f32 = 44.0;
@@ -252,7 +255,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
         .key("launch-name")
         .w_full()
         .label("Task name")
-        .placeholder("Optional", color("#8d96a7"));
+        .placeholder("Optional", color(theme::MUTED));
     let name = if draft.pending {
         name.disabled(true)
     } else {
@@ -265,8 +268,8 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
         .w_full()
         .padding(8.0)
         .label("First message for the agent")
-        .color(color("#edf0f7"))
-        .placeholder("Optional", color("#8d96a7"));
+        .color(color(theme::TEXT))
+        .placeholder("Optional", color(theme::MUTED));
     let prompt = if draft.pending {
         prompt.disabled(true)
     } else {
@@ -374,7 +377,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                 .role("alert")
                 .font(font(12.0, 450.0))
                 .wrap()
-                .color(color("#f5b497")),
+                .color(color(theme::WORKING)),
         );
         if let Some(url) = draft.review.as_deref().and_then(collie::review::pull_url) {
             problem = problem.child(
@@ -418,9 +421,12 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
             s.hq_worker.is_some()
         };
         actions = actions
-            .child(button("launch-cancel", "Cancel", State::cancel_launch).press_on_return())
+            .child(
+                chrome_button("launch-cancel", "Cancel", false, State::cancel_launch)
+                    .press_on_return(),
+            )
             .child(with_availability(
-                button(
+                primary_button(
                     "launch-start",
                     if draft.reuse_review {
                         "Open agent"
@@ -430,9 +436,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                         "Start"
                     },
                     State::submit_launch,
-                )
-                .press_on_return()
-                .fill(color("#34507b")),
+                ),
                 ready,
             ));
     }
@@ -461,7 +465,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                         row().h(HEADER_HEIGHT).px(14.0).items_center().child(
                             text(heading)
                                 .font(font(16.0, 650.0))
-                                .color(color("#edf2fa")),
+                                .color(color(theme::TEXT)),
                         ),
                     )
                     .child(divider())

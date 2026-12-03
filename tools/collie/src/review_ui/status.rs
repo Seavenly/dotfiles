@@ -52,7 +52,12 @@ impl News {
             Self::Running => Cow::Borrowed("Checks running"),
             Self::None => return None,
         };
-        Some(Part::new(text, self.tone()))
+        let tone = match self {
+            Self::Conflict | Self::Failing => theme::ERROR_TEXT,
+            Self::Running => theme::MUTED,
+            _ => self.tone(),
+        };
+        Some(Part::new(text, tone))
     }
 }
 
@@ -81,12 +86,12 @@ impl Verdict {
 
     fn summary(self) -> (&'static str, &'static str, &'static str) {
         match self {
-            Self::ChangesRequested => ("Changes requested", "! ", self.tone()),
+            Self::ChangesRequested => ("Changes requested", "! ", theme::ERROR_TEXT),
             Self::Draft => ("Draft", "Draft ", theme::MUTED),
             Self::Approved => ("Approved", "✓ ", self.tone()),
             Self::ShadowApproved => ("Shadow approved", "", self.tone()),
-            Self::YourReview => ("Needs review", "", self.tone()),
-            Self::Open => ("In review", "", self.tone()),
+            Self::YourReview => ("Needs review", "", theme::ACCENT_TEXT),
+            Self::Open => ("In review", "", theme::INFO),
         }
     }
 
@@ -183,7 +188,7 @@ impl PullStatus {
             text(lower).font(font(size, 400.0)).color(color(tone))
         };
         if parts.is_empty() {
-            return row().child(word("In review", theme::SUBTLE));
+            return row().child(word("In review", theme::MUTED));
         }
         row()
             .gap(4.0)

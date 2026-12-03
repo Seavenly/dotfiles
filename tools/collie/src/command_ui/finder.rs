@@ -10,7 +10,7 @@ use rune::{
 use super::{Catalog, Group, Tab};
 use crate::{
     State, theme,
-    ui::{button, color, divider, font, label, relative_age, unix_time},
+    ui::{chrome_button, color, divider, font, label, relative_age, unix_time},
 };
 
 const INPUT: &str = "finder-input";
@@ -130,8 +130,8 @@ impl<'a> Entry<'a> {
 
     fn tone(self) -> &'static str {
         match self {
-            Self::Open(tab) => tab.group.map_or("#8f9cb2", Group::tone),
-            Self::Archived(..) => "#b1a3cf",
+            Self::Open(tab) => tab.group.map_or(theme::MUTED, Group::tone),
+            Self::Archived(..) => theme::IRIS,
         }
     }
 }
@@ -732,8 +732,8 @@ pub(super) fn view(s: &State, width: f32) -> Option<El> {
                         .single_line()
                         .grow(1.0)
                         .min_w(0.0)
-                        .color(color("#edf2fa"))
-                        .placeholder("Task, space, folder, or wait note…", color("#a3afc4"))
+                        .color(color(theme::TEXT))
+                        .placeholder("Task, space, folder, or wait note…", color(theme::MUTED))
                         .on_edit(|s: &mut State| {
                             &mut s.command.finder.as_mut().expect("finder is open").query
                         })
@@ -747,7 +747,7 @@ pub(super) fn view(s: &State, width: f32) -> Option<El> {
                         })
                         .on_input_key(input_key),
                 )
-                .child(button("finder-close", "Close", cancel)),
+                .child(chrome_button("finder-close", "Close", false, cancel).press_on_return()),
         )
         .child(divider())
         .child(

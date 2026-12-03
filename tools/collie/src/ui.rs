@@ -375,6 +375,38 @@ pub(super) fn button(key: &str, title: &str, action: impl Fn(&mut State, &mut Tx
                 .truncate(),
         )
 }
+fn filled_action(
+    key: &str,
+    title: &str,
+    fill: &str,
+    hover: &str,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    button(key, title, action)
+        .press_on_return()
+        .h(30.0)
+        .px(10.0)
+        .radius(5.0)
+        .fill(color(fill))
+        .hover(color(hover))
+}
+
+pub(super) fn primary_button(
+    key: &str,
+    title: &str,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    filled_action(key, title, theme::PRIMARY, theme::PRIMARY_HOVER, action)
+}
+
+pub(super) fn danger_button(
+    key: &str,
+    title: &str,
+    action: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    filled_action(key, title, theme::DANGER, theme::DANGER_HOVER, action)
+}
+
 pub(super) fn chrome_button(
     key: &str,
     title: &str,
@@ -804,6 +836,20 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.zoom(crate::command_ui::ui_scale::factor(s));
     cx.foreground(color(theme::TEXT));
     cx.focus_ring(1.0, -1.0, color(theme::LINK));
+    cx.help_look(
+        rune::HelpLook::system(true)
+            .fill(color(theme::CHROME))
+            .ink(color(theme::TEXT))
+            .ring(1.0, color(theme::SELECTED))
+            .font(font(11.5, 450.0).lh(16.0))
+            .max_width(Some(420.0))
+            .keycaps(
+                color(theme::FIELD),
+                color(theme::PROSE),
+                font(11.0, 500.0).mono(),
+                false,
+            ),
+    );
     let (width, height) = cx
         .layout_with("root", |rect| (rect[2], rect[3]))
         .unwrap_or((1360.0, 840.0));

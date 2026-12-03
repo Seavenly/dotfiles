@@ -6,14 +6,20 @@ pub const CHROME: &str = "#2a273f";
 pub const FIELD: &str = "#1f1d30";
 pub const BORDER: &str = "#393552";
 pub const SELECTED: &str = "#44415a";
+pub const PRIMARY: &str = "#514663";
+pub const PRIMARY_HOVER: &str = "#5e5273";
+pub const DANGER: &str = "#71384b";
+pub const DANGER_HOVER: &str = "#834458";
 pub const TEXT: &str = "#e0def4";
 // Running prose under a TEXT title: a step softer, so the title reads first.
 pub const PROSE: &str = "#c9c6de";
 pub const MUTED: &str = "#a7a3bf";
 pub const QUIET: &str = "#6e6a86";
 pub const ACCENT: &str = "#ea9a97";
+pub const ACCENT_TEXT: &str = "#efa7a3";
 pub const WORKING: &str = "#f6c177";
 pub const BLOCKED: &str = "#eb6f92";
+pub const ERROR_TEXT: &str = "#e8a3b8";
 pub const DONE: &str = "#9ccfd8";
 pub const LINK: &str = "#c6b7ff";
 pub const PANE_FOCUS: &str = "#8776b5";
@@ -69,6 +75,21 @@ mod tests {
         ] {
             let contrast = (luminance(tone) + 0.05) / (luminance(background) + 0.05);
             assert!(contrast >= 4.5, "{tone} on {background} is {contrast:.2}:1");
+        }
+    }
+
+    #[test]
+    fn action_and_review_status_text_remains_legible_on_interactive_surfaces() {
+        for (ink, backgrounds) in [
+            (TEXT, [PRIMARY, PRIMARY_HOVER, DANGER, DANGER_HOVER]),
+            (ERROR_TEXT, [PANEL, CHROME, SELECTED, FIELD]),
+            (ACCENT_TEXT, [PANEL, CHROME, SELECTED, FIELD]),
+            (LINK, [PANEL, CHROME, SELECTED, FIELD]),
+        ] {
+            for background in backgrounds {
+                let contrast = (luminance(ink) + 0.05) / (luminance(background) + 0.05);
+                assert!(contrast >= 4.5, "{ink} on {background} is {contrast:.2}:1");
+            }
         }
     }
 }

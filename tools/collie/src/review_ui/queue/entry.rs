@@ -134,6 +134,7 @@ impl Entry {
         let click_selection = selection.clone();
         let double_click_selection = selection.clone();
         let chosen = Some(&selection) == s.review.selection.as_ref();
+        let secondary = theme::secondary_text(chosen);
         let byline = self.byline.as_ref().map(|author| format!("@{author}"));
         let team = self.lane == Filter::Team;
         let worktree = self.lane == Filter::Agents;
@@ -181,7 +182,7 @@ impl Entry {
                     text(age)
                         .key("review-updated")
                         .font(font(10.0, 500.0).mono())
-                        .color(color(theme::MUTED))
+                        .color(color(secondary))
                 })
         };
         let badge = |name: &str, width: f32| {
@@ -220,12 +221,20 @@ impl Entry {
         for (index, (caption, tone)) in signal_parts
             .iter()
             .flatten()
-            .map(|part| (part.text.as_ref(), part.tone))
-            .chain((!self.status.is_empty()).then(|| {
-                let tone = if dimmed {
-                    theme::MUTED
+            .map(|part| {
+                let tone = if part.tone == theme::MUTED {
+                    secondary
                 } else {
-                    self.tone.ink()
+                    part.tone
+                };
+                (part.text.as_ref(), tone)
+            })
+            .chain((!self.status.is_empty()).then(|| {
+                let tone = match self.tone {
+                    RowTone::Muted | RowTone::Dimmed => secondary,
+                    RowTone::Team => theme::ACCENT_TEXT,
+                    RowTone::Blocked => theme::ERROR_TEXT,
+                    RowTone::Done => theme::DONE,
                 };
                 (self.status.as_str(), tone)
             }))
@@ -345,7 +354,7 @@ impl Entry {
                                     .grow(1.0)
                                     .min_w(0.0)
                                     .font(font(13.0, 600.0))
-                                    .color(color(if dimmed { theme::MUTED } else { theme::TEXT }))
+                                    .color(color(if dimmed { secondary } else { theme::TEXT }))
                                     .truncate()
                                     .help_when_truncated(&self.title),
                             )
@@ -365,11 +374,14 @@ impl Entry {
                                     .mr(4.0)
                                     .fill(color(theme::BORDER)),
                             )
-                            .child(self.reference(if prioritize_reason {
-                                width / 3.0
-                            } else {
-                                132.0
-                            }))
+                            .child(self.reference(
+                                if prioritize_reason {
+                                    width / 3.0
+                                } else {
+                                    132.0
+                                },
+                                secondary,
+                            ))
                             .child(status)
                             .children(markers(true).into_iter().flatten())
                             .children(
@@ -398,11 +410,11 @@ impl Entry {
             )
     }
 
-    fn reference(&self, max_width: f32) -> El {
+    fn reference(&self, max_width: f32, tone: &str) -> El {
         let styled = |value: &str| {
             text(value)
                 .font(font(11.0, 500.0).mono())
-                .color(color(theme::MUTED))
+                .color(color(tone))
         };
         if let Some(full) = self.selection.key()
             && let Some((repository, number)) = self.reference.rsplit_once('#')
