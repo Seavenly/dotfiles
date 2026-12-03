@@ -2820,7 +2820,23 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
     if rt.state.today.selected.as_deref() != Some(item) {
         scroll_tap(rt, &format!("triage/{item}"))?;
     }
-    scroll_tap(rt, &format!("triage/{item}/tomorrow"))?;
+    let hint_caption = |rt: &Runtime<State>, expected: &str| {
+        rt.elements().iter().any(|node| {
+            node.path.contains("today-key-hints/")
+                && node.text.as_deref() == Some(expected)
+                && node.visible[2] > 0.0
+        })
+    };
+    let tomorrow = format!("triage/{item}/tomorrow");
+    rt.update(|_, tx| tx.focus_when_shown(&tomorrow, true));
+    step(rt);
+    step(rt);
+    ensure!(focused(rt, &tomorrow));
+    ensure!(
+        hint_caption(rt, "Snooze") && !hint_caption(rt, "Edit"),
+        "Triage should stop advertising Return to edit when Tomorrow has focus"
+    );
+    rt.key(Key::Enter.into());
     wait(rt, |s| triage_count(s, 2)).context("Snooze did not preserve both slots")?;
     return_on(rt, "today-history")?;
     ensure!(
@@ -2828,23 +2844,16 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
             && rt.find(&format!("today-history/{item}")).is_some(),
         "Recent actions should show both the snooze and earlier Done",
     );
-    let history_caption = |rt: &Runtime<State>, expected: &str| {
-        rt.elements().iter().any(|node| {
-            node.path.contains("today-key-hints/")
-                && node.text.as_deref() == Some(expected)
-                && node.visible[2] > 0.0
-        })
-    };
     ensure!(
-        history_caption(rt, "Hide history") && !history_caption(rt, "Done"),
+        hint_caption(rt, "Hide history") && !hint_caption(rt, "Done"),
         "The focused history toggle should describe the disclosure it activates"
     );
     rt.update(|_, tx| tx.focus_when_shown(format!("today-history/{peer}"), true));
     step(rt);
     screenshot(rt, &dir.join("today-recent-actions.png"))?;
     ensure!(
-        history_caption(rt, "Undo")
-            && !history_caption(rt, "Done")
+        hint_caption(rt, "Undo")
+            && !hint_caption(rt, "Done")
             && rt.elements().iter().any(|node| {
                 node.key.as_deref() == Some("today-key-hints/escape")
                     && node.label.as_deref() == Some("Escape. Close recent actions")
@@ -2870,7 +2879,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
     .context("Undoing the older decision should select just that item")?;
     step(rt);
     ensure!(
-        focused(rt, &peer_key) && history_caption(rt, "Done"),
+        focused(rt, &peer_key) && hint_caption(rt, "Done"),
         "The older Undo button should focus the restored item while keeping the newer decision"
     );
     rt.repeat_key(Key::Text("u".into()).into());

@@ -54,7 +54,7 @@ When a Brief link regains focus after Review, keep the full link in view as cont
 
 Escape folds the selected item’s update history or Recent actions before moving focus back to the terminal. Keep the history launcher focused and leave previous decisions intact.
 
-While focus is on Recent actions, the keyboard hints describe its disclosure or the exact Undo. Restore the triage hints when focus is back on an inbox item.
+While focus is on Recent actions, the keyboard hints describe its disclosure or the exact Undo. Restore the triage hints when focus is back on an inbox item. Show Return to edit only when the inbox row or its pane owns Return.
 
 Name the two triage source destinations Source note and Inbox line followed by the line number. When the inbox line opens, reveal the start of its highlighted text. Page Up and Page Down belong to the source while it has keyboard focus. Escape returns to the exact triage control that opened it.
 

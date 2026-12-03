@@ -54,7 +54,7 @@ pub(super) struct Today {
     updates_open: Option<String>,
     show_skim: bool,
     show_history: bool,
-    history_hint: Option<HistoryFocus>,
+    triage_hint: triage_panel::HintFocus,
     source_request: u64,
     source: Option<SourceView>,
     editor_request: u64,
@@ -274,12 +274,13 @@ impl State {
 
     pub(super) fn poll_today(&mut self, tx: &mut Tx) -> bool {
         let mut changed = decision_toast::expire(self);
-        let history_hint = if self.heading_focus == Some(crate::journal::Panel::Triage) {
-            tx.focused().and_then(HistoryFocus::at)
-        } else {
-            None
-        };
-        changed |= std::mem::replace(&mut self.today.history_hint, history_hint) != history_hint;
+        let hint = tx
+            .focused()
+            .filter(|_| self.heading_focus == Some(crate::journal::Panel::Triage))
+            .map_or_else(triage_panel::HintFocus::default, |key| {
+                triage_panel::HintFocus::at(&self.today, key)
+            });
+        changed |= std::mem::replace(&mut self.today.triage_hint, hint) != hint;
         let Some(worker) = &self.today.worker else {
             return changed | self.poll_opening_conversation(tx);
         };
@@ -828,12 +829,16 @@ impl Today {
         }
     }
 
-    fn action_item(&self, focus: &str) -> Option<String> {
-        let id = if focus == "today-triage" {
-            self.selected.as_deref()?
+    fn item_at_focus<'a>(&'a self, focus: &'a str) -> Option<&'a str> {
+        if focus == "today-triage" {
+            self.selected.as_deref()
         } else {
-            triage_row_id(focus)?
-        };
+            triage_row_id(focus)
+        }
+    }
+
+    fn action_item(&self, focus: &str) -> Option<String> {
+        let id = self.item_at_focus(focus)?;
         self.visible_items()
             .iter()
             .any(|item| item.id == id)
