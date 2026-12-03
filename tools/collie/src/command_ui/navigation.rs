@@ -479,6 +479,7 @@ pub(super) fn cycle_workspace_focus(s: &mut State, tx: &mut Tx) -> bool {
     if s.epic.open {
         s.cycle_epic_focus(tx);
     } else if s.today.open {
+        super::terminal_tools::reset(s);
         s.cycle_today_focus(tx);
     } else {
         cycle_focus(s, tx);
@@ -487,6 +488,8 @@ pub(super) fn cycle_workspace_focus(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 pub(super) fn cycle_focus(s: &mut State, tx: &mut Tx) {
+    let from_terminal_actions = super::terminal_tools::owns_focus(tx);
+    super::terminal_tools::reset(s);
     let sidebar = if s.command.sidebar_visible() {
         let catalog = Catalog::new(s);
         catalog
@@ -513,9 +516,13 @@ pub(super) fn cycle_focus(s: &mut State, tx: &mut Tx) {
     let terminal = s.snapshot.frame.as_ref().map(|_| "terminal");
     let inspector = (s.command.inspector() && s.hq_expected()).then(|| inspector::active_tab(s));
     let focused = tx.focused().unwrap_or_default();
+    let focused = crate::terminal::search::focus_origin(s, focused).unwrap_or(focused);
     let next = if sidebar::includes_focus(focused) {
         terminal.or(inspector)
-    } else if focused == "terminal" || focused.starts_with("terminal-scrollback/") {
+    } else if from_terminal_actions
+        || matches!(focused, "terminal" | "terminal-jump-live")
+        || focused.starts_with("terminal-scrollback/")
+    {
         inspector.or(sidebar.as_deref()).or(terminal)
     } else {
         sidebar.as_deref().or(terminal).or(inspector)

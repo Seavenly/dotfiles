@@ -849,6 +849,28 @@ fn find_preview_output(
     };
     wait(rt, only_focused_terminal)
         .context("Review search did not highlight only the active terminal's Unicode match")?;
+    if !agent {
+        let route = rt
+            .state
+            .review_agent_route()
+            .context("Agent beside tuicr")?;
+        let agent_key = super::agent::input_key(route);
+        let selection = rt.state.review.selection_key().map(str::to_owned);
+        let original = rt.state.snapshot.selected.clone();
+        for key in ["terminal-search-input", "terminal-search-newer"] {
+            rt.update(|_, tx| tx.focus(key, true));
+            step(rt);
+            focus_next(rt, &agent_key)?;
+            ensure!(
+                only_focused_terminal(&rt.state)
+                    && rt.state.review.selection_key() == selection.as_deref()
+                    && rt.state.snapshot.selected == original,
+                "Cycling panes from tuicr Find should keep the query and both selected targets"
+            );
+        }
+        rt.update(|_, tx| tx.focus("terminal-search-input", true));
+        step(rt);
+    }
     if let Some(path) = image {
         screenshot(rt, path)?;
     }

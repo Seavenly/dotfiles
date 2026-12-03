@@ -17,6 +17,9 @@ use crate::{
 };
 
 const INPUT: &str = "terminal-search-input";
+const NEWER: &str = "terminal-search-newer";
+const OLDER: &str = "terminal-search-older";
+const DONE: &str = "terminal-search-close";
 const MAX_REMEMBERED_QUERIES: usize = 32;
 const MAX_REMEMBERED_BYTES: usize = 4096;
 pub(crate) const COMMAND_BAR_HEIGHT: f32 = 28.0;
@@ -63,6 +66,18 @@ struct Editor {
     sent: String,
 }
 
+fn focused_target<'a>(s: &'a State, key: &str) -> Option<&'a RoutedTerminal> {
+    s.terminal_search
+        .edit
+        .as_ref()
+        .filter(|edit| matches!(key, INPUT | NEWER | OLDER | DONE) && edit.target.current(s))
+        .map(|edit| &edit.target)
+}
+
+pub(crate) fn focus_origin<'a>(s: &'a State, key: &str) -> Option<&'a str> {
+    focused_target(s, key).map(RoutedTerminal::focus)
+}
+
 pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     if let Some(target) = super::input_target(s) {
         let visit = TerminalVisit::capture(s, target);
@@ -71,11 +86,8 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
 }
 
 pub(crate) fn open_review(s: &mut State, tx: &mut Tx) -> bool {
-    let preview = if tx.focused() == Some(INPUT) {
-        s.terminal_search
-            .edit
-            .as_ref()
-            .and_then(|edit| edit.target.preview())
+    let preview = if let Some(target) = tx.focused().and_then(|key| focused_target(s, key)) {
+        target.preview()
     } else if s.focused_review_agent(tx).is_some() {
         Some(ReviewTerminal::Agent)
     } else if tx.focused() == Some(crate::review_ui::TUICR_INPUT) {
@@ -359,10 +371,10 @@ fn bar_in(s: &State, preview: Option<ReviewTerminal>) -> Option<El> {
                     .color(color(theme::MUTED))
                     .truncate(),
             )
-            .child(arrow("terminal-search-newer", "↑", "Newer match", -1))
-            .child(arrow("terminal-search-older", "↓", "Older match", 1))
+            .child(arrow(NEWER, "↑", "Newer match", -1))
+            .child(arrow(OLDER, "↓", "Older match", 1))
             .child(
-                chrome_button("terminal-search-close", "Done", false, close)
+                chrome_button(DONE, "Done", false, close)
                     .press_on_return()
                     .shortcut_hint("Escape")
                     .h(25.0)

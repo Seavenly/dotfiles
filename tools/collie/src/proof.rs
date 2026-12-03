@@ -3367,6 +3367,38 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
     laptop_scale(rt, false);
     rt.set_viewport(viewport, 1.0);
     step(rt);
+    tap(rt, "terminal")?;
+    rt.key(app_chord('f'));
+    step(rt);
+    ensure!(focused(rt, "terminal-search-input"));
+    rt.paste("exact checkout");
+    step(rt);
+    for key in ["terminal-search-input", "terminal-search-older"] {
+        rt.update(|_, tx| tx.focus(key, true));
+        step(rt);
+        ensure!(focused(rt, key));
+        rt.key(app_chord('\\'));
+        step(rt);
+        ensure!(
+            focused(rt, "inspector-git")
+                && rt.find("terminal-search-input").is_some()
+                && rt.state.snapshot.selected == before,
+            "Cycling panes from {key} should go to Git and leave terminal Find open"
+        );
+    }
+    rt.update(|_, tx| tx.focus("terminal-search-input", true));
+    step(rt);
+    rt.key(app_chord('f'));
+    step(rt);
+    ensure!(
+        rt.elements().iter().any(|node| {
+            node.key.as_deref() == Some("terminal-search-input")
+                && node.edit_range == Some([0, "exact checkout".len()])
+        }),
+        "Cycling panes should preserve the terminal Find query"
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
     screenshot(rt, &dir.join("command-git-changes.png"))?;
     branch_review::prove(rt, dir, &review)?;
     expect_element(rt, "git-change/renamed file.txt")?;
@@ -7678,6 +7710,29 @@ fn prove_menu_overlays(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(
         rt.find("terminal-action-strip").is_none() && focus(rt, "terminal-actions"),
         "Escape from the keyboard selection should return to Actions"
+    );
+    tap(rt, "terminal")?;
+    rt.key(app_chord('\\'));
+    step(rt);
+    let destination = rt
+        .elements()
+        .into_iter()
+        .find(|node| node.focused)
+        .and_then(|node| node.key)
+        .context("Keyboard destination after the terminal")?;
+    let size = rt.state.terminal_size;
+    tap(rt, "terminal-actions")?;
+    rt.key(Key::End.into());
+    step(rt);
+    ensure!(focus(rt, "close-terminal"));
+    rt.key(app_chord('\\'));
+    step(rt);
+    ensure!(
+        rt.find("terminal-action-strip").is_none()
+            && focus(rt, &destination)
+            && rt.state.snapshot.selected == before
+            && rt.state.terminal_size == size,
+        "Cycling panes from Actions should leave the menu and continue from its terminal"
     );
     for (input_key, open) in [
         ("palette-query", palette_chord()),

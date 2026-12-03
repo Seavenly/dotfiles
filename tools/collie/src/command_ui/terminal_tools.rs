@@ -12,6 +12,11 @@ use crate::{
 
 pub(crate) const TRIGGER: &str = "terminal-actions";
 pub(crate) const CLOSE_ACTION: &str = "close-terminal";
+const MENU: &str = "terminal-action-strip";
+
+pub(super) fn owns_focus(tx: &Tx) -> bool {
+    tx.focus_within(MENU) || tx.focused() == Some(TRIGGER)
+}
 
 pub(crate) fn compact(s: &State) -> bool {
     if s.today.open {
@@ -195,7 +200,7 @@ pub(crate) fn popover(s: &State) -> Option<El> {
     (super::showing_shell_workspace(s) && expanded(s)).then(|| {
         let close = target.clone();
         let find = target.clone();
-        anchored_menu("terminal-action-strip", "Terminal actions", TRIGGER)
+        anchored_menu(MENU, "Terminal actions", TRIGGER)
             .w(230.0)
             .on_key(escape)
             .children(current_directory(s).map(|directory| {
