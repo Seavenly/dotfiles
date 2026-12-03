@@ -950,6 +950,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
             .context("Supply two HQ question IDs")?;
         return prove_attention(&mut rt, dir, first, second);
     }
+    wait(&mut rt, |s| s.snapshot.catalog_loaded).context("Read the workspace catalog")?;
     println!("PASS: Collie receives Rex catalog through the background worker");
     let before = rt
         .state
@@ -958,7 +959,11 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         .iter()
         .map(|s| s.session_id.clone())
         .collect::<Vec<_>>();
-    tap_sidebar_new(&mut rt, "new-session")?;
+    if before.is_empty() && crate::terminal::shows_empty_workspace_action(&rt.state) {
+        tap(&mut rt, crate::terminal::EMPTY_WORKSPACE_ACTION)?;
+    } else {
+        tap_sidebar_new(&mut rt, "new-session")?;
+    }
     wait(&mut rt, |s| {
         s.snapshot.interactive
             && s.snapshot
