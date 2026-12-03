@@ -59,6 +59,7 @@ CURRENT = [
         ("patch-options.png", "Patch options", "Go to file and Find in patch are one step away. Other actions open in the same menu, and Search covers every group.", "416:351:621:44"),
         ("linked-patch.png", "Linked excerpt", "The report link opens the related files and hunks. A slim edge marks the exact change.", "660:221:3:88"),
         ("ask.png", "Question with exact context", "The editor names the file, side, line and recipient. Prepare for agent places the draft in the linked terminal for a final Return.", "550:336:5:142"),
+        ("agent-questions.png", "A question from the linked agent", "The compact preview gives the recommended choice. Escape closes Details before closing the questions pane.", "301:153:738:485"),
     ]),
     ("Today", None, [
         ("triage.png", "Expanded item and focus", "The accent edge marks the expanded item, while the outline marks the next keyboard target. The actions come before scrollable history.", "552:346:13:441"),
@@ -201,6 +202,9 @@ def capture_current(binary, destination):
         }, {
             "linked-patch.png": "patch-theme-moon.png",
             "ask.png": "review-ask-narrow-125.png",
+        }),
+        ("review", ".", {"COLLIE_TEST_REVIEW_QUESTION_PANE": "1"}, {
+            "agent-questions.png": "questions-visible.png",
         }),
         ("today", ".", {}, {
             "triage.png": "today-keyboard-focused-item.png",

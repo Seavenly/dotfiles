@@ -27,6 +27,8 @@ A Rune proof at `9d893ab` compared Inter and Geist with the same sizes, weights,
 
 Keep Return and Escape predictable. Return activates the focused control. Escape closes the smallest open layer and restores its launcher where appropriate. Use a clear safe action as initial focus before destructive confirmation. Preserve keyboard access, tooltips, and exact source or terminal identity when moving actions into a menu.
 
+When arrow keys browse results while a search field keeps focus, expose the highlighted result and its list to assistive technology. Clear the active result when the query has no matches.
+
 Cycle panes from the surface that owns the focused control. Terminal Find and its match buttons belong to the terminal being searched, including the linked agent and independent tuicr panes. A pane shortcut closes an open terminal Actions menu. Keep the Find query available after focus moves.
 
 Put the agent's recommended choice in the compact question when available. Escape closes expanded details first and then returns from the questions pane to its toggle. Keep the patch line and linked terminal selected.
@@ -80,6 +82,7 @@ Use `--current` for the current component board, with these capture names.
 | `patch-options.png` | Review at laptop scale `review-laptop-125-options-keyboard.png` |
 | `linked-patch.png` | Review linked report routes `patch-theme-moon.png` |
 | `ask.png` | Review linked report routes `review-ask-narrow-125.png` |
+| `agent-questions.png` | Review questions pane `questions-visible.png` |
 | `triage.png` | Today `today-keyboard-focused-item.png` |
 | `saving.png` | Today with inbox writes `today-inbox-saving.png` |
 | `epic.png` | Epic `epic-laptop-request-125.png` |
