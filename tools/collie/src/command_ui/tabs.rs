@@ -10,7 +10,7 @@ mod drag;
 mod wheel;
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, dot, font},
+    ui::{browse_tabs, chrome_button, color, divider, dot, font},
 };
 pub(crate) use actions::{PendingMove, poll};
 pub(crate) use drag::DraggingTab;
@@ -247,7 +247,7 @@ fn reveal_on_resize(s: &mut State, [_, _, width, _]: [f32; 4], tx: &mut Tx) {
     }
 }
 
-fn item(s: &State, tab: WindowTab<'_>, index: usize, all_shells: bool) -> El {
+fn item(s: &State, tab: WindowTab<'_>, key: &str, index: usize, all_shells: bool) -> El {
     let current = tab.target.is_current(s);
     let zoomed = current && super::split::zoomed(s);
     let name = if zoomed {
@@ -275,12 +275,13 @@ fn item(s: &State, tab: WindowTab<'_>, index: usize, all_shells: bool) -> El {
             .color(color(theme::secondary_text(current))),
     };
     let mut element = row()
-        .key(tab.key())
+        .key(key)
         .role("tab")
         .label(name)
         .help(tooltip)
         .focusable(true)
         .focus_selected(current)
+        .press_on_return()
         .focus_ring(1.0, 0.0, color(theme::LINK))
         .on_press_tx(crate::journal::press(
             "terminal-tab",
@@ -343,6 +344,7 @@ pub(crate) fn view(
     if tabs.is_empty() {
         return (None, tools);
     }
+    let keys: Vec<_> = tabs.iter().map(WindowTab::key).collect();
     let geometry = drag::Strip::new(s, &tabs);
     let mut items = row().h_full().px(7.0).gap(3.0).items_center();
     let mut previous = None;
@@ -353,7 +355,7 @@ pub(crate) fn view(
         }
         previous = Some(session);
         items = items.child(drag::bind(
-            item(s, tab, index, all_shells),
+            item(s, tab, &keys[index], index, all_shells),
             s,
             &geometry,
             index,
@@ -365,6 +367,7 @@ pub(crate) fn view(
     } else {
         format!("terminal-tab-scroll/{}", current.unwrap_or("none"))
     };
+    let focus_scroll = scroll.clone();
     let mut strip = row()
         .h(37.0)
         .w_full()
@@ -373,10 +376,18 @@ pub(crate) fn view(
         .child(
             row()
                 .key(scroll)
+                .role("tablist")
+                .label("Shell tabs")
+                .focus_group()
+                .on_key(move |_: &mut State, event, tx| {
+                    browse_tabs(&keys, event, tx, Some(&focus_scroll))
+                })
                 .grow(1.0)
                 .min_w(0.0)
                 .h_full()
                 .scroll_x()
+                .scroll_edge_fade(8.0)
+                .scroll_margin(8.0)
                 .drawn_rect_into(&geometry.viewport)
                 .on_layout_tx(reveal_on_resize)
                 .on_wheel(wheel::handle)

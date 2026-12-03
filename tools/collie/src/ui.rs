@@ -8,7 +8,7 @@ use collie::{
     worker::{Command, Connection, Snapshot},
 };
 use rune::tok::TextStyle;
-use rune::{Align, Color, Cx, El, Key, Side, Tx, col, el, row, text, text_input};
+use rune::{Align, Color, Cx, El, Key, KeyEvent, Side, Tx, col, el, row, text, text_input};
 
 pub(crate) mod brand;
 pub(crate) mod question_details;
@@ -826,6 +826,40 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 const WORKSPACE_TAB_HEIGHT: f32 = 30.0;
 const HEADER_HEIGHT: f32 = 40.0;
 
+// Keep browsing separate from activation so a neighboring tab can retain keyboard
+// focus while the current workspace or Rex terminal stays open.
+pub(super) fn browse_tabs(
+    keys: &[impl AsRef<str>],
+    event: &KeyEvent,
+    tx: &mut Tx,
+    scroll: Option<&str>,
+) -> bool {
+    if event.mods != Default::default() {
+        return false;
+    }
+    let Some(index) = keys
+        .iter()
+        .position(|key| tx.focused() == Some(key.as_ref()))
+    else {
+        return false;
+    };
+    let count = keys.len();
+    let next = match event.key {
+        Key::Left | Key::Up => (index + count - 1) % count,
+        Key::Right | Key::Down => (index + 1) % count,
+        Key::Home => 0,
+        Key::End => count - 1,
+        _ => return false,
+    };
+    let target = keys[next].as_ref();
+    tx.focus(target, true);
+    if let Some(scroll) = scroll {
+        tx.scroll_into_view_in(scroll, target);
+    }
+    tx.live_only();
+    true
+}
+
 fn workspace_tabs(s: &State, compact: bool) -> El {
     let tab = |key: &str, title: &str, current: bool, action: fn(&mut State, &mut Tx)| {
         let today = key == "show-today";
@@ -921,29 +955,7 @@ fn workspace_tabs(s: &State, compact: bool) -> El {
         .role("tablist")
         .label("Workspaces")
         .focus_group()
-        // Tabs open workspaces that may load independently. Browse with arrows and
-        // deliberately open the focused workspace with Return.
-        .on_key(move |_: &mut State, event, tx| {
-            if event.mods != Default::default() {
-                return false;
-            }
-            let Some(index) = keys[..count]
-                .iter()
-                .position(|&key| tx.focused() == Some(key))
-            else {
-                return false;
-            };
-            let next = match event.key {
-                Key::Left | Key::Up => (index + count - 1) % count,
-                Key::Right | Key::Down => (index + 1) % count,
-                Key::Home => 0,
-                Key::End => count - 1,
-                _ => return false,
-            };
-            tx.focus(keys[next], true);
-            tx.live_only();
-            true
-        })
+        .on_key(move |_: &mut State, event, tx| browse_tabs(&keys[..count], event, tx, None))
         .h(WORKSPACE_TAB_HEIGHT)
         .gap(3.0)
         .child(tab(

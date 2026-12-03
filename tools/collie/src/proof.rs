@@ -1085,6 +1085,39 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         );
         rt.pointer_move(0.0, 0.0);
         step(&mut rt);
+        let first_tab = crate::command_ui::tabs::key_for(&rt.state, &target);
+        rt.update(|_, tx| tx.focus(&active_tab, true));
+        step(&mut rt);
+        for (key, tab) in [
+            (Key::Left, first_tab.as_str()),
+            (Key::End, active_tab.as_str()),
+            (Key::Home, first_tab.as_str()),
+        ] {
+            rt.key(key.into());
+            step(&mut rt);
+            ensure!(
+                focused(&rt, tab) && rt.state.snapshot.selected.as_ref() == Some(&second),
+                "Browsing shell tabs should focus {tab} without switching the live terminal"
+            );
+        }
+        rt.key(Key::Enter.into());
+        wait(&mut rt, |s| {
+            s.snapshot.frame.as_ref().is_some_and(|frame| {
+                frame.target == target && frame.contents().contains("NATIVE_UI_CONNECTED")
+            })
+        })?;
+        ensure!(
+            focused(&rt, "terminal"),
+            "Opening the focused shell tab should focus its terminal"
+        );
+        tap(&mut rt, &active_tab)?;
+        wait(&mut rt, |s| {
+            s.snapshot
+                .frame
+                .as_ref()
+                .is_some_and(|frame| frame.target == second)
+        })?;
+        println!("PASS arrow keys browse shell tabs and Return opens the exact live terminal");
         prove_finder(&mut rt, dir, &target, &second)?;
         prove_view_history(&mut rt, &target, &second)?;
         prove_companion(&mut rt, dir, &target, &second)?;
@@ -5958,6 +5991,37 @@ fn prove_tab_scope(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result
         "The active shell tab ({x:.0} + {tab_width:.0}) was clipped by the resized strip ({left:.0} + {viewport:.0})"
     );
     screenshot(rt, &dir.join("command-shell-tabs-laptop.png"))?;
+    laptop_scale(rt, true);
+    rt.set_viewport((640.0, 640.0), 1.0);
+    let first = &visible[0].0;
+    let last = &visible[3].0;
+    rt.update(|_, tx| {
+        tx.focus(first, true);
+        tx.scroll_into_view(first);
+    });
+    for _ in 0..5 {
+        step(rt);
+    }
+    ensure!(
+        rt.elements().iter().any(|node| {
+            node.key.as_deref() == Some(last.as_str()) && node.visible[2] + 1.0 < node.rect[2]
+        }),
+        "The narrow shell strip should have a tab beyond its visible edge"
+    );
+    rt.key(Key::End.into());
+    for _ in 0..5 {
+        step(rt);
+    }
+    visible_controls(rt, &[last])?;
+    ensure!(focused(rt, last) && live(&rt.state, &f.remote_shell));
+    screenshot(rt, &dir.join("command-shell-tabs-overflow.png"))?;
+    rt.key(Key::Home.into());
+    for _ in 0..5 {
+        step(rt);
+    }
+    visible_controls(rt, &[first])?;
+    ensure!(focused(rt, first) && live(&rt.state, &f.remote_shell));
+    laptop_scale(rt, false);
     rt.set_viewport((1360.0, 840.0), 1.0);
     step(rt);
     switch_scope(rt)?;
