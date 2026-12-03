@@ -3795,7 +3795,7 @@ def main():
                 link_review(db, args.pr, address=terminal_address(), unlink=args.remove,
                             reviewing=args.review)
         elif args.command == "restart":
-            print(json.dumps(restart_agent(args.state, tracked_agent(db, args.conversation))))
+            print(json.dumps(restart_agent(root, tracked_agent(db, args.conversation))))
         elif args.command == "dismissals":
             items = hq_dismissals.listed(db, limit=max(1, min(args.limit, hq_dismissals.LIMIT)), origin=args.source)
             print(json.dumps(items, indent=2, ensure_ascii=False) if args.json_output else hq_dismissals.markdown(items))

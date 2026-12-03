@@ -1572,7 +1572,12 @@ Should I start a canary after review?
         assert next(row for row in attention()["agents"] if row["id"] == agent["id"])["outdated"]
 
         before = set(root.glob(f"{provider}-*.json"))
-        restarted = request(f"/v1/agents/{agent['id']}/restart", post=True)
+        if provider == "claude":
+            restarted = request(f"/v1/agents/{agent['id']}/restart", post=True)
+        else:
+            # From another terminal, as an agent restarting the user's other sessions would.
+            restarted = json.loads(subprocess.check_output(
+                host + ["restart", "--conversation", conversation], env=env, text=True))
         assert restarted["session"] == session and restarted["block"] != first["block"], restarted
         record = json.loads(next(iter(eventually(lambda: set(root.glob(f"{provider}-*.json")) - before))).read_text())
         assert record["argv"][1] == conversation and record["launch"], record
