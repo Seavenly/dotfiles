@@ -115,6 +115,14 @@ def main():
         assert codex.pages() == [str((codex.cwd / "review" / "overview.html").resolve())], codex.pages()
         print("PASS Codex keeps the pages its patches add")
 
+        # An HQ database from before pages existed gains their table on its next use.
+        with sqlite3.connect(codex.cwd / "attention.sqlite3") as db:
+            db.execute("DROP TABLE task_pages")
+            db.execute("PRAGMA user_version = 8")
+        codex.send("PostToolUse", "apply_patch", tool_input={"command": patch}, tool_response="Success")
+        assert codex.pages() == [str((codex.cwd / "review" / "overview.html").resolve())], codex.pages()
+        print("PASS an older HQ database gains the pages table")
+
 
 if __name__ == "__main__":
     main()
