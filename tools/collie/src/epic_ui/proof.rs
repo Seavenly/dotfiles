@@ -254,6 +254,15 @@ fn prove_outside_dependency(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && rt.state.epic.selected.as_deref() == Some("EPIC-8"),
         "Return should open the same ticket and retain the selected Epic story"
     );
+    let jira = "epic-open-tracker";
+    rt.update(|_, tx| tx.scroll_into_view_in("epic-story-scroll", jira));
+    step(rt);
+    crate::proof::return_on(rt, jira)?;
+    ensure!(
+        rt.take_url_requests() == ["https://fixture.atlassian.net/browse/EPIC-8"]
+            && rt.state.epic.selected.as_deref() == Some("EPIC-8"),
+        "Return on Jira should open the selected story’s ticket"
+    );
     println!("PASS Epic opens an outside dependency in Jira while keeping its current story");
     Ok(())
 }
@@ -891,6 +900,12 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         );
     }
     println!("PASS Epic leads with a known merge blocker even when a PR already has approval");
+    crate::proof::return_on(rt, "epic-open-github")?;
+    ensure!(
+        rt.take_url_requests() == ["https://github.com/fixture/app/pull/72"]
+            && rt.state.epic.selected.as_deref() == Some("EPIC-4"),
+        "Return on GitHub should open the selected story’s pull request"
+    );
     let file = "src/terminal/metrics.rs";
     let file_key = format!("epic-patch-file/{file}");
     let connected = (rt.find(&file_key), rt.find("epic-open-pr"));
@@ -1219,7 +1234,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.find("epic-story-detail").is_some() && rt.state.epic.selected == previous_story,
         "The keyboard should restore details for the same story",
     );
-    tap(rt, "epic-open-agent")?;
+    crate::proof::return_on(rt, "epic-open-agent")?;
     wait(rt, |s| {
         !s.epic.open
             && s.snapshot

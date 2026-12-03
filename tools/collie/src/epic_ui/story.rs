@@ -100,6 +100,7 @@ pub(super) fn view(
                 chrome_button("epic-open-agent", title, false, move |s, tx| {
                     s.open_holder(&id, tx)
                 })
+                .press_on_return()
                 .grow(1.0)
                 .min_w(0.0)
                 .h(27.0)
@@ -128,6 +129,7 @@ pub(super) fn view(
                 chrome_button("epic-open-tracker", "Open in Jira", false, move |s, tx| {
                     open(s, tx, &url)
                 })
+                .press_on_return()
                 .h(27.0),
             ),
         );
@@ -245,28 +247,24 @@ fn driver_question(question: &Question, earlier: &[&Question], agent: &str) -> E
         .map(|oldest| {
             let agent = agent.to_owned();
             let id = oldest.id.clone();
-            let open = move |s: &mut State, tx: &mut Tx| s.open_holder_question(&agent, &id, tx);
             let count = earlier.len() + 1;
-            on_enter(
-                chrome_button(
-                    "epic-open-older-request",
-                    &format!("{count} requests"),
-                    false,
-                    open.clone(),
-                )
-                .h(21.0)
-                .px(5.0)
-                .label(format!(
-                    "Open the oldest of {count} driver requests in Command"
-                ))
-                .help("Open the oldest driver request in Command."),
-                open,
+            chrome_button(
+                "epic-open-older-request",
+                &format!("{count} requests"),
+                false,
+                move |s, tx| s.open_holder_question(&agent, &id, tx),
             )
+            .press_on_return()
+            .h(21.0)
+            .px(5.0)
+            .label(format!(
+                "Open the oldest of {count} driver requests in Command"
+            ))
+            .help("Open the oldest driver request in Command.")
         });
     let agent = agent.to_owned();
     let id = question.id.clone();
     let key = format!("epic-open-request/{id}");
-    let open = move |s: &mut State, tx: &mut Tx| s.open_holder_question(&agent, &id, tx);
     let request = row()
         .key(key)
         .role("button")
@@ -275,16 +273,10 @@ fn driver_question(question: &Question, earlier: &[&Question], agent: &str) -> E
         .focus_ring(1.0, 0.0, color(theme::LINK))
         .radius(3.0)
         .hover(color(theme::BORDER))
-        .on_press_tx(crate::journal::press("story-open", open.clone()))
-        .on_key(move |s: &mut State, event, tx| {
-            if event.key != Key::Enter || event.mods != Default::default() {
-                return false;
-            }
-            if !tx.key_repeat() {
-                open(s, tx);
-            }
-            true
-        })
+        .press_on_return()
+        .on_press_tx(crate::journal::press("story-open", move |s, tx| {
+            s.open_holder_question(&agent, &id, tx)
+        }))
         .child(
             text(format!("{title} ›"))
                 .font(font(11.0, 650.0))
@@ -501,27 +493,14 @@ pub(super) fn more_files(pull: &Pull) -> Option<usize> {
 
 fn patch_action(s: &State, pr: &str, action: StoryReviewAction, control: El) -> El {
     let pr = pr.to_owned();
-    let open = move |s: &mut State, tx: &mut Tx| s.open_epic_pull(&pr, &action, tx);
-    on_enter(
-        control
-            .role("button")
-            .focusable(true)
-            .disabled(s.review.worker.is_none())
-            .on_press_tx(crate::journal::press("story-open", open.clone())),
-        open,
-    )
-}
-
-fn on_enter(control: El, activate: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    control.on_key(move |s, event, tx| {
-        if event.key != Key::Enter || event.mods != Default::default() {
-            return false;
-        }
-        if !tx.key_repeat() {
-            activate(s, tx);
-        }
-        true
-    })
+    control
+        .role("button")
+        .focusable(true)
+        .press_on_return()
+        .disabled(s.review.worker.is_none())
+        .on_press_tx(crate::journal::press("story-open", move |s, tx| {
+            s.open_epic_pull(&pr, &action, tx)
+        }))
 }
 
 fn changed_file(s: &State, key: &str, file: &ChangedFile) -> El {
@@ -710,26 +689,27 @@ fn pull_card(s: &State, key: &str, pull: Option<&Pull>, story: &str) -> El {
                 .truncate(),
         );
     }
-    let open_review = move |s: &mut State, tx: &mut Tx| {
-        s.open_epic_pull(&reference, &StoryReviewAction::Pull, tx);
-    };
     let mut actions = row()
         .w_full()
         .gap(3.0)
         .px(3.0)
         .py(2.0)
         .items_center()
-        .child(on_enter(
-            chrome_button(PR_REVIEW, "Open review", false, open_review.clone())
-                .h(24.0)
-                .disabled(s.review.worker.is_none()),
-            open_review,
-        ));
+        .child(
+            chrome_button(PR_REVIEW, "Open review", false, move |s, tx| {
+                s.open_epic_pull(&reference, &StoryReviewAction::Pull, tx);
+            })
+            .press_on_return()
+            .h(24.0)
+            .disabled(s.review.worker.is_none()),
+        );
     if let Some(url) = pull_url(key) {
         actions = actions.child(
-            chrome_button("epic-open-github", "Browser", false, move |s, tx| {
+            chrome_button("epic-open-github", "GitHub", false, move |s, tx| {
                 open(s, tx, &url)
             })
+            .press_on_return()
+            .label("Open this pull request on GitHub")
             .h(24.0),
         );
     }
