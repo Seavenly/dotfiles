@@ -35,6 +35,8 @@ pub enum Connection {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     pub connection: Connection,
+    /// The independent catalog has returned a list for this connection, possibly empty.
+    pub catalog_loaded: bool,
     pub catalog_error: Option<String>,
     pub connection_epoch: u64,
     pub selection_ack: u64,
@@ -55,6 +57,7 @@ impl Default for Snapshot {
     fn default() -> Self {
         Self {
             connection: Connection::Connecting,
+            catalog_loaded: false,
             catalog_error: None,
             connection_epoch: 0,
             selection_ack: 0,
@@ -853,6 +856,7 @@ async fn connected(
                             continue;
                         }
                     };
+                    state.catalog_loaded = true;
                     state.catalog_error = None;
                     let exists = state.selected.as_ref().is_some_and(|target| selection::locate(&sessions, target).is_some());
                     if !exists {

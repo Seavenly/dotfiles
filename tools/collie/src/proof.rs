@@ -403,6 +403,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         matches!(s.snapshot.connection, Connection::Online(_))
     })
     .context("Initial UI connection")?;
+    if std::env::var_os("COLLIE_FIRST_SPACE_PROOF").is_some() {
+        return prove_empty_workspace(&mut rt, dir);
+    }
     if let Ok(mode) = std::env::var("COLLIE_CATALOG_PROOF") {
         if mode == "mutation" {
             return prove_control_recovery(&mut rt, dir);
@@ -801,7 +804,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         return prove_terminal_input(&mut rt, dir, &mode);
     }
     if let Ok(block) = std::env::var("COLLIE_EXIT_PROOF") {
-        return prove_terminal_exit(&mut rt, &block);
+        return prove_terminal_exit(&mut rt, dir, &block);
     }
     if let Ok(fixture) = std::env::var("COLLIE_TODAY_BRIEF_PROOF") {
         return crate::today_ui::proof::generate(&mut rt, dir, &fixture);
@@ -1399,6 +1402,11 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
     })?;
     screenshot(rt, &dir.join("rex-reconnecting-sidebar.png"))?;
     ensure!(
+        !rt.state.snapshot.catalog_loaded
+            && rt.find(crate::terminal::EMPTY_WORKSPACE_ACTION).is_none(),
+        "A pending catalog should never be presented as an empty workspace"
+    );
+    ensure!(
         rt.presented(&other_row)
             .is_some_and(|(rect, _)| rect == original),
         "Reconnecting to Rex should keep known terminal rows in place while its catalog loads"
@@ -1427,9 +1435,12 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
     if mode == "reconnect-empty" {
         std::fs::write(root.join("cached-rows-ready"), b"ready")?;
         wait_through_reconnect(rt, |s| {
-            s.snapshot.cached_sessions.is_none() && s.snapshot.selected.is_none()
+            s.snapshot.catalog_loaded
+                && s.snapshot.cached_sessions.is_none()
+                && s.snapshot.selected.is_none()
         })?;
         ensure!(rt.presented(&other_row).is_none());
+        visible_controls(rt, &[crate::terminal::EMPTY_WORKSPACE_ACTION])?;
         println!("PASS an authoritative Rex catalog with no terminals replaces the cached rows");
         return Ok(());
     }
@@ -5388,7 +5399,7 @@ fn prove_concurrent_repository_pin(rt: &mut Runtime<State>, dir: &Path, gate: &P
     Ok(())
 }
 
-fn prove_terminal_exit(rt: &mut Runtime<State>, block: &str) -> Result<()> {
+fn prove_terminal_exit(rt: &mut Runtime<State>, dir: &Path, block: &str) -> Result<()> {
     wait(rt, |s| {
         s.snapshot
             .sessions
@@ -5419,19 +5430,7 @@ fn prove_terminal_exit(rt: &mut Runtime<State>, block: &str) -> Result<()> {
             matches!(s.snapshot.connection, Connection::Online(_)) && s.snapshot.selected.is_none()
         })
         .context("The only terminal exited")?;
-        tap_sidebar_new(rt, "new-session")?;
-        wait(rt, |s| s.snapshot.interactive && s.snapshot.frame.is_some())
-            .context("Attach to the new shell after the only terminal exited")?;
-        command(rt, "printf '%s%s\\n' COLLIE_EMPTY_ RECOVERED")?;
-        wait(rt, |s| {
-            s.snapshot
-                .frame
-                .as_ref()
-                .is_some_and(|frame| frame.contents().contains("COLLIE_EMPTY_RECOVERED"))
-        })
-        .context("Receive output from the new shell after recovery")?;
-        println!("PASS an empty Rex workspace stays online and can start the next terminal");
-        return Ok(());
+        return prove_empty_workspace(rt, dir);
     }
     wait(rt, |s| {
         matches!(s.snapshot.connection, Connection::Online(_))
@@ -5480,6 +5479,62 @@ fn prove_terminal_exit(rt: &mut Runtime<State>, block: &str) -> Result<()> {
     println!(
         "PASS actual terminal exit leaves Collie connected and ready to control the surviving terminal"
     );
+    Ok(())
+}
+
+fn prove_empty_workspace(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    wait(rt, crate::terminal::shows_empty_workspace_action)
+        .context("The Rex catalog should confirm the empty terminal workspace")?;
+    let surviving_space = rt
+        .state
+        .snapshot
+        .sessions
+        .first()
+        .filter(|_| rt.state.snapshot.sessions.len() == 1)
+        .map(|space| space.session_id.clone());
+    laptop_scale(rt, true);
+    screenshot(rt, &dir.join("command-empty-125.png"))?;
+    visible_controls(rt, &[crate::terminal::EMPTY_WORKSPACE_ACTION]).with_context(|| {
+        format!(
+            "Rex terminal-only empty workspace. Spaces {}, blocks {}, cached={}, HQ={}",
+            rt.state.snapshot.sessions.len(),
+            rt.state
+                .snapshot
+                .sessions
+                .iter()
+                .map(|space| space.blocks.len())
+                .sum::<usize>(),
+            rt.state.snapshot.cached_sessions.is_some(),
+            rt.state.hq_expected(),
+        )
+    })?;
+    ensure!(
+        rt.find("new-session").is_some() == surviving_space.is_some()
+            && rt.find("terminal-grid").is_none(),
+        "The empty terminal should offer a separate new space action when it can reuse an existing space"
+    );
+    return_on(rt, crate::terminal::EMPTY_WORKSPACE_ACTION)?;
+    wait(rt, |s| s.snapshot.interactive && s.snapshot.frame.is_some())
+        .context("Attach to the shell from the empty workspace")?;
+    ensure!(
+        surviving_space.is_none_or(|space| {
+            rt.state
+                .snapshot
+                .selected
+                .as_ref()
+                .is_some_and(|target| target.session == space)
+        }),
+        "Open shell should reuse the surviving space"
+    );
+    command(rt, "printf '%s%s\\n' COLLIE_EMPTY_ RECOVERED")?;
+    wait(rt, |s| {
+        s.snapshot
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.contents().contains("COLLIE_EMPTY_RECOVERED"))
+    })
+    .context("Receive output from the new shell after recovery")?;
+    println!("PASS an empty Rex workspace stays online and can start the next terminal");
     Ok(())
 }
 

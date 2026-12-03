@@ -315,7 +315,9 @@ pub fn view(s: &State) -> El {
                     terminal_color(frame.background),
                 )
             }));
-    } else if let Some(error) = &s.snapshot.terminal_error {
+    } else if let Some(error) = &s.snapshot.terminal_error
+        && !matches!(s.snapshot.connection, Connection::Offline(_))
+    {
         surface = surface
             .child(
                 text("Terminal preview disconnected")
@@ -336,16 +338,84 @@ pub fn view(s: &State) -> El {
             )));
         }
     } else if s.snapshot.selected.is_none() {
-        surface = surface
-            .child(el().grow(1.0))
-            .child(
-                text("Choose a terminal or create a shell.")
-                    .font(crate::ui::font(14.0, 500.0))
-                    .color(color(crate::theme::MUTED)),
-            )
-            .child(el().grow(1.0));
+        surface = surface.children(empty_content(s));
     }
     surface
+}
+
+pub(crate) const EMPTY_WORKSPACE_ACTION: &str = "terminal-empty-action";
+
+pub(crate) fn shows_empty_workspace_action(s: &State) -> bool {
+    !s.today.open
+        && !s.hq_expected()
+        && s.snapshot.selected.is_none()
+        && s.snapshot.catalog_loaded
+        && !s
+            .snapshot
+            .sessions
+            .iter()
+            .flat_map(|space| &space.blocks)
+            .any(|block| block.terminal())
+        && s.snapshot.cached_sessions.is_none()
+        && s.snapshot.catalog_error.is_none()
+        && matches!(s.snapshot.connection, Connection::Online(_))
+}
+
+fn empty_content(s: &State) -> Option<El> {
+    let starting = shows_empty_workspace_action(s);
+    let existing = s
+        .snapshot
+        .sessions
+        .first()
+        .filter(|_| s.snapshot.sessions.len() == 1);
+    let title = match s.snapshot.connection {
+        Connection::Offline(_) => return None,
+        Connection::Connecting => "Connecting to Rex…",
+        Connection::Online(_) if s.snapshot.catalog_error.is_some() => "Waiting for spaces…",
+        Connection::Online(_) if !s.snapshot.catalog_loaded => "Loading spaces…",
+        Connection::Online(_) if starting || s.snapshot.sessions.is_empty() => "No open terminals",
+        Connection::Online(_) => "Choose a terminal",
+    };
+    Some(
+        col()
+            .key("terminal-empty")
+            .w_full()
+            .grow(1.0)
+            .center()
+            .gap(10.0)
+            .child(
+                text(title)
+                    .font(crate::ui::font(14.0, 520.0))
+                    .color(color(crate::theme::MUTED))
+                    .role("status"),
+            )
+            .children(starting.then(|| {
+                let pending = s.pending_shell.is_some();
+                let title = match (existing.is_some(), pending) {
+                    (true, false) => "Open shell",
+                    (true, true) => "Opening shell…",
+                    (false, false) => "New space",
+                    (false, true) => "Opening space…",
+                };
+                let (target, help) = if let Some(space) = existing {
+                    (
+                        Some(space.session_id.clone()),
+                        format!("Open a shell in {}", space.label),
+                    )
+                } else {
+                    (None, "Create a Rex space with a shell".into())
+                };
+                crate::ui::primary_button(EMPTY_WORKSPACE_ACTION, title, move |s, _| {
+                    if let Some(session) = &target {
+                        s.new_terminal(session);
+                    } else {
+                        s.new_space();
+                    }
+                })
+                .w(125.0)
+                .help(help)
+            })),
+    )
 }
 
 fn focus(s: &mut State, tx: &mut Tx) {

@@ -19,6 +19,7 @@ FLOATING_PROOFS = {"floating", "floating-controls", "floating-move", "floating-g
 CAPTURE_PROOFS = FLOATING_PROOFS | {
     "search", "wheel", "wheel-momentum", "cursor", "split", "split-wheel-momentum", "font", "palette", "panels", "profiles",
     "tab-scope", "leader", "shift-enter", "menu", "ime", "ui-scale", "workspace", "shared", "menu-overlays",
+    "empty", "first-space",
 }
 
 
@@ -334,6 +335,8 @@ while key := os.read(0, 1):
                 ]})
                 env["COLLIE_EXIT_PROOF"] = session["initial_windows"][1]["block_ids"][0]
                 env["COLLIE_EXIT_SAME_SPACE"] = "1"
+            elif mode == "first-space":
+                env["COLLIE_FIRST_SPACE_PROOF"] = "1"
             elif mode != "workspace":
                 if mode not in ("empty", "close-last"):
                     terminal("Surviving PTY", "echo BACKUP_TERMINAL_READY; exec /bin/cat")

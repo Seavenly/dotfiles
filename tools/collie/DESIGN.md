@@ -33,6 +33,8 @@ Cycle panes from the surface that owns the focused control. Terminal Find and it
 
 In a compact Command inspector, keep the branch visible while Git Find uses the toolbar's space for matches. Returning from a patch restores its search. Show an expanded approval's actions below the request and keep adjacent requests still under hover and focus.
 
+Wait for Rex's catalog before showing an empty workspace. In a terminal-only profile, give the empty terminal one primary action. Open a shell in the only existing space, or create a space when the user needs one. Keep separate connection errors beside the connection controls and preserve cached space positions during recovery.
+
 In Today, show the latest inbox update with one control for opening the dated history. On short windows the default split leaves more room for triage and keeps Brief readable. A saved split takes priority, and selecting an item leaves the divider in place.
 
 Put the agent's recommended choice in the compact question when available. Escape closes expanded details first and then returns from the questions pane to its toggle. Keep the patch line and linked terminal selected.

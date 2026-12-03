@@ -59,6 +59,8 @@ fn creation_key(s: &State) -> &'static str {
 pub(crate) fn focus_empty_workspace(s: &State, tx: &mut Tx) {
     let key = if s.today.open {
         s.today_primary_focus()
+    } else if crate::terminal::shows_empty_workspace_action(s) {
+        crate::terminal::EMPTY_WORKSPACE_ACTION
     } else if !s.command.sidebar_visible()
         || !matches!(s.snapshot.connection, Connection::Online(_))
     {

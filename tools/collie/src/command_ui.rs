@@ -1630,10 +1630,18 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
             sidebar::scroll(
                 sidebar::SPACES,
                 if catalog.spaces.is_empty() {
-                    let caption = if restoring_catalog(s) {
-                        "Loading spaces…"
-                    } else {
-                        "No Rex sessions"
+                    let caption = match s.snapshot.connection {
+                        collie::worker::Connection::Offline(_) => "Spaces unavailable",
+                        collie::worker::Connection::Connecting => "Loading spaces…",
+                        collie::worker::Connection::Online(_)
+                            if s.snapshot.catalog_error.is_some() =>
+                        {
+                            "Space list delayed"
+                        }
+                        collie::worker::Connection::Online(_) if !s.snapshot.catalog_loaded => {
+                            "Loading spaces…"
+                        }
+                        collie::worker::Connection::Online(_) => "No spaces yet",
                     };
                     row().px(5.0).child(label(caption))
                 } else {
@@ -1677,12 +1685,19 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
             ),
         ));
 
-    let actions = row().h(sidebar::FOOTER).px(10.0).gap(6.0).items_center();
-    let actions = if online {
-        actions.child(sidebar::new_control(s))
-    } else {
-        actions.child(label("Waiting for Rex"))
-    };
+    let central_creation =
+        crate::terminal::shows_empty_workspace_action(s) && s.snapshot.sessions.len() != 1;
+    let actions = (!central_creation).then(|| {
+        let actions = row().h(sidebar::FOOTER).px(10.0).gap(6.0).items_center();
+        [
+            divider(),
+            actions.child(if online {
+                sidebar::new_control(s)
+            } else {
+                label("Waiting for Rex")
+            }),
+        ]
+    });
     col()
         .key("command-sidebar")
         .w(pane_sizes::width(s, pane_sizes::Pane::Sidebar))
@@ -1701,8 +1716,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
                 .flatten(),
         )
         .children((spaces_collapsed && !show_agents).then(|| el().grow(1.0)))
-        .child(divider())
-        .child(actions)
+        .children(actions.into_iter().flatten())
 }
 
 fn task_rows(s: &State, mut section: El, tabs: Vec<&Tab<'_>>, ordinal: &mut usize) -> El {
@@ -1743,7 +1757,7 @@ fn task_rows(s: &State, mut section: El, tabs: Vec<&Tab<'_>>, ordinal: &mut usiz
 }
 
 fn restoring_catalog(s: &State) -> bool {
-    s.snapshot.sessions.is_empty()
+    !s.snapshot.catalog_loaded
         && s.snapshot.selected.is_some()
         && s.snapshot.catalog_error.is_none()
         && matches!(s.snapshot.connection, collie::worker::Connection::Online(_))
@@ -1752,12 +1766,7 @@ fn restoring_catalog(s: &State) -> bool {
 pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
     let mut details = row().grow(1.0).min_w(0.0).gap(8.0).items_center();
     let Some(tab) = catalog.all().find(|tab| tab.is_current(s)) else {
-        let caption = if restoring_catalog(s) {
-            "Terminal"
-        } else {
-            "Select a terminal or create a space"
-        };
-        return details.child(label(caption).key("terminal-task-title"));
+        return details.child(label("Terminal").key("terminal-task-title"));
     };
     let directory = tab.folder();
     let folder = Path::new(directory)
