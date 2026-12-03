@@ -228,7 +228,11 @@ pub(super) fn accessibility_node<'a>(
         .find_map(|child| accessibility_node(child, key))
 }
 
-fn search_highlight(rt: &Runtime<State>, input: &str, list: &str) -> Result<Option<String>> {
+pub(super) fn search_highlight(
+    rt: &Runtime<State>,
+    input: &str,
+    list: &str,
+) -> Result<Option<String>> {
     let tree = rt.accessibility_json();
     let field = accessibility_node(&tree, input).context("Search field is inaccessible")?;
     ensure!(

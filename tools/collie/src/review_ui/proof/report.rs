@@ -376,6 +376,11 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Next file should skip unrelated files in a report's patch"
     );
     tap(rt, "diff-report-files")?;
+    let highlight = |rt: &Runtime<State>| {
+        crate::proof::search_highlight(rt, "diff-file-query", "diff-file-picker-results")
+    };
+    let selected = format!("diff-file-pick/{}", rt.state.review.file);
+    ensure!(highlight(rt)?.as_deref() == Some(selected.as_str()));
     ensure!(
         rt.elements()
             .iter()
@@ -404,6 +409,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     rt.key(Key::Down.into());
     step(rt);
+    ensure!(highlight(rt)?.is_some_and(|active| active != selected));
     rt.key(Key::Enter.into());
     step(rt);
     ensure!(

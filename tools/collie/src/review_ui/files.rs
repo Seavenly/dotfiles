@@ -422,13 +422,14 @@ fn file_result(s: &State, file: usize, choice: Choice, active: bool) -> El {
                 .font(font(12.0, 500.0))
                 .color(color(theme::TEXT)),
         )
-        .child(label(format!("+{} −{}", patch.added, patch.removed)))
+        .children(super::diff::line_counts(patch))
 }
 
 fn option_row(title: &str, active: bool, choice: Choice, position: usize) -> El {
     row()
         .role("option")
         .focusable(true)
+        .focus_selected(active)
         .press_on_return()
         .label(title)
         .w_full()
@@ -559,9 +560,11 @@ pub(crate) fn view(s: &State) -> Option<El> {
             ))
     };
     let search = missing_files.is_none().then(|| {
-        form_field(&picker.query)
+        let field = form_field(&picker.query)
             .key(INPUT)
+            .role("searchbox")
             .label(title)
+            .controls(RESULTS)
             .placeholder(prompt, color(theme::MUTED))
             .w_full()
             .min_w(0.0)
@@ -583,7 +586,12 @@ pub(crate) fn view(s: &State) -> Option<El> {
                     tx.scroll_to_instant(RESULTS, 0.0, 0.0);
                 }
             })
-            .on_input_key(input)
+            .on_input_key(input);
+        if let Some(key) = &selected_key {
+            field.active_descendant(key)
+        } else {
+            field
+        }
     });
     let height = missing_files.map_or_else(
         || 126.0 + 35.0 * count.clamp(1, 8) as f32,
@@ -631,6 +639,16 @@ pub(crate) fn view(s: &State) -> Option<El> {
                     .child(
                         col()
                             .key(RESULTS)
+                            .role(if missing_files.is_none() {
+                                "listbox"
+                            } else {
+                                "group"
+                            })
+                            .label(if missing_files.is_none() {
+                                "Matching changes"
+                            } else {
+                                "Missing files"
+                            })
                             .w_full()
                             .grow(1.0)
                             .min_h(0.0)

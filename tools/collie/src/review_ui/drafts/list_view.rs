@@ -448,10 +448,12 @@ fn clear_filter(s: &mut State, tx: &mut Tx) {
     tx.scroll_to_y(LIST, 0.0);
 }
 
-fn filter_field(value: &TextEdit) -> El {
-    text_input(value, font(13.0, 500.0))
+fn filter_field(value: &TextEdit, selected: Option<usize>) -> El {
+    let field = text_input(value, font(13.0, 500.0))
         .key(FILTER)
+        .role("searchbox")
         .label("Filter review drafts")
+        .controls(LIST)
         .placeholder("Filter drafts…", color(theme::MUTED))
         .w_full()
         .h(32.0)
@@ -480,7 +482,12 @@ fn filter_field(value: &TextEdit) -> El {
             } else {
                 arrow_key(s, event, tx)
             }
-        })
+        });
+    if let Some(selected) = selected {
+        field.active_descendant(row_key(selected))
+    } else {
+        field
+    }
 }
 
 fn source_label(note: &Note) -> &'static str {
@@ -936,12 +943,12 @@ pub(super) fn view(s: &State, panel: &Panel) -> El {
                 .px(14.0)
                 .pt(10.0)
         }))
-        .children(
-            panel
-                .filter
-                .as_ref()
-                .map(|value| col().px(14.0).pt(10.0).child(filter_field(value))),
-        )
+        .children(panel.filter.as_ref().map(|value| {
+            col()
+                .px(14.0)
+                .pt(10.0)
+                .child(filter_field(value, active_note.map(|_| selected)))
+        }))
         .child(list)
         .children(active_note.map(|note| {
             col().w_full().child(divider()).child(

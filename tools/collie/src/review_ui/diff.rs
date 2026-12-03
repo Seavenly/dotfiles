@@ -1230,7 +1230,7 @@ fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff) -> El {
         )
 }
 
-fn line_counts(file: &FileDiff) -> Option<El> {
+pub(super) fn line_counts(file: &FileDiff) -> Option<El> {
     let added = file.added;
     let removed = file.removed;
     let counts = match (added, removed) {

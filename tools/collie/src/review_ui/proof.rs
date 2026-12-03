@@ -8303,6 +8303,13 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
         ensure!(rt.find("review-draft-filter").is_none());
         tap(rt, "review-draft-filter-toggle")?;
         ensure!(rt.find("review-draft-filter").is_some());
+        let highlighted = |rt: &Runtime<State>| {
+            crate::proof::search_highlight(rt, "review-draft-filter", "review-draft-list")
+        };
+        ensure!(highlighted(rt)?.as_deref() == Some("review-draft-row/0"));
+        rt.key(Key::Down.into());
+        step(rt);
+        ensure!(highlighted(rt)?.as_deref() == Some("review-draft-row/1"));
         rt.paste("Rollback src/a");
         step(rt);
         let listed = |rt: &Runtime<State>, body: &str| {
@@ -8367,7 +8374,7 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
         rt.paste("no matching draft");
         rt.key(Key::Enter.into());
         step(rt);
-        ensure!(visible_text(rt, "No drafts match."));
+        ensure!(visible_text(rt, "No drafts match.") && highlighted(rt)?.is_none());
         rt.key(Key::Escape.into());
         step(rt);
         ensure!(
