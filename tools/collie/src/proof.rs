@@ -15374,7 +15374,20 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .as_ref()
             .is_some_and(|f| f.target == claude)
     })?;
-    tap_terminal_action(rt, "park-task")?;
+    // The fixture's sessions registered without a launch, so they read as outdated.
+    tap(rt, "terminal-actions")?;
+    ensure!(
+        rt.find("restart-agent").is_some()
+            && rt
+                .state
+                .attention
+                .agents
+                .iter()
+                .any(|agent| agent.target == claude && agent.outdated),
+        "An outdated session should offer its restart"
+    );
+    screenshot(rt, &dir.join("terminal-actions-restart.png"))?;
+    tap(rt, "park-task")?;
     return_on(rt, "wait-mode-pr")?;
     ensure!(
         rt.state.wait_mode == crate::WaitMode::Pull

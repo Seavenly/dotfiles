@@ -128,6 +128,9 @@ pub struct Agent {
     pub archive_cleaning: bool,
     #[serde(default)]
     pub background_viewer: bool,
+    /// Launched before HQ's hooks last changed, so it lacks the newer ones until it restarts.
+    #[serde(default)]
+    pub outdated: bool,
     #[serde(default)]
     pub background_phase: Option<BackgroundPhase>,
     pub starting: bool,
@@ -407,6 +410,10 @@ enum Action {
         archived_at: u64,
         reply: oneshot::Sender<Result<Target, String>>,
     },
+    Restart {
+        id: String,
+        reply: oneshot::Sender<Result<Target, String>>,
+    },
     CloseTerminal {
         target: Target,
         agent: Option<String>,
@@ -667,6 +674,7 @@ impl Worker {
                     let replying = matches!(
                         action,
                         Action::Resume { .. }
+                            | Action::Restart { .. }
                             | Action::RenameAgent { .. }
                             | Action::CloseTerminal { .. }
                             | Action::OpenConversation { .. }
@@ -784,6 +792,19 @@ impl Worker {
                 reply,
             })
             .context("Could not request session resume")?;
+        Ok(result)
+    }
+
+    /// Starts a live session again in a new terminal where it was, with HQ's current hooks.
+    pub fn restart(&self, id: &str) -> Result<oneshot::Receiver<Result<Target, String>>> {
+        ensure!(token_valid(id, 32), "Invalid session ID");
+        let (reply, result) = oneshot::channel();
+        self.commands
+            .try_send(Action::Restart {
+                id: id.into(),
+                reply,
+            })
+            .context("Could not request the restart")?;
         Ok(result)
     }
 
@@ -1300,6 +1321,18 @@ impl Client {
                     )
                     .map_err(|error| error.to_string());
                 let _ = reply.send(resumed);
+                return Ok(None);
+            }
+            Action::Restart { id, reply } => {
+                // HQ waits for the old process to exit before it resumes the conversation.
+                let restarted = self
+                    .post_json_with_timeout(
+                        &format!("/v1/agents/{id}/restart"),
+                        None,
+                        Duration::from_secs(30),
+                    )
+                    .map_err(|error| error.to_string());
+                let _ = reply.send(restarted);
                 return Ok(None);
             }
             Action::CloseTerminal {

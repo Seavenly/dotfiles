@@ -74,6 +74,33 @@ impl State {
         }
     }
 
+    /// Starts the task's session again with HQ's current hooks, then shows its new terminal.
+    pub(crate) fn restart_agent(&mut self, id: &str, tx: &mut Tx) {
+        let Some(worker) = &self.hq_worker else {
+            navigation::set_feedback(
+                self,
+                "Reconnect HQ before restarting the session.".into(),
+                tx,
+            );
+            return;
+        };
+        match worker.restart(id) {
+            Ok(reply) => {
+                self.pending_resume = Some(PendingResume {
+                    visit: FocusOrigin::capture(self),
+                    destination: Destination::Command {
+                        from_archive: false,
+                    },
+                    stage: Stage::Requesting(reply),
+                });
+                let message = "Restarting the session…";
+                navigation::set_feedback(self, message.into(), tx);
+                tx.announce(message, rune::LiveRegion::Polite);
+            }
+            Err(error) => navigation::set_feedback(self, error.to_string(), tx),
+        }
+    }
+
     pub(super) fn follow_archive_resume(&mut self, reply: Reply) {
         self.pending_resume = Some(PendingResume {
             visit: FocusOrigin::capture(self),

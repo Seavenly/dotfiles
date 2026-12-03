@@ -132,9 +132,9 @@ pub(super) fn wait_title(s: &State, target: &Target) -> &'static str {
     }
 }
 
-fn task_actions(s: &State, target: &Target) -> [Option<El>; 3] {
+fn task_actions(s: &State, target: &Target) -> [Option<El>; 4] {
     if terminal_for(s, target).is_none() {
-        return [None, None, None];
+        return [None, None, None, None];
     }
     let online = matches!(s.snapshot.connection, Connection::Online(_));
     let agent = s
@@ -178,6 +178,37 @@ fn task_actions(s: &State, target: &Target) -> [Option<El>; 3] {
         )
         .h(26.0)
     });
+    let restart = s
+        .active_terminal_agent(target)
+        .filter(|entry| !entry.background_viewer)
+        .map(|entry| {
+            let target = target.clone();
+            let owner = entry.id.clone();
+            // An outdated session lacks hooks HQ added since it launched, such as the one
+            // that links the PRs it opens.
+            let (caption, help) = if entry.outdated {
+                (
+                    "Restart to update",
+                    "This session started before Collie's hooks changed. Restart it to pick them up, keeping its PRs, epics, questions and notes",
+                )
+            } else {
+                (
+                    "Restart session",
+                    "Start the agent again in a new terminal here, keeping its PRs, epics, questions and notes",
+                )
+            };
+            with_availability(
+                menu_item("restart-agent", caption, false, move |s, tx| {
+                    if task_is_current(s, &target, Some(&owner)) {
+                        reset(s);
+                        s.restart_agent(&owner, tx);
+                    }
+                })
+                .help(help)
+                .h(26.0),
+                s.hq_worker.is_some(),
+            )
+        });
     let park = (s.hq_expected() && online).then(|| {
         let caption = wait_title(s, target);
         let target = target.clone();
@@ -191,7 +222,7 @@ fn task_actions(s: &State, target: &Target) -> [Option<El>; 3] {
             s.hq_worker.is_some(),
         )
     });
-    [rename, reference, park]
+    [rename, reference, park, restart]
 }
 
 pub(crate) fn popover(s: &State) -> Option<El> {

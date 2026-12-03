@@ -21,6 +21,10 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
+# A terminal whose folder Rex reports. On macOS Rex runs a bare command under login, which
+# reports none; an interactive shell reports its own.
+ANCHOR = ["/bin/zsh", "-f", "-i"] if sys.platform == "darwin" else ["/bin/cat"]
+
 from hq_reply_questions import reply_questions
 
 
@@ -1412,7 +1416,7 @@ Should I start a canary after review?
 
     def resume_workspace(directory):
         layout = {"block": {"flavor": "com.superlogical.terminal.shell",
-                            "options": {"shell": "none", "cwd": str(directory), "command": ["/bin/cat"]}}}
+                            "options": {"shell": "none", "cwd": str(directory), "command": ANCHOR}}}
         return rpc("session.create", {"label": "Repository space", "initial_windows": [{"layout": layout}]})
 
     main_space = resume_workspace(main)["session_id"]
@@ -1426,7 +1430,7 @@ Should I start a canary after review?
         conversation = str(uuid4())
         title = f"Restore {mode} worktree · {provider}"
         layout = {"block":{"flavor":"com.superlogical.terminal.shell",
-                            "options":{"shell":"none", "cwd":str(worktree), "command":["/bin/cat"]}}}
+                            "options":{"shell":"none", "cwd":str(worktree), "command":ANCHOR}}}
         created = rpc("session.create", {"label": title, "initial_windows":[{"layout":layout}]})
         address = {"session":created["session_id"], "block":created["initial_windows"][0]["block_ids"][0]}
         hook_env = dict(env, REX_SESSION=address["session"], REX_BLOCK=address["block"])
@@ -1522,6 +1526,79 @@ Should I start a canary after review?
         assert labels == ["Before", title, "After"], labels
         rpc("session.destroy", address)
     print("PASS Claude and Codex return to their previous window position when their space survives")
+
+    for provider in ("claude", "codex"):
+        title = f"Restart · {provider}"
+        layout = {"block": {"flavor": "com.superlogical.terminal.shell",
+                            "options": {"shell": "none", "command": ["/bin/cat"]}}}
+        created = rpc("session.create", {"label": title, "initial_windows": [
+            {"window_label": name, "layout": layout} for name in ("Before", title, "After")
+        ]})
+        session = created["session_id"]
+        block = created["initial_windows"][1]["block_ids"][0]
+        address = {"session_id": session}
+        conversation = str(uuid4())
+        payload = {"hook_event_name": "SessionStart", "source": "startup", "session_id": conversation,
+                   "cwd": str(main), "session_title": title}
+        subprocess.run(host + [f"{provider}-hook"], input=json.dumps(payload), text=True,
+                       stdout=subprocess.DEVNULL, env=dict(env, REX_SESSION=session, REX_BLOCK=block), check=True)
+        agent = eventually(lambda: next((row for row in attention()["agents"] if row["title"] == title), None))
+        # A session HQ didn't start, or started before its hooks changed, carries no current stamp.
+        assert agent["outdated"], agent
+        eventually(lambda: attention() and sqlite3.connect(root / "hq" / "attention.sqlite3").execute(
+            "SELECT window_position FROM agent_sessions WHERE id = ?", (agent["id"],)).fetchone()[0] == 1)
+        rpc("block.close", {**address, "block_id": block})
+        eventually(lambda: next((row for row in attention()["agents"]
+                                 if row["id"] == agent["id"] and row["archived_at"]), None))
+        before = set(root.glob(f"{provider}-*.json"))
+        first = request(f"/v1/agents/{agent['id']}/resume", post=True)
+        first_launch = eventually(lambda: set(root.glob(f"{provider}-*.json")) - before)
+        old_pid = int(next(iter(first_launch)).stem.split("-")[1])
+        resumed = eventually(lambda: next((row for row in attention()["agents"] if row["id"] == agent["id"]
+                                           and row["archived_at"] is None), None))
+        assert not resumed["outdated"], "a session HQ resumes runs the current hooks"
+        pull = f"sample/alpha#{7 if provider == 'claude' else 8}"
+        request(f"/v1/agents/{agent['id']}/pulls", post=True, payload={"pr": pull})
+        hold = subprocess.check_output(
+            host + ["ask", "Which release should we use?"],
+            env=dict(env, REX_SESSION=first["session"], REX_BLOCK=first["block"]), text=True).strip()
+        with sqlite3.connect(root / "hq" / "attention.sqlite3") as db:
+            db.execute("UPDATE agent_sessions SET launch_stamp = NULL WHERE id = ?", (agent["id"],))
+        assert next(row for row in attention()["agents"] if row["id"] == agent["id"])["outdated"]
+
+        before = set(root.glob(f"{provider}-*.json"))
+        restarted = request(f"/v1/agents/{agent['id']}/restart", post=True)
+        assert restarted["session"] == session and restarted["block"] != first["block"], restarted
+        record = json.loads(next(iter(eventually(lambda: set(root.glob(f"{provider}-*.json")) - before))).read_text())
+        assert record["argv"][1] == conversation, record
+        try:
+            os.kill(old_pid, 0)
+        except ProcessLookupError:
+            pass
+        else:
+            raise AssertionError(f"{provider}'s old process outlived its restart")
+        after = next(row for row in attention()["agents"] if row["id"] == agent["id"])
+        assert after["archived_at"] is None and not after["outdated"], after
+        assert (after["session"], after["block"]) == (restarted["session"], restarted["block"])
+        snapshot = attention()
+        assert {"key": pull, "agent": agent["id"]} in snapshot["review_links"], snapshot["review_links"]
+        kept = [question for question in snapshot["questions"] if question["id"] == hold]
+        assert kept and kept[0]["block"] == restarted["block"], kept
+        labels = [window["label"] for window in rpc("session.view", address)["windows"]]
+        assert labels == ["Before", title, "After"], labels
+
+        with sqlite3.connect(root / "hq" / "attention.sqlite3") as db:
+            db.execute("""INSERT INTO agent_activity (agent, phase, revision, changed_at)
+                          VALUES (?, 'working', 1, 0) ON CONFLICT(agent) DO UPDATE SET phase = 'working'""",
+                       (agent["id"],))
+        try:
+            request(f"/v1/agents/{agent['id']}/restart", post=True)
+        except HTTPError as error:
+            assert error.code == 409 and "working" in json.load(error)["message"]
+        else:
+            raise AssertionError(f"{provider} restarted in the middle of a turn")
+        rpc("session.destroy", address)
+    print("PASS Claude and Codex restart in place between turns, keeping their PRs and questions")
 
     for provider in ("claude", "codex"):
         title = f"Reused {provider} terminal"

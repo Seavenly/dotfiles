@@ -1014,6 +1014,17 @@ Claude and Codex resume in their recorded working directory. If a linked
 worktree has been removed, HQ uses the main checkout it recorded for that
 conversation when available.
 
+Claude and Codex read the hooks HQ gives them once, when they launch, so a
+session started before HQ's hooks changed misses the newer ones, such as the
+hook that links the PRs it opens. Its **Actions** menu then offers **Restart
+to update**; other tracked sessions offer **Restart session**. A restart closes
+the terminal and resumes the same conversation in a new one at the same tab
+position, with the current hooks. The task keeps its PRs, epics, questions,
+notes, waits, links and pages. HQ restarts a session only between turns and
+with no prompt or approval open, since those end with the process, as do any
+background commands the agent still runs. From another terminal,
+`collie-hq restart --conversation ID` does the same.
+
 Choose **Archive task…** from the tracked terminal's **Actions** menu and confirm to close it. The
 current HQ service verifies the conversation before closing its Rex pane
 and preserves any other panes in the tab. **Undo** becomes available after

@@ -231,7 +231,9 @@ def initialize_db(connection):
                          # The title came from the conversation itself (Claude's ai-title).
                          "title_auto": "INTEGER NOT NULL DEFAULT 0",
                          # The name last chosen in Claude or Codex itself (/rename), as HQ saw it.
-                         "title_chosen": "TEXT"}
+                         "title_chosen": "TEXT",
+                         # Which hooks the provider was launched with, as launch_stamp gives them.
+                         "launch_stamp": "TEXT"}
         existing = {row["name"] for row in connection.execute("PRAGMA table_info(agent_sessions)")}
         if not agent_columns.keys() <= existing:
             if not connection.in_transaction:
@@ -900,6 +902,8 @@ def register_agent(db, provider, payload, background_viewer=False):
     if not isinstance(title, str) or not title.strip():
         name = "Claude" if provider == "claude" else "Codex"
         title = f"{name} · {Path(cwd).name}" if Path(cwd).name else name
+    stamp = os.environ.get("COLLIE_HQ_LAUNCH")
+    stamp = stamp if isinstance(stamp, str) and re.fullmatch(r"[0-9a-f]{16}", stamp) else None
     review_pr = None
     if review := os.environ.get("COLLIE_HQ_REVIEW"):
         repo, number = hq_review.coordinate(review)
@@ -926,8 +930,8 @@ def register_agent(db, provider, payload, background_viewer=False):
     agent = db.execute("""
         INSERT INTO agent_sessions (
             id, provider, agent_id, session, block, cwd, title, main_checkout, checkout_root, checkout_identity,
-            worktree_stamp, review_pr, background_viewer
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            worktree_stamp, review_pr, background_viewer, launch_stamp
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(provider, agent_id) DO UPDATE SET
             window_position = CASE WHEN (agent_sessions.session, agent_sessions.block)
                 = (excluded.session, excluded.block) THEN agent_sessions.window_position END,
@@ -946,11 +950,11 @@ def register_agent(db, provider, payload, background_viewer=False):
             title = CASE WHEN agent_sessions.title_user_set OR agent_sessions.title_auto
                 THEN agent_sessions.title ELSE excluded.title END,
             review_pr = coalesce(excluded.review_pr, agent_sessions.review_pr),
-            background_viewer = excluded.background_viewer,
+            background_viewer = excluded.background_viewer, launch_stamp = excluded.launch_stamp,
             archived_at = NULL, resume_ticket = NULL, ticket_at = NULL
         RETURNING id
     """, (uuid4().hex, provider, agent_id, session, block, cwd, title.strip()[:128], checkout.main, checkout.root,
-          checkout.identity, checkout.worktree_stamp, review_pr, background_viewer)
+          checkout.identity, checkout.worktree_stamp, review_pr, background_viewer, stamp)
     ).fetchone()["id"]
     hq_cleanup.remember_assignment(db, agent, checkout)
     hq_task_attention.relocate(db, address, agent)
@@ -1115,6 +1119,64 @@ def close_terminal(root, data):
         if owner:
             db.execute("UPDATE agent_sessions SET window_position = ? WHERE id = ?", (block[0], expected))
             record_agent_archive(root, db, expected, address)
+
+
+RESTART_EXIT_SECONDS = 10
+
+
+def restart_agent(root, agent):
+    """Close a live session's terminal and resume its conversation in a new one where it was, so
+    the provider starts again with HQ's current hooks. The session keeps its record, and so its
+    pull requests, epics, questions, notes, waits, links and pages, as an Archive resume does.
+    Only a session between turns restarts: a turn, an open prompt or approval, or its background
+    commands would end with the process."""
+    if not isinstance(agent, str) or not re.fullmatch(r"[0-9a-f]{32}", agent):
+        raise ValueError("Choose the session to restart.")
+    with open_db(root) as db:
+        row = db.execute("""
+            SELECT a.*, coalesce(p.phase, 'idle') AS phase FROM agent_sessions a
+            LEFT JOIN agent_activity p ON p.agent = a.id WHERE a.id = ?
+        """, (agent,)).fetchone()
+        if row is None or row["archived_at"] is not None:
+            raise ValueError("This session isn't running.")
+        if row["background_viewer"]:
+            raise ValueError("This terminal views a Claude background job. Restart the job in Claude.")
+        if row["phase"] == "working":
+            raise ValueError("This session is working. Restart it when its turn ends.")
+        address = (row["session"], row["block"])
+        if db.execute("""
+            SELECT 1 FROM questions WHERE agent = ? AND (session, block) = (?, ?) AND resolved IS NULL
+            AND (kind = 'approval' OR substr(event_key, 1, ?) = ?)
+        """, (agent, *address, len(row["provider"]) + 1, f"{row['provider']}:")).fetchone():
+            raise ValueError("This session is asking something. Answer it before restarting.")
+    process = terminal_process(*address)
+    if process.get("last_exit") is not None:
+        raise ValueError("This session's program has already exited.")
+    running = {value["pid"] for key in ("child", "foreground")
+               if isinstance(value := process.get(key), dict) and type(value.get("pid")) is int}
+    if (os.environ.get("REX_SESSION"), os.environ.get("REX_BLOCK")) == address:
+        raise ValueError("A session can't restart itself. Restart it from Collie or another terminal.")
+    close_terminal(root, {"session": address[0], "block": address[1], "agent": agent,
+                          "background_viewer": False})
+    deadline = time.monotonic() + RESTART_EXIT_SECONDS
+    while running and time.monotonic() < deadline:
+        running = {pid for pid in running if process_alive(pid)}
+        if running:
+            time.sleep(.1)
+    if running:
+        raise ValueError("The session is still closing. Resume it from Archive once it exits.")
+    with open_db(root) as db:
+        return resume_agent(root, db, agent)
+
+
+def process_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def retire_terminal_approvals(db, root, address, agent):
@@ -2459,8 +2521,24 @@ def agent_command(provider, session_id=None):
     return [program, "resume", session_id, *command[1:]] if session_id else command
 
 
-def agent_environment(root, title):
-    return dict(os.environ, COLLIE_HQ_STATE=str(root), COLLIE_HQ_TITLE=title)
+def launch_stamp(provider):
+    """A digest of the hooks and flags HQ launches `provider` with. Claude and Codex read them
+    once, at launch, so a session started before they changed lacks the newer hooks until it
+    restarts. The interpreter is left out: it follows the folder's Python, not HQ's hooks."""
+    shape = claude_settings() if provider == "claude" else codex_flags()
+    text = json.dumps(shape, sort_keys=True)
+    if sys.executable:
+        text = text.replace(sys.executable, "python")
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def agent_environment(root, title, provider=None):
+    env = dict(os.environ, COLLIE_HQ_STATE=str(root), COLLIE_HQ_TITLE=title)
+    if provider:
+        env["COLLIE_HQ_LAUNCH"] = launch_stamp(provider)
+    else:
+        env.pop("COLLIE_HQ_LAUNCH", None)
+    return env
 
 
 @contextmanager
@@ -2511,16 +2589,20 @@ def claim_resume(root, ticket, background_job=None, provider_config=None):
                     raise ValueError("The conversation folder changed before resume. Open it again from Archive.")
                 save_checkout(db, row["id"], str(cwd), read_checkout(cwd))
                 reclaim_archived_agent(db, address, row["id"], bool(background))
+                if not background:
+                    db.execute("UPDATE agent_sessions SET launch_stamp = ? WHERE id = ?",
+                               (launch_stamp(provider), row["id"]))
         except (ValueError, OSError):
             clear_resume_ticket(db, ticket)
             raise
     key, _ = hq_conversations.PROVIDER_CONFIG[provider]
-    return run_resumed_agent(root, row["id"], address, row["title"], command, {key: str(config)})
+    return run_resumed_agent(root, row["id"], address, row["title"], command, {key: str(config)},
+                             None if background else provider)
 
 
-def run_resumed_agent(root, agent, address, title, command, environment=None):
+def run_resumed_agent(root, agent, address, title, command, environment=None, provider=None):
     try:
-        env = agent_environment(root, title)
+        env = agent_environment(root, title, provider)
         if environment:
             env.update(environment)
         return subprocess.run(command, env=env, check=False).returncode
@@ -2568,7 +2650,8 @@ def claim_conversation(root, ticket):
                 db.execute("DELETE FROM conversation_opens WHERE ticket = ?", (ticket,))
             raise
     key, _ = hq_conversations.PROVIDER_CONFIG[provider]
-    return run_resumed_agent(root, agent, address, pending["title"], command, {key: str(config)})
+    return run_resumed_agent(root, agent, address, pending["title"], command, {key: str(config)},
+                             None if background else provider)
 
 
 def agent_attention(db, inventory, now, *, live=False, archive=False, before=None):
@@ -2587,7 +2670,7 @@ def agent_attention(db, inventory, now, *, live=False, archive=False, before=Non
         selection = "ORDER BY a.archived_at DESC, a.rowid DESC"
     rows = db.execute(f"""
         SELECT a.rowid AS page_key, a.id, a.provider, a.session, a.block, a.title, a.cwd, a.archived_at, a.background_viewer,
-            a.checkout_root, a.agent_id AS conversation,
+            a.checkout_root, a.agent_id AS conversation, a.launch_stamp,
             a.worktree_stamp IS NOT NULL AND a.main_checkout IS NOT NULL AND NOT a.background_viewer
                 AS archive_can_cleanup,
             EXISTS (SELECT 1 FROM agent_archive_hidden h WHERE h.agent = a.id) AS archive_hidden,
@@ -2644,6 +2727,7 @@ def agent_attention(db, inventory, now, *, live=False, archive=False, before=Non
         inventory.current(viewer=any(row["background_viewer"] for row in running_claude))
         if running_claude else ()
     )
+    stamps = {provider: launch_stamp(provider) for provider in ("claude", "codex")}
     agents = []
     for row in rows:
         archived = hq_archive.archived_at(row["archived_at"])
@@ -2659,6 +2743,10 @@ def agent_attention(db, inventory, now, *, live=False, archive=False, before=Non
                      closed_requests=json.loads(row["closed_requests"]))
         conversation = entry.pop("conversation")
         entry.pop("page_key")
+        # Launched before HQ's hooks last changed: a restart picks up the current ones.
+        stamp = entry.pop("launch_stamp")
+        entry["outdated"] = (archived is None and not entry["background_viewer"]
+                             and stamp != stamps.get(entry["provider"]))
         if entry["archived_at"] is None and entry["checkout_root"] is None:
             entry["checkout_root"] = hq_git.legacy_checkout_root(entry["cwd"])
         if jobs and entry["provider"] == "claude" and entry["archived_at"] is None:
@@ -2938,6 +3026,7 @@ class Handler(BaseHTTPRequestHandler):
         wait_route = re.fullmatch(r"/v1/waits/([0-9a-f]{32})/clear", path)
         notification_route = re.fullmatch(r"/v1/notifications/(all|[0-9a-f]{32})/dismiss", path)
         agent_route = re.fullmatch(r"/v1/agents/([0-9a-f]{32})/resume", path)
+        restart_route = re.fullmatch(r"/v1/agents/([0-9a-f]{32})/restart", path)
         agent_seen = re.fullmatch(r"/v1/agents/([0-9a-f]{32})/seen", path)
         agent_name = re.fullmatch(r"/v1/agents/([0-9a-f]{32})/name", path)
         archive_visibility = re.fullmatch(r"/v1/agents/([0-9a-f]{32})/archive-visibility", path)
@@ -3199,6 +3288,12 @@ class Handler(BaseHTTPRequestHandler):
                 with open_db(self.server.root) as db:
                     recover_task_cleanups(self.server.root, db)
                     self.send_json(resume_agent(self.server.root, db, agent_route.group(1), archived_at))
+            except (ValueError, OSError, sqlite3.Error) as error:
+                self.send_json({"message": str(error)}, status=409)
+            return
+        elif restart_route:
+            try:
+                self.send_json(restart_agent(self.server.root, restart_route.group(1)))
             except (ValueError, OSError, sqlite3.Error) as error:
                 self.send_json({"message": str(error)}, status=409)
             return
@@ -3481,6 +3576,9 @@ def main():
     session_info.add_argument("--json", dest="json_output", action="store_true")
     task_links = commands.add_parser("links", help="list the links kept with this agent session")
     task_links.add_argument("--conversation", metavar="ID", help="the tracked conversation, not this terminal's")
+    restart = commands.add_parser("restart", help="restart an agent session with HQ's current hooks")
+    restart.add_argument("--conversation", metavar="ID", required=True,
+                         help="the tracked Claude or Codex conversation to restart")
     rename = commands.add_parser("rename", help="name this agent session in Collie")
     rename.add_argument("name")
     rename.add_argument("--conversation", metavar="ID", help="the tracked conversation, not this terminal's")
@@ -3590,7 +3688,7 @@ def main():
     if args.command == "launch-interactive":
         address = terminal_address()
         command = agent_command(args.provider)
-        env = agent_environment(args.state, args.title)
+        env = agent_environment(args.state, args.title, args.provider)
         prompt = consume_prompt(args.state, args.prompt_ticket) if args.prompt_ticket else ""
         if args.review is not None:
             repo, number = hq_review.coordinate(args.review)
@@ -3670,6 +3768,8 @@ def main():
             else:
                 link_review(db, args.pr, address=terminal_address(), unlink=args.remove,
                             reviewing=args.review)
+        elif args.command == "restart":
+            print(json.dumps(restart_agent(args.state, tracked_agent(db, args.conversation))))
         elif args.command == "dismissals":
             items = hq_dismissals.listed(db, limit=max(1, min(args.limit, hq_dismissals.LIMIT)), origin=args.source)
             print(json.dumps(items, indent=2, ensure_ascii=False) if args.json_output else hq_dismissals.markdown(items))
