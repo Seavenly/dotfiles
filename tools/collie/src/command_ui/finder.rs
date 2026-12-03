@@ -128,7 +128,7 @@ impl<'a> Entry<'a> {
         }
     }
 
-    fn tone(self) -> &'static str {
+    fn tone(self) -> theme::Role {
         match self {
             Self::Open(tab) => tab.group.map_or(theme::MUTED, Group::tone),
             Self::Archived(..) => theme::IRIS,
@@ -529,7 +529,7 @@ struct ResultRow {
     title: String,
     context: String,
     note: Option<String>,
-    tone: &'static str,
+    tone: theme::Role,
 }
 
 impl ResultRow {

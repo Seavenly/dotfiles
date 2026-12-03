@@ -639,7 +639,7 @@ fn note_view(note: &Note, location: Option<El>, header_action: Option<El>, unsee
     panel
 }
 
-fn review_state(pr: &Overview, pull: Option<&Pull>) -> (&'static str, &'static str, &'static str) {
+fn review_state(pr: &Overview, pull: Option<&Pull>) -> (&'static str, &'static str, theme::Role) {
     let state = match (pr.draft, pr.state.as_str()) {
         (true, "OPEN") => "Draft",
         (_, "MERGED") => "Merged",

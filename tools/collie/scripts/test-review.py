@@ -1799,7 +1799,12 @@ def verify_large_queue(settings, binary, artifacts, env):
     }))
     scale_env = dict(env, COLLIE_REVIEW_QUEUE_PROOF="1")
     scale_env.pop("COLLIE_REVIEW_PROOF")
-    subprocess.run([str(binary), "--proof", str(artifacts)], env=scale_env, check=True, timeout=35)
+    command = [str(binary), "--proof", str(artifacts)]
+    if os.environ.get("COLLIE_TEST_INTERFACE_THEME") == "live":
+        command.extend(["--profile", "appearance-fixture"])
+        subprocess.run(command, env=scale_env, check=True, timeout=35)
+        scale_env["COLLIE_TEST_INTERFACE_THEME"] = "reopen"
+    subprocess.run(command, env=scale_env, check=True, timeout=35)
 
 
 def verify_wide_discussion(root, binary, artifacts, env, request):

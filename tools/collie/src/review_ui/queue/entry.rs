@@ -82,7 +82,7 @@ pub(super) enum RowTone {
 }
 
 impl RowTone {
-    fn ink(self) -> &'static str {
+    fn ink(self) -> theme::Role {
         match self {
             Self::Muted => theme::MUTED,
             Self::Dimmed => theme::QUIET,
@@ -410,7 +410,7 @@ impl Entry {
             )
     }
 
-    fn reference(&self, max_width: f32, tone: &str) -> El {
+    fn reference(&self, max_width: f32, tone: theme::Role) -> El {
         let styled = |value: &str| {
             text(value)
                 .font(font(11.0, 500.0).mono())
@@ -439,7 +439,7 @@ impl Entry {
             .help_when_truncated(&self.reference)
     }
 
-    fn marker(&self, kind: &str, label: &str, tone: &str) -> El {
+    fn marker(&self, kind: &str, label: &str, tone: theme::Role) -> El {
         let tone = color(tone);
         text(label)
             .key(format!("{}/{}", self.key, kind))

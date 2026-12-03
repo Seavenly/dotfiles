@@ -9778,8 +9778,8 @@ fn prove_terminal_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     use collie::worker::Command;
     use ghostty_vt::style::RgbColor;
 
-    let background = RgbColor::parse(crate::theme::PANEL)?;
-    let foreground = RgbColor::parse(crate::theme::TEXT)?;
+    let background = RgbColor::parse("#232136")?;
+    let foreground = RgbColor::parse("#e0def4")?;
     let override_color = RgbColor::parse("#162329")?;
     wait(rt, |s| {
         s.snapshot
@@ -9810,6 +9810,26 @@ fn prove_terminal_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     })?;
     screenshot(rt, &dir.join("terminal-program-background.png"))?;
     let epoch = rt.state.snapshot.connection_epoch;
+    let target = rt.state.snapshot.selected.clone();
+    rt.key(palette_chord());
+    step(rt);
+    rt.paste("interface theme graphite");
+    step(rt);
+    rt.key(Key::Enter.into());
+    wait(rt, |s| {
+        s.command.interface_theme() == crate::theme::Theme::Graphite
+    })?;
+    ensure!(
+        focused(rt, "terminal")
+            && rt.state.snapshot.selected == target
+            && rt.state.snapshot.connection_epoch == epoch
+            && rt.state.snapshot.frame.as_ref().is_some_and(|frame| {
+                frame.background == override_color
+                    && frame.contents().contains("PROGRAM_BACKGROUND")
+            }),
+        "Changing the interface theme must leave the exact live terminal, its focus and colors intact"
+    );
+    screenshot(rt, &dir.join("terminal-graphite-program-background.png"))?;
     rt.update(|s, _| {
         s.send(Command::Reconnect);
     });
@@ -9830,7 +9850,7 @@ fn prove_terminal_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         })
     })?;
     println!(
-        "PASS terminal defaults match Rune and preserve explicit colors and live program overrides across reconnect"
+        "PASS terminal defaults and live program overrides survive a theme change and reconnect"
     );
     Ok(())
 }

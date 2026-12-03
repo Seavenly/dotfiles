@@ -117,7 +117,7 @@ fn scrolls_sideways(area: El, on: bool) -> El {
 
 fn line_content(
     line: &Line,
-    ink: &str,
+    ink: theme::Role,
     fit: Fit,
     syntax: impl Iterator<Item = Span>,
     quote: Option<rune::TextHighlight>,
@@ -260,7 +260,7 @@ fn code_menu(element: El, key: String, gap: Option<(usize, usize)>) -> El {
         })
 }
 
-fn line_background(kind: Kind, highlight: bool) -> &'static str {
+fn line_background(kind: Kind, highlight: bool) -> theme::Role {
     match (kind, highlight) {
         (Kind::Hunk, false) => theme::CHROME,
         (Kind::Added, false) => theme::DIFF_ADDED,

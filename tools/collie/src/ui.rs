@@ -13,8 +13,8 @@ use rune::{Align, Color, Cx, El, Key, Side, Tx, col, el, row, text, text_input};
 pub(crate) mod brand;
 pub(crate) mod question_details;
 
-pub fn color(hex: &str) -> Color {
-    rune::color::hex(hex).unwrap_or(Color::WHITE)
+pub fn color(source: impl theme::ColorSource) -> Color {
+    rune::color::hex(source.hex()).unwrap_or(Color::WHITE)
 }
 pub fn font(size: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight)
@@ -378,8 +378,8 @@ pub(super) fn button(key: &str, title: &str, action: impl Fn(&mut State, &mut Tx
 fn filled_action(
     key: &str,
     title: &str,
-    fill: &str,
-    hover: &str,
+    fill: theme::Role,
+    hover: theme::Role,
     action: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     button(key, title, action)
@@ -477,7 +477,7 @@ pub(super) fn status_color(state: &str) -> Color {
         "working" => theme::WORKING,
         "blocked" | "error" => theme::BLOCKED,
         "done" => theme::DONE,
-        "waiting" => "#97c5d3",
+        "waiting" => theme::WAITING,
         _ => theme::MUTED,
     })
 }
@@ -839,6 +839,7 @@ fn terminal_workspace(
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    theme::install(s.command.interface_theme());
     cx.zoom(crate::command_ui::ui_scale::factor(s));
     cx.foreground(color(theme::TEXT));
     cx.focus_ring(1.0, -1.0, color(theme::LINK));

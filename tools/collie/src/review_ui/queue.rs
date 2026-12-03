@@ -984,22 +984,26 @@ fn feed_list(s: &State, width: f32) -> El {
         width < entry::AUTHOR_WIDTH,
         s.review.picker == Some(Picker::Sort),
     );
-    memo("review-list-content", row_layout, || {
-        let keys = Rc::clone(&layout);
-        let view = Rc::clone(&layout);
-        col()
-            .w_full()
-            .gap(6.0)
-            .padding(12.0)
-            .growth(GrowthSpec::default())
-            .virtual_rows(
-                layout.rows.len(),
-                54.0,
-                move |_: &State, i| keys.rows[i].key().to_owned().into(),
-                move |s: &State, i| view.rows[i].view(s),
-            )
-            .virtual_rows_version(row_layout)
-    })
+    memo(
+        "review-list-content",
+        (row_layout, s.command.interface_theme()),
+        || {
+            let keys = Rc::clone(&layout);
+            let view = Rc::clone(&layout);
+            col()
+                .w_full()
+                .gap(6.0)
+                .padding(12.0)
+                .growth(GrowthSpec::default())
+                .virtual_rows(
+                    layout.rows.len(),
+                    54.0,
+                    move |_: &State, i| keys.rows[i].key().to_owned().into(),
+                    move |s: &State, i| view.rows[i].view(s),
+                )
+                .virtual_rows_version(row_layout)
+        },
+    )
 }
 
 fn filter_visible(r: &ReviewState) -> bool {

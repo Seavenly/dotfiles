@@ -313,6 +313,10 @@ the connection indicator. Repeated failures show **HQ recovering**.
    Toggle **Panel hints** there to show or hide the workspace footers for this profile.
    Use **Size** in Shortcuts or **Command-Option-Minus**, **Command-Option-Equals**,
    and **Command-Option-0** to adjust or reset the interface size for this profile.
+   Search **Interface theme** in the command palette to switch this profile
+   between **Rosé Pine Moon** (the default), **Graphite**, and **Warm Charcoal**.
+   Collie applies the theme immediately. Terminal programs and authored reports
+   retain their own colors.
    Turn on **Journal** in Shortcuts to keep a local record of workspace focus,
    agent waiting times, Ctrl-A shortcuts and consumed unbound keys. It records
    outcomes for Finder, Shortcuts, launch forms, Repos and Park task, and each

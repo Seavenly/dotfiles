@@ -39,7 +39,7 @@ pub(crate) fn owns_focus(key: &str) -> bool {
         .contains(&key)
 }
 
-fn section_heading(title: &str, count: usize, tone: &str, help: &str) -> El {
+fn section_heading(title: &str, count: usize, tone: theme::Role, help: &str) -> El {
     // Space above a heading sets one section off from the last, with no rule between them.
     row()
         .w_full()

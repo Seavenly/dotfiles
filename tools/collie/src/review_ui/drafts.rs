@@ -192,7 +192,7 @@ impl Kind {
         }
     }
 
-    fn tone(self) -> &'static str {
+    fn tone(self) -> theme::Role {
         match self {
             Self::Note | Self::Question => theme::LINK,
             Self::Issue => theme::BLOCKED,

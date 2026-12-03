@@ -1750,6 +1750,21 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         .selection_key()
         .context("No first result from the keyboard")?
         .to_owned();
+    let theme_proof = std::env::var("COLLIE_TEST_INTERFACE_THEME").ok();
+    if theme_proof.as_deref() == Some("reopen") {
+        prove_theme_row(rt, &first, crate::theme::Theme::Graphite)?;
+        println!("PASS Graphite persisted to a fresh Collie process");
+        return Ok(());
+    }
+    if theme_proof.as_deref() == Some("live") {
+        use crate::theme::Theme;
+        prove_theme_row(rt, &first, Theme::Moon)?;
+        screenshot(rt, &dir.join("theme-moon.png"))?;
+        change_theme(rt, &first, "warm", Theme::Warm)?;
+        screenshot(rt, &dir.join("theme-warm.png"))?;
+        change_theme(rt, &first, "graphite", Theme::Graphite)?;
+        screenshot(rt, &dir.join("theme-graphite.png"))?;
+    }
     rt.key(Key::End.into());
     step(rt);
     let last = rt
@@ -1772,6 +1787,13 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         );
         step(rt);
         std::thread::sleep(Duration::from_millis(20));
+    }
+    if theme_proof.as_deref() == Some("live") {
+        use crate::theme::Theme;
+        prove_theme_row(rt, &last, Theme::Graphite)?;
+        change_theme(rt, &last, "moon", Theme::Moon)?;
+        change_theme(rt, &last, "graphite", Theme::Graphite)?;
+        println!("PASS themes preserve the exact Review row, terminal, and recolor deferred rows");
     }
     select_scope(rt, "review-filter/mine")?;
     ensure!(
@@ -1821,6 +1843,63 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     screenshot(rt, &dir.join("12-review-large-queue.png"))?;
     println!("PASS 1,200-PR queue search completed with {mounted} cards mounted before filtering");
+    Ok(())
+}
+
+fn change_theme(
+    rt: &mut Runtime<State>,
+    pr: &str,
+    id: &str,
+    theme: crate::theme::Theme,
+) -> Result<()> {
+    let terminal = rt.state.snapshot.selected.clone();
+    let epoch = rt.state.snapshot.connection_epoch;
+    rt.key(crate::proof::palette_chord());
+    step(rt);
+    ensure!(
+        crate::proof::focused(rt, "palette-query"),
+        "The palette did not take focus from Review row {pr}: {:?}",
+        rt.elements()
+            .into_iter()
+            .filter(|element| element.focused)
+            .map(|element| element.key)
+            .collect::<Vec<_>>()
+    );
+    rt.paste(format!("interface theme {id}"));
+    step(rt);
+    ensure!(
+        rt.find(&format!("palette-command/theme-{id}")).is_some(),
+        "Theme {id} absent from palette: {:?}",
+        rt.elements()
+            .into_iter()
+            .filter(|element| element
+                .key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("palette")))
+            .map(|element| (element.key, element.text))
+            .collect::<Vec<_>>()
+    );
+    rt.key(Key::Enter.into());
+    wait(rt, |s| s.command.interface_theme() == theme)?;
+    prove_theme_row(rt, pr, theme)?;
+    ensure!(rt.state.snapshot.selected == terminal && rt.state.snapshot.connection_epoch == epoch);
+    Ok(())
+}
+
+fn prove_theme_row(rt: &Runtime<State>, pr: &str, theme: crate::theme::Theme) -> Result<()> {
+    let role = crate::theme::TEXT;
+    let expected = crate::ui::color(role.in_theme(theme));
+    let title = format!("review-title/review-pr/{pr}");
+    ensure!(rt.state.command.interface_theme() == theme);
+    ensure!(rt.state.review.selection_key() == Some(pr));
+    ensure!(crate::proof::focused(rt, &format!("review-pr/{pr}")));
+    ensure!(
+        rt.elements().iter().any(|element| {
+            element.key.as_deref() == Some(&title) && element.text_color == Some(expected)
+        }),
+        "The visible Review row {pr} must be painted in {}",
+        theme.name()
+    );
     Ok(())
 }
 
@@ -10010,7 +10089,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         let Some(file) = review.file() else {
             return false;
         };
-        let has = |wanted: &str, ink: &str| {
+        let has = |wanted: &str, ink: crate::theme::Role| {
             file.lines.iter().enumerate().any(|(index, line)| {
                 review
                     .syntax

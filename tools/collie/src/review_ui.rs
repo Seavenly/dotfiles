@@ -3330,7 +3330,14 @@ fn empty(message: &str) -> El {
         )
 }
 
-fn preview_card(key: &str, title: &str, tone: &str, actions: El, content: El, compact: bool) -> El {
+fn preview_card(
+    key: &str,
+    title: &str,
+    tone: theme::Role,
+    actions: El,
+    content: El,
+    compact: bool,
+) -> El {
     let bar = row()
         .w_full()
         .min_w(0.0)

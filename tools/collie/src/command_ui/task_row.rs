@@ -286,7 +286,7 @@ fn request_control(
     caption: &str,
     label: &str,
     size: f32,
-    tone: &str,
+    tone: theme::Role,
 ) -> El {
     let kind = if question.kind == "approval" {
         "task-attention"
@@ -516,7 +516,7 @@ fn title_color(tab: &Tab<'_>, current: bool) -> Color {
     })
 }
 
-fn state_color(tab: &Tab<'_>, current: bool, fallback: &'static str) -> Color {
+fn state_color(tab: &Tab<'_>, current: bool, fallback: theme::Role) -> Color {
     let tone = color(tab.group.map_or(fallback, Group::tone));
     if tab.scheduled_hold() && !current {
         tone.alpha(0.62)
@@ -646,7 +646,7 @@ pub(super) fn view(
     let narrow_approval = approval.is_some() && sidebar_width < 210.0;
     let indicator = status_mark(
         tab,
-        state_color(tab, current, "#8390a5"),
+        state_color(tab, current, theme::SUBTLE),
         pt(11.0),
         text(marker(tab.group)).font(font(pt(12.0), 500.0).mono()),
     )

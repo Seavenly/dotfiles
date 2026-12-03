@@ -250,7 +250,7 @@ pub(crate) fn notice(s: &State) -> Option<El> {
     })
 }
 
-fn status_overlay(key: &str, text_key: &str, message: &str, tone: &str) -> El {
+fn status_overlay(key: &str, text_key: &str, message: &str, tone: theme::Role) -> El {
     row()
         .key(key)
         .anchored("app-header", Side::Bottom, Align::Center, 6.0)

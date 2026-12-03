@@ -683,7 +683,7 @@ pub(crate) fn hint(s: &State, width: f32) -> Option<El> {
             )
             .child(label(title).truncate())
     };
-    let heading = |title: &str, tone: &str| {
+    let heading = |title: &str, tone: theme::Role| {
         text(title.to_owned())
             .font(font(11.0, 600.0))
             .color(color(tone))

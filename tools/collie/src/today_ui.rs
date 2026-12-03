@@ -1110,7 +1110,7 @@ fn refs(s: &State, key: &str, refs: &[Reference]) -> Option<El> {
 
 /// The label and colour that say what a reference points at, as in "PR #42"
 /// or "jira ABC-12".
-fn reference_kind(reference: &Reference) -> (&'static str, &'static str) {
+fn reference_kind(reference: &Reference) -> (&'static str, theme::Role) {
     match (reference.kind, reference.source.as_deref()) {
         (ReferenceKind::Pr, _) => ("PR", theme::ACCENT),
         (ReferenceKind::Session, _) => ("chat", theme::IRIS),

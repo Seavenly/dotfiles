@@ -479,6 +479,18 @@ impl CommandView {
         self.preferences.sidebar && !self.sizing.side_panels_hidden
     }
 
+    pub(crate) fn interface_theme(&self) -> crate::theme::Theme {
+        self.preferences.interface_theme
+    }
+
+    fn set_interface_theme(s: &mut State, theme: crate::theme::Theme, tx: &mut Tx) {
+        if s.command.interface_theme() != theme {
+            Self::change(s, move |prefs| prefs.interface_theme = theme);
+            tx.announce(format!("{} theme", theme.name()), rune::LiveRegion::Polite);
+            tx.instant();
+        }
+    }
+
     pub(crate) fn terminal_font_size(&self) -> u8 {
         self.preferences.terminal_font_size.clamp(
             crate::terminal::MIN_FONT_SIZE,
@@ -650,13 +662,13 @@ impl Group {
         }
     }
 
-    fn tone(self) -> &'static str {
+    fn tone(self) -> theme::Role {
         match self {
             Self::Done => crate::theme::DONE,
             Self::NeedsYou => crate::theme::BLOCKED,
             Self::Working => crate::theme::WORKING,
-            Self::Waiting => "#97c5d3",
-            Self::Settled => "#a1a9ba",
+            Self::Waiting => theme::WAITING,
+            Self::Settled => theme::MUTED,
         }
     }
 }
@@ -878,7 +890,7 @@ const PINNED: &str = "Pinned";
 struct AgentSection<'a> {
     id: &'a str,
     title: &'a str,
-    tone: &'static str,
+    tone: theme::Role,
     needs_attention: usize,
     foldable: bool,
     folded: bool,
@@ -1400,7 +1412,11 @@ fn section(title: &str) -> El {
         .color(color(theme::TEXT))
 }
 
-pub(in crate::command_ui) fn group_text(title: &str, count: Option<usize>, tone: &str) -> El {
+pub(in crate::command_ui) fn group_text(
+    title: &str,
+    count: Option<usize>,
+    tone: theme::Role,
+) -> El {
     row()
         .h(sidebar::GROUP_ROW)
         .w_full()
@@ -1419,7 +1435,7 @@ pub(in crate::command_ui) fn group_text(title: &str, count: Option<usize>, tone:
         .children(count.map(|count| {
             text(count.to_string())
                 .font(font(pt(10.0), 500.0))
-                .color(color("#929cb0"))
+                .color(color(theme::MUTED))
         }))
 }
 

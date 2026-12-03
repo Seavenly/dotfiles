@@ -223,6 +223,7 @@ pub(super) struct Preferences {
     pub launch_provider: Provider,
     pub panel_hints: bool,
     pub interface_scale: u8,
+    pub interface_theme: crate::theme::Theme,
     pub usage_journal: bool,
     pub desktop_alerts: bool,
 }
@@ -280,6 +281,7 @@ impl Default for Preferences {
             launch_provider: Provider::Claude,
             panel_hints: true,
             interface_scale: super::ui_scale::DEFAULT,
+            interface_theme: crate::theme::Theme::default(),
             usage_journal: false,
             desktop_alerts: false,
         }
@@ -400,6 +402,23 @@ mod tests {
     use super::*;
     use collie::worktree::DiffScope;
     use serde_json::json;
+
+    #[test]
+    fn old_and_unknown_theme_preferences_keep_the_rest_of_the_profile() {
+        for value in [
+            json!({}),
+            json!({"interface_theme": "future"}),
+            json!({"interface_theme": null}),
+        ] {
+            let mut value = value;
+            value["sidebar"] = false.into();
+            value["interface_scale"] = 120.into();
+            let settings: Preferences = serde_json::from_value(value).unwrap();
+            assert!(!settings.sidebar);
+            assert_eq!(settings.interface_scale, 120);
+            assert_eq!(settings.interface_theme, crate::theme::Theme::Moon);
+        }
+    }
 
     #[test]
     fn draft_edits_survive_a_busy_settings_file() {

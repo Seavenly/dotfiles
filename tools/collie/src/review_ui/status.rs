@@ -10,11 +10,11 @@ use crate::{
 
 pub(crate) struct Part {
     pub(crate) text: Cow<'static, str>,
-    pub(crate) tone: &'static str,
+    pub(crate) tone: theme::Role,
 }
 
 impl Part {
-    fn new(text: impl Into<Cow<'static, str>>, tone: &'static str) -> Self {
+    fn new(text: impl Into<Cow<'static, str>>, tone: theme::Role) -> Self {
         Self {
             text: text.into(),
             tone,
@@ -32,7 +32,7 @@ enum News {
 }
 
 impl News {
-    fn tone(self) -> &'static str {
+    fn tone(self) -> theme::Role {
         match self {
             Self::Conflict | Self::Failing => theme::BLOCKED,
             Self::Comments(_) => theme::WORKING,
@@ -72,7 +72,7 @@ enum Verdict {
 }
 
 impl Verdict {
-    fn tone(self) -> &'static str {
+    fn tone(self) -> theme::Role {
         match self {
             Self::ChangesRequested => theme::BLOCKED,
             // The same colours as Herdr's marks, state for state.
@@ -84,7 +84,7 @@ impl Verdict {
         }
     }
 
-    fn summary(self) -> (&'static str, &'static str, &'static str) {
+    fn summary(self) -> (&'static str, &'static str, theme::Role) {
         match self {
             Self::ChangesRequested => ("Changes requested", "! ", theme::ERROR_TEXT),
             Self::Draft => ("Draft", "Draft ", theme::MUTED),
@@ -160,7 +160,7 @@ impl PullStatus {
         }
     }
 
-    pub(crate) fn compact_verdict(&self) -> (&'static str, &'static str, &'static str) {
+    pub(crate) fn compact_verdict(&self) -> (&'static str, &'static str, theme::Role) {
         self.verdict.summary()
     }
 
@@ -180,7 +180,7 @@ impl PullStatus {
     /// ("2 new comments · approved"), or "in review" when there's nothing to say.
     pub(crate) fn words(&self, size: f32) -> El {
         let parts: Vec<Part> = self.parts().into_iter().flatten().collect();
-        let word = |value: &str, tone: &str| {
+        let word = |value: &str, tone: theme::Role| {
             let mut letters = value.chars();
             let lower = letters.next().map_or_else(String::new, |first| {
                 first.to_lowercase().chain(letters).collect()
@@ -211,10 +211,10 @@ impl PullStatus {
 /// don't run together. Each half is a whole circle with one side's border as thick as
 /// its radius: a corner can round by at most half a box's shorter side, so a box half
 /// the dot's width could never draw a round half.
-fn split_mark(key: &str, news: &str, verdict: &str) -> El {
+fn split_mark(key: &str, news: theme::Role, verdict: theme::Role) -> El {
     const HALF: f32 = 5.5;
     const GAP: f32 = 2.0;
-    let side = |part: &str, tone: &str, left: bool| {
+    let side = |part: &str, tone: theme::Role, left: bool| {
         let widths = if left {
             [0.0, 0.0, 0.0, HALF]
         } else {

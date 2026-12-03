@@ -452,7 +452,7 @@ pub(super) fn open(s: &mut State, tx: &mut Tx, url: &str) {
     }
 }
 
-fn fact(name: &str, value: &str, tone: &str) -> El {
+fn fact(name: &str, value: &str, tone: theme::Role) -> El {
     let mark = match tone {
         theme::DONE => "✓",
         theme::BLOCKED => "!",
@@ -564,7 +564,7 @@ fn changed_file(s: &State, key: &str, file: &ChangedFile) -> El {
     patch_action(s, key, StoryReviewAction::File(path), control)
 }
 
-fn merge_fact(pull: &Pull) -> (&'static str, &'static str) {
+fn merge_fact(pull: &Pull) -> (&'static str, theme::Role) {
     match pull.state.as_str() {
         "MERGED" => return ("Merged", theme::DONE),
         "CLOSED" => return ("Closed", theme::MUTED),

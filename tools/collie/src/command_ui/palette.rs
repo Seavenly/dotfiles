@@ -182,6 +182,38 @@ fn toggle_current_pin(s: &mut State, tx: &mut Tx) {
 }
 
 fn available(s: &State, visit: &Visit) -> Vec<Command> {
+    let mut commands = workspace_commands(s, visit);
+    use crate::theme::Theme;
+    commands.extend([
+        command(
+            "theme-moon",
+            "Interface theme · Rosé Pine Moon",
+            "appearance colors rose pine moon default",
+            |s, tx| {
+                super::CommandView::set_interface_theme(s, Theme::Moon, tx);
+            },
+        ),
+        command(
+            "theme-graphite",
+            "Interface theme · Graphite",
+            "appearance colors mint dark",
+            |s, tx| {
+                super::CommandView::set_interface_theme(s, Theme::Graphite, tx);
+            },
+        ),
+        command(
+            "theme-warm",
+            "Interface theme · Warm Charcoal",
+            "appearance colors warm cream",
+            |s, tx| {
+                super::CommandView::set_interface_theme(s, Theme::Warm, tx);
+            },
+        ),
+    ]);
+    commands
+}
+
+fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
     use crate::review_ui::{drafts, patch_toolbar};
     use pane_sizes::Pane;
 
@@ -1145,6 +1177,11 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 .child(label("No matching commands")),
         );
     } else {
+        let current_theme = match s.command.interface_theme() {
+            crate::theme::Theme::Moon => "theme-moon",
+            crate::theme::Theme::Graphite => "theme-graphite",
+            crate::theme::Theme::Warm => "theme-warm",
+        };
         results = results.children(options.iter().enumerate().map(|(index, &command)| {
             let origin = palette.origin.as_ref().map(|(key, _)| key.as_str());
             let destination = palette
@@ -1152,7 +1189,8 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 .terminal_link
                 .as_ref()
                 .filter(|_| matches!(command.id, OPEN_TERMINAL_LINK | COPY_TERMINAL_LINK))
-                .map(crate::terminal::links::Visit::address);
+                .map(crate::terminal::links::Visit::address)
+                .or((command.id == current_theme).then_some("Current"));
             result(
                 command,
                 active == Some(index),
