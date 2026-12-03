@@ -5,14 +5,14 @@ use collie::{
     worker::Connection,
 };
 use rune::{
-    Chord, ChordKey, ChordMod, Color, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text,
+    Chord, ChordKey, ChordMod, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text,
     text_input,
 };
 
 use super::{Group, finder, leader, navigation, pane_sizes, rename, repositories, split};
 use crate::{
     State, theme,
-    ui::{color, divider, font, label, terminal_for},
+    ui::{color, divider, font, label, search_overlay, terminal_for},
 };
 
 const INPUT: &str = "palette-query";
@@ -1200,12 +1200,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         }));
     }
     Some(
-        col()
-            .key("palette-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.54))
-            .pt((height * 0.1).clamp(16.0, 76.0))
-            .items_center()
+        search_overlay("palette-overlay", height)
             .child(
                 col()
                     .key("command-palette")

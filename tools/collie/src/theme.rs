@@ -103,6 +103,7 @@ palette! {
     PRIMARY_HOVER: PrimaryHover = ["#5e5273", "#3b6258", "#6e4e3f"];
     DANGER: Danger = ["#71384b", "#6e3844", "#713b43"];
     DANGER_HOVER: DangerHover = ["#834458", "#804453", "#84454e"];
+    ERROR_PANEL: ErrorPanel = ["#3b272e", "#35272d", "#3b2a2c"];
     TEXT: Text = ["#e0def4", "#e6efea", "#f1e8dc"];
     PROSE: Prose = ["#c9c6de", "#cbdad3", "#e2d0c3"];
     MUTED: Muted = ["#a7a3bf", "#a6b8b5", "#bda9a0"];
@@ -191,5 +192,7 @@ mod tests {
                 check(ink, background, 4.5);
             }
         }
+        check(ERROR_TEXT, ERROR_PANEL, 4.5);
+        check(PROSE, ERROR_PANEL, 4.5);
     }
 }

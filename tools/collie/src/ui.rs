@@ -440,6 +440,15 @@ pub(super) fn anchored_menu(key: &str, heading: &str, anchor: &str) -> El {
         .fill(color(theme::PANEL))
 }
 
+pub(super) fn search_overlay(key: &str, height: f32) -> El {
+    col()
+        .key(key)
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(Color::BLACK.alpha(0.54))
+        .pt((height * 0.1).clamp(16.0, 76.0))
+        .items_center()
+}
+
 pub(super) fn menu_item(
     key: &str,
     title: &str,
@@ -565,7 +574,7 @@ fn work_column(
         if s.snapshot.terminal_owned_elsewhere {
             let take = target.clone();
             controls = controls.child(
-                button("take-control", "Resize here", move |s, tx| {
+                chrome_button("take-control", "Resize here", false, move |s, tx| {
                     let (cols, rows) = s.terminal_size;
                     if s.send(Command::TakeTerminalSize {
                         target: take.clone(),
@@ -579,7 +588,7 @@ fn work_column(
                     tx.focus("terminal", false);
                 })
                 .press_on_return()
-                .focus_ring(1.0, -1.0, color(theme::LINK))
+                .help("Resize this terminal for the Collie window")
                 .h(26.0),
             );
         }
@@ -597,16 +606,17 @@ fn work_column(
                 .px(18.0)
                 .py(12.0)
                 .gap(5.0)
-                .fill(color("#3b272e"))
+                .fill(color(theme::ERROR_PANEL))
                 .child(
                     text("Connection unavailable")
                         .font(font(13.0, 600.0))
-                        .color(color("#ffb9bd")),
+                        .color(color(theme::ERROR_TEXT)),
                 )
                 .child(
                     text(s.ssh_error.as_ref().unwrap_or(error))
                         .font(font(12.0, 400.0))
-                        .color(color("#e8bdc3")),
+                        .color(color(theme::PROSE))
+                        .wrap(),
                 ),
         );
     }
@@ -654,8 +664,8 @@ fn work_column(
             .child(
                 text(prompt)
                     .font(font(12.0, 550.0))
-                    .color(color("#f9d3b9"))
-                    .truncate(),
+                    .color(color(theme::WORKING))
+                    .wrap(),
             )
             .children(explanation.map(|text| label(text).wrap()))
             .children(
@@ -689,7 +699,7 @@ fn work_column(
             .py(10.0)
             .gap(10.0)
             .items_center()
-            .fill(color("#49362c"))
+            .fill(color(theme::CHROME))
             .on_key(|s: &mut State, event, tx| {
                 if event.mods == Default::default() && event.key == Key::Escape {
                     s.cancel_terminal_close(tx);
@@ -721,16 +731,18 @@ fn work_column(
         center = center.child(
             banner
                 .children(action.map(|title| {
-                    button("confirm-close", title, move |s, _| {
+                    danger_button("confirm-close", title, move |s, _| {
                         s.confirm_terminal_close(&target);
                     })
-                    .press_on_return()
-                    .focus_ring(1.0, -1.0, color(theme::LINK))
                 }))
                 .child(
-                    button("cancel-close", "Cancel", State::cancel_terminal_close)
-                        .press_on_return()
-                        .focus_ring(1.0, -1.0, color(theme::LINK)),
+                    chrome_button(
+                        "cancel-close",
+                        "Cancel",
+                        false,
+                        State::cancel_terminal_close,
+                    )
+                    .press_on_return(),
                 ),
         );
     }
@@ -775,13 +787,13 @@ fn terminal_footer(s: &State) -> El {
                 .children(crate::command_ui::navigation::terminal_feedback(s)),
         )
         .children(reading_history.then(|| {
-            button(
+            chrome_button(
                 "terminal-jump-live",
                 "Back to live",
+                false,
                 crate::terminal::jump_live,
             )
             .press_on_return()
-            .focus_ring(1.0, -1.0, color(theme::LINK))
             .h(25.0)
             .px(8.0)
         }))
@@ -896,7 +908,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::review_ui::detail_tools::menu(s))
         .children(crate::today_ui::brief_actions_menu(s))
         .children(crate::command_ui::leader::hint(s, width))
-        .children(crate::command_ui::finder_view(s, width))
+        .children(crate::command_ui::finder_view(s, width, height))
         .children(crate::command_ui::palette::view(s, width, height))
         .children(crate::command_ui::launch::view(s, height))
         .children(crate::command_ui::repositories::view(s, width, height))

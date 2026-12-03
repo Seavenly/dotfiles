@@ -8161,6 +8161,10 @@ fn prove_finder(
         focused(rt, "finder-input"),
         "Find shortcut did not focus search"
     );
+    let query_frame = rt
+        .presented("finder-input")
+        .context("Finder search field")?
+        .0;
     rt.paste("NO_RESULTS_54819");
     step(rt);
     ensure!(
@@ -8169,6 +8173,11 @@ fn prove_finder(
                 .find(&format!("finder-result/{}", second.block))
                 .is_none(),
         "Finder rendered a result for text that matches no terminal"
+    );
+    ensure!(
+        rt.presented("finder-input")
+            .is_some_and(|(frame, _)| frame == query_frame),
+        "The Finder field should keep its position when there are no matches"
     );
     rt.key(Key::Escape.into());
     step(rt);

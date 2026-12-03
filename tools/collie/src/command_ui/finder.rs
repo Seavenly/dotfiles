@@ -3,14 +3,16 @@ use std::{cmp::Reverse, path::Path, rc::Rc, sync::Arc, time::Duration};
 use collie::backend::Target;
 use collie::hq::{Agent, Provider, archive::Archive};
 use rune::{
-    Color, El, GrowthSpec, Key, KeyEvent, Latest, ScrollSpec, TextEdit, Tx, col, el, row, text,
-    text_input,
+    El, GrowthSpec, Key, KeyEvent, Latest, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input,
 };
 
 use super::{Catalog, Group, Tab};
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, font, label, relative_age, unix_time},
+    ui::{
+        chrome_button, color, divider, font, label, relative_age, search_icon, search_overlay,
+        unix_time,
+    },
 };
 
 const INPUT: &str = "finder-input";
@@ -545,8 +547,9 @@ impl ResultRow {
         }
     }
 
-    fn view(&self, active: bool) -> El {
+    fn view(&self, active: bool, note_width: f32) -> El {
         let choice = self.choice.clone();
+        let secondary = theme::secondary_text(active);
         let mut accessible = format!("{} · {}", self.title, self.context);
         if let Some(note) = &self.note {
             accessible.push_str(&format!(" · {note}"));
@@ -586,7 +589,7 @@ impl ResultRow {
                         text(&self.context)
                             .key(format!("finder-context/{}", self.id))
                             .font(font(10.0, 450.0))
-                            .color(color(theme::MUTED))
+                            .color(color(secondary))
                             .truncate(),
                     ),
             )
@@ -594,8 +597,8 @@ impl ResultRow {
                 text(note)
                     .key(format!("finder-note/{}", self.id))
                     .font(font(11.0, 450.0))
-                    .color(color(theme::MUTED))
-                    .max_w(200.0)
+                    .color(color(secondary))
+                    .max_w(note_width)
                     .min_w(0.0)
                     .truncate()
             }))
@@ -607,9 +610,10 @@ enum VisibleRow {
     Archived(usize),
 }
 
-pub(super) fn view(s: &State, width: f32) -> Option<El> {
+pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     let finder = s.command.finder.as_ref()?;
     let dialog_width = (width - 24.0).clamp(0.0, 610.0);
+    let note_width = dialog_width / 3.0;
     let catalog = Catalog::new(s);
     let options = matches(s, &catalog, finder);
     let active = finder.active(&options);
@@ -697,12 +701,12 @@ pub(super) fn view(s: &State, width: f32) -> Option<El> {
                         }
                     },
                     move |_: &State, index| match &rows[index] {
-                        VisibleRow::Open(row) => row.view(index == active),
+                        VisibleRow::Open(row) => row.view(index == active, note_width),
                         VisibleRow::Archived(position) => {
                             let entry = archive_entry(&mounted_archive, *position)
                                 .expect("An archive search row has a saved identity");
                             ResultRow::from_entry(&mounted_archive, entry, now)
-                                .view(index == active)
+                                .view(index == active, note_width)
                         }
                     },
                 )
@@ -715,7 +719,7 @@ pub(super) fn view(s: &State, width: f32) -> Option<El> {
         .role("dialog")
         .label("Find a task")
         .modal_tx(true, cancel)
-        .radius(10.0)
+        .radius(8.0)
         .border(1.0, color(crate::theme::BORDER))
         .fill(color(crate::theme::CHROME))
         .child(
@@ -724,6 +728,7 @@ pub(super) fn view(s: &State, width: f32) -> Option<El> {
                 .px(12.0)
                 .items_center()
                 .gap(8.0)
+                .child(search_icon().a11y_hidden())
                 .child(
                     text_input(&finder.query, font(15.0, 500.0))
                         .key(INPUT)
@@ -775,23 +780,7 @@ pub(super) fn view(s: &State, width: f32) -> Option<El> {
                 )
                 .child(label(footer)),
         );
-    // Center the space for a full list. A filtered list can shrink downward
-    // while the search field stays under the same pointer and caret.
-    let content = if s.archive.resumable.len() > SYNCHRONOUS_ARCHIVE_LIMIT {
-        col()
-            .w(dialog_width)
-            .h(SEARCH_HEIGHT + viewport_height(VISIBLE_ROWS) + FOOTER_HEIGHT + 2.0)
-            .child(dialog)
-    } else {
-        dialog
-    };
-    Some(
-        el().key("finder-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.54))
-            .center()
-            .child(content),
-    )
+    Some(search_overlay("finder-overlay", height).child(dialog))
 }
 
 #[cfg(test)]

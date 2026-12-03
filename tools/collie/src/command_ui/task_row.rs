@@ -905,22 +905,23 @@ fn task_link(target: &Target, epic: Option<(&str, String)>, review: Option<&str>
     let chip = row()
         .role("button")
         .focusable(true)
+        .press_on_return()
         .px(5.0)
         .h(18.0)
         .radius(4.0)
-        .center();
+        .center()
+        .fill(color(theme::CHROME))
+        .hover(color(theme::SELECTED));
     if let Some((key, progress)) = epic {
         let epic = key.to_owned();
         return Some(
             chip.key(format!("task-epic/{}", target.block))
                 .label(format!("Open epic {key}"))
                 .help(progress)
-                .hover(color("#3b4966"))
-                .fill(color("#303750"))
                 .child(
                     text("Epic")
                         .font(font(pt(9.0), 500.0))
-                        .color(color("#c7cfff")),
+                        .color(color(theme::LINK)),
                 )
                 .on_press_tx(crate::journal::press(
                     "task-epic",
@@ -934,8 +935,6 @@ fn task_link(target: &Target, epic: Option<(&str, String)>, review: Option<&str>
         chip.key(format!("task-review/{}", target.block))
             .label(format!("Open review for {pr}"))
             .help(&pr)
-            .hover(color(theme::SELECTED))
-            .fill(color(theme::CHROME))
             .child(
                 text("Review")
                     .font(font(pt(9.0), 500.0))

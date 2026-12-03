@@ -1817,8 +1817,8 @@ pub(crate) fn finder_button() -> El {
         .child(crate::ui::search_icon())
 }
 
-pub(crate) fn finder_view(s: &State, width: f32) -> Option<El> {
-    finder::view(s, width)
+pub(crate) fn finder_view(s: &State, width: f32, height: f32) -> Option<El> {
+    finder::view(s, width, height)
 }
 
 pub(crate) fn showing_shell_workspace(s: &State) -> bool {
