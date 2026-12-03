@@ -1931,6 +1931,14 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         "The palette should copy the displayed brief"
     );
     screenshot(rt, &dir.join("today-current.png"))?;
+    crate::proof::return_on(rt, "today-brief-actions")?;
+    ensure!(
+        focused(rt, "today-refresh") && rt.find("today-brief-actions-menu").is_some(),
+        "Return should open Brief actions with Refresh focused"
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(focused(rt, "today-brief-actions"));
     crate::proof::prove_notifications_from_menu(
         rt,
         "today-brief-actions",
@@ -2127,7 +2135,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         rt.set_viewport(viewport, 1.0);
         step(rt);
     }
-    tap(rt, "today-previous")?;
+    crate::proof::return_on(rt, "today-previous")?;
     wait(rt, |s| {
         brief_ready(s, Format::Markdown)
             && s.today.snapshot.as_ref().is_some_and(|d| d.day == days[0])
@@ -2241,12 +2249,12 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         "Up did not return to the prior Markdown list item"
     );
     screenshot(rt, &dir.join("today-markdown-focus.png"))?;
-    tap(rt, "today-next")?;
+    crate::proof::return_on(rt, "today-next")?;
     wait(rt, |s| {
         brief_ready(s, Format::Markdown)
             && s.today.snapshot.as_ref().is_some_and(|d| d.day == days[1])
     })?;
-    tap(rt, "today-current")?;
+    crate::proof::return_on(rt, "today-current")?;
     wait(rt, |s| brief_ready(s, Format::Json)).context("Returning to current day")?;
     tap(rt, "brief/did/0/ref/0")?;
     wait(rt, |s| {

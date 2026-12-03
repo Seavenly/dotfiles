@@ -285,6 +285,7 @@ fn header(s: &State, displayed: Option<&Snapshot>) -> El {
                     s.today.go(false, tx);
                 },
             )
+            .press_on_return()
             .label("Earlier brief")
             .help("Earlier brief (P)")
             .h(26.0),
@@ -300,6 +301,7 @@ fn header(s: &State, displayed: Option<&Snapshot>) -> El {
                     s.today.go(true, tx);
                 },
             )
+            .press_on_return()
             .label("Later brief")
             .help("Later brief (N)")
             .h(26.0),
@@ -311,16 +313,22 @@ fn header(s: &State, displayed: Option<&Snapshot>) -> El {
                 s.today.read(None);
                 reset(tx);
             })
+            .press_on_return()
             .h(26.0),
         );
     }
     navigation = navigation.child(
         chrome_button(ACTIONS, "⋯", s.today.brief_actions_open, |s, tx| {
             s.today.brief_actions_open = true;
-            if tx.by_keys() {
-                tx.focus_when_shown("today-refresh", true);
+            if tx.by_keys()
+                && let Some(action) = BriefAction::ALL
+                    .into_iter()
+                    .find(|action| action.visible(s) && action.enabled(s))
+            {
+                tx.focus_when_shown(action.key(), true);
             }
         })
+        .press_on_return()
         .label("Brief actions")
         .help("Refresh, copy, or edit the current brief")
         .expanded(s.today.brief_actions_open)
