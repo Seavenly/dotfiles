@@ -78,6 +78,14 @@ impl Search {
             None
         }
     }
+
+    pub(super) fn open_in(&self, repo: &Repository) -> bool {
+        self.root.as_ref() == Some(&repo.root)
+    }
+
+    fn is_current(&self, repo: &Repository, failed: bool) -> bool {
+        self.open_in(repo) && self.message(repo, failed).is_none()
+    }
 }
 
 fn close(s: &mut State, tx: &mut Tx) {
@@ -99,14 +107,12 @@ pub(super) fn open_file(
 ) {
     let git = &s.command.worktree;
     let from_search = git.is_current(s)
-        && git.files.root.as_deref() == Some(root)
-        && git.files.query().is_some()
         && git
             .value
             .as_ref()
             .and_then(|value| value.repository.as_ref())
             .is_some_and(|repo| {
-                repo.root == root && git.files.message(repo, git.error.is_some()).is_none()
+                repo.root == root && git.files.is_current(repo, git.error.is_some())
             });
     let revision = s.review.selection_revision;
     s.open_local_diff(
@@ -136,7 +142,7 @@ pub(crate) fn return_to_search(s: &mut State, tx: &mut Tx) -> bool {
         .value
         .as_ref()
         .and_then(|value| value.repository.as_ref())
-        .filter(|repo| git.files.root.as_deref() == Some(repo.root.as_str()))
+        .filter(|repo| git.files.is_current(repo, git.error.is_some()))
         .and_then(|repo| {
             let path = git.files.highlighted.as_deref()?;
             repo.files.iter().find(|file| file.path == path)
@@ -165,14 +171,10 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     let git = &s.command.worktree;
-    let Some((target, repo)) = git.target.as_ref().and_then(|(epoch, target)| {
+    let Some((target, repo)) = git.target.as_ref().and_then(|(_, target)| {
         let repo = git.value.as_ref()?.repository.as_ref()?;
-        (*epoch == s.snapshot.connection_epoch
-            && s.snapshot.selected.as_ref() == Some(target)
-            && git.files.root.as_ref() == Some(&repo.root)
-            && git.files.query().is_some()
-            && git.files.message(repo, git.error.is_some()).is_none())
-        .then_some((target, repo))
+        (git.is_current(s) && git.files.is_current(repo, git.error.is_some()))
+            .then_some((target, repo))
     }) else {
         return true;
     };
@@ -183,10 +185,10 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         .and_then(|path| repo.files.iter().position(|file| file.path == path));
     if event.key == Key::Enter {
         if !tx.key_repeat() {
-            let selected = if git.files.highlighted.is_some() {
-                cursor.and_then(|index| repo.files.get(index))
-            } else {
+            let selected = if git.files.highlighted.is_none() && git.files.query().is_some() {
                 repo.files.first()
+            } else {
+                cursor.and_then(|index| repo.files.get(index))
             };
             if let Some(file) = selected {
                 let (target, root, scope, path) = (
@@ -221,7 +223,7 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub(super) fn open_button(git: &WorktreeView, repo: &Repository) -> Option<El> {
-    if repo.total < 2 || git.files.root.as_ref() == Some(&repo.root) {
+    if repo.total < 2 || git.files.open_in(repo) {
         return None;
     }
     let root = repo.root.clone();
@@ -247,7 +249,7 @@ pub(super) fn open_button(git: &WorktreeView, repo: &Repository) -> Option<El> {
 }
 
 pub(super) fn search_field(git: &WorktreeView, repo: &Repository) -> Option<El> {
-    (git.files.root.as_ref() == Some(&repo.root)).then(|| {
+    git.files.open_in(repo).then(|| {
         let mut input = form_field(&git.files.input)
             .key(INPUT)
             .role("searchbox")

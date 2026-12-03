@@ -3467,6 +3467,43 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
         "Compact Git Find should leave room for matches by hiding checkout actions"
     );
     screenshot(rt, &dir.join("command-git-search-125.png"))?;
+    let active_file =
+        |rt: &Runtime<State>| search_highlight(rt, "git-file-search-input", "git-changed-files");
+    ensure!(active_file(rt)?.is_none());
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(!rt.state.review.open && focused(rt, "git-file-search-input"));
+    rt.key(Key::Down.into());
+    step(rt);
+    ensure!(
+        active_file(rt)?.as_deref() == Some("git-change/renamed file.txt"),
+        "Down in an empty Git search should highlight the staged rename"
+    );
+    rt.key(Key::Enter.into());
+    wait(rt, |s| {
+        s.review
+            .file()
+            .is_some_and(|file| file.path == "renamed file.txt" && file.old_path.is_some())
+    })?;
+    tap(rt, "review-back")?;
+    ensure!(
+        active_file(rt)?.as_deref() == Some("git-change/renamed file.txt"),
+        "Back should restore the empty search and the exact staged rename"
+    );
+    rt.key(Key::Down.into());
+    step(rt);
+    ensure!(active_file(rt)?.as_deref() == Some("git-change/unstaged.txt"));
+    rt.key(Key::Enter.into());
+    wait(rt, |s| {
+        s.review
+            .file()
+            .is_some_and(|file| file.path == "unstaged.txt")
+    })?;
+    tap(rt, "review-back")?;
+    ensure!(
+        active_file(rt)?.as_deref() == Some("git-change/unstaged.txt"),
+        "Back should keep the unstaged file active in the empty search"
+    );
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(

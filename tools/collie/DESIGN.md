@@ -33,7 +33,7 @@ Shortcuts opens with search and the key reference. Settings groups size and them
 
 Cycle panes from the surface that owns the focused control. Terminal Find and its match buttons belong to the terminal being searched, including the linked agent and independent tuicr panes. A pane shortcut closes an open terminal Actions menu. Keep the Find query available after focus moves.
 
-In a compact Command inspector, keep the branch visible while Git Find uses the toolbar's space for matches. Returning from a patch restores its search. Show an expanded approval's actions below the request and keep adjacent requests still under hover and focus.
+In a compact Command inspector, keep the branch visible while Git Find uses the toolbar's space for matches. Arrow keys browse visible files even when the field is empty. Return opens the selected change, and Back restores the search and selected file. Show an expanded approval's actions below the request and keep adjacent requests still under hover and focus.
 
 Wait for Rex's catalog before showing an empty workspace. In a terminal-only profile, give the empty terminal one primary action. Open a shell in the only existing space, or create a space when the user needs one. Keep one connection error visible while Rex is offline and preserve cached space positions during recovery.
 

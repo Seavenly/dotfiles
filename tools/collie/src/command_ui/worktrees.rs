@@ -502,6 +502,7 @@ fn file_row(
     open: Option<(&Target, &str)>,
     show_lines: bool,
     highlighted: bool,
+    searching: bool,
 ) -> El {
     let (activity, tone) = match file.kind {
         Kind::Conflict => ("Conflict".to_owned(), theme::ERROR_TEXT),
@@ -568,7 +569,7 @@ fn file_row(
         let path = file.path.clone();
         let diff = file_diff(file);
         card = card
-            .role("button")
+            .role(if searching { "option" } else { "button" })
             .focusable(true)
             .hover(color(theme::SELECTED))
             .on_press_tx(crate::journal::press(
@@ -819,9 +820,10 @@ fn changed_files(repo: &Repository, git: &WorktreeView, target: Option<&Target>)
     if let Some(state) = git.files.message(repo, git.error.is_some()) {
         return label(state).key("git-file-search-status").wrap();
     }
+    let searching = git.files.open_in(repo);
     let mut files = col()
         .key(files::RESULTS)
-        .role("list")
+        .role(if searching { "listbox" } else { "list" })
         .label("Changed files")
         .focus_group()
         .w_full()
@@ -832,6 +834,7 @@ fn changed_files(repo: &Repository, git: &WorktreeView, target: Option<&Target>)
             target.map(|target| (target, repo.root.as_str())),
             git.show_lines,
             git.files.highlighted.as_deref() == Some(file.path.as_str()),
+            searching,
         ));
     }
     let limit = repo.file_matches.unwrap_or(repo.total);
