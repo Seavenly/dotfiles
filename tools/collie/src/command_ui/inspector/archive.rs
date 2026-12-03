@@ -17,7 +17,7 @@ use crate::{
     State,
     command_ui::{navigation, rename},
     theme,
-    ui::{button, chrome_button, color, font, label, relative_age, unix_time, with_availability},
+    ui::{chrome_button, color, font, label, relative_age, unix_time, with_availability},
 };
 
 const SEARCH: &str = "archive-search";
@@ -183,20 +183,21 @@ pub(super) fn has_visible_ages(s: &State) -> bool {
 fn card(s: &State, agent: &Agent, selected: bool, now: u64) -> El {
     let age = agent.archived_at.and_then(|at| relative_age(at, now));
     let mut card = col()
+        .role("listitem")
         .label(format!("{} · {}", agent.title, agent.provider_name()))
         .w_full()
         .gap(6.0)
         .padding(8.0)
         .radius(5.0)
-        .border(
-            1.0,
-            color(if selected {
-                theme::ACCENT
-            } else {
-                theme::BORDER
-            }),
-        )
+        .border(1.0, color(theme::BORDER))
         .fill(color(theme::CHROME))
+        .children(selected.then(|| {
+            el().pin(Some(0.0), Some(8.0), None, Some(8.0))
+                .w(2.0)
+                .radius(1.0)
+                .fill(color(theme::ACCENT))
+                .a11y_hidden()
+        }))
         .child(
             row()
                 .w_full()
@@ -268,6 +269,7 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64) -> El {
                         }
                     },
                 )
+                .press_on_return()
                 .h(24.0),
                 s.hq_worker.is_some()
                     && (history || matches!(s.snapshot.connection, Connection::Online(_))),
@@ -294,6 +296,7 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64) -> El {
                 false,
                 move |s, tx| set_hidden(s, tx, &id, archived_at, !hidden),
             )
+            .press_on_return()
             .help(if hidden {
                 "Show this conversation in Archive and Find"
             } else {
@@ -314,21 +317,25 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64) -> El {
             .w_full()
             .gap(6.0)
             .child(with_availability(
-                button(
+                chrome_button(
                     &format!("agent-resume/{}", agent.id),
                     "Resume",
+                    false,
                     move |s, _| s.resume_agent(&id, archived_at),
                 )
+                .press_on_return()
                 .h(26.0)
                 .px(6.0),
                 online,
             ))
             .child(with_availability(
-                button(
+                chrome_button(
                     &format!("agent-rename/{}", agent.id),
                     "Rename",
+                    false,
                     move |s, tx| rename::agent(s, &name_id, tx),
                 )
+                .press_on_return()
                 .h(26.0)
                 .px(6.0),
                 online,
@@ -342,46 +349,49 @@ pub(super) fn view(s: &State) -> El {
     let cards = rows(s);
     let active = active(s, &cards);
     let mut stack = col().w_full().grow(1.0).min_h(0.0);
-    let mut controls = col().w_full().padding(10.0).gap(7.0).child(
-        text_input(&archive.query, font(12.0, 450.0))
-            .key(SEARCH)
-            .role("searchbox")
-            .label("Search archived agent sessions")
-            .single_line()
-            .w_full()
-            .h(31.0)
-            .px(8.0)
-            .radius(4.0)
-            .fill(color(theme::FIELD))
-            .color(color(theme::TEXT))
-            .placeholder("Search archive…", color(theme::MUTED))
-            .on_edit(|s: &mut State| &mut s.command.inspector.archive.query)
-            .on_input_change(browse_from_top)
-            .on_input_key(input_key),
-    );
+    let mut query = text_input(&archive.query, font(12.0, 450.0))
+        .key(SEARCH)
+        .role("searchbox")
+        .label("Search archived agent sessions")
+        .controls(SCROLL)
+        .single_line()
+        .w_full()
+        .h(31.0)
+        .px(8.0)
+        .radius(4.0)
+        .fill(color(theme::FIELD))
+        .color(color(theme::TEXT))
+        .placeholder("Search archive…", color(theme::MUTED))
+        .on_edit(|s: &mut State| &mut s.command.inspector.archive.query)
+        .on_input_change(browse_from_top)
+        .on_input_key(input_key);
+    if let Some(active) = active {
+        query = query.active_descendant(row_key(&s.archive.agents[cards[active]].id));
+    }
+    let mut controls = col().w_full().padding(10.0).gap(7.0).child(query);
     let mut filters = row().w_full().gap(5.0).items_center();
     for (provider, key, title) in [
         (None, "archive-all", "All"),
         (Some(Provider::Claude), "archive-claude", "Claude"),
         (Some(Provider::Codex), "archive-codex", "Codex"),
     ] {
+        let selected = archive.provider == provider;
         filters = filters.child(
-            button(key, title, move |s, tx| change_provider(s, tx, provider))
-                .press_on_return()
-                .grow(1.0)
-                .h(25.0)
-                .px(6.0)
-                .fill(color(if archive.provider == provider {
-                    theme::SELECTED
-                } else {
-                    theme::CHROME
-                })),
+            chrome_button(key, title, selected, move |s, tx| {
+                change_provider(s, tx, provider)
+            })
+            .press_on_return()
+            .checked(selected)
+            .grow(1.0)
+            .h(25.0)
+            .px(6.0),
         );
     }
     if archive.hidden || s.archive.visible.len() != s.archive.agents.len() {
         filters = filters.child(
             chrome_button("archive-hidden", "Hidden", archive.hidden, toggle_hidden)
                 .press_on_return()
+                .checked(archive.hidden)
                 .h(25.0)
                 .px(6.0)
                 .help(if archive.hidden {
@@ -460,6 +470,8 @@ pub(super) fn view(s: &State) -> El {
     stack.child(
         col()
             .key(SCROLL)
+            .role("list")
+            .label("Archived conversations")
             .grow(1.0)
             .min_h(0.0)
             .w_full()

@@ -13405,13 +13405,22 @@ fn prove_archive(rt: &mut Runtime<State>, dir: &Path, ids: &str) -> Result<()> {
                 rt.find(&format!("agent-resume/{id}")).is_none(),
                 "Codex filter showed a Claude archive"
             );
-            tap(rt, "archive-claude")?;
+            return_on(rt, "archive-claude")?;
             ensure!(
                 rt.find(&format!("archived-wait/{id}")).is_some(),
                 "The archive lost the parked wait"
             );
+            let tree = rt.accessibility_json();
+            let search = accessibility_node(&tree, "archive-search")
+                .context("The archive should expose its search field")?;
+            ensure!(
+                focused(rt, "archive-search")
+                    && search["controls"] == serde_json::json!(["inspector-archive-scroll"])
+                    && search["activeDescendant"] == format!("archive-row/{id}"),
+                "Archive search should stay focused and expose the exact conversation selected by the filter"
+            );
             let visibility = format!("archive-visibility/{id}");
-            tap(rt, &visibility)?;
+            return_on(rt, &visibility)?;
             wait(rt, |s| agent(s).is_some_and(|agent| agent.archive_hidden))?;
             ensure!(
                 rt.find(&format!("agent-resume/{id}")).is_none()
@@ -13433,7 +13442,7 @@ fn prove_archive(rt: &mut Runtime<State>, dir: &Path, ids: &str) -> Result<()> {
                 "The Hidden filter did not show the exact archived conversation"
             );
             screenshot(rt, &dir.join("archived-hidden.png"))?;
-            tap(rt, &visibility)?;
+            return_on(rt, &visibility)?;
             wait(rt, |s| agent(s).is_some_and(|agent| !agent.archive_hidden))?;
             tap(rt, "archive-hidden")?;
             ensure!(
