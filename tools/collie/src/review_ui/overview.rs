@@ -222,8 +222,14 @@ fn review_discussion(
         ),
         DiscussionPane::Inspector(_) => (discussion.threads.len().min(8), 6),
     };
-    let heading = if discussion.older_threads || discussion.open_threads > threads {
-        format!("Open threads · {} of {}", threads, discussion.open_threads)
+    let loaded = discussion.threads.len();
+    let heading = if discussion.older_threads {
+        format!("Open threads · {loaded} loaded")
+    } else if discussion.open_threads > loaded {
+        format!(
+            "Open threads · {loaded} of {} loaded",
+            discussion.open_threads
+        )
     } else {
         format!("Open threads · {}", discussion.open_threads)
     };
@@ -335,6 +341,11 @@ fn discussion_heading(title: &str, pane: DiscussionPane<'_>, extra: usize, threa
     } else {
         format!("Show {extra} more")
     };
+    let detail = if threads {
+        "open threads"
+    } else {
+        "conversation entries"
+    };
     row()
         .min_w(0.0)
         .flex_wrap()
@@ -353,6 +364,7 @@ fn discussion_heading(title: &str, pane: DiscussionPane<'_>, extra: usize, threa
             })
             .h(23.0)
             .px(6.0)
+            .label(format!("{caption} {detail}"))
             .press_on_return()
             .expanded(open),
         )

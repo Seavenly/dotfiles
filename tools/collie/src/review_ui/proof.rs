@@ -2702,16 +2702,26 @@ fn prove_calm_overview(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         .context("Older note")?
         .body
         .clone();
+    let thread_count_visible = |rt: &Runtime<State>| {
+        rt.elements().iter().any(|element| {
+            element.text.as_deref() == Some("Open threads · 8 of 13 loaded")
+                && element.visible[3] > 0.0
+        })
+    };
     ensure!(
         rt.find("review-more-threads").is_some()
             && rt.find("review-more-conversation").is_some()
-            && rt.find(&older_thread).is_none(),
-        "The overview should show the latest discussion without expanding older replies"
+            && rt.find(&older_thread).is_none()
+            && thread_count_visible(rt),
+        "The overview should distinguish loaded threads from total while showing the latest discussion"
     );
     crate::proof::return_on(rt, "review-more-threads")?;
     ensure!(
-        rt.find(&older_thread).is_some(),
-        "Opening more threads through the keyboard should reach the oldest loaded thread"
+        rt.find(&older_thread).is_some()
+            && thread_count_visible(rt)
+            && crate::proof::focused(rt, "review-more-threads")
+            && rt.state.review.selection_key() == Some("sample/beta#3"),
+        "Opening more should show the oldest loaded thread while preserving the heading and focus"
     );
     rt.key(Key::Text(" ".into()).into());
     step(rt);
