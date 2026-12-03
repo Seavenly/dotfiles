@@ -165,7 +165,7 @@ pub(super) fn panel(snapshot: &today::Snapshot, run: &today::BriefRun) -> Option
     let mut lines: Vec<El> = Vec::new();
     if snapshot.day == snapshot.today {
         lines.extend(match run.status {
-            RunStatus::Writing => Some(label("Writing this morning’s brief…")),
+            RunStatus::Writing => Some(label(writing_label(run.ingest))),
             RunStatus::Blocked => Some(warning("The standup agent is waiting on you.")),
             _ => None,
         });
@@ -195,6 +195,15 @@ pub(super) fn panel(snapshot: &today::Snapshot, run: &today::BriefRun) -> Option
         );
     }
     (!lines.is_empty()).then(|| col().w_full().gap(5.0).children(lines))
+}
+
+/// The running brief's status line, which names the notes it ingests first.
+fn writing_label(ingest: u32) -> String {
+    match ingest {
+        0 => "Writing this morning’s brief…".to_owned(),
+        1 => "Ingesting 1 new note, then writing this morning’s brief…".to_owned(),
+        n => format!("Ingesting {n} new notes, then writing this morning’s brief…"),
+    }
 }
 
 /// What `g` does in the Brief, for its key hints: nothing while a brief is being written.

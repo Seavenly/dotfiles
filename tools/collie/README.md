@@ -1791,6 +1791,20 @@ publish from that exact Rex terminal. Publication validates the whole document
 before replacing the day's JSON and sends an in-app notification linking to
 that day. The skill and any data sources it uses are configured locally.
 
+Before it writes the brief, the run ingests the notes that came in since the
+last ingest: every `raw/**/*.md` in the notes directory changed in the last 30
+days that no `wiki/sources` page cites (its `raw_path`), oldest first, through
+the notes repo's auto-ingest workflow in `CLAUDE.md` and its commits. That is
+mostly yesterday's meeting transcripts, so their action items are in
+`wiki/inbox.md` before the brief is gathered. The run is unattended: a source
+the workflow would stop to ask about is left out and named in `sources_note`,
+and older uncited files are left to a hand ingest. Each note gives the run five
+more minutes before it counts as stalled, and the Brief says how many it is
+ingesting. Today's triage slice shows the ranking but waits to be picked until
+that run has saved its brief, failed or stalled, and, with `brief_automatic`,
+on a weekday before 16:00 until the run has started, so the new items rank into
+today's slice rather than tomorrow's. What is handled meanwhile keeps its slot.
+
 PR references open native Review. Press **Return** on a focused Triage link
 to open it. **Back to Today** returns to the brief date and the reference
 that opened Review, including after stepping into Epic and back.

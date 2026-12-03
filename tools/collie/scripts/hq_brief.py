@@ -20,6 +20,11 @@ START = time(7, 30)
 END = time(16)
 RETRY_SECONDS = 60
 TIMEOUT_SECONDS = 45 * 60
+# Each note a run ingests before it writes the brief gives it this much longer.
+INGEST_SECONDS = 5 * 60
+# Raw notes older than this are left to a hand ingest: one nobody ingested for
+# a month was most likely skipped on purpose.
+INGEST_DAYS = 30
 TOKEN = re.compile(r"[0-9a-f]{32}")
 
 
@@ -60,13 +65,15 @@ def migrate(db):
         CREATE TABLE IF NOT EXISTS brief_runs (
             id TEXT PRIMARY KEY, scope TEXT NOT NULL, day TEXT NOT NULL,
             started INTEGER NOT NULL, session TEXT, block TEXT, baseline TEXT,
-            ready INTEGER, error TEXT, UNIQUE(scope, day)
+            ready INTEGER, error TEXT, ingest INTEGER, UNIQUE(scope, day)
         );
         CREATE TABLE IF NOT EXISTS brief_events (
             id TEXT PRIMARY KEY, session TEXT, block TEXT, title TEXT NOT NULL,
             body TEXT NOT NULL, level TEXT NOT NULL, at INTEGER NOT NULL, dismissed INTEGER, day TEXT
         );
     """)
+    if "ingest" not in {row["name"] for row in db.execute("PRAGMA table_info(brief_runs)")}:
+        db.execute("ALTER TABLE brief_runs ADD COLUMN ingest INTEGER")
 
 
 def run(db, scope, day):
@@ -79,6 +86,62 @@ def address(row):
 
 def active(row):
     return row and not (row["ready"] or row["error"])
+
+
+def timeout(row):
+    """How long a run has to save its brief: longer for each note it ingests first."""
+    return TIMEOUT_SECONDS + INGEST_SECONDS * (row["ingest"] or 0)
+
+
+def not_ingested(candidates, sources):
+    """The candidate paths that no source page's text names, in the candidates' order."""
+    return [path for path in candidates if not any(path in text for text in sources)]
+
+
+def pending_ingest(root, now=None):
+    """The raw notes a run ingests before it writes the brief, relative to the notes root.
+
+    Every raw/**/*.md changed in the last INGEST_DAYS that no wiki/sources page
+    cites (its raw_path), oldest first: mostly yesterday's meeting transcripts.
+    An unreadable folder means none, so the brief goes ahead without an ingest.
+    """
+    cutoff = (now or datetime.now()).timestamp() - INGEST_DAYS * 86400
+    found = []
+    try:
+        for folder, _, names in os.walk(root / "raw"):
+            for name in names:
+                path = Path(folder, name)
+                info = path.lstat()
+                if name.endswith(".md") and stat.S_ISREG(info.st_mode) and info.st_mtime >= cutoff:
+                    found.append((info.st_mtime, path.relative_to(root).as_posix()))
+        if not found:
+            return []
+        sources = [page.read_text(errors="replace") for page in sorted((root / "wiki" / "sources").glob("*.md"))
+                   if page.is_file() and not page.is_symlink()]
+    except OSError:
+        return []
+    return not_ingested([path for _, path in sorted(found)], sources)
+
+
+def holds_slice(db, scope, now):
+    """Whether today's triage slice waits to be picked, so what a brief run ingests ranks into it.
+
+    It waits while today's run ingests notes and has neither saved its brief,
+    failed nor run out of time; and, with automatic briefs, on a weekday before
+    16:00 when notes are waiting to be ingested and no run has started yet.
+    """
+    try:
+        config = producer()
+    except (ValueError, OSError):
+        return False
+    if config is None or scope != hq_today.scope_for(config.root):
+        return False
+    day = now.date().isoformat()
+    entry = run(db, scope, day)
+    if entry:
+        return bool(active(entry) and entry["ingest"]) and int(now.timestamp()) - entry["started"] < timeout(entry)
+    return (config.automatic and now.weekday() < 5 and now.time() < END
+            and file_signature(config.root, day) is None and bool(pending_ingest(config.root, now)))
 
 
 def state(db, scope, day):
@@ -104,7 +167,7 @@ def state(db, scope, day):
     blocked = active(entry) and address(entry) and db.execute("""
         SELECT 1 FROM active_questions WHERE session = ? AND block = ? AND resolved IS NULL
     """, (entry["session"], entry["block"])).fetchone()
-    result.update(target=address(entry), status=(
+    result.update(target=address(entry), ingest=entry["ingest"] or 0, status=(
         "ready" if entry["ready"] else "failed" if entry["error"] else "blocked" if blocked else "writing"),
         issue=entry["error"] or issue)
     return result
@@ -124,16 +187,33 @@ def file_signature(root, day):
     return None
 
 
-def prompt(config, day, identifier):
+def ingest_task(paths):
+    """The first step when notes came in since the last ingest.
+
+    What they raise goes into wiki/inbox.md, where triage shows it, so the
+    brief's items leave it out like any other open inbox line.
+    """
+    one = len(paths) == 1
+    listing = "\n".join(f"- {path}" for path in paths)
+    return f"""First, before the brief: {"a note has" if one else f"{len(paths)} notes have"} come in that no source page cites yet. Ingest {"it" if one else "them, oldest first,"} with the auto-ingest workflow in CLAUDE.md (read CLAUDE.md first), committing as it says, so the wiki and wiki/inbox.md are current when you gather the brief:
+{listing}
+This run is unattended. Where CLAUDE.md would have you stop and ask me (a source you are unsure is in scope), leave that source out, carry on with the rest and name it in sources_note; give the workflow's report in chat without waiting for me. Then write the brief. Its did rows cover these meetings too, through their source pages.
+
+"""
+
+
+def prompt(config, day, identifier, ingest=()):
     brief = config.root / "briefs" / (day + ".json")
     extra = " Use a 72-hour look-back on Monday." if hq_today.make_date(day).weekday() == 0 else ""
-    return f"""Write my standup brief for {day} in the Rex host's local timezone.{extra}
+    first = ingest_task(ingest) if ingest else ""
+    beyond = " beyond the ingest above" if ingest else ""
+    return f"""{first}Write my standup brief for {day} in the Rex host's local timezone.{extra}
 Follow the instructions in {config.skill} for gathering and synthesis. Its chat-only output rule is overridden for this one brief.
 
 Write version 1 JSON. Run `collie-hq brief-example --date {day}` for a valid example and the required fields. The window and generated_at need timezone offsets.
 Use did for work themes, one row per theme with a two-to-six-word title and concise plain sentences. Put calendar events with offset times in outlook.meetings and other next steps in outlook.next. Put action items in items with a mine, waiting or fyi tag and a source, excluding items already in wiki/inbox.md and PRs only awaiting my review. Use sources_note to mention unavailable sources.
 Rows and items have a refs array, empty when no evidence link is available. A session ref has kind, label, full lowercase session_id and optional session_name. A PR ref has kind pr, label, repo, number and optional url. A Jira ref has kind jira, label, key and url. Use kind slack, meeting, doc or url with a label and HTTP(S) URL. A meeting has title, at and optional note and url.
-Write a private temporary file outside the notes repository. Run `collie-hq check-brief --date {day} FILE` and fix any errors. Then run `collie-hq publish-brief --run {identifier} FILE` once to save it atomically to {brief}. Do not change any other notes files, commit the brief, or send it anywhere. After publication, say it is saved."""
+Write a private temporary file outside the notes repository. Run `collie-hq check-brief --date {day} FILE` and fix any errors. Then run `collie-hq publish-brief --run {identifier} FILE` once to save it atomically to {brief}. Do not change any other notes files{beyond}, commit the brief, or send it anywhere. After publication, say it is saved."""
 
 
 def event(db, now, title, body, *, target=None, level="info", day=None):
@@ -169,7 +249,7 @@ def publish(db, config, identifier, sender, file):
     db.execute("BEGIN IMMEDIATE")
     entry = db.execute("SELECT * FROM brief_runs WHERE id = ?", (identifier,)).fetchone()
     if (entry is None or address(entry) != sender or not active(entry)
-            or int(datetime.now().timestamp()) - entry["started"] >= TIMEOUT_SECONDS):
+            or int(datetime.now().timestamp()) - entry["started"] >= timeout(entry)):
         raise ValueError("The brief run is no longer active in this terminal.")
     write_document(config.root, entry["day"], document)
     mark_ready(db, identifier, entry["day"], int(datetime.now().timestamp()))
@@ -221,6 +301,7 @@ class Service:
                 return address(prior)
         # A launch should never provision an unconfigured notes folder.
         hq_today.read_inbox(config.root)
+        ingest = pending_ingest(config.root, now)
         identifier = uuid4().hex
         with self.open_db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -236,10 +317,11 @@ class Service:
                 ORDER BY started DESC LIMIT 1
             """, (scope,)).fetchone()
             db.execute("""
-                INSERT INTO brief_runs (id, scope, day, started, baseline) VALUES (?, ?, ?, ?, ?)
+                INSERT INTO brief_runs (id, scope, day, started, baseline, ingest) VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT (scope, day) DO UPDATE SET id = excluded.id, started = excluded.started,
-                    baseline = excluded.baseline, session = NULL, block = NULL, ready = NULL, error = NULL
-            """, (identifier, scope, day, started, baseline))
+                    baseline = excluded.baseline, ingest = excluded.ingest,
+                    session = NULL, block = NULL, ready = NULL, error = NULL
+            """, (identifier, scope, day, started, baseline, len(ingest)))
             db.execute("DELETE FROM brief_runs WHERE scope = ? AND day < ?",
                        (scope, (now.date() - timedelta(days=60)).isoformat()))
         try:
@@ -249,7 +331,7 @@ class Service:
                 session = None
             target = self.launch_agent({
                 "provider": config.provider, "title": "standup", "cwd": str(config.root),
-                "session": session, "workspace_label": "notes", "prompt": prompt(config, day, identifier),
+                "session": session, "workspace_label": "notes", "prompt": prompt(config, day, identifier, ingest),
             })
         except (OSError, ValueError) as error:
             with self.open_db() as db:
@@ -292,8 +374,8 @@ class Service:
         elapsed = now - entry["started"]
         target = address(entry)
         failure = None
-        if elapsed >= TIMEOUT_SECONDS:
-            failure = "The standup agent did not save a brief within 45 minutes."
+        if elapsed >= timeout(entry):
+            failure = f"The standup agent did not save a brief within {timeout(entry) // 60} minutes."
         elif not target and elapsed >= RETRY_SECONDS:
             failure = "Rex did not report the standup terminal after launch."
         elif target and elapsed >= RETRY_SECONDS:

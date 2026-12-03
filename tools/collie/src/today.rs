@@ -49,6 +49,9 @@ pub struct BriefRun {
     pub status: RunStatus,
     pub issue: Option<String>,
     pub target: Option<Target>,
+    /// How many new notes the run ingests before it writes the brief.
+    #[serde(default)]
+    pub ingest: u32,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]

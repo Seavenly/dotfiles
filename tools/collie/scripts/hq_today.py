@@ -864,8 +864,13 @@ def todays_triage(db, scope, today, inbox, brief, issue, now, *, pending=None, b
     available = set(inbox) - snoozed - acts.keys() - kept
     fyi_keys = {key for key, item in inbox.items() if item.tag == "fyi"}
     actionable = available - fyi_keys
-    slots = json.loads(stored["slots"]) if stored else []
+    # Before the slice is picked, what was handled today keeps its slot.
+    brief_ids = {item["id"] for item in brief}
+    slots = json.loads(stored["slots"]) if stored else [key for key in acts if key not in brief_ids]
     cap = stored["cap"] if stored else MAX_TRIAGE
+    # While the morning brief run ingests new notes, show the ranking but pick the
+    # slice only once it is done, so the action items it adds rank into today's.
+    hold = stored is None and slice_waits(db, scope, now)
     if issue is None and pending is None:
         # External edits free slots. Choices made in Today keep their slots until tomorrow.
         reserved = [key for key in slots if key in acts or key in snoozed
@@ -873,7 +878,7 @@ def todays_triage(db, scope, today, inbox, brief, issue, now, *, pending=None, b
         candidates = ranked_slice((inbox[key] for key in actionable - set(reserved)),
                                   today, max(0, cap - len(reserved)))
         active = reserved + candidates
-        if stored is None or active != slots or cap != len(active):
+        if not hold and (stored is None or active != slots or cap != len(active)):
             db.execute("""
                 INSERT INTO today_days VALUES (?, ?, ?, ?) ON CONFLICT(root, day) DO UPDATE SET
                     slots = excluded.slots, cap = excluded.cap
@@ -898,6 +903,12 @@ def todays_triage(db, scope, today, inbox, brief, issue, now, *, pending=None, b
         "handled": len(acts), "had_items": bool(slots or brief or acts), "issue": issue,
         "undo": undo, "history": history,
     }
+
+
+def slice_waits(db, scope, now):
+    # hq_brief imports this module, so it is imported where it is needed.
+    import hq_brief
+    return hq_brief.holds_slice(db, scope, datetime.fromtimestamp(now))
 
 
 def validate_decision(scope, day, action):

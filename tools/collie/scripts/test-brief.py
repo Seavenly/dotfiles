@@ -37,7 +37,8 @@ def fixture(root, automatic):
     options = {"notes_root": str(notes), "brief_provider": "codex",
                "brief_skill": "skills/standup/SKILL.md", "brief_automatic": automatic}
     (config / "today.json").write_text(json.dumps(options))
-    return notes, config.parent
+    # HQ resolves the notes root (macOS's /var is /private/var), and scopes hash that path.
+    return notes.resolve(), config.parent
 
 
 def target():
@@ -142,7 +143,62 @@ def checks(root):
         rejects(lambda: service.request(other_scope, start), "one minute")
         assert len(launched) == 2
         assert (notes / "wiki" / "inbox.md").read_text() == "## Open\n"
+        assert all("First, before the brief" not in data["prompt"] and "beyond the ingest" not in data["prompt"]
+                   for data, _ in launched), "a run with nothing to ingest was told to ingest"
+        ingest_checks(root, service, open_db, launched)
     print("PASS automatic time bounds, file and inbox gates, durable concurrent claim, strict validation and scoped publication")
+
+
+def ingest_checks(root, service, open_db, launched):
+    notes, config = fixture(root / "ingest", True)
+    os.environ["XDG_CONFIG_HOME"] = str(config)
+    scope = hq_today.scope_for(notes)
+    clock = datetime.fromisoformat("2026-12-03T08:00")  # a Thursday
+    day = clock.date().isoformat()
+
+    def note(relative, days_ago, text="Transcript.\n"):
+        path = notes / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        stamp = clock.timestamp() - days_ago * 86400
+        os.utime(path, (stamp, stamp))
+
+    note("raw/meetings/2026-12-02_1030.md", 1)
+    note("raw/meetings/2026-12-01_0900.md", 2)
+    note("raw/meetings/2026-11-20_1000.md", 13)
+    note("raw/notes/2026-10-01 Old thought.md", 63)
+    note("raw/meetings/2026-12-02_1100.txt", 1)
+    note("wiki/sources/2026-11-20 Meeting.md", 12, "---\nraw_path: raw/meetings/2026-11-20_1000.md\n---\n")
+    expected = ["raw/meetings/2026-12-01_0900.md", "raw/meetings/2026-12-02_1030.md"]
+    assert hq_brief.pending_ingest(notes, clock) == expected, hq_brief.pending_ingest(notes, clock)
+    assert hq_brief.pending_ingest(root / "missing", clock) == []
+
+    with open_db() as db:
+        assert hq_brief.holds_slice(db, scope, clock), "the slice did not wait for a due run with notes to ingest"
+        assert not hq_brief.holds_slice(db, scope, clock.replace(hour=16)), "the slice waited after the window"
+        assert not hq_brief.holds_slice(db, "another-scope", clock)
+
+    service.request(scope, clock)
+    data = launched[-1][0]
+    text = data["prompt"]
+    assert text.startswith("First, before the brief: 2 notes have come in"), text[:120]
+    assert text.index(expected[0]) < text.index(expected[1]) < text.index("Write my standup brief")
+    assert "auto-ingest workflow in CLAUDE.md" in text and "beyond the ingest above" in text
+    assert "2026-11-20_1000" not in text and "Old thought" not in text
+    with open_db() as db:
+        entry = hq_brief.run(db, scope, day)
+        assert entry["ingest"] == 2 and hq_brief.timeout(entry) == 55 * 60
+        assert hq_brief.state(db, scope, day)["ingest"] == 2
+        assert hq_brief.holds_slice(db, scope, clock.replace(minute=30)), "the slice did not wait for the ingest"
+    # Past the plain deadline, observe asks Rex whether the terminal is still there.
+    with patch.object(service, "terminal_failure", return_value=None):
+        service.observe(entry, hq_brief.producer(), entry["started"] + 50 * 60)
+    with open_db() as db:
+        assert hq_brief.run(db, scope, day)["error"] is None, "an ingesting run timed out at the plain deadline"
+    service.observe(entry, hq_brief.producer(), entry["started"] + 55 * 60)
+    with open_db() as db:
+        assert hq_brief.run(db, scope, day)["error"] == "The standup agent did not save a brief within 55 minutes."
+        assert not hq_brief.holds_slice(db, scope, clock.replace(hour=9)), "the slice kept waiting for a failed run"
 
 
 def wait_for(check, seconds=10):

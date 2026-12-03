@@ -4,7 +4,7 @@ import sqlite3
 
 
 # Increment when adding a table, index, column or data migration.
-VERSION = 7
+VERSION = 8
 
 
 def apply(db, script):

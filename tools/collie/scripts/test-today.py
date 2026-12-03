@@ -17,6 +17,7 @@ import time
 from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
+from unittest.mock import patch
 from uuid import uuid4
 
 import hq_today
@@ -1528,6 +1529,32 @@ def verify_action_history():
     print("PASS recent Today actions are bounded, expired tokens cannot undo, and other inboxes stay isolated")
 
 
+def verify_slice_waits_for_ingest():
+    day = date(2026, 12, 3)
+    now = int(datetime(2026, 12, 3, 8).timestamp())
+
+    def inbox(*titles):
+        return hq_today.parse_inbox(["## Open", *(f"- [ ] {day} #mine **{title}** - [[Source]]" for title in titles)])
+
+    with sqlite3.connect(":memory:") as db, patch.object(hq_today, "slice_waits", return_value=True):
+        db.row_factory = sqlite3.Row
+        hq_today.migrate(db)
+        before = inbox("Old task", "Handled while waiting")
+        waiting = hq_today.todays_triage(db, "notes-a", day, before, [], None, now)
+        assert [item["title"] for item in waiting["items"]] == ["Old task", "Handled while waiting"]
+        assert db.execute("SELECT count(*) FROM today_days").fetchone()[0] == 0, "picked the slice while ingesting"
+        handled = next(key for key, item in before.items() if item.title == "Handled while waiting")
+        db.execute("INSERT INTO today_actions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                   ("notes-a", str(day), handled, "done", "Handled while waiting", None, "token", now))
+        hq_today.slice_waits.return_value = False
+        after = inbox("Old task", "From yesterday's meeting")
+        picked = hq_today.todays_triage(db, "notes-a", day, after, [], None, now)
+        assert [item["title"] for item in picked["items"]] == ["Old task", "From yesterday's meeting"]
+        slots = json.loads(db.execute("SELECT slots FROM today_days").fetchone()["slots"])
+        assert handled in slots and len(slots) == 3, slots
+    print("PASS today's slice waits for an ingesting brief run, then takes its new items and keeps handled slots")
+
+
 def verify_inbox_splices():
     day = date(2026, 11, 24)
     text = ("## Open\r\n\r\n- [ ] 2026-11-16 #waiting Ask ops about DNS\r\n"
@@ -1561,6 +1588,7 @@ def verify_inbox_splices():
 
 if __name__ == "__main__":
     verify_action_history()
+    verify_slice_waits_for_ingest()
     verify_inbox_splices()
     binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
     artifacts = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else Path("artifacts/today")
