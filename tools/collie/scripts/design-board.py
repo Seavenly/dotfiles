@@ -148,6 +148,7 @@ h2 { font-size: 21px; margin: 0 0 8px; }
 h3 { font-size: 15px; margin: 0 0 6px; }
 p { margin: 0; }
 header p, .description, figcaption { color: var(--soft); }
+footer { padding: 8px 0; color: var(--soft); font-size: 13px; }
 nav { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 13px; }
 a, summary { color: inherit; text-underline-offset: 3px; }
 nav a { padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; text-decoration: none; }
@@ -225,7 +226,7 @@ def render(captures, theme_source, revision, components=SECTIONS,
 <main>
 <header>
 <h1>{escape(title)}</h1>
-<p>Components from {escape(revision)}, rendered in Rune with fixture data. Tap a wide capture to zoom, then swipe to explore.</p>
+<p>Tap a wide capture to zoom. Swipe sideways to explore.</p>
 <nav aria-label="Workspaces and components">{"".join(nav)}</nav>
 </header>
 {"".join(sections)}
@@ -234,6 +235,7 @@ def render(captures, theme_source, revision, components=SECTIONS,
 <p class="description">Rosé Pine Moon chrome. Terminal programs and report content have their own colors.</p>
 <ul class="swatches">{swatches(palette_values(theme_source))}</ul>
 </section>
+<footer>Rune captures from {escape(revision)} using fixture data.</footer>
 </main>
 {CAPTURE_SCRIPT}
 </html>
@@ -406,9 +408,6 @@ def render_themes(captures, theme_source, revision):
         palette = picture(palette_source, "Theme choices in the command palette", "558:228:401:69")
     active_theme = ",\n".join(f"#pick-{key}:checked ~ .theme-panels #theme-{key}"
                               for key, _, _ in THEMES)
-    overview = "Compare the same Review queue, selection and overview in four built-in themes."
-    if show_command:
-        overview += " Expand Command approval to see the same agent request in each palette."
     return f"""<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -420,9 +419,10 @@ def render_themes(captures, theme_source, revision):
 @media (max-width:540px) {{ .theme-picker {{ grid-template-columns:repeat(2,minmax(0,1fr)); }} }}
 .theme-input + label {{ display:flex; justify-content:center; align-items:center; min-height:42px;
                         padding:6px 9px; border:1px solid var(--line); border-radius:6px;
-                        cursor:pointer; font-size:14px; }}
+                        cursor:pointer; font-size:14px; -webkit-tap-highlight-color:transparent; }}
 .theme-input:focus-visible + label {{ outline:2px solid var(--primary, #7a66c4); outline-offset:2px; }}
-.theme-input:checked + label {{ border-color:currentColor; font-weight:650; }}
+.theme-input:checked + label {{ border-color:currentColor; font-weight:650;
+                               background:color-mix(in srgb, var(--ink) 7%, transparent); }}
 .theme-panels {{ grid-column:1 / -1; margin-top:6px; }}
 .theme-panels section {{ display:none; }}
 {active_theme} {{ display:block; }}
@@ -433,7 +433,7 @@ def render_themes(captures, theme_source, revision):
 <main>
 <header>
 <h1>Collie theme comparison</h1>
-<p>{overview} Rendered in Rune from {escape(revision)}. Tap a wide capture to zoom, then swipe to explore.</p>
+<p>Compare the same Review in four themes. Tap a wide capture to zoom.</p>
 </header>
 <div class="theme-picker" role="group" aria-label="Theme">
 {"".join(choices)}
@@ -444,6 +444,7 @@ def render_themes(captures, theme_source, revision):
 <p>Open <strong>Theme</strong> in Shortcuts Settings, or search for <strong>interface theme</strong> in the command palette.</p>
 {palette}
 </section>
+<footer>Rune captures from {escape(revision)} using fixture data.</footer>
 </main>
 {CAPTURE_SCRIPT}
 </html>
