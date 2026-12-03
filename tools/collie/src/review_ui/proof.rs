@@ -12870,6 +12870,18 @@ fn prove_question_pane(rt: &mut Runtime<State>, dir: &Path, question: &str) -> R
     };
     let full = width(rt)?;
     ensure!(rt.find("review-agent-questions").is_some());
+    let check_question_label = |rt: &Runtime<State>| -> Result<()> {
+        ensure!(
+            rt.elements().iter().any(|node| {
+                node.path.contains(super::agent::QUESTIONS_TOGGLE)
+                    && node.text.as_deref() == Some("Questions 1")
+                    && node.visible[2] >= 56.0
+            }),
+            "The companion bar should name Questions in the supported laptop layout"
+        );
+        Ok(())
+    };
+    check_question_label(rt)?;
     screenshot(rt, &dir.join("questions-visible.png"))?;
     crate::proof::return_on(rt, "review-agent-questions-toggle")?;
     step(rt);
@@ -12923,6 +12935,7 @@ fn prove_question_pane(rt: &mut Runtime<State>, dir: &Path, question: &str) -> R
         "Cycling out of Questions should go to the visible queue without focusing the terminal"
     );
     tap(rt, "review-queue-toggle")?;
+    check_question_label(rt)?;
     rt.update(|_, tx| tx.focus(list, true));
     step(rt);
     rt.key(cycle);

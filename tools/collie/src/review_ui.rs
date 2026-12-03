@@ -3458,7 +3458,7 @@ fn agents(s: &State) -> El {
                 narrow_header,
             ))
             .children(if native_patch {
-                questions::toggle(s, compact || narrow_header)
+                questions::toggle(s, narrow_header)
             } else {
                 None
             })
