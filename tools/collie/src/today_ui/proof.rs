@@ -2126,8 +2126,51 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         slow_read(rt, Path::new(&marker), &days[2])?;
     }
 
-    scroll_tap(rt, &format!("triage/{item}"))?;
-    let key = format!("triage/{item}/updates");
+    let original_viewport = rt.window_viewport();
+    crate::proof::laptop_scale(rt, true);
+    let item_row = format!("triage/{item}");
+    scroll_tap(rt, &item_row)?;
+    let key = format!("{item_row}/updates");
+    let toggle = format!("{item_row}/update-history");
+    let preview = format!("{item_row}/update-preview");
+    screenshot(rt, &dir.join("today-update-preview-125.png"))?;
+    let elements = rt.elements();
+    let preview_node = elements
+        .iter()
+        .find(|node| node.key.as_deref() == Some(&preview));
+    ensure!(
+        rt.find(&key).is_none()
+            && preview_node.is_some_and(|node| {
+                node.text
+                    .as_deref()
+                    .is_some_and(|text| text.starts_with("History update 8"))
+                    && node.visible[3] >= 15.0
+            }),
+        "The collapsed history should show the latest update in the selected row. Selected {:?}, preview {:?}",
+        rt.state.today.selected,
+        preview_node.map(|node| (&node.text, node.rect, node.visible))
+    );
+    let selected = elements
+        .iter()
+        .find(|node| node.key.as_deref() == Some(&item_row))
+        .context("The expanded item should remain in the Triage list")?;
+    ensure!(
+        rt.state.today.visible_items().into_iter().any(|candidate| {
+            let row = format!("triage/{}", candidate.id);
+            candidate.id != item
+                && elements.iter().any(|node| {
+                    node.key.as_deref() == Some(&row)
+                        && node.rect[1] > selected.rect[1]
+                        && node.visible[3] >= node.rect[3] - 1.0
+                        && node.rect[3] > 0.0
+                })
+        }),
+        "The latest update should leave room for a following item at 125%"
+    );
+    crate::proof::laptop_scale(rt, false);
+    rt.set_viewport(original_viewport, 1.0);
+    step(rt);
+    crate::proof::return_on(rt, &toggle)?;
     let updates = rt
         .elements()
         .into_iter()
@@ -2157,7 +2200,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
     step(rt);
     ensure!(
         last_update_shown(rt),
-        "Scrolling within the row should reach the oldest hidden update"
+        "Scrolling within the expanded row should reach its last update"
     );
     screenshot(rt, &dir.join("today-triage-detail.png"))?;
     rt.update(|_, tx| tx.focus(&key, true));
@@ -2171,6 +2214,25 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         "Paging update history should scroll without rebuilding Today ({} view commits, last update visible: {})",
         rt.stats.commits.saturating_sub(commits),
         last_update_shown(rt)
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.find(&key).is_none()
+            && rt.find(&preview).is_some()
+            && crate::proof::focused(rt, &toggle),
+        "Escape should close update history and focus its disclosure"
+    );
+    crate::proof::return_on(rt, &toggle)?;
+    ensure!(
+        rt.find(&key).is_some() && crate::proof::focused(rt, &toggle),
+        "The update disclosure should keep focus while opening history"
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.find(&key).is_none() && crate::proof::focused(rt, &toggle),
+        "Escape on the update disclosure should close the history in place"
     );
     let terminal = rt.state.snapshot.selected.clone();
     let draft_item = rt

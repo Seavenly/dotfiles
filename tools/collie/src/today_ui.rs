@@ -26,6 +26,7 @@ const LIMITS: Limits = Limits {
 };
 const BRIEF_MIN_HEIGHT: u16 = 120;
 const TRIAGE_MIN_HEIGHT: u16 = 160;
+const TRIAGE_DEFAULT_ROOM: u16 = 332;
 const SKIM: &str = "today-skim";
 
 #[derive(PartialEq, Eq)]
@@ -50,6 +51,7 @@ pub(super) struct Today {
     triage_size: PaneSize,
     request: u64,
     selected: Option<String>,
+    updates_open: Option<String>,
     show_skim: bool,
     show_history: bool,
     source_request: u64,
@@ -290,6 +292,7 @@ impl State {
                     if self.today.snapshot.as_ref().map(|old| &old.scope) != Some(&snapshot.scope) {
                         self.today.source = None;
                         self.today.show_history = false;
+                        self.today.updates_open = None;
                         self.today.editing = None;
                         self.today.terminal_focus = None;
                         self.today.undo_offer = None;
@@ -1253,6 +1256,23 @@ fn inbox_excerpt(context: &today::InboxContext) -> El {
         }))
 }
 
+fn item_metadata(item: &Item, inbox_context: bool) -> String {
+    let mut metadata = Vec::new();
+    if !item.source.is_empty() {
+        metadata.push(format!("From {}", item.source));
+    }
+    if let Some(raised) = &item.raised {
+        metadata.push(format!("Raised {raised}"));
+    }
+    if let Some(due) = &item.due {
+        metadata.push(format!("Due {due}"));
+    }
+    if let Some(line) = item.line.filter(|_| !inbox_context) {
+        metadata.push(format!("Line {line}"));
+    }
+    metadata.join(" · ")
+}
+
 fn triage_item(s: &State, item: &Item) -> El {
     let saving = s
         .today
@@ -1262,12 +1282,25 @@ fn triage_item(s: &State, item: &Item) -> El {
         == Some(&item.id);
     let id = item.id.clone();
     let expanded = s.today.selected.as_ref() == Some(&id);
+    let compact = rail_width(s) <= 410.0;
+    let inbox_context = s
+        .today
+        .snapshot
+        .as_ref()
+        .is_some_and(|snapshot| snapshot.inbox_context);
+    let metadata = expanded
+        .then(|| item_metadata(item, inbox_context))
+        .filter(|metadata| !metadata.is_empty());
     let key = format!("triage/{id}");
-    let accessible_title = if item.reason.is_empty() {
+    let mut accessible_title = if item.reason.is_empty() {
         item.title.clone()
     } else {
         format!("{}, {}", item.title, item.reason)
     };
+    if compact && let Some(metadata) = &metadata {
+        accessible_title.push_str(", ");
+        accessible_title.push_str(metadata);
+    }
     let title = text(&item.title)
         .key(format!("{key}/title"))
         .grow(1.0)
@@ -1309,7 +1342,12 @@ fn triage_item(s: &State, item: &Item) -> El {
                 })),
         )
         .child(if expanded {
-            title.wrap()
+            let title = title.wrap();
+            if compact && let Some(metadata) = &metadata {
+                title.help(metadata)
+            } else {
+                title
+            }
         } else {
             title.truncate().help_when_truncated(&item.title)
         });
@@ -1354,60 +1392,25 @@ fn triage_item(s: &State, item: &Item) -> El {
                 .radius(1.0)
                 .fill(color(theme::ACCENT)),
         );
-        let mut details = col().w_full().gap(6.0).pl(62.0).pr(9.0).pb(8.0);
+        let mut details = col().w_full().gap(4.0).px(8.0).pb(6.0);
         if !item.text.is_empty() {
             details = details.child(copy(&item.text).color(color(theme::MUTED)).max_lines(4));
         }
-        let mut metadata = Vec::new();
-        if !item.source.is_empty() {
-            metadata.push(format!("From {}", item.source));
-        }
-        if let Some(raised) = &item.raised {
-            metadata.push(format!("Raised {raised}"));
-        }
-        if let Some(due) = &item.due {
-            metadata.push(format!("Due {due}"));
-        }
-        if let Some(latest) = item.updates.iter().map(|entry| entry.date.as_str()).max()
-            && Some(latest) != item.raised.as_deref()
-        {
-            metadata.push(format!("Updated {latest}"));
-        }
-        let inbox_context = s
-            .today
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.inbox_context);
-        if let Some(line) = item.line.filter(|_| !inbox_context) {
-            metadata.push(format!("Line {line}"));
-        }
-        let mut source = row().w_full().gap(8.0).items_center();
-        if !metadata.is_empty() {
-            source = source.child(
-                label(metadata.join(" · "))
-                    .font(font(11.0, 500.0))
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .wrap(),
-            );
-        }
-        if let Some(line) = item.line.filter(|_| inbox_context) {
+        let source_line = item.line.filter(|_| inbox_context).map(|line| {
             let id = item.id.clone();
-            source = source.child(
-                chrome_button(
-                    &format!("{key}/inbox-line"),
-                    &format!("Line {line}"),
-                    false,
-                    move |s, tx| {
-                        s.today.open_source(id.clone(), SourceKind::InboxLine, tx);
-                    },
-                )
-                .h(22.0)
-                .press_on_return()
-                .help("Read this line in its original inbox context")
-                .disabled(s.today.worker.is_none()),
-            );
-        }
+            chrome_button(
+                &format!("{key}/inbox-line"),
+                &format!("Line {line}"),
+                false,
+                move |s, tx| {
+                    s.today.open_source(id.clone(), SourceKind::InboxLine, tx);
+                },
+            )
+            .h(22.0)
+            .press_on_return()
+            .help("Read this line in its original inbox context")
+            .disabled(s.today.worker.is_none())
+        });
         let mut actions = row().w_full().flex_wrap().gap(5.0);
         let can_commit = s
             .today
@@ -1484,18 +1487,106 @@ fn triage_item(s: &State, item: &Item) -> El {
                 .disabled(s.hq_worker.is_none()),
             );
         }
+        let source = if compact {
+            actions = actions.children(source_line);
+            None
+        } else if metadata.is_some() || source_line.is_some() {
+            Some(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .items_center()
+                    .children(metadata.map(|metadata| {
+                        label(&metadata)
+                            .font(font(11.0, 500.0))
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate()
+                            .help_when_truncated(metadata)
+                    }))
+                    .children(source_line),
+            )
+        } else {
+            None
+        };
         card = card.child(
             details
                 .child(actions)
-                .children((!item.updates.is_empty()).then(|| item_updates(&key, &item.updates)))
-                .children(
-                    (!metadata.is_empty() || (inbox_context && item.line.is_some()))
-                        .then_some(source),
-                )
+                .children(update_history(s, item, &key))
+                .children(source)
                 .children(refs(s, &key, &item.refs)),
         );
     }
     card
+}
+
+fn update_history(s: &State, item: &today::Item, key: &str) -> Option<El> {
+    let updates = &item.updates;
+    let latest = updates.iter().max_by(|a, b| a.date.cmp(&b.date))?;
+    let id = item.id.clone();
+    let open = s.today.updates_open.as_ref() == Some(&id);
+    let toggle = format!("{key}/update-history");
+    let title = if open {
+        "Hide updates".into()
+    } else if updates.len() == 1 {
+        "Read update".into()
+    } else {
+        format!("{} updates", updates.len())
+    };
+    let control = chrome_button(&toggle, &title, false, move |s, tx| {
+        if s.today.selected.as_ref() == Some(&id) {
+            s.today.updates_open = (!open).then(|| id.clone());
+            let control = format!("triage/{id}/update-history");
+            tx.focus_when_shown(&control, tx.by_keys());
+            tx.scroll_into_view_in("today-triage-scroll", &control);
+        }
+    })
+    .press_on_return()
+    .expanded(open)
+    .controls(format!("{key}/updates"))
+    .help(if open {
+        "Show the latest update"
+    } else {
+        "Show the full update history"
+    })
+    .h(24.0)
+    .px(6.0);
+    let summary = if open {
+        row().w_full().child(el().grow(1.0))
+    } else {
+        update_row(latest, Some(format!("{key}/update-preview")))
+    };
+    Some(
+        col()
+            .w_full()
+            .gap(3.0)
+            .child(summary.items_start().child(control))
+            .children(open.then(|| item_updates(key, updates))),
+    )
+}
+
+fn update_row(update: &today::NoteUpdate, preview: Option<String>) -> El {
+    let body = if update.text.is_empty() {
+        "(no text)"
+    } else {
+        &update.text
+    };
+    let content = copy(body).grow(1.0).min_w(0.0);
+    let content = if let Some(key) = preview {
+        content.key(key).max_lines(2).help_when_truncated(body)
+    } else {
+        content
+    };
+    row()
+        .w_full()
+        .gap(8.0)
+        .child(
+            label(&update.date)
+                .font(font(10.5, 500.0).mono())
+                .w(70.0)
+                .truncate(),
+        )
+        .child(content)
 }
 
 fn item_updates(key: &str, updates: &[today::NoteUpdate]) -> El {
@@ -1503,23 +1594,7 @@ fn item_updates(key: &str, updates: &[today::NoteUpdate]) -> El {
     let details = col()
         .w_full()
         .gap(5.0)
-        .children(updates.iter().map(|update| {
-            let body = if update.text.is_empty() {
-                "(no text)"
-            } else {
-                &update.text
-            };
-            row()
-                .w_full()
-                .gap(8.0)
-                .child(
-                    label(&update.date)
-                        .font(font(10.5, 500.0).mono())
-                        .w(70.0)
-                        .truncate(),
-                )
-                .child(copy(body).grow(1.0).min_w(0.0))
-        }));
+        .children(updates.iter().map(|update| update_row(update, None)));
     col()
         .key(&key)
         .label("Inbox update history")
@@ -1559,7 +1634,23 @@ fn triage_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if event.key == Key::Escape {
-        tx.focus("terminal", false);
+        let history = tx
+            .focused()
+            .and_then(|focus| focus.strip_prefix("triage/")?.split_once('/'))
+            .filter(|(id, key)| {
+                matches!(*key, "updates" | "update-history")
+                    && s.today.updates_open.as_deref() == Some(*id)
+            });
+        if let Some((id, _)) = history {
+            if !tx.key_repeat() {
+                let toggle = format!("triage/{id}/update-history");
+                s.today.updates_open = None;
+                tx.focus_when_shown(&toggle, true);
+                tx.scroll_into_view_in("today-triage-scroll", &toggle);
+            }
+        } else if !tx.key_repeat() {
+            tx.focus("terminal", false);
+        }
         return true;
     }
     if event.key == Key::Enter && tx.focused() == Some(SKIM) {
@@ -1976,16 +2067,18 @@ fn resize_handle() -> El {
 }
 
 fn triage_limits(s: &State) -> Limits {
-    let half = s
+    let available = s
         .today
         .triage_size
         .viewport()
         .unwrap_or(760)
-        .saturating_sub(pane_resize::DIVIDER_THICKNESS)
-        .div_ceil(2);
+        .saturating_sub(pane_resize::DIVIDER_THICKNESS);
+    let default = available
+        .div_ceil(2)
+        .max(TRIAGE_DEFAULT_ROOM.min(available.saturating_sub(BRIEF_MIN_HEIGHT)));
     Limits {
         edge: Edge::Top,
-        default: half,
+        default,
         min: TRIAGE_MIN_HEIGHT,
         max: u16::MAX,
         content_min: BRIEF_MIN_HEIGHT,
