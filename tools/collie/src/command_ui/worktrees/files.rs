@@ -85,7 +85,8 @@ fn close(s: &mut State, tx: &mut Tx) {
     files.root = None;
     files.highlighted = None;
     files.review_visit = None;
-    tx.focus_when_shown(OPEN, false);
+    tx.focus_when_shown(OPEN, tx.by_keys());
+    tx.scroll_into_view_in(SCROLL, OPEN);
 }
 
 pub(super) fn open_file(
@@ -231,7 +232,10 @@ pub(super) fn open_button(git: &WorktreeView, repo: &Repository) -> Option<El> {
             files.input = TextEdit::new("");
             files.highlighted = None;
             files.review_visit = None;
-            tx.focus_when_shown(INPUT, false);
+            if crate::command_ui::pane_sizes::compact_tools(s) {
+                tx.scroll_to_instant(SCROLL, 0.0, 0.0);
+            }
+            tx.focus_when_shown(INPUT, tx.by_keys());
         })
         .label("Find changed files")
         .help("Filter by file path or name")

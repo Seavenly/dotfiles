@@ -614,6 +614,25 @@ fn repository(repo: &Repository, s: &State) -> El {
     } else {
         "Branch unavailable"
     });
+    let search = files::search_field(git, repo);
+    if super::pane_sizes::compact_tools(s)
+        && let Some(search) = search
+    {
+        return col()
+            .key("git-compact-find")
+            .w_full()
+            .gap(6.0)
+            .child(
+                text(branch)
+                    .key("git-branch")
+                    .font(font(12.0, 550.0))
+                    .color(color(theme::PROSE))
+                    .truncate()
+                    .help_when_truncated(branch),
+            )
+            .child(search)
+            .child(changed_files(repo, git, target));
+    }
     details = details.child(
         col()
             .w_full()
@@ -696,8 +715,8 @@ fn repository(repo: &Repository, s: &State) -> El {
     if repo.total == 0 {
         return details
             .child(title("LOCAL CHANGES"))
-            .children(files::search_field(git, repo))
-            .child(label("Working tree clean").key("git-clean"));
+            .children(search)
+            .child(changed_files(repo, git, target));
     }
     details = details.child(
         row()
@@ -788,7 +807,18 @@ fn repository(repo: &Repository, s: &State) -> El {
     if diffs.is_some() || find.is_some() {
         details = details.child(actions.child(el().grow(1.0)).children(find));
     }
-    details = details.children(files::search_field(git, repo));
+    details
+        .children(search)
+        .child(changed_files(repo, git, target))
+}
+
+fn changed_files(repo: &Repository, git: &WorktreeView, target: Option<&Target>) -> El {
+    if repo.total == 0 {
+        return label("Working tree clean").key("git-clean");
+    }
+    if let Some(state) = git.files.message(repo, git.error.is_some()) {
+        return label(state).key("git-file-search-status").wrap();
+    }
     let mut files = col()
         .key(files::RESULTS)
         .role("list")
@@ -796,9 +826,6 @@ fn repository(repo: &Repository, s: &State) -> El {
         .focus_group()
         .w_full()
         .gap(3.0);
-    if let Some(state) = git.files.message(repo, git.error.is_some()) {
-        return details.child(label(state).key("git-file-search-status").wrap());
-    }
     for file in &repo.files {
         files = files.child(file_row(
             file,
@@ -815,7 +842,7 @@ fn repository(repo: &Repository, s: &State) -> El {
             limit
         )));
     }
-    details.child(files)
+    files
 }
 
 pub(super) fn view(s: &State) -> El {

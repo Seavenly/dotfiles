@@ -3429,11 +3429,28 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
     )?;
     return_on(rt, "git-file-search-open")?;
     ensure!(focused(rt, "git-file-search-input"));
+    visible_controls(
+        rt,
+        &[
+            "git-file-search-input",
+            "git-branch",
+            "git-change/renamed file.txt",
+            "git-change/unstaged.txt",
+            "git-untracked/odd\nname.txt",
+        ],
+    )?;
+    ensure!(
+        rt.find("git-compare").is_none() && rt.find("git-worktrees").is_none(),
+        "Compact Git Find should leave room for matches by hiding checkout actions"
+    );
     screenshot(rt, &dir.join("command-git-search-125.png"))?;
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(
-        focused(rt, "git-file-search-open") && rt.state.snapshot.selected == before,
+        focused(rt, "git-file-search-open")
+            && rt.find("git-compare").is_some()
+            && rt.find("git-worktrees").is_some()
+            && rt.state.snapshot.selected == before,
         "Leaving changed-file search should return to its launcher in the same terminal"
     );
     println!("PASS the compact Git toolbar fits at 125% and restores keyboard focus after Find");
