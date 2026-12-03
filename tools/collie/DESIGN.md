@@ -7,6 +7,7 @@ Collie is a keyboard-first workspace for following agents and doing the work aro
 - **Workspace**. Canvas separates panes. Panel holds content. Chrome groups navigation and field distinguishes editable text. Use hairlines sparingly to separate genuinely different surfaces.
 - **Type**. Use Inter for interface text and the existing monospace face for code, shortcuts, timestamps and identifiers. Use the heading's size and weight to lead. Compact labels and metadata must remain readable on selected and hovered rows.
 - **Selection**. Show the current destination with the selected fill and a short accent edge or underline. Preserve selection while focus is in a nearby terminal, dialog, or pane.
+- **Search results**. Give hover its own lighter-weight fill. Keep the active keyboard result visible when the pointer passes over another row.
 - **Focus**. Outline the exact keyboard target. A pane may show a softer outline when focus enters it. Focus and selection must be independently visible, including under hover and at 125% scale.
 - **State**. Color and a word or glyph tell the same story. Reserve urgency colors for requests or failures that need attention. A connected service, an idle pane, and a successfully completed item should each read without a bright fill.
 - **Density**. Keep repeated actions compact. At the 1040×640 minimum and 125% interface scale, wrap only when doing so preserves a meaningful label or a safe action. Collapse optional detail consistently.
@@ -106,6 +107,7 @@ Use `--current` for the current component board, with these capture names.
 | Board image | Proof capture |
 | --- | --- |
 | `terminal-tabs.png` | Command workspace `terminal-tab-selected-hover.png` |
+| `palette-hover.png` | Command menu overlays `palette-keyboard-and-pointer.png` |
 | `git-find.png` | Git inspector `command-git-search-125.png` |
 | `approval.png` | Command approvals `command-compact-requests-125.png` |
 | `empty-command.png` | Terminal first space `command-empty-125.png` |

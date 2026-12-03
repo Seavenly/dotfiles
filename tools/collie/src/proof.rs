@@ -8068,6 +8068,46 @@ fn prove_menu_overlays(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             focus(rt, input_key),
             "{input_key} did not take keyboard focus"
         );
+        if input_key == "palette-query" {
+            let selected = search_highlight(rt, input_key, "palette-results")?
+                .context("The first keyboard result")?;
+            rt.key(Key::Down.into());
+            step(rt);
+            let hovered = search_highlight(rt, input_key, "palette-results")?
+                .context("The next keyboard result")?;
+            rt.key(Key::Up.into());
+            step(rt);
+            let (x, y) = rt.find(&hovered).context("The row under the pointer")?;
+            rt.pointer_move(x, y);
+            rt.frame(0.3);
+            let (pixels, width) = capture(rt, &dir.join("palette-keyboard-and-pointer.png"))?;
+            ensure!(
+                search_highlight(rt, input_key, "palette-results")?.as_deref() == Some(&selected),
+                "Hover should preserve the command that Return will run"
+            );
+            let rows = rt.elements();
+            let row = |key: &str| {
+                rows.iter()
+                    .find(|node| node.key.as_deref() == Some(key))
+                    .with_context(|| format!("Expected palette result {key}"))
+            };
+            let pointed = row(&hovered)?;
+            let swatch = |[x, y, w, h]: [f32; 4]| {
+                let column = ((x + 0.6 * w) * rt.zoom()) as usize;
+                let row = ((y + 0.5 * h) * rt.zoom()) as usize;
+                let offset = (row * width as usize + column) * 4;
+                &pixels[offset..offset + 3]
+            };
+            let difference = swatch(pointed.rect)
+                .iter()
+                .zip(swatch(row(&selected)?.rect))
+                .any(|(a, b)| a.abs_diff(*b) > 6);
+            ensure!(
+                pointed.hover > 0.9 && difference,
+                "The row under the pointer and the result chosen by the keyboard need distinct surfaces"
+            );
+            rt.pointer_move(0.0, 0.0);
+        }
         rt.key(Key::Escape.into());
         step(rt);
         ensure!(

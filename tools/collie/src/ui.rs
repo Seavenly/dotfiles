@@ -18,6 +18,13 @@ pub fn color(source: impl theme::ColorSource) -> Color {
     rune::color::hex(source.hex()).unwrap_or(Color::WHITE)
 }
 
+pub(super) fn selection_edge() -> El {
+    el().pin(Some(0.0), Some(5.0), None, Some(5.0))
+        .w(2.0)
+        .radius(1.0)
+        .fill(color(theme::ACCENT))
+}
+
 pub(super) fn theme_swatches(appearance: theme::Theme) -> El {
     row()
         .a11y_hidden()

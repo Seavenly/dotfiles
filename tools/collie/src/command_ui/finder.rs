@@ -572,7 +572,8 @@ impl ResultRow {
             } else {
                 theme::CHROME
             }))
-            .hover(color(theme::SELECTED))
+            .hover(color(theme::option_hover(active)))
+            .children(active.then(crate::ui::selection_edge))
             .on_press_tx(move |s: &mut State, tx| choose(s, tx, &choice))
             .child(el().size(6.0, 6.0).radius(3.0).fill(color(self.tone)))
             .child(

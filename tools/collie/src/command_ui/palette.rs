@@ -1147,7 +1147,8 @@ fn result(
         } else {
             theme::CHROME
         }))
-        .hover(color(theme::SELECTED))
+        .hover(color(theme::option_hover(selected)))
+        .children(selected.then(crate::ui::selection_edge))
         .on_press_tx(move |s, tx| choose(s, command.id, tx))
         .child(
             text(command.title)

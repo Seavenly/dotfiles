@@ -652,7 +652,7 @@ fn entry(
         } else {
             theme::CHROME
         }))
-        .hover(color(theme::SELECTED))
+        .hover(color(theme::option_hover(selected)))
         .on_press_tx(crate::journal::press(
             "draft-entry",
             move |s: &mut State, tx| {

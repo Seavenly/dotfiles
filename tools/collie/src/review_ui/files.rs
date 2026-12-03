@@ -465,11 +465,7 @@ fn option_row(title: &str, active: bool, choice: Choice, position: usize) -> El 
         } else {
             Color::TRANSPARENT
         })
-        .hover(color(if active {
-            theme::SELECTED
-        } else {
-            theme::BORDER
-        }))
+        .hover(color(theme::option_hover(active)))
         .child(el().w(2.0).h(17.0).radius(1.0).fill(if active {
             color(theme::ACCENT)
         } else {

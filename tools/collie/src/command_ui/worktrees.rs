@@ -555,12 +555,7 @@ fn file_row(
         }))
         .focus_selected(highlighted)
         .label(format!("{displayed} · {activity}"))
-        .children(highlighted.then(|| {
-            el().pin(Some(0.0), Some(5.0), None, Some(5.0))
-                .w(2.0)
-                .radius(1.0)
-                .fill(color(theme::ACCENT))
-        }))
+        .children(highlighted.then(crate::ui::selection_edge))
         .child(path)
         .child(text(activity).font(font(10.0, 550.0)).color(color(tone)));
     if let Some((target, root)) = open {
@@ -571,7 +566,7 @@ fn file_row(
         card = card
             .role(if searching { "option" } else { "button" })
             .focusable(true)
-            .hover(color(theme::SELECTED))
+            .hover(color(theme::option_hover(highlighted)))
             .on_press_tx(crate::journal::press(
                 "git-file",
                 move |s: &mut State, tx| {

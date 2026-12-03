@@ -121,6 +121,7 @@ palette! {
     CHROME: Chrome = ["#2a273f", "#232c2e", "#322925", "#eeece8"];
     FIELD: Field = ["#1f1d30", "#171f21", "#241e1c", "#fffdf9"];
     BORDER: Border = ["#393552", "#354346", "#483c36", "#d3cdd4"];
+    OPTION_HOVER: OptionHover = ["#343149", "#2b3739", "#3d312c", "#e6e2e7"];
     SELECTED: Selected = ["#44415a", "#334648", "#4c3c36", "#ded8e2"];
     PRIMARY: Primary = ["#514663", "#31524a", "#5d4438", "#ded2e7"];
     PRIMARY_HOVER: PrimaryHover = ["#5e5273", "#3b6258", "#6e4e3f", "#d3c4e0"];
@@ -155,6 +156,10 @@ palette! {
 
 pub fn secondary_text(on_selected_background: bool) -> Role {
     if on_selected_background { PROSE } else { MUTED }
+}
+
+pub fn option_hover(selected: bool) -> Role {
+    if selected { SELECTED } else { OPTION_HOVER }
 }
 
 #[cfg(test)]
@@ -201,6 +206,7 @@ mod tests {
         for (tone, background) in [
             (secondary_text(false), PANEL),
             (secondary_text(false), CHROME),
+            (secondary_text(false), OPTION_HOVER),
             (secondary_text(true), SELECTED),
         ] {
             check(tone, background, 4.5);

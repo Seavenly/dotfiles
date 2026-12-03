@@ -391,7 +391,7 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository) -> El
             } else {
                 theme::CHROME
             }))
-            .hover(color(theme::SELECTED))
+            .hover(color(theme::option_hover(active == Some(index))))
             .child(
                 text(name)
                     .font(font(11.0, 500.0).mono())

@@ -53,6 +53,7 @@ SECTIONS = [
 CURRENT = [
     ("Command", None, [
         ("terminal-tabs.png", "Terminal selection", "The active tab stays selected under the pointer. The task rail keeps the active shell visible while a different agent needs attention.", "508:179:2:42"),
+        ("palette-hover.png", "Keyboard result and pointer hover", "The accent edge and stronger fill show which command Return will run. The pointer can skim another result without moving keyboard selection.", "548:132:406:74"),
         ("git-find.png", "Inspector search", "Find leaves room for the matching files. Escape restores the Git toolbar and returns focus to Find.", "260:328:780:48"),
         ("approval.png", "A pending approval", "The agent and request stay visible above the actions. Moving keyboard focus leaves the neighboring requests in place.", "260:284:780:48"),
         ("empty-command.png", "An empty workspace", "A terminal-only profile offers one main action after Rex confirms the space list. If a space survives, the action opens a shell there.", "330:188:464:238"),
@@ -89,7 +90,7 @@ CURRENT = [
 ]
 
 ROLES = (
-    "CANVAS", "PANEL", "CHROME", "FIELD", "BORDER", "SELECTED",
+    "CANVAS", "PANEL", "CHROME", "FIELD", "BORDER", "OPTION_HOVER", "SELECTED",
     "TEXT", "PROSE", "MUTED", "QUIET", "ACCENT", "LINK", "PANE_FOCUS",
     "WORKING", "BLOCKED", "DONE", "DIFF_ADDED", "DIFF_REMOVED",
 )
@@ -109,6 +110,7 @@ def swatches(values, roles=ROLES):
         f'<li><i style="background:{values[role]}"></i>'
         f'<span>{role.replace("_", " ").title()}<br><code>{values[role]}</code></span></li>'
         for role in roles
+        if role in values
     )
 
 
@@ -200,6 +202,9 @@ def capture_current(binary, destination):
     fixtures = [
         ("terminal-exit", "--workspace", {}, {
             "terminal-tabs.png": "artifacts/terminal-workspace/terminal-tab-selected-hover.png",
+        }),
+        ("terminal-exit", "--menu-overlays", {}, {
+            "palette-hover.png": "artifacts/terminal-menu-overlays/palette-keyboard-and-pointer.png",
         }),
         ("terminal-exit", "--first-space", {}, {
             "empty-command.png": "artifacts/terminal-first-space/command-empty-125.png",

@@ -194,6 +194,7 @@ pub(super) fn view(filter: &Filter, menu: &super::Menu, height: f32) -> El {
                 } else {
                     rune::Color::TRANSPARENT
                 })
+                .hover(color(theme::option_hover(selected)))
         }));
     }
     col().w_full().gap(6.0).child(input).child(results)
