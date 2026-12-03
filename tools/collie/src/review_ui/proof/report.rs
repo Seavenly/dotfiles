@@ -1016,7 +1016,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             for key in [
                 "shortcuts-dialog",
                 "shortcut-filter",
-                "panel-key-hints",
+                "shortcut-settings",
                 "close-shortcuts",
             ] {
                 let node = rt
@@ -1034,6 +1034,11 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 );
             }
             screenshot(rt, &dir.join("shortcuts-narrow-125.png"))?;
+            crate::proof::return_on(rt, "shortcut-settings")?;
+            crate::proof::visible_controls(rt, &["panel-key-hints", "ui-scale-up"])?;
+            rt.key(Key::Escape.into());
+            step(rt);
+            ensure!(crate::proof::focused(rt, "shortcut-settings"));
             rt.key(Key::Escape.into());
             step(rt);
             ensure!(rt.find("shortcuts-dialog").is_none() && rt.state.review.highlight == line);
@@ -2138,7 +2143,7 @@ fn prove_report_browser_chain(
 ) -> Result<()> {
     if !rt.state.command.terminal_prefix_enabled() {
         tap(rt, "show-shortcuts")?;
-        tap(rt, "terminal-prefix-toggle")?;
+        crate::proof::tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
         tap(rt, "close-shortcuts")?;
     }
     let url = format!("collie://report/{}", report.id);

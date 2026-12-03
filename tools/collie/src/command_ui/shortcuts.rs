@@ -1,4 +1,4 @@
-use rune::{Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
+use rune::{Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
 
 use super::navigation::{ALT, PRIMARY};
 use crate::{
@@ -9,11 +9,13 @@ use crate::{
 const INPUT: &str = "shortcut-filter";
 const RESULTS: &str = "shortcut-results";
 const TRIGGER: &str = "show-shortcuts";
+const SETTINGS: &str = "shortcut-settings";
 
 pub(super) struct Dialog {
     origin: Option<(String, bool)>,
     query: TextEdit,
     displayed_query: String,
+    settings_open: bool,
 }
 
 pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
@@ -45,6 +47,7 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
             origin,
             query: TextEdit::new(""),
             displayed_query: String::new(),
+            settings_open: false,
         });
         tx.focus(INPUT, false);
         tx.scroll_to_instant(RESULTS, 0.0, 0.0);
@@ -718,6 +721,67 @@ fn page(_: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
+fn toggle_settings(s: &mut State, tx: &mut Tx) {
+    if let Some(dialog) = &mut s.command.shortcuts {
+        dialog.settings_open = !dialog.settings_open;
+        tx.focus_when_shown(SETTINGS, tx.by_keys());
+    }
+}
+
+fn dismiss(s: &mut State, tx: &mut Tx) {
+    if s.command
+        .shortcuts
+        .as_ref()
+        .is_some_and(|dialog| dialog.settings_open)
+    {
+        toggle_settings(s, tx);
+    } else {
+        toggle(s, tx);
+    }
+}
+
+fn settings(s: &State, compact: bool) -> El {
+    let switches = row()
+        .gap(6.0)
+        .items_center()
+        .flex_wrap()
+        .child(super::leader::setting(s))
+        .child(
+            chrome_button(
+                "panel-key-hints",
+                "Panel hints",
+                s.command.panel_hints(),
+                |s, _| {
+                    let visible = !s.command.panel_hints();
+                    super::CommandView::change(s, move |prefs| prefs.panel_hints = visible);
+                },
+            )
+            .press_on_return()
+            .checked(s.command.panel_hints())
+            .help("Show shortcut hints at the bottom of workspace panes"),
+        )
+        .children((!s.demo).then(|| crate::journal::setting(s)));
+    let size = super::ui_scale::controls(s);
+    let content = if compact {
+        col().gap(4.0).child(size).child(switches)
+    } else {
+        row()
+            .gap(6.0)
+            .items_center()
+            .child(size)
+            .child(el().grow(1.0))
+            .child(switches)
+    };
+    content
+        .key("shortcut-settings-controls")
+        .role("group")
+        .label("Shortcut and interface settings")
+        .w_full()
+        .min_h(42.0)
+        .px(13.0)
+        .py(6.0)
+}
+
 pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
     let dialog = s.command.shortcuts.as_ref()?;
     let query = normalized(&dialog.query.text);
@@ -738,8 +802,15 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
     let (width, height) = cx
         .layout_with("root", |rect| (rect[2], rect[3]))
         .unwrap_or((640.0, 640.0));
-    let compact = width < 560.0;
-    let max_results = (height - if compact { 220.0 } else { 184.0 }).clamp(72.0, 464.0);
+    let compact = width < 500.0;
+    let settings_room = if !dialog.settings_open {
+        0.0
+    } else if compact {
+        84.0
+    } else {
+        43.0
+    };
+    let max_results = (height - 184.0 - settings_room).clamp(72.0, 464.0);
     let results_height = (30 * matches + 36 * sections.len() + 24) as f32;
     let contents = if sections.is_empty() {
         col()
@@ -795,7 +866,6 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
             .press_on_return(),
         );
     }
-    filter_row = filter_row.child(super::ui_scale::controls(s));
     let title = text("Keyboard shortcuts")
         .font(font(15.0, 650.0))
         .color(color(theme::TEXT))
@@ -803,33 +873,20 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
         .min_w(0.0)
         .truncate();
     let close = chrome_button("close-shortcuts", "Close", false, toggle).press_on_return();
-    let settings = row()
-        .gap(8.0)
+    let heading = row()
+        .h(45.0)
+        .px(13.0)
+        .gap(6.0)
         .items_center()
-        .child(super::leader::setting(s))
+        .child(title)
         .child(
-            chrome_button(
-                "panel-key-hints",
-                "Panel hints",
-                s.command.panel_hints(),
-                |s, _| {
-                    let visible = !s.command.panel_hints();
-                    super::CommandView::change(s, move |prefs| prefs.panel_hints = visible);
-                },
-            )
-            .press_on_return()
-            .checked(s.command.panel_hints())
-            .help("Show shortcut hints at the bottom of workspace panes"),
+            chrome_button(SETTINGS, "Settings", dialog.settings_open, toggle_settings)
+                .label("Shortcut and interface settings")
+                .expanded(dialog.settings_open)
+                .controls("shortcut-settings-controls")
+                .press_on_return(),
         )
-        .children((!s.demo).then(|| crate::journal::setting(s)));
-    let heading = row().h(45.0).px(13.0).gap(10.0).items_center().child(title);
-    let heading = if compact {
-        col()
-            .child(heading.child(close))
-            .child(settings.h(36.0).px(13.0))
-    } else {
-        heading.child(settings).child(close)
-    };
+        .child(close);
     Some(
         search_overlay("shortcuts-overlay", height).px(12.0).child(
             col()
@@ -838,11 +895,18 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
                 .max_w(568.0)
                 .role("dialog")
                 .label("Keyboard shortcuts")
-                .modal_tx(true, toggle)
+                .modal_tx(true, dismiss)
                 .radius(8.0)
                 .border(1.0, color(theme::BORDER))
                 .fill(color(theme::CHROME))
                 .child(heading)
+                .children(
+                    dialog
+                        .settings_open
+                        .then(|| [divider(), settings(s, compact)])
+                        .into_iter()
+                        .flatten(),
+                )
                 .child(divider())
                 .child(filter_row)
                 .child(divider())

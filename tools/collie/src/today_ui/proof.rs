@@ -393,7 +393,7 @@ fn prove_leader_agent_navigation(
         tap(rt, "today-command")?;
     }
     tap(rt, "show-shortcuts")?;
-    tap(rt, "terminal-prefix-toggle")?;
+    crate::proof::tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
     tap(rt, "close-shortcuts")?;
     rt.update(|s, tx| s.open_terminal(origin, tx));
     wait(rt, |s| {
@@ -700,7 +700,7 @@ fn prove_terminal_tabs(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 
 fn prove_panel_focus(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "show-shortcuts")?;
-    tap(rt, "terminal-prefix-toggle")?;
+    crate::proof::tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
     tap(rt, "close-shortcuts")?;
     tap(rt, "terminal")?;
     let triage = if rt
@@ -2752,7 +2752,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         "Clicking Shortcuts should show the pane that had focus before the click",
     );
     screenshot(rt, &dir.join("today-triage-shortcuts.png"))?;
-    tap(rt, "panel-key-hints")?;
+    crate::proof::tap_shortcut_setting(rt, "panel-key-hints")?;
     tap(rt, "close-shortcuts")?;
     ensure!(
         rt.find("today-key-hints").is_none() && focused(rt, "today-skim"),

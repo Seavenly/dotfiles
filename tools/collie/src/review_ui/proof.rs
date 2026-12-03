@@ -2206,7 +2206,7 @@ fn prove_prompt_pr_links(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     if std::env::var_os("COLLIE_TEST_LEADER_REVIEW_PR").is_some() {
         tap(rt, "show-shortcuts")?;
-        tap(rt, "terminal-prefix-toggle")?;
+        crate::proof::tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
         tap(rt, "close-shortcuts")?;
         for task in tasks {
             let palette = std::env::var_os("COLLIE_TEST_PALETTE_REVIEW_PR").is_some();
@@ -9750,7 +9750,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
     );
     println!("PASS the keyboard cycles the Review queue, its linked terminal, and PR details");
     tap(rt, "show-shortcuts")?;
-    tap(rt, "terminal-prefix-toggle")?;
+    crate::proof::tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
     if std::env::var_os("COLLIE_TEST_LEADER_HELP").is_some() {
         let rows = rt.elements();
         let contains = |label| rows.iter().any(|item| item.text.as_deref() == Some(label));

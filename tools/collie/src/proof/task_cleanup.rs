@@ -182,7 +182,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     })?;
     laptop_scale(rt, true);
     tap(rt, "show-shortcuts")?;
-    tap(rt, "terminal-prefix-toggle")?;
+    crate::proof::tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
     tap(rt, "close-shortcuts")?;
     tap(rt, "terminal")?;
     rt.key(terminal_prefix_chord());

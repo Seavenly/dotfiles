@@ -69,6 +69,7 @@ CURRENT = [
     ("Today", None, [
         ("triage.png", "Expanded item and focus", "The accent edge marks the expanded item, while the outline marks the next keyboard target. The actions come before scrollable history.", "552:346:13:441"),
         ("latest-update.png", "Latest inbox update", "The selected item shows its latest update and the count. The full history opens from the same row.", "460:416:0:224"),
+        ("inbox-source.png", "Exact source line", "The source starts at the cited line number even when the raw note wraps. Page Down moves the source pane.", "460:154:0:49"),
         ("saving.png", "Pending inbox write", "Saving stays beside the item while its title and actions remain readable.", "552:196:13:440"),
     ]),
     ("Epic", None, [
@@ -76,6 +77,8 @@ CURRENT = [
     ]),
     ("Shared controls", None, [
         ("close.png", "Safe confirmation", "The close dialog reads checkout details over a stable terminal grid. Cancel keeps keyboard focus while details appear.", "637:302:201:170"),
+        ("shortcuts.png", "Search shortcuts", "The reference opens on search. Settings is a separate disclosure, and Escape folds it before leaving Shortcuts.", "714:263:163:63"),
+        ("shortcuts-settings.png", "Shortcut settings", "Interface size and the three profile switches remain readable when the window is narrow.", "532:159:14:62"),
     ]),
 ]
 
@@ -195,6 +198,10 @@ def capture_current(binary, destination):
         ("terminal-exit", "--first-space", {}, {
             "empty-command.png": "artifacts/terminal-first-space/command-empty-125.png",
         }),
+        ("terminal-exit", "--ui-scale", {}, {
+            "shortcuts.png": "artifacts/terminal-ui-scale/shortcuts-interface-125.png",
+            "shortcuts-settings.png": "artifacts/terminal-ui-scale/shortcuts-settings-narrow-125.png",
+        }),
         ("git-inspector", ".", {}, {
             "git-find.png": "command-git-search-125.png",
             "close.png": "command-close-assessment-125.png",
@@ -228,6 +235,7 @@ def capture_current(binary, destination):
         ("today", ".", {}, {
             "triage.png": "today-keyboard-focused-item.png",
             "latest-update.png": "today-update-preview-125.png",
+            "inbox-source.png": "today-source-line-125.png",
         }),
         ("today", ".", {"COLLIE_TEST_INBOX_COMMITS": "1"}, {
             "saving.png": "today-inbox-saving.png",

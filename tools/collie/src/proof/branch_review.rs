@@ -202,7 +202,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &Fixture) -> R
     })?;
     expect(rt, "git-review-branch")?;
     tap(rt, "show-shortcuts")?;
-    tap(rt, "terminal-prefix-toggle")?;
+    crate::proof::tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
     tap(rt, "close-shortcuts")?;
     tap(rt, "toggle-inspector")?;
     tap(rt, "terminal")?;

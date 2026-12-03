@@ -29,6 +29,8 @@ Keep Return and Escape predictable. Return activates the focused control. Escape
 
 When arrow keys browse results while a search field keeps focus, expose the highlighted result and its list to assistive technology. Clear the active result when the query has no matches.
 
+Shortcuts opens with search and the key reference. Its Settings disclosure holds interface size, panel hints, the optional terminal prefix, and the local journal. Escape folds Settings before returning to the pane that opened Shortcuts.
+
 Cycle panes from the surface that owns the focused control. Terminal Find and its match buttons belong to the terminal being searched, including the linked agent and independent tuicr panes. A pane shortcut closes an open terminal Actions menu. Keep the Find query available after focus moves.
 
 In a compact Command inspector, keep the branch visible while Git Find uses the toolbar's space for matches. Returning from a patch restores its search. Show an expanded approval's actions below the request and keep adjacent requests still under hover and focus.
@@ -48,6 +50,8 @@ Use the available space in the app header for short confirmations. Keep the full
 Patch options opens on Go to file and keeps Find in patch directly available. Group occasional actions under More navigation, Copy, Review, and Display. Report-linked working-copy changes also have a Compare group. The groups reuse the same anchored menu, and Search finds actions across every group. Escape returns from a group to its trigger, then from the menu to the patch or toolbar button that opened it.
 
 Drafts puts scope and filtering in the header. The footer keeps the exact source, Edit, and conversation close to the selected draft. More groups actions for that draft separately from actions for the review or profile. Copy all includes drafts outside the filter. Confirm bulk deletion against the counted set of visible drafts and focus Keep first. Leave Undo visible after the deletion. When the user needs room for a new draft, keep Delete selected and Back to draft directly available.
+
+In Review discussions, keep the author and source link on the same line when space allows. State how many threads are loaded when only some are available so expanding the list has a clear scope.
 
 ## Baseline and audit
 
@@ -100,9 +104,12 @@ Use `--current` for the current component board, with these capture names.
 | `draft-actions.png` | Review drafts `review-drafts-actions-laptop-125.png` |
 | `triage.png` | Today `today-keyboard-focused-item.png` |
 | `latest-update.png` | Today `today-update-preview-125.png` |
+| `inbox-source.png` | Today `today-source-line-125.png` |
 | `saving.png` | Today with inbox writes `today-inbox-saving.png` |
 | `epic.png` | Epic `epic-laptop-request-125.png` |
 | `close.png` | Git inspector `command-close-assessment-125.png` |
+| `shortcuts.png` | Interface size fixture `shortcuts-interface-125.png` |
+| `shortcuts-settings.png` | Interface size fixture `shortcuts-settings-narrow-125.png` |
 
 On Linux, generate the current board directly from a Collie executable built from the same revision. With Rex, tuicr, tuicr-reviews, and ffmpeg on your path, run the following from the Collie directory.
 

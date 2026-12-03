@@ -381,7 +381,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "Open Review with its linked Epic driver and an independent Command terminal",
         )?;
         tap(rt, "show-shortcuts")?;
-        tap(rt, "terminal-prefix-toggle")?;
+        crate::proof::tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
         tap(rt, "close-shortcuts")?;
         let cold = std::env::var_os("COLLIE_TEST_EPIC_LEADER_COLD").is_some();
         if cold {
@@ -452,7 +452,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "PASS both Command sidebar widths open the focused agent's exact Epic without switching terminals"
     );
     tap(rt, "show-shortcuts")?;
-    tap(rt, "terminal-prefix-toggle")?;
+    crate::proof::tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
     tap(rt, "close-shortcuts")?;
     tap(rt, "terminal")?;
     rt.key(crate::proof::terminal_prefix_chord());

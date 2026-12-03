@@ -152,6 +152,13 @@ fn tap_sidebar_new(rt: &mut Runtime<State>, key: &str) -> Result<()> {
     }
     tap(rt, key)
 }
+pub(crate) fn tap_shortcut_setting(rt: &mut Runtime<State>, key: &str) -> Result<()> {
+    if rt.find("shortcut-settings-controls").is_none() {
+        tap(rt, "shortcut-settings")?;
+    }
+    tap(rt, key)?;
+    tap(rt, "shortcut-settings")
+}
 pub(super) fn open_question_card(rt: &mut Runtime<State>, id: &str) -> Result<()> {
     let card = format!("question-card/{id}");
     rt.update(|_, tx| tx.scroll_into_view_in("inspector-activity-scroll", &card));
@@ -3096,7 +3103,7 @@ fn prove_agent_rename(rt: &mut Runtime<State>, dir: &Path, draft: &str) -> Resul
                 .title
                 .clone();
             tap(rt, "show-shortcuts")?;
-            tap(rt, "terminal-prefix-toggle")?;
+            tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
             tap(rt, "close-shortcuts")?;
             open_prefix_rename(rt, "terminal", &old_name)?;
         } else {
@@ -6675,7 +6682,7 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
     };
     if leader_proof {
         tap(rt, "show-shortcuts")?;
-        tap(rt, "terminal-prefix-toggle")?;
+        tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
         tap(rt, "close-shortcuts")?;
         tap(rt, "terminal")?;
         leader(rt, Key::Text("h".into()));
@@ -7111,7 +7118,7 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
     let name = if std::env::var_os("COLLIE_TEST_PREFIX_RENAME").is_some() {
         if !leader_proof {
             tap(rt, "show-shortcuts")?;
-            tap(rt, "terminal-prefix-toggle")?;
+            tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
             tap(rt, "close-shortcuts")?;
         }
         open_prefix_rename(rt, "terminal", "")?;
@@ -7825,7 +7832,7 @@ fn prove_view_history(
             .is_some_and(|frame| &frame.target == second)
     })?;
     tap(rt, "show-shortcuts")?;
-    tap(rt, "terminal-prefix-toggle")?;
+    tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
     tap(rt, "close-shortcuts")?;
     tap(rt, "terminal")?;
     after_prefix(rt, 'l');
@@ -7942,7 +7949,7 @@ fn prove_view_history(
             .is_some_and(|frame| &frame.target == second)
     })?;
     tap(rt, "show-shortcuts")?;
-    tap(rt, "terminal-prefix-toggle")?;
+    tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
     tap(rt, "close-shortcuts")?;
     println!(
         "PASS Last view and Last space work through direct shortcuts and Ctrl-A, and skip closed terminals"
@@ -8193,7 +8200,7 @@ fn prove_command_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "terminal")?;
 
     tap(rt, "show-shortcuts")?;
-    tap(rt, "terminal-prefix-toggle")?;
+    tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
     tap(rt, "close-shortcuts")?;
     rt.key(terminal_prefix_chord());
     step(rt);
@@ -8283,7 +8290,7 @@ fn prove_command_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "The rename dialog did not restore terminal focus"
     );
     tap(rt, "show-shortcuts")?;
-    tap(rt, "terminal-prefix-toggle")?;
+    tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
     tap(rt, "close-shortcuts")?;
     ensure!(focus(rt, "terminal") && rt.state.snapshot.selected == before);
     println!(
@@ -8461,7 +8468,7 @@ fn prove_finder(
     );
     if std::env::var_os("COLLIE_TEST_LEADER_HELP").is_some() {
         tap(rt, "clear-shortcut-filter")?;
-        tap(rt, "terminal-prefix-toggle")?;
+        tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
         ensure!(
             contains(rt, "Ctrl-A prefix"),
             "Enabled terminal keys need their own help section"
@@ -8480,7 +8487,7 @@ fn prove_finder(
             }
             tap(rt, "clear-shortcut-filter")?;
         }
-        tap(rt, "terminal-prefix-toggle")?;
+        tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
         ensure!(
             !contains(rt, "Ctrl-A prefix"),
             "Disabling the prefix should hide its section"
@@ -9006,7 +9013,7 @@ fn prove_usage_journal(rt: &mut Runtime<State>) -> Result<()> {
         fs::read_to_string(path).ok()
     };
     tap(rt, "show-shortcuts")?;
-    tap(rt, "usage-journal")?;
+    tap_shortcut_setting(rt, "usage-journal")?;
     tap(rt, "close-shortcuts")?;
     tap(rt, &format!("space/{}", target.session))?;
     tap(rt, "terminal")?;
@@ -9023,7 +9030,7 @@ fn prove_usage_journal(rt: &mut Runtime<State>) -> Result<()> {
             .is_some_and(|frame| frame.contents().contains(marker))
     })?;
     tap(rt, "show-shortcuts")?;
-    tap(rt, "terminal-prefix-toggle")?;
+    tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
     tap(rt, "close-shortcuts")?;
     tap(rt, "terminal")?;
     rt.key(terminal_prefix_chord());
@@ -9085,7 +9092,7 @@ fn prove_usage_journal(rt: &mut Runtime<State>) -> Result<()> {
         !s.launch.open && s.snapshot.selected.as_ref() != Some(&target)
     })?;
     tap(rt, "show-shortcuts")?;
-    tap(rt, "usage-journal")?;
+    tap_shortcut_setting(rt, "usage-journal")?;
     tap(rt, "close-shortcuts")?;
     std::thread::sleep(Duration::from_millis(160));
     let before = contents().context("Usage journal file was not written")?;
@@ -9242,6 +9249,11 @@ fn prove_interface_size(rt: &mut Runtime<State>, dir: &Path, visit: &str) -> Res
     screenshot(rt, &dir.join("command-interface-90.png"))?;
 
     tap(rt, "show-shortcuts")?;
+    ensure!(
+        rt.find("shortcut-settings-controls").is_none() && rt.find("ui-scale-up").is_none(),
+        "The shortcut list should open with its settings folded"
+    );
+    return_on(rt, "shortcut-settings")?;
     return_on(rt, "ui-scale-reset")?;
     ensure!(
         (rt.zoom() - 1.0).abs() < 0.001,
@@ -9292,12 +9304,37 @@ fn prove_interface_size(rt: &mut Runtime<State>, dir: &Path, visit: &str) -> Res
         "Shortcuts overflowed the minimum-height window after zoom: {:?}",
         dialog.rect
     );
-    screenshot(rt, &dir.join("shortcuts-interface-125.png"))?;
+    screenshot(rt, &dir.join("shortcuts-settings-125.png"))?;
     let prior_hints = rt.state.command.panel_hints();
     return_on(rt, "panel-key-hints")?;
     ensure!(rt.state.command.panel_hints() != prior_hints && focused(rt, "panel-key-hints"));
     return_on(rt, "panel-key-hints")?;
     ensure!(rt.state.command.panel_hints() == prior_hints);
+    rt.set_viewport((560.0, 620.0), 1.0);
+    step(rt);
+    visible_controls(
+        rt,
+        &[
+            "shortcut-settings",
+            "panel-key-hints",
+            "terminal-prefix-toggle",
+            "ui-scale-up",
+            "usage-journal",
+            "close-shortcuts",
+        ],
+    )?;
+    screenshot(rt, &dir.join("shortcuts-settings-narrow-125.png"))?;
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.find("shortcuts-dialog").is_some()
+            && rt.find("shortcut-settings-controls").is_none()
+            && focused(rt, "shortcut-settings"),
+        "Escape should fold settings and return to its launcher"
+    );
+    rt.set_viewport((1040.0, 640.0), 1.0);
+    step(rt);
+    screenshot(rt, &dir.join("shortcuts-interface-125.png"))?;
     return_on(rt, "close-shortcuts")?;
     ensure!(
         rt.find("shortcuts-dialog").is_none()
@@ -10670,6 +10707,7 @@ fn prove_terminal_prefix(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     wait(rt, |s| output(s).matches("RECEIVED_01").count() == 1)
         .context("Default Ctrl-A did not reach the shell")?;
     tap(rt, "show-shortcuts")?;
+    return_on(rt, "shortcut-settings")?;
     return_on(rt, "terminal-prefix-toggle")?;
     return_on(rt, "close-shortcuts")?;
     tap(rt, "terminal")?;
@@ -11664,7 +11702,7 @@ fn prove_shell_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<
 
     tap(rt, "launch-cancel")?;
     tap(rt, "show-shortcuts")?;
-    tap(rt, "terminal-prefix-toggle")?;
+    tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
     tap(rt, "close-shortcuts")?;
     tap(rt, "terminal")?;
     rt.key(terminal_prefix_chord());
@@ -12026,7 +12064,7 @@ fn prove_agent_split(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resu
         s.hq_worker.is_some() && ui::terminal_for(s, &fixture.anchor).is_some()
     })?;
     tap(rt, "show-shortcuts")?;
-    tap(rt, "terminal-prefix-toggle")?;
+    tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
     tap(rt, "close-shortcuts")?;
 
     let open = |rt: &mut Runtime<State>, by_palette: bool| -> Result<()> {
@@ -15824,7 +15862,7 @@ fn prove_live_question_notice(rt: &mut Runtime<State>, dir: &Path, fixture: &str
     screenshot(rt, &dir.join("questions-needing-you.png"))?;
     tap(rt, "close-notifications")?;
     tap(rt, "show-shortcuts")?;
-    tap(rt, "terminal-prefix-toggle")?;
+    tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
     tap(rt, "close-shortcuts")?;
     tap(rt, "terminal")?;
     rt.key(terminal_prefix_chord());
@@ -17163,7 +17201,7 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
         rt.set_viewport((1040.0, 640.0), 1.0);
         step(rt);
         tap(rt, "show-shortcuts")?;
-        tap(rt, "terminal-prefix-toggle")?;
+        tap_shortcut_setting(rt, "terminal-prefix-toggle")?;
         tap(rt, "close-shortcuts")?;
         tap(rt, "terminal")?;
         let chrome = |rt: &Runtime<State>| {

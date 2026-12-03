@@ -312,14 +312,14 @@ the connection indicator. Repeated failures show **HQ recovering**.
    **Refresh brief**.
    Type an action or key combination to filter the list, and press **Escape**
    to return to the pane you were using.
-   Toggle **Panel hints** there to show or hide the workspace footers for this profile.
-   Use **Size** in Shortcuts or **Command-Option-Minus**, **Command-Option-Equals**,
+   Open **Settings** in Shortcuts to toggle **Panel hints** for this profile.
+   Use **Size** there or **Command-Option-Minus**, **Command-Option-Equals**,
    and **Command-Option-0** to adjust or reset the interface size for this profile.
    Search **Interface theme** in the command palette to switch this profile
    between **Rosé Pine Moon** (the default), **Graphite**, **Warm Charcoal**, and **Paper**.
    Collie applies the theme immediately. Terminal programs and authored reports
    retain their own colors.
-   Turn on **Journal** in Shortcuts to keep a local record of workspace focus,
+   Turn on **Journal** under **Settings** to keep a local record of workspace focus,
    agent waiting times, Ctrl-A shortcuts and consumed unbound keys. It records
    outcomes for Finder, Shortcuts, launch forms, Repos and Park task, and each
    control you choose by pointer or keyboard: buttons, chips, menu items, rows
@@ -340,7 +340,7 @@ the connection indicator. Repeated failures show **HQ recovering**.
    local summary and your last two retrospectives, presents evidence and
    cost for each suggestion, and saves your explicit choices in the profile
    only after you respond.
-   Enable **Ctrl-A prefix** there to use two-key shortcuts from any focus in
+   Enable **Ctrl-A prefix** under **Settings** to use two-key shortcuts from any focus in
    every view: a terminal, the sidebar, Epic, Review, a text field.
    Pause after **Ctrl-A** to see what you can do from there, in layers from
    the most specific: the focused item (an agent row, a story, a pull
