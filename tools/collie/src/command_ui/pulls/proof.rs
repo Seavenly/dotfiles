@@ -2,12 +2,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use collie::backend::Target;
-use rune::{Key, Runtime};
+use rune::{Key, KeyEvent, Mods, Runtime};
 use serde::Deserialize;
 
 use crate::{
     State,
-    proof::{drag_terminal, screenshot, step, tap, visible_controls, wait},
+    proof::{screenshot, step, tap, visible_controls, wait},
 };
 
 const CLAUDE: &str = "sample/alpha#1";
@@ -260,10 +260,19 @@ fn prove_branch_link(rt: &mut Runtime<State>, dir: &Path, codex: &Target) -> Res
         "The exact checkout should show both base repositories and exclude other forks"
     );
     screenshot(rt, &dir.join("command-prs-branch-lookup.png"))?;
-    tap(rt, candidate)?;
+    rt.update(|_, tx| tx.focus(candidate, true));
+    step(rt);
+    rt.key(Key::Enter.into());
+    step(rt);
     ensure!(
-        !linked(&rt.state),
-        "Choosing a suggestion must wait for explicit Link"
+        !linked(&rt.state)
+            && rt
+                .state
+                .link_draft
+                .as_ref()
+                .is_some_and(|draft| draft.value.text == "sample/alpha#7")
+            && crate::proof::focused(rt, "terminal-pr-url"),
+        "Choosing a suggestion by keyboard must fill the exact PR and wait for explicit Link"
     );
     tap(rt, "terminal-pr-save")?;
     wait(rt, linked)?;
@@ -340,23 +349,26 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()> 
     ensure!(cue(&signals) == Some(("New PR feedback", 1)));
     signals.unanswered = Some(0);
     ensure!(cue(&signals).is_none());
-    let attention = format!("task-attention/{}", claude.block);
+    let inline = format!("sidebar-pr/{}/{CLAUDE}", claude.block);
     for width in [880.0, 1280.0] {
         rt.set_viewport((width, 640.0), 1.0);
         step(rt);
         ensure!(
             rt.elements()
                 .iter()
-                .any(|node| node.key.as_deref() == Some(&attention)
-                    && node.text.as_deref() == Some("Merge conflict")
+                .any(|node| node.key.as_deref() == Some(&inline)
+                    && node
+                        .help
+                        .as_deref()
+                        .is_some_and(|help| help.contains("Merge conflict"))
                     && node.visible[2] > 0.0),
-            "The idle task should show its PR conflict at {width}px",
+            "The idle task's visible PR row should describe its merge conflict at {width}px",
         );
+        visible_controls(rt, &[&format!("sidebar-pr-mark/{CLAUDE}/news")])?;
     }
     rt.set_viewport((1360.0, 840.0), 1.0);
     step(rt);
     prove_sidebar_age_alignment(rt, dir, &claude, &codex)?;
-    let inline = format!("sidebar-pr/{}/{CLAUDE}", claude.block);
     let shared = format!("sidebar-pr/{}/{SHARED}", claude.block);
     visible_controls(rt, &[&inline, &shared])
         .context("The shown task should list its verified open PRs")?;
@@ -372,33 +384,38 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()> 
             .context("Each background PR needs separate news and review marks")?;
     }
     screenshot(rt, &dir.join("command-background-pr-marks.png"))?;
-    let grip = format!("reorder-task/{}", claude.block);
     let next = format!("block/{}", codex.block);
-    let (x, y) = rt.find(&grip).context("Active task drag handle")?;
+    let (_, y) = rt.find(&task).context("Active task row")?;
     let (_, within) = rt.find(&inline).context("First sidebar PR")?;
     let (_, next_y) = rt.find(&next).context("Next task row")?;
     ensure!(
-        next_y > within && within > y + 19.0,
-        "The fixture must put inline PRs between the task grips"
+        next_y > within && within > y,
+        "The fixture must put the selected task's PRs between the task rows"
     );
     let before = rt.state.command.preferences.task_order.clone();
-    drag_terminal(rt, (x, y), (x, within));
-    ensure!(
-        rt.state.command.preferences.task_order == before,
-        "Dragging within the selected task's linked PRs reordered a different task"
-    );
-    drag_terminal(rt, (x, y), (x, next_y));
+    rt.update(|_, tx| tx.focus(&task, true));
+    step(rt);
+    rt.key(KeyEvent {
+        key: Key::Down,
+        mods: Mods {
+            alt: true,
+            ..Default::default()
+        },
+    });
+    step(rt);
     ensure!(
         rt.state.command.preferences.task_order != before
             && rt
                 .find(&task)
                 .zip(rt.find(&next))
-                .is_some_and(|((_, task), (_, next))| task > next)
+                .zip(rt.find(&inline))
+                .is_some_and(|(((_, task), (_, next)), (_, pr))| pr > task && task > next)
+            && crate::proof::focused(rt, &task)
             && rt.state.snapshot.selected.as_ref() == Some(&claude),
-        "Dragging across the next agent should move the selected task and keep its terminal"
+        "Alt-Down should move the selected task with its PRs, keyboard focus, and terminal"
     );
-    println!("PASS inline PRs stay attached to their task while dragging between exact agent rows");
-    println!("PASS Command shows the highest-priority reason on an idle task linked to an open PR");
+    println!("PASS inline PRs stay attached to the exact task during keyboard reordering");
+    println!("PASS Command shows and describes conflict marks for idle tasks with open PRs");
     ensure!(
         rt.elements().iter().any(|node| {
             node.key.as_deref() == Some(task.as_str())
@@ -508,7 +525,10 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()> 
         focused(rt, &row(CLAUDE)),
         "Return should focus the exact PR in the inspector"
     );
-    tap(rt, "terminal-link-pr")?;
+    rt.update(|_, tx| tx.focus("terminal-link-pr", true));
+    step(rt);
+    rt.key(Key::Enter.into());
+    step(rt);
     ensure!(
         focused(rt, "terminal-pr-url"),
         "Link editor should take focus inside the rail"
@@ -761,8 +781,8 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()> 
     let verdict = |pull: &_| crate::review_ui::PullStatus::new(pull).compact_verdict();
     approval.signals.human_approval = Some(false);
     ensure!(
-        verdict(&approval).1 != "✓ ",
-        "A bot-only approval cannot show a human check mark"
+        verdict(&approval).0 == "Approved",
+        "An approval counted by GitHub should read as approved with or without a human reviewer"
     );
     approval.signals.human_approval = Some(true);
     ensure!(

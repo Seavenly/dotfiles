@@ -9,7 +9,7 @@ use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use crate::{
     State, theme,
-    ui::{button, color, font, form_field, label, with_availability},
+    ui::{chrome_button, color, font, form_field, label, primary_button, with_availability},
 };
 
 type Reply<T> = oneshot::Receiver<Result<T, String>>;
@@ -189,13 +189,14 @@ pub(crate) fn view(s: &State, agent: &Agent, heading: Option<El>, find_branch: b
     let branch = (find_branch && edit.is_none()).then(|| {
         let id = id.clone();
         let target = target.clone();
-        button("find-unlinked-pr", "Find by branch", move |s, tx| {
+        chrome_button("find-unlinked-pr", "Find by branch", false, move |s, tx| {
             if s.snapshot.selected.as_ref() == Some(&target) {
                 s.link_draft = Some(Draft::new(id.clone(), target.clone()));
                 lookup(s, tx);
                 tx.focus_when_shown("terminal-pr-url", false);
             }
         })
+        .press_on_return()
         .h(26.0)
     });
     let mut panel = col().key("terminal-pr-editor").w_full().gap(6.0).child(
@@ -207,9 +208,10 @@ pub(crate) fn view(s: &State, agent: &Agent, heading: Option<El>, find_branch: b
             .children(branch)
             .children(heading.map(|title| title.grow(1.0)))
             .child(with_availability(
-                button(
+                chrome_button(
                     "terminal-link-pr",
                     if edit.is_some() { "Cancel" } else { "Link PR" },
+                    false,
                     move |s, tx| {
                         if s.snapshot.selected.as_ref() != Some(&target) {
                             return;
@@ -222,6 +224,7 @@ pub(crate) fn view(s: &State, agent: &Agent, heading: Option<El>, find_branch: b
                         }
                     },
                 )
+                .press_on_return()
                 .h(26.0),
                 edit.map_or_else(|| s.hq_worker.is_some(), |draft| draft.save.is_none()),
             )),
@@ -264,7 +267,7 @@ pub(crate) fn view(s: &State, agent: &Agent, heading: Option<El>, find_branch: b
                         }),
                 )
                 .child(with_availability(
-                    button(
+                    primary_button(
                         "terminal-pr-save",
                         if saving { "Linking…" } else { "Link" },
                         save,
@@ -274,15 +277,17 @@ pub(crate) fn view(s: &State, agent: &Agent, heading: Option<El>, find_branch: b
         )
         .child(
             row().w_full().child(with_availability(
-                button(
+                chrome_button(
                     "terminal-pr-branch",
                     if draft.lookup.is_some() {
                         "Finding PRs…"
                     } else {
                         "Find by branch"
                     },
+                    false,
                     lookup,
                 )
+                .press_on_return()
                 .h(26.0),
                 s.hq_worker.is_some() && !saving && draft.lookup.is_none(),
             )),
@@ -341,6 +346,7 @@ pub(crate) fn view(s: &State, agent: &Agent, heading: Option<El>, find_branch: b
                             }
                         },
                     ))
+                    .press_on_return()
                     .child(
                         text(&pull.title)
                             .font(font(12.0, 550.0))

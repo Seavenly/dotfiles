@@ -16,7 +16,7 @@ use crate::{
     review_ui::PullStatus,
     theme,
     ui::{
-        button, chrome_button, color, font, label, selected_terminal, terminal_for,
+        chrome_button, color, font, label, primary_button, selected_terminal, terminal_for,
         with_availability,
     },
 };
@@ -741,15 +741,17 @@ fn details(
         .flex_wrap()
         .items_center()
         .child(
-            button("inspector-pr-open", "Review", move |s, tx| {
+            primary_button("inspector-pr-open", "Review", move |s, tx| {
                 open(s, &open_key, tx);
             })
             .h(25.0),
         )
         .child(
-            button("inspector-pr-github", "GitHub", move |s, tx| {
+            chrome_button("inspector-pr-github", "GitHub", false, move |s, tx| {
                 github(s, &github_key, tx);
             })
+            .press_on_return()
+            .help("Open this pull request in the browser")
             .h(25.0),
         );
     if pull.is_some_and(|pull| {
@@ -757,9 +759,10 @@ fn details(
     }) {
         let key = key.to_owned();
         actions = actions.child(
-            button("inspector-pr-seen", "Mark seen", move |s, _| {
+            chrome_button("inspector-pr-seen", "Mark seen", false, move |s, _| {
                 seen(s, &key);
             })
+            .press_on_return()
             .h(25.0),
         );
     }
@@ -791,6 +794,7 @@ fn details(
                     }
                 },
             )
+            .press_on_return()
             .label(format!("Unlink {key} from {}", agent.title))
             .h(25.0),
             s.hq_worker.is_some(),
@@ -849,9 +853,10 @@ fn details(
                 .child(label(format!("{prefix}. {error}")).wrap())
                 .child(
                     row().child(
-                        button("inspector-pr-retry", "Retry", move |s, _| {
+                        chrome_button("inspector-pr-retry", "Retry", false, move |s, _| {
                             request(s, &key, true);
                         })
+                        .press_on_return()
                         .h(25.0),
                     ),
                 );
@@ -893,17 +898,15 @@ pub(super) fn view(s: &State) -> El {
         (false, "inspector-pr-scope-task", "Task"),
         (true, "inspector-pr-scope-space", "Space"),
     ] {
-        scope_controls = scope_controls.child(chrome_button(
-            key,
-            title,
-            view.space_wide == wide,
-            move |s, tx| {
+        scope_controls = scope_controls.child(
+            chrome_button(key, title, view.space_wide == wide, move |s, tx| {
                 let state = &mut s.command.inspector.pulls;
                 state.space_wide = wide;
                 state.message = None;
                 tx.scroll_to_y(SCROLL, 0.0);
-            },
-        ));
+            })
+            .press_on_return(),
+        );
     }
     let heading = if refs.is_empty() {
         title.to_owned()
