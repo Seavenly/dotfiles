@@ -3,15 +3,15 @@ use std::fmt::Write as _;
 use rune::{El, Tx, col, row, text};
 
 use super::{
-    Anchor, Kind, LIST, MAX_BODY, Note, Page, Panel, SourcePosition, agent, button, close,
-    current_source, excerpt::MAX_EXCERPT, matches_draft, prepare, question, question_context,
+    Anchor, Kind, LIST, MAX_BODY, Note, Page, Panel, SourcePosition, agent, close, current_source,
+    draft_action, excerpt::MAX_EXCERPT, matches_draft, prepare, question, question_context,
     terminal_prompt,
 };
 use crate::{
     State,
     command_ui::navigation,
     theme,
-    ui::{color, font, label},
+    ui::{color, font, label, primary_button},
 };
 
 const PREPARE: &str = "review-draft-batch-prepare";
@@ -234,7 +234,7 @@ pub(super) fn view(preview: &Preview) -> (&'static str, El, El) {
                     .error
                     .map(|error| label(error).wrap().color(color(theme::WORKING))),
             )
-            .child(button("review-draft-batch-back", "Back", close))
-            .child(button(PREPARE, "Prepare in agent", confirm)),
+            .child(draft_action("review-draft-batch-back", "Back", close))
+            .child(primary_button(PREPARE, "Prepare in agent", confirm)),
     )
 }

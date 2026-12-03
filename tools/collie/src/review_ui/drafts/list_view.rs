@@ -4,8 +4,8 @@ use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, te
 
 use super::{
     Anchor, Excerpt, FILTER, LIST, Note, Page, Panel, SAVE_UNAVAILABLE, Scope,
-    archived_conversation, batch, button, can_undo_delete, close, copy_review_notes, count,
-    current_anchor, current_source, draft_preview, earlier_source, edit, find_draft, jump, library,
+    archived_conversation, batch, can_undo_delete, close, copy_review_notes, count, current_anchor,
+    current_source, draft_action, draft_preview, earlier_source, edit, find_draft, jump, library,
     move_draft, open_conversation, prepare_saved, remove_saved_draft, remove_saved_drafts,
     resume_conversation, selected_report, undo_delete,
 };
@@ -504,7 +504,7 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
         .gap(6.0)
         .items_center()
         .child(
-            button(
+            draft_action(
                 &format!("review-draft-edit/{index}"),
                 "Edit",
                 move |s, tx| {
@@ -514,7 +514,7 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
             .shortcut_hint("E"),
         )
         .child(
-            button(
+            draft_action(
                 &format!("review-draft-copy/{index}"),
                 "Copy",
                 move |s, tx| {
@@ -530,7 +530,7 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
         return controls
             .children(library::source_action(s, anchor).map(|caption| {
                 let anchor = anchor.clone();
-                button(
+                draft_action(
                     &format!("review-draft-jump/{index}"),
                     caption,
                     move |s, tx| {
@@ -544,7 +544,7 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
     if current_source(s, anchor) {
         let jump_anchor = anchor.clone();
         controls = controls.child(
-            button(
+            draft_action(
                 &format!("review-draft-jump/{index}"),
                 source_label(note),
                 move |s, tx| {
@@ -563,7 +563,7 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
         {
             let anchor = anchor.clone();
             controls = controls.child(
-                button(
+                draft_action(
                     &format!("review-draft-find-report/{index}"),
                     "Find in current report",
                     move |s, tx| source(s, &anchor, tx),
@@ -587,7 +587,7 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
                 )
             };
             controls = controls.child(
-                button(
+                draft_action(
                     &format!("review-draft-{action}/{index}"),
                     title,
                     move |s, tx| {
@@ -603,7 +603,7 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
         if current_anchor(&s.review, anchor).is_some_and(|target| find_draft(s, &target).is_none())
         {
             let anchor = anchor.clone();
-            controls = controls.child(button(
+            controls = controls.child(draft_action(
                 &format!("review-draft-move/{index}"),
                 "Move to selected line…",
                 move |s, tx| move_draft(s, &anchor, tx),
@@ -613,7 +613,7 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
     if connected(s, note) {
         let anchor = anchor.clone();
         controls = controls.child(
-            button(
+            draft_action(
                 &format!("review-draft-conversation/{index}"),
                 "Open conversation",
                 move |s, tx| open_conversation(s, &anchor, tx),
@@ -624,7 +624,7 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
     } else if let Some(archived_at) = archive(s, note) {
         let anchor = anchor.clone();
         controls = controls.child(
-            button(
+            draft_action(
                 &format!("review-draft-resume/{index}"),
                 "Resume conversation",
                 move |s, tx| resume_conversation(s, &anchor, archived_at, tx),
@@ -638,7 +638,7 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
         if marked || (count(s) > 1 && batch::can_mark(s, note)) {
             let anchor = anchor.clone();
             controls = controls.child(
-                button(
+                draft_action(
                     &format!("review-draft-batch-mark/{index}"),
                     if marked {
                         "Remove from message"
@@ -661,7 +661,7 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
 /// Delete comes last in a draft's actions, after the ones that keep it.
 fn delete_button(anchor: &Anchor, index: usize) -> El {
     let anchor = anchor.clone();
-    button(
+    draft_action(
         &format!("review-draft-remove/{index}"),
         "Delete",
         move |s, tx| delete_listed(s, &anchor, tx),
@@ -770,17 +770,17 @@ pub(super) fn footer(s: &State, panel: &Panel) -> El {
             "All drafts"
         };
         actions = actions.child(
-            button("review-draft-library-toggle", title, library::toggle).shortcut_hint("A"),
+            draft_action("review-draft-library-toggle", title, library::toggle).shortcut_hint("A"),
         );
     }
     if panel.filter.is_some() {
         actions = actions.child(
-            button("review-draft-filter-toggle", "Clear filter", clear_filter)
+            draft_action("review-draft-filter-toggle", "Clear filter", clear_filter)
                 .help("Clear the search and show every draft"),
         );
     } else if has_notes {
         actions = actions.child(
-            button("review-draft-filter-toggle", "Filter", |s, tx| {
+            draft_action("review-draft-filter-toggle", "Filter", |s, tx| {
                 focus_filter(s, tx);
             })
             .shortcut_hint("/")
@@ -789,7 +789,7 @@ pub(super) fn footer(s: &State, panel: &Panel) -> El {
     }
     if panel.marked.is_empty() {
         if has_notes {
-            actions = actions.child(button(
+            actions = actions.child(draft_action(
                 "review-draft-copy-all",
                 "Copy all",
                 if panel.library {
@@ -802,13 +802,13 @@ pub(super) fn footer(s: &State, panel: &Panel) -> El {
     } else {
         let title = format!("Preview message ({})", panel.marked.len());
         actions = actions
-            .child(button(
+            .child(draft_action(
                 "review-draft-batch-clear",
                 "Clear message",
                 batch::clear,
             ))
             .child(
-                button("review-draft-batch-preview", &title, |s, tx| {
+                draft_action("review-draft-batch-preview", &title, |s, tx| {
                     batch::preview(s, tx);
                 })
                 .shortcut_hint("P"),
@@ -826,9 +826,11 @@ pub(super) fn footer(s: &State, panel: &Panel) -> El {
                 &title,
                 delete_all,
             ))
-            .child(button("review-draft-delete-all-keep", "Keep", |s, tx| {
-                confirm_delete_all(s, false, tx)
-            }));
+            .child(draft_action(
+                "review-draft-delete-all-keep",
+                "Keep",
+                |s, tx| confirm_delete_all(s, false, tx),
+            ));
     } else if has_notes && panel.paused_editor.is_none() {
         let title = if panel
             .filter
@@ -840,7 +842,7 @@ pub(super) fn footer(s: &State, panel: &Panel) -> El {
             "Delete all"
         };
         actions = actions.child(
-            button("review-draft-delete-all", title, |s, tx| {
+            draft_action("review-draft-delete-all", title, |s, tx| {
                 confirm_delete_all(s, true, tx)
             })
             .help("Delete every draft in this list. Undo brings them back."),
@@ -848,7 +850,7 @@ pub(super) fn footer(s: &State, panel: &Panel) -> El {
     }
     if can_undo_delete(s) {
         actions = actions.child(
-            button("review-draft-undo-delete", "Undo delete", undo_delete).shortcut_hint(
+            draft_action("review-draft-undo-delete", "Undo delete", undo_delete).shortcut_hint(
                 if cfg!(target_os = "macos") {
                     "Command-Z"
                 } else {
@@ -862,7 +864,7 @@ pub(super) fn footer(s: &State, panel: &Panel) -> El {
     } else {
         "Done"
     };
-    actions.child(button("review-draft-close", title, close))
+    actions.child(draft_action("review-draft-close", title, close))
 }
 
 pub(super) fn view(s: &State, panel: &Panel) -> El {

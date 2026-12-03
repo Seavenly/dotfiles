@@ -48,18 +48,14 @@ const FILTER: &str = "review-draft-filter";
 const SAVE_UNAVAILABLE: &str =
     "Draft storage is unavailable. Keep this editor open or copy your text.";
 
-fn button(key: &str, title: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    crate::ui::button(key, title, action).press_on_return()
-}
-
-fn editor_action(key: &str, title: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+fn draft_action(key: &str, title: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     chrome_button(key, title, false, action).press_on_return()
 }
 
 fn save_action(title: &str, can_prepare: bool) -> El {
     let key = "review-draft-save";
     let control = if can_prepare {
-        editor_action(key, title, save)
+        draft_action(key, title, save)
     } else {
         primary_button(key, title, save)
     };
@@ -2169,16 +2165,16 @@ fn compact_editor(
     let actions = row()
         .items_center()
         .gap(6.0)
-        .children(saved.then(|| editor_action("review-draft-delete", "Delete", delete)))
+        .children(saved.then(|| draft_action("review-draft-delete", "Delete", delete)))
         .child(el().grow(1.0))
         .children(capacity_error(*error).then(|| {
-            editor_action(
+            draft_action(
                 "review-draft-manage-capacity",
                 "Manage drafts",
                 manage_capacity,
             )
         }))
-        .child(editor_action("review-draft-cancel", "Cancel", close).shortcut_hint("Escape"))
+        .child(draft_action("review-draft-cancel", "Cancel", close).shortcut_hint("Escape"))
         .child(save_action("Save", provider.is_some()))
         .children(provider.map(|provider| {
             let button = primary_button(
@@ -2292,7 +2288,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 content,
                 row()
                     .gap(7.0)
-                    .child(button("review-draft-move-cancel", "Cancel", close))
+                    .child(draft_action("review-draft-move-cancel", "Cancel", close))
                     .child(
                         primary_button("review-draft-move-confirm", "Move draft", confirm_move)
                             .disabled(!available),
@@ -2318,7 +2314,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                     .command
                     .review_drafts()
                     .get(anchor)
-                    .map(|_| editor_action("review-draft-delete", "Remove draft", delete));
+                    .map(|_| draft_action("review-draft-delete", "Remove draft", delete));
                 let recipient = question
                     .as_ref()
                     .and_then(|question| question.recipient.as_ref())
@@ -2365,16 +2361,16 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                     .gap(7.0)
                     .children(delete_button)
                     .children(capacity_error(*error).then(|| {
-                        editor_action(
+                        draft_action(
                             "review-draft-manage-capacity",
                             "Manage saved drafts",
                             manage_capacity,
                         )
                     }))
-                    .child(editor_action("review-draft-cancel", "Cancel", close))
+                    .child(draft_action("review-draft-cancel", "Cancel", close))
                     .child(save_action("Save draft", recipient.is_some()))
                     .children(question.is_some().then(|| {
-                        editor_action("review-question-copy", "Copy with context", |s, tx| {
+                        draft_action("review-question-copy", "Copy with context", |s, tx| {
                             save_with(s, tx, Save::CopyQuestion)
                         })
                     }))

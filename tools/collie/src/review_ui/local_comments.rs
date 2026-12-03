@@ -9,7 +9,7 @@ use rune::{El, Key, ScrollSpec, Tx, col, el, row, text};
 use super::{Detail, ReviewState, chip};
 use crate::{
     State, theme,
-    ui::{color, divider, font, label},
+    ui::{chrome_button, color, divider, font, label},
 };
 
 const PANEL: &str = "tuicr-comment-panel";
@@ -217,13 +217,16 @@ pub(super) fn button(r: &ReviewState) -> Option<El> {
         format!("Tuicr notes ({count})")
     };
     Some(
-        chip(BUTTON, &title, r.local_comments.open, |s, tx| {
+        chrome_button(BUTTON, &title, r.local_comments.open, |s, tx| {
             s.review.local_comments.open = !s.review.local_comments.open;
             s.review.local_comments.anchor = None;
             if s.review.local_comments.open {
                 tx.focus_when_shown(PANEL, true);
             }
         })
+        .press_on_return()
+        .expanded(r.local_comments.open)
+        .h(25.0)
         .help("Read comments saved in the recorded tuicr session"),
     )
 }
@@ -303,7 +306,7 @@ fn jump(s: &mut State, id: &str, tx: &mut Tx) {
 
 fn item(note: &LocalComment) -> El {
     let (title, tone) = match note.kind.as_str() {
-        "issue" => ("Issue", theme::BLOCKED),
+        "issue" => ("Issue", theme::ERROR_TEXT),
         "suggestion" => ("Suggestion", theme::LINK),
         "praise" => ("Praise", theme::DONE),
         _ => ("Note", theme::TEXT),
@@ -331,13 +334,14 @@ fn item(note: &LocalComment) -> El {
                     } else {
                         "Open file"
                     };
-                    chip(
+                    chrome_button(
                         &format!("tuicr-note-jump/{id}"),
                         caption,
                         false,
                         move |s, tx| jump(s, &id, tx),
                     )
                     .h(22.0)
+                    .press_on_return()
                 })),
         )
         .child(
@@ -369,20 +373,26 @@ pub(super) fn view(r: &ReviewState) -> Option<El> {
         .child(el().grow(1.0));
     if r.local_comments.anchor.is_some() {
         heading = heading.child(
-            chip("tuicr-comments-all", "All notes", false, |s, _| {
+            chrome_button("tuicr-comments-all", "All notes", false, |s, _| {
                 s.review.local_comments.anchor = None;
             })
-            .h(25.0),
+            .h(25.0)
+            .press_on_return(),
         );
     }
     heading = heading
         .child(
-            chip("tuicr-comments-refresh", "Refresh", false, |s, _| {
+            chrome_button("tuicr-comments-refresh", "Refresh", false, |s, _| {
                 refresh(&mut s.review)
             })
-            .h(25.0),
+            .h(25.0)
+            .press_on_return(),
         )
-        .child(chip("tuicr-comments-close", "Close", false, close).h(25.0));
+        .child(
+            chrome_button("tuicr-comments-close", "Close", false, close)
+                .h(25.0)
+                .press_on_return(),
+        );
     let mut content = col().w_full().gap(5.0).pr(4.0);
     if let Some(error) = &r.local_comments.error {
         content = content.child(label(error).color(color(theme::WORKING)).wrap());
