@@ -4,7 +4,7 @@ use collie::{
     backend::{Layout, PanePlacement, Target, Window},
     worker::{Command, Connection, LayoutChange},
 };
-use rune::{Align, El, ScrollSpec, Side, Tx, col, row};
+use rune::{El, ScrollSpec, Tx};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use super::{Direction, selected_window, tab_name, terminal_window, workspace_visible};
@@ -14,8 +14,7 @@ use crate::{
         navigation::{self, FocusOrigin},
         showing_shell_workspace,
     },
-    theme,
-    ui::{button, color, label, terminal_for, with_availability},
+    ui::{anchored_menu, chrome_button, menu_item, terminal_for, with_availability},
 };
 
 const TRIGGER: &str = "terminal-floating-panes";
@@ -163,7 +162,7 @@ pub(crate) fn trigger(s: &State) -> Option<El> {
         .as_ref()
         .is_some_and(|visit| visit.is_current(s));
     Some(with_availability(
-        button(TRIGGER, "Panes", |s, tx| {
+        chrome_button(TRIGGER, "Panes", expanded, |s, tx| {
             if s.command.split.layers.menu.is_some() {
                 close(s, tx);
                 return;
@@ -178,9 +177,9 @@ pub(crate) fn trigger(s: &State) -> Option<El> {
             }
         })
         .press_on_return()
-        .focus_ring(1.0, -1.0, color(theme::LINK))
         .h(26.0)
         .label("Manage panes")
+        .help("Float, tile, minimize, or restore terminal panes")
         .expanded(expanded),
         matches!(s.snapshot.connection, Connection::Online(_))
             && s.command.split.layers.pending.is_none(),
@@ -233,7 +232,7 @@ fn move_action(s: &State, visit: &Visit, target: &Target, placement: PanePlaceme
     };
     let target = target.clone();
     let visit = visit.clone();
-    button(key, &title, move |s, tx| {
+    menu_item(key, &title, false, move |s, tx| {
         if visit.is_current(s) && s.snapshot.selected.as_ref() == Some(&target) {
             submit(
                 s,
@@ -250,12 +249,7 @@ fn move_action(s: &State, visit: &Visit, target: &Target, placement: PanePlaceme
             close(s, tx);
         }
     })
-    .role("menuitem")
-    .focus_ring(1.0, -1.0, color(theme::LINK))
-    .w_full()
-    .justify_start()
-    .h(35.0)
-    .px(8.0)
+    .help(&title)
 }
 
 fn close(s: &mut State, tx: &mut Tx) {
@@ -316,52 +310,25 @@ pub(crate) fn popover(s: &State) -> Option<El> {
         return None;
     }
     let count = items.len() + usize::from(move_pane.is_some());
-    let height = (count as f32 * 35.0 + 12.0).min(260.0);
+    let height = (count as f32 * 30.0 + 10.0).min(260.0);
     Some(
-        col()
-            .key("floating-pane-menu")
-            .role("menu")
-            .label("Panes in this tab")
-            .anchored(TRIGGER, Side::Bottom, Align::End, 6.0)
+        anchored_menu("floating-pane-menu", "Panes in this tab", TRIGGER)
             .modal_tx(true, close)
-            .focus_group()
             .w(270.0)
             .h(height)
-            .padding(6.0)
-            .radius(6.0)
-            .border(1.0, color(theme::BORDER))
-            .fill(color(theme::PANEL))
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
             .children(items.into_iter().rev().map(|(id, layout, minimized)| {
-                let title = name(s, visit, layout);
-                let visit = visit.clone();
                 let action = if minimized { "Restore" } else { "Minimize" };
+                let title = format!("{action} {}", name(s, visit, layout));
+                let visit = visit.clone();
                 let key = item_key(id, minimized);
                 let id = id.to_owned();
-                row()
-                    .w_full()
-                    .h(35.0)
-                    .gap(7.0)
-                    .items_center()
-                    .child(
-                        label(&title)
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .truncate()
-                            .help_when_truncated(&title),
-                    )
-                    .child(
-                        button(&key, action, move |s, tx| {
-                            change(s, tx, &visit, &id, !minimized)
-                        })
-                        .role("menuitem")
-                        .focus_ring(1.0, -1.0, color(theme::LINK))
-                        .label(format!("{action} {title}"))
-                        .h(26.0)
-                        .px(8.0),
-                    )
+                menu_item(&key, &title, false, move |s, tx| {
+                    change(s, tx, &visit, &id, !minimized)
+                })
+                .help(&title)
             }))
             .children(move_pane.map(|placement| move_action(s, visit, target, placement))),
     )

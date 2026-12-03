@@ -10,7 +10,7 @@ use rune::{Color, El, Key, KeyEvent, Tx, WheelEvent, col, row, text};
 use super::{Catalog, Tab, tab_name};
 use crate::{
     State, terminal, theme,
-    ui::{button, color, font, label, menu_item, terminal_for},
+    ui::{chrome_button, color, font, label, menu_item, terminal_for},
 };
 
 mod drag;
@@ -253,19 +253,12 @@ pub(super) fn zoomed(s: &State) -> bool {
         .is_some_and(|zoomed| s.snapshot.selected.as_ref() == Some(zoomed))
 }
 
-fn zoom_button(zoomed: bool) -> El {
-    button(
-        "pane-zoom",
-        if zoomed { "Show panes" } else { "Zoom pane" },
-        zoom,
-    )
-    .press_on_return()
-    .focus_ring(1.0, -1.0, color(theme::LINK))
-    .h(26.0)
-}
-
 pub(crate) fn restore_control(s: &State) -> Option<El> {
-    (zoomed(s) && has_controls(s) && visible(s)).then(|| zoom_button(true))
+    (zoomed(s) && has_controls(s) && visible(s)).then(|| {
+        chrome_button("pane-zoom", "Show panes", false, zoom)
+            .press_on_return()
+            .h(26.0)
+    })
 }
 
 fn split_button(key: &str, title: &str, axis: Axis) -> El {
@@ -285,7 +278,7 @@ pub(super) fn controls(s: &State) -> Option<El> {
             .child(split_button("split-down", "Split down", Axis::Vertical))
             .children(
                 (visible(s) && !zoomed)
-                    .then(|| zoom_button(false).role("menuitem").w_full().justify_start()),
+                    .then(|| menu_item("pane-zoom", "Zoom pane", false, zoom).h(26.0)),
             ),
     )
 }
