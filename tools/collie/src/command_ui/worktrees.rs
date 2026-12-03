@@ -16,6 +16,10 @@ use crate::{
 };
 
 const REFRESH: Duration = Duration::from_secs(15);
+/// How soon to ask again when the terminal has no folder yet. On macOS a new pane reports
+/// the root `login` process until its shell holds the terminal, which slow startup files
+/// can stretch past a second.
+const UNSETTLED: Duration = Duration::from_secs(2);
 mod branch_launch;
 mod branches;
 mod checkouts;
@@ -302,6 +306,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                         .is_none_or(|repo| &repo.root != root)
                 }) {
                     view.checkout_root = None;
+                }
+                if value.directory.is_none() && view.next.is_some() {
+                    view.next = Some(now + UNSETTLED.as_secs_f64());
                 }
                 view.files.loaded = update.find;
                 if view
