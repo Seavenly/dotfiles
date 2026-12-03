@@ -210,15 +210,72 @@ def render_themes(captures, theme_source, revision):
 """
 
 
+POLISH = [
+    ("Command", "Finder narrows down from a fixed search field, so the caret keeps its position as results change.",
+     [("finder.png", "Finder with the selected matching task", "630:148:365:70"),
+      ("finder-before.png", "Earlier Finder at the same query", "630:148:365:347")]),
+    ("Review", "The file and viewed progress stay together beneath continuous code when the file rail is hidden.",
+     [("patch.png", "Current file and progress at the foot of the patch", "718:156:322:322"),
+      ("patch-before.png", "Earlier file header above the patch", "718:168:322:51")]),
+    ("Today", "Triage actions stay close to the task. The accent marks the expanded item and the outline marks the next keyboard target.",
+     [("triage.png", "Expanded triage row and the separately focused row", "552:346:13:441"),
+      ("triage-before.png", "Earlier triage row with actions below history", "552:346:13:441")]),
+    ("Epic", "The story title leads. State glyphs and actionable evidence get the color.",
+     [("epic.png", "Epic progress and the near dependency cards", "540:300:222:44"),
+      ("epic-before.png", "Earlier Epic progress and story cards", "540:300:222:44")]),
+    ("Draft library", "Search and the saved draft lead. Editing, copying, and deletion are quiet everyday actions.",
+     [("drafts.png", "Draft library with a recovered draft selected", "628:305:203:172"),
+      ("drafts-before.png", "Earlier draft library with filled action buttons", "628:305:203:172")]),
+]
+
+
+def render_polish(captures, _theme_source, revision):
+    navigation, sections = [], []
+    for index, (title, description, specimens) in enumerate(POLISH):
+        section_id = f"section-{index}"
+        navigation.append(f'<a href="#{section_id}">{escape(title)}</a>')
+        after, before = (picture(captures / filename, alt, crop) for filename, alt, crop in specimens)
+        sections.append(
+            f'<section id="{section_id}"><h2>{escape(title)}</h2>'
+            f'<p class="description">{escape(description)}</p>'
+            f'<figure>{after}</figure>'
+            f'<details><summary>Earlier capture</summary>{before}</details></section>'
+        )
+    return f"""<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Collie design progress</title>
+<style>{STYLES}
+section figure {{ margin-top:10px; }}
+</style>
+<main>
+<header>
+<h1>Collie design progress</h1>
+<p>Current Rune captures at {escape(revision)}. Open the earlier capture beneath each example to compare.</p>
+<nav aria-label="Components">{"".join(navigation)}</nav>
+</header>
+{"".join(sections)}
+</main>
+</html>
+"""
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--compare-themes", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--compare-themes", action="store_true")
+    modes.add_argument("--compare-polish", action="store_true")
     parser.add_argument("captures", type=Path)
     parser.add_argument("theme_source", type=Path)
     parser.add_argument("revision")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    renderer = render_themes if args.compare_themes else render
+    renderer = render
+    if args.compare_themes:
+        renderer = render_themes
+    elif args.compare_polish:
+        renderer = render_polish
     board = renderer(args.captures, args.theme_source, args.revision)
     if len(board.encode()) >= 512_000:
         parser.error("The inline board must be under 512 KB")

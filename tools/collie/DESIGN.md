@@ -11,6 +11,8 @@ Collie is a keyboard-first workspace for following agents and doing the work aro
 - **State**. Color and a word or glyph tell the same story. Reserve urgency colors for requests or failures that need attention. A connected service, an idle pane, and a successfully completed item should each read without a bright fill.
 - **Density**. Keep repeated actions compact. At the 1040×640 minimum and 125% interface scale, wrap only when doing so preserves a meaningful label or a safe action. Collapse optional detail consistently.
 
+Use 4–6 logical points between adjacent controls, 8–12 for panel insets and related content, and 14–16 for dialog padding. A quiet toolbar control is normally 24–28 points high. A form's main action is 30 points high. Use rounded 4–6 point control corners and 8-point search dialogs. Keep footer metadata at 11–12 points and main content at 13–14 unless the surface has its own reading scale. Treat these as starting dimensions and check fitted layouts around long titles, selected rows, and failure copy.
+
 ## Actions
 
 | Kind | Treatment | Examples |
@@ -62,3 +64,15 @@ Run `python3 scripts/design-board.py CAPTURES THEME_RS REVISION OUTPUT.html` fro
 Search for **Interface theme** in the command palette to compare Rosé Pine Moon, Graphite, and Warm Charcoal. The active theme is labeled **Current**. Collie saves the choice in its Command profile and keeps the focused control and working context when the palette closes.
 
 Run the Review fixture with `COLLIE_TEST_LARGE_QUEUE=only COLLIE_TEST_INTERFACE_THEME=live` to produce `theme-moon.png`, `theme-graphite.png`, and `theme-warm.png`. It also checks scrolling to rows outside the initial viewport, returning to the default theme, and reopening the profile. Run `python3 scripts/design-board.py --compare-themes CAPTURES src/theme.rs REVISION OUTPUT.html` for a phone-readable comparison. The board keeps the data, viewport, and selected row constant.
+
+## Compare component changes
+
+Run `python3 scripts/design-board.py --compare-polish CAPTURES src/theme.rs REVISION OUTPUT.html` with the capture pairs below. Use the same fixtures and viewports for each pair. The open Finder anchors at a different height between revisions, so its crop coordinates differ.
+
+| Files in the captures directory | Proof capture |
+| --- | --- |
+| `finder.png`, `finder-before.png` | Command workspace `command-finder.png` |
+| `patch.png`, `patch-before.png` | Review `review-current-file-hidden-rail-125.png` |
+| `triage.png`, `triage-before.png` | Today `today-keyboard-focused-item.png` |
+| `epic.png`, `epic-before.png` | Epic `04-epic-pr-detail.png` |
+| `drafts.png`, `drafts-before.png` | Review draft library `review-draft-library-laptop.png` |
