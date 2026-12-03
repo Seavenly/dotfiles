@@ -103,7 +103,7 @@ const REVEAL: &str = if cfg!(target_os = "macos") {
 fn link_action(action: Option<&str>, link: Option<WebLink>, tx: &mut Tx) -> Result<(), String> {
     match (action, link) {
         (Some("open-link"), Some(link)) if link.opens_outside() => {
-            crate::local_html::open_outside(&link, tx)
+            super::links::open_outside(&link, tx)
         }
         (Some("reveal-link"), Some(link)) => match link.file_path() {
             Some(path) => tx.reveal_path(path).map_err(|error| error.to_string()),

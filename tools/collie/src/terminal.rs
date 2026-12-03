@@ -1246,6 +1246,7 @@ pub(super) fn prepare_input(s: &mut State) {
 
 /// Pastes `text` into `target` when it is the terminal that takes typing, as a paste from
 /// the keyboard would. Whether it went.
+#[cfg(target_os = "macos")]
 pub(crate) fn paste_into(s: &mut State, target: &Target, text: &str, tx: &mut Tx) -> bool {
     let Some((selected, requirement)) =
         keyboard_target(s).filter(|(selected, _)| selected == target)

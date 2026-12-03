@@ -60,8 +60,17 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
         return;
     }
     if visit.link.opens_outside()
-        && let Err(error) = crate::local_html::open_outside(&visit.link, tx)
+        && let Err(error) = open_outside(&visit.link, tx)
     {
         navigation::set_feedback(s, error, tx);
+    }
+}
+
+/// Open a link outside Collie: a web page in the system browser, and a file, which the
+/// browser opener refuses, in its default app, so a page that needs scripts can run them.
+pub(crate) fn open_outside(link: &WebLink, tx: &mut Tx) -> Result<(), String> {
+    match link.file_path() {
+        Some(path) => tx.open_path(path).map_err(|error| error.to_string()),
+        None => tx.open_url(&link.url).map_err(|error| error.to_string()),
     }
 }

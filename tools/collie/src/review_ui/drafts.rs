@@ -320,8 +320,10 @@ pub(super) struct Panel {
 
 /// Where a comment over a report in Command opens: just below the text it quotes.
 pub(super) struct InPlace {
+    #[cfg(target_os = "macos")]
     pub(super) report: String,
     /// The quoted text's box in the window, when the page reported it.
+    #[cfg(target_os = "macos")]
     pub(super) area: Option<[f32; 4]>,
 }
 
@@ -585,6 +587,7 @@ fn report_mark<'a>(
     })
 }
 
+#[cfg(target_os = "macos")]
 fn report_notes_at<'a>(
     s: &'a State,
     report: &collie::hq::Report,

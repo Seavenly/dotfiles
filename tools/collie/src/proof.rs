@@ -4558,6 +4558,7 @@ fn prove_terminal_report_link(
         rt.key(Key::Escape.into());
         step(rt);
         ensure!(rt.find("local-html-surface").is_none() && rt.find("terminal-grid").is_some());
+        #[cfg(target_os = "macos")]
         if belongs && let Ok(file) = std::env::var("COLLIE_FILE_LINK_PROOF") {
             prove_terminal_file_link(rt, dir, &file, open_palette)?;
         }
@@ -4652,6 +4653,7 @@ fn prove_terminal_report_link(
 /// A `file://` link an agent prints, such as an overview it wrote, opens inside Collie on a
 /// plain click, titled by the page. Its menu and the Browser's palette open the file in its
 /// default app, where a page's scripts run, or show it in Finder.
+#[cfg(target_os = "macos")]
 fn prove_terminal_file_link(
     rt: &mut Runtime<State>,
     dir: &Path,
@@ -4711,7 +4713,6 @@ fn prove_terminal_file_link(
         rt.find("local-html-surface").is_some() && rt.take_url_requests().is_empty(),
         "A click on a file link should open it inside Collie, not the browser"
     );
-    #[cfg(target_os = "macos")]
     {
         // The proof has no live WebKit view, so the caption names the file until a page
         // reports its title; test-mac-report-bridge.py loads the file page in WebKit.

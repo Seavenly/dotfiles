@@ -839,6 +839,7 @@ impl State {
     /// Shows `target`'s terminal, or the report it was left on when this switches to it.
     /// Whether `target` is selected, and whether its report shows.
     fn show_terminal_content(&mut self, target: &Target, tx: &mut Tx) -> (bool, bool) {
+        #[cfg(target_os = "macos")]
         let leaving = self
             .snapshot
             .selected
