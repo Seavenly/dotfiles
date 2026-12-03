@@ -3319,6 +3319,29 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
     let viewport = rt.window_viewport();
     laptop_scale(rt, true);
     ensure!((rt.zoom() - 1.25).abs() < 0.001);
+    if rt.find("inspector-git-scroll").is_none() {
+        tap(rt, "toggle-inspector")?;
+    }
+    expect_element(rt, "inspector-git-scroll")?;
+    visible_controls(
+        rt,
+        &[
+            "git-line-counts",
+            "git-staged-diff",
+            "git-unstaged-diff",
+            "git-file-search-open",
+        ],
+    )?;
+    return_on(rt, "git-file-search-open")?;
+    ensure!(focused(rt, "git-file-search-input"));
+    screenshot(rt, &dir.join("command-git-search-125.png"))?;
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        focused(rt, "git-file-search-open") && rt.state.snapshot.selected == before,
+        "Leaving changed-file search should return to its launcher in the same terminal"
+    );
+    println!("PASS the compact Git toolbar fits at 125% and restores keyboard focus after Find");
     return_on(rt, "terminal-actions")?;
     return_on(rt, "close-terminal")?;
     visible_controls(rt, &["inspect-close", "confirm-close", "cancel-close"])?;

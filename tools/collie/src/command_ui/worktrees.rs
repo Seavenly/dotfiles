@@ -759,21 +759,16 @@ fn repository(repo: &Repository, s: &State) -> El {
     .collect::<Vec<_>>();
     details = details.child(label(counts.join(" · ")).key("git-change-summary").wrap());
     let find = files::open_button(git, repo);
-    let mut actions = row().w_full().items_center().gap(5.0);
+    let mut actions = row().w_full().items_center().gap(5.0).flex_wrap();
     let diffs = target.filter(|_| repo.staged > 0 || repo.unstaged > 0);
     if let Some(target) = diffs {
         for (count, scope, key, title) in [
-            (
-                repo.staged,
-                DiffScope::Staged,
-                "git-staged-diff",
-                "Staged diff",
-            ),
+            (repo.staged, DiffScope::Staged, "git-staged-diff", "Staged"),
             (
                 repo.unstaged,
                 DiffScope::Unstaged,
                 "git-unstaged-diff",
-                "Unstaged diff",
+                "Unstaged",
             ),
         ] {
             if count > 0 {
@@ -783,6 +778,8 @@ fn repository(repo: &Repository, s: &State) -> El {
                     chrome_button(key, title, false, move |s, tx| {
                         s.open_local_diff(target.clone(), root.clone(), scope.clone(), None, tx);
                     })
+                    .label(format!("Open {title} diff"))
+                    .help(format!("Open the {} diff in Review", title.to_lowercase()))
                     .press_on_return()
                     .h(26.0)
                     .px(7.0),
