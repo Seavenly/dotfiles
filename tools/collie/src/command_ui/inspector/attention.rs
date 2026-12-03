@@ -530,7 +530,7 @@ fn question_card(
         let request = id.clone();
         has_actions = true;
         actions = actions.child(
-            chrome_button(&format!("question-go/{id}"), &title, false, move |s, tx| {
+            chrome_button(&format!("question-go/{id}"), title, false, move |s, tx| {
                 open_request_terminal(s, tx, &request);
             })
             .press_on_return()

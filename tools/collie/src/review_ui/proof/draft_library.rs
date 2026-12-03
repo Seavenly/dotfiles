@@ -133,16 +133,12 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         .text()
         .context("Detached note and source copied")?;
     ensure!(copy.contains(SAVED) && copy.contains("old/keep.rs:12 (new)"));
-    for key in ["review-draft-jump/0"] {
-        rt.key(Key::Tab.into());
-        step(rt);
-        ensure!(
-            rt.elements()
-                .iter()
-                .any(|item| item.focused && item.key.as_deref() == Some(key)),
-            "Tab should focus the exact draft action {key}"
-        );
-    }
+    rt.key(Key::Tab.into());
+    step(rt);
+    ensure!(
+        crate::proof::focused(rt, "review-draft-jump/0"),
+        "Tab should focus the selected draft's source as its first action"
+    );
     rt.key(Key::Enter.into());
     wait(rt, |s| {
         s.review.selection_key() == Some("sample/alpha#2")
