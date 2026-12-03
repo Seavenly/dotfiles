@@ -155,7 +155,7 @@ fn triage_item(s: &State, item: &Item) -> El {
             let id = item.id.clone();
             chrome_button(
                 &format!("{key}/inbox-line"),
-                &format!("Line {line}"),
+                &format!("Inbox line {line}"),
                 false,
                 move |s, tx| {
                     s.today.open_source(id.clone(), SourceKind::InboxLine, tx);
@@ -166,7 +166,7 @@ fn triage_item(s: &State, item: &Item) -> El {
             .help("Read this line in its original inbox context")
             .disabled(s.today.worker.is_none())
         });
-        let mut actions = row().w_full().flex_wrap().gap(5.0);
+        let mut actions = row().w_full().flex_wrap().items_center().gap(5.0);
         let can_commit = s
             .today
             .snapshot
@@ -214,15 +214,22 @@ fn triage_item(s: &State, item: &Item) -> El {
             actions = actions.child(
                 chrome_button(
                     &format!("{key}/source"),
-                    "View source",
+                    "Source note",
                     false,
                     move |s, tx| {
                         s.today.open_source(id.clone(), SourceKind::LinkedNote, tx);
                     },
                 )
-                .press_on_return(),
+                .press_on_return()
+                .help("Open the linked note in Today"),
             );
         }
+        let source_line = if compact {
+            actions = actions.children(source_line);
+            None
+        } else {
+            source_line
+        };
         if s.today
             .snapshot
             .as_ref()
@@ -242,10 +249,7 @@ fn triage_item(s: &State, item: &Item) -> El {
                 .disabled(s.hq_worker.is_none()),
             );
         }
-        let source = if compact {
-            actions = actions.children(source_line);
-            None
-        } else if metadata.is_some() || source_line.is_some() {
+        let source = if !compact && (metadata.is_some() || source_line.is_some()) {
             Some(
                 row()
                     .w_full()

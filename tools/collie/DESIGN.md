@@ -41,7 +41,7 @@ In Today, show the latest inbox update with one control for opening the dated hi
 
 Escape folds the selected item’s update history or Recent actions before moving focus back to the terminal. Keep the history launcher focused and leave previous decisions intact.
 
-When an inbox source opens, reveal the start of its highlighted line. Page Up and Page Down belong to the source while it has keyboard focus. Escape returns to the exact triage control that opened it.
+Name the two triage source destinations Source note and Inbox line followed by the line number. When the inbox line opens, reveal the start of its highlighted text. Page Up and Page Down belong to the source while it has keyboard focus. Escape returns to the exact triage control that opened it.
 
 Put the agent's recommended choice in the compact question when available. Escape closes expanded details first and then returns from the questions pane to its toggle. Keep the patch line and linked terminal selected.
 

@@ -2345,8 +2345,22 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         .context("Opening the same inbox line after returning the keyboard to triage")?;
     let number = super::inbox_line_key(line);
     let body = format!("today-inbox-line-text/{line}");
+    let note_button = format!("triage/{item}/source");
     screenshot(rt, &dir.join("today-source-line-125.png"))?;
     let elements = rt.elements();
+    crate::proof::visible_controls(rt, &[&line_button, &note_button])?;
+    let line_label = format!("Inbox line {line}");
+    for (key, title) in [
+        (&line_button, line_label.as_str()),
+        (&note_button, "Source note"),
+    ] {
+        ensure!(
+            elements.iter().any(
+                |node| node.key.as_deref() == Some(key) && node.label.as_deref() == Some(title)
+            ),
+            "The triage action {key} should identify its destination as {title}",
+        );
+    }
     let body_node = elements
         .iter()
         .find(|node| node.key.as_deref() == Some(&body))
