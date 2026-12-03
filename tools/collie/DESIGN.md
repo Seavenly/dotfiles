@@ -47,6 +47,8 @@ Put the agent's recommended choice in the compact question when available. Escap
 
 Use a bounded dialog for a decision that needs confirmation. The live and passive terminal rectangles stay fixed while the close dialog reads checkout details. Keep Cancel reachable as the dialog grows. For an in-place save, leave the content and focused control readable while a nearby status explains the wait.
 
+Keep the exact pull request in the review launch header while the instructions or validation scroll. Provider and review depth are mutually exclusive choices, and a separate agent is a setting applied by the main action.
+
 Use the available space in the app header for short confirmations. Keep the full meaning in the announcement and tooltip. Longer instructions and errors need room to wrap. Keep both kinds clear of the selected file and its controls when the layout allows.
 
 Patch options opens on Go to file and keeps Find in patch directly available. Group occasional actions under More navigation, Copy, Review, and Display. Report-linked working-copy changes also have a Compare group. The groups reuse the same anchored menu, and Search finds actions across every group. Escape returns from a group to its trigger, then from the menu to the patch or toolbar button that opened it.

@@ -144,37 +144,52 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
     } else {
         "New task"
     };
-    let mut choices = row().w_full().items_center().flex_wrap().gap(7.0);
+    let mut providers =
+        row()
+            .items_center()
+            .gap(7.0)
+            .role("group")
+            .label(if draft.review.is_some() {
+                "Agent provider"
+            } else {
+                "Terminal type"
+            });
     for (provider, key) in [
         (Provider::Claude, "choose-claude"),
         (Provider::Codex, "choose-codex"),
     ] {
-        choices = choices.child(
-            chrome_button(
-                key,
-                provider.name(),
-                !draft.shell && draft.provider == provider,
-                move |s, tx| {
-                    if !s.launch.pending {
-                        s.launch.provider = provider;
-                        set_shell(s, false, tx);
-                    }
-                },
-            )
+        let selected = !draft.shell && draft.provider == provider;
+        providers = providers.child(
+            chrome_button(key, provider.name(), selected, move |s, tx| {
+                if !s.launch.pending {
+                    s.launch.provider = provider;
+                    set_shell(s, false, tx);
+                }
+            })
+            .role("radio")
+            .checked(selected)
             .press_on_return()
             .disabled(draft.pending),
         );
     }
     if draft.review.is_none() {
-        choices = choices.child(
+        providers = providers.child(
             chrome_button("choose-shell", "Shell", draft.shell, |s, tx| {
                 set_shell(s, true, tx)
             })
+            .role("radio")
+            .checked(draft.shell)
             .press_on_return()
             .disabled(draft.pending)
             .shortcut_hint("Ctrl-T"),
         );
     }
+    let mut choices = row()
+        .w_full()
+        .items_center()
+        .flex_wrap()
+        .gap(7.0)
+        .child(providers);
     let new_destination = if draft.reuse_review {
         "Project space"
     } else {
@@ -319,7 +334,12 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
         fields = fields.child(name);
     }
     if let Some(review) = &draft.review {
-        let mut mode = row().items_center().flex_wrap().gap(7.0);
+        let mut mode = row()
+            .items_center()
+            .flex_wrap()
+            .gap(7.0)
+            .role("group")
+            .label("Review depth");
         for (depth, title, key) in [
             (
                 ReviewDepth::Walkthrough,
@@ -336,12 +356,15 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
             {
                 continue;
             }
+            let selected = draft.review_depth == depth;
             mode = mode.child(
-                chrome_button(key, title, draft.review_depth == depth, move |s, _| {
+                chrome_button(key, title, selected, move |s, _| {
                     if !s.launch.pending {
                         s.launch.review_depth = depth;
                     }
                 })
+                .role("radio")
+                .checked(selected)
                 .press_on_return()
                 .disabled(draft.pending),
             );
@@ -349,7 +372,6 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
         fields = fields.child(
             col()
                 .gap(6.0)
-                .child(label(review).truncate())
                 .child(mode)
                 .child(
                     label(depth_summary(draft.provider, draft.review_depth))
@@ -360,7 +382,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                     row().child(
                         chrome_button(
                             "launch-another-review",
-                            "Start a separate agent",
+                            "Use a separate agent",
                             !draft.reuse_review,
                             |s, _| {
                                 if !s.launch.pending {
@@ -368,6 +390,9 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                                 }
                             },
                         )
+                        .role("checkbox")
+                        .checked(!draft.reuse_review)
+                        .help("Start a fresh agent even when a review session already exists")
                         .press_on_return()
                         .disabled(draft.pending),
                     ),
@@ -448,6 +473,31 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
             ));
     }
 
+    let title = row()
+        .h(HEADER_HEIGHT)
+        .px(14.0)
+        .gap(9.0)
+        .items_center()
+        .child(
+            text(heading)
+                .font(font(16.0, 650.0))
+                .color(color(theme::TEXT))
+                .min_w(0.0)
+                .truncate(),
+        )
+        .children(draft.review.as_deref().map(|review| {
+            text(review)
+                .key("launch-review-reference")
+                .font(font(11.0, 550.0).mono())
+                .color(color(theme::PROSE))
+                .min_w(0.0)
+                .truncate_head()
+                .help_when_truncated(review)
+        }));
+    let dialog_label = draft.review.as_deref().map_or_else(
+        || heading.to_owned(),
+        |review| format!("{heading} for {review}"),
+    );
     Some(
         el().key("launch-overlay")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
@@ -463,18 +513,12 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                     .min_w(0.0)
                     .min_h(0.0)
                     .role("dialog")
-                    .label(heading)
+                    .label(dialog_label)
                     .modal_tx(true, State::cancel_launch)
                     .radius(10.0)
                     .border(1.0, color(crate::theme::BORDER))
                     .fill(color(crate::theme::CHROME))
-                    .child(
-                        row().h(HEADER_HEIGHT).px(14.0).items_center().child(
-                            text(heading)
-                                .font(font(16.0, 650.0))
-                                .color(color(theme::TEXT)),
-                        ),
-                    )
+                    .child(title)
                     .child(divider())
                     .child(
                         fields

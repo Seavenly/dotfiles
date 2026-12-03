@@ -12895,6 +12895,20 @@ fn prove_review_launch(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             );
             crate::proof::return_on(rt, "review-walkthrough")?;
             ensure!(rt.state.launch.review_depth == collie::hq::ReviewDepth::Walkthrough);
+            let checked = |rt: &Runtime<State>, key: &str| -> Result<bool> {
+                let tree = rt.accessibility_json();
+                let control = crate::proof::accessibility_node(&tree, key)
+                    .with_context(|| format!("Missing accessible launch control {key}"))?;
+                Ok(control["states"]
+                    .as_array()
+                    .is_some_and(|states| states.iter().any(|state| state == "checked")))
+            };
+            ensure!(checked(rt, "choose-claude")? && !checked(rt, "choose-codex")?);
+            ensure!(checked(rt, "review-walkthrough")? && !checked(rt, "review-quick")?);
+            crate::proof::return_on(rt, "launch-another-review")?;
+            ensure!(checked(rt, "launch-another-review")? && !rt.state.launch.reuse_review);
+            crate::proof::return_on(rt, "launch-another-review")?;
+            ensure!(!checked(rt, "launch-another-review")? && rt.state.launch.reuse_review);
             crate::proof::prove_long_launch_prompt(
                 rt,
                 &dir.join("review-agent-long-prompt-125.png"),

@@ -80,7 +80,7 @@ CURRENT = [
         ("close.png", "Safe confirmation", "The close dialog reads checkout details over a stable terminal grid. Cancel keeps keyboard focus while details appear.", "637:302:201:170"),
         ("shortcuts.png", "Search shortcuts", "The reference opens on search. Settings is a separate disclosure, and Escape folds it before leaving Shortcuts.", "714:263:163:63"),
         ("shortcuts-settings.png", "Shortcut settings", "Size and Theme share a row above three profile switches, even in a narrow window.", "532:159:14:62"),
-        ("shortcuts-theme.png", "Theme choices", "The current theme has a check mark. Arrows browse the swatches, and Return applies the choice while keeping the shortcut search.", "343:213:85:117"),
+        ("shortcuts-theme.png", "Theme choices", "The current theme has a check mark. Arrows browse the swatches, and Return applies the choice while keeping the shortcut search.", "250:212:172:117"),
     ]),
 ]
 

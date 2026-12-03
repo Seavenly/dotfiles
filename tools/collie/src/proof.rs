@@ -11935,6 +11935,16 @@ pub(super) fn prove_long_launch_prompt(rt: &mut Runtime<State>, capture: &Path) 
     }
     screenshot(rt, &capture.with_file_name("launch-minimum-125.png"))?;
     visible_controls(rt, &["launch-dialog", "launch-cancel", "launch-start"])?;
+    if let Some(reference) = rt.state.launch.review.as_deref() {
+        visible_controls(rt, &["launch-review-reference"])?;
+        ensure!(
+            rt.elements().iter().any(|node| {
+                node.key.as_deref() == Some("launch-review-reference")
+                    && node.text.as_deref() == Some(reference)
+            }),
+            "The exact PR should stay above the scrolled prompt"
+        );
+    }
     let ([x, y, width, height], _) = rt
         .presented("launch-dialog")
         .context("Launch dialog bounds")?;
