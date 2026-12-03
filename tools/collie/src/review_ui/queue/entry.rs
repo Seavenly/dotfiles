@@ -171,7 +171,7 @@ impl Entry {
                 agent
                     .as_deref()
                     .filter(|_| show)
-                    .map(|label| self.marker("agent", label, theme::ACCENT)),
+                    .map(|label| self.marker("agent", label, theme::ACCENT_TEXT)),
                 (diff && show).then(|| self.marker("diff", "Diff", theme::DONE)),
             ]
         };
@@ -439,13 +439,10 @@ impl Entry {
     }
 
     fn marker(&self, kind: &str, label: &str, tone: theme::Role) -> El {
-        let tone = color(tone);
         text(label)
             .key(format!("{}/{}", self.key, kind))
             .font(font(10.0, 600.0))
-            .color(tone)
-            .fill(color(theme::CHROME).mix(tone, 0.14))
-            .radius(3.0)
+            .color(color(tone))
             .px(4.0)
             .py(1.0)
     }

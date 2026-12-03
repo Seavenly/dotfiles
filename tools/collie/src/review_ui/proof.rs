@@ -11402,13 +11402,21 @@ fn prove_first_review(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         ("review-pr/sample/alpha#1/agent", "Claude"),
         ("review-pr/sample/alpha#7/diff", "Diff"),
     ] {
+        let elements = rt.elements();
+        let marker = elements
+            .iter()
+            .find(|node| node.key.as_deref() == Some(key))
+            .with_context(|| format!("Missing queue label {key}"))?;
         ensure!(
-            rt.elements()
-                .iter()
-                .any(|element| element.key.as_deref() == Some(key)
-                    && element.text.as_deref() == Some(label)
-                    && element.visible[2] > 0.0),
+            marker.text.as_deref() == Some(label) && marker.visible[2] > 0.0,
             "Review queue did not display {label} for {key}",
+        );
+        let ink = marker.text_color.context("Queue marker ink")?.luminance();
+        let selected = crate::ui::color(crate::theme::SELECTED).luminance();
+        let contrast = (ink.max(selected) + 0.05) / (ink.min(selected) + 0.05);
+        ensure!(
+            marker.fill.a == 0.0 && contrast >= 4.5,
+            "The {label} marker should read on a highlighted row: contrast {contrast:.2}:1"
         );
     }
     screenshot(rt, &dir.join("review-queue-terminals.png"))?;
