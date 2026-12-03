@@ -27,6 +27,7 @@ APPENDIX = f"""<!doctype html><title>Build appendix</title>
 <style>body {{ margin: 0; font: 18px system-ui; }} a {{ display: block; padding: 16px; }}</style>
 <a href="../index.html#collie-review?pr=sample%2Falpha%2342&amp;file=src%2Fpatch%20sample.rs&amp;line=7&amp;side=old">View removed line</a>
 <a href="{OTHER_PATH}">Other task's report</a>
+<p>A saved comment marks this sentence.</p>
 """.encode()
 BROWSER = """<!doctype html><title>Terminal overview</title>
 <style>body {{ margin: 0; font: 18px system-ui; }} a {{ display: block; padding: 16px; }}</style>

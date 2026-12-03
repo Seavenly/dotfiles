@@ -154,18 +154,37 @@ function trackDraftClicks(entries, paint) {
     state.paint = paint;
     if (state.listening) return;
     state.listening = true;
-    document.addEventListener("click", event => {
-        if (!event.isTrusted || event.button !== 0 || !event.altKey || event.ctrlKey ||
-            event.metaKey || event.shiftKey || event.target.closest?.("a, button, input, select, textarea, summary")) {
-            return;
+    const hover = "collie-draft-hover";
+    const hits = event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey ||
+            event.target.closest?.("a, button, input, select, textarea, summary")) {
+            return [];
         }
         const { clientX: x, clientY: y } = event;
-        const hits = state.entries.filter(({ range }) => Array.from(range.getClientRects()).some(
+        return state.entries.filter(({ range }) => Array.from(range.getClientRects()).some(
             rect => rect.left <= x && x < rect.right && rect.top <= y && y < rect.bottom
         ));
-        if (!hits.length) return;
+    };
+    // A saved comment opens with a plain click, so show it can be clicked.
+    document.addEventListener("mousemove", event => {
+        if (event.buttons) return;
+        document.documentElement.classList.toggle(hover, hits(event).length > 0);
+    }, { capture: true, passive: true });
+    document.addEventListener("click", event => {
+        if (!event.isTrusted || event.button !== 0) return;
+        // Dragging across a comment selects text rather than opening it.
+        if (!window.getSelection()?.isCollapsed) return;
+        const found = hits(event);
+        if (!found.length) return;
         event.preventDefault();
-        channel.postMessage({ paint: state.paint, index: hits.length === 1 ? hits[0].index : null });
+        const box = found[0].range.getBoundingClientRect();
+        const rect = [box.left, box.top, box.width, box.height].every(Number.isFinite)
+            ? [box.left, box.top, box.width, box.height] : null;
+        channel.postMessage({
+            paint: state.paint,
+            index: found.length === 1 ? found[0].index : null,
+            rect,
+        });
     }, true);
 }
 
@@ -173,26 +192,36 @@ if (new URL(address).href !== document.URL) return false;
 if (action === "mark") {
     if (!CSS.highlights || typeof Highlight !== "function" || !Array.isArray(marks)) return false;
     const name = "collie-review-drafts";
+    const activeName = "collie-review-active";
     const unspaced = text => text.replace(/\s+/g, "");
-    const entries = marks.slice(0, 128).flatMap(({ span, quote }, index) => {
+    const entries = marks.slice(0, 128).flatMap(({ span, quote, active }, index) => {
         const range = savedRange(span);
-        return range && unspaced(range.toString()) === unspaced(quote) ? [{ index, range }] : [];
+        return range && unspaced(range.toString()) === unspaced(quote)
+            ? [{ index, range, active: active === true }] : [];
     });
-    trackDraftClicks(entries, paint);
-    if (!entries.length) {
-        CSS.highlights.delete(name);
-        return true;
-    }
+    trackDraftClicks(entries.filter(entry => !entry.active), paint);
     if (!document.getElementById(name)) {
         const style = document.createElement("style");
         style.id = name;
         style.textContent = `::highlight(${name}) {
             background-color: rgba(158, 120, 221, 0.22);
             text-decoration: underline dotted #9974d2;
-        }`;
+        }
+        ::highlight(${activeName}) {
+            background-color: rgba(158, 120, 221, 0.5);
+            text-decoration: underline solid #b99cf0;
+        }
+        html.collie-draft-hover, html.collie-draft-hover * { cursor: pointer !important; }`;
         document.head.append(style);
     }
-    CSS.highlights.set(name, new Highlight(...entries.map(mark => mark.range)));
+    const paintAll = (highlight, ranges) => ranges.length
+        ? CSS.highlights.set(highlight, new Highlight(...ranges))
+        : CSS.highlights.delete(highlight);
+    paintAll(name, entries.filter(entry => !entry.active).map(entry => entry.range));
+    paintAll(activeName, entries.filter(entry => entry.active).map(entry => entry.range));
+    if (!entries.some(entry => !entry.active)) {
+        document.documentElement.classList.remove("collie-draft-hover");
+    }
     return true;
 }
 if (action !== "reveal") return false;

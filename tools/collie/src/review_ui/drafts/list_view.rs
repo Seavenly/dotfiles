@@ -6,8 +6,8 @@ use super::{
     Anchor, Excerpt, FILTER, LIST, Note, Page, Panel, SAVE_UNAVAILABLE, Scope,
     archived_conversation, batch, button, can_undo_delete, close, copy_review_notes, count,
     current_anchor, current_source, draft_preview, earlier_source, edit, find_draft, jump, library,
-    move_draft, open_conversation, prepare_saved, remove_saved_draft, resume_conversation,
-    selected_report, undo_delete,
+    move_draft, open_conversation, prepare_saved, remove_saved_draft, remove_saved_drafts,
+    resume_conversation, selected_report, undo_delete,
 };
 use crate::{
     State,
@@ -71,9 +71,7 @@ impl SearchKey {
         let (scope, report) = if panel.library {
             (None, None)
         } else {
-            let scope = s
-                .review
-                .draft_scope()
+            let scope = super::draft_scope(s)
                 .map(|scope| Scope::new(Cow::Owned(scope.key.into_owned()), scope.previous_key));
             (scope, selected_report(s).map(str::to_owned))
         };
@@ -196,7 +194,7 @@ fn activate_list(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     match &event.key {
         Key::Home => return navigate(s, ListKey::First, tx),
         Key::End => return navigate(s, ListKey::Last, tx),
-        Key::Backspace | Key::Delete if panel.paused_editor.is_some() => {
+        Key::Backspace | Key::Delete if event.mods == Default::default() => {
             if tx.key_repeat() {
                 tx.live_only();
             } else if let Some(anchor) = listed_notes(s, panel)
@@ -204,7 +202,7 @@ fn activate_list(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 .last()
                 .map(|note| note.anchor.clone())
             {
-                remove_for_capacity(s, &anchor, tx);
+                delete_listed(s, &anchor, tx);
             }
             return true;
         }
@@ -299,19 +297,42 @@ fn copy(tx: &mut Tx, text: &str) {
     tx.announce("Copied review draft", rune::LiveRegion::Polite);
 }
 
-fn remove_for_capacity(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
-    if !matches!(
+fn listing(s: &State) -> bool {
+    matches!(
         &s.review.draft_panel,
         Some(Panel {
             page: Page::List,
-            paused_editor: Some(_),
             preparing: None,
             ..
         })
-    ) {
-        return;
+    )
+}
+
+fn delete_listed(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
+    if listing(s) {
+        let deleted = remove_saved_draft(s, anchor);
+        after_delete(s, deleted, "Draft deleted", tx);
     }
-    if !remove_saved_draft(s, anchor) {
+}
+
+/// Deletes every draft the list shows, after the footer asked to confirm.
+fn delete_all(s: &mut State, tx: &mut Tx) {
+    let Some(panel) = s.review.draft_panel.as_ref().filter(|_| listing(s)) else {
+        return;
+    };
+    let anchors: Vec<Anchor> = listed_notes(s, panel)
+        .map(|note| note.anchor.clone())
+        .collect();
+    let deleted = remove_saved_drafts(s, &anchors);
+    let message = match anchors.len() {
+        1 => "Draft deleted".to_owned(),
+        count => format!("{count} drafts deleted"),
+    };
+    after_delete(s, deleted, &message, tx);
+}
+
+fn after_delete(s: &mut State, deleted: bool, message: &str, tx: &mut Tx) {
+    if !deleted {
         navigation::set_feedback(s, SAVE_UNAVAILABLE.into(), tx);
         tx.announce(SAVE_UNAVAILABLE, rune::LiveRegion::Polite);
         return;
@@ -326,7 +347,19 @@ fn remove_for_capacity(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
         }
     }
     tx.focus_when_shown(LIST, tx.by_keys());
-    tx.announce("Draft deleted", rune::LiveRegion::Polite);
+    tx.announce(message, rune::LiveRegion::Polite);
+}
+
+fn confirm_delete_all(s: &mut State, confirm: bool, tx: &mut Tx) {
+    if let Some(panel) = &mut s.review.draft_panel {
+        panel.confirm_delete_all = confirm;
+    }
+    let target = if confirm {
+        "review-draft-delete-all-confirm"
+    } else {
+        "review-draft-delete-all"
+    };
+    tx.focus_when_shown(target, tx.by_keys());
 }
 
 fn clipboard(note: &Note) -> String {
@@ -436,6 +469,7 @@ fn filter_field(value: &TextEdit) -> El {
         .on_input_change(|s: &mut State, tx| {
             if let Some(panel) = &mut s.review.draft_panel {
                 panel.selected = 0;
+                panel.confirm_delete_all = false;
             }
             tx.scroll_to_y(LIST, 0.0);
         })
@@ -493,32 +527,19 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
         );
 
     if library_view {
-        if s.review
-            .draft_panel
-            .as_ref()
-            .is_some_and(|panel| panel.paused_editor.is_some())
-        {
-            let anchor = anchor.clone();
-            controls = controls.child(
+        return controls
+            .children(library::source_action(s, anchor).map(|caption| {
+                let anchor = anchor.clone();
                 button(
-                    &format!("review-draft-remove/{index}"),
-                    "Remove draft",
-                    move |s, tx| remove_for_capacity(s, &anchor, tx),
+                    &format!("review-draft-jump/{index}"),
+                    caption,
+                    move |s, tx| {
+                        library::open_source(s, &anchor, tx);
+                    },
                 )
-                .shortcut_hint("Delete"),
-            );
-        }
-        return controls.children(library::source_action(s, anchor).map(|caption| {
-            let anchor = anchor.clone();
-            button(
-                &format!("review-draft-jump/{index}"),
-                caption,
-                move |s, tx| {
-                    library::open_source(s, &anchor, tx);
-                },
-            )
-            .shortcut_hint("O")
-        }));
+                .shortcut_hint("O")
+            }))
+            .child(delete_button(anchor, index));
     }
     if current_source(s, anchor) {
         let jump_anchor = anchor.clone();
@@ -619,17 +640,33 @@ fn actions(s: &State, note: &Note, index: usize, library_view: bool) -> El {
             controls = controls.child(
                 button(
                     &format!("review-draft-batch-mark/{index}"),
-                    if marked { "Unmark" } else { "Mark" },
+                    if marked {
+                        "Remove from message"
+                    } else {
+                        "Add to message"
+                    },
                     move |s, tx| {
                         batch::toggle(s, &anchor, tx);
                         tx.focus_when_shown(LIST, tx.by_keys());
                     },
                 )
+                .help("Send several questions to their conversation as one message")
                 .shortcut_hint("Space"),
             );
         }
     }
-    controls
+    controls.child(delete_button(anchor, index))
+}
+
+/// Delete comes last in a draft's actions, after the ones that keep it.
+fn delete_button(anchor: &Anchor, index: usize) -> El {
+    let anchor = anchor.clone();
+    button(
+        &format!("review-draft-remove/{index}"),
+        "Delete",
+        move |s, tx| delete_listed(s, &anchor, tx),
+    )
+    .shortcut_hint("Delete")
 }
 
 fn entry(
@@ -656,7 +693,7 @@ fn entry(
         .key(row_key(index))
         .role("option")
         .label(if marked {
-            format!("Marked for agent, {heading}, {body}")
+            format!("In message to agent, {heading}, {body}")
         } else {
             format!("{heading}, {body}")
         })
@@ -701,7 +738,7 @@ fn entry(
                     (!current_source(s, &note.anchor))
                         .then(|| label(earlier_source(&note.anchor)).wrap())
                 })
-                .children(marked.then(|| label("Marked").color(color(theme::LINK)))),
+                .children(marked.then(|| label("In message").color(color(theme::LINK)))),
         )
         .child(
             text(body)
@@ -763,15 +800,50 @@ pub(super) fn footer(s: &State, panel: &Panel) -> El {
             ));
         }
     } else {
-        let title = format!("Preview {}", panel.marked.len());
+        let title = format!("Preview message ({})", panel.marked.len());
         actions = actions
-            .child(button("review-draft-batch-clear", "Clear", batch::clear))
+            .child(button(
+                "review-draft-batch-clear",
+                "Clear message",
+                batch::clear,
+            ))
             .child(
                 button("review-draft-batch-preview", &title, |s, tx| {
                     batch::preview(s, tx);
                 })
                 .shortcut_hint("P"),
             );
+    }
+    if panel.confirm_delete_all && has_notes {
+        let shown = matching_indices(s, panel).len();
+        let title = match shown {
+            1 => "Delete 1 draft".to_owned(),
+            count => format!("Delete {count} drafts"),
+        };
+        actions = actions
+            .child(
+                button("review-draft-delete-all-confirm", &title, delete_all)
+                    .fill(color("#7a3049")),
+            )
+            .child(button("review-draft-delete-all-keep", "Keep", |s, tx| {
+                confirm_delete_all(s, false, tx)
+            }));
+    } else if has_notes && panel.paused_editor.is_none() {
+        let title = if panel
+            .filter
+            .as_ref()
+            .is_some_and(|f| !f.text.trim().is_empty())
+        {
+            "Delete shown"
+        } else {
+            "Delete all"
+        };
+        actions = actions.child(
+            button("review-draft-delete-all", title, |s, tx| {
+                confirm_delete_all(s, true, tx)
+            })
+            .help("Delete every draft in this list. Undo brings them back."),
+        );
     }
     if can_undo_delete(s) {
         actions = actions.child(

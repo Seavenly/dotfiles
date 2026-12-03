@@ -406,6 +406,21 @@ impl CommandView {
         })
     }
 
+    /// Deletes or restores several drafts in one settings write.
+    pub(crate) fn write_review_drafts(
+        s: &mut State,
+        changes: Vec<(
+            crate::review_ui::drafts::Anchor,
+            Option<crate::review_ui::drafts::Note>,
+        )>,
+    ) -> bool {
+        Self::change_drafts(s, preferences::EditKind::Draft, move |prefs| {
+            for (anchor, value) in &changes {
+                prefs.review_drafts.set(anchor, value.clone());
+            }
+        })
+    }
+
     pub(crate) fn move_review_draft(
         s: &mut State,
         source: crate::review_ui::drafts::Anchor,

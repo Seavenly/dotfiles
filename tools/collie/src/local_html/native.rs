@@ -29,7 +29,7 @@ unsafe extern "C" {
         quote: *const c_char,
     );
     fn collie_html_mark_drafts(script: *const c_char, marks: *const c_char);
-    fn collie_html_take_marked_draft() -> c_int;
+    fn collie_html_take_marked_draft(rect: *mut f64) -> c_int;
     fn collie_html_selection_ready() -> c_int;
     fn collie_html_take_selection(buffer: *mut u8, capacity: usize) -> c_int;
     fn collie_html_park();
@@ -296,12 +296,19 @@ pub(super) enum MarkedDraft {
     Overlap,
 }
 
-pub(super) fn take_marked_draft() -> Option<MarkedDraft> {
-    match unsafe { collie_html_take_marked_draft() } {
-        -2 => Some(MarkedDraft::Overlap),
-        index @ 0..=127 => Some(MarkedDraft::One(index as usize)),
-        _ => None,
-    }
+/// A clicked comment mark, with its box in page points when the page gave one.
+pub(super) fn take_marked_draft() -> Option<(MarkedDraft, Option<[f32; 4]>)> {
+    let mut rect = [f64::NAN; 4];
+    let mark = match unsafe { collie_html_take_marked_draft(rect.as_mut_ptr()) } {
+        -2 => MarkedDraft::Overlap,
+        index @ 0..=127 => MarkedDraft::One(index as usize),
+        _ => return None,
+    };
+    let rect = rect
+        .iter()
+        .all(|side| side.is_finite())
+        .then(|| rect.map(|side| side as f32));
+    Some((mark, rect))
 }
 
 pub(super) fn mark_drafts(marks: &[crate::reports::DraftMark<'_>]) {

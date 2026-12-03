@@ -34,7 +34,8 @@ pub(super) struct View {
     focus_request: Option<FocusRequest>,
     selection_request: Option<ReportSelectionRequest>,
     quote_jump: Option<QuoteJump>,
-    marked_drafts: Option<(u64, u64)>,
+    /// The page, drafts, and open comment the page's marks were last painted for.
+    marked_drafts: Option<(u64, u64, Option<crate::review_ui::drafts::Anchor>)>,
     caption_epoch: Option<u64>,
     page_caption: Option<String>,
     /// Terminals left while their report was open in Command, with the report page
@@ -711,8 +712,18 @@ pub(crate) fn visit_linked_report_page(s: &mut State, binding: &Binding, path: &
     s.html.task_binding() == Some(binding) && binding.current(s) && visit_report_page(s, path)
 }
 
+/// The report that drafts act on: the one in Review, or the one beside its terminal.
+pub(crate) fn commented_report(s: &State) -> Option<&Binding> {
+    s.html.review_binding().or_else(|| {
+        s.html
+            .shown_report()
+            .filter(|binding| !s.review.open && s.html.shows_in_command(binding))
+    })
+}
+
+/// Shows another page of the report that drafts act on.
 pub(crate) fn visit_review_report_page(s: &mut State, path: &str) -> bool {
-    s.html.in_review() && visit_report_page(s, path)
+    commented_report(s).is_some() && visit_report_page(s, path)
 }
 
 fn visit_report_page(s: &mut State, path: &str) -> bool {
@@ -780,7 +791,7 @@ fn poll_quote_jump(s: &mut State, tx: &mut Tx) -> bool {
 
 pub(crate) fn current_review_report_page(s: &State) -> Option<String> {
     let url = native::page_url()?;
-    report_page(s.html.review_binding()?, &url).map(str::to_owned)
+    report_page(commented_report(s)?, &url).map(str::to_owned)
 }
 
 fn show_bound_report(s: &mut State, binding: Binding, placement: Placement) {
@@ -911,8 +922,12 @@ fn mark_report_drafts(s: &mut State) {
     if s.html.status != Status::Ready || s.html.task_binding().is_none() {
         return;
     }
-    let revision = (page_epoch(), s.review.draft_revision());
-    if s.html.marked_drafts == Some(revision) {
+    let revision = (
+        page_epoch(),
+        s.review.draft_revision(),
+        crate::review_ui::drafts::active_report_anchor(s).cloned(),
+    );
+    if s.html.marked_drafts.as_ref() == Some(&revision) {
         return;
     }
     let Some(binding) = s.html.task_binding() else {
@@ -1095,6 +1110,15 @@ fn enter_report_for_drafts(s: &mut State, binding: &Binding, tx: &mut Tx) -> boo
 }
 
 fn open_report_drafts(s: &mut State, tx: &mut Tx) {
+    // Beside its terminal, a report's drafts open over it, so Command stays put.
+    if !s.review.open
+        && let Some(binding) = s.html.shown_report().cloned()
+        && s.html.shows_in_command(&binding)
+    {
+        crate::review_ui::drafts::list_over_report(s, &binding, tx);
+        crate::review_ui::drafts::return_to_report_on_close(s);
+        return;
+    }
     if s.html.in_review()
         || s.html
             .task_binding()
@@ -1106,12 +1130,18 @@ fn open_report_drafts(s: &mut State, tx: &mut Tx) {
 }
 
 fn poll_marked_draft(s: &mut State, tx: &mut Tx) -> bool {
-    let Some(mark) = native::take_marked_draft() else {
+    let Some((mark, rect)) = native::take_marked_draft() else {
         return false;
     };
     if covered(s)
         || !page_ready(s)
-        || s.html.marked_drafts != Some((page_epoch(), s.review.draft_revision()))
+        || !s
+            .html
+            .marked_drafts
+            .as_ref()
+            .is_some_and(|(epoch, drafts, _)| {
+                (*epoch, *drafts) == (page_epoch(), s.review.draft_revision())
+            })
     {
         return false;
     }
@@ -1142,6 +1172,24 @@ fn poll_marked_draft(s: &mut State, tx: &mut Tx) -> bool {
     let Some(picked) = picked else {
         return false;
     };
+    // Beside its terminal, a comment opens right where it was clicked.
+    if !s.review.open && s.html.shows_in_command(&binding) {
+        s.html.selection_request = None;
+        match mark {
+            native::MarkedDraft::One(_) => {
+                if !crate::review_ui::drafts::edit_report_mark(s, picked, tx) {
+                    return false;
+                }
+                let area = rect.and_then(|rect| selection_area(s, rect));
+                crate::review_ui::drafts::place_over_report(s, &binding, area);
+            }
+            native::MarkedDraft::Overlap => {
+                crate::review_ui::drafts::list_over_report(s, &binding, tx);
+            }
+        }
+        crate::review_ui::drafts::return_to_report_on_close(s);
+        return crate::review_ui::drafts::open(s);
+    }
     if !enter_report_for_drafts(s, &binding, tx) {
         return false;
     }

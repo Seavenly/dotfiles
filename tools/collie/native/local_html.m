@@ -31,6 +31,8 @@ static NSURL *localDocument;
 static NSMutableArray<NSURL *> *backPages;
 static WKNavigation *navigation;
 static int pendingMarkedDraft = -1;
+// The clicked comment's box in page points, or NaN when the page didn't give one.
+static double pendingMarkedRect[4] = {NAN, NAN, NAN, NAN};
 static NSUInteger paintedDraftCount;
 static uint64_t draftPaintEpoch;
 static NSString *draftPaintToken;
@@ -375,6 +377,13 @@ static NSURL *reportAddress(NSURL *origin, NSURL *old) {
         pendingMarkedDraft = (int)[index unsignedIntegerValue];
     } else {
         return;
+    }
+    id rect = body[@"rect"];
+    BOOL boxed = [rect isKindOfClass:NSArray.class] && [(NSArray *)rect count] == 4;
+    for (NSUInteger side = 0; side < 4; side++) {
+        id value = boxed ? ((NSArray *)rect)[side] : nil;
+        pendingMarkedRect[side] = [value isKindOfClass:NSNumber.class] && isfinite([value doubleValue])
+            ? [value doubleValue] : NAN;
     }
     if (wakeCollie) wakeCollie();
 }
@@ -832,17 +841,25 @@ void collie_html_mark_drafts(const char *source, const char *marksJSON) {
     paintedDraftCount = MIN([(NSArray *)marks count], 128);
     pendingMarkedDraft = -1;
     draftPaintToken = [NSString stringWithFormat:@"%llu", (unsigned long long)++draftPaintEpoch];
+    WKWebView *view = web;
     [web callAsyncJavaScript:script
                   arguments:@{@"action": @"mark", @"address": web.URL.absoluteString,
                               @"marks": marks, @"paint": draftPaintToken}
                     inFrame:nil
              inContentWorld:WKContentWorld.defaultClientWorld
-          completionHandler:nil];
+          completionHandler:^(id result, NSError *error) {
+        // A still taken while the marks changed could miss the quote being commented on.
+        if (view == web && covered && coverPending) takeCover();
+    }];
 }
 
-int collie_html_take_marked_draft(void) {
+int collie_html_take_marked_draft(double *rect) {
     int index = pendingMarkedDraft;
     pendingMarkedDraft = -1;
+    for (int side = 0; side < 4; side++) {
+        if (rect) rect[side] = pendingMarkedRect[side];
+        pendingMarkedRect[side] = NAN;
+    }
     return index;
 }
 

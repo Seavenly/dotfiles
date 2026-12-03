@@ -1528,8 +1528,10 @@ A report open beside its terminal in Command takes comments in place: the
 comment opens over the report, just below the selected text, and the page
 stays in view behind it. **Prepare for agent** pastes the comment into the
 task's terminal and shows it, ready for **Enter**. Closing the comment returns
-to the report. While a dialog covers a report or the Browser, Collie shows a
-still of the page in its place.
+to the report. While you write, the quoted text stays highlighted on the
+page. **Drafts** opens over the report too, so Command stays where it was.
+While a dialog covers a report or the Browser, Collie shows a still of the
+page in its place.
 Drafts follow the report even when its PR links change. Save them for later,
 copy them with context, or prepare them in the linked agent terminal.
 After selecting expanded unchanged lines, you can reopen the draft from its
@@ -1550,12 +1552,17 @@ restores the selected draft and your filter. **P** prepares a saved question
 in its original conversation, even if it moves to another Rex terminal while
 you write.
 Press **Enter** in the agent terminal to send it. To discuss
-several questions at once, mark them with **Space** or **Mark**, then press
-**P** to preview one message for their shared conversation. Marks stay
-selected when you go to a source from Drafts and come back. Choose
+several questions at once, add them to one message with **Space** or **Add
+to message**, then press **P** or **Preview message** to review it before
+Collie pastes it into their shared conversation. The message keeps its
+questions when you go to a source from Drafts and come back.
+Press **Delete** or choose **Delete** to remove the selected draft.
+**Delete all** removes every draft in the list, or every one the filter
+shows, after you confirm. Choose
 **Filter** or press **/** to search by file, quote, note, type, or conversation.
 Drafts offers **Undo delete** or **Command-Z** (**Ctrl-Z** on Linux) for the
-last deleted draft in the current review while Collie is open.
+last delete in the current review while Collie is open, including everything
+**Delete all** removed.
 Use **Drafts** or **Command-Shift-D** in the report to return to an existing
 comment. **Command-Shift-O** opens the report outline. Filter by a heading
 or its parent. Use **Up/Down** or **Page Up/Page Down** to move through the
@@ -1575,9 +1582,9 @@ lets you copy existing notes or press **Delete** on a selected note to remove it
 the patch or its report page. In split view, Collie scrolls the quoted line
 within its own column. Older drafts offer **Open report** to return to their
 source page.
-Current report drafts mark the quoted passages on the page. **Option-click**
-a marked passage to open its saved draft. If marks overlap, Collie opens
-Drafts so you can choose. Closing a draft opened from the page returns
+Current report drafts mark the quoted passages on the page. Click a marked
+passage to open its saved draft; beside its terminal, the draft opens next to
+the passage. If marks overlap, Collie opens Drafts so you can choose. Closing a draft opened from the page returns
 keyboard focus to that page. If the page has changed, the local draft keeps
 your original quote and comment. **Find in current report** uses the quote
 to search the current version of its page.

@@ -165,6 +165,9 @@ pub(crate) struct Span {
 pub(crate) struct DraftMark<'a> {
     pub span: &'a Span,
     pub quote: &'a str,
+    /// The comment open for writing, which the page shows more strongly.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub active: bool,
 }
 
 #[derive(Clone, Debug, serde::Deserialize, Eq, PartialEq, serde::Serialize)]

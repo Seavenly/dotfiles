@@ -493,15 +493,10 @@ pub(crate) fn report_selection(
         excerpt: Some(excerpt),
     };
     open_excerpt(s, anchor, tx);
-    let Some(panel) = &mut s.review.draft_panel else {
+    if s.review.draft_panel.is_none() {
         return false;
-    };
-    if s.html.shows_in_command(binding) {
-        panel.in_place = Some(super::InPlace {
-            report: binding.id.clone(),
-            area,
-        });
     }
+    super::place_over_report(s, binding, area);
     true
 }
 

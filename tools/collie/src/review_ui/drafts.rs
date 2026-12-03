@@ -252,10 +252,9 @@ impl Notes {
 
     fn for_review<'a>(
         &'a self,
-        review: &'a super::ReviewState,
+        scope: Option<Scope<'a>>,
         report: Option<&'a str>,
     ) -> impl Iterator<Item = &'a Note> + 'a {
-        let scope = review.draft_scope();
         self.0.iter().filter(move |note| {
             matches_report(&note.anchor, report)
                 || scope
@@ -315,6 +314,8 @@ pub(super) struct Panel {
     library: bool,
     /// A comment written over a report in Command, rather than in Review.
     in_place: Option<InPlace>,
+    /// Delete all was pressed once; the footer asks to confirm.
+    confirm_delete_all: bool,
 }
 
 /// Where a comment over a report in Command opens: just below the text it quotes.
@@ -445,7 +446,7 @@ impl SourcePosition {
             SourceList::Library
         } else {
             SourceList::Review {
-                scope: s.review.draft_scope()?.key.into_owned(),
+                scope: draft_scope(s)?.key.into_owned(),
                 report: selected_report(s).map(str::to_owned),
             }
         };
@@ -483,9 +484,7 @@ impl SourcePosition {
             SourceList::Library => library,
             SourceList::Review { scope, report } => {
                 !library
-                    && s.review
-                        .draft_scope()
-                        .is_some_and(|current| current.key == *scope)
+                    && draft_scope(s).is_some_and(|current| current.key == *scope)
                     && selected_report(s) == report.as_deref()
             }
         }
@@ -494,6 +493,21 @@ impl SourcePosition {
 
 pub(super) fn report_scope(id: &str) -> String {
     format!("report/{id}")
+}
+
+/// The drafts the current view works with. A report open beside its terminal
+/// keeps to its own drafts, whatever Review last showed.
+pub(super) fn draft_scope(s: &State) -> Option<Scope<'_>> {
+    #[cfg(target_os = "macos")]
+    if !s.review.open
+        && let Some(binding) = s
+            .html
+            .shown_report()
+            .filter(|binding| s.html.shows_in_command(binding))
+    {
+        return Some(Scope::new(Cow::Owned(report_scope(&binding.id)), None));
+    }
+    s.review.draft_scope()
 }
 
 fn matches_report(anchor: &Anchor, report: Option<&str>) -> bool {
@@ -538,6 +552,39 @@ pub(crate) fn has_report_notes(s: &State, id: &str) -> bool {
 }
 
 #[cfg(target_os = "macos")]
+fn report_mark<'a>(
+    anchor: &'a Anchor,
+    report: &collie::hq::Report,
+    page: &str,
+    page_revision: &str,
+) -> Option<crate::reports::DraftMark<'a>> {
+    if anchor.path != page {
+        return None;
+    }
+    let Excerpt::Report {
+        id,
+        text,
+        page_revision: saved,
+        modified,
+        revision,
+        span: Some(span),
+    } = anchor.excerpt.as_ref()?
+    else {
+        return None;
+    };
+    (id == &report.id
+        && saved.as_deref() == Some(page_revision)
+        && *modified == report.modified
+        && *revision == report.revision
+        && text.len() <= excerpt::MAX_EXCERPT
+        && span.bounded())
+    .then_some(crate::reports::DraftMark {
+        span,
+        quote: text,
+        active: false,
+    })
+}
+
 fn report_notes_at<'a>(
     s: &'a State,
     report: &collie::hq::Report,
@@ -545,28 +592,22 @@ fn report_notes_at<'a>(
     page_revision: &str,
 ) -> impl Iterator<Item = (&'a Note, crate::reports::DraftMark<'a>)> {
     s.command.review_drafts().0.iter().filter_map(move |note| {
-        if note.anchor.path != page {
-            return None;
-        }
-        let Excerpt::Report {
-            id,
-            text,
-            page_revision: saved,
-            modified,
-            revision,
-            span: Some(span),
-        } = note.anchor.excerpt.as_ref()?
-        else {
-            return None;
-        };
-        (id == &report.id
-            && saved.as_deref() == Some(page_revision)
-            && *modified == report.modified
-            && *revision == report.revision
-            && text.len() <= excerpt::MAX_EXCERPT
-            && span.bounded())
-        .then_some((note, crate::reports::DraftMark { span, quote: text }))
+        Some((
+            note,
+            report_mark(&note.anchor, report, page, page_revision)?,
+        ))
     })
+}
+
+#[cfg(target_os = "macos")]
+/// The report comment being written or edited, whose quote its page keeps in view.
+pub(crate) fn active_report_anchor(s: &State) -> Option<&Anchor> {
+    match &s.review.draft_panel.as_ref()?.page {
+        Page::Editor(editor) if editor.anchor.excerpt.as_ref()?.report_id().is_some() => {
+            Some(&editor.anchor)
+        }
+        _ => None,
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -576,9 +617,22 @@ pub(crate) fn report_marks<'a>(
     page: &str,
     page_revision: &str,
 ) -> Vec<crate::reports::DraftMark<'a>> {
-    report_notes_at(s, report, page, page_revision)
-        .map(|(_, mark)| mark)
-        .collect()
+    let active = active_report_anchor(s);
+    let mut marks: Vec<_> = report_notes_at(s, report, page, page_revision)
+        .map(|(note, mut mark)| {
+            mark.active = Some(&note.anchor) == active;
+            mark
+        })
+        .collect();
+    // A new comment has no saved mark yet, so its quote joins after the saved ones.
+    if let Some(anchor) = active
+        && !marks.iter().any(|mark| mark.active)
+        && let Some(mut mark) = report_mark(anchor, report, page, page_revision)
+    {
+        mark.active = true;
+        marks.push(mark);
+    }
+    marks
 }
 
 #[cfg(target_os = "macos")]
@@ -610,12 +664,30 @@ pub(crate) fn open(s: &State) -> bool {
 pub(crate) fn count(s: &State) -> usize {
     s.command
         .review_drafts()
-        .for_review(&s.review, selected_report(s))
+        .for_review(draft_scope(s), selected_report(s))
         .count()
 }
 
 pub(crate) fn library_available(s: &State) -> bool {
-    !s.command.review_drafts().0.is_empty() || s.review.deleted_draft.is_some()
+    !s.command.review_drafts().0.is_empty() || !s.review.deleted_drafts.is_empty()
+}
+
+/// Opens the comment over its report in Command, near the text it quotes.
+#[cfg(target_os = "macos")]
+pub(crate) fn place_over_report(
+    s: &mut State,
+    binding: &crate::reports::Binding,
+    area: Option<[f32; 4]>,
+) {
+    if !s.html.shows_in_command(binding) {
+        return;
+    }
+    if let Some(panel) = &mut s.review.draft_panel {
+        panel.in_place = Some(InPlace {
+            report: binding.id.clone(),
+            area,
+        });
+    }
 }
 
 /// Whether a comment is open over a report in Command, which hides the page under it.
@@ -634,10 +706,11 @@ pub(crate) fn library_open(s: &State) -> bool {
 }
 
 pub(crate) fn can_undo_delete(s: &State) -> bool {
-    s.review.deleted_draft.as_ref().is_some_and(|note| {
-        (library_open(s) || matches_draft(s, &note.anchor))
-            && s.command.review_drafts().get(&note.anchor).is_none()
-    })
+    !s.review.deleted_drafts.is_empty()
+        && s.review.deleted_drafts.iter().all(|note| {
+            (library_open(s) || matches_draft(s, &note.anchor))
+                && s.command.review_drafts().get(&note.anchor).is_none()
+        })
 }
 
 pub(super) struct Preview {
@@ -709,7 +782,7 @@ pub(super) fn inline(draft: &Preview, old: bool, line: u32) -> El {
 fn for_file<'a>(s: &'a State, file: &'a FileDiff) -> impl Iterator<Item = &'a Note> + 'a {
     s.command
         .review_drafts()
-        .for_review(&s.review, selected_report(s))
+        .for_review(draft_scope(s), selected_report(s))
         .filter(move |note| note.anchor.matches(file))
 }
 
@@ -733,9 +806,19 @@ pub(crate) fn agent_shortcut(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn list(s: &mut State, tx: &mut Tx) {
-    if s.review.draft_scope().is_some() {
+    if draft_scope(s).is_some() {
         open_list(s, tx, false);
     }
+}
+
+/// Opens a report's drafts over it in Command, rather than in Review.
+#[cfg(target_os = "macos")]
+pub(crate) fn list_over_report(s: &mut State, binding: &crate::reports::Binding, tx: &mut Tx) {
+    if s.review.open || !s.html.shows_in_command(binding) {
+        return;
+    }
+    open_list(s, tx, false);
+    place_over_report(s, binding, None);
 }
 
 pub(crate) fn list_all(s: &mut State, tx: &mut Tx) {
@@ -760,6 +843,7 @@ fn open_list(s: &mut State, tx: &mut Tx, library: bool) {
         preparing: None,
         library,
         in_place: None,
+        confirm_delete_all: false,
     };
     if let Some(position) = position.filter(|position| position.matches(s, library)) {
         panel.filter = position.filter.map(|text| TextEdit::new(&text));
@@ -871,7 +955,7 @@ fn find_draft<'a>(s: &'a State, anchor: &Anchor) -> Option<&'a Note> {
     let notes = s.command.review_drafts();
     notes.get(anchor).or_else(|| {
         notes
-            .for_review(&s.review, selected_report(s))
+            .for_review(draft_scope(s), selected_report(s))
             .find(|note| note.anchor.same_location(anchor))
     })
 }
@@ -920,6 +1004,7 @@ fn open_editor(
             preparing: None,
             library: false,
             in_place: None,
+            confirm_delete_all: false,
         });
     }
     tx.focus_when_shown(INPUT, false);
@@ -931,7 +1016,8 @@ fn matches_scope(r: &super::ReviewState, anchor: &Anchor) -> bool {
 }
 
 fn matches_draft(s: &State, anchor: &Anchor) -> bool {
-    matches_scope(&s.review, anchor) || matches_report(anchor, selected_report(s))
+    draft_scope(s).is_some_and(|scope| scope.contains(&anchor.pr))
+        || matches_report(anchor, selected_report(s))
 }
 
 pub(crate) fn hold_edited_draft_on_close(s: &mut State, tx: &mut Tx) -> bool {
@@ -1132,7 +1218,7 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
         anchor.pr.clone()
     } else if let Some(id) = anchor.excerpt.as_ref().and_then(Excerpt::report_id) {
         report_scope(id)
-    } else if let Some(scope) = s.review.draft_scope() {
+    } else if let Some(scope) = draft_scope(s) {
         scope.key.into_owned()
     } else {
         return;
@@ -1474,16 +1560,32 @@ fn delete(s: &mut State, tx: &mut Tx) {
 }
 
 fn remove_saved_draft(s: &mut State, anchor: &Anchor) -> bool {
-    let Some(note) = s.command.review_drafts().get(anchor).cloned() else {
+    remove_saved_drafts(s, std::slice::from_ref(anchor))
+}
+
+/// Deletes these drafts in one write, so one Undo brings them all back.
+fn remove_saved_drafts(s: &mut State, anchors: &[Anchor]) -> bool {
+    let notes: Vec<Note> = anchors
+        .iter()
+        .filter_map(|anchor| s.command.review_drafts().get(anchor).cloned())
+        .collect();
+    if notes.is_empty() {
         return false;
-    };
-    if !CommandView::write_review_draft(s, anchor.clone(), None, false) {
+    }
+    let changes = notes
+        .iter()
+        .map(|note| (note.anchor.clone(), None))
+        .collect();
+    if !CommandView::write_review_drafts(s, changes) {
         return false;
     }
     if let Some(panel) = &mut s.review.draft_panel {
-        panel.marked.retain(|marked| marked != anchor);
+        panel
+            .marked
+            .retain(|marked| notes.iter().all(|note| &note.anchor != marked));
+        panel.confirm_delete_all = false;
     }
-    s.review.deleted_draft = Some(note);
+    s.review.deleted_drafts = notes;
     s.review.draft_revision = s.review.draft_revision.wrapping_add(1);
     true
 }
@@ -1500,17 +1602,24 @@ fn undo_delete(s: &mut State, tx: &mut Tx) {
     {
         return;
     }
-    let note = s
-        .review
-        .deleted_draft
-        .clone()
-        .expect("Draft can be restored");
-    let anchor = note.anchor.clone();
-    if !CommandView::write_review_draft(s, anchor.clone(), Some(note), false) {
+    let notes = std::mem::take(&mut s.review.deleted_drafts);
+    let anchor = notes[0].anchor.clone();
+    // Each restored draft goes to the top, so restore the last one first.
+    let changes = notes
+        .iter()
+        .rev()
+        .map(|note| (note.anchor.clone(), Some(note.clone())))
+        .collect();
+    if !CommandView::write_review_drafts(s, changes) {
+        s.review.deleted_drafts = notes;
         crate::command_ui::navigation::set_feedback(s, SAVE_UNAVAILABLE.into(), tx);
         return;
     }
-    s.review.deleted_draft = None;
+    let restored = if notes.len() == 1 {
+        "Draft restored".to_owned()
+    } else {
+        format!("{} drafts restored", notes.len())
+    };
     s.review.draft_revision = s.review.draft_revision.wrapping_add(1);
     if let Some(panel) = &s.review.draft_panel {
         let position = listed_notes(s, panel).position(|note| note.anchor == anchor);
@@ -1523,7 +1632,7 @@ fn undo_delete(s: &mut State, tx: &mut Tx) {
         }
     }
     tx.focus_when_shown(LIST, tx.by_keys());
-    tx.announce("Draft restored", rune::LiveRegion::Polite);
+    tx.announce(restored, rune::LiveRegion::Polite);
 }
 
 fn capture_fingerprint(review: &super::ReviewState, anchor: &Anchor) -> Option<[u8; 32]> {
@@ -1662,7 +1771,8 @@ fn reveal_report(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
     let Some(binding) = excerpt.report_binding(s, &anchor.path) else {
         return false;
     };
-    (s.html.review_binding() == Some(&binding) || s.show_report_in_review(binding, tx))
+    (crate::local_html::commented_report(s) == Some(&binding)
+        || s.show_report_in_review(binding, tx))
         && excerpt.reveal(s, &anchor.path)
 }
 
@@ -1683,7 +1793,8 @@ fn find_in_current_report(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
         return false;
     }
     let position = SourcePosition::capture(s, anchor);
-    if (s.html.review_binding() != Some(&binding) && !s.show_report_in_review(binding, tx))
+    if (crate::local_html::commented_report(s) != Some(&binding)
+        && !s.show_report_in_review(binding, tx))
         || !crate::local_html::find_in_review_page(s, &anchor.path, &query, tx)
     {
         return false;
@@ -1852,7 +1963,7 @@ fn confirm_move(s: &mut State, tx: &mut Tx) {
 }
 
 fn copy_review_notes(s: &mut State, tx: &mut Tx) {
-    if s.review.draft_scope().is_none() {
+    if draft_scope(s).is_none() {
         return;
     }
     let mut markdown = "# Review drafts".to_owned();
@@ -1867,7 +1978,7 @@ fn copy_review_notes(s: &mut State, tx: &mut Tx) {
     for note in s
         .command
         .review_drafts()
-        .for_review(&s.review, selected_report(s))
+        .for_review(draft_scope(s), selected_report(s))
     {
         let current = current_source(s, &note.anchor);
         let heading = note.heading();
@@ -2228,7 +2339,14 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         }
         Some(None) => (
             overlay.fill(Color::BLACK.alpha(0.2)).padding(12.0).center(),
-            dialog.w_full().max_w(520.0).max_h((height - 24.0).max(0.0)),
+            dialog
+                .w_full()
+                .max_w(if matches!(panel.page, Page::Editor(_)) {
+                    520.0
+                } else {
+                    600.0
+                })
+                .max_h((height - 24.0).max(0.0)),
         ),
         None => (
             overlay
@@ -2315,16 +2433,16 @@ mod tests {
             draft_owner: Some("conversation".into()),
             ..ReviewState::default()
         };
-        assert_eq!(notes.for_review(&review, None).count(), 1);
+        assert_eq!(notes.for_review(review.draft_scope(), None).count(), 1);
         let mut migrated = original.clone();
         migrated.anchor.pr = review.draft_scope().unwrap().key.into_owned();
         notes.set(&original.anchor, Some(migrated));
         review.selection = Some(selection("block:new"));
-        let current: Vec<_> = notes.for_review(&review, None).collect();
+        let current: Vec<_> = notes.for_review(review.draft_scope(), None).collect();
         assert_eq!(current.len(), 1);
         assert_eq!(current[0].body, original.body);
         review.draft_owner = Some("replacement".into());
-        assert_eq!(notes.for_review(&review, None).count(), 0);
+        assert_eq!(notes.for_review(review.draft_scope(), None).count(), 0);
     }
 
     #[test]

@@ -314,6 +314,8 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         || std::env::var_os("COLLIE_REPO_PROOF").is_some()
         || std::env::var_os("COLLIE_REPO_CONCURRENT_PROOF").is_some()
         || std::env::var_os("COLLIE_REVIEW_RESTORE_PROOF").is_some()
+        // Report comments are saved as drafts, so the report proof keeps real settings.
+        || std::env::var_os("COLLIE_REPORT_PROOF").is_some()
     {
         crate::desktop_init(profile)
     } else {
@@ -4154,6 +4156,107 @@ fn prove_comment_over_report(rt: &mut Runtime<State>, dir: &Path, first: &str) -
         "Closing the comment should leave the report open in Command"
     );
     println!("PASS a comment on a report in Command opens below its quote and stays in Command");
+    prove_drafts_over_report(rt, dir, &binding, quote)
+}
+
+/// Drafts opened beside a report list its comments over it, and deleting one or all of
+/// them, or editing one, keeps Command where it was.
+#[cfg(target_os = "macos")]
+fn prove_drafts_over_report(
+    rt: &mut Runtime<State>,
+    dir: &Path,
+    binding: &crate::reports::Binding,
+    quote: [f32; 4],
+) -> Result<()> {
+    let shows = |rt: &Runtime<State>, wanted: &str| {
+        rt.elements()
+            .iter()
+            .any(|node| node.text.as_deref() == Some(wanted))
+    };
+    let in_command =
+        |rt: &Runtime<State>| !rt.state.review.open && rt.state.html.shows_in_command(binding);
+    for (index, note) in ["First fixture note", "Second fixture note"]
+        .iter()
+        .enumerate()
+    {
+        rt.update(|s, tx| {
+            let selection = crate::local_html::ReportSelection {
+                text: format!("Fixture passage {index}"),
+                span: None,
+                rect: None,
+            };
+            crate::review_ui::drafts::report_selection(
+                s,
+                binding,
+                "index.html",
+                selection,
+                None,
+                Some(quote),
+                tx,
+            );
+            crate::review_ui::drafts::return_to_report_on_close(s);
+        });
+        step(rt);
+        rt.paste(*note);
+        step(rt);
+        tap(rt, "review-draft-save")?;
+    }
+    ensure!(
+        in_command(rt) && rt.find("review-draft-dialog").is_none(),
+        "Saving a comment over a report should close it and stay in Command"
+    );
+    tap(rt, "report-notes")?;
+    ensure!(
+        in_command(rt)
+            && rt.find("review-draft-dialog").is_some()
+            && shows(rt, "First fixture note")
+            && shows(rt, "Second fixture note"),
+        "Drafts should open over the report in Command with its comments"
+    );
+    screenshot(rt, &dir.join("report-drafts-in-place.png"))?;
+    tap(rt, "review-draft-row/0")?;
+    tap(rt, "review-draft-remove/0")?;
+    ensure!(
+        in_command(rt) && crate::review_ui::drafts::count(&rt.state) == 1,
+        "Delete should remove the selected draft and keep the list open in Command"
+    );
+    tap(rt, "review-draft-delete-all")?;
+    ensure!(
+        crate::review_ui::drafts::count(&rt.state) == 1
+            && rt.find("review-draft-delete-all-confirm").is_some(),
+        "Delete all should ask before deleting"
+    );
+    tap(rt, "review-draft-delete-all-confirm")?;
+    ensure!(
+        in_command(rt) && crate::review_ui::drafts::count(&rt.state) == 0,
+        "Confirming Delete all should delete every listed draft"
+    );
+    tap(rt, "review-draft-undo-delete")?;
+    ensure!(
+        crate::review_ui::drafts::count(&rt.state) == 1,
+        "Undo should restore what Delete all removed"
+    );
+    tap(rt, "review-draft-row/0")?;
+    tap(rt, "review-draft-edit/0")?;
+    ensure!(
+        in_command(rt) && rt.find("review-draft-input").is_some(),
+        "Editing from Drafts over a report should stay in Command"
+    );
+    tap(rt, "review-draft-delete")?;
+    ensure!(
+        in_command(rt)
+            && rt.find("review-draft-input").is_none()
+            && crate::review_ui::drafts::count(&rt.state) == 0,
+        "Removing a draft opened from Drafts should return to the list in Command"
+    );
+    tap(rt, "review-draft-close")?;
+    ensure!(
+        in_command(rt) && rt.find("review-draft-dialog").is_none(),
+        "Closing Drafts should leave the report in Command"
+    );
+    println!(
+        "PASS Drafts over a report in Command delete one or all, undo, and edit without opening Review"
+    );
     Ok(())
 }
 
