@@ -8474,7 +8474,15 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
             rt.find("review-draft-delete").is_some(),
             "Reopened a blank draft"
         );
-        tap(rt, "review-draft-cancel")?;
+        rt.key(Key::Escape.into());
+        step(rt);
+        ensure!(
+            rt.find("review-draft-overlay").is_none()
+                && rt.elements().iter().any(|node| {
+                    node.key.as_deref() == Some("diff-draft-new/3") && node.focus_visible
+                }),
+            "Escape should show keyboard focus on the exact draft marker"
+        );
         rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
         rt.key(Key::Text("d".into()).into());
         step(rt);
@@ -8725,13 +8733,17 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
             listed(rt, NOTE_NEW) && !listed(rt, NOTE_OLD),
             "Filtering should match both the note text and the file path"
         );
-        tap(rt, "review-draft-edit/0")?;
-        tap(rt, "review-draft-cancel")?;
+        crate::proof::return_on(rt, "review-draft-edit/0")?;
+        rt.key(Key::Escape.into());
+        step(rt);
         ensure!(
             rt.find("review-draft-filter").is_some()
                 && listed(rt, NOTE_NEW)
-                && !listed(rt, NOTE_OLD),
-            "Returning from an editor should preserve the current draft filter"
+                && !listed(rt, NOTE_OLD)
+                && rt.elements().iter().any(|node| {
+                    node.key.as_deref() == Some("review-draft-list") && node.focus_visible
+                }),
+            "Escape from the editor should keep the filter and show focus in the draft list"
         );
         crate::proof::laptop_scale(rt, true);
         rt.set_viewport((1040.0, 640.0), 1.0);

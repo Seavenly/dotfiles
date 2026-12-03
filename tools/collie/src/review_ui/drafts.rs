@@ -394,7 +394,7 @@ impl Origin {
 
     fn restore(self, s: &mut State, tx: &mut Tx) {
         match self {
-            Self::Control(key) => tx.focus_when_shown(key, false),
+            Self::Control(key) => tx.focus_when_shown(key, tx.by_keys()),
             #[cfg(target_os = "macos")]
             Self::Report { id, page_epoch } => {
                 if s.html
@@ -1103,7 +1103,7 @@ fn close(s: &mut State, tx: &mut Tx) {
             .min(listed_notes(s, &panel).count().saturating_sub(1));
         panel.page = Page::List;
         s.review.draft_panel = Some(panel);
-        tx.focus_when_shown(LIST, false);
+        tx.focus_when_shown(LIST, tx.by_keys());
     } else {
         panel.origin.restore(s, tx);
     }

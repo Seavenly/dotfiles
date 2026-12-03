@@ -70,7 +70,7 @@ Patch options opens on Go to file and keeps Find in patch directly available. Gr
 
 Find in patch outlines the matching text and brings it into view in the corresponding split or stacked line. Give the match count and result status a fixed slot so the input stays still while searching. Use quiet scope and match controls alongside the input. Escape clears the outline and leaves the selected line in place.
 
-Make each inline patch marker keyboard reachable. Return opens the focused question, thread, comment, or draft. Keep old and new draft locations distinct.
+Make each inline patch marker keyboard reachable. Return opens the focused question, thread, comment, or draft. Keep old and new draft locations distinct. Escape from the draft editor restores visible keyboard focus to the marker or draft list that opened it.
 
 Keep the review editor's source and recipient visible in short windows. Limit the visible code preview to two lines at short heights and leave the full source available to Copy and Paste to agent. Keep validation directly above the actions so a long note cannot hide it. Return inserts a line break in the note and submits a prepared prompt only when the agent terminal has focus.
 
