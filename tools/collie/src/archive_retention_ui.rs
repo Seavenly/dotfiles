@@ -8,7 +8,10 @@ use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
 
 use crate::{
     State, theme,
-    ui::{button, color, divider, font, label, relative_age, unix_time, with_availability},
+    ui::{
+        chrome_button, color, divider, font, label, primary_button, relative_age, unix_time,
+        with_availability,
+    },
 };
 
 const LIMIT: usize = 100;
@@ -229,9 +232,10 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
             ),
         )
         .child(with_availability(
-            button(
+            chrome_button(
                 CLOSE,
                 if hidden.is_some() { "Close" } else { "Cancel" },
+                false,
                 close,
             )
             .press_on_return(),
@@ -239,7 +243,7 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         ))
         .children(hidden.is_none().then(|| {
             with_availability(
-                button(
+                primary_button(
                     "archive-retention-confirm",
                     &if busy {
                         "Moving…".into()
@@ -247,9 +251,7 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                         format!("Hide {count}")
                     },
                     hide,
-                )
-                .press_on_return()
-                .fill(color(theme::SELECTED)),
+                ),
                 !busy && s.hq_worker.is_some(),
             )
         }));

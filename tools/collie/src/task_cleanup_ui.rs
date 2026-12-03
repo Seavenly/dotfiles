@@ -16,7 +16,10 @@ use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 
 use crate::{
     State, theme,
-    ui::{button, color, divider, font, label, with_availability},
+    ui::{
+        chrome_button, color, danger_button, divider, font, label, primary_button,
+        with_availability,
+    },
 };
 
 const CANCEL: &str = "cleanup-cancel";
@@ -107,7 +110,7 @@ pub(crate) fn recovery_button(s: &State, agent: &collie::hq::Agent) -> Option<El
     }
     let id = agent.id.clone();
     Some(with_availability(
-        crate::ui::chrome_button(
+        chrome_button(
             &format!("task-cleanup-recovery/{id}"),
             "Recovery folder",
             false,
@@ -684,9 +687,10 @@ fn folder_actions(folder: &str, online: bool, verified: bool, index: usize) -> E
         .items_center()
         .flex_wrap()
         .child(
-            button(
+            chrome_button(
                 &format!("cleanup-copy-folder/{index}"),
                 "Copy path",
+                false,
                 move |_, tx| {
                     tx.copy(copy.clone());
                     tx.announce("Worktree path copied", rune::LiveRegion::Polite);
@@ -699,9 +703,10 @@ fn folder_actions(folder: &str, online: bool, verified: bool, index: usize) -> E
         )
         .children(verified.then(|| {
             with_availability(
-                button(
+                chrome_button(
                     &format!("cleanup-open-folder/{index}"),
                     "Open shell",
+                    false,
                     move |s, tx| {
                         open_worktree_folder(s, &open, tx);
                     },
@@ -852,17 +857,27 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         let mut results = row().gap(6.0).items_center();
         if let Some(entry) = dialog.older.clone() {
             results = results.child(
-                button("cleanup-older-result", "Older result", move |s, tx| {
-                    visit_history(s, &entry, tx);
-                })
+                chrome_button(
+                    "cleanup-older-result",
+                    "Older result",
+                    false,
+                    move |s, tx| {
+                        visit_history(s, &entry, tx);
+                    },
+                )
                 .press_on_return(),
             );
         }
         if let Some(entry) = dialog.newer.clone() {
             results = results.child(
-                button("cleanup-newer-result", "Newer result", move |s, tx| {
-                    visit_history(s, &entry, tx);
-                })
+                chrome_button(
+                    "cleanup-newer-result",
+                    "Newer result",
+                    false,
+                    move |s, tx| {
+                        visit_history(s, &entry, tx);
+                    },
+                )
                 .press_on_return(),
             );
         }
@@ -926,36 +941,31 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 ),
         )
         .children((!busy || dialog.error.is_some()).then(|| {
-            button(
+            chrome_button(
                 CANCEL,
                 if finished || busy { "Close" } else { "Cancel" },
+                false,
                 restore_focus,
             )
             .press_on_return()
         }))
         .children(can_recheck(s, dialog).then(|| {
-            button(
+            primary_button(
                 "cleanup-recheck-history",
                 "Recheck remaining work",
                 recheck_history,
             )
-            .press_on_return()
-            .fill(color(theme::SELECTED))
         }))
         .children(
             (matches!(dialog.phase, Phase::Review)
                 && dialog.error.is_some()
                 && s.hq_worker.is_some()
                 && current_target(s, dialog))
-            .then(|| {
-                button("cleanup-refresh", "Check again", refresh)
-                    .press_on_return()
-                    .fill(color(theme::SELECTED))
-            }),
+            .then(|| primary_button("cleanup-refresh", "Check again", refresh)),
         )
         .children((!finished && !busy && dialog.error.is_none()).then(|| {
             with_availability(
-                button(
+                danger_button(
                     "cleanup-confirm",
                     if archived {
                         "Run cleanup"
@@ -963,9 +973,7 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                         "Close task"
                     },
                     start,
-                )
-                .press_on_return()
-                .fill(color(theme::SELECTED)),
+                ),
                 dialog.can_confirm(),
             )
         }));

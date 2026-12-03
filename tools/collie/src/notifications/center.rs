@@ -6,7 +6,7 @@ use rune::{Color, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Tx, col, el, row, t
 use super::notification_dot;
 use crate::{
     State, theme,
-    ui::{button, chrome_button, color, divider, font, label, terminal_for, with_availability},
+    ui::{chrome_button, color, divider, font, label, terminal_for, with_availability},
 };
 
 const LIST: &str = "notification-list";
@@ -529,30 +529,24 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
         .gap(6.0)
         .items_center()
         .child(
-            button("notification-all", &format!("All · {unread}"), |s, tx| {
-                select_scope(s, tx, false)
-            })
+            chrome_button(
+                "notification-all",
+                &format!("All · {unread}"),
+                !s.notification_needs_you,
+                |s, tx| select_scope(s, tx, false),
+            )
             .press_on_return()
-            .checked(!s.notification_needs_you)
-            .fill(color(if s.notification_needs_you {
-                theme::CHROME
-            } else {
-                theme::SELECTED
-            })),
+            .checked(!s.notification_needs_you),
         )
         .child(
-            button(
+            chrome_button(
                 "notification-needs-you",
                 &format!("Needs you · {requests}"),
+                s.notification_needs_you,
                 |s, tx| select_scope(s, tx, true),
             )
             .press_on_return()
             .checked(s.notification_needs_you)
-            .fill(color(if s.notification_needs_you {
-                theme::SELECTED
-            } else {
-                theme::CHROME
-            }))
             .help("Show questions and approvals from agents. Press A to switch back to All."),
         )
         .children(s.show_dismissed.then(|| {
@@ -573,16 +567,18 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
         )
         .child(el().grow(1.0))
         .child(
-            button(
+            chrome_button(
                 "notification-filter",
                 if s.show_dismissed {
                     "Hide dismissed"
                 } else {
                     "Show dismissed"
                 },
+                s.show_dismissed,
                 toggle_history,
             )
-            .press_on_return(),
+            .press_on_return()
+            .checked(s.show_dismissed),
         );
     #[cfg(target_os = "macos")]
     if let Some(alerts) = super::desktop::controls(s) {
@@ -590,11 +586,23 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
     }
     if unread > 0 && !s.notification_needs_you {
         controls = controls.child(
-            button("notification-dismiss-all", "Dismiss all", dismiss_all).press_on_return(),
+            chrome_button(
+                "notification-dismiss-all",
+                "Dismiss all",
+                false,
+                dismiss_all,
+            )
+            .press_on_return(),
         );
     }
     controls = controls.child(
-        button("close-notifications", "Close", State::close_notifications).press_on_return(),
+        chrome_button(
+            "close-notifications",
+            "Close",
+            false,
+            State::close_notifications,
+        )
+        .press_on_return(),
     );
     let now = crate::ui::unix_time();
     let mut events = col().w_full().gap(5.0);

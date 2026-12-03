@@ -10,7 +10,7 @@ use collie::{hq::Notification, worker::Connection};
 use rune::{El, Tx, Waker};
 
 use super::open_toast;
-use crate::{State, command_ui::CommandView, ui::button};
+use crate::{State, command_ui::CommandView, ui::chrome_button};
 
 unsafe extern "C" {
     fn collie_notification_install(handler: extern "C" fn(*const c_char, c_int));
@@ -99,7 +99,7 @@ pub(super) fn controls(s: &State) -> Option<El> {
         Permission::Allowed => "Enable macOS banners while Collie is in the background.",
     };
     Some(
-        button("desktop-alerts", "Mac alerts", |s, _| {
+        chrome_button("desktop-alerts", "Mac alerts", enabled, |s, _| {
             let enabled = !s.command.desktop_alerts();
             CommandView::save_desktop_alerts(s, enabled);
             if enabled {

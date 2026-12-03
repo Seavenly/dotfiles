@@ -3,7 +3,9 @@ use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
 
 use crate::{
     State, theme,
-    ui::{button, color, divider, dot, font, label, relative_age, unix_time},
+    ui::{
+        chrome_button, color, divider, dot, font, label, primary_button, relative_age, unix_time,
+    },
 };
 
 #[derive(Default)]
@@ -228,28 +230,29 @@ pub(super) fn dialog(s: &State, height: f32) -> Option<El> {
         .padding(12.0)
         .gap(7.0)
         .child(
-            button(
+            chrome_button(
                 "connection-copy",
                 if s.connection_details.copied {
                     "Copied"
                 } else {
                     "Copy details"
                 },
+                false,
                 copy,
             )
-            .press_on_return()
-            .focus_ring(1.0, -1.0, color(theme::LINK)),
+            .press_on_return(),
         )
         .child(el().grow(1.0))
         .children((!s.demo).then(|| {
-            button("connection-reconnect", "Reconnect", reconnect)
-                .press_on_return()
-                .focus_ring(1.0, -1.0, color(theme::LINK))
+            if matches!(s.snapshot.connection, Connection::Offline(_)) {
+                primary_button("connection-reconnect", "Reconnect", reconnect)
+            } else {
+                chrome_button("connection-reconnect", "Reconnect", false, reconnect)
+                    .press_on_return()
+            }
         }))
         .child(
-            button("connection-close", "Close", |s, _| close(s))
-                .press_on_return()
-                .focus_ring(1.0, -1.0, color(theme::LINK)),
+            chrome_button("connection-close", "Close", false, |s, _| close(s)).press_on_return(),
         );
     Some(
         el().key("connection-overlay")
