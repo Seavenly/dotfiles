@@ -12,7 +12,7 @@ use tokio::sync::oneshot::{self, error::TryRecvError};
 use super::{inspector, navigation};
 use crate::{
     State, theme,
-    ui::{button, color, divider, font, label, terminal_for},
+    ui::{chrome_button, color, divider, font, label, terminal_for},
 };
 
 const REFRESH: Duration = Duration::from_secs(15);
@@ -664,7 +664,7 @@ fn repository(repo: &Repository, s: &State) -> El {
         let root = repo.root.clone();
         details = details.child(
             row().child(
-                button("git-resume-patch", "Resume patch", move |s, tx| {
+                chrome_button("git-resume-patch", "Resume patch", false, move |s, tx| {
                     let view = &s.command.worktree;
                     if view.is_current(s)
                         && view
@@ -676,6 +676,7 @@ fn repository(repo: &Repository, s: &State) -> El {
                         s.resume_git_patch(&bookmark, &root, tx);
                     }
                 })
+                .press_on_return()
                 .h(26.0)
                 .px(7.0)
                 .help(tooltip),
@@ -697,30 +698,24 @@ fn repository(repo: &Repository, s: &State) -> El {
     if repo.total == 0 {
         return details
             .child(title("LOCAL CHANGES"))
-            .children(files::controls(git, repo))
+            .children(files::search_field(git, repo))
             .child(label("Working tree clean").key("git-clean"));
     }
     details = details.child(
         row()
             .w_full()
-            .gap(6.0)
+            .gap(4.0)
             .items_center()
             .child(title("LOCAL CHANGES"))
             .child(el().grow(1.0))
             .child(
-                button(
-                    "git-line-counts",
-                    if git.show_lines {
-                        "Hide line counts"
-                    } else {
-                        "Line counts"
-                    },
-                    |s, _| {
-                        let view = &mut s.command.worktree;
-                        view.show_lines = !view.show_lines;
-                        view.next = None;
-                    },
-                )
+                chrome_button("git-line-counts", "Line counts", git.show_lines, |s, _| {
+                    let view = &mut s.command.worktree;
+                    view.show_lines = !view.show_lines;
+                    view.next = None;
+                })
+                .checked(git.show_lines)
+                .press_on_return()
                 .h(24.0)
                 .px(6.0),
             ),
@@ -763,8 +758,10 @@ fn repository(repo: &Repository, s: &State) -> El {
     .map(|(count, name)| format!("{count} {name}"))
     .collect::<Vec<_>>();
     details = details.child(label(counts.join(" · ")).key("git-change-summary").wrap());
-    if let Some(target) = target {
-        let mut actions = row().w_full().items_center().gap(5.0);
+    let find = files::open_button(git, repo);
+    let mut actions = row().w_full().items_center().gap(5.0);
+    let diffs = target.filter(|_| repo.staged > 0 || repo.unstaged > 0);
+    if let Some(target) = diffs {
         for (count, scope, key, title) in [
             (
                 repo.staged,
@@ -783,17 +780,20 @@ fn repository(repo: &Repository, s: &State) -> El {
                 let target = target.clone();
                 let root = repo.root.clone();
                 actions = actions.child(
-                    button(key, title, move |s, tx| {
+                    chrome_button(key, title, false, move |s, tx| {
                         s.open_local_diff(target.clone(), root.clone(), scope.clone(), None, tx);
                     })
+                    .press_on_return()
                     .h(26.0)
                     .px(7.0),
                 );
             }
         }
-        details = details.child(actions);
     }
-    details = details.children(files::controls(git, repo));
+    if diffs.is_some() || find.is_some() {
+        details = details.child(actions.child(el().grow(1.0)).children(find));
+    }
+    details = details.children(files::search_field(git, repo));
     let mut files = col()
         .role("list")
         .label("Changed files")
@@ -832,13 +832,15 @@ pub(super) fn view(s: &State) -> El {
             .child(title("WORKING TREE"))
             .child(el().grow(1.0))
             .child(
-                button(
+                chrome_button(
                     "git-refresh",
                     if git.pending { "Reading…" } else { "Refresh" },
+                    false,
                     |s, _| {
                         s.command.worktree.next = None;
                     },
                 )
+                .press_on_return()
                 .h(25.0)
                 .px(8.0),
             ),

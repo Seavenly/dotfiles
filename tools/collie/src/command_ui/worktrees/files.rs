@@ -6,7 +6,7 @@ use rune::{El, Key, KeyEvent, TextEdit, Tx, row};
 use super::{SCROLL, WorktreeView, file_diff, file_row_key};
 use crate::{
     State, theme,
-    ui::{button, color, form_field},
+    ui::{chrome_button, color, form_field, search_icon},
 };
 
 const INPUT: &str = "git-file-search-input";
@@ -147,25 +147,30 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(super) fn controls(git: &WorktreeView, repo: &Repository) -> Option<El> {
-    if git.files.root.as_ref() != Some(&repo.root) {
-        if repo.total < 2 {
-            return None;
-        }
-        let root = repo.root.clone();
-        return Some(
-            button(OPEN, "Find files", move |s, tx| {
-                let files = &mut s.command.worktree.files;
-                files.root = Some(root.clone());
-                files.input = TextEdit::new("");
-                files.highlighted = None;
-                tx.focus_when_shown(INPUT, false);
-            })
-            .h(25.0)
-            .px(8.0),
-        );
+pub(super) fn open_button(git: &WorktreeView, repo: &Repository) -> Option<El> {
+    if repo.total < 2 || git.files.root.as_ref() == Some(&repo.root) {
+        return None;
     }
+    let root = repo.root.clone();
     Some(
+        chrome_button(OPEN, "", false, move |s, tx| {
+            let files = &mut s.command.worktree.files;
+            files.root = Some(root.clone());
+            files.input = TextEdit::new("");
+            files.highlighted = None;
+            tx.focus_when_shown(INPUT, false);
+        })
+        .label("Find changed files")
+        .help("Filter by file path or name")
+        .press_on_return()
+        .size(25.0, 25.0)
+        .px(4.0)
+        .child(search_icon().a11y_hidden()),
+    )
+}
+
+pub(super) fn search_field(git: &WorktreeView, repo: &Repository) -> Option<El> {
+    (git.files.root.as_ref() == Some(&repo.root)).then(|| {
         row()
             .key("git-file-search")
             .w_full()
@@ -188,9 +193,11 @@ pub(super) fn controls(git: &WorktreeView, repo: &Repository) -> Option<El> {
                     .on_input_key(key),
             )
             .child(
-                button("git-file-search-close", "Close", close)
+                chrome_button("git-file-search-close", "Close", false, close)
+                    .press_on_return()
+                    .shortcut_hint("Escape")
                     .h(26.0)
                     .px(7.0),
-            ),
-    )
+            )
+    })
 }
