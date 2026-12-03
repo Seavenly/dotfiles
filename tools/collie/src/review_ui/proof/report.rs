@@ -1354,6 +1354,19 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         if provider == "CODEX" {
             screenshot(rt, &dir.join("review-paste-ready-125.png"))?;
         }
+        let interaction = rt.state.terminal_interaction_revision;
+        rt.repeat_key(Key::Enter.into());
+        let mut prepare_shortcut: rune::KeyEvent = Key::Enter.into();
+        prepare_shortcut.mods.cmd = true;
+        prepare_shortcut.mods.shift = true;
+        rt.repeat_key(prepare_shortcut);
+        step(rt);
+        ensure!(
+            rt.state.terminal_interaction_revision == interaction
+                && rt.find("review-agent-handoff-ready").is_some()
+                && !preview_contains(&rt.state.snapshot.review.agent, &question),
+            "Holding Return through the acknowledgement must leave the Review draft unsent"
+        );
         rt.key(Key::Enter.into());
         wait(rt, |s| {
             s.snapshot.review.agent.as_ref().is_some_and(|result| {

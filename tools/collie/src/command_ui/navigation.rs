@@ -166,12 +166,40 @@ enum FeedbackLocation {
     Header,
     Confirmation(String),
     Terminal,
-    ReviewHandoff(ReviewAgentRoute),
-    CommandHandoff {
+    ReviewHandoff,
+    CommandHandoff,
+}
+
+pub(super) enum Handoff {
+    Review {
+        route: ReviewAgentRoute,
+        connection: u64,
+    },
+    Command {
         target: Target,
         connection: u64,
         selection: u64,
     },
+}
+
+impl Handoff {
+    fn current(&self, s: &State) -> bool {
+        match self {
+            Self::Review { route, connection } => {
+                *connection == s.snapshot.connection_epoch && s.review_agent_route() == Some(route)
+            }
+            Self::Command {
+                target,
+                connection,
+                selection,
+            } => {
+                *connection == s.snapshot.connection_epoch
+                    && *selection == s.snapshot.selection_ack
+                    && *selection == s.selection_request
+                    && s.snapshot.selected.as_ref() == Some(target)
+            }
+        }
+    }
 }
 
 pub(crate) fn set_feedback(s: &mut State, message: String, tx: &mut Tx) {
@@ -209,25 +237,30 @@ pub(crate) fn set_terminal_feedback(s: &mut State, message: &str, tx: &mut Tx) {
 }
 
 pub(crate) fn set_review_handoff(s: &mut State, route: ReviewAgentRoute, tx: &mut Tx) {
+    s.command.pending_handoff = Some(Handoff::Review {
+        route,
+        connection: s.snapshot.connection_epoch,
+    });
     tx.announce(REVIEW_HANDOFF_DETAILS, rune::LiveRegion::Polite);
     publish_feedback(
         s,
         "Ready · Enter to send".into(),
-        FeedbackLocation::ReviewHandoff(route),
+        FeedbackLocation::ReviewHandoff,
         tx,
     );
 }
 
 pub(crate) fn set_command_handoff(s: &mut State, target: Target, selection: u64, tx: &mut Tx) {
+    s.command.pending_handoff = Some(Handoff::Command {
+        target,
+        connection: s.snapshot.connection_epoch,
+        selection,
+    });
     tx.announce(REVIEW_HANDOFF_DETAILS, rune::LiveRegion::Polite);
     publish_feedback(
         s,
         "Ready · Enter to send".into(),
-        FeedbackLocation::CommandHandoff {
-            target,
-            connection: s.snapshot.connection_epoch,
-            selection,
-        },
+        FeedbackLocation::CommandHandoff,
         tx,
     );
 }
@@ -237,8 +270,8 @@ pub(crate) fn clear_review_editor_feedback(s: &mut State) {
         matches!(
             feedback.location,
             FeedbackLocation::Confirmation(_)
-                | FeedbackLocation::ReviewHandoff(_)
-                | FeedbackLocation::CommandHandoff { .. }
+                | FeedbackLocation::ReviewHandoff
+                | FeedbackLocation::CommandHandoff
         )
     }) {
         s.command.feedback = None;
@@ -375,7 +408,7 @@ pub(crate) fn header_feedback(s: &State, confirmation: Option<&str>) -> Option<E
 
 pub(crate) fn terminal_feedback(s: &State) -> Option<El> {
     let feedback = s.command.feedback.as_ref()?;
-    if command_handoff(s) {
+    if feedback.location == FeedbackLocation::CommandHandoff && command_handoff_pending(s) {
         return Some(
             label(&feedback.message)
                 .key("command-handoff-ready")
@@ -399,51 +432,39 @@ pub(crate) fn terminal_feedback(s: &State) -> Option<El> {
 const REVIEW_HANDOFF_DETAILS: &str =
     "Draft ready in this agent terminal. Press Enter here to send.";
 
-fn command_handoff(s: &State) -> bool {
-    let Some(Feedback {
-        location:
-            FeedbackLocation::CommandHandoff {
-                target,
-                connection,
-                selection,
-            },
-        ..
-    }) = &s.command.feedback
-    else {
-        return false;
-    };
-    *connection == s.snapshot.connection_epoch
-        && *selection == s.snapshot.selection_ack
-        && *selection == s.selection_request
-        && s.snapshot.selected.as_ref() == Some(target)
+pub(crate) fn command_handoff_pending(s: &State) -> bool {
+    matches!(&s.command.pending_handoff, Some(handoff @ Handoff::Command { .. }) if handoff.current(s))
+}
+
+pub(crate) fn review_handoff_pending(s: &State) -> bool {
+    matches!(&s.command.pending_handoff, Some(handoff @ Handoff::Review { .. }) if handoff.current(s))
+}
+
+fn finish_handoff(s: &mut State, location: FeedbackLocation) -> bool {
+    s.command.pending_handoff = None;
+    if s.command
+        .feedback
+        .as_ref()
+        .is_some_and(|feedback| feedback.location == location)
+    {
+        s.command.feedback = None;
+        return true;
+    }
+    false
 }
 
 pub(crate) fn clear_command_handoff(s: &mut State) -> bool {
-    if !command_handoff(s) {
-        return false;
-    }
-    s.command.feedback = None;
-    true
-}
-
-fn review_handoff(s: &State) -> Option<&Feedback> {
-    let feedback = s.command.feedback.as_ref()?;
-    let FeedbackLocation::ReviewHandoff(route) = &feedback.location else {
-        return None;
-    };
-    (s.review_agent_route() == Some(route)).then_some(feedback)
+    command_handoff_pending(s) && finish_handoff(s, FeedbackLocation::CommandHandoff)
 }
 
 pub(crate) fn clear_review_handoff(s: &mut State) -> bool {
-    if review_handoff(s).is_none() {
-        return false;
-    }
-    s.command.feedback = None;
-    true
+    review_handoff_pending(s) && finish_handoff(s, FeedbackLocation::ReviewHandoff)
 }
 
 pub(crate) fn review_handoff_hint(s: &State, compact: bool) -> Option<El> {
-    let hint = review_handoff(s)?;
+    let hint = s.command.feedback.as_ref().filter(|feedback| {
+        feedback.location == FeedbackLocation::ReviewHandoff && review_handoff_pending(s)
+    })?;
     let message = if compact { "↵ Send" } else { &hint.message };
     Some(
         label(message)

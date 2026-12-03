@@ -116,15 +116,68 @@ pub(super) fn prove(rt: &mut Runtime<State>, fixture: &str) -> Result<()> {
     });
     step(rt);
     super::visible_controls(rt, &["command-handoff-ready"])?;
+    let interaction = rt.state.terminal_interaction_revision;
+    rt.repeat_key(Key::Enter.into());
+    step(rt);
+    ensure!(
+        rt.state.terminal_interaction_revision == interaction
+            && rt.find("command-handoff-ready").is_some()
+            && fs::read(&original_trace)? == prompt.as_bytes()
+            && fs::read(&other_trace)?.is_empty(),
+        "Holding Return through the acknowledgement must leave the Command draft unsent"
+    );
+    let expires = Instant::now() + Duration::from_secs(5);
+    while rt.find("command-handoff-ready").is_some() {
+        ensure!(
+            Instant::now() < expires,
+            "The transient handoff cue should expire"
+        );
+        step(rt);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    rt.repeat_key(Key::Enter.into());
+    step(rt);
+    ensure!(
+        rt.state.terminal_interaction_revision == interaction
+            && fs::read(&original_trace)? == prompt.as_bytes(),
+        "An expired cue must still require a fresh Return to send the draft"
+    );
     rt.key(Key::Enter.into());
     let submitted = format!("{prompt}\r");
     wait(rt, |_| {
         fs::read(&original_trace).is_ok_and(|bytes| bytes.len() >= submitted.len())
     })?;
-    ensure!(fs::read(original_trace)? == submitted.as_bytes() && fs::read(other_trace)?.is_empty());
+    ensure!(
+        fs::read(&original_trace)? == submitted.as_bytes() && fs::read(&other_trace)?.is_empty()
+    );
     ensure!(rt.find("command-handoff-ready").is_none());
+    rt.repeat_key(Key::Enter.into());
+    let ordinary = format!("{submitted}\r");
+    wait(rt, |_| {
+        fs::read(&original_trace).is_ok_and(|bytes| bytes.len() >= ordinary.len())
+    })?;
+    ensure!(
+        fs::read(&original_trace)? == ordinary.as_bytes() && fs::read(&other_trace)?.is_empty(),
+        "After the fresh Return, ordinary terminal repeats should work on the same terminal"
+    );
+    rt.update(|s, tx| navigation::set_command_handoff(s, original_target.clone(), selection, tx));
+    step(rt);
+    super::visible_controls(rt, &["command-handoff-ready"])?;
+    ensure!(select(rt, &other)? == other_target);
+    ensure!(select(rt, &original)? == original_target);
+    rt.update(|_, tx| tx.focus("terminal", true));
+    step(rt);
+    rt.repeat_key(Key::Enter.into());
+    let revisited = format!("{ordinary}\r");
+    wait(rt, |_| {
+        fs::read(&original_trace).is_ok_and(|bytes| bytes.len() >= revisited.len())
+    })?;
+    ensure!(
+        fs::read(original_trace)? == revisited.as_bytes() && fs::read(other_trace)?.is_empty(),
+        "Returning to the same target should permit ordinary repeats in its new visit"
+    );
     println!(
-        "PASS one acknowledged Command paste reaches only the current selection and requires Return"
+        "PASS an acknowledged Command paste waits for a fresh Return even after its cue expires"
     );
     Ok(())
 }

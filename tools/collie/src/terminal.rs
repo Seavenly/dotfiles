@@ -1013,6 +1013,13 @@ fn forward_review_key(
     tx: &mut Tx,
     terminal: ReviewTerminal,
 ) -> bool {
+    if terminal == ReviewTerminal::Agent
+        && repeated_return(event, tx)
+        && crate::command_ui::navigation::review_handoff_pending(s)
+    {
+        tx.live_only();
+        return true;
+    }
     let Some(input) = key_input(event, tx) else {
         return false;
     };
@@ -1359,6 +1366,10 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some((target, requirement)) = keyboard_target(s) else {
         return false;
     };
+    if repeated_return(event, tx) && crate::command_ui::navigation::command_handoff_pending(s) {
+        tx.live_only();
+        return true;
+    }
     if clipboard_command(event, 'c') {
         if requirement == InputRequirement::Frame {
             let visit = TerminalVisit::capture(s, target);
@@ -1394,6 +1405,10 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     true
+}
+
+fn repeated_return(event: &KeyEvent, tx: &Tx) -> bool {
+    tx.key_repeat() && event.key == Key::Enter
 }
 
 fn clipboard_command(event: &KeyEvent, letter: char) -> bool {

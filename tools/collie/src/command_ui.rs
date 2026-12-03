@@ -74,6 +74,8 @@ pub(crate) struct CommandView {
     sidebar_height: f32,
     history: navigation::History,
     feedback: Option<navigation::Feedback>,
+    // The receiving visit remains guarded after the visible cue expires.
+    pending_handoff: Option<navigation::Handoff>,
     preferences: preferences::Preferences,
     path: Option<std::path::PathBuf>,
     settings: Option<preferences::Writer>,
