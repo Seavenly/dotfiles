@@ -20,7 +20,12 @@ pub(super) fn view(
     let step_visit = visit.clone();
     let key = visit.scrollbar_key();
     let width = TRACK_WIDTH.min(inset);
-    let thumb = readable_ink(color(theme::QUIET), background, 3.0);
+    let thumb = readable_ink(color(theme::QUIET), background, 3.05);
+    let track_tone = if thumb.luminance() > background.luminance() {
+        Color::BLACK
+    } else {
+        Color::WHITE
+    };
     let fraction = |rows: usize| (rows as f64 / history.rows as f64) as f32;
     col()
         .key(&key)
@@ -39,9 +44,9 @@ pub(super) fn view(
         .focus_ring(
             1.0,
             -1.0,
-            readable_ink(color(theme::PANE_FOCUS), background, 3.0),
+            readable_ink(color(theme::PANE_FOCUS), background, 3.05),
         )
-        .hover(background.mix(thumb, 0.18))
+        .hover(background.mix(track_tone, 0.18))
         .on_drag(move |s, drag, tx| drag_thumb(s, &drag_visit, drag, tx))
         .on_step(move |s, steps, tx| {
             scroll(s, &step_visit, ViewportChange::Scroll(steps as isize), tx);

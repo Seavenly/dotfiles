@@ -8809,15 +8809,28 @@ fn prove_inline_marks(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         prove_patch_cursor(rt, layout)?;
         let (pixels, _) =
             crate::proof::capture(rt, &dir.join(format!("review-inline-{name}.png")))?;
-        for target in [[0x42, 0x6f, 0x65], [0x79, 0x3f, 0x58]] {
+        for (background, tint) in [
+            (
+                crate::theme::DIFF_ADDED_FOCUS,
+                crate::theme::DIFF_ADDED_INLINE,
+            ),
+            (
+                crate::theme::DIFF_REMOVED,
+                crate::theme::DIFF_REMOVED_INLINE,
+            ),
+        ] {
+            let target = crate::ui::color(background)
+                .mix(crate::ui::color(tint), crate::theme::DIFF_INLINE_OPACITY)
+                .premul_srgb(1.0)
+                .map(|channel| (channel * 255.0).round() as u8);
             ensure!(
                 pixels.as_chunks::<4>().0.iter().any(|pixel| {
                     pixel[..3]
                         .iter()
-                        .zip(target)
+                        .zip(target[..3].iter().copied())
                         .all(|(&value, expected)| value.abs_diff(expected) <= 2)
                 }),
-                "Inline edit was not painted in the {name} patch",
+                "Inline edit was not painted in the {name} patch using {background:?}: {target:?}",
             );
         }
     }

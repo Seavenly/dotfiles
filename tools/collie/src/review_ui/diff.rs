@@ -13,7 +13,8 @@ use collie::review::ContextTake;
 use collie::review_diff::{Diff, FileDiff, Kind, Line, SplitRow, Status, escaped_path};
 use collie::worktree::DiffScope;
 use rune::{
-    El, GrowthSpec, Key, KeyEvent, PopupItem, PopupMenu, ScrollSpec, Span, Tx, col, el, row, text,
+    Color, El, GrowthSpec, Key, KeyEvent, PopupItem, PopupMenu, ScrollSpec, Span, Tx, col, el, row,
+    text,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -121,6 +122,7 @@ fn line_content(
     fit: Fit,
     syntax: impl Iterator<Item = Span>,
     quote: Option<rune::TextHighlight>,
+    background: Color,
 ) -> El {
     let end = line.text.floor_char_boundary(8192);
     let content = if end < line.text.len() {
@@ -142,9 +144,10 @@ fn line_content(
             Kind::Added => theme::DIFF_ADDED_INLINE,
             _ => theme::DIFF_REMOVED_INLINE,
         };
+        // Composite on the row's color so each renderer paints the same contrast.
         spans.push(
             Span::new(change.start, change.end.min(end))
-                .bg(color(tint).alpha(theme::DIFF_INLINE_OPACITY), 0.5),
+                .bg(background.mix(color(tint), theme::DIFF_INLINE_OPACITY), 0.5),
         );
     }
     let text = text.spans(spans).text_highlights(quote);
@@ -167,13 +170,14 @@ fn code_cell(
     quote: Option<rune::TextHighlight>,
     key: String,
     gap: Option<(usize, usize)>,
+    background: Color,
 ) -> El {
     // Pan only the quoted split cell. Give it a code-sized child so Rune can
     // measure its scrollable extent without changing the surrounding row.
     let pan = fit == Fit::Clip && quote.is_some();
     let fit = if pan { Fit::Scroll } else { fit };
     let code = code_menu(
-        line_content(line, theme::TEXT, fit, syntax, quote),
+        line_content(line, theme::TEXT, fit, syntax, quote, background),
         key,
         gap,
     );
@@ -310,7 +314,8 @@ fn split_cell(
     };
     let line = &file.lines[index];
     let highlighted = r.file == address.index() && r.highlight == Some(index);
-    base.fill(color(line_background(line.kind, highlighted)))
+    let background = color(line_background(line.kind, highlighted));
+    base.fill(background)
         .children(highlighted.then(line_focus_indicator))
         .child(line_number(
             old_new(line, old),
@@ -330,6 +335,7 @@ fn split_cell(
             r.code_quote.paint(address.index(), line, old, false),
             code_text_key(r, address.index(), index, old),
             None,
+            background,
         ))
         .children(marks.into_iter().flatten())
 }
@@ -457,13 +463,14 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
     };
     let line = &file.lines[i];
     let highlighted = r.file == file_index && r.highlight == Some(i);
+    let background = color(line_background(line.kind, highlighted));
     let base = row()
         .w_full()
         .min_h(line_height(r))
         .items_start()
         .py(if r.compact_patch { 1.0 } else { 2.0 })
         .px(LINE_PADDING)
-        .fill(color(line_background(line.kind, highlighted)))
+        .fill(background)
         .children(highlighted.then(line_focus_indicator));
     if matches!(line.kind, Kind::Hunk | Kind::Note) {
         let base = if line.kind == Kind::Hunk {
@@ -477,6 +484,7 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
             fit(r),
             std::iter::empty(),
             None,
+            background,
         ))
         .children(
             (line.kind == Kind::Hunk && address.has_hunk_draft(s, i)).then(|| {
@@ -514,6 +522,7 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
                     .paint(file_index, line, line.new.is_none(), true),
                 code_text_key(r, file_index, i, line.new.is_none()),
                 None,
+                background,
             ))
             .children(question(i))
             .children(draft(i, true))
@@ -740,6 +749,11 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &De
             gap,
             number: new_number,
         });
+    let background = color(if highlighted {
+        theme::SELECTED
+    } else {
+        theme::FIELD
+    });
     let gutter = |number: Option<u32>| {
         text(number.map_or_else(String::new, |line| line.to_string()))
             .font(crate::ui::mono())
@@ -752,11 +766,7 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &De
             .items_start()
             .py(if r.compact_patch { 1.0 } else { 2.0 })
             .px(LINE_PADDING)
-            .fill(color(if highlighted {
-                theme::SELECTED
-            } else {
-                theme::FIELD
-            }))
+            .fill(background)
             .children(highlighted.then(line_focus_indicator));
         if split {
             cell.w(0.0).min_w(0.0).grow(1.0)
@@ -772,6 +782,7 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &De
             r.code_quote.paint(file, line, old, !r.split()),
             context_code_key(r, file, gap, new_number, old),
             Some((file, gap)),
+            background,
         )
     };
     let draft = |old: bool| {
