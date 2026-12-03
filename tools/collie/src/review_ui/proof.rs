@@ -7450,6 +7450,40 @@ fn prove_agent_side(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<(
         "A narrow file rail should preserve the active filename and omit counts"
     );
     screenshot(rt, &dir.join("review-native-agent-beside-patch.png"))?;
+    crate::proof::laptop_scale(rt, true);
+    rt.set_viewport((1500.0, 820.0), 1.0);
+    rt.update(|s, tx| {
+        crate::command_ui::CommandView::save_review_agent_width(s, 300);
+        crate::command_ui::navigation::set_review_handoff(s, route.clone(), tx);
+    });
+    wait(rt, |s| agent_beside_patch(s) && agent_width(s) == 300.0)?;
+    ensure!(
+        rt.find("resize-review-native-agent").is_some()
+            && rt.elements().iter().any(|item| {
+                item.key.as_deref() == Some("review-agent") && item.rect[2] <= 301.0
+            }),
+        "The test should render the linked terminal in its 300-point side pane"
+    );
+    crate::proof::visible_controls(
+        rt,
+        &[
+            "review-agent-handoff-ready",
+            super::agent::QUESTIONS_TOGGLE,
+            "review-open-agent",
+        ],
+    )?;
+    screenshot(rt, &dir.join("review-agent-handoff-beside-125.png"))?;
+    ensure!(
+        rt.elements().iter().any(|item| {
+            item.text.as_deref() == Some("Claude fixture") && item.visible[2] >= 65.0
+        }),
+        "The receiving agent should stay readable beside Questions, Command, and the send cue"
+    );
+    rt.update(|s, _| {
+        crate::command_ui::navigation::clear_review_handoff(s);
+        crate::command_ui::CommandView::save_review_agent_width(s, saved_width);
+    });
+    crate::proof::laptop_scale(rt, false);
     rt.set_viewport((1040.0, 640.0), 1.0);
     wait(rt, |s| !agent_beside_patch(s))?;
     ensure!(

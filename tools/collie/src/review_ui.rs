@@ -579,7 +579,7 @@ impl Default for ReviewState {
             file_rail_size: PaneSize::default(),
             file_rail_height: 0,
             compact_patch: false,
-            agent_header_width: agent::HeaderWidth::Full,
+            agent_header_width: agent::HeaderWidth::default(),
             companion_size: PaneSize::default(),
             agent_split: PaneSize::default(),
             tuicr_split: PaneSize::default(),
@@ -3392,7 +3392,10 @@ fn agents(s: &State) -> El {
     if let Some(agent) = s.review_companion() {
         let native_patch = matches!(s.review.detail, Detail::Diff(_));
         let compact = s.review.compact_patch && native_patch;
-        let narrow_header = s.review.agent_header_width != agent::HeaderWidth::Full;
+        let narrow_header = matches!(
+            s.review.agent_header_width,
+            agent::HeaderWidth::Compact | agent::HeaderWidth::Tight
+        );
         let title = agent.label();
         let short_caption = s.review.agent_header_width == agent::HeaderWidth::Tight
             && candidates
@@ -3436,7 +3439,13 @@ fn agents(s: &State) -> El {
                 .help_when_truncated(&title)
         };
         let target = agent.target().clone();
-        let caption = if narrow_header { "↗" } else { "Command" };
+        let handoff = crate::command_ui::navigation::review_handoff_hint(
+            s,
+            s.review.agent_header_width != agent::HeaderWidth::Wide,
+        );
+        let compact_command = narrow_header
+            || (s.review.agent_header_width == agent::HeaderWidth::Full && handoff.is_some());
+        let caption = if compact_command { "↗" } else { "Command" };
         let open = chrome_button("review-open-agent", caption, false, move |s, tx| {
             s.hide_review(tx);
             s.open_terminal(&target, tx);
@@ -3445,7 +3454,7 @@ fn agents(s: &State) -> El {
         .h(27.0)
         .label("Open linked agent in Command")
         .help("Open this agent in Command");
-        let open = if narrow_header {
+        let open = if compact_command {
             open.w(25.0).px(0.0)
         } else {
             open
@@ -3453,10 +3462,7 @@ fn agents(s: &State) -> El {
         let actions = row()
             .gap(4.0)
             .items_center()
-            .children(crate::command_ui::navigation::review_handoff_hint(
-                s,
-                narrow_header,
-            ))
+            .children(handoff)
             .children(if native_patch {
                 questions::toggle(s, narrow_header)
             } else {

@@ -18,6 +18,7 @@ pub(super) const QUESTIONS_TOGGLE: &str = "review-agent-questions-toggle";
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum HeaderWidth {
     #[default]
+    Wide,
     Full,
     Compact,
     Tight,
@@ -29,8 +30,10 @@ impl HeaderWidth {
             Self::Tight
         } else if width < 290.0 {
             Self::Compact
-        } else {
+        } else if width < 390.0 {
             Self::Full
+        } else {
+            Self::Wide
         }
     }
 }

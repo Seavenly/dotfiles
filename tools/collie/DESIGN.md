@@ -76,7 +76,7 @@ Make each inline patch marker keyboard reachable. Return opens the focused quest
 
 Keep the review editor's source and recipient visible in short windows. Limit the visible code preview to two lines at short heights and leave the full source available to Copy and Paste to agent. Keep validation directly above the actions so a long note cannot hide it. Return inserts a line break in the note and submits a prepared prompt only when the agent terminal has focus.
 
-Put paste progress and errors above the editor actions. Keep the actions in place while Rex responds and restore the exact Paste control or note field if delivery fails. After Rex confirms a linked Review paste, show the Enter cue in the receiving terminal's header. Confirm a copied question where the user returns after closing the editor.
+Put paste progress and errors above the editor actions. Keep the actions in place while Rex responds and restore the exact Paste control or note field if delivery fails. After Rex confirms a linked Review paste, show the Enter cue in the receiving terminal's header. Shorten the cue in a side pane to keep the recipient and navigation visible. Confirm a copied question where the user returns after closing the editor.
 
 A comment opened over a Command report keeps its page and draft in view until Rex acknowledges the paste. Reveal the receiving terminal only while the same visit and report page are current. Leave the report available on its original page.
 
