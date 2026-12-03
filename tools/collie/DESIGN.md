@@ -43,6 +43,8 @@ Use the available space in the app header for short confirmations. Keep the full
 
 Patch options opens on Go to file and keeps Find in patch directly available. Group occasional actions under More navigation, Copy, Review, and Display. Report-linked working-copy changes also have a Compare group. The groups reuse the same anchored menu, and Search finds actions across every group. Escape returns from a group to its trigger, then from the menu to the patch or toolbar button that opened it.
 
+Drafts puts scope and filtering in the header. The footer keeps the exact source, Edit, and conversation close to the selected draft. More groups actions for that draft separately from actions for the review or profile. Copy all includes drafts outside the filter. Confirm bulk deletion against the counted set of visible drafts and focus Keep first. Leave Undo visible after the deletion. When the user needs room for a new draft, keep Delete selected and Back to draft directly available.
+
 ## Baseline and audit
 
 The baseline is `0583d38`. The board uses crops from actual Rune fixtures and the checked-in report example rendered in Chromium. The example is report content. Capturing the native WebKit surface and its comment placement requires macOS.
@@ -88,6 +90,8 @@ Use `--current` for the current component board, with these capture names.
 | `linked-patch.png` | Review linked report routes `patch-theme-moon.png` |
 | `ask.png` | Review linked report routes `review-ask-narrow-125.png` |
 | `agent-questions.png` | Review questions pane `questions-visible.png` |
+| `drafts.png` | Review drafts `review-drafts-filter-laptop-125.png` |
+| `draft-actions.png` | Review drafts `review-drafts-actions-laptop-125.png` |
 | `triage.png` | Today `today-keyboard-focused-item.png` |
 | `latest-update.png` | Today `today-update-preview-125.png` |
 | `saving.png` | Today with inbox writes `today-inbox-saving.png` |

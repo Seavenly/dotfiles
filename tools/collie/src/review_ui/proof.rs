@@ -64,6 +64,11 @@ pub(crate) fn tap_patch_option(rt: &mut Runtime<State>, key: &str) -> Result<()>
     tap(rt, control)
 }
 
+fn tap_draft_action(rt: &mut Runtime<State>, key: &str) -> Result<()> {
+    tap(rt, "review-draft-more")?;
+    tap(rt, key)
+}
+
 pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> Result<()> {
     wait(rt, |s| s.review.worker.is_some())?;
     rt.update(|s, tx| s.open_review_pr(key.to_owned(), tx));
@@ -8104,7 +8109,7 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
         step(rt);
         rt.paste(&quote);
         step(rt);
-        tap(rt, "review-draft-copy/0")?;
+        tap_draft_action(rt, "review-draft-copy/0")?;
         ensure!(
             clipboard.text().is_some_and(|value| {
                 value.contains("What guarantees this value?")
@@ -8340,10 +8345,94 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
             &[
                 "review-draft-filter",
                 "review-draft-filter-toggle",
+                "review-draft-edit/0",
+                "review-draft-jump/0",
+                "review-draft-more",
                 "review-draft-close",
             ],
         )?;
+        ensure!(
+            rt.find("review-draft-copy/0").is_none()
+                && rt.find("review-draft-copy-all").is_none()
+                && rt.find("review-draft-delete-all").is_none(),
+            "The filtered list should leave only source, edit, and its More action"
+        );
         screenshot(rt, &dir.join("review-drafts-filter-laptop-125.png"))?;
+        crate::proof::return_on(rt, "review-draft-more")?;
+        ensure!(
+            crate::proof::focused(rt, "review-draft-more-back")
+                && visible_text(rt, "Selected draft")
+                && visible_text(rt, "This review"),
+            "More should group selected and review-wide actions with Back focused"
+        );
+        screenshot(rt, &dir.join("review-drafts-actions-laptop-125.png"))?;
+        rt.key(Key::Escape.into());
+        step(rt);
+        ensure!(
+            crate::proof::focused(rt, "review-draft-more")
+                && listed(rt, NOTE_NEW)
+                && !listed(rt, NOTE_OLD),
+            "Escape should restore More, the filter, and the selected draft"
+        );
+        tap_draft_action(rt, "review-draft-copy-all")?;
+        ensure!(
+            clipboard
+                .text()
+                .is_some_and(|text| text.contains(NOTE_NEW) && text.contains(NOTE_OLD)),
+            "Copy all in this review includes filtered-out drafts"
+        );
+        tap_draft_action(rt, "review-draft-delete-all")?;
+        ensure!(
+            crate::proof::focused(rt, "review-draft-delete-all-keep")
+                && visible_text(rt, "Delete 1 draft"),
+            "Deleting the filtered list should confirm one draft and focus Keep"
+        );
+        rt.key(Key::Escape.into());
+        step(rt);
+        ensure!(
+            crate::proof::focused(rt, "review-draft-delete-all"),
+            "Escape should return from the confirmation to its action"
+        );
+        crate::proof::return_on(rt, "review-draft-delete-all")?;
+        rt.update(|s, _| s.review.draft_revision = s.review.draft_revision.wrapping_add(1));
+        step(rt);
+        let accessibility = rt.accessibility_json();
+        ensure!(
+            visible_text(
+                rt,
+                "The draft list changed. Return to drafts to review the current selection."
+            ) && crate::proof::accessibility_node(
+                &accessibility,
+                "review-draft-delete-all-confirm"
+            )
+            .is_some_and(|node| node["states"]
+                .as_array()
+                .is_some_and(|states| { states.iter().any(|state| state == "disabled") })),
+            "A changed draft list should disable the earlier bulk confirmation"
+        );
+        rt.key(Key::Escape.into());
+        step(rt);
+        ensure!(crate::proof::focused(rt, "review-draft-more-back"));
+        rt.key(Key::Escape.into());
+        step(rt);
+        ensure!(listed(rt, NOTE_NEW) && !listed(rt, NOTE_OLD));
+        crate::proof::return_on(rt, "review-draft-more")?;
+        crate::proof::return_on(rt, "review-draft-delete-all")?;
+        crate::proof::return_on(rt, "review-draft-delete-all-confirm")?;
+        ensure!(
+            visible_text(rt, "No drafts match.") && rt.find("review-draft-undo-delete").is_some(),
+            "The bulk action should remove only the shown draft"
+        );
+        crate::proof::return_on(rt, "review-draft-undo-delete")?;
+        let accessibility = rt.accessibility_json();
+        ensure!(
+            crate::proof::focused(rt, "review-draft-list")
+                && crate::proof::accessibility_node(&accessibility, "review-draft-list")
+                    .is_some_and(|node| node["activeDescendant"] == "review-draft-row/0")
+                && listed(rt, NOTE_NEW)
+                && !listed(rt, NOTE_OLD),
+            "Undo should restore the exact draft, active filter, and list focus"
+        );
         rt.set_viewport((1360.0, 840.0), 1.0);
         crate::proof::laptop_scale(rt, false);
         step(rt);
@@ -8403,7 +8492,7 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
                 && listed(rt, NOTE_OLD),
             "The filter should stay cleared after closing and reopening drafts"
         );
-        tap(rt, "review-draft-copy-all")?;
+        tap_draft_action(rt, "review-draft-copy-all")?;
         let together = clipboard
             .text()
             .context("Copy all did not produce a review summary")?;
@@ -8414,7 +8503,7 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
                 && !together.contains("Earlier patch"),
             "The summary must copy both scoped notes with their exact line sides",
         );
-        tap(rt, "review-draft-copy/0")?;
+        tap_draft_action(rt, "review-draft-copy/0")?;
         ensure!(
             clipboard.text().as_deref().map(String::as_str)
                 == Some(&format!("Issue · {PATH}:3 (new)\n\n{NOTE_NEW}")),
@@ -8512,7 +8601,7 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
             visible_text(rt, NOTE_HUNK) && rt.find("review-draft-find-hunk/0").is_some(),
             "The earlier hunk should remain reachable after its line numbers change",
         );
-        tap(rt, "review-draft-copy/0")?;
+        tap_draft_action(rt, "review-draft-copy/0")?;
         ensure!(
             clipboard.text().is_some_and(|value| {
                 value.contains(NOTE_HUNK)
@@ -8578,7 +8667,7 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
                 && visible_text(rt, "No unique match for this line in the current patch."),
             "The find action must leave a changed line's draft open and explain the missing match",
         );
-        tap(rt, "review-draft-copy-all")?;
+        tap_draft_action(rt, "review-draft-copy-all")?;
         ensure!(
             clipboard
                 .text()
@@ -8596,7 +8685,7 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
         }
         step(rt);
         tap_patch_option(rt, "diff-drafts")?;
-        tap(rt, "review-draft-move/0")?;
+        tap_draft_action(rt, "review-draft-move/0")?;
         ensure!(
             visible_text(rt, &format!("New location · {PATH}:3 (new)"))
                 && visible_text(rt, "43")
@@ -8606,7 +8695,7 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
         screenshot(rt, &dir.join("review-draft-move.png"))?;
         tap(rt, "review-draft-move-cancel")?;
         ensure!(rt.find("review-draft-jump/0").is_none());
-        tap(rt, "review-draft-move/0")?;
+        tap_draft_action(rt, "review-draft-move/0")?;
         tap(rt, "review-draft-move-confirm")?;
         ensure!(rt.find("review-draft-jump/0").is_some());
         tap(rt, "review-draft-row/1")?;
@@ -8667,7 +8756,7 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
                 && rt.find("review-draft-undo-delete").is_none(),
             "Undo should restore only the deleted draft and clear the undo affordance"
         );
-        tap(rt, "review-draft-copy/0")?;
+        tap_draft_action(rt, "review-draft-copy/0")?;
         ensure!(
             clipboard.text().as_deref().map(String::as_str)
                 == Some(&format!("Issue · {PATH}:3 (new)\n\n{NOTE_NEW}")),

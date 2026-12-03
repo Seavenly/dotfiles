@@ -2730,7 +2730,7 @@ fn prove_report_browser_chain(
             "A batch of current report notes should preview the exact quotations with the web view covered"
         );
         tap(rt, "review-draft-batch-back")?;
-        tap(rt, "review-draft-batch-clear")?;
+        super::tap_draft_action(rt, "review-draft-batch-clear")?;
         tap(rt, "review-draft-row/0")?;
         tap(rt, "review-draft-edit/0")?;
         tap(rt, "review-draft-delete")?;

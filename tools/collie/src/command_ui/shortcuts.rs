@@ -398,6 +398,7 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                 ),
                 shortcut("Comment on selected code", format!("{PRIMARY}⇧M")),
                 shortcut("Open local review drafts", "D in diff"),
+                shortcut("Open more draft actions", "M in drafts"),
                 shortcut("Prepare a saved question for its agent", "P in drafts"),
                 shortcut("Refresh the Git patch", "G in diff"),
             ];
@@ -487,6 +488,7 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                 ),
                 shortcut("Comment on selected code", format!("{PRIMARY}⇧M")),
                 shortcut("Open local review drafts", "D in diff"),
+                shortcut("Open more draft actions", "M in drafts"),
                 shortcut("Prepare a saved question for its agent", "P in drafts"),
                 shortcut("Resume an archived conversation", "R in drafts"),
                 shortcut("Ask about the selected line or hunk", "A in diff"),

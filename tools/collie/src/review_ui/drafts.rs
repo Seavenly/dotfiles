@@ -280,6 +280,7 @@ impl Notes {
 
 enum Page {
     List,
+    Actions(Box<list_view::ActionPage>),
     Batch(batch::Preview),
     Editor(Box<Editor>),
     Move(Box<Relocation>),
@@ -328,8 +329,6 @@ pub(super) struct Panel {
     library: bool,
     /// A comment written over a report in Command, rather than in Review.
     in_place: Option<InPlace>,
-    /// Delete all was pressed once; the footer asks to confirm.
-    confirm_delete_all: bool,
 }
 
 /// Where a comment over a report in Command opens: just below the text it quotes.
@@ -860,7 +859,6 @@ fn open_list(s: &mut State, tx: &mut Tx, library: bool) {
         preparing: None,
         library,
         in_place: None,
-        confirm_delete_all: false,
     };
     if let Some(position) = position.filter(|position| position.matches(s, library)) {
         panel.filter = position.filter.map(|text| TextEdit::new(&text));
@@ -1021,7 +1019,6 @@ fn open_editor(
             preparing: None,
             library: false,
             in_place: None,
-            confirm_delete_all: false,
         });
     }
     tx.focus_when_shown(INPUT, false);
@@ -1067,6 +1064,9 @@ fn close(s: &mut State, tx: &mut Tx) {
     {
         return;
     }
+    if list_view::back_from_actions(s, tx) {
+        return;
+    }
     let Some(mut panel) = s.review.draft_panel.take() else {
         return;
     };
@@ -1085,7 +1085,7 @@ fn close(s: &mut State, tx: &mut Tx) {
     let return_to_list = match &panel.page {
         Page::Editor(editor) => editor.from_list,
         Page::Move(_) | Page::Batch(_) => true,
-        Page::List => false,
+        Page::List | Page::Actions(_) => false,
     };
     if return_to_list {
         panel.close_notice &= panel.paused_editor.is_some();
@@ -1600,7 +1600,6 @@ fn remove_saved_drafts(s: &mut State, anchors: &[Anchor]) -> bool {
         panel
             .marked
             .retain(|marked| notes.iter().all(|note| &note.anchor != marked));
-        panel.confirm_delete_all = false;
     }
     s.review.deleted_drafts = notes;
     s.review.draft_revision = s.review.draft_revision.wrapping_add(1);
@@ -2253,6 +2252,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
             list_view::view(s, panel),
             list_view::footer(s, panel),
         ),
+        Page::Actions(actions) => list_view::actions_page(s, panel, actions),
         Page::Batch(preview) => batch::view(preview),
         Page::Move(movement) => {
             let available = can_confirm_move(s, movement);
@@ -2470,11 +2470,21 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                     col()
                         .w_full()
                         .child(
-                            row().h(44.0).px(14.0).items_center().child(
-                                text(title)
-                                    .font(font(16.0, 650.0))
-                                    .color(color(theme::TEXT)),
-                            ),
+                            row()
+                                .h(44.0)
+                                .px(14.0)
+                                .gap(6.0)
+                                .items_center()
+                                .child(
+                                    text(title)
+                                        .font(font(16.0, 650.0))
+                                        .color(color(theme::TEXT)),
+                                )
+                                .children(matches!(panel.page, Page::List).then(|| el().grow(1.0)))
+                                .children(
+                                    matches!(panel.page, Page::List)
+                                        .then(|| list_view::header(s, panel)),
+                                ),
                         )
                         .child(divider())
                 }))

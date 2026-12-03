@@ -1,6 +1,6 @@
 use super::{
     Context, Detail, Key, MINE, Path, Result, Runtime, State, TEAM, ensure, screenshot, step, tap,
-    tap_review_tool, wait,
+    tap_draft_action, tap_review_tool, wait,
 };
 use crate::proof::{app_chord, laptop_scale, palette_chord, visible_controls};
 
@@ -107,7 +107,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         );
         tap(rt, "review-draft-filter-toggle")?;
     }
-    tap(rt, "review-draft-copy-all")?;
+    tap_draft_action(rt, "review-draft-copy-all")?;
     let export = clipboard.text().context("All drafts in the clipboard")?;
     ensure!(
         export.matches("\n## ").count() == 128
@@ -133,11 +133,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         .text()
         .context("Detached note and source copied")?;
     ensure!(copy.contains(SAVED) && copy.contains("old/keep.rs:12 (new)"));
-    for key in [
-        "review-draft-edit/0",
-        "review-draft-copy/0",
-        "review-draft-jump/0",
-    ] {
+    for key in ["review-draft-jump/0"] {
         rt.key(Key::Tab.into());
         step(rt);
         ensure!(
@@ -232,7 +228,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt,
         &[
             "review-draft-remove/0",
-            "review-draft-copy-all",
+            "review-draft-more",
             "review-draft-close",
         ],
     )?;

@@ -1564,16 +1564,18 @@ in its original conversation, even if it moves to another Rex terminal while
 you write.
 Press **Enter** in the agent terminal to send it. To discuss
 several questions at once, add them to one message with **Space** or **Add
-to message**, then press **P** or **Preview message** to review it before
+to message** in **More**, then press **P** or **Preview message** to review it before
 Collie pastes it into their shared conversation. The message keeps its
 questions when you go to a source from Drafts and come back.
-Press **Delete** or choose **Delete** to remove the selected draft.
-**Delete all** removes every draft in the list, or every one the filter
-shows, after you confirm. Choose
-**Filter** or press **/** to search by file, quote, note, type, or conversation.
+Press **Delete** in the list to remove the selected draft. Open **More** or
+press **M** for **Delete selected draft**, **Copy all**, and other actions.
+**Copy all** includes filtered-out notes. **Delete shown drafts** confirms
+the number of drafts that match the filter. With an empty filter, use
+**Delete all drafts**. Choose the search icon or press **/** to filter by file,
+quote, note, type, or conversation.
 Drafts offers **Undo delete** or **Command-Z** (**Ctrl-Z** on Linux) for the
 last delete in the current review while Collie is open, including everything
-**Delete all** removed.
+the bulk action removed.
 Use **Drafts** or **Command-Shift-D** in the report to return to an existing
 comment. **Command-Shift-O** opens the report outline. Filter by a heading
 or its parent. Use **Up/Down** or **Page Up/Page Down** to move through the
@@ -1587,7 +1589,7 @@ restores the selected note and filter. Working-copy drafts opened from the libra
 saved Git comparison and terminal or conversation. Drafts on a registered
 review worktree reopen while it has the same recorded commit range.
 If the draft limit is reached, **Manage saved drafts**
-lets you copy existing notes or press **Delete** on a selected note to remove it.
+lets you copy existing notes or choose **Delete selected** to remove a note.
 **Undo delete** restores the note. **Back to draft** returns to what you were writing.
 **Go to quote** brings the original highlighted passage back into view in
 the patch or its report page. In split view, Collie scrolls the quoted line
