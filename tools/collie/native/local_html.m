@@ -15,7 +15,7 @@ typedef NS_ENUM(int, HTMLStatus) {
 typedef NS_ENUM(int, BrowserShortcut) {
     BrowserNoShortcut, BrowserClose, BrowserBack, BrowserPalette, BrowserReload, BrowserFind,
     BrowserReviewDiff, BrowserReviewComment, BrowserReviewFile, BrowserShortcuts, BrowserReportDrafts,
-    BrowserReportOutline
+    BrowserReportOutline, BrowserNextComment, BrowserPreviousComment
 };
 
 typedef NS_ENUM(int, FindStatus) {
@@ -109,6 +109,12 @@ static NSEvent *handleBrowserKey(NSEvent *event) {
     } else if (reportID && mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift) &&
                [key.lowercaseString isEqualToString:@"d"]) {
         shortcut = BrowserReportDrafts;
+    } else if (reportID && paintedDraftCount &&
+               mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift) && key.length == 1 &&
+               ([key characterAtIndex:0] == NSDownArrowFunctionKey ||
+                [key characterAtIndex:0] == NSUpArrowFunctionKey)) {
+        shortcut = [key characterAtIndex:0] == NSDownArrowFunctionKey
+            ? BrowserNextComment : BrowserPreviousComment;
     } else if (reviewKeys && reportID &&
                mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift) &&
                [key.lowercaseString isEqualToString:@"o"]) {
@@ -154,20 +160,25 @@ static NSData *rgbaPixels(NSImage *image, uint32_t width, uint32_t height) {
     return frame ? pixels : nil;
 }
 
-static void takeCover(void) {
+static void takeCover(BOOL again) {
     NSUInteger request = ++coverRequest;
     coverPixels = nil;
     coverPending = NO;
-    if (!covered || !visible || web.hidden || status != HTMLReady) return;
+    // Again: the page changed under a dialog. It shows, see-through and out of reach of the
+    // pointer, just long enough to draw the new still; Collie keeps the old one until then.
+    if (!covered || !visible || (web.hidden && !again) || status != HTMLReady) return;
+    if (again) web.alphaValue = 0;
     CGFloat scale = host.window.backingScaleFactor ?: 1;
     uint32_t width = (uint32_t)MIN(8192.0, ceil(NSWidth(web.bounds) * scale));
     uint32_t height = (uint32_t)MIN(8192.0, ceil(NSHeight(web.bounds) * scale));
     if (!width || !height) return;
     coverPending = YES;
+    updateVisibility();
     [web takeSnapshotWithConfiguration:[WKSnapshotConfiguration new]
                      completionHandler:^(NSImage *image, NSError *error) {
         if (request != coverRequest) return;
         coverPending = NO;
+        web.alphaValue = 1;
         if (image && covered) {
             coverPixels = rgbaPixels(image, width, height);
             coverWidth = width;
@@ -181,6 +192,7 @@ static void takeCover(void) {
         if (request != coverRequest || !coverPending) return;
         coverPending = NO;
         updateVisibility();
+        web.alphaValue = 1;
     });
 }
 
@@ -321,10 +333,75 @@ static NSURL *reportAddress(NSURL *origin, NSURL *old) {
 @end
 
 
+// Hovering a saved comment shows the pointing hand. Collie asks the page what lies under the
+// pointer as it moves, one question at a time, so a comment answers even when WebKit is slow
+// to restyle it.
+static id moveMonitor;
+static BOOL hoverBusy;
+static BOOL hoverWaiting;
+static BOOL overComment;
+static NSPoint hoverPoint;
+
+static BOOL commentsShown(void) {
+    return selectionSource && web && visible && !covered && !web.hidden && status == HTMLReady &&
+        reportID && paintedDraftCount && isAllowedPage(web.URL);
+}
+
+static void leaveComment(void) {
+    if (overComment && NSCursor.currentCursor == NSCursor.pointingHandCursor) [NSCursor.arrowCursor set];
+    overComment = NO;
+}
+
+static void askHover(void) {
+    if (hoverBusy || !hoverWaiting) return;
+    hoverWaiting = NO;
+    if (!commentsShown()) {
+        leaveComment();
+        return;
+    }
+    hoverBusy = YES;
+    WKWebView *view = web;
+    [web callAsyncJavaScript:selectionSource
+                  arguments:@{@"action": @"hover", @"address": web.URL.absoluteString,
+                              @"x": @(hoverPoint.x), @"y": @(hoverPoint.y)}
+                    inFrame:nil
+             inContentWorld:WKContentWorld.defaultClientWorld
+          completionHandler:^(id result, NSError *error) {
+        hoverBusy = NO;
+        if (view != web) return;
+        if (!error && [result isKindOfClass:NSNumber.class] && [result boolValue] && commentsShown()) {
+            overComment = YES;
+            [NSCursor.pointingHandCursor set];
+        } else {
+            leaveComment();
+        }
+        askHover();
+    }];
+}
+
+static NSEvent *trackHover(NSEvent *event) {
+    if (event.window != host.window || !web) return event;
+    NSPoint point = [web convertPoint:event.locationInWindow fromView:nil];
+    if (commentsShown() && NSPointInRect(point, web.bounds)) {
+        hoverPoint = point;
+        hoverWaiting = YES;
+        askHover();
+    } else {
+        hoverWaiting = NO;
+        leaveComment();
+    }
+    return event;
+}
+
 @interface CollieWebView : WKWebView
 @end
 
 @implementation CollieWebView
+- (NSView *)hitTest:(NSPoint)point {
+    // While a dialog covers the page, a see-through retake of its still takes no clicks.
+    return covered ? nil : [super hitTest:point];
+}
+
 - (BOOL)becomeFirstResponder {
     BOOL became = [super becomeFirstResponder];
     if (became) dropHeldSelection();
@@ -617,6 +694,9 @@ void collie_html_attach(void *nativeView) {
     clearDocument();
     web.navigationDelegate = delegate;
     [host addSubview:web positioned:NSWindowAbove relativeTo:nil];
+    if (moveMonitor) [NSEvent removeMonitor:moveMonitor];
+    moveMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskMouseMoved
+        handler:^NSEvent *(NSEvent *event) { return trackHover(event); }];
     if (keyMonitor) [NSEvent removeMonitor:keyMonitor];
     keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
         handler:^NSEvent *(NSEvent *event) { return handleBrowserKey(event); }];
@@ -639,7 +719,7 @@ void collie_html_set_covered(int value) {
     BOOL next = value != 0;
     if (covered == next) return;
     covered = next;
-    takeCover();
+    takeCover(NO);
     updateVisibility();
     if (covered) {
         pendingReviewLink = nil;
@@ -848,9 +928,21 @@ void collie_html_mark_drafts(const char *source, const char *marksJSON) {
                     inFrame:nil
              inContentWorld:WKContentWorld.defaultClientWorld
           completionHandler:^(id result, NSError *error) {
-        // A still taken while the marks changed could miss the quote being commented on.
-        if (view == web && covered && coverPending) takeCover();
+        // The still under a dialog shows the marks as they are now, after a comment is
+        // written, edited or deleted.
+        if (view == web && covered) takeCover(YES);
     }];
+}
+
+int collie_html_step_comments(int direction) {
+    if (!commentsShown() || (direction != 1 && direction != -1)) return 0;
+    [web callAsyncJavaScript:selectionSource
+                  arguments:@{@"action": @"step", @"address": web.URL.absoluteString,
+                              @"direction": @(direction)}
+                    inFrame:nil
+             inContentWorld:WKContentWorld.defaultClientWorld
+          completionHandler:nil];
+    return 1;
 }
 
 int collie_html_take_marked_draft(double *rect) {

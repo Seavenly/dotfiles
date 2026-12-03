@@ -120,6 +120,33 @@ function savedRange(span) {
     return range.collapsed ? null : range;
 }
 
+function bringIntoView(range) {
+    const scrollable = /^(auto|scroll|hidden)$/;
+    const start = range.startContainer;
+    const first = start.nodeType === Node.ELEMENT_NODE ? start : start.parentElement;
+    for (let element = first; element && element !== document.scrollingElement;
+         element = element.parentElement) {
+        const style = getComputedStyle(element);
+        const rect = range.getClientRects()[0];
+        const bounds = element.getBoundingClientRect();
+        const top = bounds.top + element.clientTop;
+        const left = bounds.left + element.clientLeft;
+        if (element.scrollHeight > element.clientHeight && scrollable.test(style.overflowY)
+            && (rect.top < top || rect.bottom > top + element.clientHeight)) {
+            element.scrollTop += rect.top - top - element.clientHeight / 3;
+        }
+        if (element.scrollWidth > element.clientWidth && scrollable.test(style.overflowX)
+            && (rect.left < left || rect.left >= left + element.clientWidth)) {
+            element.scrollLeft += rect.left - left - element.clientWidth / 3;
+        }
+    }
+    const rect = range.getClientRects()[0];
+    window.scrollBy(
+        rect.left < 0 || rect.left >= window.innerWidth ? rect.left - window.innerWidth / 3 : 0,
+        rect.top - window.innerHeight / 3
+    );
+}
+
 function closedDetails(nodes) {
     const sections = new Set();
     for (const node of nodes) {
@@ -146,6 +173,17 @@ function expandDetails(sections) {
     };
 }
 
+const HOVER = "collie-draft-hover";
+
+// The saved comments under a point, leaving links and controls to themselves.
+function commentsAt(x, y, target = document.elementFromPoint(x, y)) {
+    const entries = globalThis.collieDraftClickState?.entries ?? [];
+    if (!entries.length || target?.closest?.("a, button, input, select, textarea, summary")) return [];
+    return entries.filter(({ range }) => Array.from(range.getClientRects()).some(
+        rect => rect.left <= x && x < rect.right && rect.top <= y && y < rect.bottom
+    ));
+}
+
 function trackDraftClicks(entries, paint) {
     const channel = window.webkit?.messageHandlers?.collieDraft;
     if (!channel) return;
@@ -154,21 +192,12 @@ function trackDraftClicks(entries, paint) {
     state.paint = paint;
     if (state.listening) return;
     state.listening = true;
-    const hover = "collie-draft-hover";
-    const hits = event => {
-        if (event.ctrlKey || event.metaKey || event.shiftKey ||
-            event.target.closest?.("a, button, input, select, textarea, summary")) {
-            return [];
-        }
-        const { clientX: x, clientY: y } = event;
-        return state.entries.filter(({ range }) => Array.from(range.getClientRects()).some(
-            rect => rect.left <= x && x < rect.right && rect.top <= y && y < rect.bottom
-        ));
-    };
+    const hits = event => event.ctrlKey || event.metaKey || event.shiftKey
+        ? [] : commentsAt(event.clientX, event.clientY, event.target);
     // A saved comment opens with a plain click, so show it can be clicked.
     document.addEventListener("mousemove", event => {
         if (event.buttons) return;
-        document.documentElement.classList.toggle(hover, hits(event).length > 0);
+        document.documentElement.classList.toggle(HOVER, hits(event).length > 0);
     }, { capture: true, passive: true });
     document.addEventListener("click", event => {
         if (!event.isTrusted || event.button !== 0) return;
@@ -189,6 +218,27 @@ function trackDraftClicks(entries, paint) {
 }
 
 if (new URL(address).href !== document.URL) return false;
+if (action === "hover") {
+    const over = Number.isFinite(x) && Number.isFinite(y) && commentsAt(x, y).length > 0;
+    document.documentElement.classList.toggle(HOVER, over);
+    return over;
+}
+if (action === "step") {
+    // The next comment below the reading line, a third of the way down, or the one above it.
+    const line = window.innerHeight / 3;
+    const placed = (globalThis.collieDraftClickState?.entries ?? [])
+        .map(entry => ({ range: entry.range, top: entry.range.getClientRects()[0]?.top }))
+        .filter(entry => Number.isFinite(entry.top))
+        .sort((a, b) => a.range.compareBoundaryPoints(Range.START_TO_START, b.range));
+    if (!placed.length) return false;
+    const target = direction > 0
+        ? placed.find(entry => entry.top > line + 2) ?? placed[0]
+        : placed.findLast(entry => entry.top < line - 2) ?? placed[placed.length - 1];
+    bringIntoView(target.range);
+    selection.removeAllRanges();
+    selection.addRange(target.range);
+    return true;
+}
 if (action === "mark") {
     if (!CSS.highlights || typeof Highlight !== "function" || !Array.isArray(marks)) return false;
     const name = "collie-review-drafts";
@@ -203,15 +253,17 @@ if (action === "mark") {
     if (!document.getElementById(name)) {
         const style = document.createElement("style");
         style.id = name;
+        // Saved comments read clearly on light and dark pages; the one being written takes
+        // a selection's blue, so it stands apart from them.
         style.textContent = `::highlight(${name}) {
-            background-color: rgba(158, 120, 221, 0.22);
-            text-decoration: underline dotted #9974d2;
+            background-color: rgba(167, 128, 240, 0.38);
+            text-decoration: underline solid #a47ff0;
         }
         ::highlight(${activeName}) {
-            background-color: rgba(158, 120, 221, 0.5);
-            text-decoration: underline solid #b99cf0;
+            background-color: rgba(90, 140, 255, 0.5);
+            text-decoration: underline solid #6f9dff;
         }
-        html.collie-draft-hover, html.collie-draft-hover * { cursor: pointer !important; }`;
+        html.${HOVER}, html.${HOVER} * { cursor: pointer !important; }`;
         document.head.append(style);
     }
     const paintAll = (highlight, ranges) => ranges.length
@@ -220,15 +272,13 @@ if (action === "mark") {
     paintAll(name, entries.filter(entry => !entry.active).map(entry => entry.range));
     paintAll(activeName, entries.filter(entry => entry.active).map(entry => entry.range));
     if (!entries.some(entry => !entry.active)) {
-        document.documentElement.classList.remove("collie-draft-hover");
+        document.documentElement.classList.remove(HOVER);
     }
     return true;
 }
 if (action !== "reveal") return false;
 const range = savedRange(span);
 if (!range) return false;
-const start = range.startContainer;
-
 const sections = closedDetails([range.startContainer, range.endContainer]);
 const previous = Array.from(
     { length: selection.rangeCount },
@@ -249,27 +299,5 @@ if (!visible || String(selection) !== quote) {
     }
     return false;
 }
-const scrollable = /^(auto|scroll|hidden)$/;
-const first = start.nodeType === Node.ELEMENT_NODE ? start : start.parentElement;
-for (let element = first; element && element !== document.scrollingElement;
-     element = element.parentElement) {
-    const style = getComputedStyle(element);
-    const rect = range.getClientRects()[0];
-    const bounds = element.getBoundingClientRect();
-    const top = bounds.top + element.clientTop;
-    const left = bounds.left + element.clientLeft;
-    if (element.scrollHeight > element.clientHeight && scrollable.test(style.overflowY)
-        && (rect.top < top || rect.bottom > top + element.clientHeight)) {
-        element.scrollTop += rect.top - top - element.clientHeight / 3;
-    }
-    if (element.scrollWidth > element.clientWidth && scrollable.test(style.overflowX)
-        && (rect.left < left || rect.left >= left + element.clientWidth)) {
-        element.scrollLeft += rect.left - left - element.clientWidth / 3;
-    }
-}
-const rect = range.getClientRects()[0];
-window.scrollBy(
-    rect.left < 0 || rect.left >= window.innerWidth ? rect.left - window.innerWidth / 3 : 0,
-    rect.top - window.innerHeight / 3
-);
+bringIntoView(range);
 return true;

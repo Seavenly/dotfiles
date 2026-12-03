@@ -356,6 +356,10 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                     shortcut("Find in the report", format!("{PRIMARY}F")),
                     shortcut("Comment on selected report text", format!("{PRIMARY}⇧M")),
                     shortcut("Open report drafts", format!("{PRIMARY}⇧D")),
+                    shortcut(
+                        "Next or previous comment",
+                        format!("{PRIMARY}⇧↓ or {PRIMARY}⇧↑"),
+                    ),
                     shortcut("Open report outline", format!("{PRIMARY}⇧O")),
                     shortcut("Go to a file in the patch", format!("{PRIMARY}P")),
                     shortcut("Swap the report and patch", format!("{PRIMARY}[")),

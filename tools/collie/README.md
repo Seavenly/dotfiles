@@ -1528,10 +1528,10 @@ A report open beside its terminal in Command takes comments in place: the
 comment opens over the report, just below the selected text, and the page
 stays in view behind it. **Prepare for agent** pastes the comment into the
 task's terminal and shows it, ready for **Enter**. Closing the comment returns
-to the report. While you write, the quoted text stays highlighted on the
-page. **Drafts** opens over the report too, so Command stays where it was.
+to the report. While you write, the quoted text stays highlighted in blue on
+the page. **Drafts** opens over the report too, so Command stays where it was.
 While a dialog covers a report or the Browser, Collie shows a still of the
-page in its place.
+page in its place, and refreshes it when you save or delete a comment.
 Drafts follow the report even when its PR links change. Save them for later,
 copy them with context, or prepare them in the linked agent terminal.
 After selecting expanded unchanged lines, you can reopen the draft from its
@@ -1582,9 +1582,12 @@ lets you copy existing notes or press **Delete** on a selected note to remove it
 the patch or its report page. In split view, Collie scrolls the quoted line
 within its own column. Older drafts offer **Open report** to return to their
 source page.
-Current report drafts mark the quoted passages on the page. Click a marked
-passage to open its saved draft; beside its terminal, the draft opens next to
-the passage. If marks overlap, Collie opens Drafts so you can choose. Closing a draft opened from the page returns
+Current report drafts mark the quoted passages on the page in purple, and the
+pointer becomes a hand over them. Click a marked passage to open its saved
+draft; beside its terminal, the draft opens next to the passage. If marks
+overlap, Collie opens Drafts so you can choose. **Next comment**, or
+**Command-Shift-Down**, scrolls to the next marked passage and selects it;
+**Command-Shift-Up** goes back. Closing a draft opened from the page returns
 keyboard focus to that page. If the page has changed, the local draft keeps
 your original quote and comment. **Find in current report** uses the quote
 to search the current version of its page.

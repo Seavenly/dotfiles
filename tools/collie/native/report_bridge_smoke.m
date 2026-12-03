@@ -21,6 +21,7 @@ static NSString *selectionScript;
 // Commenting on the appendix: 0 before its text is selected, 1 while Collie reads it.
 static int appendixComment;
 static NSRect quoteBox;
+static NSString *paintedMarks;
 static NSUInteger markClickedAt;
 static NSUInteger blockedAt;
 static NSString *const expected = @"collie-review?pr=sample%2Falpha%2342&file=src%2Fpatch%20sample.rs&line=7&side=old";
@@ -163,8 +164,8 @@ int main(void) {
                         NSDictionary *active = @{@"quote": quote[@"text"], @"span": quote[@"span"],
                                                  @"active": @YES};
                         NSData *marks = [NSJSONSerialization dataWithJSONObject:@[saved, active] options:0 error:NULL];
-                        collie_html_mark_drafts(selectionScript.UTF8String,
-                            [[NSString alloc] initWithData:marks encoding:NSUTF8StringEncoding].UTF8String);
+                        paintedMarks = [[NSString alloc] initWithData:marks encoding:NSUTF8StringEncoding];
+                        collie_html_mark_drafts(selectionScript.UTF8String, paintedMarks.UTF8String);
                         appendixComment = 4;
                     }];
                     return;
@@ -179,9 +180,22 @@ int main(void) {
                         if (error || result.count != 4 || ![result[0] boolValue] || ![result[1] boolValue]) {
                             finish(@"A report page did not mark its saved and open comments", NO);
                         }
-                        // A plain click on a saved comment opens it.
                         NSPoint inPage = NSMakePoint([result[2] doubleValue], [result[3] doubleValue]);
                         NSPoint spot = [web convertPoint:inPage toView:nil];
+                        // Hovering a saved comment shows the pointing hand. The move goes through
+                        // the app's event queue, where Collie watches the pointer.
+                        [NSApp postEvent:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:spot
+                            modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                            windowNumber:testWindow.windowNumber context:nil eventNumber:0 clickCount:0
+                            pressure:0] atStart:NO];
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 400 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                        [web evaluateJavaScript:@"document.documentElement.classList.contains('collie-draft-hover')"
+                                        inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld
+                              completionHandler:^(id hovered, NSError *hoverError) {
+                        if (![hovered boolValue] || NSCursor.currentCursor != NSCursor.pointingHandCursor) {
+                            finish(@"Hovering a saved comment did not show it can be clicked", NO);
+                        }
+                        // A plain click on a saved comment opens it.
                         NSTimeInterval when = NSProcessInfo.processInfo.systemUptime;
                         [testWindow makeFirstResponder:web];
                         [testWindow sendEvent:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:spot
@@ -192,6 +206,8 @@ int main(void) {
                             eventNumber:6 clickCount:1 pressure:0]];
                         markClickedAt = attempts;
                         appendixComment = 5;
+                        }];
+                        });
                     }];
                     return;
                 }
@@ -205,7 +221,31 @@ int main(void) {
                     if (index != 0 || !(clicked[2] > 0) || !(clicked[3] > 0)) {
                         finish(@"A click on a saved comment opened the wrong one or lost where it is", NO);
                     }
-                    appendixComment = 2;
+                    // Deleting the comments clears their marks from the page.
+                    collie_html_mark_drafts(selectionScript.UTF8String, "[]");
+                    appendixComment = -1;
+                    [web evaluateJavaScript:@"[CSS.highlights.has('collie-review-drafts'), CSS.highlights.has('collie-review-active')]"
+                                    inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld
+                          completionHandler:^(NSArray *left, NSError *error) {
+                        if (error || left.count != 2 || [left[0] boolValue] || [left[1] boolValue]) {
+                            finish(@"Deleting comments left their marks on the page", NO);
+                        }
+                        collie_html_mark_drafts(selectionScript.UTF8String, paintedMarks.UTF8String);
+                        // The next comment comes into view, selected.
+                        if (!collie_html_step_comments(1)) finish(@"The page could not step to its next comment", NO);
+                        [web evaluateJavaScript:@"String(getSelection())"
+                                        inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld
+                              completionHandler:^(NSString *stepped, NSError *stepError) {
+                            if (![stepped isEqualToString:@"A saved comment marks this sentence."]) {
+                                finish(@"Stepping to the next comment did not show it", NO);
+                            }
+                            [web evaluateJavaScript:@"scrollTo(0, 0); getSelection().removeAllRanges(); true"
+                                            inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld
+                                  completionHandler:nil];
+                            appendixComment = 2;
+                        }];
+                    }];
+                    return;
                 }
                 if (appendixComment < 2) return;
                 static NSUInteger coveredDocument;
@@ -218,7 +258,14 @@ int main(void) {
                 }
                 NSUInteger before = coveredDocument;
                 uint32_t stillWidth = 0, stillHeight = 0;
-                if (!collie_html_cover_ready(&stillWidth, &stillHeight)) return;
+                static BOOL retaken;
+                static NSUInteger retakenAt;
+                if (!collie_html_cover_ready(&stillWidth, &stillHeight)) {
+                    if (retaken && attempts > retakenAt + 20) {
+                        finish(@"The still under a dialog kept a deleted comment's mark", NO);
+                    }
+                    return;
+                }
                 NSMutableData *still = [NSMutableData dataWithLength:(NSUInteger)stillWidth * stillHeight * 4];
                 if (collie_html_take_cover(still.mutableBytes, still.length) != still.length) {
                     finish(@"The page's still behind a dialog came back incomplete", NO);
@@ -241,11 +288,22 @@ int main(void) {
                          x < (NSUInteger)(NSMaxX(quoteBox) * scale) && x < stillWidth; x++) {
                         const uint8_t *pixel = bytes + (y * stillWidth + x) * 4;
                         area++;
-                        tinted += abs(pixel[0] - 206) < 14 && abs(pixel[1] - 187) < 14 && abs(pixel[2] - 238) < 14;
+                        tinted += abs(pixel[0] - 172) < 14 && abs(pixel[1] - 197) < 14 && abs(pixel[2] - 255) < 14;
                     }
                 }
                 BOOL highlighted = area && tinted * 10 >= area * 3;
-                if (!highlighted) finish(@"The page's still lost the quote being commented on", NO);
+                if (!retaken) {
+                    if (!highlighted) finish(@"The page's still lost the quote being commented on", NO);
+                    // Deleting the comment under the dialog brings a still without its mark.
+                    retaken = YES;
+                    retakenAt = attempts;
+                    collie_html_mark_drafts(selectionScript.UTF8String, "[]");
+                    return;
+                }
+                if (highlighted) finish(@"The still under a dialog kept a deleted comment's mark", NO);
+                if ([web hitTest:NSMakePoint(NSMidX(web.frame), NSMidY(web.frame))] || web.alphaValue != 1) {
+                    finish(@"Refreshing the still left the covered page clickable or see-through", NO);
+                }
                 if (!web.hidden || !visible || status != HTMLReady || generation != before) {
                     finish(@"Opening the notification center showed or discarded the report", NO);
                 }
@@ -372,7 +430,7 @@ int main(void) {
                 if (![web.URL.lastPathComponent isEqualToString:@"flow fixture.html"]) {
                     finish(@"The file page navigated to another file", NO);
                 }
-                finish(@"PASS WebKit preserved report links, appendix and anchor across rebinding, kept a report selection past a click on Comment, opened a saved comment with a plain click, showed a still of the page under a dialog with the open comment's quote highlighted, restored the Browser URL after redirect and Find, and kept a file page to itself", YES);
+                finish(@"PASS WebKit preserved report links, appendix and anchor across rebinding, kept a report selection past a click on Comment, showed a hand over a saved comment, opened it with a plain click, cleared deleted marks, stepped to the next comment, showed a still of the page under a dialog with the open comment's quote highlighted and refreshed it after a delete, restored the Browser URL after redirect and Find, and kept a file page to itself", YES);
             }
             uint8_t content[4096];
             size_t size = collie_html_take_review_link(content, sizeof(content));

@@ -36,6 +36,8 @@ pub(super) struct View {
     quote_jump: Option<QuoteJump>,
     /// The page, drafts, and open comment the page's marks were last painted for.
     marked_drafts: Option<(u64, u64, Option<crate::review_ui::drafts::Anchor>)>,
+    /// How many saved comments the page shows, for stepping between them.
+    page_comments: usize,
     caption_epoch: Option<u64>,
     page_caption: Option<String>,
     /// Terminals left while their report was open in Command, with the report page
@@ -940,18 +942,17 @@ fn mark_report_drafts(s: &mut State) {
     };
     let (Some(url), Some(page_revision)) = (native::page_url(), native::page_revision()) else {
         s.html.marked_drafts = Some(revision);
+        s.html.page_comments = 0;
         return;
     };
     let Some(page) = report_page(binding, &url) else {
         return;
     };
-    native::mark_drafts(&crate::review_ui::drafts::report_marks(
-        s,
-        report,
-        page,
-        &page_revision,
-    ));
+    let marks = crate::review_ui::drafts::report_marks(s, report, page, &page_revision);
+    let comments = marks.iter().filter(|mark| !mark.active).count();
+    native::mark_drafts(&marks);
     s.html.marked_drafts = Some(revision);
+    s.html.page_comments = comments;
 }
 
 fn refresh_page_caption(s: &mut State) -> bool {
@@ -1034,6 +1035,14 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         Some(Shortcut::ReportOutline) => {
             outline::open(s, tx);
             return true;
+        }
+        Some(Shortcut::NextComment) => {
+            native::step_comments(true);
+            return false;
+        }
+        Some(Shortcut::PreviousComment) => {
+            native::step_comments(false);
+            return false;
         }
         Some(Shortcut::Shortcuts) => {
             crate::command_ui::shortcuts::toggle(s, tx);
@@ -1354,10 +1363,26 @@ pub(super) fn view(s: &State) -> El {
             binding.current(s) && crate::review_ui::drafts::has_report_notes(s, &binding.id)
         }
     }) {
+        if view.page_comments > 0 && page_ready(s) {
+            controls = controls.child(
+                button(
+                    "report-next-comment",
+                    "Next comment",
+                    |_: &mut State, tx: &mut Tx| {
+                        native::step_comments(true);
+                        tx.live_only();
+                    },
+                )
+                .press_on_return()
+                .help("Command-Shift-Up goes to the previous comment")
+                .shortcut_hint("Command-Shift-Down")
+                .h(28.0),
+            );
+        }
         controls = controls.child(
             button("report-notes", "Drafts", open_report_drafts)
                 .press_on_return()
-                .help("Option-click a marked passage to open its saved draft")
+                .help("Click a marked passage to open its saved draft")
                 .shortcut_hint("Command-Shift-D")
                 .h(28.0),
         );

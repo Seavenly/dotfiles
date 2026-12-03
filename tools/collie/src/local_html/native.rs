@@ -30,6 +30,7 @@ unsafe extern "C" {
     );
     fn collie_html_mark_drafts(script: *const c_char, marks: *const c_char);
     fn collie_html_take_marked_draft(rect: *mut f64) -> c_int;
+    fn collie_html_step_comments(direction: c_int) -> c_int;
     fn collie_html_selection_ready() -> c_int;
     fn collie_html_take_selection(buffer: *mut u8, capacity: usize) -> c_int;
     fn collie_html_park();
@@ -120,6 +121,8 @@ pub(super) enum Shortcut {
     Shortcuts,
     ReportDrafts,
     ReportOutline,
+    NextComment,
+    PreviousComment,
 }
 
 pub(super) fn shortcut() -> Option<Shortcut> {
@@ -135,6 +138,8 @@ pub(super) fn shortcut() -> Option<Shortcut> {
         9 => Some(Shortcut::Shortcuts),
         10 => Some(Shortcut::ReportDrafts),
         11 => Some(Shortcut::ReportOutline),
+        12 => Some(Shortcut::NextComment),
+        13 => Some(Shortcut::PreviousComment),
         _ => None,
     }
 }
@@ -294,6 +299,11 @@ pub(super) fn reveal_selection(span: &crate::reports::Span, quote: &str) {
 pub(super) enum MarkedDraft {
     One(usize),
     Overlap,
+}
+
+/// Brings the next saved comment on the page into view, or the previous one.
+pub(super) fn step_comments(forward: bool) -> bool {
+    unsafe { collie_html_step_comments(if forward { 1 } else { -1 }) != 0 }
 }
 
 /// A clicked comment mark, with its box in page points when the page gave one.
