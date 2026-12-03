@@ -53,43 +53,44 @@ pub(crate) fn clipboard_text(question: &Question) -> String {
 /// Options short enough to read on one line, as `a Push now · b Hold until later`.
 const INLINE_OPTION: usize = 28;
 
-pub(crate) fn view(details: &QuestionDetails, id: &str, expanded: bool) -> El {
-    let recommendation = details.recommendation.as_ref().map(|value| {
-        let text =
-            label(format!("Recommends · {value}")).key(format!("question-recommendation/{id}"));
-        if expanded {
-            text.wrap()
+fn compact_summary(details: &QuestionDetails) -> Option<String> {
+    if let Some(recommendation) = &details.recommendation {
+        return Some(format!("Recommended · {recommendation}"));
+    }
+    let options = details.groups.iter().flat_map(|group| &group.options);
+    let mut recommended = options.clone().filter(|option| option.recommended);
+    if let Some(option) = recommended.next().filter(|_| recommended.next().is_none()) {
+        let choice = if option.text.is_empty() {
+            &option.label
         } else {
-            text.truncate()
-        }
-    });
+            &option.text
+        };
+        return Some(format!("Recommended · {choice}"));
+    }
+    if !details.context.is_empty() {
+        return Some(details.context.clone());
+    }
+    match options.count() {
+        0 => None,
+        1 => Some("1 option".into()),
+        count => Some(format!("{count} options")),
+    }
+}
+
+pub(crate) fn view(details: &QuestionDetails, id: &str, expanded: bool) -> El {
     let mut content = col()
         .key(format!("question-details/{id}"))
         .w_full()
         .min_w(0.0)
         .gap(4.0);
     if !expanded {
-        let choices = details
-            .groups
-            .iter()
-            .flat_map(|group| group.options.iter())
-            .take(8);
-        let mut summary = choices
-            .clone()
-            .map(|option| option.label.as_str())
-            .collect::<Vec<_>>()
-            .join(" · ");
-        if let Some(recommended) = choices.clone().find(|option| option.recommended) {
-            summary.push_str(" · recommends ");
-            summary.push_str(&recommended.label);
-        }
-        return content
-            .children(if summary.is_empty() {
-                (!details.context.is_empty()).then(|| label(&details.context).truncate())
-            } else {
-                Some(label(summary).truncate())
-            })
-            .children(recommendation);
+        return content.children(compact_summary(details).map(|summary| {
+            label(&summary)
+                .key(format!("question-summary/{id}"))
+                .color(color(theme::PROSE))
+                .max_lines(2)
+                .help_when_truncated(&summary)
+        }));
     }
     if !details.context.is_empty() {
         content = content.child(label(&details.context).wrap());
@@ -144,5 +145,9 @@ pub(crate) fn view(details: &QuestionDetails, id: &str, expanded: bool) -> El {
         }
         content = content.child(options);
     }
-    content.children(recommendation)
+    content.children(details.recommendation.as_ref().map(|value| {
+        label(format!("Recommended · {value}"))
+            .key(format!("question-recommendation/{id}"))
+            .wrap()
+    }))
 }

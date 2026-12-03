@@ -29,6 +29,8 @@ Keep Return and Escape predictable. Return activates the focused control. Escape
 
 Cycle panes from the surface that owns the focused control. Terminal Find and its match buttons belong to the terminal being searched, including the linked agent and independent tuicr panes. A pane shortcut closes an open terminal Actions menu. Keep the Find query available after focus moves.
 
+Put the agent's recommended choice in the compact question when available. Escape closes expanded details first and then returns from the questions pane to its toggle. Keep the patch line and linked terminal selected.
+
 Use a bounded dialog for a decision that needs confirmation. The live and passive terminal rectangles stay fixed while the close dialog reads checkout details. Keep Cancel reachable as the dialog grows. For an in-place save, leave the content and focused control readable while a nearby status explains the wait.
 
 Use the available space in the app header for short confirmations. Keep the full meaning in the announcement and tooltip. Longer instructions and errors need room to wrap. Keep both kinds clear of the selected file and its controls when the layout allows.

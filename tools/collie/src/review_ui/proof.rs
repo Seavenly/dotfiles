@@ -12347,8 +12347,43 @@ fn prove_question_pane(rt: &mut Runtime<State>, dir: &Path, question: &str) -> R
             && rt.state.review_agent_route() == Some(&route),
         "The patch marker should restore and focus its exact question"
     );
+    let reading = (rt.state.review.file, rt.state.review.highlight);
+    let details = format!("review-question-details/{question}");
+    let summary = format!("question-summary/{question}");
+    ensure!(
+        rt.elements().iter().any(|node| {
+            node.key.as_deref() == Some(&summary)
+                && node.text.as_deref()
+                    == Some("Recommended · Keep the old response until the backfill finishes")
+        }),
+        "The compact question should show the recommended choice in plain language"
+    );
+    crate::proof::return_on(rt, &details)?;
+    ensure!(rt.state.review.expanded_question.as_deref() == Some(question));
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.state.review.expanded_question.is_none()
+            && rt.find("review-agent-questions").is_some()
+            && rt
+                .elements()
+                .iter()
+                .any(|entry| { entry.key.as_deref() == Some(&details) && entry.focused }),
+        "Escape from expanded details should return to the same Details control"
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.find("review-agent-questions").is_none()
+            && rt.elements().iter().any(|entry| {
+                entry.key.as_deref() == Some(super::agent::QUESTIONS_TOGGLE) && entry.focused
+            })
+            && (rt.state.review.file, rt.state.review.highlight) == reading
+            && rt.state.review_agent_route() == Some(&route),
+        "Escape from questions should return to its toggle without changing the patch or agent"
+    );
     println!(
-        "PASS compact Review reclaims terminal width and reveals the exact question from its patch line"
+        "PASS Review questions preserve the linked patch and terminal through details, Escape and reopening"
     );
     Ok(())
 }

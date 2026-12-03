@@ -3544,6 +3544,26 @@ fn review_questions(s: &State) -> impl Iterator<Item = &Question> {
     })
 }
 
+fn question_pane_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if event.key != rune::Key::Escape || event.mods != Default::default() {
+        return false;
+    }
+    if tx.key_repeat() {
+        tx.live_only();
+        return true;
+    }
+    if let Some(id) = s.review.expanded_question.take() {
+        tx.focus_when_shown(format!("review-question-details/{id}"), true);
+    } else if s.toggle_review_questions(tx) {
+        if matches!(s.review.detail, Detail::Diff(_)) {
+            tx.focus_when_shown(agent::QUESTIONS_TOGGLE, true);
+        } else {
+            s.focus_review_agent(tx);
+        }
+    }
+    true
+}
+
 fn questions(s: &State) -> Option<El> {
     if !s.review.questions_visible() {
         return None;
@@ -3556,9 +3576,11 @@ fn questions(s: &State) -> Option<El> {
             cards = cards.child(divider());
         }
         let expanded = s.review.expanded_question.as_ref() == Some(&question.id);
+        let has_actions = question.review.is_some() || question.details.is_some();
         let mut card = col()
             .key(anchor_marks::card_key(&question.id))
             .focusable(true)
+            .tab_index(if has_actions { -1 } else { 0 })
             .focus_ring(1.0, 0.0, color(theme::LINK))
             .label(&question.body)
             .w_full()
@@ -3602,7 +3624,7 @@ fn questions(s: &State) -> Option<El> {
                 .expanded(expanded),
             );
         }
-        if question.review.is_some() || question.details.is_some() {
+        if has_actions {
             card = card.child(actions);
         }
         if let Some(details) = &question.details {
@@ -3617,6 +3639,9 @@ fn questions(s: &State) -> Option<El> {
     Some(
         col()
             .key("review-agent-questions")
+            .role("group")
+            .label("Agent questions")
+            .on_key(question_pane_key)
             .w(0.0)
             .grow(0.7)
             .min_w(0.0)
@@ -3625,10 +3650,12 @@ fn questions(s: &State) -> Option<El> {
             .child(
                 row()
                     .h(if s.review.compact_patch { 30.0 } else { 37.0 })
-                    .px(10.0)
+                    .px(12.0)
                     .items_center()
-                    .child(subhead("Agent questions")),
+                    .fill(color(theme::CHROME))
+                    .child(subhead("Agent questions").color(color(theme::PROSE))),
             )
+            .child(divider())
             .child(
                 col()
                     .key(anchor_marks::QUESTION_LIST)
