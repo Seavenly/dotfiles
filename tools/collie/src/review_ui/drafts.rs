@@ -3,7 +3,7 @@ use std::{borrow::Cow, collections::BTreeMap};
 use collie::{
     review::pull_url,
     review_diff::{FileDiff, escaped_path},
-    worker::{Command, ReviewAgentRoute},
+    worker::{Command, ReviewAgentRoute, ReviewQuestionDestination},
 };
 use rune::{
     Color, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, auto_grow, col, el, row, text, text_input,
@@ -342,10 +342,16 @@ pub(super) struct InPlace {
 }
 
 struct Preparation {
-    route: ReviewAgentRoute,
+    destination: PasteDestination,
     reply: oneshot::Receiver<Result<(), &'static str>>,
     position: Option<SourcePosition>,
     focus_on_error: &'static str,
+}
+
+enum PasteDestination {
+    Review(ReviewAgentRoute),
+    #[cfg(target_os = "macos")]
+    CommandReport(Box<crate::local_html::CommandReportPaste>),
 }
 
 enum Origin {
@@ -1400,7 +1406,7 @@ fn prepare(
         && !s.review.open
         && s.html.shows_in_command(&binding)
     {
-        return prepare_beside_report(s, &binding, recipient, prompt, tx);
+        return prepare_beside_report(s, &binding, recipient, prompt, position, tx);
     }
     let target = if let Some(owner) = recipient.owner() {
         if !s.select_review_conversation(owner) {
@@ -1432,9 +1438,24 @@ fn prepare(
             "The agent terminal is opening or reconnecting. Try again when it is connected.",
         );
     };
+    queue_paste(s, PasteDestination::Review(route), prompt, position, tx)
+}
+
+fn queue_paste(
+    s: &mut State,
+    destination: PasteDestination,
+    prompt: &str,
+    position: Option<SourcePosition>,
+    tx: &mut Tx,
+) -> Result<(), &'static str> {
+    let target = match &destination {
+        PasteDestination::Review(route) => ReviewQuestionDestination::Review(route.clone()),
+        #[cfg(target_os = "macos")]
+        PasteDestination::CommandReport(visit) => visit.destination(),
+    };
     let (reply, received) = oneshot::channel();
     if !s.send(Command::PrepareReviewQuestion {
-        route: route.clone(),
+        destination: target,
         text: terminal_prompt(prompt),
         reply,
     }) {
@@ -1448,7 +1469,7 @@ fn prepare(
             _ => INPUT,
         };
         panel.preparing = Some(Preparation {
-            route,
+            destination,
             reply: received,
             position,
             focus_on_error,
@@ -1471,6 +1492,7 @@ fn prepare_beside_report(
     binding: &crate::reports::Binding,
     recipient: &agent::Request,
     prompt: &str,
+    position: Option<SourcePosition>,
     tx: &mut Tx,
 ) -> Result<(), &'static str> {
     let target = &binding.target;
@@ -1482,17 +1504,15 @@ fn prepare_beside_report(
     {
         return Err("The report's conversation moved. Reopen the comment on the current report.");
     }
-    s.hide_report();
-    if !crate::terminal::paste_into(s, target, &terminal_prompt(prompt), tx) {
-        crate::local_html::show_linked_report(s, target, &binding.id);
-        return Err("The terminal is opening or reconnecting. Try again when it is connected.");
-    }
-    s.review.draft_panel = None;
-    tx.focus_when_shown("terminal", false);
-    let message = "Comment ready in the terminal. Press Enter there to send.";
-    crate::command_ui::navigation::set_feedback(s, message.into(), tx);
-    tx.announce(message, rune::LiveRegion::Polite);
-    Ok(())
+    let visit = crate::local_html::CommandReportPaste::capture(s, binding)
+        .ok_or("The report or terminal changed. Reopen the comment to try again.")?;
+    queue_paste(
+        s,
+        PasteDestination::CommandReport(Box::new(visit)),
+        prompt,
+        position,
+        tx,
+    )
 }
 
 pub(crate) fn poll_preparation(s: &mut State, tx: &mut Tx) -> bool {
@@ -1510,7 +1530,7 @@ pub(crate) fn poll_preparation(s: &mut State, tx: &mut Tx) -> bool {
         ),
     };
     let Some(Preparation {
-        route,
+        destination,
         position,
         focus_on_error,
         ..
@@ -1518,8 +1538,26 @@ pub(crate) fn poll_preparation(s: &mut State, tx: &mut Tx) -> bool {
     else {
         return false;
     };
+    #[cfg(target_os = "macos")]
+    if let PasteDestination::CommandReport(visit) = &destination
+        && !visit.owns_page(s)
+    {
+        SourcePosition::close_panel(s, position);
+        let message = if result.is_ok() {
+            "Comment pasted in the original terminal. Open that terminal to review it."
+        } else {
+            "Your comment is in Drafts. Rex could not confirm the paste."
+        };
+        tx.announce(message, rune::LiveRegion::Polite);
+        return true;
+    }
     let result = result.and_then(|()| {
-        if s.review_agent_route() == Some(&route) {
+        let current = match &destination {
+            PasteDestination::Review(route) => s.review_agent_route() == Some(route),
+            #[cfg(target_os = "macos")]
+            PasteDestination::CommandReport(visit) => visit.current(s),
+        };
+        if current {
             Ok(())
         } else {
             Err("Question prepared in the original terminal. Check there before retrying.")
@@ -1538,9 +1576,15 @@ pub(crate) fn poll_preparation(s: &mut State, tx: &mut Tx) -> bool {
         return true;
     }
     SourcePosition::close_panel(s, position);
-    s.review.agent_follow_cursor = true;
-    tx.focus_when_shown(agent::input_key(&route), false);
-    crate::command_ui::navigation::set_review_handoff(s, route, tx);
+    match destination {
+        PasteDestination::Review(route) => {
+            s.review.agent_follow_cursor = true;
+            tx.focus_when_shown(agent::input_key(&route), false);
+            crate::command_ui::navigation::set_review_handoff(s, route, tx);
+        }
+        #[cfg(target_os = "macos")]
+        PasteDestination::CommandReport(visit) => visit.reveal_terminal(s, tx),
+    }
     true
 }
 

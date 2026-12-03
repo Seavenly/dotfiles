@@ -1,6 +1,6 @@
 //! The macOS workspace's browser and task report surface.
 
-use collie::{backend::Target, terminal_screen::WebLink};
+use collie::{backend::Target, terminal_screen::WebLink, worker::ReviewQuestionDestination};
 use rune::{El, Key, KeyEvent, Tx, Waker, WindowHandle, col, row, text};
 use std::{collections::HashMap, path::Path};
 
@@ -712,6 +712,79 @@ pub(crate) fn commented_report(s: &State) -> Option<&Binding> {
             .shown_report()
             .filter(|binding| !s.review.open && s.html.shows_in_command(binding))
     })
+}
+
+pub(crate) struct CommandReportPaste {
+    binding: Binding,
+    owner: Option<String>,
+    source: Source,
+    url: String,
+    page_epoch: u64,
+    page_revision: Option<String>,
+    connection: u64,
+    selection: u64,
+}
+
+impl CommandReportPaste {
+    pub(crate) fn capture(s: &State, binding: &Binding) -> Option<Self> {
+        let Mode::Task(report) = &s.html.mode else {
+            return None;
+        };
+        let url = native::page_url()?;
+        report_page(binding, &url)?;
+        let paste = Self {
+            binding: binding.clone(),
+            owner: reports::report_agent(s, &binding.target).map(str::to_owned),
+            source: Source::current(s, &binding.target, &binding.id),
+            url,
+            page_epoch: page_epoch(),
+            page_revision: native::page_revision(),
+            connection: s.snapshot.connection_epoch,
+            selection: s.selection_request,
+        };
+        (report.source == paste.source && paste.current(s)).then_some(paste)
+    }
+
+    pub(crate) fn destination(&self) -> ReviewQuestionDestination {
+        ReviewQuestionDestination::Terminal {
+            target: self.binding.target.clone(),
+            selection: self.selection,
+        }
+    }
+
+    pub(crate) fn owns_page(&self, s: &State) -> bool {
+        !s.review.open
+            && s.html.shows_in_command(&self.binding)
+            && self.selection == s.selection_request
+            && page_epoch() == self.page_epoch
+            && native::page_url().as_deref() == Some(self.url.as_str())
+    }
+
+    pub(crate) fn current(&self, s: &State) -> bool {
+        self.owns_page(s)
+            && page_ready(s)
+            && self.binding.current(s)
+            && self.connection == s.snapshot.connection_epoch
+            && self.destination().accepts(&s.snapshot)
+            && reports::report_agent(s, &self.binding.target) == self.owner.as_deref()
+            && Source::current(s, &self.binding.target, &self.binding.id) == self.source
+            && self
+                .page_revision
+                .as_ref()
+                .is_none_or(|revision| native::page_revision().as_ref() == Some(revision))
+    }
+
+    pub(crate) fn reveal_terminal(self, s: &mut State, tx: &mut Tx) {
+        s.html.park_report(&self.binding);
+        s.follow_terminal_cursor = true;
+        tx.focus_when_shown("terminal", true);
+        crate::command_ui::navigation::set_command_handoff(
+            s,
+            self.binding.target,
+            self.selection,
+            tx,
+        );
+    }
 }
 
 /// Shows another page of the report that drafts act on.

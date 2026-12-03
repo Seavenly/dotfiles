@@ -251,6 +251,15 @@ with open(trace, "ab", buffering=0) as output:
                     {"block": window["block_ids"][0], "bytes": str(filename)}
                     for window, filename in zip(session["initial_windows"], paths)
                 ])
+            elif mode == "report-paste":
+                receiver = write_receiver(root)
+                recipients = []
+                for marker in ("ORIGINAL_REPORT_TERMINAL", "OTHER_REPORT_TERMINAL"):
+                    trace = root / marker
+                    block = terminal(marker, shlex.join(
+                        [sys.executable, str(receiver), str(trace), marker]))
+                    recipients.append([block, str(trace)])
+                env["COLLIE_REPORT_TERMINAL_PASTE_PROOF"] = json.dumps(recipients)
             elif mode == "mouse-pointer":
                 trace = root / "mouse-bytes"
                 program = write_receiver(root)

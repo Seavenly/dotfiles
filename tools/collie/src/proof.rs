@@ -8,6 +8,7 @@ mod native_windows;
 mod provider_pair;
 #[cfg(target_os = "macos")]
 mod recorder;
+mod report_paste;
 mod space_order;
 mod task_cleanup;
 pub(super) mod terminal_ime;
@@ -779,6 +780,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     }
     if let Ok(fixture) = std::env::var("COLLIE_CLIPBOARD_IMAGE_PROOF") {
         return clipboard_image::prove(&mut rt, dir, &fixture);
+    }
+    if let Ok(fixture) = std::env::var("COLLIE_REPORT_TERMINAL_PASTE_PROOF") {
+        return report_paste::prove(&mut rt, &fixture);
     }
     if let Ok(mode) = std::env::var("COLLIE_TERMINAL_INPUT_PROOF") {
         if mode == "leader" {

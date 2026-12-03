@@ -111,6 +111,32 @@ pub struct ReviewAgentRoute {
 }
 
 #[derive(Debug)]
+pub enum ReviewQuestionDestination {
+    Review(ReviewAgentRoute),
+    Terminal { target: Target, selection: u64 },
+}
+
+impl ReviewQuestionDestination {
+    fn target(&self) -> &Target {
+        match self {
+            Self::Review(route) => &route.target,
+            Self::Terminal { target, .. } => target,
+        }
+    }
+
+    pub fn accepts(&self, snapshot: &Snapshot) -> bool {
+        match self {
+            Self::Review(route) => snapshot.review.receives_agent_input(route),
+            Self::Terminal { target, selection } => {
+                snapshot.selected.as_ref() == Some(target)
+                    && snapshot.selection_ack == *selection
+                    && snapshot.terminal_error.is_none()
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
 pub enum ShellPlace {
     NewSpace(Option<String>),
     Session(String),
@@ -190,7 +216,7 @@ pub enum Command {
     ReviewAgent(Option<ReviewAgentRoute>),
     ReviewAgentInput(ReviewAgentRoute, TerminalInput),
     PrepareReviewQuestion {
-        route: ReviewAgentRoute,
+        destination: ReviewQuestionDestination,
         text: String,
         reply: oneshot::Sender<Result<(), &'static str>>,
     },
@@ -712,13 +738,20 @@ async fn connected(
                             }
                         }
                     }
-                    Command::PrepareReviewQuestion { route, text, reply } => {
-                        let result = if state.review.receives_agent_input(&route) {
+                    Command::PrepareReviewQuestion { destination, text, reply } => {
+                        let result = if destination.accepts(state) {
                             let paste = json!({"type": "paste", "payload": {"text": text}});
-                            match backend.event(&route.target, paste).await {
+                            match backend.event(destination.target(), paste).await {
                                 Ok(()) => {
-                                    state.review.agent_input_error = None;
-                                    agent_preview.scroll_to_bottom();
+                                    match destination {
+                                        ReviewQuestionDestination::Review(_) => {
+                                            state.review.agent_input_error = None;
+                                            agent_preview.scroll_to_bottom();
+                                        }
+                                        ReviewQuestionDestination::Terminal { .. } => {
+                                            readers.preview.scroll_to_bottom();
+                                        }
+                                    }
                                     Ok(())
                                 }
                                 Err(error) => {

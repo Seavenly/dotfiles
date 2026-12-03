@@ -2334,6 +2334,93 @@ fn prove_report_focus(
 }
 
 #[cfg(target_os = "macos")]
+fn prove_command_report_handoff(
+    rt: &mut Runtime<State>,
+    dir: &Path,
+    report: &crate::reports::Binding,
+) -> Result<()> {
+    const PASTE: &str = "review-question-prepare";
+    const NOTE: &str = "COMMAND_REPORT_HANDOFF";
+    const QUOTE: &str = "A quoted passage in the Command report.";
+    let page = crate::local_html::current_review_report_page(&rt.state)
+        .context("The current Command report page")?;
+    let viewport = rt.window_viewport();
+    crate::proof::laptop_scale(rt, true);
+    rt.set_viewport((510.0, 430.0), 1.0);
+    step(rt);
+    let open_comment = |rt: &mut Runtime<State>| {
+        let mut opened = false;
+        rt.update(|s, tx| {
+            opened = crate::review_ui::drafts::report_selection(
+                s,
+                report,
+                &page,
+                crate::local_html::ReportSelection {
+                    text: QUOTE.into(),
+                    span: None,
+                    rect: None,
+                },
+                None,
+                Some([110.0, 106.0, 190.0, 18.0]),
+                tx,
+            );
+            crate::review_ui::drafts::return_to_report_on_close(s);
+        });
+        step(rt);
+        ensure!(opened && rt.state.html.shows_in_command(report));
+        crate::proof::visible_controls(rt, &["review-draft-field", PASTE])
+    };
+    open_comment(rt)?;
+    rt.paste(NOTE);
+    step(rt);
+    let epoch = crate::local_html::page_epoch();
+    let worker = rt.state.worker.take();
+    let failed = crate::proof::return_on(rt, PASTE);
+    rt.state.worker = worker;
+    failed?;
+    crate::proof::visible_controls(rt, &["review-draft-error", "review-draft-field", PASTE])?;
+    ensure!(
+        rt.state.html.shows_in_command(report)
+            && crate::local_html::page_epoch() == epoch
+            && crate::proof::focused(rt, PASTE)
+            && rt.find("command-handoff-ready").is_none(),
+        "A failed paste should keep the Command report and editor on their original page"
+    );
+    screenshot(rt, &dir.join("report-command-paste-error-125.png"))?;
+    rt.key(Key::Enter.into());
+    wait(rt, |s| !s.html.open() && !crate::review_ui::drafts::open(s))
+        .context("Rex should acknowledge the paste before the Command report closes")?;
+    ensure!(
+        rt.state.snapshot.selected.as_ref() == Some(&report.target)
+            && crate::proof::focused(rt, "terminal")
+            && rt.find("command-handoff-ready").is_some(),
+        "Only the verified original Command terminal should receive focus"
+    );
+    let echoed = |s: &State| {
+        s.snapshot.frame.as_ref().is_some_and(|frame| {
+            frame.target == report.target && frame.logical_contents().contains(NOTE)
+        })
+    };
+    ensure!(
+        !echoed(&rt.state),
+        "Preparing a comment should wait for Return"
+    );
+    rt.key(Key::Enter.into());
+    wait(rt, echoed)?;
+    rt.update(|s, _| crate::local_html::show_linked_report(s, &report.target, &report.id));
+    wait(rt, crate::local_html::page_ready)?;
+    ensure!(
+        crate::local_html::current_review_report_page(&rt.state).as_deref() == Some(page.as_str())
+    );
+    open_comment(rt)?;
+    tap(rt, "review-draft-delete")?;
+    crate::proof::laptop_scale(rt, false);
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
 fn prove_report_browser_chain(
     rt: &mut Runtime<State>,
     dir: &Path,
@@ -2370,6 +2457,7 @@ fn prove_report_browser_chain(
             });
         });
         ensure!(retained, "Rebuilding the catalog reloaded the open preview");
+        prove_command_report_handoff(rt, dir, report)?;
 
         ensure!(!rt.state.review.open, "The report should start in Command");
         let selection = receipt.with_extension("selection");
