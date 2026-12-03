@@ -2322,10 +2322,63 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         rt.state.today.source.is_none() && focused(rt, &line_button),
         "Escape should restore the exact inbox line control"
     );
+    let source_viewport = rt.window_viewport();
+    let source_split = rt.state.command.today_triage_height();
+    crate::proof::laptop_scale(rt, true);
+    rt.update(|s, _| crate::command_ui::CommandView::save_today_triage_height(s, Some(400)));
+    step(rt);
+    let (x, y) = rt
+        .find("today-triage-scroll")
+        .context("Triage scroll area")?;
+    rt.pointer_move(x, y);
     rt.key(Key::Text("e".into()).into());
     wait(rt, exact_context)
         .context("Opening the same inbox line after returning the keyboard to triage")?;
+    let number = super::inbox_line_key(line);
+    let body = format!("today-inbox-line-text/{line}");
+    screenshot(rt, &dir.join("today-source-line-125.png"))?;
+    let elements = rt.elements();
+    let body_node = elements
+        .iter()
+        .find(|node| node.key.as_deref() == Some(&body))
+        .context("The source text should be mounted")?;
+    let first_line = crate::proof::visible_controls(rt, &[&number]).is_ok()
+        && body_node.visible[3] >= 12.0
+        && (body_node.rect[1] - body_node.visible[1]).abs() < 1.0;
+    let triage_y = rt
+        .presented(&line_button)
+        .context("Triage action position")?
+        .0[1];
+    let source_y = rt.presented(&body).context("Source line position")?.0[1];
+    rt.key(Key::PageDown.into());
+    for _ in 0..18 {
+        rt.frame(1.0 / 60.0);
+    }
+    let source_after = rt.presented(&body).context("Source line after paging")?.0[1];
+    let triage_after = rt
+        .presented(&line_button)
+        .context("Triage action after paging")?
+        .0[1];
+    ensure!(
+        first_line && source_y - source_after > 20.0 && (triage_y - triage_after).abs() < 1.0,
+        "A long source line at the minimum Brief height should open at its first line and page only the source. First line visible {first_line}, source moved {} points, Triage moved {} points",
+        source_y - source_after,
+        triage_y - triage_after,
+    );
+    rt.key(Key::PageUp.into());
+    for _ in 0..18 {
+        rt.frame(1.0 / 60.0);
+    }
+    crate::proof::visible_controls(rt, &[&number])?;
+    ensure!(
+        focused(rt, "today-source-back") && rt.state.snapshot.selected == terminal,
+        "Paging the source should preserve its keyboard target and linked terminal"
+    );
     tap(rt, "today-source-back")?;
+    crate::proof::laptop_scale(rt, false);
+    rt.set_viewport(source_viewport, 1.0);
+    rt.update(|s, _| crate::command_ui::CommandView::save_today_triage_height(s, source_split));
+    step(rt);
     println!(
         "PASS Today opens a selected item's original inbox line and returns to the same triage focus"
     );

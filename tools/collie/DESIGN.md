@@ -37,6 +37,8 @@ Wait for Rex's catalog before showing an empty workspace. In a terminal-only pro
 
 In Today, show the latest inbox update with one control for opening the dated history. On short windows the default split leaves more room for triage and keeps Brief readable. A saved split takes priority, and selecting an item leaves the divider in place.
 
+When an inbox source opens, reveal the start of its highlighted line. Page Up and Page Down belong to the source while it has keyboard focus. Escape returns to the exact triage control that opened it.
+
 Put the agent's recommended choice in the compact question when available. Escape closes expanded details first and then returns from the questions pane to its toggle. Keep the patch line and linked terminal selected.
 
 Use a bounded dialog for a decision that needs confirmation. The live and passive terminal rectangles stay fixed while the close dialog reads checkout details. Keep Cancel reachable as the dialog grows. For an in-place save, leave the content and focused control readable while a nearby status explains the wait.

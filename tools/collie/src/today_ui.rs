@@ -375,7 +375,10 @@ impl State {
                     .ok()
                     .and_then(|note| note.inbox.as_ref())
                 {
-                    tx.scroll_into_view_in("today-source-scroll", inbox_line_key(context.focus));
+                    tx.scroll_center_in_instant(
+                        "today-source-scroll",
+                        inbox_line_key(context.focus),
+                    );
                 }
                 source.result = Some(update.result);
                 changed = true;
@@ -738,7 +741,7 @@ impl Today {
                     result: None,
                 });
                 self.error = None;
-                tx.focus("today-source-back", false);
+                tx.focus_when_shown("today-source-back", tx.by_keys());
             }
             Err(error) => self.error = Some(error.to_string()),
         }
@@ -1171,11 +1174,7 @@ fn source_panel(s: &State, source: &SourceView) -> El {
             col()
                 .w_full()
                 .gap(10.0)
-                .child(
-                    heading(&note.title)
-                        .color(crate::ui::heading_color(s, crate::journal::Panel::Brief))
-                        .wrap(),
-                )
+                .child(label(&note.title).font(font(12.0, 550.0).mono()).wrap())
                 .child(content)
         }
     };
@@ -1193,6 +1192,15 @@ fn source_panel(s: &State, source: &SourceView) -> El {
         .focusable(true)
         .on_key(|s: &mut State, event, tx| {
             if prefix_key(s, event, tx) {
+                return true;
+            }
+            if event.mods == Default::default() && matches!(event.key, Key::PageUp | Key::PageDown)
+            {
+                tx.scroll_page(
+                    "today-source-scroll",
+                    if event.key == Key::PageUp { -1 } else { 1 },
+                );
+                tx.live_only();
                 return true;
             }
             if event.key == Key::Escape {
@@ -1252,15 +1260,17 @@ fn inbox_excerpt(context: &today::InboxContext) -> El {
             let number = context.first.saturating_add(index as u64);
             let focus = number == context.focus;
             row()
-                .key(inbox_line_key(number))
+                .key(format!("today-inbox-context-row/{number}"))
                 .gap(7.0)
                 .w_full()
+                .items_start()
                 .px(7.0)
                 .py(5.0)
                 .radius(4.0)
                 .fill(color(if focus { theme::SELECTED } else { theme::PANEL }))
                 .child(
                     text(number.to_string())
+                        .key(inbox_line_key(number))
                         .w(30.0)
                         .font(font(11.0, 550.0).mono())
                         .color(color(if focus {
@@ -1271,6 +1281,7 @@ fn inbox_excerpt(context: &today::InboxContext) -> El {
                 )
                 .child(
                     text(line)
+                        .key(format!("today-inbox-line-text/{number}"))
                         .grow(1.0)
                         .min_w(0.0)
                         .font(font(11.0, 480.0).mono())
