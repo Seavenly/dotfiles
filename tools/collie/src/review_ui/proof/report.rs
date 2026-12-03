@@ -429,7 +429,11 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .is_some_and(|file| file.path == "src/removed.txt"),
         "Next file should skip unrelated files in a report's patch"
     );
-    tap(rt, "diff-report-files")?;
+    crate::proof::return_on(rt, "diff-report-files")?;
+    ensure!(
+        crate::proof::focused(rt, "diff-file-query"),
+        "Return on Linked files should focus its search"
+    );
     let highlight = |rt: &Runtime<State>| {
         crate::proof::search_highlight(rt, "diff-file-query", "diff-file-picker-results")
     };
@@ -1024,7 +1028,11 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && rt.find(review_ui::diff::REPORT_FILE_PICKER).is_some(),
         "An empty local report patch should explain the primary file and offer the missing file list"
     );
-    tap(rt, review_ui::diff::REPORT_FILE_PICKER)?;
+    crate::proof::return_on(rt, review_ui::diff::REPORT_FILE_PICKER)?;
+    ensure!(
+        crate::proof::focused(rt, "diff-file-picker-close"),
+        "Return on an unavailable report's file list should focus Close"
+    );
     ensure!(
         rt.elements()
             .iter()
@@ -1040,6 +1048,10 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     screenshot(rt, &dir.join("report-worktree-missing-group.png"))?;
     rt.key(Key::Escape.into());
     step(rt);
+    ensure!(
+        crate::proof::focused(rt, review_ui::diff::REPORT_FILE_PICKER),
+        "Escape should return to the exact unavailable report control"
+    );
 
     let wrong_checkout = fragment("wrong-checkout")?;
     rt.update(|s, tx| open_patch_link(s, &report, wrong_checkout, tx).unwrap());

@@ -1099,6 +1099,7 @@ fn linked_file_picker(r: &ReviewState) -> Option<El> {
                 super::files::toggle(s, tx);
             },
         )
+        .press_on_return()
         .px(7.0)
         .h(if r.compact_patch { 23.0 } else { 25.0 }),
     )
@@ -1727,6 +1728,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
                             chip(REPORT_FILE_PICKER, title, false, |s, tx| {
                                 super::files::toggle(s, tx);
                             })
+                            .press_on_return()
                         })),
                 );
         }
