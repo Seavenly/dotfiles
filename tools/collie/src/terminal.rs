@@ -329,23 +329,18 @@ pub fn view(s: &State) -> El {
                     .wrap(),
             );
         if let Some(target) = s.snapshot.selected.clone() {
-            surface = surface.child(rune::row().child(crate::ui::button(
+            surface = surface.child(rune::row().child(crate::ui::primary_button(
                 "retry-terminal-preview",
                 "Retry preview",
                 move |s, tx| s.select(target.clone(), tx),
             )));
         }
-    } else {
+    } else if s.snapshot.selected.is_none() {
         surface = surface
             .child(el().grow(1.0))
             .child(
-                text("Your terminals live in Rex.")
-                    .font(crate::ui::font(22.0, 500.0))
-                    .color(color(crate::theme::TEXT)),
-            )
-            .child(
-                text("Select a terminal or create a new session.")
-                    .font(crate::ui::font(14.0, 400.0))
+                text("Choose a terminal or create a shell.")
+                    .font(crate::ui::font(14.0, 500.0))
                     .color(color(crate::theme::MUTED)),
             )
             .child(el().grow(1.0));

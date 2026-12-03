@@ -13,7 +13,7 @@ use super::{
 
 use crate::{
     State, theme,
-    ui::{button, color, font},
+    ui::{chrome_button, color, font},
 };
 
 const INPUT: &str = "terminal-search-input";
@@ -321,7 +321,7 @@ fn bar_in(s: &State, preview: Option<ReviewTerminal>) -> Option<El> {
         })
         .on_input_key(input_key);
     let arrow = |key, title, name, direction| {
-        button(key, title, move |s, tx| {
+        chrome_button(key, title, false, move |s, tx| {
             navigate(s, direction, tx);
             tx.focus(INPUT, false);
         })
@@ -362,8 +362,9 @@ fn bar_in(s: &State, preview: Option<ReviewTerminal>) -> Option<El> {
             .child(arrow("terminal-search-newer", "↑", "Newer match", -1))
             .child(arrow("terminal-search-older", "↓", "Older match", 1))
             .child(
-                button("terminal-search-close", "Done", close)
+                chrome_button("terminal-search-close", "Done", false, close)
                     .press_on_return()
+                    .shortcut_hint("Escape")
                     .h(25.0)
                     .px(8.0),
             ),
