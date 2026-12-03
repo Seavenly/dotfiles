@@ -8,7 +8,7 @@ use crate::{
     State,
     reports::{self, Binding, PatchLinkError, Source},
     theme,
-    ui::{button, color, font, label, with_availability},
+    ui::{chrome_button, color, font, label, primary_button, with_availability},
 };
 
 mod find;
@@ -1207,6 +1207,10 @@ fn poll_marked_draft(s: &mut State, tx: &mut Tx) -> bool {
     opened
 }
 
+fn toolbar_action(key: &str, label: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    chrome_button(key, label, false, action).press_on_return()
+}
+
 pub(super) fn view(s: &State) -> El {
     let view = &s.html;
     let placement = view.placement;
@@ -1269,17 +1273,20 @@ pub(super) fn view(s: &State) -> El {
     if matches!(view.mode, Mode::Local) {
         controls = controls
             .child(
-                button("open-html-file", "Open HTML…", |_, _| {
+                primary_button("open-html-file", "Open HTML…", |_, _| {
                     native::choose_file()
                 })
                 .h(28.0),
             )
-            .child(button("open-html-example", "Open example", |_, _| open_example()).h(28.0));
+            .child(toolbar_action(
+                "open-html-example",
+                "Open example",
+                |_, _| open_example(),
+            ));
     }
     if can_go_back(view) {
         controls = controls.child(
-            button("browser-back", "‹", go_back)
-                .press_on_return()
+            toolbar_action("browser-back", "‹", go_back)
                 .label("Back")
                 .help("Go back one page")
                 .shortcut_hint("Command-[")
@@ -1288,15 +1295,11 @@ pub(super) fn view(s: &State) -> El {
                 .w(31.0),
         );
     } else if native::showing_subpage() {
-        controls = controls.child(
-            button("report-overview", "Overview", |s, _| {
-                native::show_overview();
-                s.html.status = native::status();
-                s.html.link_error = None;
-            })
-            .press_on_return()
-            .h(28.0),
-        );
+        controls = controls.child(toolbar_action("report-overview", "Overview", |s, _| {
+            native::show_overview();
+            s.html.status = native::status();
+            s.html.link_error = None;
+        }));
     }
     let load_error = issue.is_some() && !matches!(view.status, Status::Loading | Status::Empty)
         || matches!(
@@ -1307,30 +1310,19 @@ pub(super) fn view(s: &State) -> El {
             })
         );
     if !matches!(view.mode, Mode::Local) || view.status != Status::Empty {
-        let reload = button(
-            "reload-html",
-            if load_error { "Retry" } else { "↻" },
-            reload,
-        )
-        .press_on_return()
-        .label(if load_error {
-            "Retry loading page"
+        let reload_button = if load_error {
+            primary_button("reload-html", "Retry", reload)
+                .label("Retry loading page")
+                .h(28.0)
         } else {
-            "Reload page"
-        })
-        .help(if load_error {
-            "Retry loading the page"
-        } else {
-            "Reload the page"
-        })
-        .shortcut_hint("Command-R")
-        .h(28.0);
+            toolbar_action("reload-html", "↻", reload)
+                .label("Reload page")
+                .help("Reload the page")
+                .px(4.0)
+                .w(31.0)
+        };
         controls = controls.child(with_availability(
-            if load_error {
-                reload
-            } else {
-                reload.px(4.0).w(31.0)
-            },
+            reload_button.shortcut_hint("Command-R"),
             can_reload(s),
         ));
     }
@@ -1339,8 +1331,7 @@ pub(super) fn view(s: &State) -> El {
         .is_some_and(|binding| comment_destination(s, binding).is_some())
     {
         controls = controls.child(
-            button("report-comment", "Comment", comment_selection)
-                .press_on_return()
+            toolbar_action("report-comment", "Comment", comment_selection)
                 .shortcut_hint("Command-Shift-M")
                 .help("Comment on selected report text")
                 .h(28.0)
@@ -1356,7 +1347,7 @@ pub(super) fn view(s: &State) -> El {
     }) {
         if view.page_comments > 0 && page_ready(s) {
             controls = controls.child(
-                button(
+                toolbar_action(
                     "report-next-comment",
                     "Next comment",
                     |_: &mut State, tx: &mut Tx| {
@@ -1364,15 +1355,13 @@ pub(super) fn view(s: &State) -> El {
                         tx.live_only();
                     },
                 )
-                .press_on_return()
                 .help("Command-Shift-Up goes to the previous comment")
                 .shortcut_hint("Command-Shift-Down")
                 .h(28.0),
             );
         }
         controls = controls.child(
-            button("report-notes", "Drafts", open_report_drafts)
-                .press_on_return()
+            toolbar_action("report-notes", "Drafts", open_report_drafts)
                 .help("Click a marked passage to open its saved draft")
                 .shortcut_hint("Command-Shift-D")
                 .h(28.0),
@@ -1398,8 +1387,7 @@ pub(super) fn view(s: &State) -> El {
                 .child(title)
                 .child(
                     controls.child(
-                        button("show-terminal", close_report_label(s), return_to_terminal)
-                            .press_on_return()
+                        toolbar_action("show-terminal", close_report_label(s), return_to_terminal)
                             .shortcut_hint(if view.in_review() {
                                 "Command-[ or Escape"
                             } else {

@@ -1,7 +1,7 @@
 use super::{ReviewState, chip, labels, subhead};
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, font, label},
+    ui::{chrome_button, color, divider, font, label, primary_button},
 };
 use collie::review_diff::escaped_path;
 use collie::{
@@ -95,7 +95,7 @@ pub(super) fn view(r: &ReviewState, key: &str, launch_available: bool) -> El {
 }
 
 fn retry(key: &str) -> El {
-    chip(key, "Retry details", false, |s, _| s.request_overview(true))
+    chrome_button(key, "Retry details", false, |s, _| s.request_overview(true)).press_on_return()
 }
 
 fn overview_actions(r: &ReviewState, key: &str, launch_available: bool) -> Option<El> {
@@ -113,11 +113,9 @@ fn overview_actions(r: &ReviewState, key: &str, launch_available: bool) -> Optio
                 ReviewDepth::Walkthrough,
             )
         };
-        chip(key, caption, false, move |s, tx| {
+        primary_button(key, caption, move |s, tx| {
             s.begin_review_launch(depth, tx);
         })
-        .press_on_return()
-        .focus_ring(1.0, -1.0, color(theme::LINK))
     });
     let status = r.selected_pull().and_then(|pull| {
         if pull.lane == Lane::Team {

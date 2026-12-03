@@ -4051,7 +4051,7 @@ fn prove_report_stays_with_task(
     };
     visit(rt, first)?;
     tap(rt, "show-terminal").ok();
-    tap(rt, "open-task-report")?;
+    return_on(rt, "open-task-report")?;
     ensure!(
         showing(rt).as_deref() == Some(first),
         "Open task report should show the task's report"

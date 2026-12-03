@@ -545,9 +545,15 @@ fn work_column(
         if crate::reports::published(s, &target).is_some() {
             let owner = target.clone();
             controls = controls.child(with_availability(
-                button("open-task-report", "Open task report", move |s, _| {
+                chrome_button("open-task-report", "Report", false, move |s, tx| {
                     crate::local_html::show_task(s, &owner);
+                    if tx.by_keys() && s.html.open() {
+                        crate::local_html::focus_returned_report(s, tx);
+                    }
                 })
+                .label("Open task report")
+                .help("Open the selected task’s report")
+                .press_on_return()
                 .h(26.0),
                 s.hq_worker.is_some(),
             ));

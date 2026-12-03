@@ -52,6 +52,24 @@ fn button(key: &str, title: &str, action: impl Fn(&mut State, &mut Tx) + 'static
     crate::ui::button(key, title, action).press_on_return()
 }
 
+fn editor_action(key: &str, title: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    chrome_button(key, title, false, action).press_on_return()
+}
+
+fn save_action(title: &str, can_prepare: bool) -> El {
+    let key = "review-draft-save";
+    let control = if can_prepare {
+        editor_action(key, title, save)
+    } else {
+        primary_button(key, title, save)
+    };
+    control.shortcut_hint(if cfg!(target_os = "macos") {
+        "Command-S"
+    } else {
+        "Ctrl-S"
+    })
+}
+
 #[derive(PartialEq, Eq)]
 pub(super) struct Scope<'a> {
     pub(super) key: Cow<'a, str>,
@@ -2151,27 +2169,17 @@ fn compact_editor(
     let actions = row()
         .items_center()
         .gap(6.0)
-        .children(saved.then(|| {
-            button("review-draft-delete", "Delete", delete)
-                .fill(color(theme::CHROME))
-                .hover(color(theme::SELECTED))
-        }))
+        .children(saved.then(|| editor_action("review-draft-delete", "Delete", delete)))
         .child(el().grow(1.0))
         .children(capacity_error(*error).then(|| {
-            button(
+            editor_action(
                 "review-draft-manage-capacity",
                 "Manage drafts",
                 manage_capacity,
             )
         }))
-        .child(button("review-draft-cancel", "Cancel", close).shortcut_hint("Escape"))
-        .child(button("review-draft-save", "Save", save).shortcut_hint(
-            if cfg!(target_os = "macos") {
-                "Command-S"
-            } else {
-                "Ctrl-S"
-            },
-        ))
+        .child(editor_action("review-draft-cancel", "Cancel", close).shortcut_hint("Escape"))
+        .child(save_action("Save", provider.is_some()))
         .children(provider.map(|provider| {
             let button = primary_button(
                 "review-question-prepare",
@@ -2310,7 +2318,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                     .command
                     .review_drafts()
                     .get(anchor)
-                    .map(|_| button("review-draft-delete", "Remove draft", delete));
+                    .map(|_| editor_action("review-draft-delete", "Remove draft", delete));
                 let recipient = question
                     .as_ref()
                     .and_then(|question| question.recipient.as_ref())
@@ -2357,24 +2365,16 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                     .gap(7.0)
                     .children(delete_button)
                     .children(capacity_error(*error).then(|| {
-                        button(
+                        editor_action(
                             "review-draft-manage-capacity",
                             "Manage saved drafts",
                             manage_capacity,
                         )
                     }))
-                    .child(button("review-draft-cancel", "Cancel", close))
-                    .child(
-                        button("review-draft-save", "Save draft", save).shortcut_hint(
-                            if cfg!(target_os = "macos") {
-                                "Command-S"
-                            } else {
-                                "Ctrl-S"
-                            },
-                        ),
-                    )
+                    .child(editor_action("review-draft-cancel", "Cancel", close))
+                    .child(save_action("Save draft", recipient.is_some()))
                     .children(question.is_some().then(|| {
-                        button("review-question-copy", "Copy with context", |s, tx| {
+                        editor_action("review-question-copy", "Copy with context", |s, tx| {
                             save_with(s, tx, Save::CopyQuestion)
                         })
                     }))
