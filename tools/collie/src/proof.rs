@@ -17208,14 +17208,16 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
     );
     rt.update(|_, tx| tx.focus(&card, true));
     step(rt);
+    visible_controls(rt, &["terminal-actions"])?;
     let layout = rt.elements();
     ensure!(
         !layout
             .iter()
             .any(|node| node.key.as_deref() == Some("agent-phase"))
-            && layout
-                .iter()
-                .any(|node| { node.text.as_deref() == Some("Actions") && node.visible[3] > 0.0 }),
+            && layout.iter().any(|node| {
+                node.key.as_deref() == Some("terminal-actions")
+                    && node.label.as_deref() == Some("Show terminal actions")
+            }),
         "The compact inspector should leave the request count to the sidebar and keep task actions"
     );
     screenshot(rt, &dir.join("command-compact-requests-125.png"))?;
