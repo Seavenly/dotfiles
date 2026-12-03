@@ -15,8 +15,7 @@ use super::{Detail, ReviewState, Selection};
 
 fn copied(s: &mut State, tx: &mut Tx, value: String, message: &'static str) {
     tx.copy(value);
-    tx.announce(message, rune::LiveRegion::Polite);
-    navigation::set_feedback(s, message.into(), tx);
+    navigation::set_confirmation(s, message, message, tx);
 }
 
 pub(in crate::review_ui) fn line_context(
@@ -45,25 +44,28 @@ pub(in crate::review_ui) fn copy_for_agent(s: &mut State, tx: &mut Tx, value: St
         s.focus_review_agent(tx);
     }
     let confirmation = format!("Copied {about}");
-    tx.announce(confirmation.clone(), rune::LiveRegion::Polite);
-    navigation::set_feedback(
-        s,
-        if has_agent {
-            format!("{confirmation} for the agent")
-        } else {
-            confirmation
-        },
-        tx,
-    );
+    let details = if has_agent {
+        format!("{confirmation} for the agent")
+    } else {
+        confirmation.clone()
+    };
+    navigation::set_confirmation(s, &confirmation, &details, tx);
 }
 
 pub(super) fn copy_report_href(s: &mut State, tx: &mut Tx, (href, verified): (String, bool)) {
-    let message = if verified {
-        "Copied a report link with line verification"
+    let (caption, details) = if verified {
+        (
+            "Verified link copied",
+            "Copied a report link with line verification",
+        )
     } else {
-        "Copied a line-number link for the report"
+        (
+            "Line link copied",
+            "Copied a line-number link for the report",
+        )
     };
-    copied(s, tx, href, message);
+    tx.copy(href);
+    navigation::set_confirmation(s, caption, details, tx);
 }
 
 pub(super) fn selection_report_href(

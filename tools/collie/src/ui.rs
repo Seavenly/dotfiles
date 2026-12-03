@@ -877,7 +877,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         0.5
     };
-    let view = app(s, width, workspace_inset, cx.titlebar_inset())
+    let confirmation = crate::command_ui::navigation::header_confirmation(s, cx);
+    let view = app(s, width, workspace_inset, cx.titlebar_inset(), confirmation)
         // Ctrl-A starts the prefix from any focus, before the focused element sees it.
         .on_key_preview(crate::command_ui::leader::preview)
         .on_layout_tx(crate::command_ui::pane_sizes::layout)
@@ -892,7 +893,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(
             crate::command_ui::split::layers::restoring(s)
                 .or_else(|| crate::command_ui::navigation::notice(s))
-                .or_else(|| crate::command_ui::navigation::feedback(s))
+                .or_else(|| crate::command_ui::navigation::feedback(s, confirmation.is_some()))
                 .or_else(|| {
                     crate::terminal::clipboard_image::uploading_here(s).then(|| {
                         crate::command_ui::navigation::overlay_message("Saving image on Rex…")
@@ -1054,7 +1055,13 @@ fn workspace_tabs(s: &State, compact: bool) -> El {
 /// The window's top row also holds the window buttons (`main`'s `Chrome` places them in
 /// its middle) and moves the window, as a titlebar would, so there is no title strip above
 /// it. `titlebar` is how far the buttons reach in from the leading edge: 0 in full screen.
-fn app(s: &State, width: f32, workspace_inset: f32, titlebar: f32) -> El {
+fn app(
+    s: &State,
+    width: f32,
+    workspace_inset: f32,
+    titlebar: f32,
+    confirmation: Option<&str>,
+) -> El {
     let compact_header = width
         < if cfg!(target_os = "macos") {
             1060.0
@@ -1107,13 +1114,17 @@ fn app(s: &State, width: f32, workspace_inset: f32, titlebar: f32) -> El {
         .child(workspace_tabs(s, compact_header))
         .child(
             row()
+                .key(crate::command_ui::navigation::HEADER_STATUS_SLOT)
                 .w(0.0)
                 .min_w(0.0)
                 .grow(1.0)
                 .h(32.0)
                 .center()
                 .clip_rounded(0.0)
-                .children(crate::command_ui::navigation::header_feedback(s)),
+                .children(crate::command_ui::navigation::header_feedback(
+                    s,
+                    confirmation,
+                )),
         )
         .child(crate::connection_ui::status_button(
             s,

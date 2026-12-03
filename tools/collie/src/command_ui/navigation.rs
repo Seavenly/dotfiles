@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use rune::{Align, El, Key, KeyEvent, Side, Tx, row, text};
+use rune::{Align, Cx, El, Key, KeyEvent, Side, Tx, row, text};
 
 use super::{Catalog, Group, Tab, inspector, sidebar};
 use crate::{
@@ -158,16 +158,27 @@ pub(super) struct Feedback {
     location: FeedbackLocation,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 enum FeedbackLocation {
     Overlay,
     Epic,
     Header,
+    Confirmation(String),
     Terminal,
 }
 
 pub(crate) fn set_feedback(s: &mut State, message: String, tx: &mut Tx) {
     publish_feedback(s, message, FeedbackLocation::Overlay, tx);
+}
+
+pub(crate) fn set_confirmation(s: &mut State, caption: &str, details: &str, tx: &mut Tx) {
+    tx.announce(details, rune::LiveRegion::Polite);
+    publish_feedback(
+        s,
+        caption.to_owned(),
+        FeedbackLocation::Confirmation(details.to_owned()),
+        tx,
+    );
 }
 
 pub(crate) fn set_epic_feedback(s: &mut State, message: String, tx: &mut Tx) {
@@ -220,14 +231,32 @@ pub(crate) fn poll_feedback(s: &mut State) -> bool {
     false
 }
 
-pub(crate) fn feedback(s: &State) -> Option<El> {
+pub(crate) const HEADER_STATUS_SLOT: &str = "header-status-slot";
+
+pub(crate) fn header_confirmation<'a>(s: &'a State, cx: &mut Cx<State>) -> Option<&'a str> {
     let feedback = s.command.feedback.as_ref()?;
-    if feedback.location != FeedbackLocation::Overlay
-        && !(feedback.location == FeedbackLocation::Epic && s.epic.open)
-    {
+    if !matches!(feedback.location, FeedbackLocation::Confirmation(_)) {
         return None;
     }
-    Some(overlay_message(&feedback.message))
+    let width = cx.layout_with(HEADER_STATUS_SLOT, |rect| rect[2].floor())?;
+    [feedback.message.as_str(), "Copied"]
+        .into_iter()
+        .find(|caption| {
+            let text_width = rune::text::measure(caption, &[], font(12.0, 500.0), None).0;
+            text_width.ceil() + 14.0 <= width
+        })
+}
+
+pub(crate) fn feedback(s: &State, confirmation_in_header: bool) -> Option<El> {
+    let feedback = s.command.feedback.as_ref()?;
+    match &feedback.location {
+        FeedbackLocation::Overlay => Some(overlay_message(&feedback.message)),
+        FeedbackLocation::Epic if s.epic.open => Some(overlay_message(&feedback.message)),
+        FeedbackLocation::Confirmation(details) if !confirmation_in_header => {
+            Some(overlay_message(details))
+        }
+        _ => None,
+    }
 }
 
 pub(crate) fn overlay_message(message: &str) -> El {
@@ -271,23 +300,32 @@ fn status_overlay(key: &str, text_key: &str, message: &str, tone: theme::Role) -
         )
 }
 
-pub(crate) fn header_feedback(s: &State) -> Option<El> {
+pub(crate) fn header_feedback(s: &State, confirmation: Option<&str>) -> Option<El> {
     let feedback = s.command.feedback.as_ref()?;
-    if feedback.location != FeedbackLocation::Header {
-        return None;
+    let (caption, details) = match &feedback.location {
+        FeedbackLocation::Header => (feedback.message.as_str(), None),
+        FeedbackLocation::Confirmation(details) => (confirmation?, Some(details)),
+        _ => return None,
+    };
+    let mut caption = label(caption)
+        .key("navigation-feedback")
+        .role("status")
+        .min_w(0.0)
+        .shrink()
+        .truncate();
+    if let Some(details) = details {
+        caption = caption.label(details).help(details);
     }
     Some(
         row()
             .h(23.0)
+            .min_w(0.0)
+            .shrink()
             .px(7.0)
             .radius(4.0)
             .items_center()
             .fill(color(theme::FIELD))
-            .child(
-                label(&feedback.message)
-                    .key("navigation-feedback")
-                    .role("status"),
-            ),
+            .child(caption),
     )
 }
 
