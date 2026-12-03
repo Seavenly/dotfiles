@@ -3396,8 +3396,7 @@ fn prove_question_batch(
     );
     rt.key(Key::Down.into());
     step(rt);
-    rt.key(Key::Text(" ".into()).into());
-    step(rt);
+    tap_draft_action(rt, "review-draft-batch-mark/1")?;
     rt.key(Key::Text("p".into()).into());
     step(rt);
     ensure!(
@@ -3478,6 +3477,15 @@ fn prove_question_batch(
         "A prepared batch should clear its marks"
     );
     tap(rt, "review-draft-row/0")?;
+    tap_draft_action(rt, "review-draft-batch-mark/0")?;
+    ensure!(rt.find("review-draft-batch-preview").is_some());
+    tap_draft_action(rt, "review-draft-batch-clear")?;
+    ensure!(
+        rt.find("review-draft-batch-preview").is_none()
+            && rt.find("review-draft-edit/0").is_some()
+            && crate::proof::focused(rt, "review-draft-list"),
+        "Clearing a batch through More should keep the exact draft and its list focus"
+    );
     tap(rt, "review-draft-edit/0")?;
     tap(rt, "review-draft-delete")?;
     tap(rt, "review-draft-close")?;
