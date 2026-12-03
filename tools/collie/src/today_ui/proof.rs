@@ -2234,6 +2234,15 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         rt.find(&key).is_none() && crate::proof::focused(rt, &toggle),
         "Escape on the update disclosure should close the history in place"
     );
+    return_on(rt, &toggle)?;
+    rt.update(|_, tx| tx.focus_when_shown(format!("triage/{item}/done"), true));
+    step(rt);
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.find(&key).is_none() && focused(rt, &toggle),
+        "Escape within the selected item should close its history first"
+    );
     let terminal = rt.state.snapshot.selected.clone();
     let draft_item = rt
         .state
@@ -2644,6 +2653,19 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         "Open recent actions or undo the focused decision",
     )?;
     screenshot(rt, &dir.join("today-recent-actions.png"))?;
+    rt.update(|_, tx| tx.focus_when_shown(format!("today-history/{peer}"), true));
+    step(rt);
+    rt.key(Key::Escape.into());
+    step(rt);
+    rt.repeat_key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.find("today-recent-actions").is_none()
+            && focused(rt, "today-history")
+            && triage_count(&rt.state, 2),
+        "Escape should close recent actions and leave the decision history intact"
+    );
+    return_on(rt, "today-history")?;
     return_on(rt, &format!("today-history/{peer}"))?;
     wait(rt, |s| {
         triage_count(s, 1) && s.today.selected.as_deref() == Some(&peer)

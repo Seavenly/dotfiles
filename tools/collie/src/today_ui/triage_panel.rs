@@ -3,8 +3,8 @@ use collie::today::{self, Decision, EditorSource, Item, SourceKind};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 
 use super::{
-    SKIM, can_open, copy, panel_heading, plain_key, prefix_key, rail_width, refs, scroll,
-    section_heading, surface, triage_reference, triage_row_id, warning,
+    SKIM, can_open, copy, history_focus, panel_heading, plain_key, prefix_key, rail_width, refs,
+    scroll, section_heading, surface, triage_reference, triage_row_id, warning,
 };
 use crate::{
     State, theme,
@@ -381,21 +381,23 @@ fn triage_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if event.key == Key::Escape {
-        let history = tx
-            .focused()
-            .and_then(|focus| focus.strip_prefix("triage/")?.split_once('/'))
-            .filter(|(id, key)| {
-                matches!(*key, "updates" | "update-history")
-                    && s.today.updates_open.as_deref() == Some(*id)
-            });
-        if let Some((id, _)) = history {
-            if !tx.key_repeat() {
-                let toggle = format!("triage/{id}/update-history");
-                s.today.updates_open = None;
-                tx.focus_when_shown(&toggle, true);
-                tx.scroll_into_view_in("today-triage-scroll", &toggle);
-            }
-        } else if !tx.key_repeat() {
+        if tx.key_repeat() {
+            tx.live_only();
+            return true;
+        }
+        let focus = tx.focused().unwrap_or_default();
+        if let Some(id) = triage_row_id(focus)
+            && s.today.selected.as_deref() == Some(id)
+            && s.today.updates_open.as_deref() == Some(id)
+        {
+            let toggle = format!("triage/{id}/update-history");
+            s.today.updates_open = None;
+            tx.focus_when_shown(&toggle, true);
+            tx.scroll_into_view_in("today-triage-scroll", &toggle);
+        } else if s.today.show_history && history_focus(focus) {
+            s.today.toggle_history(tx);
+            tx.focus_when_shown("today-history", true);
+        } else {
             tx.focus("terminal", false);
         }
         return true;
