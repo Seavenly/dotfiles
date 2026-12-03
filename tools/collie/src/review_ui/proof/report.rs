@@ -218,7 +218,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .any(|item| item.id == marked_question)
     })?;
     tap(rt, &format!("diff-question/{marked_question}"))?;
-    let marked_card = review_ui::anchor_marks::card_key(&marked_question);
+    let marked_card = review_ui::questions::card_key(&marked_question);
     ensure!(
         rt.find("review-agent-questions").is_some()
             && rt
@@ -769,8 +769,8 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, review_ui::agent::QUESTIONS_TOGGLE)?;
     rt.update(|_, tx| {
         tx.scroll_into_view_in(
-            review_ui::anchor_marks::QUESTION_LIST,
-            review_ui::anchor_marks::card_key(&ambiguous_question),
+            review_ui::questions::QUESTION_LIST,
+            review_ui::questions::card_key(&ambiguous_question),
         );
     });
     step(rt);

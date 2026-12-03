@@ -7657,7 +7657,7 @@ fn prove_patch_refresh(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         })
     };
     wait(rt, |s| {
-        jump(s).is_some() && super::review_questions(s).next().is_some()
+        jump(s).is_some() && super::questions::for_companion(s).next().is_some()
     })?;
     if !rt.state.review.questions_visible() {
         tap(rt, super::agent::QUESTIONS_TOGGLE)?;
@@ -12833,7 +12833,7 @@ fn prove_question_pane(rt: &mut Runtime<State>, dir: &Path, question: &str) -> R
     );
     screenshot(rt, &dir.join("questions-hidden.png"))?;
     crate::proof::return_on(rt, super::agent::QUESTIONS_TOGGLE)?;
-    let list = super::anchor_marks::QUESTION_LIST;
+    let list = super::questions::QUESTION_LIST;
     ensure!(
         crate::proof::focused(rt, list),
         "Opening Questions by keyboard should focus its reading viewport"
@@ -13019,7 +13019,7 @@ fn prove_question_pane_reopen(rt: &mut Runtime<State>, dir: &Path) -> Result<()>
     wait(rt, |s| {
         matches!(s.review.detail, Detail::Diff(_))
             && preview_contains(&s.snapshot.review.agent, "CLAUDE_REVIEW_AGENT")
-            && super::review_questions(s).next().is_some()
+            && super::questions::for_companion(s).next().is_some()
     })?;
     let disclosure = super::agent::QUESTIONS_TOGGLE;
     ensure!(

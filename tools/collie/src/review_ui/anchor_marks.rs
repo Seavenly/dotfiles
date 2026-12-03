@@ -3,10 +3,11 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use collie::review_diff::FileDiff;
 use rune::{El, Tx};
 
-use super::{ReviewState, chip, review_questions};
+use super::{
+    ReviewState, chip,
+    questions::{QUESTION_LIST, card_key, for_companion},
+};
 use crate::{State, theme, ui::color};
-
-pub(super) const QUESTION_LIST: &str = "review-question-list";
 
 const MAX_MARKED_QUESTIONS: usize = 48;
 
@@ -40,7 +41,7 @@ struct Entry {
 
 pub(super) fn for_file(s: &State, index: usize, file: &FileDiff) -> Rc<Marks> {
     let r = &s.review;
-    let asks: Vec<_> = review_questions(s)
+    let asks: Vec<_> = for_companion(s)
         .filter_map(|question| {
             let focus = question.review.as_ref()?;
             (focus.file == file.path || file.old_path.as_ref() == Some(&focus.file)).then(|| Ask {
@@ -87,10 +88,6 @@ pub(super) fn for_file(s: &State, index: usize, file: &FileDiff) -> Rc<Marks> {
     marks
 }
 
-pub(super) fn card_key(id: &str) -> String {
-    format!("review-ask/{id}")
-}
-
 pub(super) fn badge(review: &ReviewState, file: usize, mark: &Mark, line: usize) -> El {
     let id = mark.id.clone();
     let revision = review.patch_revision;
@@ -125,7 +122,7 @@ fn open(s: &mut State, tx: &mut Tx, revision: u64, file: usize, line: usize, id:
     if s.review.patch_revision != revision
         || !s.review.includes_report_line(file, line)
         || s.review.patch_file(file).is_none()
-        || !review_questions(s).any(|question| question.id == id)
+        || !for_companion(s).any(|question| question.id == id)
     {
         return;
     }

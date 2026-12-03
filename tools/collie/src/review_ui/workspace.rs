@@ -87,7 +87,7 @@ fn patch_panes(s: &State, body: El, patch: El, linked: bool) -> El {
                 .shrink()
                 .child(agents(s))
         };
-        if let Some(view) = questions(s) {
+        if let Some(view) = questions::view(s) {
             companion = if beside {
                 companion
                     .child(divider())
