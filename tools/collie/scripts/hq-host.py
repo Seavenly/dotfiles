@@ -1152,8 +1152,11 @@ def restart_agent(root, agent):
     process = terminal_process(*address)
     if process.get("last_exit") is not None:
         raise ValueError("This session's program has already exited.")
-    running = {value["pid"] for key in ("child", "foreground")
-               if isinstance(value := process.get(key), dict) and type(value.get("pid")) is int}
+    # The provider may run under the terminal's login shell and HQ's launcher: wait for those and
+    # the provider itself, not helpers such as MCP servers that may outlive it.
+    roots = {value["pid"] for key in ("child", "foreground")
+             if isinstance(value := process.get(key), dict) and type(value.get("pid")) is int}
+    running = roots | {pid for pid, program in process_tree(roots).items() if program == row["provider"]}
     if (os.environ.get("REX_SESSION"), os.environ.get("REX_BLOCK")) == address:
         raise ValueError("A session can't restart itself. Restart it from Collie or another terminal.")
     close_terminal(root, {"session": address[0], "block": address[1], "agent": agent,
@@ -1167,6 +1170,29 @@ def restart_agent(root, agent):
         raise ValueError("The session is still closing. Resume it from Archive once it exits.")
     with open_db(root) as db:
         return resume_agent(root, db, agent)
+
+
+def process_tree(roots):
+    """Each process under `roots`, with the name its command line starts with."""
+    try:
+        listing = subprocess.run(["ps", "-axo", "pid=,ppid=,args="], capture_output=True, text=True,
+                                 timeout=5, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    children, programs = {}, {}
+    for line in listing.splitlines():
+        fields = line.split(None, 2)
+        if len(fields) == 3 and fields[0].isdigit() and fields[1].isdigit():
+            pid = int(fields[0])
+            children.setdefault(int(fields[1]), []).append(pid)
+            programs[pid] = Path(fields[2].split(None, 1)[0]).name
+    found, pending = {}, list(roots)
+    while pending:
+        pid = pending.pop()
+        if pid not in found:
+            found[pid] = programs.get(pid, "")
+            pending.extend(children.get(pid, ()))
+    return found
 
 
 def process_alive(pid):
