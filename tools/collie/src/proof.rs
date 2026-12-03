@@ -12392,7 +12392,21 @@ fn prove_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
                 "The fixture must submit an invalid directory"
             );
             let prompt = rt.state.launch.prompt.text.clone();
-            tap(rt, "launch-start")?;
+            let submit_from = if provider == "claude" {
+                return_on(rt, "launch-start")?;
+                "launch-start"
+            } else {
+                tap(rt, "launch-prompt")?;
+                rt.key(rune::KeyEvent {
+                    key: Key::Enter,
+                    mods: rune::Mods {
+                        cmd: true,
+                        ..Default::default()
+                    },
+                });
+                step(rt);
+                "launch-prompt"
+            };
             wait(rt, |s| {
                 s.launch.pending && gate.join(format!("{provider}.ready")).is_file()
             })?;
@@ -12426,6 +12440,12 @@ fn prove_launch(rt: &mut Runtime<State>, dir: &Path, cwd: &str) -> Result<()> {
                     && rt.state.launch.cwd.text == invalid,
                 "A rejected {provider} launch lost its submitted draft"
             );
+            ensure!(
+                focused(rt, submit_from),
+                "A rejected {provider} launch should return focus to {submit_from}"
+            );
+            visible_controls(rt, &["launch-error"])?;
+            screenshot(rt, &dir.join(format!("launch-{provider}-retry.png")))?;
             tap(rt, "launch-cwd")?;
             rt.key(select_all);
             rt.paste(cwd);

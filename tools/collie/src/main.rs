@@ -194,6 +194,7 @@ struct LaunchDraft {
     open: bool,
     pending: bool,
     focus_origin: Option<command_ui::navigation::FocusOrigin>,
+    submit_focus: Option<(String, bool)>,
     provider: hq::Provider,
     shell: bool,
     title: TextEdit,
@@ -234,6 +235,7 @@ impl Default for LaunchDraft {
             open: false,
             pending: false,
             focus_origin: None,
+            submit_focus: None,
             provider: hq::Provider::Claude,
             shell: false,
             title: TextEdit::new(""),
@@ -256,6 +258,17 @@ impl LaunchDraft {
     fn show_error(&mut self, error: impl Into<String>, tx: &mut Tx) {
         self.error = Some(error.into());
         command_ui::launch::reveal_error(tx);
+    }
+
+    fn reject_agent_launch(&mut self, error: impl Into<String>, can_retry: bool, tx: &mut Tx) {
+        self.pending = false;
+        let origin = self
+            .submit_focus
+            .take()
+            .filter(|(key, _)| can_retry || key != "launch-start");
+        let (key, ring) = origin.unwrap_or_else(|| ("launch-name".into(), false));
+        tx.focus_when_shown(key, ring);
+        self.show_error(error, tx);
     }
 
     fn workspace_label(&self, cwd: &str) -> Option<String> {
@@ -1074,6 +1087,8 @@ impl State {
                 self.retain_review_agent_during_launch();
                 self.launch.pending = true;
                 self.launch.focus_origin = Some(command_ui::navigation::FocusOrigin::capture(self));
+                self.launch.submit_focus =
+                    tx.focused().map(|key| (key.to_owned(), tx.focus_visible()));
                 self.launch.error = None;
             }
             Err(error) => self.launch.show_error(error.to_string(), tx),
@@ -1719,9 +1734,9 @@ fn poll_bundle_tunnel(s: &mut State, tx: &mut Tx) -> bool {
             s.today.replace_worker(None);
             s.today.pending = false;
             if s.launch.pending && !s.launch.shell {
-                s.launch.pending = false;
-                s.launch.show_error(
+                s.launch.reject_agent_launch(
                     "The connection was interrupted. Check the agent list before retrying.",
+                    false,
                     tx,
                 );
             }
@@ -1934,7 +1949,6 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         .as_ref()
         .map_or_else(Vec::new, hq::Worker::take_opened)
     {
-        s.launch.pending = false;
         match result {
             Ok(hq::OpenedTarget { target, reused }) => {
                 s.finish_launch_visit(true);
@@ -1961,7 +1975,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
                 });
                 tx.wake_after(PendingTerminal::TIMEOUT);
             }
-            Err(error) => s.launch.show_error(error, tx),
+            Err(error) => s.launch.reject_agent_launch(error, true, tx),
         }
         changed = true;
     }

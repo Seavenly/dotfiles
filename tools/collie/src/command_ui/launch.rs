@@ -321,7 +321,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                     }
                     tx.live_only();
                 })
-                .fill(color(crate::theme::CANVAS))
+                .fill(color(theme::FIELD))
                 .radius(4.0),
         );
     let mut fields = col()
