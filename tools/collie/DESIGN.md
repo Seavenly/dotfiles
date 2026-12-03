@@ -70,6 +70,8 @@ A comment opened over a Command report keeps its page and draft in view until Re
 
 The file and hunk chooser marks the selected scope and active match independently. The scope tabs let arrows move focus and Return change scope. Keep the path’s ending readable when it truncates and include both paths when announcing a rename.
 
+Give an empty Review scope a short explanation. Show lane headings when they describe available reviews, search counts, or a source error. Keep the active patch available while browsing an empty queue.
+
 Drafts puts scope and filtering in the header. The footer keeps the exact source, Edit, and conversation close to the selected draft. More groups actions for that draft separately from actions for the review or profile. Copy all includes drafts outside the filter. Confirm bulk deletion against the counted set of visible drafts and focus Keep first. Leave Undo visible after the deletion. When the user needs room for a new draft, keep Delete selected and Back to draft directly available.
 
 In Review discussions, keep the author and source link on the same line when space allows. State how many threads are loaded when only some are available so expanding the list has a clear scope.
@@ -122,6 +124,7 @@ Use `--current` for the current component board, with these capture names.
 | `patch-options.png` | Review at laptop scale `review-laptop-125-options-keyboard.png` |
 | `find-match.png` | Review drafts `review-find-unicode-split-125.png` |
 | `patch-picker.png` | Review linked report routes `report-patch-linked-files-narrow.png` |
+| `empty-queue.png` | Review Comment on unchanged context proof `context-empty-queue.png` |
 | `linked-patch.png` | Review linked report routes `patch-theme-moon.png` |
 | `ask.png` | Review linked report routes `review-ask-narrow-125.png` |
 | `ask-error.png` | Review linked report routes `review-long-ask-error-125.png` |

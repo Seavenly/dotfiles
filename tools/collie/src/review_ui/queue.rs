@@ -739,6 +739,9 @@ fn pull_rows(
     for (_, pull) in candidates.clone() {
         totals[TeamSection::of(pull) as usize] += 1;
     }
+    if totals == [0; 3] {
+        return 0;
+    }
     let author = r.author_filter.as_deref().filter(|_| lane == Lane::Team);
     let mut visible: Vec<_> = candidates
         .filter(|(_, pull)| author.is_none_or(|author| pull.author.eq_ignore_ascii_case(author)))
@@ -877,7 +880,10 @@ fn plan(
         pull_rows(r, search, cache, Lane::Team, &mut rows)
             + pull_rows(r, search, cache, Lane::Mine, &mut rows)
     });
-    if matches!(r.filter, Filter::All | Filter::Agents) {
+    if matches!(r.filter, Filter::All | Filter::Agents)
+        && (!r.feed.agent_reviews.is_empty()
+            || r.feed.errors_for(FeedSource::Agents).next().is_some())
+    {
         let total = r.feed.agent_reviews.len();
         let agents: Vec<_> = r
             .feed
@@ -912,7 +918,9 @@ fn plan(
             }))
         }));
     }
-    if matches!(r.filter, Filter::All | Filter::Saved) {
+    if matches!(r.filter, Filter::All | Filter::Saved)
+        && (!r.feed.registry.is_empty() || r.feed.errors_for(FeedSource::Saved).next().is_some())
+    {
         let total = r.feed.registry.len();
         let saved: Vec<_> = r
             .feed
@@ -960,14 +968,22 @@ fn plan(
             }))
         }));
     }
-    if count == 0 && !r.feed.refreshing && !has_reference {
-        let message = if r.feed.repositories.is_empty()
-            && search.0.is_empty()
-            && matches!(r.filter, Filter::All | Filter::Mine | Filter::Team)
-        {
-            "Configure repositories in review.json."
-        } else if search.0.is_empty() && matches!(r.filter, Filter::Saved | Filter::Agents) {
-            "No saved reviews found."
+    let refreshing = match r.filter {
+        Filter::All => r.feed.refreshing,
+        Filter::Team | Filter::Mine => r.feed.refreshing_for(FeedSource::GitHub),
+        Filter::Agents => r.feed.refreshing_for(FeedSource::Agents),
+        Filter::Saved => r.feed.refreshing_for(FeedSource::Saved),
+    };
+    if count == 0 && !refreshing && !has_reference {
+        let message = if search.0.is_empty() && r.author_filter.is_none() {
+            match r.filter {
+                Filter::Agents => "No agent reviews yet.",
+                Filter::Saved => "No saved reviews yet.",
+                _ if r.feed.repositories.is_empty() => {
+                    "Add repositories to review.json to see pull requests."
+                }
+                _ => "No open pull requests in this scope.",
+            }
         } else {
             "No reviews match this view."
         };
@@ -1471,6 +1487,8 @@ fn feed_status(r: &ReviewState) -> Option<El> {
         ("Checking…".into(), theme::MUTED)
     } else if let Some(time) = &r.feed.resumes_at {
         (format!("Paused until {time}"), theme::WORKING)
+    } else if r.feed.repositories.is_empty() && r.feed.sources.is_some() {
+        ("No repositories".into(), theme::MUTED)
     } else if let Some(age) = r
         .feed
         .updated

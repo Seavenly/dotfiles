@@ -77,6 +77,34 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
     wait(rt, |s| s.review.gaps.enabled() && s.review.file().is_some())?;
     rt.set_viewport((1460.0, 850.0), 1.0);
     step(rt);
+    wait(rt, |s| !s.review.feed.refreshing)?;
+    screenshot(rt, &dir.join("context-empty-queue.png"))?;
+    let elements = rt.elements();
+    ensure!(
+        elements.iter().any(|node| {
+            node.text.as_deref() == Some("Add repositories to review.json to see pull requests.")
+        }) && !elements.iter().any(|node| {
+            matches!(
+                node.text.as_deref(),
+                Some("Team PRs" | "My PRs" | "Agent reviews" | "Saved reviews")
+            )
+        }),
+        "The empty All queue should explain setup without displaying four empty lanes"
+    );
+    select_scope(rt, "review-filter/agents")?;
+    wait(rt, |s| {
+        !s.review
+            .feed
+            .refreshing_for(collie::review::FeedSource::Agents)
+    })?;
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| node.text.as_deref() == Some("No agent reviews yet."))
+            && rt.state.review.selection_key() == Some(key),
+        "An empty Agent scope should identify its own collection and keep the exact patch open"
+    );
+    select_scope(rt, "review-filter/all")?;
     let Detail::Diff(diff) = &rt.state.review.detail else {
         anyhow::bail!("Expected the fetched native patch");
     };
