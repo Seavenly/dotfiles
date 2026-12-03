@@ -60,7 +60,7 @@ Notifications keeps its heading and Close control in place when filtering or dis
 
 Patch options opens on Go to file and keeps Find in patch directly available. Group occasional actions under More navigation, Copy, Review, and Display. Report-linked working-copy changes also have a Compare group. The groups reuse the same anchored menu, and Search finds actions across every group. Escape returns from a group to its trigger, then from the menu to the patch or toolbar button that opened it.
 
-Find in patch outlines the matching text and brings it into view in the corresponding split or stacked line. Escape clears the outline and leaves the selected line in place.
+Find in patch outlines the matching text and brings it into view in the corresponding split or stacked line. Give the match count and result status a fixed slot so the input stays still while searching. Use quiet scope and match controls alongside the input. Escape clears the outline and leaves the selected line in place.
 
 Keep the review editor's source and recipient visible in short windows. Limit the visible code preview to two lines at short heights and leave the full source available to Copy and Paste to agent. Keep validation directly above the actions so a long note cannot hide it. Return inserts a line break in the note and submits a prepared prompt only when the agent terminal has focus.
 

@@ -7783,6 +7783,7 @@ fn prove_patch_refresh(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "The active PR should be fully visible alongside its title and actions in a single row"
     );
     let search = named(super::diff::FIND).context("Visible patch search field")?;
+    let field = search.rect;
     ensure!(
         search.visible[2] >= 340.0,
         "The patch search field should have room for a full query at 125%, measured {} px",
@@ -7799,6 +7800,20 @@ fn prove_patch_refresh(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         }),
         "Compact match controls need descriptive accessibility labels"
     );
+    rt.paste("NO_SUCH_PATCH_LINE_5929");
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(
+        rt.elements().iter().any(|node| {
+            node.key.as_deref() == Some(super::diff::FIND)
+                && node.focused
+                && (node.rect[2] - field[2]).abs() < 1.0
+        }),
+        "The match status should stay in its own slot so a failed search keeps the field width"
+    );
+    let mut select_query = app_chord('a');
+    select_query.mods.shift = false;
+    rt.key(select_query);
     let query = "A long normal line of Rust documentation";
     rt.paste(query);
     rt.key(Key::Enter.into());

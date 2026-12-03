@@ -6,9 +6,9 @@ use rune::{Color, El, Key, KeyEvent, TextEdit, TextHighlight, Tx, row};
 use super::{FIND, LINE_RENDER_LIMIT, SCROLL};
 use crate::{
     State,
-    review_ui::{Detail, ReviewState, chip, context_gaps::Cursor, patch_toolbar},
+    review_ui::{Detail, ReviewState, context_gaps::Cursor, patch_toolbar},
     theme,
-    ui::{color, form_field, label},
+    ui::{chrome_button, color, font, form_field, label},
 };
 
 pub(in crate::review_ui) struct Finder {
@@ -422,10 +422,11 @@ pub(super) fn search_panel(r: &ReviewState) -> El {
     } else {
         "Find in this file"
     };
+    let status = r.finder.status(r);
     row()
         .w_full()
         .items_center()
-        .gap(7.0)
+        .gap(6.0)
         .px(10.0)
         .py(5.0)
         .fill(color(theme::CHROME))
@@ -471,17 +472,23 @@ pub(super) fn search_panel(r: &ReviewState) -> El {
             } else {
                 ("This file", files)
             };
-            chip("diff-find-scope", current, r.finder.all_files, |s, tx| {
+            chrome_button("diff-find-scope", current, r.finder.all_files, |s, tx| {
                 s.review.switch_search_scope(tx)
             })
             .label(format!("Search scope. {current}"))
             .help(format!("Switch search scope to {other}"))
+            .checked(r.finder.all_files)
             .press_on_return()
         }))
         .child(
-            label(r.finder.status(r))
+            label(&status)
+                .key("diff-find-status")
                 .role("status")
-                .help("Press Return to search or visit the next match")
+                .font(font(11.5, 500.0))
+                .w(72.0)
+                .help(format!(
+                    "{status} · Return searches or visits the next match"
+                ))
                 .truncate(),
         )
         .child(
@@ -517,13 +524,14 @@ fn match_button(previous: bool) -> El {
     } else {
         ("diff-find-next", "↓", "Next match", "Return")
     };
-    chip(key, glyph, false, move |s, tx| {
+    chrome_button(key, glyph, false, move |s, tx| {
         s.review.find_in_diff(previous, tx)
     })
     .w(28.0)
     .px(0.0)
     .label(name)
-    .help(format!("{name} ({shortcut})"))
+    .help(name)
+    .shortcut_hint(shortcut)
     .press_on_return()
 }
 
