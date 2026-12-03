@@ -7,7 +7,7 @@ use rune::{El, Tx};
 use crate::{
     State,
     command_ui::navigation::{self, FocusOrigin},
-    ui::{button, terminal_for},
+    ui::{chrome_button, terminal_for},
 };
 
 #[derive(Default)]
@@ -96,9 +96,10 @@ pub(super) fn view(s: &State) -> Option<El> {
     let target = s.review.editor.ready.clone()?;
     terminal_for(s, &target)?;
     Some(
-        button(
+        chrome_button(
             "review-open-ready-editor",
             "Open editor tab",
+            false,
             move |s, tx| {
                 if s.review.editor.ready.as_ref() == Some(&target) {
                     if terminal_for(s, &target).is_some() {
@@ -110,6 +111,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                 }
             },
         )
+        .press_on_return()
         .h(27.0)
         .help("Open the working-copy editor in Command"),
     )

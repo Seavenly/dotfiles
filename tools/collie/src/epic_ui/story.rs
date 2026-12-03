@@ -8,7 +8,7 @@ use crate::{
     State,
     command_ui::AgentBadge,
     theme,
-    ui::{button, chrome_button, color, divider, font, label},
+    ui::{chrome_button, color, divider, font, label},
 };
 use collie::{
     backend::Target,
@@ -170,15 +170,17 @@ pub(super) fn view(
         if let Some((slug, range)) = story.local_review_target() {
             body = body.child(
                 row().child(
-                    button(
+                    chrome_button(
                         "epic-open-local-review",
                         "Open local review",
+                        false,
                         move |s, tx| {
                             if s.review.worker.is_some() {
                                 s.open_epic_local_review(slug.clone(), range.clone(), tx);
                             }
                         },
                     )
+                    .press_on_return()
                     .h(27.0)
                     .disabled(s.review.worker.is_none()),
                 ),

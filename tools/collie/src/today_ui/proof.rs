@@ -3011,8 +3011,8 @@ pub(crate) fn generate(rt: &mut Runtime<State>, dir: &Path, json: &str) -> Resul
     tap(rt, "show-today")?;
     wait(rt, |s| brief_ready(s, Format::Missing))?;
     ensure!(
-        rt.find("today-generate").is_some(),
-        "Missing a configured producer action"
+        rt.find("today-generate").is_none() && crate::proof::focused(rt, "today-brief"),
+        "Today should start on the brief with standup generation available from the keyboard"
     );
     let root = fixture
         .ask
@@ -3024,7 +3024,8 @@ pub(crate) fn generate(rt: &mut Runtime<State>, dir: &Path, json: &str) -> Resul
         std::fs::write(&catalog_fault, "shell-focus")?;
         wait(rt, |_| root.join("catalog-interrupted").is_file())?;
     }
-    tap(rt, "today-generate")?;
+    rt.key(Key::Text("g".into()).into());
+    step(rt);
     if let Some(delay) = fixture.focus_delay.as_deref() {
         let run_target = |s: &State| {
             s.today
@@ -3038,7 +3039,7 @@ pub(crate) fn generate(rt: &mut Runtime<State>, dir: &Path, json: &str) -> Resul
             wait(rt, |s| {
                 run_target(s).is_some_and(|target| crate::ui::terminal_for(s, &target).is_none())
             })?;
-            tap(rt, "today-generate")
+            crate::proof::return_on(rt, "today-generate")
                 .context("Show the standup terminal while its catalog is held")?;
         } else {
             wait(rt, |_| root.join("launch-held").is_file())?;
@@ -3077,7 +3078,8 @@ pub(crate) fn generate(rt: &mut Runtime<State>, dir: &Path, json: &str) -> Resul
         );
         rt.paste("STANDUP_ORIGINAL_AFTER");
         wait(rt, |s| seen(s, "STANDUP_ORIGINAL_AFTER"))?;
-        tap(rt, "today-generate").context("Open the ready standup terminal explicitly")?;
+        crate::proof::return_on(rt, "today-generate")
+            .context("Open the ready standup terminal explicitly")?;
         println!(
             "PASS delayed standup {delay} preserves input and the terminal can still be shown"
         );
@@ -3121,7 +3123,7 @@ pub(crate) fn generate(rt: &mut Runtime<State>, dir: &Path, json: &str) -> Resul
             .is_some_and(|run| run.status == RunStatus::Blocked)
     })?;
     screenshot(rt, &dir.join("today-brief-blocked.png"))?;
-    tap(rt, "today-generate")?;
+    crate::proof::return_on(rt, "today-generate")?;
     ensure!(
         rt.state.snapshot.selected.as_ref() == Some(&target),
         "Show opened a different terminal"

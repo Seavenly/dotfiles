@@ -1064,7 +1064,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.state.review.worker = hq;
     rt.update(|_, tx| tx.instant());
     step(rt);
-    tap(rt, "epic-open-local-review")?;
+    crate::proof::return_on(rt, "epic-open-local-review")?;
     wait(rt, |s| s.review_tuicr_target().is_some())?;
     let local_review = rt.state.review_tuicr_target().expect("Local review target");
     tap(rt, "review-back-to-epic")?;
@@ -1078,7 +1078,9 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         s.review_tuicr_target().as_ref() == Some(&local_review)
     })?;
     tap(rt, "review-back-to-epic")?;
-    println!("PASS Epic button and keyboard open the same registered local review");
+    println!(
+        "PASS Epic's focused action and keyboard shortcut open the same registered local review"
+    );
 
     tap(rt, "epic-story/EPIC-2")?;
     ensure!(

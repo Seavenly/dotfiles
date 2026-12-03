@@ -1502,7 +1502,7 @@ pub(crate) fn worktree_editor_focus(
             "review-open-ready-editor",
         ],
     )?;
-    tap(rt, "review-open-ready-editor")?;
+    crate::proof::return_on(rt, "review-open-ready-editor")?;
     wait(rt, |s| {
         !s.review.open
             && s.snapshot.frame.as_ref().is_some_and(|frame| {
@@ -1513,9 +1513,7 @@ pub(crate) fn worktree_editor_focus(
         rt,
         &dir.join("git-editor-opened-after-background-launch.png"),
     )?;
-    println!(
-        "PASS a delayed Git editor leaves companion input intact and opens on an explicit click"
-    );
+    println!("PASS a delayed Git editor leaves companion input intact until opened with Return");
     Ok(())
 }
 

@@ -15,7 +15,7 @@ use crate::{
     State,
     command_ui::finder::match_words,
     theme,
-    ui::{button, chrome_button, color, font, label},
+    ui::{chrome_button, color, font, label},
 };
 
 const INPUT: &str = "git-base-input";
@@ -509,12 +509,12 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository) -> El
     }
     let panel = panel
         .child(
-            row()
-                .w_full()
-                .items_center()
-                .gap(4.0)
-                .child(search)
-                .child(button("git-compare-close", leave, close).h(26.0).px(7.0)),
+            row().w_full().items_center().gap(4.0).child(search).child(
+                chrome_button("git-compare-close", leave, false, close)
+                    .press_on_return()
+                    .h(26.0)
+                    .px(7.0),
+            ),
         )
         .child(
             col()

@@ -11,7 +11,7 @@ use tokio::sync::oneshot::{self, error::TryRecvError};
 use super::attention::{OUTER_SCROLL, card};
 use crate::{
     State, theme,
-    ui::{button, chrome_button, color, font, form_field, label, with_availability},
+    ui::{chrome_button, color, font, form_field, label, primary_button, with_availability},
 };
 
 pub(super) const LINK: &str = "task-links";
@@ -357,7 +357,7 @@ pub(super) fn body(s: &State, agent: &Agent) -> Option<El> {
                                 .on_focus_change(typing(LABEL_FIELD)),
                         )
                         .child(with_availability(
-                            button(
+                            primary_button(
                                 "task-link-add",
                                 if saving { "Adding…" } else { "Add" },
                                 |s, _| {

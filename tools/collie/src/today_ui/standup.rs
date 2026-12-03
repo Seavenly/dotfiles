@@ -9,7 +9,7 @@ use rune::{El, Tx, col, row};
 use super::{TodayVisit, warning};
 use crate::{
     State,
-    ui::{button, label, terminal_for},
+    ui::{chrome_button, label, terminal_for},
 };
 
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -186,9 +186,10 @@ pub(super) fn panel(snapshot: &today::Snapshot, run: &today::BriefRun) -> Option
     if writing && run.target.is_some() {
         lines.push(
             row().child(
-                button("today-generate", "Show standup terminal", |s, tx| {
+                chrome_button("today-generate", "Show standup terminal", false, |s, tx| {
                     s.generate_brief(tx);
                 })
+                .press_on_return()
                 .h(27.0),
             ),
         );
