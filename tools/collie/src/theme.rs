@@ -224,6 +224,14 @@ mod tests {
     }
 
     #[test]
+    fn reference_labels_remain_legible_when_hovered_or_focused() {
+        for ink in [PROSE, ACCENT_TEXT, IRIS, DONE, WAITING, WORKING, LINK, INFO] {
+            check(ink, CHROME, 4.5);
+            check(ink, SELECTED, 4.5);
+        }
+    }
+
+    #[test]
     fn diff_syntax_is_legible_over_a_highlighted_inline_change() {
         let opacity = f64::from(DIFF_INLINE_OPACITY);
         for theme in Theme::ALL {

@@ -1309,8 +1309,14 @@ fn prove_inbox_commits(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Resul
     step(rt);
     crate::proof::return_on(rt, &done)?;
     ensure!(
-        rt.state.today.pending && rt.find(&format!("triage/{item}/saving")).is_some(),
-        "The exact inbox item should show Saving while its Git write is pending",
+        rt.state.today.pending
+            && rt.elements().iter().any(|node| {
+                node.key.as_deref() == Some(&format!("triage/{item}/saving"))
+                    && node.role == "status"
+                    && node.opacity > 0.99
+            })
+            && crate::proof::focused(rt, &done),
+        "The exact inbox item should show readable Saving status and keep focus while Git writes",
     );
     screenshot(rt, &dir.join("today-inbox-saving.png"))?;
     std::fs::remove_file(gate)?;
@@ -2154,6 +2160,18 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         "Scrolling within the row should reach the oldest hidden update"
     );
     screenshot(rt, &dir.join("today-triage-detail.png"))?;
+    rt.update(|_, tx| tx.focus(&key, true));
+    step(rt);
+    ensure!(crate::proof::focused(rt, &key));
+    let commits = rt.stats.commits;
+    rt.key(Key::PageUp.into());
+    rt.frame(0.0);
+    ensure!(
+        rt.stats.commits == commits && !last_update_shown(rt),
+        "Paging update history should scroll without rebuilding Today ({} view commits, last update visible: {})",
+        rt.stats.commits.saturating_sub(commits),
+        last_update_shown(rt)
+    );
     let terminal = rt.state.snapshot.selected.clone();
     let draft_item = rt
         .state
@@ -2213,7 +2231,10 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
     println!(
         "PASS Today drafts the exact inbox item for either provider with editable notes context"
     );
-    scroll_tap(rt, &format!("triage/{item}/inbox-line"))?;
+    let line_button = format!("triage/{item}/inbox-line");
+    rt.update(|_, tx| tx.scroll_into_view_in("today-triage-scroll", &line_button));
+    step(rt);
+    return_on(rt, &line_button)?;
     let exact_context = |s: &State| {
         s.today
             .source

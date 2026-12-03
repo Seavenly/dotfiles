@@ -4,7 +4,7 @@ use crate::{
     command_ui::{CommandView, navigation::FocusOrigin},
     pane_resize::{self, Edge, Limits, PaneSize},
     theme,
-    ui::{button, chrome_button, color, font, label, primary_button, terminal_for},
+    ui::{chrome_button, color, font, label, primary_button, terminal_for},
 };
 use collie::{
     backend::Target,
@@ -1081,14 +1081,14 @@ fn refs(s: &State, key: &str, refs: &[Reference]) -> Option<El> {
                 row()
                     .key(&key)
                     .role("button")
-                    .label(format!("{kind} {title}"))
+                    .label(format!("{kind} {}", reference.label))
                     .focusable(true)
                     .h(23.0)
                     .px(7.0)
                     .gap(5.0)
                     .center()
                     .radius(4.0)
-                    .fill(color(theme::BORDER))
+                    .fill(color(theme::CHROME))
                     .hover(color(theme::SELECTED))
                     .focus_fill(color(theme::SELECTED))
                     .on_press_tx(crate::journal::press(
@@ -1099,7 +1099,7 @@ fn refs(s: &State, key: &str, refs: &[Reference]) -> Option<El> {
                     .child(
                         text(&title)
                             .font(font(12.0, 500.0))
-                            .color(color(theme::MUTED))
+                            .color(color(theme::PROSE))
                             .truncate(),
                     ),
             );
@@ -1114,10 +1114,10 @@ fn refs(s: &State, key: &str, refs: &[Reference]) -> Option<El> {
 /// or "jira ABC-12".
 fn reference_kind(reference: &Reference) -> (&'static str, theme::Role) {
     match (reference.kind, reference.source.as_deref()) {
-        (ReferenceKind::Pr, _) => ("PR", theme::ACCENT),
+        (ReferenceKind::Pr, _) => ("PR", theme::ACCENT_TEXT),
         (ReferenceKind::Session, _) => ("chat", theme::IRIS),
         (ReferenceKind::Url, Some("jira")) => ("jira", theme::DONE),
-        (ReferenceKind::Url, Some("slack")) => ("slack", theme::PINE),
+        (ReferenceKind::Url, Some("slack")) => ("slack", theme::WAITING),
         (ReferenceKind::Url, Some("meeting")) => ("cal", theme::WORKING),
         (ReferenceKind::Url, Some("doc")) => ("doc", theme::LINK),
         (ReferenceKind::Url, _) => ("web", theme::INFO),
@@ -1132,7 +1132,7 @@ fn source_panel(s: &State, source: &SourceView) -> El {
         ("Source note", "Reading source note…")
     };
     let mut body = match &source.result {
-        None => label(loading),
+        None => label(loading).role("status"),
         Some(Err(error)) => warning(error),
         Some(Ok(note)) => {
             let content = if let Some(context) = &note.inbox {
@@ -1202,10 +1202,11 @@ fn source_panel(s: &State, source: &SourceView) -> El {
                     .disabled(s.today.editing.is_some() || s.today.worker.is_none())
                 }))
                 .child(
-                    button("today-source-back", "Back to triage", |s, tx| {
+                    chrome_button("today-source-back", "Back to triage", false, |s, tx| {
                         s.today.close_source(tx)
                     })
-                    .press_on_return(),
+                    .press_on_return()
+                    .shortcut_hint("Escape"),
                 ),
         )
         .child(scroll("today-source-scroll", body))
@@ -1234,7 +1235,11 @@ fn inbox_excerpt(context: &today::InboxContext) -> El {
                     text(number.to_string())
                         .w(30.0)
                         .font(font(11.0, 550.0).mono())
-                        .color(color(if focus { theme::ACCENT } else { theme::MUTED })),
+                        .color(color(if focus {
+                            theme::ACCENT_TEXT
+                        } else {
+                            theme::MUTED
+                        })),
                 )
                 .child(
                     text(line)
@@ -1258,6 +1263,11 @@ fn triage_item(s: &State, item: &Item) -> El {
     let id = item.id.clone();
     let expanded = s.today.selected.as_ref() == Some(&id);
     let key = format!("triage/{id}");
+    let accessible_title = if item.reason.is_empty() {
+        item.title.clone()
+    } else {
+        format!("{}, {}", item.title, item.reason)
+    };
     let title = text(&item.title)
         .key(format!("{key}/title"))
         .grow(1.0)
@@ -1278,7 +1288,7 @@ fn triage_item(s: &State, item: &Item) -> El {
         .hover(color(theme::CHROME))
         .focus_ring(1.0, -1.0, color(theme::LINK))
         .role("button")
-        .label(&item.title)
+        .label(accessible_title)
         .expanded(expanded)
         .key(&key)
         .focusable(true)
@@ -1293,7 +1303,7 @@ fn triage_item(s: &State, item: &Item) -> El {
                 .w(46.0)
                 .font(font(10.5, 570.0).mono())
                 .color(color(match item.tag.as_str() {
-                    "mine" => theme::ACCENT,
+                    "mine" => theme::ACCENT_TEXT,
                     "waiting" => theme::WORKING,
                     _ => theme::MUTED,
                 })),
@@ -1301,12 +1311,13 @@ fn triage_item(s: &State, item: &Item) -> El {
         .child(if expanded {
             title.wrap()
         } else {
-            title.truncate()
+            title.truncate().help_when_truncated(&item.title)
         });
     if saving {
         head = head.child(
             label("Saving…")
                 .font(font(11.0, 500.0))
+                .color(color(theme::WORKING))
                 .key(format!("{key}/saving"))
                 .role("status"),
         );
@@ -1316,9 +1327,10 @@ fn triage_item(s: &State, item: &Item) -> El {
                 .font(font(11.5, 500.0))
                 .max_w(112.0)
                 .truncate()
+                .help_when_truncated(&item.reason)
                 .color(color(
                     if item.reason == "Due today" || item.reason.starts_with("Overdue") {
-                        theme::BLOCKED
+                        theme::ERROR_TEXT
                     } else if item.reason.starts_with("Due") {
                         theme::WORKING
                     } else if item.reason == "New" {
@@ -1391,6 +1403,7 @@ fn triage_item(s: &State, item: &Item) -> El {
                     },
                 )
                 .h(22.0)
+                .press_on_return()
                 .help("Read this line in its original inbox context")
                 .disabled(s.today.worker.is_none()),
             );
@@ -1482,7 +1495,7 @@ fn triage_item(s: &State, item: &Item) -> El {
                 .children(refs(s, &key, &item.refs)),
         );
     }
-    if saving { card.opacity(0.58) } else { card }
+    card
 }
 
 fn item_updates(key: &str, updates: &[today::NoteUpdate]) -> El {
@@ -1524,6 +1537,7 @@ fn item_updates(key: &str, updates: &[today::NoteUpdate]) -> El {
                 _ => return false,
             };
             tx.scroll_page(&key, amount);
+            tx.live_only();
             true
         })
         .child(details)
