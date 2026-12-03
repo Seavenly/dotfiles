@@ -159,6 +159,7 @@ Use `--current` for the current component board, with these capture names.
 | `entry-removal.png` | Saved Review entry actions `agent-review-removal.png` |
 | `triage.png` | Today `today-keyboard-focused-item.png` |
 | `latest-update.png` | Today `today-update-preview-125.png` |
+| `recent-actions.png` | Today `today-recent-actions.png` |
 | `inbox-source.png` | Today `today-source-line-125.png` |
 | `saving.png` | Today with inbox writes `today-inbox-saving.png` |
 | `today-complete.png` | Today with later inbox arrivals `today-finished-inbox-backlog-125.png` |

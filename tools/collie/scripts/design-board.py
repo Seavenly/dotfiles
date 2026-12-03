@@ -80,6 +80,7 @@ CURRENT = [
     ("Today", None, [
         ("triage.png", "Expanded item and focus", "The accent edge marks the expanded item, while the outline marks the next keyboard target. The actions come before scrollable history.", "552:346:13:441"),
         ("latest-update.png", "Latest inbox update", "The selected item shows its latest update and the count. The full history opens from the same row.", "460:416:0:224"),
+        ("recent-actions.png", "Undo a specific triage decision", "The outline identifies the decision. The footer shows that Return undoes it, and Escape closes recent actions.", "560:395:4:440"),
         ("inbox-source.png", "Exact source line", "The source starts at the cited line number even when the raw note wraps. Page Down moves the source pane.", "460:154:0:49"),
         ("saving.png", "Pending inbox write", "Saving stays beside the item while its title and actions remain readable.", "552:196:13:440"),
         ("today-complete.png", "A completed triage list", "Later arrivals stay in the inbox. The completion message shows how many remain.", "460:120:0:218"),
@@ -280,6 +281,7 @@ def capture_current(binary, destination):
         ("today", ".", {}, {
             "triage.png": "today-keyboard-focused-item.png",
             "latest-update.png": "today-update-preview-125.png",
+            "recent-actions.png": "today-recent-actions.png",
             "inbox-source.png": "today-source-line-125.png",
             "today-complete.png": "today-finished-inbox-backlog-125.png",
         }),
