@@ -7,7 +7,7 @@ use tokio::sync::oneshot;
 
 use crate::{
     State, theme,
-    ui::{button, color, divider, font, label, terminal_for},
+    ui::{chrome_button, color, divider, font, label, primary_button, terminal_for},
 };
 
 const FIELD: &str = "rename-value";
@@ -267,15 +267,18 @@ pub(crate) fn view(s: &State) -> Option<El> {
     } else {
         actions
             .children(editor.subject.allows_default().then(|| {
-                button("rename-default", "Use default", |s, tx| {
+                chrome_button("rename-default", "Use default", false, |s, tx| {
                     if let Some(editor) = &mut s.command.rename {
                         editor.value.replace_text("");
                     }
                     save(s, tx);
                 })
+                .press_on_return()
             }))
-            .child(button("rename-cancel", "Cancel", |s, _| close(s)))
-            .child(button("rename-save", "Save", save).fill(color(theme::SELECTED)))
+            .child(
+                chrome_button("rename-cancel", "Cancel", false, |s, _| close(s)).press_on_return(),
+            )
+            .child(primary_button("rename-save", "Save", save))
     };
     let dialog = col()
         .key("rename-dialog")

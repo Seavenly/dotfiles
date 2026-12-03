@@ -18,7 +18,7 @@ use tokio::sync::oneshot::{self, error::TryRecvError};
 use super::{Catalog, CommandView, finder, inspector};
 use crate::{
     State, theme,
-    ui::{button, chrome_button, color, divider, font, label},
+    ui::{chrome_button, color, divider, font, label},
 };
 
 const INPUT: &str = "repo-picker-input";
@@ -559,9 +559,10 @@ fn candidate_row(s: &State, item: &Candidate, active: bool) -> El {
         .iter()
         .any(|path| path == &item.path);
     let pin_path = item.path.clone();
-    let pin = button(
+    let pin = chrome_button(
         &format!("repo-picker-pin/{pin_path}"),
         if pinned { "Unpin" } else { "Pin" },
+        pinned,
         move |s, tx| toggle_pin(s, &pin_path, tx),
     )
     .press_on_return()
@@ -570,13 +571,9 @@ fn candidate_row(s: &State, item: &Candidate, active: bool) -> El {
         if pinned { "Unpin" } else { "Pin" },
         item.name()
     ))
+    .checked(pinned)
     .h(25.0)
-    .px(7.0)
-    .fill(color(if pinned {
-        crate::theme::SELECTED
-    } else {
-        crate::theme::FIELD
-    }));
+    .px(7.0);
     let detail = if item.target.is_some() {
         "Open space"
     } else if item.typed {
@@ -679,7 +676,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         .child(el().grow(1.0));
     if repos.worker.is_some() {
         controls = controls.child(
-            button("repo-picker-refresh", "Rescan", |s, _| {
+            chrome_button("repo-picker-refresh", "Rescan", false, |s, _| {
                 s.command.repositories.request(true)
             })
             .press_on_return()

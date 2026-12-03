@@ -8,8 +8,7 @@ use super::repositories;
 use crate::{
     State, theme,
     ui::{
-        button, chrome_button, color, divider, font, form_field, label, primary_button,
-        with_availability,
+        chrome_button, color, divider, font, form_field, label, primary_button, with_availability,
     },
 };
 
@@ -199,12 +198,18 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
             existing.as_deref().unwrap_or("Existing space")
         };
         choices = choices.child(el().grow(1.0)).child(
-            button("launch-destination", destination, |s, _| {
-                if !s.launch.pending {
-                    s.launch.new_session = !s.launch.new_session;
-                }
-            })
+            chrome_button(
+                "launch-destination",
+                destination,
+                draft.new_session,
+                |s, _| {
+                    if !s.launch.pending {
+                        s.launch.new_session = !s.launch.new_session;
+                    }
+                },
+            )
             .press_on_return()
+            .checked(draft.new_session)
             .disabled(draft.pending)
             .max_w(225.0)
             .help("Switch between a tab in the existing space and a new space"),
@@ -242,9 +247,10 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
         .child(label("Working directory on Rex"))
         .child(
             row().gap(8.0).items_center().child(cwd).child(
-                button(
+                chrome_button(
                     "launch-choose-repo",
                     "Choose repo…",
+                    false,
                     repositories::for_launch,
                 )
                 .press_on_return()
@@ -382,9 +388,10 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
         if let Some(url) = draft.review.as_deref().and_then(collie::review::pull_url) {
             problem = problem.child(
                 row().child(
-                    button(
+                    chrome_button(
                         "launch-open-review-github",
                         "Open PR on GitHub",
+                        false,
                         move |s, tx| {
                             if let Err(error) = tx.open_url(&url) {
                                 s.launch.show_error(error.to_string(), tx);
