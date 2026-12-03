@@ -13,6 +13,8 @@ Collie is a keyboard-first workspace for following agents and doing the work aro
 
 Use 4–6 logical points between adjacent controls, 8–12 for panel insets and related content, and 14–16 for dialog padding. A quiet toolbar control is normally 24–28 points high. A form's main action is 30 points high. Use rounded 4–6 point control corners and 8-point search dialogs. Keep footer metadata at 11–12 points and main content at 13–14 unless the surface has its own reading scale. Treat these as starting dimensions and check fitted layouts around long titles, selected rows, and failure copy.
 
+A Rune proof at `9d893ab` compared Inter and Geist with the same sizes, weights, palette, and monospace slot. The Finder prompt occupied less width in Geist at 125% scale. The long Today title wrapped on the same word, and both typefaces fit the report-linked Review header. Keep Inter for the live interface while evaluating the specimens.
+
 ## Actions
 
 | Kind | Treatment | Examples |
