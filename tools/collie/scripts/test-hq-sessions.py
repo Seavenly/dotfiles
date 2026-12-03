@@ -288,7 +288,8 @@ if provider == "claude" and sys.argv[1:] == ["agents", "--json"]:
     raise SystemExit(0)
 result = pathlib.Path(os.environ["HQ_PROOF_DIR"]) / f"{provider}-{os.getpid()}.json"
 pending = result.with_suffix(".pending")
-pending.write_text(json.dumps({"argv":sys.argv[1:], "cwd":os.getcwd(), "config":config}))
+pending.write_text(json.dumps({"argv":sys.argv[1:], "cwd":os.getcwd(), "config":config,
+                               "launch":os.environ.get("COLLIE_HQ_LAUNCH")}))
 pending.replace(result)
 if sys.argv[1] not in ("--resume", "resume"):
     if provider == "claude":
@@ -1564,21 +1565,31 @@ Should I start a canary after review?
             env=dict(env, REX_SESSION=first["session"], REX_BLOCK=first["block"]), text=True).strip()
         with sqlite3.connect(root / "hq" / "attention.sqlite3") as db:
             db.execute("UPDATE agent_sessions SET launch_stamp = NULL WHERE id = ?", (agent["id"],))
+            # A reply the user hasn't read yet.
+            db.execute("""INSERT INTO agent_activity (agent, phase, revision, changed_at)
+                          VALUES (?, 'done', 1, 0) ON CONFLICT(agent) DO UPDATE SET phase = 'done'""",
+                       (agent["id"],))
         assert next(row for row in attention()["agents"] if row["id"] == agent["id"])["outdated"]
 
         before = set(root.glob(f"{provider}-*.json"))
         restarted = request(f"/v1/agents/{agent['id']}/restart", post=True)
         assert restarted["session"] == session and restarted["block"] != first["block"], restarted
         record = json.loads(next(iter(eventually(lambda: set(root.glob(f"{provider}-*.json")) - before))).read_text())
-        assert record["argv"][1] == conversation, record
+        assert record["argv"][1] == conversation and record["launch"], record
         try:
             os.kill(old_pid, 0)
         except ProcessLookupError:
             pass
         else:
             raise AssertionError(f"{provider}'s old process outlived its restart")
+        # The provider reports its resume as it starts, as Claude and Codex do.
+        subprocess.run(host + [f"{provider}-hook"], text=True, stdout=subprocess.DEVNULL, check=True,
+                       input=json.dumps(dict(payload, source="resume")),
+                       env=dict(env, REX_SESSION=restarted["session"], REX_BLOCK=restarted["block"],
+                                COLLIE_HQ_LAUNCH=record["launch"]))
         after = next(row for row in attention()["agents"] if row["id"] == agent["id"])
         assert after["archived_at"] is None and not after["outdated"], after
+        assert after["phase"] == "done", f"{provider} lost its unread reply in the restart: {after['phase']}"
         assert (after["session"], after["block"]) == (restarted["session"], restarted["block"])
         snapshot = attention()
         assert {"key": pull, "agent": agent["id"]} in snapshot["review_links"], snapshot["review_links"]
@@ -1598,7 +1609,7 @@ Should I start a canary after review?
         else:
             raise AssertionError(f"{provider} restarted in the middle of a turn")
         rpc("session.destroy", address)
-    print("PASS Claude and Codex restart in place between turns, keeping their PRs and questions")
+    print("PASS Claude and Codex restart in place between turns, keeping their PRs, questions and unread reply")
 
     for provider in ("claude", "codex"):
         title = f"Reused {provider} terminal"

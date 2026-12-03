@@ -228,12 +228,15 @@ def finished(db, provider, conversation, address, interrupted=False, turn=None, 
     return finished_agent["revision"]
 
 
-def reset(db, provider, conversation):
+def reset(db, provider, conversation, *, keep_done=False):
+    """A provider process started: no turn of the conversation runs. A resumed conversation keeps
+    a reply that hasn't been seen yet, such as one before a restart."""
     db.execute("""
-        UPDATE agent_activity SET phase = 'idle', turn = NULL, revision = revision + 1, changed_at = ?
+        UPDATE agent_activity SET phase = CASE WHEN ? AND phase = 'done' THEN 'done' ELSE 'idle' END,
+            turn = NULL, revision = revision + 1, changed_at = ?
         WHERE agent = (SELECT id FROM agent_sessions WHERE provider = ? AND agent_id = ?)
-          AND (phase != 'idle' OR turn IS NOT NULL)
-    """, (int(time.time()), provider, conversation))
+          AND (phase NOT IN ('idle', CASE WHEN ? THEN 'done' END) OR turn IS NOT NULL)
+    """, (keep_done, int(time.time()), provider, conversation, keep_done))
 
 
 def mark_seen(db, agent, revision):

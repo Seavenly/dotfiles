@@ -963,7 +963,7 @@ def register_agent(db, provider, payload, background_viewer=False):
         hq_task_attention.adopt(db, address, agent)
     hq_task_attention.register_pending_questions(db, address, agent, provider, agent_id)
 
-    hq_activity.reset(db, provider, agent_id)
+    hq_activity.reset(db, provider, agent_id, keep_done=payload.get("source") == "resume")
     if review_pr is not None:
         db.execute("""
             INSERT OR IGNORE INTO review_links (pr, agent)
