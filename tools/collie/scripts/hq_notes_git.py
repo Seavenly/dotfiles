@@ -74,7 +74,8 @@ def checkout(root):
         parent = read(root, "rev-parse", "--verify", "HEAD")
     except ValueError as error:
         raise ValueError("The notes checkout needs a Git branch with an existing commit.") from error
-    if Path(top).resolve() != root or not branch.startswith("refs/heads/") or not REVISION.fullmatch(parent):
+    # Compare real folders: a notes path through a link, such as /tmp on macOS, is the same root.
+    if Path(top).resolve() != Path(root).resolve() or not branch.startswith("refs/heads/") or not REVISION.fullmatch(parent):
         raise ValueError("Use the root of a Git branch as the notes directory.")
     return branch, parent
 

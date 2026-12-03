@@ -1227,6 +1227,19 @@ def agent_rows(entries):
     return list(rows.values())
 
 
+def same_folder(first, second):
+    """Whether two paths name one folder, however each is spelled: a registry can record a
+    worktree through a symbolic link, such as macOS's /tmp for /private/tmp."""
+    if not isinstance(first, str) or not isinstance(second, str):
+        return False
+    if first == second:
+        return True
+    try:
+        return Path(first).resolve() == Path(second).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def local_range_session(raw):
     if not isinstance(raw, str) or len(raw) > 500 or not raw.isprintable():
         return None
@@ -1620,7 +1633,8 @@ class Review:
                 if row["kind"] == "manifest":
                     argv = ["--manifest", row["manifest"]]
                 elif any(entry.get("kind") == "manifest"
-                         and tuple(entry.get(field) for field in ("worktree", "base", "branch")) == key
+                         and (same_folder(entry.get("worktree"), key[0]),
+                              entry.get("base"), entry.get("branch")) == (True, *key[1:])
                          for entry in entries):
                     raise ValueError("A pipeline review shares this worktree and branch range. Remove its projection first.")
                 command = "rm"
