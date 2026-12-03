@@ -697,6 +697,7 @@ pub(crate) fn setting(s: &State) -> rune::El {
     crate::ui::chrome_button("usage-journal", "Journal", enabled, move |s, _| {
         CommandView::save_usage_journal(s, !enabled);
     })
+    .press_on_return()
     .checked(enabled)
     .help("Record workspace focus, agent waits, and shortcut usage in this profile's local journal")
 }

@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     State, theme,
-    ui::{button, color, font, label},
+    ui::{color, font, label},
 };
 
 // The hint appears after a short pause and stays until a key completes or
@@ -742,14 +742,16 @@ pub(crate) fn hint(s: &State, width: f32) -> Option<El> {
 
 pub(super) fn setting(s: &State) -> El {
     let enabled = s.command.preferences.terminal_leader;
-    button(
+    crate::ui::chrome_button(
         "terminal-prefix-toggle",
         if enabled { "Ctrl-A prefix on" } else { "Ctrl-A prefix off" },
+        enabled,
         move |s, _| {
             cancel(s);
             CommandView::change(s, move |prefs| prefs.terminal_leader = !enabled);
         },
     )
     .press_on_return()
+    .checked(enabled)
     .help("Use Ctrl-A as a shortcut prefix inside a Rex terminal. Press Ctrl-A twice to send it to the terminal.")
 }

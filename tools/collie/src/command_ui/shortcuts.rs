@@ -1,9 +1,9 @@
-use rune::{Color, Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
+use rune::{Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input};
 
 use super::navigation::{ALT, PRIMARY};
 use crate::{
     State, theme,
-    ui::{button, chrome_button, color, divider, font, label},
+    ui::{chrome_button, color, divider, font, label, search_overlay},
 };
 
 const INPUT: &str = "shortcut-filter";
@@ -684,7 +684,7 @@ impl Shortcut {
             .child(
                 text(crate::ui::keycap(&self.keys).into_owned())
                     .font(font(11.0, 550.0).mono())
-                    .color(color(theme::ACCENT)),
+                    .color(color(theme::PROSE)),
             )
     }
 }
@@ -783,12 +783,15 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
                 .on_input_key(page),
         );
     if !dialog.query.text.is_empty() {
-        filter_row = filter_row.child(button("clear-shortcut-filter", "Clear", |s, tx| {
-            if let Some(dialog) = &mut s.command.shortcuts {
-                dialog.query = TextEdit::new("");
-                tx.focus(INPUT, false);
-            }
-        }));
+        filter_row = filter_row.child(
+            chrome_button("clear-shortcut-filter", "Clear", false, |s, tx| {
+                if let Some(dialog) = &mut s.command.shortcuts {
+                    dialog.query = TextEdit::new("");
+                    tx.focus(INPUT, false);
+                }
+            })
+            .press_on_return(),
+        );
     }
     filter_row = filter_row.child(super::ui_scale::controls(s));
     let title = text("Keyboard shortcuts")
@@ -797,7 +800,7 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
         .grow(1.0)
         .min_w(0.0)
         .truncate();
-    let close = button("close-shortcuts", "Close", toggle).press_on_return();
+    let close = chrome_button("close-shortcuts", "Close", false, toggle).press_on_return();
     let settings = row()
         .gap(8.0)
         .items_center()
@@ -826,38 +829,31 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
         heading.child(settings).child(close)
     };
     Some(
-        col()
-            .key("shortcuts-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.54))
-            .pt(76.0)
-            .px(12.0)
-            .items_center()
-            .child(
-                col()
-                    .key("shortcuts-dialog")
-                    .w_full()
-                    .max_w(568.0)
-                    .role("dialog")
-                    .label("Keyboard shortcuts")
-                    .modal_tx(true, toggle)
-                    .radius(10.0)
-                    .border(1.0, color(theme::BORDER))
-                    .fill(color(theme::CHROME))
-                    .child(heading)
-                    .child(divider())
-                    .child(filter_row)
-                    .child(divider())
-                    .child(
-                        col()
-                            .key(RESULTS)
-                            .w_full()
-                            .h(results_height.clamp(72.0, max_results))
-                            .scroll(ScrollSpec {
-                                stick_bottom: false,
-                            })
-                            .child(contents),
-                    ),
-            ),
+        search_overlay("shortcuts-overlay", height).px(12.0).child(
+            col()
+                .key("shortcuts-dialog")
+                .w_full()
+                .max_w(568.0)
+                .role("dialog")
+                .label("Keyboard shortcuts")
+                .modal_tx(true, toggle)
+                .radius(8.0)
+                .border(1.0, color(theme::BORDER))
+                .fill(color(theme::CHROME))
+                .child(heading)
+                .child(divider())
+                .child(filter_row)
+                .child(divider())
+                .child(
+                    col()
+                        .key(RESULTS)
+                        .w_full()
+                        .h(results_height.clamp(72.0, max_results))
+                        .scroll(ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .child(contents),
+                ),
+        ),
     )
 }
