@@ -2497,6 +2497,15 @@ fn prove_report_browser_chain(
         replace_query(rt, "results");
         rt.key(Key::Down.into());
         step(rt);
+        let tree = rt.accessibility_json();
+        let outline = crate::proof::accessibility_node(&tree, "report-outline-query")
+            .context("The report outline should expose its focused search field")?;
+        ensure!(
+            outline["controls"] == serde_json::json!(["report-outline-sections"])
+                && outline["activeDescendant"] == "report-outline-heading/17"
+                && crate::proof::focused(rt, "report-outline-query"),
+            "The report outline should expose the exact highlighted heading to assistive technology"
+        );
         let viewport = rt.window_viewport();
         crate::proof::laptop_scale(rt, true);
         crate::proof::visible_controls(
@@ -2764,6 +2773,12 @@ fn prove_report_browser_chain(
                 ],
             )
             .context("All report controls should remain visible at 125%")?;
+            let tree = rt.accessibility_json();
+            let back = crate::proof::accessibility_node(&tree, "browser-back")
+                .context("Page history should expose a Back action")?;
+            let patch = crate::proof::accessibility_node(&tree, "show-terminal")
+                .context("Report view should expose a return to the patch")?;
+            ensure!(back["shortcut"].is_null() && patch["shortcut"] == "Command-[ or Escape");
             ensure!(
                 rt.presented("local-html-surface")
                     .is_some_and(|(rect, _)| rect[3] > 90.0)

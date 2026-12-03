@@ -1285,15 +1285,17 @@ pub(super) fn view(s: &State) -> El {
             ));
     }
     if can_go_back(view) {
-        controls = controls.child(
-            toolbar_action("browser-back", "‹", go_back)
-                .label("Back")
-                .help("Go back one page")
-                .shortcut_hint("Command-[")
-                .h(28.0)
-                .px(4.0)
-                .w(31.0),
-        );
+        let back = toolbar_action("browser-back", "‹", go_back)
+            .label("Back")
+            .help("Go back one page")
+            .h(28.0)
+            .px(4.0)
+            .w(31.0);
+        controls = controls.child(if view.in_review() {
+            back
+        } else {
+            back.shortcut_hint("Command-[")
+        });
     } else if native::showing_subpage() {
         controls = controls.child(toolbar_action("report-overview", "Overview", |s, _| {
             native::show_overview();

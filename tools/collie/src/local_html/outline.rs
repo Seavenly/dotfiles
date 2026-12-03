@@ -300,10 +300,12 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub(super) fn view(outline: &Outline) -> El {
-    let query = text_input(&outline.query, font(12.0, 500.0))
+    let entries: Rc<[usize]> = outline.matches().map(|(index, _)| index).collect();
+    let mut query = text_input(&outline.query, font(12.0, 500.0))
         .key(INPUT)
         .role("searchbox")
         .label("Find a report section")
+        .controls(LIST)
         .single_line()
         .grow(1.0)
         .min_w(0.0)
@@ -319,6 +321,10 @@ pub(super) fn view(outline: &Outline) -> El {
             }
         })
         .on_input_key(key);
+    let active = outline.selected.min(entries.len().saturating_sub(1));
+    if let (Some(sections), Some(&index)) = (&outline.sections, entries.get(active)) {
+        query = query.active_descendant(sections[index].heading.key());
+    }
     let header = row()
         .h(33.0)
         .px(8.0)
@@ -337,6 +343,8 @@ pub(super) fn view(outline: &Outline) -> El {
         );
     let list = col()
         .key(LIST)
+        .role("listbox")
+        .label("Matching report sections")
         .min_h(0.0)
         .max_h(LIST_HEIGHT)
         .w_full()
@@ -345,10 +353,8 @@ pub(super) fn view(outline: &Outline) -> El {
         })
         .px(7.0)
         .pb(4.0);
-    let entries: Rc<[usize]> = outline.matches().map(|(index, _)| index).collect();
     let contents = if let Some(sections) = outline.sections.as_ref().filter(|_| !entries.is_empty())
     {
-        let selected = outline.selected;
         let sections = Rc::clone(sections);
         let row_keys = (Rc::clone(&sections), Rc::clone(&entries));
         list.child(
@@ -369,10 +375,11 @@ pub(super) fn view(outline: &Outline) -> El {
                             jump(s, index, tx)
                         })
                         .press_on_return()
+                        .role("option")
                         .label(label)
                         .help_when_truncated(&section.caption)
-                        .focus_selected(row == selected)
-                        .fill(color(if row == selected {
+                        .focus_selected(row == active)
+                        .fill(color(if row == active {
                             theme::SELECTED
                         } else {
                             theme::PANEL
