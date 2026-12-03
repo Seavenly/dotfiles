@@ -191,9 +191,9 @@ impl Kind {
     fn tone(self) -> theme::Role {
         match self {
             Self::Note | Self::Question => theme::LINK,
-            Self::Issue => theme::BLOCKED,
+            Self::Issue => theme::ERROR_TEXT,
             Self::Suggestion => theme::WORKING,
-            Self::Nit => theme::MUTED,
+            Self::Nit => theme::PROSE,
         }
     }
 }

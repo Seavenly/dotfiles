@@ -8317,6 +8317,28 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
         rt.key(Key::Home.into());
         step(rt);
         ensure!(rt.find("review-draft-jump/0").is_some());
+        let nodes = rt.elements();
+        let row = nodes
+            .iter()
+            .find(|node| node.key.as_deref() == Some("review-draft-row/0"))
+            .context("The selected draft row")?;
+        let heading = nodes
+            .iter()
+            .find(|node| {
+                node.path.starts_with(&row.path)
+                    && node
+                        .text
+                        .as_deref()
+                        .is_some_and(|title| title.starts_with("Issue · "))
+            })
+            .context("Missing selected issue heading")?;
+        let ink = heading.text_color.context("Issue heading ink")?.luminance();
+        let surface = row.fill.luminance();
+        let contrast = (ink.max(surface) + 0.05) / (ink.min(surface) + 0.05);
+        ensure!(
+            contrast >= 4.5,
+            "Selected issue heading has {contrast:.2}:1 contrast"
+        );
         rt.key(Key::End.into());
         step(rt);
         ensure!(rt.find("review-draft-jump/1").is_some());

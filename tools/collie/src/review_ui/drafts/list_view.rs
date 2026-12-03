@@ -676,10 +676,17 @@ fn entry(
                         .wrap(),
                 )
                 .children(if library_view {
-                    Some(label(library::context(&note.anchor)).wrap())
+                    Some(
+                        label(library::context(&note.anchor))
+                            .color(color(theme::PROSE))
+                            .wrap(),
+                    )
                 } else {
-                    (!current_source(s, &note.anchor))
-                        .then(|| label(earlier_source(&note.anchor)).wrap())
+                    (!current_source(s, &note.anchor)).then(|| {
+                        label(earlier_source(&note.anchor))
+                            .color(color(theme::PROSE))
+                            .wrap()
+                    })
                 })
                 .children(marked.then(|| label("In message").color(color(theme::LINK)))),
         )
@@ -692,6 +699,7 @@ fn entry(
         .children(destination.map(|name| {
             label(name)
                 .key(format!("review-draft-destination/{index}"))
+                .color(color(theme::PROSE))
                 .wrap()
         }))
 }
