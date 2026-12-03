@@ -4,6 +4,8 @@ use std::cell::Cell;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+pub const DIFF_INLINE_OPACITY: f32 = 0.28;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Theme {
@@ -123,7 +125,7 @@ palette! {
     SUBTLE: Subtle = ["#908caa", "#829894", "#a18d82"];
     WAITING: Waiting = ["#97c5d3", "#a0c9dc", "#a7c0bb"];
     DIFF_ADDED: DiffAdded = ["#203638", "#21352e", "#2c392c"];
-    DIFF_ADDED_FOCUS: DiffAddedFocus = ["#315758", "#335549", "#415940"];
+    DIFF_ADDED_FOCUS: DiffAddedFocus = ["#263f40", "#2b4338", "#31452d"];
     DIFF_ADDED_INLINE: DiffAddedInline = ["#426f65", "#497460", "#586d4c"];
     DIFF_REMOVED: DiffRemoved = ["#3c293f", "#37282d", "#432e32"];
     DIFF_REMOVED_FOCUS: DiffRemovedFocus = ["#593a54", "#573946", "#613d40"];
@@ -194,5 +196,26 @@ mod tests {
         }
         check(ERROR_TEXT, ERROR_PANEL, 4.5);
         check(PROSE, ERROR_PANEL, 4.5);
+    }
+
+    #[test]
+    fn diff_syntax_is_legible_over_a_highlighted_inline_change() {
+        let opacity = f64::from(DIFF_INLINE_OPACITY);
+        for theme in [Theme::Moon, Theme::Graphite, Theme::Warm] {
+            for (row, inline) in [
+                (DIFF_ADDED_FOCUS, DIFF_ADDED_INLINE),
+                (DIFF_REMOVED_FOCUS, DIFF_REMOVED_INLINE),
+            ] {
+                let background = luminance(row.in_theme(theme)) * (1.0 - opacity)
+                    + luminance(inline.in_theme(theme)) * opacity;
+                for ink in [TEXT, PROSE, DONE, WORKING, LINK, INFO] {
+                    let ratio = (luminance(ink.in_theme(theme)) + 0.05) / (background + 0.05);
+                    assert!(
+                        ratio >= 4.5,
+                        "{theme:?}: {ink:?} above {inline:?} is {ratio:.2}:1"
+                    );
+                }
+            }
+        }
     }
 }

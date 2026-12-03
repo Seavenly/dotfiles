@@ -38,7 +38,7 @@ struct Token {
 impl Token {
     fn span(self) -> Span {
         let ink = match self.ink {
-            Ink::Comment => theme::MUTED,
+            Ink::Comment => theme::PROSE,
             Ink::String => theme::DONE,
             Ink::Literal => theme::WORKING,
             Ink::Keyword => theme::LINK,

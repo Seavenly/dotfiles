@@ -75,7 +75,7 @@ fn line_number(number: Option<u32>, address: LineAddress, height: f32) -> El {
         gutter.hover(color(theme::SELECTED)).child(
             text(number.to_string())
                 .font(crate::ui::mono())
-                .color(color(theme::MUTED)),
+                .color(color(theme::PROSE)),
         ),
     )
 }
@@ -142,7 +142,10 @@ fn line_content(
             Kind::Added => theme::DIFF_ADDED_INLINE,
             _ => theme::DIFF_REMOVED_INLINE,
         };
-        spans.push(Span::new(change.start, change.end.min(end)).bg(color(tint), 0.5));
+        spans.push(
+            Span::new(change.start, change.end.min(end))
+                .bg(color(tint), theme::DIFF_INLINE_OPACITY),
+        );
     }
     let text = text.spans(spans).text_highlights(quote);
     match fit {
@@ -272,6 +275,12 @@ fn line_background(kind: Kind, highlight: bool) -> theme::Role {
     }
 }
 
+fn line_focus_indicator() -> El {
+    el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+        .w(2.0)
+        .fill(color(theme::LINK))
+}
+
 fn sign(kind: Kind) -> &'static str {
     match kind {
         Kind::Added => "+",
@@ -300,30 +309,29 @@ fn split_cell(
         return base.fill(color(theme::PANEL));
     };
     let line = &file.lines[index];
-    base.fill(color(line_background(
-        line.kind,
-        r.file == address.index() && r.highlight == Some(index),
-    )))
-    .child(line_number(
-        old_new(line, old),
-        address.line(index, old),
-        line_height(r),
-    ))
-    .child(
-        text(sign(line.kind))
-            .font(crate::ui::mono())
-            .color(color(theme::MUTED))
-            .w(LINE_SIGN_WIDTH),
-    )
-    .child(code_cell(
-        line,
-        fit(r),
-        r.syntax.spans((r.patch_revision, address.index()), index),
-        r.code_quote.paint(address.index(), line, old, false),
-        code_text_key(r, address.index(), index, old),
-        None,
-    ))
-    .children(marks.into_iter().flatten())
+    let highlighted = r.file == address.index() && r.highlight == Some(index);
+    base.fill(color(line_background(line.kind, highlighted)))
+        .children(highlighted.then(line_focus_indicator))
+        .child(line_number(
+            old_new(line, old),
+            address.line(index, old),
+            line_height(r),
+        ))
+        .child(
+            text(sign(line.kind))
+                .font(crate::ui::mono())
+                .color(color(theme::PROSE))
+                .w(LINE_SIGN_WIDTH),
+        )
+        .child(code_cell(
+            line,
+            fit(r),
+            r.syntax.spans((r.patch_revision, address.index()), index),
+            r.code_quote.paint(address.index(), line, old, false),
+            code_text_key(r, address.index(), index, old),
+            None,
+        ))
+        .children(marks.into_iter().flatten())
 }
 
 struct Decorations {
@@ -448,16 +456,15 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
         index
     };
     let line = &file.lines[i];
+    let highlighted = r.file == file_index && r.highlight == Some(i);
     let base = row()
         .w_full()
         .min_h(line_height(r))
         .items_start()
         .py(if r.compact_patch { 1.0 } else { 2.0 })
         .px(LINE_PADDING)
-        .fill(color(line_background(
-            line.kind,
-            r.file == file_index && r.highlight == Some(i),
-        )));
+        .fill(color(line_background(line.kind, highlighted)))
+        .children(highlighted.then(line_focus_indicator));
     if matches!(line.kind, Kind::Hunk | Kind::Note) {
         let base = if line.kind == Kind::Hunk {
             address.bind_hunk(i, base)
@@ -496,7 +503,7 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
             .child(
                 text(sign(line.kind))
                     .font(crate::ui::mono())
-                    .color(color(theme::MUTED))
+                    .color(color(theme::PROSE))
                     .w(LINE_SIGN_WIDTH),
             )
             .child(code_cell(
@@ -736,7 +743,7 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &De
     let gutter = |number: Option<u32>| {
         text(number.map_or_else(String::new, |line| line.to_string()))
             .font(crate::ui::mono())
-            .color(color(theme::MUTED))
+            .color(color(theme::PROSE))
             .w(LINE_NUMBER_WIDTH)
     };
     let cell = |split: bool| {
@@ -749,7 +756,8 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &De
                 theme::SELECTED
             } else {
                 theme::FIELD
-            }));
+            }))
+            .children(highlighted.then(line_focus_indicator));
         if split {
             cell.w(0.0).min_w(0.0).grow(1.0)
         } else {
