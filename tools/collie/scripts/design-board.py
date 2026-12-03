@@ -107,7 +107,9 @@ CURRENT = [
 ROLES = (
     "CANVAS", "PANEL", "CHROME", "FIELD", "BORDER", "OPTION_HOVER", "SELECTED",
     "TEXT", "PROSE", "MUTED", "QUIET", "ACCENT", "LINK", "PANE_EDGE", "PANE_FOCUS",
-    "WORKING", "BLOCKED", "DONE", "DIFF_ADDED", "DIFF_REMOVED",
+    "PRIMARY", "PRIMARY_HOVER", "DANGER", "DANGER_HOVER", "ERROR_PANEL", "ERROR_TEXT",
+    "WORKING", "BLOCKED", "DONE", "DIFF_ADDED", "DIFF_ADDED_FOCUS", "DIFF_ADDED_INLINE",
+    "DIFF_REMOVED", "DIFF_REMOVED_FOCUS", "DIFF_REMOVED_INLINE",
 )
 
 
@@ -387,7 +389,8 @@ def render_themes(captures, theme_source, revision):
                               f"The same pending agent approval in {title}")
             command = f'<details class="theme-approval"><summary>Command approval</summary>{command}</details>'
         tokens = swatches(palette_values(theme_source, index),
-                          ("CANVAS", "PANEL", "CHROME", "SELECTED", "LINK", "ACCENT", "TEXT", "BLOCKED"))
+                          ("CANVAS", "PANEL", "CHROME", "SELECTED", "LINK", "ACCENT", "TEXT",
+                           "PRIMARY", "DANGER", "BLOCKED", "DIFF_ADDED", "DIFF_REMOVED"))
         panels.append(f'<section id="theme-{key}"><h2>{title}</h2>'
                       f'<p class="description">{description}</p>'
                       '<div class="specimens">'
