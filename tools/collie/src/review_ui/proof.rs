@@ -12989,6 +12989,31 @@ fn prove_question_pane(rt: &mut Runtime<State>, dir: &Path, question: &str) -> R
     );
     crate::proof::return_on(rt, super::agent::QUESTIONS_TOGGLE)?;
     let attention = rt.state.attention.clone();
+    crate::proof::return_on(rt, &details)?;
+    rt.update(|_, tx| tx.focus_when_shown(list, true));
+    step(rt);
+    let mut remaining = attention.clone();
+    let replaced = remaining
+        .questions
+        .iter_mut()
+        .find(|item| item.id == question)
+        .context("The expanded question needs a replacement")?;
+    replaced.id = format!("{question}-remaining");
+    replaced.body = "The agent still needs a decision on the fallback.".to_owned();
+    replaced.details = None;
+    rt.update(|s, tx| s.update_attention(remaining, tx));
+    step(rt);
+    ensure!(crate::proof::focused(rt, list) && rt.find("review-agent-questions").is_some());
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.find("review-agent-questions").is_none()
+            && crate::proof::focused(rt, super::agent::QUESTIONS_TOGGLE),
+        "Once the expanded question clears, Escape should close the remaining questions"
+    );
+    rt.update(|s, tx| s.update_attention(attention.clone(), tx));
+    step(rt);
+    crate::proof::return_on(rt, super::agent::QUESTIONS_TOGGLE)?;
     let mut resolved = attention.clone();
     resolved.questions.clear();
     rt.update(|s, tx| s.update_attention(resolved, tx));

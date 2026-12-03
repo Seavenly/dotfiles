@@ -22,6 +22,16 @@ pub(crate) fn owns_focus(key: &str) -> bool {
 }
 
 pub(crate) fn sync_focus(s: &mut State, tx: &mut Tx) {
+    if !s.review.open {
+        return;
+    }
+    if s.review
+        .expanded_question
+        .as_deref()
+        .is_some_and(|id| !has_details(s, id))
+    {
+        s.review.expanded_question = None;
+    }
     let Some(focused) = tx.focused().filter(|key| owns_focus(key)) else {
         return;
     };
@@ -36,13 +46,11 @@ pub(crate) fn sync_focus(s: &mut State, tx: &mut Tx) {
                     }
             })
         {
-            s.review.expanded_question = None;
             tx.focus_when_shown(QUESTION_LIST, tx.focus_visible());
         }
         return;
     }
 
-    s.review.expanded_question = None;
     #[cfg(target_os = "macos")]
     if s.html.in_review() {
         crate::local_html::focus_returned_report(s, tx);
@@ -130,6 +138,10 @@ pub(super) fn for_companion(s: &State) -> impl Iterator<Item = &Question> {
     })
 }
 
+fn has_details(s: &State, id: &str) -> bool {
+    for_companion(s).any(|question| question.id == id && question.details.is_some())
+}
+
 fn question_pane_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if event.key != rune::Key::Escape || event.mods != Default::default() {
         return false;
@@ -138,7 +150,9 @@ fn question_pane_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool
         tx.live_only();
         return true;
     }
-    if let Some(id) = s.review.expanded_question.take() {
+    if let Some(id) = s.review.expanded_question.take()
+        && has_details(s, &id)
+    {
         tx.focus_when_shown(format!("review-question-details/{id}"), true);
     } else if s.toggle_review_questions(tx) {
         if matches!(s.review.detail, Detail::Diff(_)) {
@@ -199,7 +213,7 @@ pub(super) fn view(s: &State) -> Option<El> {
                     if expanded { "Hide details" } else { "Details" },
                     expanded,
                     move |s, _| {
-                        if for_companion(s).any(|question| question.id == id) {
+                        if has_details(s, &id) {
                             let visible = &mut s.review.expanded_question;
                             *visible = (visible.as_ref() != Some(&id)).then(|| id.clone());
                         }
