@@ -10,7 +10,7 @@ mod archive;
 mod center;
 #[cfg(target_os = "macos")]
 pub(crate) mod desktop;
-pub(crate) use archive::{ArchiveUndo, poll as poll_archive};
+pub(crate) use archive::{ArchiveUndo, poll as poll_archive, undo_archive, undo_identity};
 use center::open_toast;
 pub(super) use center::{focus_first, sync_focus, view as center};
 

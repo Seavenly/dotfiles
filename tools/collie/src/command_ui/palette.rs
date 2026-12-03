@@ -51,6 +51,7 @@ struct Visit {
     terminal_agent: Option<String>,
     review_agent: Option<(Target, u64)>,
     terminal_link: Option<crate::terminal::links::Visit>,
+    archive: Option<(String, u64)>,
     workspace_revision: u64,
     #[cfg(target_os = "macos")]
     report: Option<crate::reports::Binding>,
@@ -66,6 +67,8 @@ impl Visit {
             terminal_agent: Self::terminal_agent(s).map(str::to_owned),
             review_agent: review_agent(s).map(|(target, serial)| (target.clone(), serial)),
             terminal_link: origin.and_then(|key| crate::terminal::links::Visit::capture(s, key)),
+            archive: crate::notifications::undo_identity(s)
+                .map(|(id, archived_at)| (id.to_owned(), archived_at)),
             workspace_revision: Self::revision(s),
             #[cfg(target_os = "macos")]
             report: s.review.report_origin().cloned(),
@@ -247,6 +250,18 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
         "search live archived resume",
         finder::toggle,
     )];
+    if s.hq_worker.is_some()
+        && visit.archive.as_ref().is_some_and(|(id, archived_at)| {
+            crate::notifications::undo_identity(s) == Some((id, *archived_at))
+        })
+    {
+        commands.push(command(
+            "undo-task-archive",
+            "Undo task archive",
+            "resume conversation archived agent",
+            crate::notifications::undo_archive,
+        ));
+    }
     if terminal_commands
         && let Some(link) = visit.terminal_link.as_ref().filter(|link| link.current(s))
     {

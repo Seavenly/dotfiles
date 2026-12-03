@@ -13509,8 +13509,14 @@ fn prove_archive(rt: &mut Runtime<State>, dir: &Path, ids: &str) -> Result<()> {
                 rt.find("archive-undo").is_some(),
                 "Confirmed archive did not offer Undo"
             );
+            visible_controls(rt, &["archive-undo", "archive-undo-dismiss"])?;
             screenshot(rt, &dir.join("archive-undo.png"))?;
-            tap(rt, "archive-undo")?;
+            rt.key(palette_chord());
+            step(rt);
+            rt.paste("Undo task archive");
+            step(rt);
+            ensure!(rt.find("palette-command/undo-task-archive").is_some());
+            rt.key(Key::Enter.into());
             wait(rt, |s| {
                 agent(s).is_some_and(|entry| {
                     entry.archived_at.is_none()
@@ -13526,8 +13532,15 @@ fn prove_archive(rt: &mut Runtime<State>, dir: &Path, ids: &str) -> Result<()> {
                 rt.find("archive-undo").is_none(),
                 "A used archive Undo remained available"
             );
+            rt.key(palette_chord());
+            step(rt);
+            rt.paste("Undo task archive");
+            step(rt);
+            ensure!(rt.find("palette-command/undo-task-archive").is_none());
+            rt.key(Key::Escape.into());
+            step(rt);
             println!(
-                "PASS confirmed Archive offers Undo and restores the exact conversation and parked wait"
+                "PASS keyboard Undo archive restores the exact conversation and parked wait once"
             );
         }
     }
