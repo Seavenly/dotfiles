@@ -53,7 +53,8 @@ SECTIONS = [
 CURRENT = [
     ("Command", None, [
         ("terminal-tabs.png", "Terminal selection", "The active tab stays selected under the pointer. The task rail keeps the active shell visible while a different agent needs attention.", "508:179:2:42"),
-        ("git-find.png", "Inspector actions", "Staged and Unstaged fit next to Find. The search field opens inside the inspector and Escape returns to the search button.", "335:283:704:353"),
+        ("git-find.png", "Inspector search", "Find leaves room for the matching files. Escape restores the Git toolbar and returns focus to Find.", "260:328:780:48"),
+        ("approval.png", "A pending approval", "The agent and request stay visible above the actions. Moving keyboard focus leaves the neighboring requests in place.", "260:284:780:48"),
     ]),
     ("Review", None, [
         ("patch-options.png", "Patch options", "Go to file and Find in patch are one step away. Other actions open in the same menu, and Search covers every group.", "416:351:621:44"),
@@ -63,6 +64,7 @@ CURRENT = [
     ]),
     ("Today", None, [
         ("triage.png", "Expanded item and focus", "The accent edge marks the expanded item, while the outline marks the next keyboard target. The actions come before scrollable history.", "552:346:13:441"),
+        ("latest-update.png", "Latest inbox update", "The selected item shows its latest update and the count. The full history opens from the same row.", "460:416:0:224"),
         ("saving.png", "Pending inbox write", "Saving stays beside the item while its title and actions remain readable.", "552:196:13:440"),
     ]),
     ("Epic", None, [
@@ -190,6 +192,9 @@ def capture_current(binary, destination):
             "git-find.png": "command-git-search-125.png",
             "close.png": "command-close-assessment-125.png",
         }),
+        ("hq-sessions", ".", {"COLLIE_TEST_COMMAND_WIDTH": "approval"}, {
+            "approval.png": "approval/command-compact-requests-125.png",
+        }),
         ("review", ".", {
             "COLLIE_TEST_REVIEW_AGENT_AUTO": "1",
             "COLLIE_LAPTOP_SCALE_PROOF": "1",
@@ -208,6 +213,7 @@ def capture_current(binary, destination):
         }),
         ("today", ".", {}, {
             "triage.png": "today-keyboard-focused-item.png",
+            "latest-update.png": "today-update-preview-125.png",
         }),
         ("today", ".", {"COLLIE_TEST_INBOX_COMMITS": "1"}, {
             "saving.png": "today-inbox-saving.png",
@@ -216,7 +222,7 @@ def capture_current(binary, destination):
             "epic.png": "epic-laptop-request-125.png",
         }),
     ]
-    excluded = ("COLLIE_", "RUNE_REX_", "REX_", "TUICR_", "GIT_", "GH_", "GITHUB_",
+    excluded = ("COLLIE_", "RUNE_REX_", "RUNE_HQ_", "REX_", "TUICR_", "GIT_", "GH_", "GITHUB_",
                 "CODEX_", "CLAUDE_", "OPENAI_", "ANTHROPIC_")
     environment = {
         key: value for key, value in os.environ.items() if not key.startswith(excluded)

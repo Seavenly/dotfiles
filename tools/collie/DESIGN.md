@@ -31,6 +31,10 @@ When arrow keys browse results while a search field keeps focus, expose the high
 
 Cycle panes from the surface that owns the focused control. Terminal Find and its match buttons belong to the terminal being searched, including the linked agent and independent tuicr panes. A pane shortcut closes an open terminal Actions menu. Keep the Find query available after focus moves.
 
+In a compact Command inspector, keep the branch visible while Git Find uses the toolbar's space for matches. Returning from a patch restores its search. Show an expanded approval's actions below the request and keep adjacent requests still under hover and focus.
+
+In Today, show the latest inbox update with one control for opening the dated history. On short windows the default split leaves more room for triage and keeps Brief readable. A saved split takes priority, and selecting an item leaves the divider in place.
+
 Put the agent's recommended choice in the compact question when available. Escape closes expanded details first and then returns from the questions pane to its toggle. Keep the patch line and linked terminal selected.
 
 Use a bounded dialog for a decision that needs confirmation. The live and passive terminal rectangles stay fixed while the close dialog reads checkout details. Keep Cancel reachable as the dialog grows. For an in-place save, leave the content and focused control readable while a nearby status explains the wait.
@@ -79,11 +83,13 @@ Use `--current` for the current component board, with these capture names.
 | --- | --- |
 | `terminal-tabs.png` | Command workspace `terminal-tab-selected-hover.png` |
 | `git-find.png` | Git inspector `command-git-search-125.png` |
+| `approval.png` | Command approvals `command-compact-requests-125.png` |
 | `patch-options.png` | Review at laptop scale `review-laptop-125-options-keyboard.png` |
 | `linked-patch.png` | Review linked report routes `patch-theme-moon.png` |
 | `ask.png` | Review linked report routes `review-ask-narrow-125.png` |
 | `agent-questions.png` | Review questions pane `questions-visible.png` |
 | `triage.png` | Today `today-keyboard-focused-item.png` |
+| `latest-update.png` | Today `today-update-preview-125.png` |
 | `saving.png` | Today with inbox writes `today-inbox-saving.png` |
 | `epic.png` | Epic `epic-laptop-request-125.png` |
 | `close.png` | Git inspector `command-close-assessment-125.png` |
