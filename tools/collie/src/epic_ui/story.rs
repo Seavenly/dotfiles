@@ -548,7 +548,7 @@ fn changed_file(s: &State, key: &str, file: &ChangedFile) -> El {
             text(short)
                 .grow(1.0)
                 .font(font(11.0, 450.0).mono())
-                .color(color(theme::MUTED))
+                .color(color(theme::PROSE))
                 .truncate_head(),
         )
         .child(
@@ -559,7 +559,7 @@ fn changed_file(s: &State, key: &str, file: &ChangedFile) -> El {
         .child(
             text(format!("−{}", file.removed))
                 .font(font(10.0, 550.0).mono())
-                .color(color(theme::BLOCKED)),
+                .color(color(theme::ERROR_TEXT)),
         );
     patch_action(s, key, StoryReviewAction::File(path), control)
 }

@@ -855,6 +855,26 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     let blocked = crate::ui::color(crate::theme::ERROR_TEXT);
     screenshot(rt, &dir.join("04-epic-pr-detail.png"))?;
+    let selected = "epic-story/EPIC-4";
+    let other = "epic-story/EPIC-5";
+    let (x, y) = rt.find(other).context("Neighboring story card")?;
+    rt.pointer_move(x, y);
+    for _ in 0..30 {
+        rt.frame(1.0 / 60.0);
+    }
+    let nodes = rt.elements();
+    let card = |key| nodes.iter().find(|node| node.key.as_deref() == Some(key));
+    let hovered = card(other).context("Hovered story card")?;
+    let selected = card(selected).context("Selected story card")?;
+    ensure!(
+        hovered.hover > 0.9
+            && (hovered.fill.luminance() - selected.fill.luminance()).abs() > 0.01
+            && rt.state.epic.selected.as_deref() == Some("EPIC-4"),
+        "Hovering another story should keep the selected card distinct"
+    );
+    screenshot(rt, &dir.join("epic-hover-and-selection.png"))?;
+    rt.pointer_move(0.0, 0.0);
+    step(rt);
     for (key, expected) in [
         ("epic-story-progress/EPIC-4", "Merge blocked · #72"),
         ("epic-story-evidence", "PR open · Merge blocked · #72"),

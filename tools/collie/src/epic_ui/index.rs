@@ -161,11 +161,17 @@ fn card(
     previewed: bool,
 ) -> El {
     let current = Some(&entry.key) == s.epic.chosen.as_ref();
+    let emphasized = current || previewed;
+    let metadata = color(theme::secondary_text(emphasized));
     let title = title(&s.epic, entry);
     let title_text = || {
         text(title)
             .font(font(12.0, if current { 600.0 } else { 500.0 }))
-            .color(color(if current { theme::TEXT } else { theme::MUTED }))
+            .color(if current {
+                color(theme::TEXT)
+            } else {
+                metadata
+            })
             .min_w(0.0)
             .truncate()
             .help_when_truncated(title)
@@ -215,17 +221,21 @@ fn card(
         .border(
             1.0,
             if previewed {
-                color(theme::ACCENT)
+                color(theme::LINK)
             } else {
                 rune::Color::TRANSPARENT
             },
         )
-        .fill(color(if current || previewed {
+        .fill(color(if emphasized {
             theme::SELECTED
         } else {
             theme::PANEL
         }))
-        .hover(color(theme::SELECTED))
+        .hover(color(if emphasized {
+            theme::SELECTED
+        } else {
+            theme::CHROME
+        }))
         .press_on_return()
         .on_press_tx(crate::journal::press(
             "epic-choice",
@@ -241,7 +251,11 @@ fn card(
                 .items_center()
                 .child(key_text)
                 .children((!narrow).then(|| title_text().grow(1.0)))
-                .child(label(progress).font(font(10.5, 500.0).mono())),
+                .child(
+                    label(progress)
+                        .font(font(10.5, 500.0).mono())
+                        .color(metadata),
+                ),
         )
         .children(narrow.then(title_text))
         .child({
@@ -282,6 +296,7 @@ fn card(
                     |agent| {
                         label(&agent.title)
                             .font(font(11.0, 500.0))
+                            .color(metadata)
                             .truncate()
                             .grow(1.0)
                             .min_w(0.0)
@@ -295,11 +310,12 @@ fn card(
                         format!("{asks} asks")
                     })
                     .font(font(11.0, 550.0))
-                    .color(color(theme::BLOCKED))
+                    .color(color(theme::ERROR_TEXT))
                 }))
                 .child(
                     label(&age)
                         .font(font(10.5, 500.0).mono())
+                        .color(metadata)
                         .help(format!("Updated {age} ago")),
                 ),
         )

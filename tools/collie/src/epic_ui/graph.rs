@@ -220,7 +220,11 @@ fn card(story: &Story, current: bool, focused: bool, [x, y]: [f32; 2], width: f3
         } else {
             theme::CHROME
         }))
-        .hover(color(theme::SELECTED))
+        .hover(color(if current {
+            theme::SELECTED
+        } else {
+            theme::BORDER
+        }))
         .role("button")
         .label(format!(
             "{} · {} · {}",
@@ -246,7 +250,7 @@ fn card(story: &Story, current: bool, focused: bool, [x, y]: [f32; 2], width: f3
                 .child(
                     text(&story.key)
                         .font(font(10.0, 600.0).mono())
-                        .color(color(theme::secondary_text(current)))
+                        .color(color(theme::PROSE))
                         .truncate(),
                 )
                 .child(
@@ -258,18 +262,22 @@ fn card(story: &Story, current: bool, focused: bool, [x, y]: [f32; 2], width: f3
                 .child(
                     text(status.label().to_lowercase())
                         .font(font(10.0, 600.0))
-                        .color(color(theme::secondary_text(current)))
+                        .color(color(theme::PROSE))
                         .truncate(),
                 )
                 .child(el().grow(1.0))
-                .children(badge.map(|badge| label(badge).font(font(10.0, 500.0)))),
+                .children(badge.map(|badge| {
+                    label(badge)
+                        .font(font(10.0, 500.0))
+                        .color(color(theme::PROSE))
+                })),
         )
         .child(
             text(&story.title)
                 .key(format!("epic-story-title/{}", story.key))
                 .font(font(12.0, 600.0))
                 .color(color(if status == Status::Done && !current {
-                    theme::MUTED
+                    theme::PROSE
                 } else {
                     theme::TEXT
                 }))
