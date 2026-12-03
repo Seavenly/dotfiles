@@ -6153,6 +6153,7 @@ fn prove_patch_action_filter(rt: &mut Runtime<State>, dir: &Path) -> Result<()> 
     let line = (rt.state.review.file, rt.state.review.highlight);
     let route = rt.state.review_agent_route().cloned();
     let wrap = rt.state.review.display.wrap_lines;
+    let footer_path = rt.presented("diff-current-path");
     rt.key(Key::Text("/".into()).into());
     step(rt);
     ensure!(focused(rt, "patch-options-query"));
@@ -6176,6 +6177,10 @@ fn prove_patch_action_filter(rt: &mut Runtime<State>, dir: &Path) -> Result<()> 
         rt,
         &["patch-options-query", "patch-options-result/diff-wrap"],
     )?;
+    ensure!(
+        rt.presented("diff-current-path") == footer_path,
+        "Filtering actions should leave the current file caption in place"
+    );
     screenshot(rt, &dir.join("review-laptop-125-options-filter.png"))?;
     rt.key(Key::Enter.into());
     step(rt);
@@ -6200,6 +6205,20 @@ fn prove_patch_action_filter(rt: &mut Runtime<State>, dir: &Path) -> Result<()> 
     crate::proof::visible_controls(rt, &["patch-options-result/review-tuicr"])?;
     rt.key(Key::Escape.into());
     step(rt);
+    rt.update(|_, tx| tx.focus_when_shown("patch-options-filter", true));
+    step(rt);
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(
+        focused(rt, "patch-options-query"),
+        "The Search control must work with Return"
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        focused(rt, "patch-options-filter"),
+        "Escape must restore the Search control"
+    );
     println!(
         "PASS keyboard Patch options filter, no matches, real action, and focus return at 125%"
     );

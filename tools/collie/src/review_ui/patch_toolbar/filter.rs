@@ -1,22 +1,32 @@
-use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, text_input};
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, text, text_input};
 
 use super::{Filter, options::Item};
 use crate::{
     State,
     command_ui::match_words,
     theme,
-    ui::{chrome_button, color, font, label},
+    ui::{chrome_button, color, font, label, search_icon},
 };
 
 const INPUT: &str = "patch-options-query";
 const RESULTS: &str = "patch-options-matches";
 
 pub(super) fn trigger() -> El {
-    chrome_button("patch-options-filter", "Filter  /", false, open)
+    chrome_button("patch-options-filter", "", false, open)
         .label("Filter patch actions")
         .shortcut_hint("/")
-        .h(20.0)
-        .px(4.0)
+        .press_on_return()
+        .h(24.0)
+        .px(5.0)
+        .gap(4.0)
+        .child(search_icon())
+        .child(label("Search").color(color(theme::TEXT)))
+        .child(
+            text("/")
+                .font(font(10.5, 550.0).mono())
+                .color(color(theme::PROSE))
+                .a11y_hidden(),
+        )
 }
 
 fn open(s: &mut State, tx: &mut Tx) {

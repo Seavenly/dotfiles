@@ -1,5 +1,5 @@
 use collie::worktree::DiffScope;
-use rune::{Align, El, Key, KeyEvent, ScrollSpec, Side, TextEdit, Tx, col, row};
+use rune::{Align, El, Key, KeyEvent, ScrollSpec, Side, TextEdit, Tx, col, row, text};
 
 use super::{
     Detail, FileRail, Layout, PatchContext, Selection, detail_tools, diff, drafts, files,
@@ -9,7 +9,7 @@ use crate::{
     State,
     command_ui::CommandView,
     theme,
-    ui::{chrome_button, color, divider},
+    ui::{chrome_button, color, divider, font},
 };
 
 mod filter;
@@ -111,6 +111,13 @@ pub(super) fn view(s: &State) -> El {
     })
     .label("Patch options")
     .h(height)
+    .gap(4.0)
+    .child(
+        text("▾")
+            .font(font(10.0, 550.0))
+            .color(color(theme::MUTED))
+            .a11y_hidden(),
+    )
     .press_on_return()
     .shortcut_hint("O in diff")
     .expanded(options)
