@@ -1107,6 +1107,27 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "epic-story/EPIC-7")?;
     rt.key(Key::Text("/".into()).into());
     step(rt);
+    let highlighted = |rt: &Runtime<State>| {
+        crate::proof::search_highlight(rt, "epic-index-search", "epic-index-list")
+    };
+    rt.paste("e");
+    step(rt);
+    let first = highlighted(rt)?;
+    rt.key(Key::Down.into());
+    step(rt);
+    let next = highlighted(rt)?;
+    ensure!(
+        first.is_some()
+            && next.is_some()
+            && first != next
+            && rt.state.epic.chosen.as_deref() == Some("EPIC-1"),
+        "Epic search should browse past the first match without opening a different graph"
+    );
+    rt.key(Key::Command('a').into());
+    rt.paste("no matching runs");
+    step(rt);
+    ensure!(highlighted(rt)?.is_none());
+    rt.key(Key::Command('a').into());
     rt.paste("background idx");
     rt.key(Key::Down.into());
     step(rt);

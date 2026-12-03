@@ -103,6 +103,14 @@ fn key_for(entry: &str) -> String {
     format!("epic-entry/{entry}")
 }
 
+fn highlighted(search: &Search, entries: &[(usize, &Entry)]) -> Option<usize> {
+    search
+        .cursor
+        .as_ref()
+        .and_then(|key| entries.iter().position(|(_, entry)| &entry.key == key))
+        .or_else(|| (!search.text.text.trim().is_empty() && !entries.is_empty()).then_some(0))
+}
+
 pub(super) fn focus_search(tx: &mut Tx) {
     tx.focus_when_shown(INPUT, false);
     tx.select_all_text(INPUT);
@@ -127,12 +135,7 @@ fn search_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if entries.is_empty() {
         return true;
     }
-    let cursor = s
-        .epic
-        .search
-        .cursor
-        .as_ref()
-        .and_then(|key| entries.iter().position(|(_, entry)| &entry.key == key));
+    let cursor = highlighted(&s.epic.search, &entries);
     if event.key == Key::Enter {
         if !tx.key_repeat() {
             let key = entries[cursor.unwrap_or(0)].1.key.clone();
@@ -213,9 +216,14 @@ fn card(
         .gap(4.0)
         .px(7.0)
         .py(6.0)
-        .role("button")
-        .label(title)
+        .role("option")
+        .label(if current {
+            format!("{title} · Current epic")
+        } else {
+            title.to_owned()
+        })
         .focusable(true)
+        .focus_selected(previewed)
         .focus_ring(1.0, 0.0, color(theme::LINK))
         .radius(4.0)
         .border(
@@ -324,11 +332,24 @@ fn card(
 pub(super) fn view(s: &State, badges: Rc<HashMap<Target, AgentBadge>>, narrow: bool) -> El {
     let cards = col().w_full().gap(2.0).px(5.0).py(6.0);
     let entries = matches(&s.epic);
+    let selected = highlighted(&s.epic.search, &entries);
+    let mut query = form_field(&s.epic.search.text)
+        .key(INPUT)
+        .role("searchbox")
+        .label("Find an epic")
+        .controls(SCROLL)
+        .placeholder("Find an epic…", color(theme::MUTED))
+        .h(27.0)
+        .on_edit(|s: &mut State| &mut s.epic.search.text)
+        .on_input_change(|s: &mut State, tx| {
+            s.epic.search.cursor = None;
+            tx.scroll_to_instant(SCROLL, 0.0, 0.0);
+        })
+        .on_input_key(search_key);
+    if let Some(index) = selected {
+        query = query.active_descendant(key_for(&entries[index].1.key));
+    }
     let cards = if !entries.is_empty() {
-        let cursor = s.epic.search.cursor.as_deref();
-        let selected = cursor
-            .and_then(|key| entries.iter().position(|(_, entry)| entry.key == key))
-            .or_else(|| (!s.epic.search.text.text.trim().is_empty()).then_some(0));
         let indices: Rc<[usize]> = entries.into_iter().map(|(index, _)| index).collect();
         let keys = indices.clone();
         cards
@@ -372,22 +393,7 @@ pub(super) fn view(s: &State, badges: Rc<HashMap<Target, AgentBadge>>, narrow: b
             &format!("Epics · {}", s.epic.entries().len()),
             crate::journal::Panel::Sidebar,
         ))
-        .child(
-            col().px(8.0).py(6.0).child(
-                form_field(&s.epic.search.text)
-                    .key(INPUT)
-                    .role("searchbox")
-                    .label("Find an epic")
-                    .placeholder("Find an epic…", color(theme::MUTED))
-                    .h(27.0)
-                    .on_edit(|s: &mut State| &mut s.epic.search.text)
-                    .on_input_change(|s: &mut State, tx| {
-                        s.epic.search.cursor = None;
-                        tx.scroll_to_instant(SCROLL, 0.0, 0.0);
-                    })
-                    .on_input_key(search_key),
-            ),
-        )
+        .child(col().px(8.0).py(6.0).child(query))
         .children(s.epic.index_error.as_deref().map(|error| {
             label("Run list delayed")
                 .key("epic-index-status")
@@ -402,6 +408,8 @@ pub(super) fn view(s: &State, badges: Rc<HashMap<Target, AgentBadge>>, narrow: b
         .child(
             col()
                 .key(SCROLL)
+                .role("listbox")
+                .label("Matching epics")
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
