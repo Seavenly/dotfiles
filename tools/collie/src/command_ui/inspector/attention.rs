@@ -12,8 +12,7 @@ use crate::{
     command_ui::{Catalog, CommandView, Tab, navigation, pane_sizes},
     theme,
     ui::{
-        button, chrome_button, color, font, label, relative_age, terminal_for, unix_time,
-        with_availability,
+        chrome_button, color, font, label, relative_age, terminal_for, unix_time, with_availability,
     },
 };
 
@@ -138,7 +137,7 @@ fn scope(s: &mut State, tx: &mut Tx, this_task: bool) {
             } else {
                 "attention-all"
             },
-            false,
+            tx.by_keys(),
         );
         tx.scroll_to_instant(OUTER_SCROLL, 0.0, 0.0);
     }
@@ -816,11 +815,13 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
         );
         if s.hq_expected() {
             controls = controls.child(with_availability(
-                button(
+                chrome_button(
                     &format!("wait-review/{}", wait.id),
                     "View PR",
+                    false,
                     move |s, tx| s.open_review_for(key.clone(), origin.clone(), tx),
                 )
+                .press_on_return()
                 .h(25.0)
                 .px(6.0),
                 s.review.worker.is_some(),
@@ -842,15 +843,17 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
         let help = url.to_owned();
         let url = url.to_owned();
         controls = controls.child(
-            button(
+            chrome_button(
                 &format!("wait-link/{}", wait.id),
                 "Open link",
+                false,
                 move |s, tx| {
                     if let Err(error) = tx.open_url(&url) {
                         navigation::set_feedback(s, error.to_string(), tx);
                     }
                 },
             )
+            .press_on_return()
             .h(25.0)
             .px(6.0)
             .label(format!("Open {title}"))
@@ -866,9 +869,10 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
             (false, _) => "Clear wait",
         };
         controls = controls.child(with_availability(
-            button(&format!("wait-return/{id}"), action, move |s, tx| {
+            chrome_button(&format!("wait-return/{id}"), action, false, move |s, tx| {
                 s.return_from_wait(&id, &target, tx)
             })
+            .press_on_return()
             .h(25.0)
             .px(6.0),
             s.hq_worker.is_some(),
@@ -918,17 +922,15 @@ pub(super) fn scope_buttons(s: &State, compact: bool) -> El {
             if compact { "Task" } else { "This task" },
         ),
     ] {
+        let active = this_task == current;
         buttons = buttons.child(
-            button(key, title, move |s, tx| scope(s, tx, current))
+            chrome_button(key, title, active, move |s, tx| scope(s, tx, current))
+                .press_on_return()
                 .on_key(|s, event, tx| move_focus(s, event, tx, None))
                 .label(if current { "This task" } else { "All tasks" })
+                .checked(active)
                 .h(24.0)
                 .px(6.0)
-                .fill(color(if this_task == current {
-                    theme::SELECTED
-                } else {
-                    theme::FIELD
-                }))
                 .disabled(current && s.snapshot.selected.is_none()),
         );
     }

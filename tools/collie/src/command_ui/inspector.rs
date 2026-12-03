@@ -12,7 +12,7 @@ mod standing;
 use crate::{
     State, theme,
     ui::{
-        anchored_menu, button, chrome_button, color, divider, font, label, menu_item, status_color,
+        anchored_menu, chrome_button, color, divider, font, label, menu_item, status_color,
         with_availability,
     },
 };
@@ -24,6 +24,8 @@ pub(crate) fn owns_focus(key: &str) -> bool {
         "question-",
         "wait-card/",
         "wait-return/",
+        "wait-link/",
+        "wait-review/",
         "wait-review/",
         "standing-agent/",
         "task-link",
@@ -910,22 +912,13 @@ pub(crate) fn terminal_requests(s: &State, target: &Target) -> Option<El> {
             show_question(s, tx, &target, &request);
         }
     };
-    let activate = open.clone();
     Some(with_availability(
-        button("terminal-task-requests", &label, open)
+        chrome_button("terminal-task-requests", &label, false, open)
+            .press_on_return()
             .h(25.0)
             .px(7.0)
             .label(description)
-            .help("Open the oldest pending request for this conversation")
-            .on_key(move |s, event, tx| {
-                if event.key != Key::Enter || event.mods != Default::default() {
-                    return false;
-                }
-                if !tx.key_repeat() {
-                    activate(s, tx);
-                }
-                true
-            }),
+            .help("Open the oldest pending request for this conversation"),
         s.hq_worker.is_some(),
     ))
 }

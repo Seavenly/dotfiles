@@ -15417,7 +15417,7 @@ fn prove_wait(rt: &mut Runtime<State>, dir: &Path, target: &collie::backend::Tar
         .context("Ready wait missing")?
         .id
         .clone();
-    tap(rt, &format!("wait-return/{ready}"))?;
+    return_on(rt, &format!("wait-return/{ready}"))?;
     wait(rt, |s| {
         s.attention.waits.iter().all(|wait| &wait.target != target)
             && s.snapshot
@@ -16450,9 +16450,9 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
     );
     visible_controls(rt, &["terminal-actions"])?;
     screenshot(rt, &dir.join("command-agent-header-laptop.png"))?;
-    tap(rt, "attention-current")?;
+    return_on(rt, "attention-current")?;
     ensure!(
-        rt.find(&question_number).is_none(),
+        rt.find(&question_number).is_none() && focused(rt, "attention-current"),
         "This task should omit its redundant agent number"
     );
     ensure!(
@@ -16461,7 +16461,8 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
     );
     visible_controls(rt, &["attention-all", "attention-current"])?;
     screenshot(rt, &dir.join("command-this-task-laptop.png"))?;
-    tap(rt, "attention-all")?;
+    return_on(rt, "attention-all")?;
+    ensure!(focused(rt, "attention-all") && rt.find(&question_number).is_some());
     tap(rt, "toggle-inspector")?;
     ensure!(
         context_title(rt) && rt.state.snapshot.selected.as_ref() == Some(&target),
