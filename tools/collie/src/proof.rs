@@ -15138,13 +15138,14 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     return_on(rt, "hide-toasts")?;
     ensure!(
         rt.find("notification-toasts").is_none()
+            && focused(rt, "show-notifications")
             && rt
                 .state
                 .attention
                 .notifications
                 .iter()
                 .all(|event| event.dismissed.is_some() == (event.id == codex_event)),
-        "Hiding toasts changed unread history",
+        "Hiding toasts from the keyboard should preserve unread history and focus Notifications",
     );
     rt.set_viewport(viewport, 1.0);
     step(rt);

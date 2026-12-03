@@ -186,9 +186,12 @@ fn toast(s: &State, event: &Notification) -> El {
         )
         .child(
             chrome_button(&format!("toast-dismiss/{id}"), "×", false, move |s, tx| {
-                s.dismiss_notification(Some(&id), tx);
+                if s.dismiss_notification(Some(&id), tx) && tx.by_keys() {
+                    tx.focus_when_shown("show-notifications", true);
+                }
             })
             .press_on_return()
+            .preserve_focus_on_press(true)
             .w(24.0)
             .h(24.0)
             .px(0.0)
@@ -220,8 +223,14 @@ pub(super) fn toasts(s: &State) -> Option<El> {
     if !s.toast_ids.is_empty() {
         stack = stack.child(
             row().w_full().justify_end().child(
-                chrome_button("hide-toasts", "Hide toasts", false, |s, _| hide_toasts(s))
-                    .press_on_return(),
+                chrome_button("hide-toasts", "Hide toasts", false, |s, tx| {
+                    hide_toasts(s);
+                    if tx.by_keys() {
+                        tx.focus_when_shown("show-notifications", true);
+                    }
+                })
+                .press_on_return()
+                .preserve_focus_on_press(true),
             ),
         );
     }
