@@ -132,6 +132,8 @@ Place these proof captures in one directory under the following names. Symbolic 
 
 Run `python3 scripts/design-board.py CAPTURES THEME_RS REVISION OUTPUT.html` from the Collie directory. It uses ffmpeg to embed the captures as WebP and checks the Moshi size limit. The crop boxes describe the baseline captures. Update them deliberately when replacing a specimen.
 
+Tap a wide capture to see it at full size, then swipe sideways within the image. With a keyboard, focus the capture, press Return or Space to zoom, and use the arrow keys to pan. Activate the capture again to fit it to the board.
+
 Use `--current` for the current component board, with these capture names.
 
 | Board image | Proof capture |

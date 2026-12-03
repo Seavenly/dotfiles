@@ -20,7 +20,12 @@ def picture(source, alt, crop=None):
         "-c:v", "libwebp", "-threads", "1", "-quality", "86", "-f", "webp", "pipe:1",
     ])
     encoded = base64.b64encode(image).decode("ascii")
-    return f'<img alt="{escape(alt)}" src="data:image/webp;base64,{encoded}">'
+    return (
+        '<div class="capture">'
+        f'<button type="button" aria-label="Zoom: {escape(alt)}" aria-pressed="false" disabled>'
+        f'<img alt="{escape(alt)}" src="data:image/webp;base64,{encoded}">'
+        '</button></div>'
+    )
 
 
 SECTIONS = [
@@ -149,16 +154,45 @@ section { border-top: 1px solid var(--line); padding: 16px 0; }
 .specimens { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 15px; }
 figure { min-width: 0; margin: 0; }
 img { display: block; width: 100%; height: auto; border-radius: 5px; }
+.capture { max-width: 100%; overflow-x: auto; border-radius: 5px; }
+.capture button { display: block; width: 100%; padding: 0; border: 0; background: transparent; appearance: none; }
+.capture button:enabled { cursor: zoom-in; }
+.capture button:focus-visible { outline: 2px solid var(--primary, #7a66c4); outline-offset: -3px; }
+.capture button[aria-pressed="true"] { width: max-content; cursor: zoom-out; }
+.capture button[aria-pressed="true"] img { width: auto; }
 figcaption { font-size: 14px; margin-top: 7px; }
 details { border-top: 1px solid var(--line); margin-top: 13px; padding-top: 7px; }
 summary { cursor: pointer; font-size: 14px; padding: 6px 0; }
-details img { margin-top: 6px; }
+details .capture { margin-top: 6px; }
 .swatches { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
             padding: 0; list-style: none; gap: 8px; }
 .swatches li { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; }
 .swatches i { border: 1px solid var(--line); border-radius: 4px; width: 34px; height: 34px; flex: none; }
 code { font-size: 12px; }
 """
+
+
+CAPTURE_SCRIPT = """<script>
+for (const capture of document.querySelectorAll('.capture')) {
+  const button = capture.querySelector('button');
+  const image = capture.querySelector('img');
+  function fit() {
+    button.setAttribute('aria-pressed', 'false');
+    capture.scrollLeft = 0;
+  }
+  function update() {
+    button.disabled = image.naturalWidth <= capture.clientWidth;
+    if (button.disabled) fit();
+  }
+  image.addEventListener('load', update);
+  new ResizeObserver(update).observe(capture);
+  update();
+  button.addEventListener('click', () => {
+    if (button.getAttribute('aria-pressed') === 'true') fit();
+    else button.setAttribute('aria-pressed', 'true');
+  });
+}
+</script>"""
 
 
 def render(captures, theme_source, revision, components=SECTIONS,
@@ -189,7 +223,7 @@ def render(captures, theme_source, revision, components=SECTIONS,
 <main>
 <header>
 <h1>{escape(title)}</h1>
-<p>Components from {escape(revision)}, rendered in Rune with fixture data.</p>
+<p>Components from {escape(revision)}, rendered in Rune with fixture data. Tap a wide capture to zoom, then swipe to explore.</p>
 <nav aria-label="Workspaces and components">{"".join(nav)}</nav>
 </header>
 {"".join(sections)}
@@ -199,6 +233,7 @@ def render(captures, theme_source, revision, components=SECTIONS,
 <ul class="swatches">{swatches(palette_values(theme_source))}</ul>
 </section>
 </main>
+{CAPTURE_SCRIPT}
 </html>
 """
 
@@ -389,13 +424,13 @@ def render_themes(captures, theme_source, revision):
 .theme-panels section {{ display:none; }}
 {active_theme} {{ display:block; }}
 .specimens {{ align-items:start; margin-top:12px; }}
-.theme-approval img {{ max-width:260px; }}
-.theme-switch img {{ margin-top:10px; }}
+.theme-approval .capture {{ max-width:260px; }}
+.theme-switch .capture {{ margin-top:10px; }}
 </style>
 <main>
 <header>
 <h1>Collie theme comparison</h1>
-<p>{overview} Rendered in Rune from {escape(revision)}.</p>
+<p>{overview} Rendered in Rune from {escape(revision)}. Tap a wide capture to zoom, then swipe to explore.</p>
 </header>
 <div class="theme-picker" role="group" aria-label="Theme">
 {"".join(choices)}
@@ -407,6 +442,7 @@ def render_themes(captures, theme_source, revision):
 {palette}
 </section>
 </main>
+{CAPTURE_SCRIPT}
 </html>
 """
 
@@ -453,11 +489,12 @@ section figure {{ margin-top:10px; }}
 <main>
 <header>
 <h1>Collie design progress</h1>
-<p>Current Rune captures at {escape(revision)}. Open the earlier capture beneath each example to compare.</p>
+<p>Current Rune captures at {escape(revision)}. Open the earlier capture beneath each example to compare. Tap a wide capture to zoom, then swipe to explore.</p>
 <nav aria-label="Components">{"".join(navigation)}</nav>
 </header>
 {"".join(sections)}
 </main>
+{CAPTURE_SCRIPT}
 </html>
 """
 
