@@ -1433,6 +1433,7 @@ pub(super) mod proof;
 mod standup;
 
 mod brief_panel;
+pub(crate) use brief_panel::reveal_focused_link as reveal_focused_brief_link;
 mod triage_panel;
 pub(crate) use brief_panel::{BriefAction, actions_menu as brief_actions_menu};
 

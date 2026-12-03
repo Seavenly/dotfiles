@@ -103,7 +103,7 @@ fn relative_age_keeps_short_units_until_the_display_boundary() {
     assert_eq!(relative_age(2, 1).as_deref(), Some("now"));
 }
 
-pub(super) fn poll_heading_focus(s: &mut State, tx: &Tx) -> bool {
+pub(super) fn poll_heading_focus(s: &mut State, tx: &mut Tx) -> bool {
     use crate::journal::{Panel, current_panel};
     let command_inspector = !s.today.open
         && !s.review.open
@@ -126,7 +126,11 @@ pub(super) fn poll_heading_focus(s: &mut State, tx: &Tx) -> bool {
                 _ => false,
             })
     };
-    std::mem::replace(&mut s.heading_focus, next) != next
+    let changed = std::mem::replace(&mut s.heading_focus, next) != next;
+    if changed && next == Some(Panel::Brief) {
+        crate::today_ui::reveal_focused_brief_link(tx);
+    }
+    changed
 }
 
 pub(super) fn heading_color(s: &State, panel: crate::journal::Panel) -> Color {
@@ -450,6 +454,7 @@ pub(super) fn chrome_button(
     action: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
     button(key, title, action)
+        .press_on_return()
         .focus_ring(1.0, 0.0, color(theme::LINK))
         .h(28.0)
         .px(8.0)

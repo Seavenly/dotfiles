@@ -954,14 +954,14 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .is_some_and(|file| file.path == "src/main.rs")
     })?;
     ensure!(rt.find("diff-file-picker-dialog").is_none());
-    tap(rt, "review-back-to-epic")?;
+    crate::proof::return_on(rt, "review-back-to-epic")?;
     ensure!(
         rt.elements()
             .iter()
             .any(|node| node.focused && node.key.as_deref() == Some(more))
             && selected_story(&rt.state).is_some_and(|story| story.key == "EPIC-4")
             && rt.state.snapshot.selected == previous,
-        "Epic should return to the browse-files action on the exact story"
+        "Return on Back to Epic should focus Browse files on the exact story"
     );
     screenshot(rt, &dir.join("epic-return-from-pr-file-picker.png"))?;
     println!(

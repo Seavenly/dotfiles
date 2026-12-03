@@ -26,7 +26,7 @@ A Rune proof at `9d893ab` compared Inter and Geist with the same sizes, weights,
 | Destructive action | Quiet until a clear confirmation, then an explicit danger treatment | Close a terminal, delete drafts |
 | Feedback | Small, nearby text. Offer Undo when supported | Draft saved, action failed, queue item snoozed |
 
-Keep Return and Escape predictable. Return activates the focused control. Escape closes the smallest open layer and restores its launcher where appropriate. Use a clear safe action as initial focus before destructive confirmation. Preserve keyboard access, tooltips, and exact source or terminal identity when moving actions into a menu.
+Keep Return and Escape predictable. The shared chrome, primary, and danger buttons activate with Return when focused. Escape closes the smallest open layer and restores its launcher where appropriate. Use a clear safe action as initial focus before destructive confirmation. Preserve keyboard access, tooltips, and exact source or terminal identity when moving actions into a menu.
 
 When arrow keys browse results while a search field keeps focus, expose the highlighted result and its list to assistive technology. Clear the active result when the query has no matches.
 
@@ -49,6 +49,8 @@ In Today, show the latest inbox update with one control for opening the dated hi
 Name the inbox separately from today's triage list. While the list is active, show how many additional items are in the inbox. After the list is complete, use one message and keep the remaining inbox count in that message.
 
 Page Up and Page Down follow keyboard focus between Brief and Triage. Arrow keys continue to move between Brief rows and references, or between inbox items in Triage.
+
+When a Brief link regains focus after Review, keep the full link in view as contextual shortcuts appear. If the brief changes, follow the same reference to its new position when it is unique.
 
 Escape folds the selected item’s update history or Recent actions before moving focus back to the terminal. Keep the history launcher focused and leave previous decisions intact.
 

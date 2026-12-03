@@ -589,6 +589,16 @@ fn reveal_row(tx: &mut Tx, key: &str, format: Format) {
     tx.scroll_into_view_in(SCROLL, target);
 }
 
+pub(crate) fn reveal_focused_link(tx: &mut Tx) {
+    // Brief's key hints take space from its scroll viewport when keyboard focus enters.
+    if let Some(key) = tx
+        .focused()
+        .filter(|key| key.starts_with("brief/") && key.contains("/ref/"))
+    {
+        tx.scroll_into_view_in(SCROLL, key.to_owned());
+    }
+}
+
 pub(super) fn reveal_reference(s: &State, origin: &ReviewReturn, tx: &mut Tx) {
     let Some(brief) = displayed(&s.today).and_then(|snapshot| snapshot.brief.as_ref()) else {
         return;
@@ -611,7 +621,9 @@ fn focus_reference(
 ) {
     reveal_row(tx, row, format);
     if can_open(s, reference) {
-        tx.focus_when_shown(format!("{row}/ref/{index}"), true);
+        let key = format!("{row}/ref/{index}");
+        tx.scroll_into_view_in(SCROLL, &key);
+        tx.focus_when_shown(key, true);
     } else {
         tx.focus_when_shown(row, true);
     }
@@ -944,9 +956,8 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         _ => return true,
     };
-    if let Some((index, _)) = next {
-        tx.focus(format!("{row}/ref/{index}"), true);
-        reveal_row(tx, row, brief.format);
+    if let Some((index, reference)) = next {
+        focus_reference(s, row, index, reference, brief.format, tx);
     }
     true
 }

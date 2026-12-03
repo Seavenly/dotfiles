@@ -1716,9 +1716,9 @@ pub fn branch_pair_refresh(
         crate::proof::laptop_scale(rt, true);
         crate::proof::visible_controls(rt, &["diff-options", "review-back-to-git"])?;
         screenshot(rt, &dir.join("review-branch-pair-pinned-context-125.png"))?;
-        tap(rt, "review-back-to-git")?;
+        crate::proof::return_on(rt, "review-back-to-git")?;
         wait(rt, |s| !s.review.open && s.command.inspector())
-            .context("Back to Git should reopen the inspector on a compact window")?;
+            .context("Return on Back to Git should reopen the inspector on a compact window")?;
         crate::proof::laptop_scale(rt, false);
         rt.set_viewport((1360.0, 840.0), 1.0);
         let deadline = Instant::now() + Duration::from_secs(4);

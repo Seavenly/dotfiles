@@ -1410,8 +1410,13 @@ fn prove_inbox_commits(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Resul
 }
 
 fn prove_brief_rewrite(rt: &mut Runtime<State>, dir: &Path, path: &Path) -> Result<()> {
-    tap(rt, "brief/did/0/ref/0")?;
-    wait(rt, |s| s.review.open)?;
+    rt.key(Key::Right.into());
+    step(rt);
+    ensure!(crate::proof::focused(rt, "brief/did/0/ref/0"));
+    crate::proof::visible_controls(rt, &["brief/did/0/ref/0"])?;
+    rt.key(Key::Enter.into());
+    wait(rt, |s| s.review.open)
+        .context("Opening the historical reference before a brief rewrite")?;
     let mut doc: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
     let publish = |doc: &serde_json::Value| -> Result<()> {
         let replacement = path.with_extension("next-fixture.json");
@@ -1436,7 +1441,8 @@ fn prove_brief_rewrite(rt: &mut Runtime<State>, dir: &Path, path: &Path) -> Resu
                 .as_ref()
                 .and_then(|snapshot| snapshot.brief.as_ref())
                 .is_some_and(|brief| brief.did.len() == 2)
-    })?;
+    })
+    .context("Loading the brief with the relocated reference")?;
     const MOVED: &str = "brief/did/1/ref/0";
     ensure!(
         rt.elements()
@@ -1450,7 +1456,7 @@ fn prove_brief_rewrite(rt: &mut Runtime<State>, dir: &Path, path: &Path) -> Resu
         "PASS a rewritten Brief keeps the same focused PR even when another link takes its old position"
     );
     rt.key(Key::Enter.into());
-    wait(rt, |s| s.review.open)?;
+    wait(rt, |s| s.review.open).context("Reopening the relocated reference")?;
     let moved = doc["did"]
         .as_array_mut()
         .context("Rewritten Brief rows")?
@@ -1467,7 +1473,8 @@ fn prove_brief_rewrite(rt: &mut Runtime<State>, dir: &Path, path: &Path) -> Resu
                 .as_ref()
                 .and_then(|snapshot| snapshot.brief.as_ref())
                 .is_some_and(|brief| brief.next.len() == 2)
-    })?;
+    })
+    .context("Loading the brief with two matching references")?;
     ensure!(
         rt.elements()
             .iter()
@@ -1521,14 +1528,15 @@ fn prove_review_return(rt: &mut Runtime<State>, dir: &Path, date: &str) -> Resul
     .context("The historical PR must open Review with its linked agent")?;
     crate::proof::visible_controls(rt, &["review-back-to-today"])?;
     screenshot(rt, &dir.join("review-back-to-today-125.png"))?;
-    tap(rt, "review-back-to-today")?;
+    crate::proof::return_on(rt, "review-back-to-today")?;
     wait(rt, |s| {
         brief_ready(s, Format::Json)
             && s.today
                 .snapshot
                 .as_ref()
                 .is_some_and(|snapshot| snapshot.day == date)
-    })?;
+    })
+    .context("Return on Back to Today should reopen the historical brief")?;
     ensure!(
         focused(rt, REFERENCE) && rt.state.snapshot.selected.as_ref() == Some(&terminal),
         "Back to Today should restore the exact historical reference and Command terminal"
