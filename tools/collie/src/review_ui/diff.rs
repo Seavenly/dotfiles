@@ -401,6 +401,7 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
                     location.edit_saved_draft(s, tx, anchor.clone());
                 },
             )
+            .press_on_return()
             .h(20.0)
             .px(5.0)
             .label(format!("Edit draft for {side} line {number}")),
@@ -515,6 +516,7 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
                         address.ask_hunk(i, s, tx);
                     },
                 )
+                .press_on_return()
                 .h(20.0)
                 .label("Edit question on this hunk")
             }),
@@ -835,6 +837,7 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &De
                     }
                 },
             )
+            .press_on_return()
             .h(20.0)
             .px(5.0)
             .label(format!("Edit draft for unchanged {side} line {number}")),

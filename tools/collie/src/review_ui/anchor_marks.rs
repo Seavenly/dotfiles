@@ -110,6 +110,7 @@ pub(super) fn badge(review: &ReviewState, file: usize, mark: &Mark, line: usize)
             open(s, tx, revision, file, line, &id);
         },
     )
+    .press_on_return()
     .label(description)
     .help(&mark.body)
     .h(18.0)

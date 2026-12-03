@@ -430,9 +430,12 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
         presented(rt, &pencil),
         "The saved draft should show a pencil on the original old line"
     );
-    tap(rt, &pencil)?;
+    crate::proof::return_on(rt, &pencil)?;
     screenshot(rt, &dir.join("context-selection-draft.png"))?;
-    ensure!(rt.find("review-draft-delete").is_some());
+    ensure!(
+        rt.find("review-draft-delete").is_some(),
+        "Return on the unchanged line marker should open its exact draft"
+    );
     tap(rt, "review-draft-cancel")?;
     context_line(rt, &key)?;
     rt.resolve_popup(Some("collapse-context"))
@@ -8462,8 +8465,11 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
         );
         screenshot(rt, &dir.join("review-draft-excerpt.png"))?;
         tap(rt, "review-draft-save")?;
-        tap(rt, "diff-draft-new/3")?;
-        ensure!(visible_text(rt, "Comment on selection") && visible_text(rt, &quote));
+        crate::proof::return_on(rt, "diff-draft-new/3")?;
+        ensure!(
+            visible_text(rt, "Comment on selection") && visible_text(rt, &quote),
+            "Return on the new line marker should open its saved selection"
+        );
         ensure!(
             rt.find("review-draft-delete").is_some(),
             "Reopened a blank draft"
@@ -8618,10 +8624,10 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
             "The file list should show the total of both draft sides"
         );
 
-        tap(rt, "diff-draft-old/2")?;
+        crate::proof::return_on(rt, "diff-draft-old/2")?;
         ensure!(
             visible_text(rt, &format!("{PATH}:2 (old)")),
-            "Editing a line marker selected another side"
+            "Return on the old line marker should open the old-side draft"
         );
         tap(rt, "review-draft-cancel")?;
         ensure!(
@@ -8985,6 +8991,13 @@ fn prove_draft_notes(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<
         step(rt);
         rt.paste(NOTE_HUNK);
         tap(rt, "review-draft-save")?;
+        let hunk = rt.state.review.highlight.context("Saved hunk")?;
+        crate::proof::return_on(rt, &format!("diff-draft-hunk/{hunk}"))?;
+        ensure!(
+            visible_text(rt, NOTE_HUNK) && rt.find("review-draft-delete").is_some(),
+            "Return on the hunk marker should open its saved question"
+        );
+        tap(rt, "review-draft-cancel")?;
         rt.state.command.close_settings();
     } else if mode == "shifted" {
         ensure!(
@@ -12958,7 +12971,21 @@ fn prove_question_pane(rt: &mut Runtime<State>, dir: &Path, question: &str) -> R
             "REVIEW_INPUT_WITH_HIDDEN_QUESTIONS",
         )
     })?;
-    tap(rt, &format!("diff-question/{question}"))?;
+    let marker = format!("diff-question/{question}");
+    rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+    step(rt);
+    for _ in 0..32 {
+        if crate::proof::focused(rt, &marker) {
+            break;
+        }
+        rt.key(Key::Tab.into());
+        step(rt);
+    }
+    ensure!(
+        crate::proof::focused(rt, &marker),
+        "Tab should reach the question marker from the patch"
+    );
+    rt.key(Key::Enter.into());
     step(rt);
     let ask = format!("review-ask/{question}");
     ensure!(
@@ -12968,7 +12995,7 @@ fn prove_question_pane(rt: &mut Runtime<State>, dir: &Path, question: &str) -> R
                 .iter()
                 .any(|entry| entry.key.as_deref() == Some(&ask) && entry.focused)
             && rt.state.review_agent_route() == Some(&route),
-        "The patch marker should restore and focus its exact question"
+        "Return on the patch marker should restore and focus its exact question"
     );
     let reading = (rt.state.review.file, rt.state.review.highlight);
     let details = format!("review-question-details/{question}");
