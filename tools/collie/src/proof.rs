@@ -3342,9 +3342,27 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
         "Leaving changed-file search should return to its launcher in the same terminal"
     );
     println!("PASS the compact Git toolbar fits at 125% and restores keyboard focus after Find");
+    let terminal = |rt: &Runtime<State>| {
+        (
+            rt.presented("terminal").map(|(rect, _)| rect),
+            rt.state.terminal_size,
+        )
+    };
+    let geometry = terminal(rt);
+    ensure!(geometry.0.is_some());
     return_on(rt, "terminal-actions")?;
     return_on(rt, "close-terminal")?;
     visible_controls(rt, &["inspect-close", "confirm-close", "cancel-close"])?;
+    ensure!(
+        terminal(rt) == geometry,
+        "Opening Close should preserve the terminal geometry"
+    );
+    rt.key(app_chord('k'));
+    step(rt);
+    ensure!(
+        focused(rt, "cancel-close") && rt.find("finder-input").is_none(),
+        "Workspace shortcuts should leave the close dialog and its safe focus in place"
+    );
     screenshot(rt, &dir.join("command-close-checkout-125.png"))?;
     return_on(rt, "inspect-close")?;
     ensure!(
@@ -3361,9 +3379,18 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
             .iter()
             .any(|element| { element.text.as_deref() == Some("3 files with uncommitted changes") })
     );
+    ensure!(
+        terminal(rt) == geometry,
+        "Checking the checkout should preserve the terminal geometry"
+    );
+    screenshot(rt, &dir.join("command-close-assessment-125.png"))?;
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(rt.state.confirm_close.is_none() && rt.state.snapshot.selected == before);
+    ensure!(
+        terminal(rt) == geometry,
+        "Canceling Close should preserve the terminal geometry"
+    );
     laptop_scale(rt, false);
     rt.set_viewport(viewport, 1.0);
     step(rt);
@@ -6725,8 +6752,19 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
     for _ in 0..4 {
         step(rt);
     }
+    let split_geometry = |rt: &Runtime<State>| {
+        let rects = ["terminal", left_key.as_str(), right_key.as_str()]
+            .map(|key| rt.presented(key).map(|(rect, _)| rect));
+        (rects, rt.state.terminal_size)
+    };
+    let geometry = split_geometry(rt);
+    ensure!(geometry.0.iter().all(Option::is_some));
     return_on(rt, "terminal-actions")?;
     return_on(rt, "close-terminal")?;
+    ensure!(
+        split_geometry(rt) == geometry,
+        "Opening Close should preserve all split pane geometry"
+    );
     let expected_prompt = if rt.state.native_close_available() {
         "Close this pane?"
     } else {
@@ -6758,6 +6796,10 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
             && live(&rt.state, &added.block)
             && focused(rt, "terminal-actions"),
         "Canceling Close should return focus to Actions on the same terminal"
+    );
+    ensure!(
+        split_geometry(rt) == geometry,
+        "Canceling Close should preserve all split pane geometry"
     );
     tap_terminal_action(rt, "close-terminal")?;
     rt.update(|_, tx| tx.focus_when_shown("confirm-close", true));

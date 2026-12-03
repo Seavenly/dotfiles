@@ -1859,7 +1859,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if ui_scale::key(s, event, tx) {
         return true;
     }
-    if s.wait_target.is_some() {
+    if s.wait_target.is_some() || s.confirm_close.is_some() {
         return false;
     }
     // With nothing focused, no element previews the key: the prefix starts here instead.
@@ -1970,10 +1970,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    if s.command.finder.is_some()
-        || s.confirm_close.is_some()
-        || pulls::link_editor::editing(s)
-        || inspector::links::editing(s)
+    if s.command.finder.is_some() || pulls::link_editor::editing(s) || inspector::links::editing(s)
     {
         return false;
     }

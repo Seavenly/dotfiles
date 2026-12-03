@@ -12,6 +12,7 @@ use rune::{Align, Color, Cx, El, Key, Side, Tx, col, el, row, text, text_input};
 
 pub(crate) mod brand;
 pub(crate) mod question_details;
+mod terminal_close;
 
 pub fn color(source: impl theme::ColorSource) -> Color {
     rune::color::hex(source.hex()).unwrap_or(Color::WHITE)
@@ -636,132 +637,6 @@ fn work_column(
                 ),
         );
     }
-    if let Some(confirm) = &s.confirm_close {
-        let target = confirm.target.clone();
-        let tracked = s.active_terminal_agent(&target);
-        let current = confirm.same_owner(tracked);
-        let (prompt, explanation, action) = match (current, tracked) {
-            (false, _) => (
-                "The conversation changed".into(),
-                Some("Cancel and reopen the close confirmation for the current task."),
-                None,
-            ),
-            (true, Some(agent)) if agent.background_viewer => (
-                "Close Claude viewer?".into(),
-                Some("Claude keeps this job running. Reopen the viewer from Archive."),
-                Some("Close viewer"),
-            ),
-            (true, Some(agent)) => (
-                format!("Archive {}?", agent.title),
-                Some("Resume this conversation from Archive."),
-                Some("Archive session"),
-            ),
-            (true, None) => {
-                let pane = crate::command_ui::split::selected_in_group(s, &target);
-                let undoable = s.native_close_available();
-                let noun = if pane { "pane" } else { "terminal" };
-                let prompt = if undoable {
-                    format!("Close this {noun}?")
-                } else {
-                    format!("Close this {noun} and its running process?")
-                };
-                (
-                    prompt,
-                    undoable
-                        .then_some("Use Undo terminal close in the palette within about a minute."),
-                    Some(if pane { "Close pane" } else { "Close terminal" }),
-                )
-            }
-        };
-        let mut details = col()
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(4.0)
-            .child(
-                text(prompt)
-                    .font(font(12.0, 550.0))
-                    .color(color(theme::WORKING))
-                    .wrap(),
-            )
-            .children(explanation.map(|text| label(text).wrap()))
-            .children(
-                (current && confirm.assess)
-                    .then(|| crate::command_ui::worktrees::close_checkout(s, &target))
-                    .flatten(),
-            );
-        if current && s.hq_worker.is_some() && tracked.is_none_or(|agent| !agent.background_viewer)
-        {
-            let expected = target.clone();
-            let caption = if crate::command_ui::terminal_tools::compact(s) {
-                "Clean up…"
-            } else {
-                "Close task and clean up…"
-            };
-            details = details.child(
-                row().child(
-                    chrome_button("open-task-cleanup", caption, false, move |s, tx| {
-                        if s.close_confirmation_is_current(&expected) {
-                            crate::task_cleanup_ui::open(s, &expected, tx);
-                        }
-                    })
-                    .press_on_return()
-                    .label("Close task and clean up"),
-                ),
-            );
-        }
-        let mut banner = row()
-            .w_full()
-            .px(16.0)
-            .py(10.0)
-            .gap(10.0)
-            .items_center()
-            .fill(color(theme::CHROME))
-            .on_key(|s: &mut State, event, tx| {
-                if event.mods == Default::default() && event.key == Key::Escape {
-                    s.cancel_terminal_close(tx);
-                    true
-                } else {
-                    false
-                }
-            })
-            .child(details);
-        if current
-            && s.hq_expected()
-            && !confirm.assess
-            && tracked.is_none_or(|agent| !agent.background_viewer)
-        {
-            let expected = target.clone();
-            banner = banner.child(with_availability(
-                chrome_button("inspect-close", "Check checkout", false, move |s, tx| {
-                    if s.close_confirmation_is_current(&expected)
-                        && let Some(confirm) = &mut s.confirm_close
-                    {
-                        confirm.assess = true;
-                        tx.focus_when_shown("cancel-close", tx.by_keys());
-                    }
-                })
-                .press_on_return(),
-                s.hq_worker.is_some(),
-            ));
-        }
-        center = center.child(
-            banner
-                .children(action.map(|title| {
-                    danger_button("confirm-close", title, move |s, _| {
-                        s.confirm_terminal_close(&target);
-                    })
-                }))
-                .child(
-                    chrome_button(
-                        "cancel-close",
-                        "Cancel",
-                        false,
-                        State::cancel_terminal_close,
-                    )
-                    .press_on_return(),
-                ),
-        );
-    }
     let terminal = crate::command_ui::split::layout(s, catalog, crate::terminal::view(s));
     center.child(terminal).child(terminal_footer(s))
 }
@@ -935,6 +810,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::command_ui::rename::view(s))
         .children(crate::wait_editor_ui::view(s, width, height))
         .children(crate::command_ui::shortcuts::view(s, cx))
+        .children(terminal_close::dialog(s, height))
         .children(crate::connection_ui::dialog(s, height))
         .children(crate::task_cleanup_ui::view(s, width, height))
         .children(crate::archive_retention_ui::view(s, width, height));
