@@ -181,14 +181,14 @@ Use `--current` for the current component board, with these capture names.
 | `notifications.png` | Timed notification routes `notification-center-compact-125.png` |
 | `park-error.png` | PR wait fixture `park-error-125.png` |
 
-On Linux, generate the current board directly from a Collie executable built from the same revision. With Rex, tuicr, tuicr-reviews, and ffmpeg on your path, run the following from the Collie directory.
+On Linux or macOS, generate the current board directly from a Collie executable built from the same revision. With Rex, tuicr, tuicr-reviews, and ffmpeg on your path, run the following from the Collie directory.
 
 ```sh
 python3 scripts/design-board.py --current --capture-with COLLIE_BIN \
   CAPTURES src/theme.rs REVISION OUTPUT.html
 ```
 
-This runs the named proofs in disposable sessions and saves the selected PNGs in `CAPTURES`.
+This runs the named proofs in disposable sessions, each with its own home folder, and saves the selected PNGs in `CAPTURES`. A proof that fails a later check still contributes the captures it took; the board stops only when a capture is missing. When ffmpeg has no WebP encoder, as Homebrew's lacks, the board embeds 64-colour PNGs instead, which keep interface text sharp within the size limit.
 
 ## Compare the built-in themes
 

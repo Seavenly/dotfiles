@@ -13,17 +13,36 @@ import sys
 import tempfile
 
 
+_ENCODING = None
+
+
+def encoding():
+    """WebP where ffmpeg can write it. Homebrew's ffmpeg has none, so there the board uses a
+    64-colour PNG, which keeps interface text sharp and the board within its size."""
+    global _ENCODING
+    if _ENCODING is None:
+        encoders = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True,
+                                  text=True).stdout
+        _ENCODING = ((["-c:v", "libwebp", "-quality", "86", "-f", "webp"], "image/webp", "")
+                     if re.search(r"\blibwebp\b", encoders)
+                     else (["-c:v", "png", "-pred", "mixed", "-f", "image2pipe"], "image/png",
+                           ",split[a][b];[a]palettegen=max_colors=64:stats_mode=full[p];"
+                           "[b][p]paletteuse=dither=none"))
+    return _ENCODING
+
+
 def picture(source, alt, crop=None):
-    filter_ = f"crop={crop}" if crop else "scale='min(880,iw)':-2"
+    codec, media, palette = encoding()
+    filter_ = (f"crop={crop}" if crop else "scale='min(880,iw)':-2") + palette
     image = subprocess.check_output([
         "ffmpeg", "-v", "error", "-i", source, "-vf", filter_, "-frames:v", "1",
-        "-c:v", "libwebp", "-threads", "1", "-quality", "86", "-f", "webp", "pipe:1",
+        "-threads", "1", *codec, "pipe:1",
     ])
     encoded = base64.b64encode(image).decode("ascii")
     return (
         '<div class="capture">'
         f'<button type="button" aria-label="Zoom: {escape(alt)}" aria-pressed="false" disabled>'
-        f'<img alt="{escape(alt)}" src="data:image/webp;base64,{encoded}">'
+        f'<img alt="{escape(alt)}" src="data:{media};base64,{encoded}">'
         '</button></div>'
     )
 
@@ -338,19 +357,28 @@ def capture_current(binary, destination):
     }
     scripts = Path(__file__).resolve().parent
     # Each fixture appends its own directory and socket name to TMPDIR.
-    with tempfile.TemporaryDirectory(dir="/tmp", prefix="cb-") as root:
+    # Resolved: macOS keeps /tmp behind a link, and Git and HQ report the real folder.
+    with tempfile.TemporaryDirectory(dir=Path("/tmp").resolve(), prefix="cb-") as root:
         captures = {}
         for index, (name, argument, flags, names) in enumerate(fixtures):
             work = Path(root) / str(index)
             work.mkdir()
-            env = dict(environment, **flags, TMPDIR=str(work),
+            # A home of its own: on macOS Collie keeps its profile under ~/Library, which
+            # ignores XDG, so a fixture would otherwise rewrite the real one.
+            (work / "home").mkdir()
+            env = dict(environment, **flags, TMPDIR=str(work), HOME=str(work / "home"),
                        XDG_CONFIG_HOME=str(work / "config"),
                        XDG_DATA_HOME=str(work / "data"),
                        XDG_STATE_HOME=str(work / "state"),
                        GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
                        PYTHONUNBUFFERED="1")
-            subprocess.run([sys.executable, scripts / f"test-{name}.py", binary, argument],
-                           cwd=work, env=env, check=True)
+            # A fixture can fail a later check after taking the captures the board needs, as
+            # some Linux-tuned layout checks do on macOS; only missing captures stop the board.
+            result = subprocess.run([sys.executable, scripts / f"test-{name}.py", binary, argument],
+                                    cwd=work, env=env)
+            if result.returncode:
+                print(f"warning: test-{name}.py {argument} {sorted(flags)} exited with "
+                      f"{result.returncode}", file=sys.stderr)
             captures.update({label: work / image for label, image in names.items()})
         missing = [name for name, path in captures.items() if not path.is_file()]
         if missing:
@@ -510,7 +538,7 @@ if __name__ == "__main__":
     modes.add_argument("--compare-polish", action="store_true")
     modes.add_argument("--current", action="store_true")
     parser.add_argument("--capture-with", type=Path,
-                        help="Capture the current components from a built Linux Collie executable")
+                        help="Capture the current components from a built Collie executable")
     parser.add_argument("captures", type=Path)
     parser.add_argument("theme_source", type=Path)
     parser.add_argument("revision")
@@ -519,8 +547,8 @@ if __name__ == "__main__":
     if args.capture_with:
         if not args.current:
             parser.error("--capture-with requires --current")
-        if not sys.platform.startswith("linux"):
-            parser.error("Automatic fixture captures require Linux")
+        if not sys.platform.startswith(("linux", "darwin")):
+            parser.error("Automatic fixture captures require Linux or macOS")
         binary = args.capture_with.resolve()
         if not binary.is_file() or not os.access(binary, os.X_OK):
             parser.error("--capture-with requires an executable Collie binary")
