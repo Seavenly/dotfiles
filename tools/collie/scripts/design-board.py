@@ -61,6 +61,8 @@ CURRENT = [
         ("linked-patch.png", "Linked excerpt", "The report link opens the related files and hunks. A slim edge marks the exact change.", "660:221:3:88"),
         ("ask.png", "Question with exact context", "The editor names the file, side, line and recipient. Prepare for agent places the draft in the linked terminal for a final Return.", "550:336:5:142"),
         ("agent-questions.png", "A question from the linked agent", "The compact preview gives the recommended choice. Escape closes Details before closing the questions pane.", "301:153:738:485"),
+        ("drafts.png", "Filtered review drafts", "Source and Edit stay beside the selected draft. Filter and scope belong in the header.", "602:204:219:218"),
+        ("draft-actions.png", "Draft action scopes", "More separates actions on the selected draft from actions on the review. Deleting a filtered set asks for the exact count.", "602:314:219:163"),
     ]),
     ("Today", None, [
         ("triage.png", "Expanded item and focus", "The accent edge marks the expanded item, while the outline marks the next keyboard target. The actions come before scrollable history.", "552:346:13:441"),
@@ -210,6 +212,10 @@ def capture_current(binary, destination):
         }),
         ("review", ".", {"COLLIE_TEST_REVIEW_QUESTION_PANE": "1"}, {
             "agent-questions.png": "questions-visible.png",
+        }),
+        ("review", ".", {"COLLIE_TEST_REVIEW_DRAFTS": "1"}, {
+            "drafts.png": "review-drafts-filter-laptop-125.png",
+            "draft-actions.png": "review-drafts-actions-laptop-125.png",
         }),
         ("today", ".", {}, {
             "triage.png": "today-keyboard-focused-item.png",
