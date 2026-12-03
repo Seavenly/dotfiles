@@ -80,7 +80,9 @@ Install HQ from this directory. The script copies the HQ host code to
 Rex.app, and loads a launchd agent, `local.collie.hq`, that starts HQ at
 login and restarts it if it fails. HQ needs Python 3.10 or newer. The script
 uses mise's `python3` shim when it exists. Otherwise it looks for Homebrew's
-Python. Set `COLLIE_HQ_PYTHON` to choose another interpreter.
+Python. Set `COLLIE_HQ_PYTHON` to choose another interpreter. The installed
+`collie-hq` names that interpreter in its shebang, so running it from a shell
+whose first `python3` is older still works.
 
 ```sh
 ./scripts/install-hq-mac.sh

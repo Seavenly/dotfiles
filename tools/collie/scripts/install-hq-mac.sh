@@ -27,6 +27,11 @@ if [[ -z "$python" ]]; then
 fi
 supported "$python" ||
   { echo "Set COLLIE_HQ_PYTHON to an absolute path to Python 3.10 or newer." >&2; exit 69; }
+# The installed collie-hq names this interpreter in its shebang, so shells with
+# an older python3 first on PATH (macOS's own 3.9, Rex panes) still run it. A
+# shebang can't hold whitespace.
+[[ "$python" != *[[:space:]]* ]] ||
+  { echo "COLLIE_HQ_PYTHON can't contain whitespace: collie-hq names it in its shebang." >&2; exit 69; }
 [[ -x "$rex_cli" ]] ||
   { echo "Rex CLI not found at $rex_cli. Install Rex.app, or set REX_CLI." >&2; exit 69; }
 
@@ -34,7 +39,10 @@ mkdir -p "$bin" "$(dirname "$agent")" "$(dirname "$log")"
 for module in scripts/hq_*.py; do
   install -m 644 "$module" "$bin/${module##*/}"
 done
-install -m 755 scripts/hq-host.py "$bin/collie-hq"
+host=$(mktemp)
+trap 'rm -f "$host"' EXIT
+{ printf '#!%s\n' "$python"; tail -n +2 scripts/hq-host.py; } > "$host"
+install -m 755 "$host" "$bin/collie-hq"
 # Agents started under Rune Rex call ~/.local/bin/rune-hq from their hooks.
 ln -sfn collie-hq "$bin/rune-hq"
 # HQ and the Collie bundle find Rex as ~/.local/bin/rex. Never replace a real file.
