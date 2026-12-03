@@ -1526,8 +1526,10 @@ or choose **Comment on selection** in a diff, and choose **Comment** in a
 report. Collie keeps the quote and source with the local draft.
 A report open beside its terminal in Command takes comments in place: the
 comment opens over the report, just below the selected text, and the page
-stays in view behind it. **Prepare for agent** pastes the comment into the
-task's terminal and shows it, ready for **Enter**. Closing the comment returns
+stays in view behind it. The box holds just your note, since the page
+highlights what it quotes. **Paste to Claude** (or Codex) pastes the comment
+into the task's terminal and shows it, ready for **Enter**; **Escape** cancels.
+Copy a comment with its context from **Drafts**. Closing the comment returns
 to the report. While you write, the quoted text stays highlighted in blue on
 the page. **Drafts** opens over the report too, so Command stays where it was.
 While a dialog covers a report or the Browser, Collie shows a still of the

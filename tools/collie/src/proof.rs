@@ -4141,14 +4141,29 @@ fn prove_comment_over_report(rt: &mut Runtime<State>, dir: &Path, first: &str) -
             && (dialog[0] - quote[0]).abs() < 1.0,
         "The comment should open just below its quote, not {dialog:?}"
     );
+    // The page highlights the quote, so the box beside it holds only the note and a row of
+    // actions.
     ensure!(
+        !rt.elements()
+            .iter()
+            .any(|node| node.text.as_deref() == Some("The fixture's quoted passage"))
+            && dialog[3] < 150.0,
+        "A comment beside its quote should be a compact box, not {dialog:?}"
+    );
+    let row_of = |key: &str| {
         rt.elements()
             .iter()
-            .any(|node| node.text.as_deref() == Some("The fixture's quoted passage")),
-        "The comment should show its quote"
+            .find(|node| node.key.as_deref() == Some(key))
+            .map(|node| node.rect[1])
+    };
+    ensure!(
+        row_of("review-draft-cancel").is_some()
+            && row_of("review-draft-cancel") == row_of("review-draft-save"),
+        "The comment's actions should fit on one row"
     );
     screenshot(rt, &dir.join("report-comment-in-place.png"))?;
-    tap(rt, "review-draft-cancel")?;
+    rt.key(Key::Escape.into());
+    step(rt);
     ensure!(
         rt.find("review-draft-dialog").is_none()
             && !rt.state.review.open
