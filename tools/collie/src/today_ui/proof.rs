@@ -2828,14 +2828,30 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
             && rt.find(&format!("today-history/{item}")).is_some(),
         "Recent actions should show both the snooze and earlier Done",
     );
-    discover_shortcut(
-        rt,
-        "focused decision",
-        "Open recent actions or undo the focused decision",
-    )?;
-    screenshot(rt, &dir.join("today-recent-actions.png"))?;
+    let history_caption = |rt: &Runtime<State>, expected: &str| {
+        rt.elements().iter().any(|node| {
+            node.path.contains("today-key-hints/")
+                && node.text.as_deref() == Some(expected)
+                && node.visible[2] > 0.0
+        })
+    };
+    ensure!(
+        history_caption(rt, "Hide history") && !history_caption(rt, "Done"),
+        "The focused history toggle should describe the disclosure it activates"
+    );
     rt.update(|_, tx| tx.focus_when_shown(format!("today-history/{peer}"), true));
     step(rt);
+    screenshot(rt, &dir.join("today-recent-actions.png"))?;
+    ensure!(
+        history_caption(rt, "Undo")
+            && !history_caption(rt, "Done")
+            && rt.elements().iter().any(|node| {
+                node.key.as_deref() == Some("today-key-hints/escape")
+                    && node.label.as_deref() == Some("Escape. Close recent actions")
+            }),
+        "The focused historical decision should advertise its exact Undo and Escape"
+    );
+    discover_shortcut(rt, "focused decision", "Undo the focused decision")?;
     rt.key(Key::Escape.into());
     step(rt);
     rt.repeat_key(Key::Escape.into());
@@ -2852,8 +2868,9 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         triage_count(s, 1) && s.today.selected.as_deref() == Some(&peer)
     })
     .context("Undoing the older decision should select just that item")?;
+    step(rt);
     ensure!(
-        focused(rt, &peer_key),
+        focused(rt, &peer_key) && history_caption(rt, "Done"),
         "The older Undo button should focus the restored item while keeping the newer decision"
     );
     rt.repeat_key(Key::Text("u".into()).into());

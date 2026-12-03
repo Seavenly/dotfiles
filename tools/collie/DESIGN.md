@@ -54,6 +54,8 @@ When a Brief link regains focus after Review, keep the full link in view as cont
 
 Escape folds the selected item’s update history or Recent actions before moving focus back to the terminal. Keep the history launcher focused and leave previous decisions intact.
 
+While focus is on Recent actions, the keyboard hints describe its disclosure or the exact Undo. Restore the triage hints when focus is back on an inbox item.
+
 Name the two triage source destinations Source note and Inbox line followed by the line number. When the inbox line opens, reveal the start of its highlighted text. Page Up and Page Down belong to the source while it has keyboard focus. Escape returns to the exact triage control that opened it.
 
 Put the agent's recommended choice in the compact question when available. Spell out Questions beside its count when the linked agent's header has enough width. Opening Questions by keyboard focuses its reading viewport. Page Up, Page Down, Home, and End scroll the questions independently of the patch and terminal. Escape closes expanded details first and then returns from the questions pane to its toggle. When the last question clears, return keyboard focus to the patch or report. Keep the patch line and linked terminal selected.
@@ -94,7 +96,7 @@ Drafts puts scope and filtering in the header. The footer keeps the exact source
 
 In Review discussions, keep the author and source link on the same line when space allows. State how many threads are loaded when only some are available so expanding the list has a clear scope.
 
-Epic uses its progress bar for completed stories and keeps actionable counts beside it. Card states and the dependency legend explain the graph. Story details put pull request evidence and any open question from the Epic driver before file shortcuts. When there are multiple requests, the shortcut names the oldest request it will open and shows the total.
+Epic uses its progress bar for completed stories and keeps actionable counts beside it. Card states and the dependency legend explain the graph. Story details put pull request evidence and any open question from the Epic driver before file shortcuts. When there are multiple requests, the shortcut names the oldest request it will open and shows the total. Holding a navigation key can continue moving. Toggles and destination opens act once per keypress.
 
 ## Baseline and audit
 

@@ -3,8 +3,8 @@ use collie::today::{self, Decision, EditorSource, Item, SourceKind};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 
 use super::{
-    SKIM, can_open, copy, history_focus, panel_heading, plain_key, prefix_key, rail_width, refs,
-    scroll, section_heading, surface, triage_reference, triage_row_id, warning,
+    HistoryFocus, SKIM, can_open, copy, history_focus, panel_heading, plain_key, prefix_key,
+    rail_width, refs, scroll, section_heading, surface, triage_reference, triage_row_id, warning,
 };
 use crate::{
     State, theme,
@@ -526,28 +526,51 @@ fn triage_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 fn triage_footer(s: &State) -> Option<El> {
     let today = &s.today;
     let selected = today.selected.as_deref().unwrap_or_default();
-    let (keys, caption): (&str, &[(&str, &str)]) = match today.snapshot.as_ref() {
-        Some(snapshot) if snapshot.notes_editor && selected.starts_with('i') => (
+    let (keys, caption): (&str, &[(&str, &str)]) = match (
+        today.history_hint,
+        today.snapshot.as_ref(),
+    ) {
+        (Some(HistoryFocus::Toggle), _) if today.show_history => (
+            "Return hides recent actions. Escape closes recent actions.",
+            &[("↵", "Hide history")],
+        ),
+        (Some(HistoryFocus::Toggle), _) => (
+            "Return shows recent actions. Escape focuses the terminal.",
+            &[("↵", "Show history")],
+        ),
+        (Some(HistoryFocus::Undo), _) => (
+            "Return undoes the focused decision. Escape closes recent actions.",
+            &[("↵", "Undo")],
+        ),
+        (None, Some(snapshot)) if snapshot.notes_editor && selected.starts_with('i') => (
             "↑↓ Items  ·  D Done  ·  ↵ Edit  ·  S Tomorrow  ·  ⇧S Next Monday  ·  Esc Terminal",
             &[("↑↓", ""), ("D", "Done"), ("↵", "Edit"), ("S/⇧S", "Snooze")],
         ),
-        Some(snapshot) if snapshot.inbox_revision.is_some() && selected.starts_with('b') => (
-            "↑↓ Items  ·  D Done  ·  S Tomorrow  ·  ⇧S Next Monday  ·  ⇧K Keep  ·  Esc Terminal",
-            &[
-                ("↑↓", ""),
-                ("D", "Done"),
-                ("S/⇧S", "Snooze"),
-                ("⇧K", "Keep"),
-            ],
-        ),
+        (None, Some(snapshot))
+            if snapshot.inbox_revision.is_some() && selected.starts_with('b') =>
+        {
+            (
+                "↑↓ Items  ·  D Done  ·  S Tomorrow  ·  ⇧S Next Monday  ·  ⇧K Keep  ·  Esc Terminal",
+                &[
+                    ("↑↓", ""),
+                    ("D", "Done"),
+                    ("S/⇧S", "Snooze"),
+                    ("⇧K", "Keep"),
+                ],
+            )
+        }
         _ => (
             "↑↓ Items  ·  D Done  ·  S Tomorrow  ·  ⇧S Next Monday  ·  Esc Terminal",
             &[("↑↓", ""), ("D", "Done"), ("S/⇧S", "Snooze")],
         ),
     };
+    let escape = if today.history_hint.is_some() && today.show_history {
+        "Close recent actions"
+    } else {
+        "Focus the terminal"
+    };
     let hints = if s.heading_focus == Some(crate::journal::Panel::Triage) {
-        crate::ui::key_hints(s, "today-key-hints", caption, "Focus the terminal")
-            .map(|hint| hint.help(keys))
+        crate::ui::key_hints(s, "today-key-hints", caption, escape).map(|hint| hint.help(keys))
     } else {
         None
     };

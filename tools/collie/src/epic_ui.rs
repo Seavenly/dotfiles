@@ -721,25 +721,28 @@ fn graph_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    match &event.key {
-        Key::Escape => s.hide_epic(tx),
-        Key::Enter => {
+    let action: fn(&mut State, &mut Tx) = match &event.key {
+        Key::Escape => State::hide_epic,
+        Key::Enter => |s, tx| {
             if let Some(url) = selected_story_url(s) {
                 story::open(s, tx, &url);
             }
-        }
+        },
         Key::Text(text) => match text.as_str() {
-            "g" => s.refresh_epic_evidence(tx),
-            "d" => s.toggle_epic_done(tx),
-            "i" => s.toggle_epic_story(tx),
-            "e" if !tx.key_repeat() => s.toggle_epic_index(tx),
-            "/" => s.find_epic(tx),
+            "g" => State::refresh_epic_evidence,
+            "d" => State::toggle_epic_done,
+            "i" => State::toggle_epic_story,
+            "e" => State::toggle_epic_index,
+            "/" => State::find_epic,
             "[" | "]" => {
                 if let Some(key) = s.epic.next_epic(text == "]") {
                     s.choose_epic(&key, tx);
+                } else {
+                    tx.live_only();
                 }
+                return true;
             }
-            "o" => {
+            "o" => |s, tx| {
                 if let Some(url) = selected_story(s)
                     .and_then(|story| story::tracker_url(s.epic.model()?, &story.key))
                 {
@@ -747,8 +750,8 @@ fn graph_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 } else if selected_story(s).is_some() {
                     s.epic.flash("Tracker site unavailable", tx);
                 }
-            }
-            "t" => {
+            },
+            "t" => |s, tx| {
                 if let Some(story) = selected_story(s) {
                     if let Some((slug, range)) = story.local_review_target() {
                         if s.review.worker.is_some() {
@@ -765,8 +768,8 @@ fn graph_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                         s.epic.flash(message, tx);
                     }
                 }
-            }
-            "a" => {
+            },
+            "a" => |s, tx| {
                 if let Some(agent) = s
                     .epic
                     .model()
@@ -777,10 +780,15 @@ fn graph_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 } else {
                     s.epic.flash("No live agent drives this epic", tx);
                 }
-            }
+            },
             _ => return false,
         },
         _ => return false,
+    };
+    if tx.key_repeat() {
+        tx.live_only();
+    } else {
+        action(s, tx);
     }
     true
 }

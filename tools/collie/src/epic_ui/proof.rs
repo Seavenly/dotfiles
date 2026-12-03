@@ -270,6 +270,18 @@ fn prove_outside_dependency(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && rt.state.epic.selected.as_deref() == Some("EPIC-8"),
         "Return on Jira should open the selected story’s ticket"
     );
+    rt.update(|_, tx| tx.focus_when_shown(super::FOCUS, true));
+    step(rt);
+    let tracker: rune::KeyEvent = Key::Text("o".into()).into();
+    rt.key(tracker.clone());
+    for _ in 0..3 {
+        rt.repeat_key(tracker.clone());
+        step(rt);
+    }
+    ensure!(
+        rt.take_url_requests() == ["https://fixture.atlassian.net/browse/EPIC-8"],
+        "Holding O should open exactly one ticket for the focused story"
+    );
     println!("PASS Epic opens an outside dependency in Jira while keeping its current story");
     Ok(())
 }
@@ -913,6 +925,17 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && rt.state.epic.selected.as_deref() == Some("EPIC-4"),
         "Return on GitHub should open the selected story’s pull request"
     );
+    rt.update(|_, tx| tx.focus_when_shown(super::FOCUS, true));
+    step(rt);
+    rt.key(Key::Enter.into());
+    for _ in 0..3 {
+        rt.repeat_key(Key::Enter.into());
+        step(rt);
+    }
+    ensure!(
+        rt.take_url_requests() == ["https://github.com/fixture/app/pull/72"],
+        "Holding Return on the graph should open the selected pull request once"
+    );
     let file = "src/terminal/metrics.rs";
     let file_key = format!("epic-patch-file/{file}");
     let connected = (rt.find(&file_key), rt.find("epic-open-pr"));
@@ -1127,6 +1150,10 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         (ratio - 1.0 / 7.0).abs() < 0.01,
         "Only completed stories should fill the progress meter"
     );
+    let before_completed_filter = rt.window_viewport();
+    crate::proof::laptop_scale(rt, true);
+    rt.update(|_, tx| tx.scroll_into_view("epic-story/EPIC-2"));
+    step(rt);
     tap(rt, "epic-story/EPIC-2")?;
     ensure!(
         selected_story(&rt.state).is_some_and(|story| story.status == Status::Done),
@@ -1153,6 +1180,26 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         (completion(rt)? - ratio).abs() < 0.01 && crate::proof::focused(rt, super::FOCUS),
         "Hiding completed cards should preserve the progress scale and graph keyboard focus"
     );
+    let selected = rt.state.epic.selected.clone();
+    let completed: rune::KeyEvent = Key::Text("d".into()).into();
+    for _ in 0..3 {
+        rt.repeat_key(completed.clone());
+        step(rt);
+    }
+    ensure!(
+        rt.state.command.epic_hide_done()
+            && rt.state.epic.selected == selected
+            && rt.find("epic-story/EPIC-2").is_none(),
+        "Holding D should keep the same filter and selected story"
+    );
+    rt.key(completed.clone());
+    step(rt);
+    ensure!(!rt.state.command.epic_hide_done() && rt.find("epic-story/EPIC-2").is_some());
+    rt.key(completed);
+    step(rt);
+    crate::proof::laptop_scale(rt, false);
+    rt.set_viewport(before_completed_filter, 1.0);
+    step(rt);
     tap(rt, "epic-story/EPIC-7")?;
     rt.key(Key::Text("/".into()).into());
     step(rt);

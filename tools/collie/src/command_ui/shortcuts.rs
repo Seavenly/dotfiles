@@ -285,14 +285,29 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
     let back = || shortcut("Back to Command", format!("{PRIMARY}B"));
     if s.today.open {
         if crate::today_ui::history_focus(origin) {
+            let open = s.today.recent_actions_open();
+            let primary = if origin != "today-history" {
+                "Undo the focused decision"
+            } else if open {
+                "Hide recent actions"
+            } else {
+                "Show recent actions"
+            };
             return (
                 "Today · Recent actions",
                 vec![
                     focus(),
-                    shortcut("Open recent actions or undo the focused decision", "Return"),
+                    shortcut(primary, "Return"),
                     shortcut("Undo the last triage action", "U"),
                     shortcut("Show or hide recent actions", "R"),
-                    shortcut("Return to the terminal", "Esc"),
+                    shortcut(
+                        if open {
+                            "Close recent actions"
+                        } else {
+                            "Return to the terminal"
+                        },
+                        "Esc",
+                    ),
                     back(),
                 ],
             );
