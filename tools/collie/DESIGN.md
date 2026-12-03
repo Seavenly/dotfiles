@@ -62,6 +62,8 @@ Find in patch outlines the matching text and brings it into view in the correspo
 
 Keep the review editor's source and recipient visible in short windows. Limit the visible code preview to two lines at short heights and leave the full source available to Copy and Paste to agent. Keep validation directly above the actions so a long note cannot hide it. Return inserts a line break in the note and submits a prepared prompt only when the agent terminal has focus.
 
+Put paste progress and errors above the editor actions. Keep the actions in place while Rex responds and restore the exact Paste control or note field if delivery fails. After Rex confirms a linked Review paste, show the Enter cue in the receiving terminal's header. Confirm a copied question where the user returns after closing the editor.
+
 The file and hunk chooser marks the selected scope and active match independently. The scope tabs let arrows move focus and Return change scope. Keep the path’s ending readable when it truncates and include both paths when announcing a rename.
 
 Drafts puts scope and filtering in the header. The footer keeps the exact source, Edit, and conversation close to the selected draft. More groups actions for that draft separately from actions for the review or profile. Copy all includes drafts outside the filter. Confirm bulk deletion against the counted set of visible drafts and focus Keep first. Leave Undo visible after the deletion. When the user needs room for a new draft, keep Delete selected and Back to draft directly available.
@@ -119,6 +121,8 @@ Use `--current` for the current component board, with these capture names.
 | `linked-patch.png` | Review linked report routes `patch-theme-moon.png` |
 | `ask.png` | Review linked report routes `review-ask-narrow-125.png` |
 | `ask-error.png` | Review linked report routes `review-long-ask-error-125.png` |
+| `paste-wait.png` | Review with the paste transport gate `review-paste-pending-125.png` |
+| `paste-ready.png` | Review linked report routes `review-paste-ready-125.png` |
 | `agent-questions.png` | Review questions pane `questions-visible.png` |
 | `review-threads.png` | Review overview `review-overview-laptop-125.png` |
 | `drafts.png` | Review drafts `review-drafts-filter-laptop-125.png` |

@@ -43,6 +43,7 @@ const COPIED_DRAFTS_FULL: &str = "Copied with context. Remove a saved draft to m
 const COPIED_SAVE_UNAVAILABLE: &str = "Copied with context. Draft storage is unavailable.";
 const SAVE_BEFORE_CLOSE: &str = "Save or cancel this draft before closing Collie.";
 const INPUT: &str = "review-draft-input";
+const QUESTION_PREPARE: &str = "review-question-prepare";
 const LIST: &str = "review-draft-list";
 const FILTER: &str = "review-draft-filter";
 const SAVE_UNAVAILABLE: &str =
@@ -344,6 +345,7 @@ struct Preparation {
     route: ReviewAgentRoute,
     reply: oneshot::Receiver<Result<(), &'static str>>,
     position: Option<SourcePosition>,
+    focus_on_error: &'static str,
 }
 
 enum Origin {
@@ -996,6 +998,7 @@ fn open_editor(
     } else {
         note.map_or(Kind::default(), |note| note.kind)
     };
+    crate::command_ui::navigation::clear_review_editor_feedback(s);
     let page = Page::Editor(Box::new(Editor {
         anchor,
         value,
@@ -1303,10 +1306,6 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
                 tx.announce(notice, rune::LiveRegion::Polite);
                 return;
             }
-            tx.announce(
-                "Copied question and source context",
-                rune::LiveRegion::Polite,
-            );
             None
         };
         if let Some(error) = error {
@@ -1359,6 +1358,14 @@ fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
         panel.selected = 0;
     }
     close(s, tx);
+    if copying {
+        crate::command_ui::navigation::set_confirmation(
+            s,
+            "Question copied",
+            "Copied question and source context",
+            tx,
+        );
+    }
 }
 
 fn terminal_prompt(prompt: &str) -> String {
@@ -1431,13 +1438,20 @@ fn prepare(
         text: terminal_prompt(prompt),
         reply,
     }) {
+        s.notice.clear();
         return Err("Couldn't prepare the question. Try again when Rex is connected.");
     }
     if let Some(panel) = &mut s.review.draft_panel {
+        let focus_on_error = match panel.page {
+            Page::Batch(_) => batch::PREPARE,
+            _ if tx.focused() == Some(QUESTION_PREPARE) => QUESTION_PREPARE,
+            _ => INPUT,
+        };
         panel.preparing = Some(Preparation {
             route,
             reply: received,
             position,
+            focus_on_error,
         });
         match &mut panel.page {
             Page::Editor(editor) => editor.error = None,
@@ -1496,7 +1510,10 @@ pub(crate) fn poll_preparation(s: &mut State, tx: &mut Tx) -> bool {
         ),
     };
     let Some(Preparation {
-        route, position, ..
+        route,
+        position,
+        focus_on_error,
+        ..
     }) = panel.preparing.take()
     else {
         return false;
@@ -1516,21 +1533,14 @@ pub(crate) fn poll_preparation(s: &mut State, tx: &mut Tx) -> bool {
                 _ => {}
             }
         }
+        tx.focus_when_shown(focus_on_error, true);
         tx.announce(error, rune::LiveRegion::Polite);
         return true;
     }
     SourcePosition::close_panel(s, position);
     s.review.agent_follow_cursor = true;
     tx.focus_when_shown(agent::input_key(&route), false);
-    crate::command_ui::navigation::set_feedback(
-        s,
-        "Draft ready in the agent terminal. Press Enter there to send.".into(),
-        tx,
-    );
-    tx.announce(
-        "Draft ready in the agent terminal. Press Enter there to send.",
-        rune::LiveRegion::Polite,
-    );
+    crate::command_ui::navigation::set_review_handoff(s, route, tx);
     true
 }
 
@@ -2171,7 +2181,7 @@ fn compact_editor(
         .child(save_action("Save", provider.is_some()))
         .children(provider.map(|provider| {
             let button = primary_button(
-                "review-question-prepare",
+                QUESTION_PREPARE,
                 &format!("Paste to {provider}"),
                 |s, tx| save_with(s, tx, Save::PrepareQuestion),
             )
@@ -2243,8 +2253,9 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         return None;
     }
     let preparing = panel.preparing.is_some();
-    let editor_error = match &panel.page {
+    let error = match &panel.page {
         Page::Editor(editor) => editor.error,
+        Page::Batch(preview) => preview.error,
         _ => None,
     };
     let remove_draft = match &panel.page {
@@ -2422,11 +2433,10 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                         .help("Copy the question and its source context")
                     }))
                     .children(recipient.is_some().then(|| {
-                        let button =
-                            primary_button("review-question-prepare", "Paste to agent", |s, tx| {
-                                save_with(s, tx, Save::PrepareQuestion)
-                            })
-                            .help("Paste the question into the linked terminal, ready for Enter");
+                        let button = primary_button(QUESTION_PREPARE, "Paste to agent", |s, tx| {
+                            save_with(s, tx, Save::PrepareQuestion)
+                        })
+                        .help("Paste the question into the linked terminal, ready for Enter");
                         if cfg!(target_os = "macos") {
                             button.shortcut_hint("Command-Shift-Enter")
                         } else {
@@ -2449,11 +2459,19 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     };
     let compact = in_place.is_some() && matches!(panel.page, Page::Editor(_));
     let actions = if preparing {
-        label("Waiting for Rex to confirm the paste…")
-            .key("review-draft-preparing")
-            .role("status")
+        actions.inert().opacity(0.6)
     } else {
         actions
+    };
+    let feedback = if preparing {
+        Some((
+            "review-draft-preparing",
+            "status",
+            "Pasting to the agent terminal…",
+            theme::PROSE,
+        ))
+    } else {
+        error.map(|message| ("review-draft-error", "alert", message, theme::WORKING))
     };
     let content = if matches!(panel.page, Page::List) {
         content
@@ -2549,12 +2567,12 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 }))
                 .child(content)
                 .children((!compact).then(divider))
-                .children(editor_error.map(|message| {
+                .children(feedback.map(|(key, role, message, tone)| {
                     text(message)
-                        .key("review-draft-error")
-                        .role("alert")
+                        .key(key)
+                        .role(role)
                         .font(font(12.0, 500.0))
-                        .color(color(theme::WORKING))
+                        .color(color(tone))
                         .w_full()
                         .min_w(0.0)
                         .px(if compact { 10.0 } else { 14.0 })

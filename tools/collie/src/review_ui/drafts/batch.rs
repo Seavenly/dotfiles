@@ -14,7 +14,7 @@ use crate::{
     ui::{color, font, label, primary_button},
 };
 
-const PREPARE: &str = "review-draft-batch-prepare";
+pub(super) const PREPARE: &str = "review-draft-batch-prepare";
 // Keep a combined paste within the existing body and excerpt budgets.
 const MAX_PROMPT: usize = MAX_BODY + MAX_EXCERPT;
 
@@ -229,11 +229,6 @@ pub(super) fn view(preview: &Preview) -> (&'static str, El, El) {
             .items_center()
             .flex_wrap()
             .gap(7.0)
-            .children(
-                preview
-                    .error
-                    .map(|error| label(error).wrap().color(color(theme::WORKING))),
-            )
             .child(draft_action("review-draft-batch-back", "Back", close))
             .child(primary_button(PREPARE, "Prepare in agent", confirm)),
     )

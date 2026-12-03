@@ -65,6 +65,8 @@ CURRENT = [
         ("linked-patch.png", "Linked excerpt", "The report link opens the related files and hunks. A slim edge marks the exact change.", "660:221:3:88"),
         ("ask.png", "Question with exact context", "The editor names the file, side, line and recipient. Paste to agent places the draft in the linked terminal for a final Return.", "550:336:5:142"),
         ("ask-error.png", "A paste that needs a retry", "The short editor keeps the source, note, error and actions visible. The draft still has its full context for copying or retrying.", "494:416:8:7"),
+        ("paste-wait.png", "A paste in progress", "The footer shows the paste in progress and keeps every action in place until Rex responds.", "494:325:8:52"),
+        ("paste-ready.png", "Ready in the linked terminal", "The receiving terminal shows when the prompt is ready for a final Return.", "418:84:622:504"),
         ("agent-questions.png", "A question from the linked agent", "The compact preview gives the recommended choice. Escape closes Details before closing the questions pane.", "301:153:738:485"),
         ("review-threads.png", "Discussion and source", "The author and the exact patch link share one line. The thread text has the width of the pane.", "696:245:337:383"),
         ("drafts.png", "Filtered review drafts", "Source and Edit stay beside the selected draft. Filter and scope belong in the header.", "602:204:219:218"),
@@ -231,10 +233,13 @@ def capture_current(binary, destination):
         ("review", ".", {
             "COLLIE_TEST_REPORT_REVIEW_LINKS": "1",
             "COLLIE_TEST_PATCH_THEME_CAPTURE": "1",
+            "COLLIE_TEST_REPORT_PASTE_GATE": "1",
         }, {
             "linked-patch.png": "patch-theme-moon.png",
             "ask.png": "review-ask-narrow-125.png",
             "ask-error.png": "review-long-ask-error-125.png",
+            "paste-wait.png": "review-paste-pending-125.png",
+            "paste-ready.png": "review-paste-ready-125.png",
             "patch-picker.png": "report-patch-linked-files-narrow.png",
         }),
         ("review", ".", {"COLLIE_TEST_REVIEW_QUESTION_PANE": "1"}, {

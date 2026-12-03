@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use collie::worker::ReviewAgentRoute;
 use rune::{Align, Cx, El, Key, KeyEvent, Side, Tx, row, text};
 
 use super::{Catalog, Group, Tab, inspector, sidebar};
@@ -165,6 +166,7 @@ enum FeedbackLocation {
     Header,
     Confirmation(String),
     Terminal,
+    ReviewHandoff(ReviewAgentRoute),
 }
 
 pub(crate) fn set_feedback(s: &mut State, message: String, tx: &mut Tx) {
@@ -199,6 +201,27 @@ pub(crate) fn clear_epic_feedback(s: &mut State) {
 pub(crate) fn set_terminal_feedback(s: &mut State, message: &str, tx: &mut Tx) {
     publish_feedback(s, message.to_owned(), FeedbackLocation::Terminal, tx);
     tx.announce(message, rune::LiveRegion::Polite);
+}
+
+pub(crate) fn set_review_handoff(s: &mut State, route: ReviewAgentRoute, tx: &mut Tx) {
+    tx.announce(REVIEW_HANDOFF_DETAILS, rune::LiveRegion::Polite);
+    publish_feedback(
+        s,
+        "Ready · Enter to send".into(),
+        FeedbackLocation::ReviewHandoff(route),
+        tx,
+    );
+}
+
+pub(crate) fn clear_review_editor_feedback(s: &mut State) {
+    if s.command.feedback.as_ref().is_some_and(|feedback| {
+        matches!(
+            feedback.location,
+            FeedbackLocation::Confirmation(_) | FeedbackLocation::ReviewHandoff(_)
+        )
+    }) {
+        s.command.feedback = None;
+    }
 }
 
 pub(super) fn set_scale_feedback(s: &mut State, percent: u8, tx: &mut Tx) {
@@ -339,6 +362,39 @@ pub(crate) fn terminal_feedback(s: &State) -> Option<El> {
             .truncate()
             .help_when_truncated(&feedback.message)
     })
+}
+
+const REVIEW_HANDOFF_DETAILS: &str =
+    "Draft ready in this agent terminal. Press Enter here to send.";
+
+fn review_handoff(s: &State) -> Option<&Feedback> {
+    let feedback = s.command.feedback.as_ref()?;
+    let FeedbackLocation::ReviewHandoff(route) = &feedback.location else {
+        return None;
+    };
+    (s.review_agent_route() == Some(route)).then_some(feedback)
+}
+
+pub(crate) fn clear_review_handoff(s: &mut State) -> bool {
+    if review_handoff(s).is_none() {
+        return false;
+    }
+    s.command.feedback = None;
+    true
+}
+
+pub(crate) fn review_handoff_hint(s: &State) -> Option<El> {
+    let hint = review_handoff(s)?;
+    Some(
+        label(&hint.message)
+            .key("review-agent-handoff-ready")
+            .role("status")
+            .label(REVIEW_HANDOFF_DETAILS)
+            .help(REVIEW_HANDOFF_DETAILS)
+            .color(color(theme::PROSE))
+            .min_w(0.0)
+            .truncate(),
+    )
 }
 
 pub(super) fn history_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {

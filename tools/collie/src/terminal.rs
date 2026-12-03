@@ -1022,7 +1022,13 @@ fn forward_review_key(
     if handled && terminal == ReviewTerminal::Agent {
         follow_review_agent(s, tx);
     }
-    if handled && steady && s.notice.is_empty() {
+    let handoff_sent = handled
+        && terminal == ReviewTerminal::Agent
+        && event.key == Key::Enter
+        && !event.mods.shift
+        && !event.mods.alt
+        && crate::command_ui::navigation::clear_review_handoff(s);
+    if handled && steady && s.notice.is_empty() && !handoff_sent {
         tx.live_only();
     }
     handled

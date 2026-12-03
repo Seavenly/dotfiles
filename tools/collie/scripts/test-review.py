@@ -671,7 +671,7 @@ def register_local_reviews(root, work, registry, env):
     subprocess.run(["git", "branch", "-f", "fixture-manifest-base", head], cwd=work, check=True)
 
 
-def interrupted_transport(root, upstream, stack, heartbeat=False):
+def interrupted_transport(root, upstream, stack, heartbeat=False, hold_paste=None):
     path = root / "client.sock"
     request = root / "interrupt-client"
     ping = b"rune idle control"
@@ -683,13 +683,15 @@ def interrupted_transport(root, upstream, stack, heartbeat=False):
         clients = set()
         blocked_until = 0
         primary = None
+        held_paste = False
 
         async def copy(reader, writer):
             while data := await reader.read(65536):
                 writer.write(data)
                 await writer.drain()
 
-        async def websocket(reader, writer, observe_pong=False):
+        async def websocket(reader, writer, from_client=False):
+            nonlocal held_paste
             while True:
                 header = await reader.readexactly(2)
                 length = header[1] & 127
@@ -698,12 +700,33 @@ def interrupted_transport(root, upstream, stack, heartbeat=False):
                     length = int.from_bytes(extra, "big")
                 mask = await reader.readexactly(4 if header[1] & 128 else 0)
                 payload = await reader.readexactly(length)
-                if observe_pong and header[0] == 0x8a and len(payload) == len(ping) and mask:
+                if heartbeat and from_client and header[0] == 0x8a and len(payload) == len(ping) and mask:
                     decoded = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
                     if decoded == ping:
                         request.with_suffix(".pong").touch()
                         # The test injected this ping. The real server did not send it.
                         continue
+                if hold_paste and not held_paste and from_client and header[0] == 0x81 and mask:
+                    decoded = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
+                    call = json.loads(decoded)
+                    if call.get("method") == "block.event":
+                        event = call["payload"]["event"]
+                        if event.get("type") == "paste" and event["payload"]["text"].startswith(
+                            "QUESTION_CODEX_CONTEXT"
+                        ):
+                            held_paste = True
+                            hold_paste.with_suffix(".waiting").touch()
+                            while not hold_paste.with_suffix(".reject").is_file():
+                                if stop_proxy.is_set():
+                                    return
+                                await asyncio.sleep(.01)
+                            rejection = json.dumps({
+                                "type": "response", "id": call["id"], "error": "Fixture paste rejected",
+                            }).encode()
+                            assert len(rejection) < 126
+                            primary.write(bytes((0x81, len(rejection))) + rejection)
+                            await primary.drain()
+                            continue
                 writer.write(header + extra + mask + payload)
                 await writer.drain()
 
@@ -719,7 +742,7 @@ def interrupted_transport(root, upstream, stack, heartbeat=False):
                 pair = (writer, remote)
                 clients.add(pair)
                 try:
-                    if heartbeat:
+                    if heartbeat or hold_paste:
                         handshake = await reader.readuntil(b"\r\n\r\n")
                         remote.write(handshake)
                         await remote.drain()
@@ -727,7 +750,7 @@ def interrupted_transport(root, upstream, stack, heartbeat=False):
                             primary = writer
                             writer.write(await source.readuntil(b"\r\n\r\n"))
                             await writer.drain()
-                    if heartbeat and primary is writer:
+                    if (heartbeat or hold_paste) and primary is writer:
                         streams = (websocket(reader, remote, True), websocket(source, writer))
                     else:
                         streams = (copy(reader, remote), copy(source, writer))
@@ -1482,6 +1505,10 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             COLLIE_MARKED_REVIEW_QUESTION=marked_question,
             COLLIE_AMBIGUOUS_REVIEW_QUESTION=ambiguous_question,
         )
+        if os.environ.get("COLLIE_TEST_REPORT_PASTE_GATE"):
+            gate = root / "review-paste"
+            path, _, _ = interrupted_transport(root, socket, stack, hold_paste=gate)
+            report_env.update(COLLIE_SOCKET=str(path), COLLIE_REPORT_PASTE_GATE=str(gate))
         cmd = [str(binary), "--proof", str(artifacts)]
         if bridge_stub and os.environ.get("COLLIE_TEST_REPORT_RELOCATION"):
             new = rpc("session.create", {"label": "Moved report task", "initial_windows": [

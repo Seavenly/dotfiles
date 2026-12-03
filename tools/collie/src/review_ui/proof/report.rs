@@ -14,6 +14,60 @@ use crate::{
     review_ui::{self, Detail},
 };
 
+fn prove_rejected_paste(rt: &mut Runtime<State>, dir: &Path, gate: &Path) -> Result<()> {
+    const PASTE: &str = "review-question-prepare";
+    rt.set_viewport((510.0, 430.0), 1.0);
+    step(rt);
+    crate::proof::return_on(rt, PASTE)?;
+    wait(rt, |_| gate.with_extension("waiting").is_file())
+        .context("The fixture Rex transport should hold precisely the current paste")?;
+    crate::proof::visible_controls(
+        rt,
+        &["review-draft-preparing", "review-question-copy", PASTE],
+    )?;
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|node| node.key.as_deref() == Some(PASTE) && node.inert)
+            && rt.find("review-agent-handoff-ready").is_none(),
+        "Pending paste should keep the action row visible and pause its controls"
+    );
+    let revision = rt.state.terminal_interaction_revision;
+    rt.key(Key::Enter.into());
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.state.terminal_interaction_revision == revision
+            && rt.find("review-draft-preparing").is_some(),
+        "Pending paste should neither resend on Return nor close on Escape"
+    );
+    screenshot(rt, &dir.join("review-paste-pending-125.png"))?;
+    std::fs::write(gate.with_extension("reject"), b"reject")?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        step(rt);
+        if rt.find("review-draft-error").is_some() && crate::proof::focused(rt, PASTE) {
+            break;
+        }
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "The rejected paste should restore its button"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    crate::proof::visible_controls(rt, &["review-draft-error", "review-draft-field", PASTE])?;
+    ensure!(
+        rt.find("review-agent-handoff-ready").is_none(),
+        "A Rex rejection should leave the prepared draft in the editor"
+    );
+    screenshot(rt, &dir.join("review-paste-rejected-125.png"))?;
+    rt.set_viewport((1040.0, 640.0), 1.0);
+    step(rt);
+    rt.key(Key::Enter.into());
+    step(rt);
+    Ok(())
+}
+
 fn activate_scope_control(rt: &mut Runtime<State>, key: &str) -> Result<()> {
     crate::proof::visible_controls(rt, &[key])?;
     rt.update(|_, tx| tx.focus(key, true));
@@ -1175,10 +1229,19 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "Copy line should preserve the exact Git line and focus the working-copy agent"
         );
         let question = format!("QUESTION_{provider}_CONTEXT");
+        let input = review_ui::agent::input_key(&agent);
+        let terminal_bounds = rt
+            .presented(&input)
+            .context("The linked terminal bounds")?
+            .0;
         rt.update(|_, tx| tx.focus("diff-scroll", true));
         rt.key(Key::Text("a".into()).into());
         step(rt);
         ensure!(rt.find("review-question-prepare").is_some());
+        ensure!(
+            rt.find("navigation-feedback").is_none(),
+            "Starting a new question should clear the previous copy confirmation"
+        );
         rt.paste(format!("{question}\nCan you explain this change?"));
         screenshot(rt, &dir.join(format!("review-ask-{provider}.png")))?;
         if provider == "CODEX" {
@@ -1240,7 +1303,12 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             rt.set_viewport((1040.0, 640.0), 1.0);
             step(rt);
         }
-        if cfg!(target_os = "macos") && provider == "CODEX" {
+        let paste_gate = (provider == "CODEX")
+            .then(|| std::env::var_os("COLLIE_REPORT_PASTE_GATE"))
+            .flatten();
+        if let Some(gate) = paste_gate {
+            prove_rejected_paste(rt, dir, Path::new(&gate))?;
+        } else if cfg!(target_os = "macos") && provider == "CODEX" {
             let mut shortcut: rune::KeyEvent = Key::Enter.into();
             shortcut.mods.cmd = true;
             shortcut.mods.shift = true;
@@ -1254,6 +1322,13 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         wait(rt, |s| !review_ui::drafts::open(s))
             .context("Wait for Rex to confirm the question")?;
         ensure!(rt.find("review-draft-input").is_none());
+        crate::proof::visible_controls(rt, &["review-agent-handoff-ready"])?;
+        ensure!(
+            rt.presented(&input)
+                .is_some_and(|(rect, _)| rect == terminal_bounds)
+                && rt.find("navigation-feedback-overlay").is_none(),
+            "The confirmed paste should leave the terminal in place and show readiness in its own header"
+        );
         ensure!(
             rt.find("diff-draft-new/4").is_some(),
             "The question should remain as a local line draft"
@@ -1264,6 +1339,9 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             !preview_contains(&rt.state.snapshot.review.agent, &question),
             "Preparing alone shouldn't submit the question"
         );
+        if provider == "CODEX" {
+            screenshot(rt, &dir.join("review-paste-ready-125.png"))?;
+        }
         rt.key(Key::Enter.into());
         wait(rt, |s| {
             s.snapshot.review.agent.as_ref().is_some_and(|result| {
@@ -1275,6 +1353,10 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             })
         })
         .with_context(|| format!("The {provider} terminal should receive the full question"))?;
+        ensure!(
+            rt.find("review-agent-handoff-ready").is_none(),
+            "Sending the prompt should clear the ready hint"
+        );
         if provider == "CODEX" {
             ensure!(!preview_contains(
                 &rt.state.snapshot.review.agent,
@@ -1328,6 +1410,10 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             let result = tap(rt, "review-question-prepare");
             rt.state.worker = worker;
             result?;
+            ensure!(
+                rt.find("collie-notice").is_none(),
+                "The editor should own the failed paste message"
+            );
             screenshot(rt, &dir.join("review-long-ask-error-125.png"))?;
             let elements = rt.elements();
             let notice = elements
@@ -1378,6 +1464,13 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             step(rt);
             ensure!(rt.find(&format!("diff-draft-hunk/{hunk}")).is_some());
             ensure!(clipboard.text().as_deref() == Some(&expected_copy));
+            ensure!(
+                rt.elements().iter().any(|node| {
+                    node.key.as_deref() == Some("navigation-feedback")
+                        && node.label.as_deref() == Some("Copied question and source context")
+                }),
+                "Copy should visibly confirm that the question and source were copied"
+            );
         }
         rt.update(|s, tx| {
             s.focus_review_agent(tx);

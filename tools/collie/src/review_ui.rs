@@ -3405,6 +3405,7 @@ fn agents(s: &State) -> El {
         let actions = row()
             .gap(4.0)
             .items_center()
+            .children(crate::command_ui::navigation::review_handoff_hint(s))
             .children((candidates.len() > 1).then(|| {
                 chrome_button(
                     "review-switch-agent",
