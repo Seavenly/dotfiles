@@ -73,7 +73,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resul
     .context("Copy selection from the context menu")?;
 
     // The pointer is on the second cell of the wide 日 glyph.
-    let link = (grid[0] + 8.3 * cell, y + crate::terminal::CELL_H);
+    let link = (grid[0] + 8.3 * cell, y + 2.0 * crate::terminal::CELL_H);
     open(rt, link)?;
     rt.resolve_popup(Some("copy-link"))
         .context("The visible web link should offer Copy link address")?;
@@ -88,15 +88,30 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resul
         rt.take_url_requests() == ["https://example.com/review?q=1"],
         "Open web link did not use the linked destination"
     );
-    for line in [2.0, 3.0] {
-        open(rt, (x, y + line * crate::terminal::CELL_H))?;
+    let file = (x, y + crate::terminal::CELL_H);
+    for (item, action) in [
+        ("open-link", rune::PathAction::Open),
+        ("reveal-link", rune::PathAction::Reveal),
+    ] {
+        open(rt, file)?;
+        rt.resolve_popup(Some(item))?;
         ensure!(
-            rt.resolve_popup(Some("open-link")).is_err(),
-            "Untrusted terminal URI was offered as a browser action"
+            rt.take_path_requests()
+                == [rune::PathRequest {
+                    path: "/tmp/review.html".into(),
+                    action,
+                }]
+                && rt.take_url_requests().is_empty(),
+            "A terminal file link should request its exact local path"
         );
-        if rt.popup_menu().is_some() {
-            rt.resolve_popup(None)?;
-        }
+    }
+    open(rt, (x, y + 3.0 * crate::terminal::CELL_H))?;
+    ensure!(
+        rt.resolve_popup(Some("open-link")).is_err(),
+        "A URL with user information in its authority was offered as a browser action"
+    );
+    if rt.popup_menu().is_some() {
+        rt.resolve_popup(None)?;
     }
 
     tap(rt, "terminal")?;

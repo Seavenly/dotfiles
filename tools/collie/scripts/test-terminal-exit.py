@@ -230,8 +230,8 @@ with open(trace, "ab", buffering=0) as output:
                 env["COLLIE_TERMINAL_INPUT_PROOF"] = "shift-enter"
             elif mode == "menu":
                 source = terminal("Clipboard source", 'printf "MENU_SOURCE_READY\n"; '
-                                  'printf "\\033]8;;https://example.com/review?q=1\\007Review 日本\\033]8;;\\007\n"; '
                                   'printf "\\033]8;;file:///tmp/review.html\\007Local file\\033]8;;\\007\n"; '
+                                  'printf "\\033]8;;https://example.com/review?q=1\\007Review 日本\\033]8;;\\007\n"; '
                                   'printf "\\033]8;;https://example.com@other.example/\\007Misleading host\\033]8;;\\007\n"; '
                                   'stty raw -echo; exec /bin/cat')
                 other = terminal("Other terminal", 'printf "MENU_OTHER_READY\n"; stty raw -echo; exec /bin/cat')
