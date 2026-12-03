@@ -119,6 +119,7 @@ pub(super) struct ReviewReturn {
 struct SourceView {
     item: String,
     kind: SourceKind,
+    return_to: String,
     result: Option<std::result::Result<today::SourceNote, String>>,
 }
 
@@ -713,10 +714,27 @@ impl Today {
         let id = self.source_request.wrapping_add(1);
         match worker.source(id, item.clone(), scope.clone(), kind) {
             Ok(()) => {
+                let return_to = tx
+                    .focused()
+                    .filter(|focus| {
+                        tx.by_keys()
+                            && (*focus == "today-triage" || triage_row_id(focus) == Some(&item))
+                    })
+                    .map_or_else(
+                        || {
+                            let control = match kind {
+                                SourceKind::InboxLine => "inbox-line",
+                                SourceKind::LinkedNote => "source",
+                            };
+                            format!("triage/{item}/{control}")
+                        },
+                        str::to_owned,
+                    );
                 self.source_request = id;
                 self.source = Some(SourceView {
                     item,
                     kind,
+                    return_to,
                     result: None,
                 });
                 self.error = None;
@@ -727,8 +745,15 @@ impl Today {
     }
 
     fn close_source(&mut self, tx: &mut Tx) {
-        self.source = None;
-        tx.focus_when_shown("today-triage", tx.by_keys());
+        let origin = self.source.take();
+        let key = origin
+            .filter(|source| self.selected.as_ref() == Some(&source.item))
+            .map(|source| source.return_to)
+            .or_else(|| self.selected.as_ref().map(|id| format!("triage/{id}")));
+        if let Some(key) = &key {
+            tx.scroll_into_view_in("today-triage-scroll", key);
+        }
+        tx.focus_when_shown(key.as_deref().unwrap_or("today-triage"), tx.by_keys());
     }
 
     fn triage(&self) -> Option<&today::Triage> {

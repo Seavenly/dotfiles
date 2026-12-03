@@ -2319,8 +2319,8 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(
-        rt.state.today.source.is_none(),
-        "Escape should return from the inbox to triage"
+        rt.state.today.source.is_none() && focused(rt, &line_button),
+        "Escape should restore the exact inbox line control"
     );
     rt.key(Key::Text("e".into()).into());
     wait(rt, exact_context)
@@ -2472,7 +2472,8 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         "PASS Today keyboard Undo returns the next action to the restored item and respects later focus"
     );
     screenshot(rt, &dir.join("today-restored-keyboard-focus.png"))?;
-    scroll_tap(rt, &format!("triage/{item}/source"))?;
+    let source_button = format!("triage/{item}/source");
+    scroll_tap(rt, &source_button)?;
     wait(rt, |s| {
         s.today
             .source
@@ -2490,8 +2491,8 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
     ensure!(
         rt.state.today.source.is_none()
             && rt.state.today.selected.as_deref() == Some(item)
-            && focused(rt, "today-triage"),
-        "Return on Back to triage should close the source and preserve its exact item"
+            && focused(rt, &source_button),
+        "Return on Back to triage should restore the exact source control"
     );
     rt.key(Key::Down.into());
     step(rt);
