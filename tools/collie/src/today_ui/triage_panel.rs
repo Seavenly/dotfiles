@@ -1,0 +1,777 @@
+//! The Today queue, including its inline update history and recent actions.
+use collie::today::{self, Decision, EditorSource, Item, SourceKind};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
+
+use super::{
+    SKIM, can_open, copy, panel_heading, plain_key, prefix_key, rail_width, refs, scroll,
+    section_heading, surface, triage_reference, triage_row_id, warning,
+};
+use crate::{
+    State, theme,
+    ui::{chrome_button, color, font, label, primary_button},
+};
+
+fn item_metadata(item: &Item, inbox_context: bool) -> String {
+    let mut metadata = Vec::new();
+    if !item.source.is_empty() {
+        metadata.push(format!("From {}", item.source));
+    }
+    if let Some(raised) = &item.raised {
+        metadata.push(format!("Raised {raised}"));
+    }
+    if let Some(due) = &item.due {
+        metadata.push(format!("Due {due}"));
+    }
+    if let Some(line) = item.line.filter(|_| !inbox_context) {
+        metadata.push(format!("Line {line}"));
+    }
+    metadata.join(" · ")
+}
+
+fn triage_item(s: &State, item: &Item) -> El {
+    let saving = s
+        .today
+        .pending_decision
+        .as_ref()
+        .and_then(|decision| decision.item.as_ref())
+        == Some(&item.id);
+    let id = item.id.clone();
+    let expanded = s.today.selected.as_ref() == Some(&id);
+    let compact = rail_width(s) <= 410.0;
+    let inbox_context = s
+        .today
+        .snapshot
+        .as_ref()
+        .is_some_and(|snapshot| snapshot.inbox_context);
+    let metadata = expanded
+        .then(|| item_metadata(item, inbox_context))
+        .filter(|metadata| !metadata.is_empty());
+    let key = format!("triage/{id}");
+    let mut accessible_title = if item.reason.is_empty() {
+        item.title.clone()
+    } else {
+        format!("{}, {}", item.title, item.reason)
+    };
+    if compact && let Some(metadata) = &metadata {
+        accessible_title.push_str(", ");
+        accessible_title.push_str(metadata);
+    }
+    let title = text(&item.title)
+        .key(format!("{key}/title"))
+        .grow(1.0)
+        .min_w(0.0)
+        .font(font(12.5, if expanded { 630.0 } else { 510.0 }))
+        .color(color(if item.tag == "fyi" && !expanded {
+            theme::MUTED
+        } else {
+            theme::TEXT
+        }));
+    let mut head = row()
+        .w_full()
+        .gap(8.0)
+        .px(8.0)
+        .py(5.0)
+        .min_h(27.0)
+        .radius(4.0)
+        .hover(color(theme::CHROME))
+        .focus_ring(1.0, -1.0, color(theme::LINK))
+        .role("button")
+        .label(accessible_title)
+        .expanded(expanded)
+        .key(&key)
+        .focusable(true)
+        .on_press_tx(crate::journal::press(
+            "triage-item",
+            move |s: &mut State, _| {
+                s.today.selected = (s.today.selected.as_ref() != Some(&id)).then(|| id.clone());
+            },
+        ))
+        .child(
+            label(&item.tag)
+                .w(46.0)
+                .font(font(10.5, 570.0).mono())
+                .color(color(match item.tag.as_str() {
+                    "mine" => theme::ACCENT_TEXT,
+                    "waiting" => theme::WORKING,
+                    _ => theme::MUTED,
+                })),
+        )
+        .child(if expanded {
+            let title = title.wrap();
+            if compact && let Some(metadata) = &metadata {
+                title.help(metadata)
+            } else {
+                title
+            }
+        } else {
+            title.truncate().help_when_truncated(&item.title)
+        });
+    if saving {
+        head = head.child(
+            label("Saving…")
+                .font(font(11.0, 500.0))
+                .color(color(theme::WORKING))
+                .key(format!("{key}/saving"))
+                .role("status"),
+        );
+    } else if !item.reason.is_empty() {
+        head = head.child(
+            label(&item.reason)
+                .font(font(11.5, 500.0))
+                .max_w(112.0)
+                .truncate()
+                .help_when_truncated(&item.reason)
+                .color(color(
+                    if item.reason == "Due today" || item.reason.starts_with("Overdue") {
+                        theme::ERROR_TEXT
+                    } else if item.reason.starts_with("Due") {
+                        theme::WORKING
+                    } else if item.reason == "New" {
+                        theme::DONE
+                    } else {
+                        theme::MUTED
+                    },
+                )),
+        );
+    }
+    head = if expanded {
+        head.items_start()
+    } else {
+        head.items_center()
+    };
+    let mut card = col().w_full().radius(4.0).child(head);
+    if expanded {
+        card = card.fill(color(theme::CHROME)).child(
+            el().pin(Some(0.0), Some(6.0), None, None)
+                .size(2.0, 14.0)
+                .radius(1.0)
+                .fill(color(theme::ACCENT)),
+        );
+        let mut details = col().w_full().gap(4.0).px(8.0).pb(6.0);
+        if !item.text.is_empty() {
+            details = details.child(copy(&item.text).color(color(theme::MUTED)).max_lines(4));
+        }
+        let source_line = item.line.filter(|_| inbox_context).map(|line| {
+            let id = item.id.clone();
+            chrome_button(
+                &format!("{key}/inbox-line"),
+                &format!("Line {line}"),
+                false,
+                move |s, tx| {
+                    s.today.open_source(id.clone(), SourceKind::InboxLine, tx);
+                },
+            )
+            .h(22.0)
+            .press_on_return()
+            .help("Read this line in its original inbox context")
+            .disabled(s.today.worker.is_none())
+        });
+        let mut actions = row().w_full().flex_wrap().gap(5.0);
+        let can_commit = s
+            .today
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.inbox_revision.is_some());
+        let done = if can_commit && item.id.starts_with('i') {
+            "Done & commit"
+        } else {
+            "Done today"
+        };
+        for (name, title, decision) in [
+            ("done", done, Decision::Done),
+            ("tomorrow", "Tomorrow", Decision::Tomorrow),
+            ("week", "Next Monday", Decision::Week),
+        ] {
+            let id = item.id.clone();
+            let click = move |s: &mut State, _: &mut Tx| {
+                s.today.change(decision, id.clone());
+            };
+            let key = format!("{key}/{name}");
+            let action = if matches!(decision, Decision::Done) {
+                primary_button(&key, title, click).h(28.0)
+            } else {
+                chrome_button(&key, title, false, click).press_on_return()
+            };
+            actions = actions.child(action);
+        }
+        if can_commit && item.id.starts_with('b') {
+            let id = item.id.clone();
+            actions = actions.child(
+                chrome_button(
+                    &format!("{key}/keep"),
+                    "Keep in inbox",
+                    false,
+                    move |s, _| {
+                        s.today.change(Decision::Keep, id.clone());
+                    },
+                )
+                .press_on_return()
+                .help("Add this brief item to the notes inbox and commit it (Shift-K)."),
+            );
+        }
+        if item.id.starts_with('i') && !item.source.is_empty() {
+            let id = item.id.clone();
+            actions = actions.child(
+                chrome_button(
+                    &format!("{key}/source"),
+                    "View source",
+                    false,
+                    move |s, tx| {
+                        s.today.open_source(id.clone(), SourceKind::LinkedNote, tx);
+                    },
+                )
+                .press_on_return(),
+            );
+        }
+        if s.today
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.notes_cwd.is_some())
+        {
+            let id = item.id.clone();
+            actions = actions.child(
+                chrome_button(
+                    &format!("{key}/draft-task"),
+                    "Draft task…",
+                    false,
+                    move |s, tx| {
+                        s.draft_triage_task(&id, tx);
+                    },
+                )
+                .press_on_return()
+                .disabled(s.hq_worker.is_none()),
+            );
+        }
+        let source = if compact {
+            actions = actions.children(source_line);
+            None
+        } else if metadata.is_some() || source_line.is_some() {
+            Some(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .items_center()
+                    .children(metadata.map(|metadata| {
+                        label(&metadata)
+                            .font(font(11.0, 500.0))
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate()
+                            .help_when_truncated(metadata)
+                    }))
+                    .children(source_line),
+            )
+        } else {
+            None
+        };
+        card = card.child(
+            details
+                .child(actions)
+                .children(update_history(s, item, &key))
+                .children(source)
+                .children(refs(s, &key, &item.refs)),
+        );
+    }
+    card
+}
+
+fn update_history(s: &State, item: &today::Item, key: &str) -> Option<El> {
+    let updates = &item.updates;
+    let latest = updates.iter().max_by(|a, b| a.date.cmp(&b.date))?;
+    let id = item.id.clone();
+    let open = s.today.updates_open.as_ref() == Some(&id);
+    let toggle = format!("{key}/update-history");
+    let title = if open {
+        "Hide updates".into()
+    } else if updates.len() == 1 {
+        "Read update".into()
+    } else {
+        format!("{} updates", updates.len())
+    };
+    let control = chrome_button(&toggle, &title, false, move |s, tx| {
+        if s.today.selected.as_ref() == Some(&id) {
+            s.today.updates_open = (!open).then(|| id.clone());
+            let control = format!("triage/{id}/update-history");
+            tx.focus_when_shown(&control, tx.by_keys());
+            tx.scroll_into_view_in("today-triage-scroll", &control);
+        }
+    })
+    .press_on_return()
+    .expanded(open)
+    .controls(format!("{key}/updates"))
+    .help(if open {
+        "Show the latest update"
+    } else {
+        "Show the full update history"
+    })
+    .h(24.0)
+    .px(6.0);
+    let summary = if open {
+        row().w_full().child(el().grow(1.0))
+    } else {
+        update_row(latest, Some(format!("{key}/update-preview")))
+    };
+    Some(
+        col()
+            .w_full()
+            .gap(3.0)
+            .child(summary.items_start().child(control))
+            .children(open.then(|| item_updates(key, updates))),
+    )
+}
+
+fn update_row(update: &today::NoteUpdate, preview: Option<String>) -> El {
+    let body = if update.text.is_empty() {
+        "(no text)"
+    } else {
+        &update.text
+    };
+    let content = copy(body).grow(1.0).min_w(0.0);
+    let content = if let Some(key) = preview {
+        content.key(key).max_lines(2).help_when_truncated(body)
+    } else {
+        content
+    };
+    row()
+        .w_full()
+        .gap(8.0)
+        .child(
+            label(&update.date)
+                .font(font(10.5, 500.0).mono())
+                .w(70.0)
+                .truncate(),
+        )
+        .child(content)
+}
+
+fn item_updates(key: &str, updates: &[today::NoteUpdate]) -> El {
+    let key = format!("{key}/updates");
+    let details = col()
+        .w_full()
+        .gap(5.0)
+        .children(updates.iter().map(|update| update_row(update, None)));
+    col()
+        .key(&key)
+        .label("Inbox update history")
+        .w_full()
+        .min_h(0.0)
+        .max_h(120.0)
+        .focusable(true)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .on_key(move |_: &mut State, event, tx| {
+            let amount = match event.key {
+                Key::PageUp if plain_key(event) => -1,
+                Key::PageDown if plain_key(event) => 1,
+                _ => return false,
+            };
+            tx.scroll_page(&key, amount);
+            tx.live_only();
+            true
+        })
+        .child(details)
+}
+
+fn triage_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if prefix_key(s, event, tx) {
+        return true;
+    }
+    if !plain_key(event) {
+        return false;
+    }
+    if event.key == Key::Escape {
+        let history = tx
+            .focused()
+            .and_then(|focus| focus.strip_prefix("triage/")?.split_once('/'))
+            .filter(|(id, key)| {
+                matches!(*key, "updates" | "update-history")
+                    && s.today.updates_open.as_deref() == Some(*id)
+            });
+        if let Some((id, _)) = history {
+            if !tx.key_repeat() {
+                let toggle = format!("triage/{id}/update-history");
+                s.today.updates_open = None;
+                tx.focus_when_shown(&toggle, true);
+                tx.scroll_into_view_in("today-triage-scroll", &toggle);
+            }
+        } else if !tx.key_repeat() {
+            tx.focus("terminal", false);
+        }
+        return true;
+    }
+    if event.key == Key::Enter && tx.focused() == Some(SKIM) {
+        if !tx.key_repeat() {
+            s.today.toggle_skim(tx);
+        }
+        return true;
+    }
+    if event.key == Key::Enter
+        && let Some(focus) = tx.focused()
+        && let Some((item, index)) = triage_reference(focus)
+        && s.today.selected.as_deref() == Some(item)
+        && let Some(reference) = s
+            .today
+            .visible_items()
+            .into_iter()
+            .find(|row| row.id == item)
+            .and_then(|row| row.refs.get(index))
+            .filter(|reference| can_open(s, reference))
+    {
+        if !tx.key_repeat() {
+            let focus = focus.to_owned();
+            s.today_ref(&reference.clone(), &focus, tx);
+        }
+        return true;
+    }
+    if event.key == Key::Enter
+        && let Some(focus) = tx.focused()
+        && let Some(item) = s
+            .today
+            .action_item(focus)
+            .filter(|item| item.starts_with('i'))
+        && (focus == "today-triage" || focus.strip_prefix("triage/") == Some(item.as_str()))
+    {
+        if tx.key_repeat() {
+            return true;
+        }
+        s.today.selected = Some(item.clone());
+        return s.edit_notes(EditorSource::Inbox { item });
+    }
+    let letter = match &event.key {
+        Key::Up => "k",
+        Key::Down => "j",
+        Key::Text(letter) if event.mods.shift && letter.eq_ignore_ascii_case("k") => "K",
+        Key::Text(letter) if event.mods.shift && letter.eq_ignore_ascii_case("s") => "S",
+        Key::Text(letter) => letter.as_str(),
+        _ => return false,
+    };
+    if tx.key_repeat() && matches!(letter, "d" | "s" | "S" | "t" | "w" | "u" | "K" | "f" | "r") {
+        return true;
+    }
+    let focus = tx.focused().unwrap_or_default();
+    let item_focused = focus == "today-triage" || triage_row_id(focus).is_some();
+    match letter {
+        "j" | "k" => s.today.select_next(letter == "j", tx),
+        "f" => s.today.toggle_skim(tx),
+        "r" => s.today.toggle_history(tx),
+        "a" if item_focused => {
+            if let Some(id) = s.today.action_item(focus) {
+                s.today.selected = Some(id.clone());
+                s.draft_triage_task(&id, tx);
+            }
+        }
+        "e" if item_focused => {
+            if let Some(id) = s.today.action_item(focus).filter(|id| id.starts_with('i'))
+                && s.today
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.inbox_context)
+            {
+                s.today.selected = Some(id.clone());
+                s.today.open_source(id, SourceKind::InboxLine, tx);
+            }
+        }
+        "u" if tx.focused() != Some(SKIM) => {
+            let undo = s
+                .today
+                .snapshot
+                .as_ref()
+                .and_then(|s| s.triage.as_ref())
+                .and_then(|triage| triage.undo.as_ref());
+            if let Some(undo) = undo {
+                s.today.undo(undo.token.clone(), item_focused, tx);
+            }
+        }
+        "K" if item_focused
+            && s.today
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.inbox_revision.is_some()) =>
+        {
+            if let Some(id) = s.today.action_item(focus).filter(|id| id.starts_with('b')) {
+                s.today.selected = Some(id.clone());
+                s.today.change(Decision::Keep, id);
+            }
+        }
+        "d" | "s" | "S" | "t" | "w" if item_focused => {
+            if let Some(id) = s.today.action_item(focus) {
+                let action = match letter {
+                    "d" => Decision::Done,
+                    "s" | "t" => Decision::Tomorrow,
+                    _ => Decision::Week,
+                };
+                s.today.selected = Some(id.clone());
+                s.today.change(action, id);
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn triage_footer(s: &State) -> Option<El> {
+    let today = &s.today;
+    let selected = today.selected.as_deref().unwrap_or_default();
+    let (keys, caption): (&str, &[(&str, &str)]) = match today.snapshot.as_ref() {
+        Some(snapshot) if snapshot.notes_editor && selected.starts_with('i') => (
+            "↑↓ Items  ·  D Done  ·  ↵ Edit  ·  S Tomorrow  ·  ⇧S Next Monday  ·  Esc Terminal",
+            &[("↑↓", ""), ("D", "Done"), ("↵", "Edit"), ("S/⇧S", "Snooze")],
+        ),
+        Some(snapshot) if snapshot.inbox_revision.is_some() && selected.starts_with('b') => (
+            "↑↓ Items  ·  D Done  ·  S Tomorrow  ·  ⇧S Next Monday  ·  ⇧K Keep  ·  Esc Terminal",
+            &[
+                ("↑↓", ""),
+                ("D", "Done"),
+                ("S/⇧S", "Snooze"),
+                ("⇧K", "Keep"),
+            ],
+        ),
+        _ => (
+            "↑↓ Items  ·  D Done  ·  S Tomorrow  ·  ⇧S Next Monday  ·  Esc Terminal",
+            &[("↑↓", ""), ("D", "Done"), ("S/⇧S", "Snooze")],
+        ),
+    };
+    let hints = if s.heading_focus == Some(crate::journal::Panel::Triage) {
+        crate::ui::key_hints(s, "today-key-hints", caption, "Focus the terminal")
+            .map(|hint| hint.help(keys))
+    } else {
+        None
+    };
+    let Some((snapshot, triage)) = s
+        .today
+        .snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.triage.as_ref().map(|triage| (snapshot, triage)))
+    else {
+        return hints;
+    };
+    if triage.handled == 0 && triage.fyi == 0 && snapshot.inbox_receipt.is_none() {
+        return hints;
+    }
+    let mut controls = row().flex_wrap().gap(5.0).items_center().justify_end();
+    if !triage.history.is_empty() {
+        let caption = if s.today.show_history {
+            "Hide recent actions".to_owned()
+        } else {
+            format!("{} handled today", triage.handled)
+        };
+        controls = controls.child(
+            chrome_button("today-history", &caption, false, |s, tx| {
+                s.today.toggle_history(tx)
+            })
+            .press_on_return()
+            .expanded(s.today.show_history)
+            .help("Show recent triage actions and undo individual decisions")
+            .h(25.0),
+        );
+    } else if triage.handled > 0 {
+        controls = controls.child(label(format!("{} handled today", triage.handled)));
+    }
+    if let Some(undo) = &triage.undo
+        && !s.today.show_history
+    {
+        let token = undo.token.clone();
+        controls = controls.child(
+            chrome_button("today-undo", "Undo", false, move |s, tx| {
+                s.today.undo(token.clone(), tx.by_keys(), tx);
+            })
+            .press_on_return()
+            .label(format!("Undo {}", undo.title))
+            .h(25.0),
+        );
+    }
+    if let Some(receipt) = &snapshot.inbox_receipt {
+        let message = match receipt.action.as_str() {
+            "keep" => "Kept in inbox",
+            "undo" => "Inbox change undone",
+            _ => "Inbox committed",
+        };
+        controls = controls.child(
+            label(message)
+                .key("today-inbox-commit")
+                .color(color(theme::DONE))
+                .help(format!("Commit {}", receipt.commit)),
+        );
+    }
+    if triage.fyi > 0 {
+        let (indicator, action) = if s.today.show_skim {
+            ("▾", "Hide")
+        } else {
+            ("▸", "Show")
+        };
+        let caption = format!("{indicator} {} FYI", triage.fyi);
+        controls = controls.child(
+            chrome_button(SKIM, &caption, false, |s, tx| s.today.toggle_skim(tx))
+                .label(format!("{action} {} informational items", triage.fyi))
+                .help("Show or hide Skim (F from a triage row)")
+                .expanded(s.today.show_skim)
+                .h(25.0),
+        );
+    }
+    Some(
+        row()
+            .key("today-triage-footer")
+            .w_full()
+            .flex_wrap()
+            .gap(7.0)
+            .items_center()
+            .justify_end()
+            .children(hints.map(|hint| hint.grow(1.0)))
+            .child(controls),
+    )
+}
+
+fn recent_actions(history: &[today::HistoryEntry]) -> El {
+    let mut content = col()
+        .key("today-recent-actions")
+        .w_full()
+        .gap(6.0)
+        .child(section_heading("Recent actions"));
+    for entry in history {
+        let key = format!("today-history/{}", entry.item);
+        let detail = if let Some(oid) = &entry.commit {
+            let action = if entry.item.starts_with('b') {
+                "Kept in inbox"
+            } else {
+                "Inbox committed"
+            };
+            format!("{action} · {}", oid.get(..8).unwrap_or(oid))
+        } else {
+            entry.snooze_until.as_ref().map_or_else(
+                || "Done today".to_owned(),
+                |date| format!("Snoozed until {date}"),
+            )
+        };
+        let mut line = row()
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .padding(8.0)
+            .radius(5.0)
+            .fill(color(theme::CHROME))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(3.0)
+                    .child(copy(&entry.title))
+                    .child(label(detail).wrap()),
+            );
+        if let Some(token) = &entry.undo_token {
+            let token = token.clone();
+            line = line.child(
+                chrome_button(&key, "Undo", false, move |s, tx| {
+                    s.today.undo(token.clone(), tx.by_keys(), tx);
+                })
+                .press_on_return()
+                .label(format!("Undo {}", entry.title))
+                .h(27.0),
+            );
+        }
+        content = content.child(line);
+    }
+    content
+}
+
+pub(super) fn view(s: &State) -> El {
+    let mut header = row()
+        .w_full()
+        .min_h(28.0)
+        .gap(8.0)
+        .items_center()
+        .child(panel_heading(
+            s,
+            if s.today.browsing_history() {
+                "Triage today"
+            } else {
+                "Triage"
+            },
+            crate::journal::Panel::Triage,
+        ));
+    let mut content = col().w_full().gap(2.0).py(3.0);
+    if let Some(triage) = s
+        .today
+        .snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.triage.as_ref())
+    {
+        let count = triage.items.len() + triage.brief.len();
+        let summary = (triage.more > 0).then(|| format!("{} more open", triage.more));
+        header = header
+            .child(label(format!("{count} to look at")).font(font(11.5, 560.0)))
+            .child(el().grow(1.0))
+            .children(summary.map(|caption| {
+                label(caption)
+                    .font(font(11.0, 500.0))
+                    .min_w(0.0)
+                    .shrink()
+                    .truncate()
+            }));
+        if let Some(issue) = &triage.issue {
+            content = content.child(warning(issue));
+        }
+        if let Some(issue) = s
+            .today
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.inbox_write_issue.as_ref())
+        {
+            content = content.child(warning(issue));
+        }
+        if s.today.show_history && !triage.history.is_empty() {
+            content = content.child(recent_actions(&triage.history));
+        }
+        if count == 0 && triage.issue.is_none() {
+            content = content.child(copy(if triage.had_items {
+                "All done for today."
+            } else {
+                "Nothing needs a look today."
+            }));
+        }
+        for item in &triage.items {
+            content = content.child(triage_item(s, item));
+        }
+        if !triage.brief.is_empty() {
+            content = content.child(
+                section_heading(format!("From the brief · {}", triage.brief.len()))
+                    .px(8.0)
+                    .pt(9.0)
+                    .pb(4.0),
+            );
+            for item in &triage.brief {
+                content = content.child(triage_item(s, item));
+            }
+        }
+        if s.today.show_skim && triage.fyi > 0 {
+            content = content.child(section_heading("Skim").px(8.0).pt(9.0).pb(4.0));
+            for item in &triage.skim {
+                content = content.child(triage_item(s, item));
+            }
+            if triage.fyi > triage.skim.len() {
+                content = content.child(label(format!(
+                    "{} more in the notes inbox",
+                    triage.fyi - triage.skim.len()
+                )));
+            }
+        }
+    } else if s.today.pending {
+        content = content.child(label("Reading the inbox…"));
+    }
+    surface()
+        .key("today-triage")
+        .focusable(true)
+        .on_key(triage_key)
+        .child(header)
+        .child(crate::ui::divider())
+        .children(s.today.decision_error.as_ref().map(|error| {
+            warning(error)
+                .key("today-triage-error")
+                .role("status")
+                .w_full()
+                .max_lines(3)
+                .help_when_truncated(error)
+        }))
+        .child(scroll("today-triage-scroll", content))
+        .children(triage_footer(s))
+}
