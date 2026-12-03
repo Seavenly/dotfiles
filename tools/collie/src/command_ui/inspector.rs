@@ -529,9 +529,10 @@ fn terminal_details(tab: &Tab<'_>, online: bool) -> El {
     if online {
         let id = session.session_id.clone();
         space_row = space_row.child(
-            button("rename-space", "Rename", move |s, tx| {
+            chrome_button("rename-space", "Rename", false, move |s, tx| {
                 rename::space(s, &id, tx)
             })
+            .press_on_return()
             .h(25.0)
             .px(8.0)
             .label("Rename space"),
@@ -570,9 +571,10 @@ fn terminal_details(tab: &Tab<'_>, online: bool) -> El {
                         .truncate(),
                 )
                 .child(
-                    button("rename-tab", "Rename tab", move |s, tx| {
+                    chrome_button("rename-tab", "Rename tab", false, move |s, tx| {
                         rename::window(s, &space, &id, tx)
                     })
+                    .press_on_return()
                     .h(25.0)
                     .px(8.0),
                 ),
@@ -595,10 +597,16 @@ fn working_directory(path: &str) -> El {
     let copied = path.to_owned();
     details = details.child(
         row().w_full().gap(6.0).items_center().child(heading).child(
-            button("copy-working-directory", "Copy path", move |_, tx| {
-                tx.copy(copied.clone());
-                tx.announce("Working directory copied", rune::LiveRegion::Polite);
-            })
+            chrome_button(
+                "copy-working-directory",
+                "Copy path",
+                false,
+                move |_, tx| {
+                    tx.copy(copied.clone());
+                    tx.announce("Working directory copied", rune::LiveRegion::Polite);
+                },
+            )
+            .press_on_return()
             .h(25.0)
             .px(8.0),
         ),

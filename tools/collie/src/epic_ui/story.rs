@@ -341,8 +341,10 @@ fn dependencies(model: &Model, story: &Story) -> Option<El> {
                 let action = format!("{relation} {key} · {}", target.status.label());
                 let id = format!("epic-dependency/{relation}/{key}");
                 let key = key.clone();
-                items = items
-                    .child(button(&id, &action, move |s, tx| s.choose_story(&key, tx)).h(27.0));
+                items = items.child(
+                    dependency_link(&id, &action, move |s, tx| s.choose_story(&key, tx))
+                        .help(&target.title),
+                );
             } else if let Some(other) = model.outside.iter().find(|outside| &outside.key == key) {
                 let status = if other.done {
                     "Done"
@@ -390,19 +392,18 @@ fn outside_link(story: &str, dependency: &str, caption: &str, title: &str) -> El
             open(s, tx, &url);
         }
     };
-    button(&key, caption, open_issue.clone())
-        .h(27.0)
+    dependency_link(&key, caption, open_issue)
         .label(action_label)
         .help(help)
-        .on_key(move |s, event, tx| {
-            if event.key != Key::Enter || event.mods != Default::default() {
-                return false;
-            }
-            if !tx.key_repeat() {
-                open_issue(s, tx);
-            }
-            true
-        })
+}
+
+fn dependency_link(key: &str, caption: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+    chrome_button(key, caption, false, action)
+        .role("link")
+        .press_on_return()
+        .justify_start()
+        .h(25.0)
+        .px(5.0)
 }
 
 fn field(name: &str, value: &str) -> El {

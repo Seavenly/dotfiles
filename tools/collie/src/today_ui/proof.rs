@@ -1282,7 +1282,9 @@ fn prove_inbox_commits(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Resul
         std::env::var_os("TODAY_INBOX_WRITE_GATE").context("Inbox write fixture")?,
     );
     std::fs::write(&gate, "")?;
-    scroll_tap(rt, &done)?;
+    rt.update(|_, tx| tx.scroll_into_view_in("today-triage-scroll", &done));
+    step(rt);
+    crate::proof::return_on(rt, &done)?;
     ensure!(
         rt.state.today.pending && rt.find(&format!("triage/{item}/saving")).is_some(),
         "The exact inbox item should show Saving while its Git write is pending",

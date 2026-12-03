@@ -5,7 +5,7 @@ use rune::{El, Tx, col, row, text};
 
 use crate::{
     State, theme,
-    ui::{button, color, font, label, with_availability},
+    ui::{chrome_button, color, font, label, primary_button, with_availability},
 };
 
 const PRESENT_FOR: Duration = Duration::from_secs(5);
@@ -135,36 +135,51 @@ pub(crate) fn card(s: &State) -> Option<El> {
         col()
             .key("today-decision-toast")
             .w_full()
-            .gap(7.0)
-            .padding(11.0)
+            .gap(3.0)
+            .padding(9.0)
             .radius(6.0)
             .border(1.0, color(theme::BORDER))
             .fill(color(theme::CHROME))
             .child(
-                text(&offer.caption)
-                    .font(font(13.0, 650.0))
-                    .color(color(theme::TEXT))
-                    .truncate(),
+                row()
+                    .w_full()
+                    .items_center()
+                    .gap(5.0)
+                    .child(
+                        text(&offer.caption)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .font(font(12.0, 650.0))
+                            .color(color(theme::TEXT))
+                            .truncate()
+                            .help_when_truncated(&offer.caption),
+                    )
+                    .child(with_availability(
+                        primary_button("today-toast-undo", "Undo", |s, _| undo(s))
+                            .h(24.0)
+                            .px(7.0)
+                            .preserve_focus_on_press(true)
+                            .help(if s.today.worker.is_none() {
+                                "Undo is available after HQ reconnects"
+                            } else {
+                                "Undo this inbox decision"
+                            }),
+                        !s.today.pending && s.today.worker.is_some(),
+                    ))
+                    .child(
+                        chrome_button("today-toast-dismiss", "×", false, |s, _| dismiss(s))
+                            .size(23.0, 24.0)
+                            .px(0.0)
+                            .label("Dismiss undo notification")
+                            .help("Dismiss")
+                            .press_on_return()
+                            .preserve_focus_on_press(true),
+                    ),
             )
             .child(
                 label(&offer.title)
                     .truncate()
                     .help_when_truncated(&offer.title),
-            )
-            .child(
-                row()
-                    .gap(6.0)
-                    .child(with_availability(
-                        button("today-toast-undo", "Undo", |s, _| undo(s)).help(
-                            if s.today.worker.is_none() {
-                                "Undo is available after HQ reconnects"
-                            } else {
-                                "Undo this inbox decision"
-                            },
-                        ),
-                        !s.today.pending && s.today.worker.is_some(),
-                    ))
-                    .child(button("today-toast-dismiss", "Dismiss", |s, _| dismiss(s))),
             ),
     )
 }

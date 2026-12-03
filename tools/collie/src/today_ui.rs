@@ -4,7 +4,7 @@ use crate::{
     command_ui::{CommandView, navigation::FocusOrigin},
     pane_resize::{self, Edge, Limits, PaneSize},
     theme,
-    ui::{button, chrome_button, color, font, label, terminal_for},
+    ui::{button, chrome_button, color, font, label, primary_button, terminal_for},
 };
 use collie::{
     backend::Target,
@@ -1417,9 +1417,9 @@ fn triage_item(s: &State, item: &Item) -> El {
             };
             let key = format!("{key}/{name}");
             let action = if matches!(decision, Decision::Done) {
-                button(&key, title, click).h(28.0)
+                primary_button(&key, title, click).h(28.0)
             } else {
-                chrome_button(&key, title, false, click)
+                chrome_button(&key, title, false, click).press_on_return()
             };
             actions = actions.child(action);
         }
@@ -1434,19 +1434,23 @@ fn triage_item(s: &State, item: &Item) -> El {
                         s.today.change(Decision::Keep, id.clone());
                     },
                 )
+                .press_on_return()
                 .help("Add this brief item to the notes inbox and commit it (Shift-K)."),
             );
         }
         if item.id.starts_with('i') && !item.source.is_empty() {
             let id = item.id.clone();
-            actions = actions.child(chrome_button(
-                &format!("{key}/source"),
-                "View source",
-                false,
-                move |s, tx| {
-                    s.today.open_source(id.clone(), SourceKind::LinkedNote, tx);
-                },
-            ));
+            actions = actions.child(
+                chrome_button(
+                    &format!("{key}/source"),
+                    "View source",
+                    false,
+                    move |s, tx| {
+                        s.today.open_source(id.clone(), SourceKind::LinkedNote, tx);
+                    },
+                )
+                .press_on_return(),
+            );
         }
         if s.today
             .snapshot
@@ -1463,6 +1467,7 @@ fn triage_item(s: &State, item: &Item) -> El {
                         s.draft_triage_task(&id, tx);
                     },
                 )
+                .press_on_return()
                 .disabled(s.hq_worker.is_none()),
             );
         }
@@ -1707,7 +1712,7 @@ fn triage_footer(s: &State) -> Option<El> {
     {
         let token = undo.token.clone();
         controls = controls.child(
-            button("today-undo", "Undo", move |s, tx| {
+            chrome_button("today-undo", "Undo", false, move |s, tx| {
                 s.today.undo(token.clone(), tx.by_keys(), tx);
             })
             .press_on_return()
@@ -1795,7 +1800,7 @@ fn recent_actions(history: &[today::HistoryEntry]) -> El {
         if let Some(token) = &entry.undo_token {
             let token = token.clone();
             line = line.child(
-                button(&key, "Undo", move |s, tx| {
+                chrome_button(&key, "Undo", false, move |s, tx| {
                     s.today.undo(token.clone(), tx.by_keys(), tx);
                 })
                 .press_on_return()

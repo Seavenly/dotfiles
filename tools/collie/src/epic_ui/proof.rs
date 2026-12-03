@@ -804,7 +804,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Epic should explain both edge types and label the selected story’s dependencies",
     );
     screenshot(rt, &dir.join("02-epic-run-detail.png"))?;
-    tap(rt, "epic-dependency/Stacked on/EPIC-2")?;
+    crate::proof::return_on(rt, "epic-dependency/Stacked on/EPIC-2")?;
     ensure!(
         selected_story(&rt.state).is_some_and(|story| story.key == "EPIC-2")
             && rt.find("epic-dependency/Base for/EPIC-3").is_some(),
