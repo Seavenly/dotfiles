@@ -342,7 +342,7 @@ fn discussion_heading(title: &str, pane: DiscussionPane<'_>, extra: usize, threa
         .items_center()
         .child(subhead(title).grow(1.0))
         .child(
-            chip(key, &caption, false, move |s, _| {
+            chrome_button(key, &caption, false, move |s, _| {
                 let state = &mut s.review.discussion_exposure;
                 let selected = if threads {
                     &mut state.threads
@@ -352,6 +352,8 @@ fn discussion_heading(title: &str, pane: DiscussionPane<'_>, extra: usize, threa
                 *selected = !*selected;
             })
             .h(23.0)
+            .px(6.0)
+            .press_on_return()
             .expanded(open),
         )
 }
@@ -392,9 +394,11 @@ fn thread_card(thread: &Thread, note: &Note, pane: DiscussionPane<'_>, unseen: u
         true,
     );
     note_view(note, Some(location), browser, unseen)
+        .key(format!("review-thread-card/{}", thread.id))
         .fill(color(theme::CHROME))
         .radius(5.0)
-        .padding(8.0)
+        .px(8.0)
+        .py(6.0)
 }
 
 fn inspector_thread_card(
@@ -603,12 +607,19 @@ fn note_view(note: &Note, location: Option<El>, header_action: Option<El>, unsee
     {
         caption.push_str(&format!(" · {label}"));
     }
+    let author = subhead(&caption).min_w(0.0);
+    let author = if location.is_some() {
+        author.max_w(164.0).truncate().help_when_truncated(&caption)
+    } else {
+        author.grow(1.0).wrap()
+    };
     let mut heading = row()
         .w_full()
         .min_w(0.0)
         .gap(6.0)
         .items_center()
-        .child(subhead(&caption).grow(1.0).min_w(0.0).wrap());
+        .child(author)
+        .children(location.map(|location| location.grow(1.0).min_w(0.0)));
     if unseen > 0 {
         let badge = if unseen == 1 {
             "New".into()
@@ -625,8 +636,7 @@ fn note_view(note: &Note, location: Option<El>, header_action: Option<El>, unsee
         .w_full()
         .min_w(0.0)
         .gap(5.0)
-        .child(heading.children(header_action))
-        .children(location);
+        .child(heading.children(header_action));
     if !note.body.is_empty() {
         panel = panel.child(
             text(&note.body)

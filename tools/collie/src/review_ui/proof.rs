@@ -2708,10 +2708,7 @@ fn prove_calm_overview(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && rt.find(&older_thread).is_none(),
         "The overview should show the latest discussion without expanding older replies"
     );
-    rt.update(|_, tx| tx.focus_when_shown("review-more-threads", true));
-    step(rt);
-    rt.key(Key::Text(" ".into()).into());
-    step(rt);
+    crate::proof::return_on(rt, "review-more-threads")?;
     ensure!(
         rt.find(&older_thread).is_some(),
         "Opening more threads through the keyboard should reach the oldest loaded thread"
@@ -2795,6 +2792,28 @@ fn prove_calm_overview(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     screenshot(rt, &dir.join("review-overview-narrow.png"))?;
     crate::proof::laptop_scale(rt, true);
     check_actions(rt)?;
+    crate::proof::visible_controls(
+        rt,
+        &[
+            "review-thread-card/new-thread",
+            "review-thread-card/removed-thread",
+            "review-thread/new-thread",
+            "review-thread/removed-thread",
+        ],
+    )
+    .context("Both current discussions and their exact patch links should fit at 125%")?;
+    let thread = rt
+        .elements()
+        .into_iter()
+        .find(|node| node.key.as_deref() == Some("review-thread-card/new-thread"))
+        .context("The newest discussion card is missing")?;
+    let (location, _) = rt
+        .presented("review-thread/new-thread")
+        .context("Thread source location")?;
+    ensure!(
+        location[1] - thread.rect[1] <= 9.0,
+        "The file link belongs on the same line as its author"
+    );
     screenshot(rt, &dir.join("review-overview-laptop-125.png"))?;
     rt.key(crate::proof::palette_chord());
     step(rt);
