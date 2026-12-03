@@ -46,6 +46,28 @@ SECTIONS = [
     ]),
 ]
 
+CURRENT = [
+    ("Command", None, [
+        ("terminal-tabs.png", "Terminal selection", "The active tab stays selected under the pointer. The task rail keeps the active shell visible while a different agent needs attention.", "508:179:2:42"),
+        ("git-find.png", "Inspector actions", "Staged and Unstaged fit next to Find. The search field opens inside the inspector and Escape returns to the search button.", "335:283:704:353"),
+    ]),
+    ("Review", None, [
+        ("patch-options.png", "Patch options", "Go to file and Find in patch are one step away. Other actions open in the same menu, and Search covers every group.", "416:351:621:44"),
+        ("linked-patch.png", "Linked excerpt", "The report link opens the related files and hunks. A slim edge marks the exact change.", "660:221:3:88"),
+        ("ask.png", "Question with exact context", "The editor names the file, side, line and recipient. Prepare for agent places the draft in the linked terminal for a final Return.", "550:336:5:142"),
+    ]),
+    ("Today", None, [
+        ("triage.png", "Expanded item and focus", "The accent edge marks the expanded item, while the outline marks the next keyboard target. The actions come before scrollable history.", "552:346:13:441"),
+        ("saving.png", "Pending inbox write", "Saving stays beside the item while its title and actions remain readable.", "552:196:13:440"),
+    ]),
+    ("Epic", None, [
+        ("epic.png", "Story evidence", "The story detail shows the agent's request beside the dependency graph.", "460:369:579:51"),
+    ]),
+    ("Shared controls", None, [
+        ("close.png", "Safe confirmation", "The close dialog reads checkout details over a stable terminal grid. Cancel keeps keyboard focus while details appear.", "637:302:201:170"),
+    ]),
+]
+
 ROLES = (
     "CANVAS", "PANEL", "CHROME", "FIELD", "BORDER", "SELECTED",
     "TEXT", "PROSE", "MUTED", "QUIET", "ACCENT", "LINK", "PANE_FOCUS",
@@ -107,34 +129,35 @@ code { font-size: 12px; }
 """
 
 
-def render(captures, theme_source, revision):
+def render(captures, theme_source, revision, components=SECTIONS,
+           title="Collie design baseline"):
     nav = []
     sections = []
-    for index, (title, overview, specimens) in enumerate(SECTIONS):
+    for index, (area, overview, specimens) in enumerate(components):
         section_id = f"section-{index}"
-        nav.append(f'<a href="#{section_id}">{escape(title)}</a>')
+        nav.append(f'<a href="#{section_id}">{escape(area)}</a>')
         cards = []
         for file, label, note, crop in specimens:
-            capture = picture(captures / file, f"{label} in the baseline capture", crop)
+            capture = picture(captures / file, label, crop)
             cards.append(f"<figure><h3>{escape(label)}</h3>{capture}"
                          f"<figcaption>{escape(note)}</figcaption></figure>")
         full = ""
         if overview:
-            capture = picture(captures / overview, f"Complete {title} baseline capture")
+            capture = picture(captures / overview, f"Complete {area} capture")
             full = f"<details><summary>Full capture</summary>{capture}</details>"
-        sections.append(f'<section id="{section_id}"><h2>{escape(title)}</h2>'
+        sections.append(f'<section id="{section_id}"><h2>{escape(area)}</h2>'
                         f'<div class="specimens">{"".join(cards)}</div>{full}</section>')
     nav.append('<a href="#colors">Color roles</a>')
     return f"""<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Collie design baseline</title>
+<title>{escape(title)}</title>
 <style>{STYLES}</style>
 <main>
 <header>
-<h1>Collie design baseline</h1>
-<p>Current components from {escape(revision)}, rendered in Rune with fixture data.</p>
+<h1>{escape(title)}</h1>
+<p>Components from {escape(revision)}, rendered in Rune with fixture data.</p>
 <nav aria-label="Workspaces and components">{"".join(nav)}</nav>
 </header>
 {"".join(sections)}
@@ -146,6 +169,10 @@ def render(captures, theme_source, revision):
 </main>
 </html>
 """
+
+
+def render_current(captures, theme_source, revision):
+    return render(captures, theme_source, revision, CURRENT, "Collie design system")
 
 
 THEMES = [
@@ -284,6 +311,7 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--compare-themes", action="store_true")
     modes.add_argument("--compare-polish", action="store_true")
+    modes.add_argument("--current", action="store_true")
     parser.add_argument("captures", type=Path)
     parser.add_argument("theme_source", type=Path)
     parser.add_argument("revision")
@@ -294,6 +322,8 @@ if __name__ == "__main__":
         renderer = render_themes
     elif args.compare_polish:
         renderer = render_polish
+    elif args.current:
+        renderer = render_current
     board = renderer(args.captures, args.theme_source, args.revision)
     if len(board.encode()) >= 512_000:
         parser.error("The inline board must be under 512 KB")

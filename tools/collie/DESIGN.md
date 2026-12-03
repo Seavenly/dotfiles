@@ -69,6 +69,20 @@ Place these proof captures in one directory under the following names. Symbolic 
 
 Run `python3 scripts/design-board.py CAPTURES THEME_RS REVISION OUTPUT.html` from the Collie directory. It uses ffmpeg to embed the captures as WebP and checks the Moshi size limit. The crop boxes describe the baseline captures. Update them deliberately when replacing a specimen.
 
+Use `--current` for the current component board, with these capture names.
+
+| Board image | Proof capture |
+| --- | --- |
+| `terminal-tabs.png` | Command workspace `terminal-tab-selected-hover.png` |
+| `git-find.png` | Git inspector `command-git-search-125.png` |
+| `patch-options.png` | Review at laptop scale `review-laptop-125-options-keyboard.png` |
+| `linked-patch.png` | Review linked report routes `patch-theme-moon.png` |
+| `ask.png` | Review linked report routes `review-ask-narrow-125.png` |
+| `triage.png` | Today `today-keyboard-focused-item.png` |
+| `saving.png` | Today with inbox writes `today-inbox-saving.png` |
+| `epic.png` | Epic `epic-laptop-request-125.png` |
+| `close.png` | Git inspector `command-close-assessment-125.png` |
+
 ## Compare the built-in themes
 
 Search for **Interface theme** in the command palette to compare Rosé Pine Moon, Graphite, Warm Charcoal, and Paper. The palette previews the surface, accent, and focus colors, and labels the active theme **Current**. Collie saves the choice in its Command profile and keeps the focused control and working context when the palette closes.
