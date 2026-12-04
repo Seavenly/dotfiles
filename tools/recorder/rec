@@ -58,6 +58,49 @@ cleanup_stale_pid() {
     return 1
 }
 
+# Waits for the mic recorder's first sound. macOS gives an app without microphone
+# access a stream of exact zeros rather than an error, and BlackHole the same, so a
+# recording started from such an app records only silence. A real mic always picks up
+# some noise, even in a quiet room, so exact zeros past the grace period mean no access.
+wait_for_mic() {
+    local heard="$1" mic_pid="$2" tries=$(( ${REC_MIC_GRACE_SECONDS:-5} * 10 ))
+    while [ "$tries" -gt 0 ]; do
+        [ -e "$heard" ] && return 0
+        kill -0 "$mic_pid" 2>/dev/null || return 1
+        sleep 0.1
+        tries=$((tries - 1))
+    done
+    [ -e "$heard" ]
+}
+
+# Stops a recording that never heard anything and removes what it wrote.
+abandon_recording() {
+    local mic_pid="$1" sys_pid="$2" rec_dir="$3" tries
+    kill -INT "$mic_pid" "$sys_pid" 2>/dev/null || true
+    # A recorder still waiting on macOS's microphone prompt can't take the interrupt.
+    tries=30
+    while { kill -0 "$mic_pid" || kill -0 "$sys_pid"; } 2>/dev/null && [ "$tries" -gt 0 ]; do
+        sleep 0.1
+        tries=$((tries - 1))
+    done
+    kill -KILL "$mic_pid" "$sys_pid" 2>/dev/null || true
+    rm -f "$rec_dir/mic.wav" "$rec_dir/system.wav" "$rec_dir/.mic-heard"
+    rmdir "$rec_dir" 2>/dev/null || true
+    rm -f "$PIDFILE"
+    notify_sketchybar
+}
+
+# A macOS notification, for a failure the launcher (a hotkey, the menu bar) may not show.
+alert() {
+    [ "$(uname -s)" = Darwin ] || return 0
+    command -v osascript >/dev/null 2>&1 || return 0
+    osascript - "$1" "$2" >/dev/null 2>&1 <<'APPLESCRIPT' || true
+on run {title, body}
+    display notification body with title title sound name "Basso"
+end run
+APPLESCRIPT
+}
+
 start_recording() {
     local mode="${1:-record}"
 
@@ -94,19 +137,33 @@ for i, d in enumerate(sd.query_devices()):
     local rec_dir="$REC_BASE/$timestamp"
     mkdir -p "$rec_dir"
 
-    # Record mic (mono)
+    # Record mic (mono). It marks the first sound it hears; see wait_for_mic.
+    local heard="$rec_dir/.mic-heard"
     "$PYTHON" "$SCRIPT_DIR/record.py" \
-        --device "$mic_index" --channels 1 --samplerate "$mic_rate" \
+        --device "$mic_index" --channels 1 --samplerate "$mic_rate" --heard "$heard" \
         "$rec_dir/mic.wav" &>/dev/null &
     local mic_pid=$!
+    disown "$mic_pid" 2>/dev/null || true
 
     # Record system audio (stereo from BlackHole 2ch)
     "$PYTHON" "$SCRIPT_DIR/record.py" \
         --device "$bh_index" --channels "$bh_channels" --samplerate "$bh_rate" \
         "$rec_dir/system.wav" &>/dev/null &
     local sys_pid=$!
+    disown "$sys_pid" 2>/dev/null || true
 
     printf '%s\n' "$mic_pid" "$sys_pid" "$rec_dir" "$mode" > "$PIDFILE"
+
+    if ! wait_for_mic "$heard" "$mic_pid"; then
+        abandon_recording "$mic_pid" "$sys_pid" "$rec_dir"
+        local reason="The microphone is sending only silence, so nothing would be recorded."
+        reason+=" The app that started rec likely lacks microphone access: allow it in"
+        reason+=" System Settings > Privacy & Security > Microphone, or check that the mic isn't muted."
+        alert "Recording didn't start" "$reason"
+        echo "Error: $reason" >&2
+        exit 1
+    fi
+    rm -f "$heard"
     notify_sketchybar
 
     echo "Recording started"

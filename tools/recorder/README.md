@@ -25,6 +25,14 @@ to `$NOTES_DIR/raw/meetings`; the default
 `NOTES_DIR` is `~/notes` and is persisted in
 `~/.config/dotfiles/paths.env`.
 
+macOS counts a recording as the app's that started `rec` (a terminal, Collie),
+and gives an app without microphone access silence rather than an error. So a
+recording waits up to five seconds (`REC_MIC_GRACE_SECONDS`) for any sound from
+the mic, which always picks up some noise when it has access. If only exact
+zeros arrive, `rec` stops, removes the empty recording, posts a macOS
+notification and exits with an error that names the fix: allow the app in
+System Settings > Privacy & Security > Microphone.
+
 ## Transcription
 
 `rec transcribe [path]` (and the end of `rec full`) runs on the Apple GPU:

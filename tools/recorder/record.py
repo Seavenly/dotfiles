@@ -15,7 +15,13 @@ def main():
     parser.add_argument("--device", type=int, required=True, help="Audio device index")
     parser.add_argument("--channels", type=int, default=1)
     parser.add_argument("--samplerate", type=int, default=48000)
+    parser.add_argument(
+        "--heard",
+        help="File to create once any sample isn't exactly zero. A microphone always picks "
+        "up some noise, so a stream of exact zeros means macOS is withholding it.",
+    )
     args = parser.parse_args()
+    heard = [args.heard is None]
 
     # Open output file for streaming write
     with sf.SoundFile(
@@ -29,6 +35,9 @@ def main():
             if status:
                 print(status, file=sys.stderr)
             f.write(indata)
+            if not heard[0] and indata.any():
+                heard[0] = True
+                open(args.heard, "w").close()
 
         def stop(sig, frame):
             raise SystemExit(0)
