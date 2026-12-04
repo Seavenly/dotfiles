@@ -204,7 +204,8 @@ pub(super) fn toasts(s: &State) -> Option<El> {
     let today = crate::today_ui::undo_toast(s);
     if (s.toast_ids.is_empty()
         && !s.archive_undo.as_ref().is_some_and(ArchiveUndo::available)
-        && today.is_none())
+        && today.is_none()
+        && !crate::command_ui::recorder_failed(s))
         || s.show_notifications
         || s.launch.open
         || s.wait_target.is_some()
@@ -234,7 +235,10 @@ pub(super) fn toasts(s: &State) -> Option<El> {
             ),
         );
     }
-    stack = stack.children(archive::card(s)).children(today);
+    stack = stack
+        .children(crate::command_ui::recorder_failure(s))
+        .children(archive::card(s))
+        .children(today);
     for event in s
         .attention
         .notifications

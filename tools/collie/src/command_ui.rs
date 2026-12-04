@@ -95,6 +95,28 @@ pub(crate) fn recorder_ready() -> bool {
     recorder::installed()
 }
 
+/// Whether the meeting recorder's last run failed, with its card still up.
+pub(crate) fn recorder_failed(s: &State) -> bool {
+    #[cfg(target_os = "macos")]
+    return recorder::has_failure(s);
+    #[cfg(not(target_os = "macos"))]
+    return {
+        let _ = s;
+        false
+    };
+}
+
+/// The card for the meeting recorder's last failure, until it's dismissed.
+pub(crate) fn recorder_failure(s: &State) -> Option<rune::El> {
+    #[cfg(target_os = "macos")]
+    return recorder::failure_card(s);
+    #[cfg(not(target_os = "macos"))]
+    return {
+        let _ = s;
+        None
+    };
+}
+
 impl CommandView {
     #[cfg(target_os = "macos")]
     pub(crate) fn terminal_prefix_enabled(&self) -> bool {

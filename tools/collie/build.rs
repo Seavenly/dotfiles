@@ -11,7 +11,7 @@ fn main() {
         Ok("x86_64") => "x86_64",
         _ => panic!("Unsupported macOS architecture"),
     };
-    for bridge in ["local_html", "notifications"] {
+    for bridge in ["local_html", "microphone", "notifications"] {
         let source = format!("native/{bridge}.m");
         println!("cargo:rerun-if-changed={source}");
         let object = out.join(format!("{bridge}.o"));
@@ -34,6 +34,7 @@ fn main() {
     }
     for framework in [
         "AppKit",
+        "AVFoundation",
         "WebKit",
         "UniformTypeIdentifiers",
         "UserNotifications",

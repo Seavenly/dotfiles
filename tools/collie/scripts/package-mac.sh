@@ -188,6 +188,9 @@ info = {
     "CFBundleShortVersionString": version,
     "CFBundleVersion": version,
     "NSHighResolutionCapable": True,
+    # The meeting recorder Collie starts records as Collie, and macOS gives an app
+    # without this description silence instead of asking.
+    "NSMicrophoneUsageDescription": "Collie records your meetings with the dotfiles recorder when you start it.",
 }
 settings = {"demo": bool(demo)}
 if socket:
@@ -205,7 +208,15 @@ with (contents / "Info.plist").open("wb") as file:
 with (contents / "Resources" / "collie.json").open("w", encoding="utf-8") as file:
     json.dump(settings, file)
 PY
-codesign --force --sign - "$bundle"
+# A stable identity keeps macOS's grants, such as microphone access, across builds.
+identity=${COLLIE_SIGN_IDENTITY:-Collie Local Signing}
+if security find-identity -p codesigning 2>/dev/null | grep -Fq "\"$identity\""; then
+  codesign --force --sign "$identity" "$bundle"
+else
+  echo "No \"$identity\" signing identity, so signing ad hoc: macOS forgets Collie's" \
+    "microphone access with each build. Run scripts/signing-identity-mac.sh once." >&2
+  codesign --force --sign - "$bundle"
+fi
 codesign --verify --strict "$bundle"
 python3 - "$bundle" "$output" <<'PY'
 import os

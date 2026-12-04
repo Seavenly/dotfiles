@@ -67,16 +67,31 @@ pub(super) fn prove(rt: &mut Runtime<State>, ctrl_a: &KeyEvent) -> Result<()> {
         !pid.exists() && runs() == 2,
         "Stopping should run `rec full` again"
     );
-    // A recorder that can't start says why, from its own error line.
+    // A recorder that can't start says why, from its own error line, on a card that stays
+    // until it's dismissed: a meeting recorded as silence can't be recovered.
     std::fs::write(std::env::temp_dir().join("rec-fail"), "")?;
     tap(rt, "terminal")?;
     rt.key(ctrl_a.clone());
     rt.key(shift_r);
-    feedback(rt, "Recorder: BlackHole 2ch not found.")
-        .context("A failed start should show the recorder's error")?;
+    feedback(rt, "Recording didn't start")
+        .context("A failed start should say the recording didn't start")?;
     ensure!(!pid.exists(), "A failed start must not leave a recording");
+    let card = |rt: &mut Runtime<State>| {
+        step(rt);
+        rt.elements()
+            .iter()
+            .any(|element| element.text.as_deref() == Some("Recorder: BlackHole 2ch not found."))
+    };
+    ensure!(
+        card(rt),
+        "The failure card should show the recorder's error"
+    );
+    std::thread::sleep(Duration::from_secs(4));
+    ensure!(card(rt), "The failure card should outlast the status line");
+    tap(rt, "recorder-failure-dismiss")?;
+    ensure!(!card(rt), "Dismissing should take the failure card down");
     println!(
-        "PASS Ctrl-A then Shift-R and the palette start and stop the recorder and show its errors"
+        "PASS Ctrl-A then Shift-R and the palette start and stop the recorder and keep its errors up"
     );
     Ok(())
 }

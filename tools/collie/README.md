@@ -187,6 +187,13 @@ HQ token and Rex CLI enable agent, Review, Today, and Epic features.
   --hq-token /absolute/path/to/hq.token --rex-cli /absolute/path/to/rex
 ```
 
+Run `./scripts/signing-identity-mac.sh` once per Mac before packaging. It adds
+a self-signed code-signing certificate, "Collie Local Signing", to the login
+keychain, and the packager signs each bundle with it. macOS keeps grants such
+as microphone access against that signature, so they last across builds.
+Without it the packager signs ad hoc, with a warning, and each build must be
+allowed again.
+
 Pass `--binary /absolute/path/to/collie` to package a native build of this
 source version. The packager checks the executable before creating the bundle.
 Every bundle gets `assets/Collie.icns` for the Dock and Finder. Run
@@ -378,7 +385,10 @@ the connection indicator. Repeated failures show **HQ recovering**.
    recording, and the next stops it and transcribes it into your notes. The
    command palette offers the same as **Start a meeting recording** or **Stop
    and transcribe the recording**. Collie shows when the recording starts or
-   stops, and shows the recorder's error if it can't start.
+   stops. macOS counts the recording as Collie's, so the first recording asks
+   for Collie's microphone access before `rec` starts. If the recorder fails,
+   or the access is denied, a card says why and stays until it's dismissed, with
+   **Microphone settings** to open the right System Settings pane.
    **Sidebar** (**Command-Option-S**) hides or restores Spaces and Agents.
    Its visibility and width are saved independently of the inspector. On a
    narrower sidebar, Spaces and Agents become a compact rail. Drag the divider
