@@ -953,11 +953,11 @@ impl<'a> Catalog<'a> {
         }
         let mut pulls = HashMap::<_, LinkedPulls>::new();
         if !s.attention.review_links.is_empty() {
-            let states: HashMap<_, _> = s
-                .review
-                .feed()
-                .pulls
+            let feed = s.review.feed();
+            let states: HashMap<_, _> = feed
+                .linked_pulls
                 .iter()
+                .chain(&feed.pulls)
                 .map(|pull| (pull.key.as_str(), pull))
                 .collect();
             for link in &s.attention.review_links {

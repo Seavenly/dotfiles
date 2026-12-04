@@ -304,6 +304,10 @@ pub struct OpenDiff {
 pub struct Feed {
     pub repositories: Vec<String>,
     pub pulls: Vec<Pull>,
+    /// Open pull requests that tasks link and the queue's searches don't return, such as one
+    /// in a repository Review doesn't watch: only for how a task's PRs stand, never queued.
+    #[serde(default)]
+    pub linked_pulls: Vec<Pull>,
     pub registry: Vec<RegistryEntry>,
     #[serde(default)]
     pub agent_reviews: Vec<AgentReview>,
@@ -346,6 +350,14 @@ struct SourceStatus {
 }
 
 impl Feed {
+    /// How the pull request `key` stands, from the queue or the PRs tasks link.
+    pub fn pull(&self, key: &str) -> Option<&Pull> {
+        self.pulls
+            .iter()
+            .chain(&self.linked_pulls)
+            .find(|pull| pull.key == key)
+    }
+
     fn status(&self, source: FeedSource) -> Option<&SourceStatus> {
         let sources = self.sources.as_ref()?;
         Some(match source {

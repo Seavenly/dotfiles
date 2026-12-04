@@ -37,7 +37,7 @@ fn entries<'a>(s: &'a State, target: &Target) -> Vec<Entry<'a>> {
     prioritized_keys(s, &refs)
         .into_iter()
         .filter_map(|key| {
-            let pull = feed.pulls.iter().find(|pull| pull.key == key);
+            let pull = feed.pull(key);
             view.known_open(key)
                 .unwrap_or(pull.is_some())
                 .then_some(Entry {

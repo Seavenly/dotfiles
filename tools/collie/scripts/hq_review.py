@@ -35,6 +35,18 @@ DIFF_LIMIT = 8 * 1024 * 1024
 FEED_LIMIT = 2 * 1024 * 1024
 CACHE_LIMIT = 16 * 1024 * 1024
 SEARCH_LIMIT = 150
+# The most task-linked pull requests outside the feed's searches that one poll reads.
+LINKED_LIMIT = 60
+LINKED_KEY = re.compile(r"([A-Za-z0-9][A-Za-z0-9-]{0,99}/[A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,9})")
+LINKED_FIELDS = """
+    title state isDraft reviewDecision mergeable author { login }
+    labels(first: 20) { nodes { name color } }
+    latestOpinionatedReviews(last: 20) {
+      pageInfo { hasPreviousPage }
+      nodes { author { login __typename } state }
+    }
+    head: commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+"""
 ACTIVITY_PAGE_SIZE = 50
 ACTIVITY_PAGE_LIMIT = 3
 THREAD_PAGE_SIZE = 30
@@ -696,6 +708,43 @@ def apply_bot_gate(run, repo, gate, rows, previous, now):
         else:
             row["bot_note"] = f"Bot: no review after {gate.timeout_minutes} min"
     return bot_warnings(repo, "timing", errors)
+
+
+def linked_rows(run, login, keys, skip, previous, ignored):
+    """Status rows for the open pull requests that tasks link and the feed's searches don't
+    return, such as a PR in a repository Review doesn't watch, so a task shows how each of its
+    PRs stands. Returns the rows by key and the keys GitHub says are closed or merged. A PR
+    whose read fails keeps its last row."""
+    wanted = {}
+    for key in keys:
+        match = LINKED_KEY.fullmatch(key) if isinstance(key, str) else None
+        if match is None or key.lower() in skip:
+            continue
+        numbers = wanted.setdefault(match[1].lower(), [])
+        if sum(map(len, wanted.values())) <= LINKED_LIMIT:
+            numbers.append(int(match[2]))
+    rows, closed = {}, set()
+    for repo, numbers in wanted.items():
+        pulls = github_pull_batch(run, repo, sorted(set(numbers)), "CollieLinkedPulls", LINKED_FIELDS)
+        for number in numbers:
+            key = f"{repo}#{number}"
+            pull = pulls.get(number)
+            if pull is None:
+                if key in previous:
+                    rows[key] = previous[key]
+                continue
+            if pull.get("state") != "OPEN":
+                closed.add(key)
+                continue
+            name = ((pull.get("author") or {}).get("login") or "")
+            rows[key] = {
+                "key": key, "repository": repo, "number": number,
+                "title": pull.get("title") or "", "author": name, "draft": pull.get("isDraft") is True,
+                "updated": pull.get("updatedAt") or "", "decision": pull.get("reviewDecision") or "",
+                "lane": "mine" if name.lower() == login else "team", "reasons": ["Linked to a task"],
+                "signals": pull_signals(pull, ignored), **label_fields(nodes(pull, "labels")),
+            }
+    return rows, closed
 
 
 def bot_warnings(repo, subject, incomplete):
@@ -1368,13 +1417,17 @@ def load_feed_cache(path, settings):
         if not all(isinstance(row.get("updated"), str) for row in rows):
             return None
         groups[repo] = rows
-    return attempted, updated, groups, errors, {repo: search_limits[repo] for repo in groups if repo in search_limits}
+    linked = {row["key"]: row for row in object_list(data.get("linked", []))
+              if isinstance(row.get("key"), str) and isinstance(row.get("updated"), str)}
+    return (attempted, updated, groups, errors,
+            {repo: search_limits[repo] for repo in groups if repo in search_limits}, linked)
 
 
-def save_feed_cache(path, key, attempted, updated, by_repo, errors, search_limits):
+def save_feed_cache(path, key, attempted, updated, by_repo, errors, search_limits, linked=None):
     data = json.dumps({
         "version": 1, "key": key, "attempted": attempted, "updated": updated,
         "repositories": by_repo, "errors": errors, "search_limits": search_limits,
+        "linked": list((linked or {}).values()),
     }, ensure_ascii=False).encode()
     if len(data) > CACHE_LIMIT:
         return
@@ -1389,9 +1442,13 @@ def save_feed_cache(path, key, attempted, updated, by_repo, errors, search_limit
 
 
 class Review:
-    def __init__(self, executable, root, observe_poll):
+    def __init__(self, executable, root, observe_poll, linked=lambda: ()):
         self.executable = executable
         self.observe_poll = observe_poll
+        # The PR keys live tasks link or wait on.
+        self.linked = linked
+        self.linked_rows = {}
+        self.linked_closed = set()
         self.lock = threading.Lock()
         self.terminal_lock = threading.Lock()
         self.registry_lock = threading.Lock()
@@ -1426,7 +1483,7 @@ class Review:
             return  # A fresh read replaces a missing or invalid cache.
         if saved is None:
             return
-        attempted, self.updated, self.by_repo, self.github_errors, self.search_limits = saved
+        attempted, self.updated, self.by_repo, self.github_errors, self.search_limits, self.linked_rows = saved
         self.repositories = settings.repositories
         self.cache_key = settings.feed_key()
         if self.repositories and settings.hours is not None:
@@ -1458,8 +1515,11 @@ class Review:
             rows = [row for repo in self.repositories for row in self.by_repo.get(repo, [])]
             # GitHub lanes each have a bounded working set across all configured repositories.
             pulls = sorted(rows, key=lambda row: row["updated"], reverse=True)
+            listed = {row["key"] for row in rows}
             return {
                 "repositories": self.repositories, "pulls": pulls[:3000],
+                # Only for how a task's PRs stand: the queue lists `pulls` alone.
+                "linked_pulls": [row for key, row in sorted(self.linked_rows.items()) if key not in listed],
                 "omitted_pulls": max(0, len(pulls) - 3000),
                 "search_limits": [limit for repo in self.repositories for limit in self.search_limits.get(repo, ())],
                 "registry": self.registry,
@@ -1512,6 +1572,21 @@ class Review:
         return json.loads(read_command([self.executable(name), *args], FEED_LIMIT,
                                        accept_partial=accept_partial, timeout=timeout))
 
+    def read_linked(self, login, by_repo, previous, closed, ignored):
+        """The linked PRs' rows after this poll, and the keys known to be closed."""
+        try:
+            keys = {key.lower() for key in self.linked() if isinstance(key, str)}
+        except (OSError, ValueError, TypeError):
+            return previous, closed
+        listed = {row["key"] for rows in by_repo.values() for row in rows}
+        closed &= keys
+        try:
+            rows, ended = linked_rows(self.run_json, login, sorted(keys), listed | closed,
+                                      previous, ignored)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+            return {key: row for key, row in previous.items() if key in keys}, closed
+        return rows, closed | ended
+
     def poll_github(self, forced):
         errors = []
         resumes = None
@@ -1521,6 +1596,7 @@ class Review:
         observed = {}
         with self.lock:
             repos, by_repo = self.repositories, self.by_repo.copy()
+            linked, closed = self.linked_rows.copy(), set(self.linked_closed)
             approvals = self.bot_approvals.copy()
             search_limits = self.search_limits.copy()
             updated, last_errors = self.updated, self.github_errors
@@ -1557,6 +1633,7 @@ class Review:
                         except (OSError, ValueError, KeyError, TypeError, AttributeError,
                                 subprocess.SubprocessError) as error:
                             errors.append(f"{repo} · {error}")
+                linked, closed = self.read_linked(login, by_repo, linked, closed, options.ignored)
         except (OSError, ValueError) as error:
             errors.append(f"GitHub · {error}")
         finally:
@@ -1567,11 +1644,13 @@ class Review:
             if attempted is not None:
                 self.observe_poll(key, login, observed, errors)
                 try:
-                    save_feed_cache(self.cache_path, key, attempted, updated, by_repo, errors, search_limits)
+                    save_feed_cache(self.cache_path, key, attempted, updated, by_repo, errors, search_limits,
+                                    linked)
                 except (OSError, ValueError) as error:
                     errors = [*errors, f"Review cache · {error.strerror if isinstance(error, OSError) else error}"]
             with self.lock:
                 self.repositories, self.by_repo, self.bot_approvals = repos, by_repo, approvals
+                self.linked_rows, self.linked_closed = linked, closed
                 self.github_errors = errors
                 self.search_limits = search_limits
                 self.updated = updated

@@ -210,13 +210,10 @@ fn selected_reference<'a>(s: &State, scope: &Scope, refs: &References<'a>) -> Op
 fn prioritized_keys<'a>(s: &State, refs: &References<'a>) -> Vec<&'a str> {
     let mut keys: Vec<_> = refs.keys().copied().collect();
     if keys.len() > 1 {
-        let states: HashMap<_, _> = s
-            .review
-            .feed()
-            .pulls
-            .iter()
-            .filter(|pull| refs.contains_key(pull.key.as_str()))
-            .map(|pull| (pull.key.as_str(), pull))
+        let feed = s.review.feed();
+        let states: HashMap<_, _> = refs
+            .keys()
+            .filter_map(|&key| feed.pull(key).map(|pull| (key, pull)))
             .collect();
         keys.sort_by_cached_key(|key| {
             let state = states.get(key).copied();
@@ -947,7 +944,7 @@ pub(super) fn view(s: &State) -> El {
     let feed = s.review.feed();
     for key in keys {
         let owners = &refs[key];
-        let pull = feed.pulls.iter().find(|pull| pull.key == key);
+        let pull = feed.pull(key);
         let cached = view.saved(key).and_then(|entry| entry.data.as_deref());
         let expanded = selected == Some(key);
         let card = col()

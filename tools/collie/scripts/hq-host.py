@@ -3549,6 +3549,18 @@ def serve(root, port):
         except (sqlite3.Error, ValueError, KeyError, TypeError):
             logging.exception("Could not record Review notifications")
 
+    def linked_pulls():
+        try:
+            with open_db(root) as db:
+                return [row["pr"] for row in db.execute("""
+                    SELECT l.pr FROM review_links l JOIN agent_sessions a ON a.id = l.agent
+                    WHERE a.archived_at IS NULL
+                    UNION SELECT pr FROM waits WHERE pr IS NOT NULL
+                """)]
+        except sqlite3.Error:
+            logging.exception("Could not read the pull requests tasks link")
+            return ()
+
     with Server(("127.0.0.1", port), Handler) as server:
         server.root = root
         server.clipboard_images = hq_clipboard.Images(root)
@@ -3557,7 +3569,7 @@ def serve(root, port):
         server.cleanup = hq_cleanup.Runs()
         server.reconcile_lock = threading.Lock()
         server.next_reconcile = 0
-        server.review = hq_review.Review(executable, root, observe_review)
+        server.review = hq_review.Review(executable, root, observe_review, linked_pulls)
         server.diff_context = hq_diff_context.Sources()
         server.epic = hq_epic.Workspace(executable=executable, state=root)
         server.repos = hq_repos.Repositories()
