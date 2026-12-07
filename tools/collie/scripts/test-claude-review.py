@@ -175,6 +175,7 @@ def until(check, timeout=20):
 
 
 def accept_onboarding(screen, keys, accepted):
+    now = time.monotonic()
     prompts = (
         ("theme", ("choose the text style",), ("enter",)),
         ("key", ("do you want to use this api key?",), ("enter",)),
@@ -182,27 +183,30 @@ def accept_onboarding(screen, keys, accepted):
         ("trust", ("trust this folder", "trust the files"), ("enter",)),
     )
     for stage, phrases, answer in prompts:
-        if stage in accepted or not any(phrase in screen for phrase in phrases):
+        if not any(phrase in screen for phrase in phrases):
+            accepted.pop(stage, None)
+            continue
+        if now - accepted.get(stage, 0) < 1:
             continue
         if stage == "key":
             if "collie-synthetic-key" not in screen:
                 raise RuntimeError("The custom API key was not the fixture credential.")
             if not any(selected in screen for selected in ("❯ 1. yes", "❯ yes")):
-                if "key-up" not in accepted and any(
+                if now - accepted.get("key-up", 0) >= 1 and any(
                     selected in screen for selected in ("❯ 2. no", "❯ no")
                 ):
                     keys("up")
-                    accepted.add("key-up")
+                    accepted["key-up"] = now
                 return None
         if stage == "trust":
             if "❯ no, exit" in screen:
                 if "yes, i trust this folder" not in screen:
                     return None
-                answer = ("down", "enter")
+                answer = ("down",)
             elif not any(selected in screen for selected in ("❯ 1. yes", "❯ yes")):
                 return None
         keys(*answer)
-        accepted.add(stage)
+        accepted[stage] = now
         break
 
 
@@ -258,7 +262,7 @@ def interactive(root, work, env, command):
                 accept_onboarding(screen, keys, accepted)
                 return None
 
-            accepted = set()
+            accepted = {}
             try:
                 assert until(lambda: wait_prompt(lambda screen: QUESTION.lower() in screen
                                                 and "1. keep" in screen)) == (QUESTION, None)

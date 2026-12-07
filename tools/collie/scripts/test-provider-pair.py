@@ -191,7 +191,7 @@ def run(binary, captures, root):
 
         expected = {("question", CLAUDE["QUESTION"], claude_target["block"]),
                     ("approval", CODEX_APPROVAL, codex_target["block"])}
-        accepted = set()
+        accepted = {}
 
         def requests_are_ready():
             with HOST["open_db"](state) as db:
