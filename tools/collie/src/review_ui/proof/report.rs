@@ -1122,7 +1122,8 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             rt.key(Key::Escape.into());
             step(rt);
             ensure!(!rt.state.connection_details.open && rt.state.review.highlight == line);
-            tap(rt, "show-shortcuts")?;
+            rt.key(crate::proof::app_chord('/'));
+            step(rt);
             for key in [
                 "shortcuts-dialog",
                 "shortcut-filter",
@@ -1268,10 +1269,10 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                     "show-epic",
                     "connection-details",
                     "show-finder",
-                    "show-shortcuts",
                     "show-notifications",
-                    "review-queue-toggle",
-                    "review-agent-toggle",
+                    "compact-review-queue",
+                    "compact-review-detail",
+                    "compact-review-agent",
                 ],
             )?;
             ensure!(
