@@ -38,18 +38,12 @@ pub(super) fn close(s: &mut State) -> bool {
     true
 }
 
-fn dismiss(s: &mut State, tx: &mut Tx) -> bool {
+pub(super) fn dismiss(s: &mut State, tx: &mut Tx) -> bool {
     if !close(s) {
         return false;
     }
     super::focus_returned_report(s, tx);
     true
-}
-
-pub(super) fn escape(s: &mut State, tx: &mut Tx) {
-    if !dismiss(s, tx) {
-        super::return_to_terminal(s, tx);
-    }
 }
 
 pub(super) fn poll(s: &mut State) -> bool {

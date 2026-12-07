@@ -10,6 +10,8 @@ pub(super) enum Status {
 
 pub(super) enum Shortcut {
     Close,
+    #[cfg(target_os = "android")]
+    Escape,
     Back,
     Palette,
     Reload,

@@ -123,6 +123,7 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieWebEvent
                 inbox.shortcut = match data.as_str() {
                     Some("back") => Some(Shortcut::Back),
                     Some("close") => Some(Shortcut::Close),
+                    Some("escape") => Some(Shortcut::Escape),
                     Some("find") => Some(Shortcut::Find),
                     Some("reload") => Some(Shortcut::Reload),
                     Some("comment") => Some(Shortcut::ReviewComment),

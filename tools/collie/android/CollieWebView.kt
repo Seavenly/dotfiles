@@ -250,7 +250,11 @@ internal class CollieWebView(
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                 // WebView can change only the fragment without consulting shouldOverrideUrlLoading.
                 if (isReload || url.substringBefore('#') != readyDocument) return
-                val fragment = reviewFragment(view, Uri.parse(url)) ?: return
+                val fragment = reviewFragment(view, Uri.parse(url))
+                if (fragment == null) {
+                    eventPage()
+                    return
+                }
                 val hash = JSONObject.quote("#$fragment")
                 view.evaluateJavascript(
                     "if (location.hash === $hash) history.replaceState(history.state, '', location.pathname + location.search)",
@@ -583,7 +587,7 @@ internal class CollieWebView(
             return false
         }
         val shortcut = when {
-            event.hasNoModifiers() && key == KeyEvent.KEYCODE_ESCAPE -> "close"
+            event.hasNoModifiers() && key == KeyEvent.KEYCODE_ESCAPE -> "escape"
             ctrl && key == KeyEvent.KEYCODE_LEFT_BRACKET && reviewKeys -> "diff"
             ctrl && key == KeyEvent.KEYCODE_LEFT_BRACKET && web?.canGoBack() == true -> "back"
             ctrl && key == KeyEvent.KEYCODE_F -> "find"

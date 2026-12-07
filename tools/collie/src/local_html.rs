@@ -295,16 +295,33 @@ pub(super) fn return_to_terminal(s: &mut State, tx: &mut Tx) {
     tx.focus_when_shown("terminal", tx.by_keys());
 }
 
+fn leave_page(s: &mut State, tx: &mut Tx, history_first: bool) {
+    use crate::report_keyboard::{EscapeDestination, escape_destination};
+
+    if outline::dismiss(s, tx) || find::dismiss(s, tx) {
+        return;
+    }
+    match escape_destination(
+        history_first,
+        can_go_back(&s.html),
+        native::showing_subpage(),
+    ) {
+        EscapeDestination::History => go_back(s, tx),
+        EscapeDestination::Overview => show_overview(s, tx),
+        EscapeDestination::Workspace => return_to_terminal(s, tx),
+    }
+}
+
 pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if !s.html.open() || crate::command_ui::workspace_overlay_open(s) {
+    if !s.html.open() || covered(s) {
         return false;
     }
     if s.html.in_review() && s.focused_review_agent(tx).is_some() {
         return false;
     }
     if event.key == Key::Escape && event.mods == Default::default() {
-        if !tx.key_repeat() && !outline::dismiss(s, tx) {
-            find::escape(s, tx);
+        if !tx.key_repeat() {
+            leave_page(s, tx, cfg!(target_os = "android"));
         }
         return true;
     }
@@ -335,6 +352,8 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             Some(return_to_terminal)
         } else if pressed('[') && can_go_back(&s.html) {
             Some(go_back)
+        } else if cfg!(target_os = "android") && pressed('w') {
+            Some(|s, tx| leave_page(s, tx, false))
         } else if pressed('r') {
             Some(reload)
         } else if pressed('f') {
@@ -374,6 +393,12 @@ fn go_back(s: &mut State, _tx: &mut Tx) {
         s.html.status = native::status();
         s.html.link_error = None;
     }
+}
+
+fn show_overview(s: &mut State, _: &mut Tx) {
+    native::show_overview();
+    s.html.status = native::status();
+    s.html.link_error = None;
 }
 
 fn can_reload(s: &State) -> bool {
@@ -1121,8 +1146,15 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     match native::shortcut() {
         Some(Shortcut::Close) => {
-            if !outline::dismiss(s, tx) {
-                find::escape(s, tx);
+            if !covered(s) {
+                leave_page(s, tx, false);
+            }
+            return true;
+        }
+        #[cfg(target_os = "android")]
+        Some(Shortcut::Escape) => {
+            if !covered(s) {
+                leave_page(s, tx, true);
             }
             return true;
         }
@@ -1413,11 +1445,7 @@ pub(super) fn view(s: &State) -> El {
             back.shortcut_hint(browser_chord("["))
         });
     } else if native::showing_subpage() {
-        controls = controls.child(toolbar_action("report-overview", "Overview", |s, _| {
-            native::show_overview();
-            s.html.status = native::status();
-            s.html.link_error = None;
-        }));
+        controls = controls.child(toolbar_action("report-overview", "Overview", show_overview));
     }
     let load_error = issue.is_some() && !matches!(view.status, Status::Loading | Status::Empty)
         || matches!(
@@ -1510,7 +1538,13 @@ pub(super) fn view(s: &State) -> El {
                     controls.child(
                         toolbar_action("show-terminal", close_report_label(s), return_to_terminal)
                             .shortcut_hint(if view.in_review() {
-                                browser_chord("[ or Escape")
+                                browser_chord(if cfg!(target_os = "android") {
+                                    "["
+                                } else {
+                                    "[ or Escape"
+                                })
+                            } else if cfg!(target_os = "android") {
+                                browser_chord("W")
                             } else {
                                 "Escape".into()
                             })
