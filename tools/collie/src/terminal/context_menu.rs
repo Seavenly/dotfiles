@@ -23,7 +23,7 @@ pub(super) fn open(s: &mut State, press: PointerPress, web_link: Option<WebLink>
         selected,
         frame.reading_history,
         web_link.as_ref(),
-        cfg!(target_os = "macos"),
+        cfg!(collie_webview),
     );
     if pane_sizes::can_toggle_focus(s) {
         menu = menu.separator().item(PopupItem::new(
@@ -48,7 +48,7 @@ pub(super) fn open(s: &mut State, press: PointerPress, web_link: Option<WebLink>
             Some("find") => search::open(s, tx),
             Some("live") => jump_live(s, tx),
             Some("side-panels") => pane_sizes::toggle_focus(s, tx),
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             Some("open-collie-link") => {
                 if let Some(link) = web_link {
                     open_in_collie(s, &RoutedTerminal::Main(visit), &link, tx);
@@ -117,7 +117,7 @@ fn link_action(action: Option<&str>, link: Option<WebLink>, tx: &mut Tx) -> Resu
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(super) fn open_in_collie(
     s: &mut State,
     terminal: &RoutedTerminal,
@@ -165,7 +165,7 @@ pub(super) fn open_in_collie(
 }
 
 pub(super) fn can_preview(s: &State, terminal: &RoutedTerminal) -> bool {
-    cfg!(target_os = "macos")
+    cfg!(collie_webview)
         && terminal.preview().is_none_or(|kind| {
             kind == ReviewTerminal::Agent && crate::ui::terminal_for(s, terminal.target()).is_some()
         })
@@ -209,7 +209,7 @@ pub(super) fn review(
             }
             Some("find") => search::open_target(s, tx, target),
             Some("live") => jump_to_live(s, tx, &target),
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             Some("open-collie-link") => {
                 if let Some(link) = link {
                     open_in_collie(s, &target, &link, tx);

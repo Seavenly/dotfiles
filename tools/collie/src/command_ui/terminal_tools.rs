@@ -227,7 +227,7 @@ fn task_actions(s: &State, target: &Target) -> [Option<El>; 4] {
 
 pub(crate) fn popover(s: &State) -> Option<El> {
     let target = s.snapshot.selected.as_ref()?;
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.html.open() {
         return None;
     }

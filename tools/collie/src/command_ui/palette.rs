@@ -53,9 +53,9 @@ struct Visit {
     terminal_link: Option<crate::terminal::links::Visit>,
     archive: Option<(String, u64)>,
     workspace_revision: u64,
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     report: Option<crate::reports::Binding>,
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     agent_report: Option<crate::local_html::ReviewReport>,
 }
 
@@ -70,9 +70,9 @@ impl Visit {
             archive: crate::notifications::undo_identity(s)
                 .map(|(id, archived_at)| (id.to_owned(), archived_at)),
             workspace_revision: Self::revision(s),
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             report: s.review.report_origin().cloned(),
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             agent_report: crate::local_html::review_agent_report(s),
         }
     }
@@ -107,7 +107,7 @@ impl Visit {
                 == review_agent(s)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     fn matches_report(&self, s: &State) -> bool {
         self.matches_workspace(s)
             && self
@@ -116,7 +116,7 @@ impl Visit {
                 .is_some_and(|report| s.retains_parked_report(report))
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     fn matches_agent_report(&self, s: &State) -> bool {
         self.matches_workspace(s)
             && self.agent_report.is_some()
@@ -127,7 +127,7 @@ impl Visit {
         if !self.focus.is_current(s) {
             return false;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         match command {
             BACK_TO_REPORT => return self.matches_report(s),
             OPEN_AGENT_REPORT => return self.matches_agent_report(s),
@@ -146,11 +146,11 @@ impl Visit {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 const BACK_TO_REPORT: &str = "review-back-report";
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 const OPEN_AGENT_REPORT: &str = "review-agent-report";
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 const REPORT_OUTLINE: &str = "review-report-outline";
 const FIND_IN_PATCH: &str = "review-find-patch";
 const GO_TO_PATCH_FILE: &str = "review-go-file";
@@ -283,7 +283,7 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
             crate::terminal::links::copy,
         ));
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if shell && !s.today.open {
         if s.html.open() {
             commands.push(command(
@@ -489,7 +489,7 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
             ));
         }
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.review.open && !s.show_notifications {
         if s.html.in_review() {
             commands.push(command(
@@ -561,7 +561,7 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
             ));
         }
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if !s.show_notifications
         && visit.matches_workspace(s)
         && crate::local_html::outline::available(s)
@@ -916,7 +916,7 @@ fn review_agent(s: &State) -> Option<(&Target, u64)> {
 
 fn close(s: &mut State, tx: &mut Tx) {
     if let Some(palette) = s.command.palette.take() {
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         crate::local_html::sync_cover(s);
         if let Some((key, ring)) = palette.origin {
             tx.return_focus(key, ring);
@@ -961,7 +961,7 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) -> bool {
             origin,
             visit,
         });
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         crate::local_html::sync_cover(s);
         tx.focus(INPUT, false);
         tx.instant();
@@ -1093,9 +1093,9 @@ fn shortcut(s: &State, id: &str, origin: Option<&str>) -> Option<String> {
     let primary = |key| Some(format!("{PRIMARY}{key}"));
     let alternate = |key| Some(format!("{PRIMARY}{ALT}{key}"));
     let prefix = |key| Some(format!("Ctrl-A then {key}"));
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     let report = s.html.in_review();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(collie_webview))]
     let report = false;
     match id {
         "find" => primary("K"),
@@ -1132,9 +1132,9 @@ fn shortcut(s: &State, id: &str, origin: Option<&str>) -> Option<String> {
         } else {
             "D"
         }),
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         REPORT_OUTLINE => primary("⇧O"),
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         BACK_TO_REPORT | "review-close-report" => primary("["),
         _ => None,
     }

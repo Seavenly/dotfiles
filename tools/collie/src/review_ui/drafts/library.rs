@@ -140,7 +140,7 @@ pub(super) fn source_action(s: &State, anchor: &Anchor) -> Option<&'static str> 
     if s.review.open && matches_draft(s, anchor) && current_source(s, anchor) {
         return Some("Go to source");
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if anchor
         .excerpt
         .as_ref()
@@ -164,7 +164,7 @@ pub(super) fn open_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
         return;
     }
     let position = SourcePosition::capture(s, anchor);
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if let Some(excerpt) = &anchor.excerpt
         && let Some(id) = excerpt.report_id()
         && let Some(target) = crate::reports::live_report_target(s, id).cloned()

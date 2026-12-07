@@ -27,7 +27,7 @@ pub(super) struct Dialog {
 pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
     if let Some(dialog) = s.command.shortcuts.take() {
         crate::journal::close_overlay(s, crate::journal::Overlay::Shortcuts, false);
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if dialog.origin.is_none() && s.html.open() {
             crate::local_html::sync_cover(s);
             crate::local_html::focus_page(s, tx);
@@ -391,7 +391,7 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
             }
             return ("Review · Terminal", rows);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if s.html.in_review() {
             return (
                 "Report in Review",

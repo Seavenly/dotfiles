@@ -1,0 +1,527 @@
+package dev.collie.prototype
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.net.Uri
+import android.view.ActionMode
+import android.view.KeyEvent
+import android.view.Menu
+import android.view.MenuItem
+import android.view.MotionEvent
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import org.json.JSONObject
+import org.json.JSONTokener
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.FilterInputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.roundToInt
+
+/** Hosts the native surface behind Collie's shared Browser and Review controls. */
+internal class CollieWebView(
+    private val activity: Activity,
+    private val emit: (String) -> Unit,
+    private val emitCover: (Int, Int, ByteArray) -> Unit,
+    private val focusRune: () -> Unit,
+) {
+    private var web: WebView? = null
+    private var anchor: Uri? = null
+    @Volatile private var scope: Scope? = null
+    private var generation = 0L
+    private var shown = false
+    private var covered = false
+    private var painted = false
+    private var reviewKeys = false
+    private var reviewPrefix = false
+    private var paintToken = 0L
+    private var layout = intArrayOf(0, 0, 0, 0)
+    private var status = "empty"
+    private var findText = ""
+    private var heldSelection: String? = null
+    private var reportScript = ""
+    private val revisions = ConcurrentHashMap<String, String>()
+
+    private data class Scope(val origin: Uri, val report: String?) {
+        fun allows(url: Uri): Boolean {
+            val scheme = url.scheme ?: return false
+            if (scheme != origin.scheme || url.host != origin.host ||
+                url.effectivePort() != origin.effectivePort() || url.userInfo != null
+            ) return false
+            val prefix = report ?: return true
+            val path = url.path ?: return false
+            return path.startsWith(prefix) &&
+                url.pathSegments.none { it == "." || it == ".." || it.contains('\\') }
+        }
+    }
+
+    fun dispatch(raw: String) {
+        val command = JSONObject(raw)
+        when (command.optString("op")) {
+            "open" -> {
+                if (command.has("source")) reportScript = command.getString("source")
+                open(command.getString("url"), command.optBoolean("report"))
+            }
+            "openFile" -> openLocal(command.getString("url"))
+            "show" -> { shown = true; updateVisibility() }
+            "hide" -> { shown = false; updateVisibility() }
+            "clear" -> clear()
+            "layout" -> place(command)
+            "cover" -> cover(command.optBoolean("visible"))
+            "reviewKeys" -> {
+                reviewKeys = command.optBoolean("active")
+                reviewPrefix = command.optBoolean("prefix")
+            }
+            "reload" -> web?.reload()
+            "back" -> web?.goBack()
+            "focus" -> web?.requestFocus()
+            "overview" -> anchor?.let { web?.loadUrl(it.toString()) }
+            "visit" -> visit(command.getString("path"))
+            "find" -> find(command.optString("query"), command.optBoolean("backwards"))
+            "cancelFind" -> { findText = ""; web?.clearMatches(); event("find", "idle") }
+            "script" -> reportCommand(command)
+        }
+    }
+
+    private fun open(value: String, report: Boolean) {
+        val url = Uri.parse(value)
+        if (url.scheme !in setOf("http", "https") || url.host.isNullOrEmpty() || url.userInfo != null) {
+            error("failed")
+            return
+        }
+        val prefix = if (report) {
+            REPORT_PATH.find(url.path.orEmpty())?.groupValues?.get(1)
+                ?.takeIf { url.scheme == "http" && url.host == "127.0.0.1" && url.port > 0 }
+                ?: run { error("failed"); return }
+        } else null
+        clear()
+        shown = true
+        anchor = url
+        scope = Scope(url, prefix)
+        val view = createWebView()
+        // HQ's report response applies a default-deny CSP. Enabling the engine
+        // here allows trusted evaluateJavascript calls for outline and comments.
+        view.settings.javaScriptEnabled = report
+        view.loadUrl(value)
+        updateVisibility()
+    }
+
+    private fun openLocal(encodedUri: String) {
+        val uri = Uri.parse(encodedUri)
+        val html = try {
+            val source = when (uri.scheme) {
+                "content" -> activity.contentResolver.openInputStream(uri)
+                else -> null
+            }
+            source?.use { stream ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val count = stream.read(buffer)
+                    if (count < 0) break
+                    if (count > MAX_LOCAL_HTML - output.size()) return@use null
+                    output.write(buffer, 0, count)
+                }
+                output.toString(Charsets.UTF_8.name())
+            }
+        } catch (_: Exception) {
+            null
+        }
+        if (html == null) {
+            error("missing")
+            return
+        }
+        clear()
+        shown = true
+        anchor = LOCAL_DOCUMENT
+        scope = Scope(LOCAL_DOCUMENT, "/local-document")
+        val view = createWebView()
+        view.loadDataWithBaseURL(LOCAL_DOCUMENT.toString(), html, "text/html", "UTF-8", null)
+        updateVisibility()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+    private fun createWebView(): WebView {
+        val view = object : WebView(activity) {
+            override fun startActionMode(callback: ActionMode.Callback, type: Int): ActionMode? {
+                if (scope?.report?.startsWith("/reports/") != true) {
+                    return super.startActionMode(callback, type)
+                }
+                val selection = object : ActionMode.Callback2() {
+                    override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+                        if (!callback.onCreateActionMode(mode, menu)) return false
+                        addCommentAction(menu)
+                        return true
+                    }
+
+                    override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+                        val changed = callback.onPrepareActionMode(mode, menu)
+                        addCommentAction(menu)
+                        return changed
+                    }
+
+                    override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+                        if (item.itemId != COMMENT_SELECTION) return callback.onActionItemClicked(mode, item)
+                        if (evaluate("capture") { captured ->
+                            heldSelection = captured as? String
+                            mode.finish()
+                            if (heldSelection != null) event("shortcut", "comment")
+                        }) return true
+                        return false
+                    }
+
+                    override fun onDestroyActionMode(mode: ActionMode) = callback.onDestroyActionMode(mode)
+
+                    override fun onGetContentRect(mode: ActionMode, view: View, outRect: android.graphics.Rect) {
+                        if (callback is ActionMode.Callback2) {
+                            callback.onGetContentRect(mode, view, outRect)
+                        } else {
+                            super.onGetContentRect(mode, view, outRect)
+                        }
+                    }
+                }
+                return super.startActionMode(selection, type)
+            }
+        }
+        web = view
+        view.settings.apply {
+            javaScriptEnabled = false
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            domStorageEnabled = false
+            javaScriptCanOpenWindowsAutomatically = false
+            builtInZoomControls = true
+            displayZoomControls = false
+            cacheMode = WebSettings.LOAD_NO_CACHE
+        }
+        CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val url = request.url
+                if (request.isForMainFrame && request.hasGesture() && scope?.report != null &&
+                    status == "ready" && url.scheme == "collie"
+                ) {
+                    event("link", url.toString())
+                    return true
+                }
+                return !request.isForMainFrame || scope?.allows(url) != true
+            }
+
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val current = scope
+                if (current?.allows(request.url) != true || request.method != "GET") {
+                    return response(403, "Blocked")
+                }
+                return if (current.report?.startsWith("/reports/") == true) {
+                    fetchReport(request)
+                } else null
+            }
+
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                if (scope?.allows(Uri.parse(url)) != true) {
+                    view.stopLoading()
+                    error("failed")
+                    return
+                }
+                generation++
+                heldSelection = null
+                painted = false
+                status = "loading"
+                eventPage()
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                if (status == "loading" && scope?.allows(Uri.parse(url)) == true) {
+                    status = "ready"
+                    eventPage()
+                }
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, cause: WebResourceError) {
+                if (request.isForMainFrame) error("failed")
+            }
+
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, error: WebResourceResponse) {
+                if (request.isForMainFrame) error(if (error.statusCode == 404) "missing" else "failed")
+            }
+        }
+        view.setFindListener { _, matches, countingDone ->
+            if (countingDone && findText.isNotEmpty()) event("find", if (matches > 0) "found" else "missing")
+        }
+        view.onFocusChangeListener = View.OnFocusChangeListener { _, focused ->
+            if (!focused) evaluate("capture") { if (it is String) heldSelection = it }
+        }
+        view.setOnTouchListener { _, touch ->
+            if (touch.actionMasked == MotionEvent.ACTION_UP && painted) {
+                view.postDelayed({
+                    evaluate("takeMark") {
+                        if (it is JSONObject && it.optLong("paint", -1) == paintToken) event("mark", it)
+                    }
+                }, 32)
+            }
+            false
+        }
+        val content = activity.findViewById<FrameLayout>(android.R.id.content)
+        content.addView(view, frame())
+        return view
+    }
+
+    private fun addCommentAction(menu: Menu) {
+        if (menu.findItem(COMMENT_SELECTION) == null) {
+            menu.add(0, COMMENT_SELECTION, 60, "Comment in Collie")
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+        }
+    }
+
+    private fun fetchReport(request: WebResourceRequest): WebResourceResponse {
+        val address = request.url.toString()
+        val connection = (URL(address).openConnection(java.net.Proxy.NO_PROXY) as HttpURLConnection)
+        connection.instanceFollowRedirects = false
+        connection.connectTimeout = 5000
+        connection.readTimeout = 15000
+        try {
+            val code = connection.responseCode
+            if (code != 200) {
+                connection.disconnect()
+                return response(if (code == 404) 404 else 502, "Report unavailable")
+            }
+            val type = connection.contentType.orEmpty().substringBefore(';').trim()
+            if (type.isBlank()) {
+                connection.disconnect()
+                return response(502, "Report unavailable")
+            }
+            if (request.isForMainFrame) {
+                connection.getHeaderField("ETag")?.let { revisions[address.substringBefore('#')] = it }
+            }
+            val input = object : FilterInputStream(connection.inputStream) {
+                override fun close() {
+                    try { super.close() } finally { connection.disconnect() }
+                }
+            }
+            // The page can run host-supplied evaluateJavascript calls, while
+            // the response policy prevents authored scripts or subframes.
+            val headers = mapOf(
+                "Content-Security-Policy" to REPORT_CONTENT_POLICY,
+                "Referrer-Policy" to "no-referrer",
+                "X-Content-Type-Options" to "nosniff",
+                "Cache-Control" to "no-store",
+            )
+            return WebResourceResponse(type, "UTF-8", 200, "OK", headers, input)
+        } catch (_: Exception) {
+            connection.disconnect()
+            return response(502, "Report unavailable")
+        }
+    }
+
+    private fun response(status: Int, reason: String) =
+        WebResourceResponse("text/plain", "UTF-8", status, reason, emptyMap(), ByteArrayInputStream(ByteArray(0)))
+
+    private fun reportCommand(command: JSONObject) {
+        if (command.has("source")) reportScript = command.getString("source")
+        val action = command.getString("action")
+        val callback: (Any?) -> Unit = when (action) {
+            "capture" -> { value -> event("selection", value ?: heldSelection ?: JSONObject.NULL) }
+            "outline" -> { value -> event("outline", value ?: JSONObject.NULL) }
+            else -> { _ -> }
+        }
+        val args = command.optJSONObject("args") ?: JSONObject()
+        if (action == "mark") {
+            args.put("paint", ++paintToken)
+            painted = (args.optJSONArray("marks")?.length() ?: 0) > 0
+        }
+        if (!evaluate(action, args, callback)) {
+            callback(null)
+        }
+    }
+
+    private fun evaluate(action: String, args: JSONObject = JSONObject(), receive: (Any?) -> Unit): Boolean {
+        val page = web ?: return false
+        val address = page.url ?: return false
+        val target = scope ?: return false
+        if (target.report?.startsWith("/reports/") != true || status != "ready" ||
+            !target.allows(Uri.parse(address)) || reportScript.isEmpty()
+        ) return false
+        val epoch = generation
+        val options = JSONObject(args.toString()).put("action", action).put("address", address)
+        val script = """
+            (function(args) {
+                const {action, address, direction, heading, marks, paint, span, quote, x, y} = args;
+                if (action === "takeMark") {
+                    const mark = globalThis.collieAndroidMark;
+                    delete globalThis.collieAndroidMark;
+                    return mark || null;
+                }
+                const window = globalThis;
+                if (!window.webkit) window.webkit = {messageHandlers:{collieDraft:{
+                    postMessage(mark) { globalThis.collieAndroidMark = mark; }
+                }}};
+                $reportScript
+            })($options);
+        """.trimIndent()
+        page.evaluateJavascript(script) { result ->
+            if (page === web && generation == epoch && page.url == address) {
+                receive(runCatching { JSONTokener(result).nextValue() }.getOrNull())
+            }
+        }
+        return true
+    }
+
+    private fun visit(path: String) {
+        val start = anchor ?: return
+        val target = runCatching { Uri.parse(java.net.URI(start.toString()).resolve(path).toString()) }.getOrNull()
+            ?: return
+        if (scope?.allows(target) == true) web?.loadUrl(target.toString())
+    }
+
+    private fun find(query: String, backwards: Boolean) {
+        val page = web ?: return
+        if (findText == query && query.isNotEmpty()) {
+            page.findNext(!backwards)
+        } else {
+            findText = query
+            event("find", if (query.isEmpty()) "idle" else "searching")
+            if (query.isEmpty()) page.clearMatches() else page.findAllAsync(query)
+        }
+    }
+
+    private fun place(command: JSONObject) {
+        val density = activity.resources.displayMetrics.density
+        layout = arrayOf("x", "y", "width", "height")
+            .map { (command.getDouble(it) * density).roundToInt().coerceAtLeast(0) }.toIntArray()
+        web?.layoutParams = frame()
+        shown = layout[2] > 0 && layout[3] > 0
+        updateVisibility()
+    }
+
+    private fun frame() = FrameLayout.LayoutParams(layout[2], layout[3]).apply {
+        leftMargin = layout[0]
+        topMargin = layout[1]
+    }
+
+    private fun cover(active: Boolean) {
+        if (active == covered) return
+        if (active) {
+            val view = web
+            if (view != null && view.width in 1..2048 && view.height in 1..2048 &&
+                view.width * view.height <= 2_500_000
+            ) {
+                val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                view.draw(Canvas(bitmap))
+                val argb = IntArray(view.width * view.height)
+                bitmap.getPixels(argb, 0, view.width, 0, 0, view.width, view.height)
+                bitmap.recycle()
+                val bytes = ByteArray(argb.size * 4)
+                argb.forEachIndexed { i, pixel ->
+                    bytes[i * 4] = (pixel shr 16).toByte()
+                    bytes[i * 4 + 1] = (pixel shr 8).toByte()
+                    bytes[i * 4 + 2] = pixel.toByte()
+                    bytes[i * 4 + 3] = (pixel ushr 24).toByte()
+                }
+                emitCover(view.width, view.height, bytes)
+            }
+        }
+        covered = active
+        updateVisibility()
+    }
+
+    private fun updateVisibility() {
+        web?.visibility = if (shown && !covered && layout[2] > 0 && layout[3] > 0) View.VISIBLE else View.GONE
+    }
+
+    fun clear() {
+        val current = web
+        web = null
+        current?.let {
+            (it.parent as? FrameLayout)?.removeView(it)
+            it.destroy()
+        }
+        scope = null
+        anchor = null
+        generation++
+        shown = false
+        covered = false
+        status = "empty"
+        heldSelection = null
+        findText = ""
+        painted = false
+        revisions.clear()
+        eventPage()
+    }
+
+    fun key(event: KeyEvent): Boolean {
+        if (web?.hasFocus() != true || event.action != KeyEvent.ACTION_DOWN) return false
+        val key = event.keyCode
+        val ctrl = event.hasModifiers(KeyEvent.META_CTRL_ON)
+        val ctrlShift = event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
+        val report = scope?.report?.startsWith("/reports/") == true
+        if (reviewPrefix && ctrl && key == KeyEvent.KEYCODE_A) {
+            focusRune()
+            return false
+        }
+        val shortcut = when {
+            event.hasNoModifiers() && key == KeyEvent.KEYCODE_ESCAPE -> "close"
+            ctrl && key == KeyEvent.KEYCODE_LEFT_BRACKET && reviewKeys -> "diff"
+            ctrl && key == KeyEvent.KEYCODE_LEFT_BRACKET && web?.canGoBack() == true -> "back"
+            ctrl && key == KeyEvent.KEYCODE_F -> "find"
+            ctrl && key == KeyEvent.KEYCODE_R -> "reload"
+            ctrl && key == KeyEvent.KEYCODE_W -> "close"
+            ctrl && key == KeyEvent.KEYCODE_SLASH -> "shortcuts"
+            ctrl && key == KeyEvent.KEYCODE_P && reviewKeys -> "file"
+            ctrlShift && key == KeyEvent.KEYCODE_P -> "palette"
+            ctrlShift && key == KeyEvent.KEYCODE_M && report -> "comment"
+            ctrlShift && key == KeyEvent.KEYCODE_D && report -> "drafts"
+            ctrlShift && key == KeyEvent.KEYCODE_O && report && reviewKeys -> "outline"
+            ctrlShift && key == KeyEvent.KEYCODE_DPAD_DOWN && painted -> "nextComment"
+            ctrlShift && key == KeyEvent.KEYCODE_DPAD_UP && painted -> "previousComment"
+            else -> return false
+        }
+        if (event.repeatCount == 0) {
+            if (shortcut in listOf("find", "palette", "drafts", "outline", "file", "shortcuts")) focusRune()
+            event("shortcut", shortcut)
+        }
+        return true
+    }
+
+    private fun error(message: String) {
+        status = message
+        eventPage()
+    }
+
+    private fun eventPage() {
+        val address = web?.url
+        event("page", JSONObject().put("status", status).put("url", address)
+            .put("title", web?.title).put("epoch", generation)
+            .put("revision", address?.substringBefore('#')?.let(revisions::get))
+            .put("back", web?.canGoBack() == true)
+            .put("subpage", address != null && scope?.report?.startsWith("/reports/") == true &&
+                Uri.parse(address).path != anchor?.path))
+    }
+
+    private fun event(name: String, value: Any) {
+        emit(JSONObject().put("event", name).put("data", value).toString())
+    }
+
+    companion object {
+        private val REPORT_PATH = Regex("^(/reports/[0-9a-f]{48}/).+")
+        private val LOCAL_DOCUMENT = Uri.parse("https://collie.invalid/local-document")
+        private const val MAX_LOCAL_HTML = 4 * 1024 * 1024
+        private const val COMMENT_SELECTION = 34198
+        private const val REPORT_CONTENT_POLICY =
+            "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+            "font-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'"
+
+        private fun Uri.effectivePort() = if (port != -1) port else if (scheme == "https") 443 else 80
+    }
+}

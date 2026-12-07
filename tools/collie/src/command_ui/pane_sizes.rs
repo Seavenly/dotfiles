@@ -148,7 +148,7 @@ pub(crate) fn toggle_focus(s: &mut State, tx: &mut Tx) {
     s.command.sizing.preview = None;
     terminal_tools::reset(s);
     let show_terminal = s.snapshot.frame.is_some();
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     let show_terminal = show_terminal && !s.html.open();
     let focus = if show_terminal {
         "terminal"
@@ -219,7 +219,7 @@ pub(super) fn toggle(s: &mut State, pane: Pane, tx: &mut Tx) {
             s.command.sizing.preview = None;
         }
         let terminal_shown = s.snapshot.frame.is_some();
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         let terminal_shown = terminal_shown && !s.html.open();
         let next = if terminal_shown {
             "terminal"

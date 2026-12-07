@@ -118,17 +118,17 @@ pub(crate) fn recorder_failure(s: &State) -> Option<rune::El> {
 }
 
 impl CommandView {
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn terminal_prefix_enabled(&self) -> bool {
         self.preferences.terminal_leader
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn desktop_alerts(&self) -> bool {
         self.preferences.desktop_alerts
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn save_desktop_alerts(s: &mut State, enabled: bool) {
         Self::change(s, move |prefs| prefs.desktop_alerts = enabled);
     }
@@ -1940,7 +1940,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.command.palette.is_some() {
         return palette::key(s, event, tx);
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if crate::local_html::key(s, event, tx) {
         return true;
     }
@@ -2132,7 +2132,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if shortcuts::key(s, event, tx) || navigation::layout_key(s, event, tx) {
         return true;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if bracket == Some(false) && !workspace_overlay_open(s) && s.can_toggle_review_report() {
         if !tx.key_repeat() {
             s.toggle_review_report(tx);

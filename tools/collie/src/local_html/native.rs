@@ -1,6 +1,8 @@
 //! The AppKit and WebKit bridge. Callers stay on Rune's window thread.
 #![allow(unsafe_code)]
 
+use super::platform::ReportSelection;
+pub(super) use super::platform::{FindStatus, MarkedDraft, Shortcut, Status};
 use rune::{Waker, WindowHandle, raw_window_handle::RawWindowHandle};
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
@@ -89,16 +91,6 @@ pub(super) fn attach(window: &WindowHandle) -> bool {
         .unwrap_or(false)
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum Status {
-    #[default]
-    Empty,
-    Loading,
-    Ready,
-    Failed,
-    Missing,
-}
-
 pub(super) fn status() -> Status {
     match unsafe { collie_html_status() } {
         0 => Status::Empty,
@@ -107,22 +99,6 @@ pub(super) fn status() -> Status {
         4 => Status::Missing,
         _ => Status::Failed,
     }
-}
-
-pub(super) enum Shortcut {
-    Close,
-    Back,
-    Palette,
-    Reload,
-    Find,
-    ReviewDiff,
-    ReviewComment,
-    ReviewFile,
-    Shortcuts,
-    ReportDrafts,
-    ReportOutline,
-    NextComment,
-    PreviousComment,
 }
 
 pub(super) fn shortcut() -> Option<Shortcut> {
@@ -223,15 +199,6 @@ pub(super) fn review_keys(active: bool, prefix: bool) {
     unsafe { collie_html_review_keys(flags) };
 }
 
-#[derive(serde::Deserialize)]
-pub(crate) struct ReportSelection {
-    pub(crate) text: String,
-    pub(crate) span: Option<crate::reports::Span>,
-    /// The selection's box on the page: left, top, width and height in the page's points.
-    #[serde(default)]
-    pub(crate) rect: Option<[f32; 4]>,
-}
-
 fn selection_script() -> &'static CStr {
     CStr::from_bytes_with_nul(
         concat!(include_str!("../../native/report_selection.js"), "\0").as_bytes(),
@@ -294,11 +261,6 @@ pub(super) fn reveal_selection(span: &crate::reports::Span, quote: &str) {
             collie_html_reveal_selection(selection_script().as_ptr(), span.as_ptr(), quote.as_ptr())
         };
     }
-}
-
-pub(super) enum MarkedDraft {
-    One(usize),
-    Overlap,
 }
 
 /// Brings the next saved comment on the page into view, or the previous one.
@@ -377,16 +339,6 @@ pub(super) fn can_go_back() -> bool {
 
 pub(super) fn go_back() {
     unsafe { collie_html_go_back() };
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum FindStatus {
-    #[default]
-    Idle,
-    Searching,
-    Found,
-    Missing,
-    Unavailable,
 }
 
 impl FindStatus {

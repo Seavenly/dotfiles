@@ -47,7 +47,7 @@ pub(crate) enum Panel {
     Patch,
     Graph,
     Story,
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     Report,
     Dialog,
     Toolbar,
@@ -423,7 +423,7 @@ pub(crate) fn current_panel(s: &State, key: &str) -> Panel {
     {
         return Panel::Dialog;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.html.open() {
         return Panel::Report;
     }

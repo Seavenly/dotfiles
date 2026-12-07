@@ -1,7 +1,7 @@
 # Collie
 
 A native workspace for managing Rex terminals, responding to agents, and
-reading task reports. The interface and terminal grid execute on the Mac. Rex keeps the
+reading task reports. The interface and terminal grid run on the client. Rex keeps the
 sessions and processes on the server. Collie draws its interface with the
 [Rune](https://github.com/anomalyco/rune) UI framework.
 
@@ -13,6 +13,11 @@ their Collie paths and leaves links at the old ones. Rerunning
 `scripts/install-hq-mac.sh` replaces the `local.rune-rex.hq` agent and points
 `~/.local/bin/rune-hq` at `collie-hq`. Reports with `rune-review` links still
 open, and `--from-app` repackages a Rune Rex bundle with its settings.
+
+## Run on Android
+
+Build the same Collie client for Android and connect over SSH through NetBird.
+Follow [Android setup and build instructions](android/README.md).
 
 ## Run on your MacBook
 

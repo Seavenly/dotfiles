@@ -119,12 +119,12 @@ impl Excerpt {
             })
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(super) fn current_report(&self, s: &State, path: &str) -> bool {
         self.report_binding(s, path).is_some()
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(super) fn latest_report(&self, s: &State) -> Option<crate::reports::Binding> {
         let id = self.report_id()?;
         let binding = crate::reports::Binding {
@@ -134,7 +134,7 @@ impl Excerpt {
         (s.owns_review_report(&binding) || s.html.shows_in_command(&binding)).then_some(binding)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(super) fn report_binding(&self, s: &State, path: &str) -> Option<crate::reports::Binding> {
         let Self::Report {
             modified,
@@ -155,7 +155,7 @@ impl Excerpt {
         .then_some(binding)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(super) fn reveal(&self, s: &mut State, path: &str) -> bool {
         if let Self::Report {
             span: Some(span),
@@ -176,7 +176,7 @@ impl Excerpt {
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(collie_webview))]
     pub(super) fn current_report(&self, _: &State, _: &str) -> bool {
         false
     }
@@ -453,7 +453,7 @@ pub(in crate::review_ui) fn open_excerpt(s: &mut State, anchor: Anchor, tx: &mut
     ask(s, anchor, context, tx);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) fn report_selection(
     s: &mut State,
     binding: &crate::reports::Binding,

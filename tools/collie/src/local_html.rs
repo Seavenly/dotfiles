@@ -1,8 +1,12 @@
-//! The macOS workspace's browser and task report surface.
+//! The shared workspace's browser and task report surface.
 
 use collie::{backend::Target, terminal_screen::WebLink, worker::ReviewQuestionDestination};
-use rune::{El, Key, KeyEvent, Tx, Waker, WindowHandle, col, row, text};
-use std::{collections::HashMap, path::Path};
+#[cfg(target_os = "macos")]
+use rune::WindowHandle;
+use rune::{El, Key, KeyEvent, Tx, Waker, col, row, text};
+use std::collections::HashMap;
+#[cfg(target_os = "macos")]
+use std::path::Path;
 
 use crate::{
     State,
@@ -12,10 +16,15 @@ use crate::{
 };
 
 mod find;
+#[cfg(target_os = "macos")]
+mod native;
+#[cfg(target_os = "android")]
+#[path = "local_html/android.rs"]
 mod native;
 pub(crate) mod outline;
-pub(crate) use native::ReportSelection;
+mod platform;
 use native::{Shortcut, Status};
+pub(crate) use platform::ReportSelection;
 
 pub(super) fn setup(wake: Waker) {
     native::setup(wake);
@@ -248,7 +257,15 @@ pub(super) fn sync_cover(s: &State) {
 }
 
 fn covered(s: &State) -> bool {
-    crate::command_ui::workspace_overlay_open(s)
+    let compact_overlay = s.compact_layout
+        && (s.compact_drawer.is_some()
+            || (s.html.in_review()
+                && s.compact_review_pane != crate::review_ui::CompactPane::Detail)
+            || (s.today.open && !s.compact_today_terminal));
+    #[cfg(target_os = "android")]
+    let compact_overlay = compact_overlay || s.android.editing;
+    compact_overlay
+        || crate::command_ui::workspace_overlay_open(s)
         || (s.html.in_review() && s.review_report_covered())
 }
 
@@ -587,6 +604,7 @@ pub(super) fn open_external(s: &mut State, tx: &mut Tx) {
     }
 }
 
+#[cfg(target_os = "macos")]
 pub(super) fn attach(window: &WindowHandle) {
     if !native::attach(window) {
         return;
@@ -1073,6 +1091,13 @@ fn poll_cover(s: &mut State) -> bool {
 }
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    #[cfg(target_os = "android")]
+    if let Some(document) = native::take_document() {
+        s.html.mode = Mode::Local;
+        s.html.placement = Placement::Command;
+        native::open_document(&document);
+        return true;
+    }
     let cover = poll_cover(s);
     if s.html.parked_report.as_ref().is_some_and(|parked| {
         !parked.binding.matches_preview_owner(s) && !parked.binding.matches_review_owner(s)

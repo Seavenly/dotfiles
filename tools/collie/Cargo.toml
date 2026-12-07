@@ -8,8 +8,7 @@ default-run = "collie"
 default = ["desktop"]
 desktop = ["client"]
 client = ["dep:pulldown-cmark", "dep:rune", "dep:rune-kit", "dep:syntect", "dep:tempfile", "dep:time"]
-android-prototype = ["dep:jni", "dep:rand", "dep:rune", "dep:russh"]
-android-client = ["client", "android-prototype"]
+android-client = ["client", "dep:jni", "dep:rand", "dep:russh", "rune/accessibility"]
 
 [dependencies]
 anyhow = "1"
@@ -59,11 +58,6 @@ required-features = ["desktop"]
 [[bin]]
 name = "rex-smoke"
 path = "src/bin/rex-smoke.rs"
-
-[[bin]]
-name = "collie-android-preview"
-path = "src/bin/collie-android-preview.rs"
-required-features = ["android-prototype"]
 
 [[bin]]
 name = "rex-latency"

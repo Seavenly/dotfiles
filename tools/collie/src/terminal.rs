@@ -132,7 +132,7 @@ pub(crate) fn font_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(delta) = font_delta(event, tx) else {
         return false;
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.html.open() {
         return false;
     }
@@ -230,6 +230,8 @@ pub fn view(s: &State) -> El {
         .key("terminal-grid")
         .w_full()
         .h_full();
+        let active_visit = TerminalVisit::capture(s, frame.target.clone());
+        let touch_visit = active_visit.clone();
         let mut canvas = col()
             .w(frame.columns as f32 * cells.width)
             .h(frame.height() as f32 * cells.height)
@@ -246,14 +248,20 @@ pub fn view(s: &State) -> El {
                     context_menu::open(s, event.window(), link, tx);
                 }
             })
-            .on_drag(move |s: &mut State, event, tx| selection_drag(s, event, tx, cells))
+            .touch_drag_axis(false)
+            .on_drag(move |s: &mut State, event, tx| {
+                if event.touch() {
+                    if touch_visit.current(s)
+                        && let Some(delta) = touch_delta(event)
+                    {
+                        wheel(s, delta, tx, cells);
+                    }
+                } else {
+                    selection_drag(s, event, tx, cells);
+                }
+            })
             .on_wheel(move |s: &mut State, event, tx| wheel(s, event, tx, cells));
-        canvas = link_hover::bind(
-            s,
-            routes::RoutedTerminal::Main(TerminalVisit::capture(s, frame.target.clone())),
-            cells,
-            canvas,
-        );
+        canvas = link_hover::bind(s, routes::RoutedTerminal::Main(active_visit), cells, canvas);
         if let Some(caret) = frame.cursor {
             content = content.grid_caret(caret.x, caret.y);
             canvas = canvas.child(ime::cursor(
@@ -605,6 +613,15 @@ fn wheel_has_delta(event: WheelEvent) -> bool {
     (event.dx.is_finite() && event.dx != 0.0) || (event.dy.is_finite() && event.dy != 0.0)
 }
 
+fn touch_delta(event: &mut rune::Drag) -> Option<WheelEvent> {
+    if event.phase != rune::Phase::Move {
+        return None;
+    }
+    let delta = event.dy - std::mem::replace(&mut event.data, event.dy);
+    (delta.is_finite() && delta != 0.0)
+        .then(|| WheelEvent::new(0.0, delta).at(event.x, event.y).touch(true))
+}
+
 fn wheel(s: &mut State, event: WheelEvent, tx: &mut Tx, cells: CellSize) -> bool {
     let Some(target) = input_target(s) else {
         return false;
@@ -861,8 +878,17 @@ fn preview_window(
                 cells,
                 content,
             )
+            .touch_drag_axis(false)
             .on_drag(move |s, event, tx| {
-                selection::review_drag(s, &drag_visit, event, tx, cells);
+                if event.touch() {
+                    if drag_visit.current(s)
+                        && let Some(delta) = touch_delta(event)
+                    {
+                        review_wheel(s, terminal, delta, tx, 0.0);
+                    }
+                } else {
+                    selection::review_drag(s, &drag_visit, event, tx, cells);
+                }
             })
             .on_secondary_press_local(move |s, event, tx| {
                 let x = (event.x / cells.width).floor() as u16;
@@ -1299,20 +1325,35 @@ fn send_paste(
     }
 }
 
-pub(crate) fn submit_compact(s: &mut State, tx: &mut Tx) {
+pub(crate) fn compact_input(
+    s: &mut State,
+    review: bool,
+    tx: &mut Tx,
+    input: TerminalInput,
+) -> bool {
+    if review {
+        let Some(route) = s.review_agent_route().cloned() else {
+            return false;
+        };
+        let sent = s.send(Command::ReviewAgentInput(route, input));
+        if sent {
+            follow_review_agent(s, tx);
+        }
+        return sent;
+    }
     let Some((target, requirement)) = keyboard_target(s) else {
-        return;
+        return false;
     };
-    let input = TerminalInput::Submit(s.compact_composer.text.clone());
-    if s.send(Command::Input(
+    let sent = s.send(Command::Input(
         target,
         input,
         s.snapshot.connection_epoch,
         requirement,
-    )) {
-        s.compact_composer = rune::TextEdit::new("");
+    ));
+    if sent {
         follow_cursor(s, tx);
     }
+    sent
 }
 
 fn paste_clipboard(s: &mut State, visit: TerminalVisit, tx: &mut Tx) {
@@ -1320,7 +1361,7 @@ fn paste_clipboard(s: &mut State, visit: TerminalVisit, tx: &mut Tx) {
 }
 
 pub(super) fn can_input(s: &State) -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.html.open() {
         return false;
     }

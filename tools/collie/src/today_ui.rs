@@ -545,6 +545,7 @@ impl State {
         if self.snapshot.selected.as_ref() != Some(target) {
             return false;
         }
+        self.compact_today_terminal = true;
         self.today.terminal_focus = Some(TerminalFocus {
             visit: TodayVisit::capture(self),
             source,
@@ -1422,8 +1423,8 @@ fn triage_divider() -> El {
         })
 }
 
-pub(super) fn view(s: &State, terminal: El) -> El {
-    row()
+pub(super) fn view(s: &State, terminal: El, touch_layout: bool) -> El {
+    let workspace = row()
         .key("today-workspace")
         .w_full()
         .grow(1.0)
@@ -1434,32 +1435,72 @@ pub(super) fn view(s: &State, terminal: El) -> El {
             if !width_changed && !height_changed {
                 tx.live_only();
             }
-        })
-        .child(
+        });
+    let rail = col()
+        .key("today-rail")
+        .w(rail_width(s))
+        .h_full()
+        .min_h(0.0)
+        .child(crate::ui::workspace_pane(
+            brief_panel::view(s)
+                .min_h(f32::from(BRIEF_MIN_HEIGHT))
+                .fill(color(theme::PANEL))
+                .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
+        ))
+        .child(triage_divider())
+        .child(crate::ui::workspace_pane(
             col()
-                .key("today-rail")
-                .w(rail_width(s))
-                .h_full()
+                .w_full()
+                .h(triage_height(s))
+                .child(triage_panel::view(s))
+                .padding(1.0)
+                .fill(color(theme::PANEL))
+                .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
+        ));
+    if touch_layout {
+        let showing_terminal = s.compact_today_terminal;
+        let controls = row()
+            .key("compact-today-tabs")
+            .w_full()
+            .gap(4.0)
+            .px(6.0)
+            .child(
+                crate::ui::chrome_button(
+                    "compact-today-brief",
+                    "Brief",
+                    !showing_terminal,
+                    |s, _| {
+                        s.compact_today_terminal = false;
+                    },
+                )
+                .h(44.0),
+            )
+            .child(
+                crate::ui::chrome_button(
+                    "compact-today-terminal",
+                    "Terminal",
+                    showing_terminal,
+                    |s, tx| {
+                        s.compact_today_terminal = true;
+                        tx.focus_when_shown("terminal", false);
+                    },
+                )
+                .h(44.0),
+            );
+        let content = if showing_terminal {
+            terminal
+        } else {
+            rail.w_full()
+        };
+        return workspace.child(
+            col()
+                .w_full()
                 .min_h(0.0)
-                .child(crate::ui::workspace_pane(
-                    brief_panel::view(s)
-                        .min_h(f32::from(BRIEF_MIN_HEIGHT))
-                        .fill(color(theme::PANEL))
-                        .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
-                ))
-                .child(triage_divider())
-                .child(crate::ui::workspace_pane(
-                    col()
-                        .w_full()
-                        .h(triage_height(s))
-                        .child(triage_panel::view(s))
-                        .padding(1.0)
-                        .fill(color(theme::PANEL))
-                        .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
-                )),
-        )
-        .child(resize_handle())
-        .child(terminal)
+                .child(controls)
+                .child(content.grow(1.0)),
+        );
+    }
+    workspace.child(rail).child(resize_handle()).child(terminal)
 }
 
 #[cfg(feature = "desktop")]

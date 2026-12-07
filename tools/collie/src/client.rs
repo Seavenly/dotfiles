@@ -7,7 +7,7 @@ mod command_ui;
 mod connection_ui;
 mod epic_ui;
 mod journal;
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 mod local_html;
 mod notifications;
 mod pane_resize;
@@ -116,8 +116,8 @@ pub struct State {
     heading_focus: Option<journal::Panel>,
     attention_loaded: bool,
     toast_ids: Vec<String>,
-    #[cfg(target_os = "macos")]
-    desktop_alerts: notifications::desktop::View,
+    #[cfg(collie_webview)]
+    desktop_alerts: notifications::system::View,
     terminal_resize: Option<TerminalResize>,
     terminal_size: (u16, u16),
     terminal_bounds: Option<(f32, f32)>,
@@ -136,10 +136,16 @@ pub struct State {
     clipboard_image: terminal::clipboard_image::Paste,
     compact_drawer: Option<ui::Drawer>,
     compact_composer: TextEdit,
+    compact_review_composer: TextEdit,
+    compact_terminal_keys: bool,
+    compact_layout: bool,
+    compact_review_pane: review_ui::CompactPane,
+    compact_today_terminal: bool,
+    compact_epic_pane: epic_ui::CompactPane,
     demo: bool,
     #[cfg(all(target_os = "android", feature = "android-client"))]
     android: android_connection::ConnectionView,
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     html: local_html::View,
 }
 
@@ -887,13 +893,13 @@ impl State {
     /// Shows `target`'s terminal, or the report it was left on when this switches to it.
     /// Whether `target` is selected, and whether its report shows.
     fn show_terminal_content(&mut self, target: &Target, tx: &mut Tx) -> (bool, bool) {
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         let leaving = self
             .snapshot
             .selected
             .clone()
             .filter(|selected| selected != target);
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if let Some(leaving) = &leaving {
             local_html::leave_terminal(self, leaving);
         }
@@ -902,10 +908,10 @@ impl State {
             self.select(target.clone(), tx);
         }
         let selected = self.snapshot.selected.as_ref() == Some(target);
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         let report =
             selected && leaving.is_some() && local_html::reopen_left_report(self, target, tx);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(collie_webview))]
         let report = false;
         (selected, report)
     }
@@ -982,7 +988,7 @@ impl State {
     }
 
     fn hide_report(&mut self) {
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         self.html.hide();
     }
 
@@ -1374,7 +1380,7 @@ impl State {
         if self.attention_loaded {
             notifications::sync_focus(self, &attention.notifications, tx);
             command_ui::inspector::sync_wait_focus(self, &attention.waits, tx);
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             for event in self
                 .attention
                 .notifications
@@ -1386,7 +1392,7 @@ impl State {
                     .iter()
                     .any(|current| current.id == event.id && notifications::system_alert(current))
                 {
-                    notifications::desktop::remove(&event.id);
+                    notifications::system::remove(&event.id);
                 }
             }
             self.toast_ids.retain(|id| {
@@ -1405,8 +1411,8 @@ impl State {
             });
             let fresh: Vec<_> = fresh
                 .map(|event| {
-                    #[cfg(target_os = "macos")]
-                    notifications::desktop::post(self, event);
+                    #[cfg(collie_webview)]
+                    notifications::system::post(self, event);
                     event.id.clone()
                 })
                 .collect();
@@ -1470,7 +1476,7 @@ impl State {
 
     fn set_notification_center_open(&mut self, open: bool) {
         self.show_notifications = open;
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         local_html::sync_cover(self);
     }
 
@@ -1573,8 +1579,8 @@ fn init() -> State {
         epic: epic_ui::EpicView::default(),
         attention_loaded: false,
         toast_ids: Vec::new(),
-        #[cfg(target_os = "macos")]
-        desktop_alerts: notifications::desktop::View::default(),
+        #[cfg(collie_webview)]
+        desktop_alerts: notifications::system::View::default(),
         terminal_resize: None,
         terminal_size: (96, 30),
         terminal_bounds: None,
@@ -1593,11 +1599,17 @@ fn init() -> State {
         clipboard_image: terminal::clipboard_image::Paste::default(),
         compact_drawer: None,
         compact_composer: TextEdit::new(""),
+        compact_review_composer: TextEdit::new(""),
+        compact_terminal_keys: false,
+        compact_layout: false,
+        compact_review_pane: review_ui::CompactPane::Queue,
+        compact_today_terminal: false,
+        compact_epic_pane: epic_ui::CompactPane::Index,
         demo,
         #[cfg(all(target_os = "android", feature = "android-client"))]
         android: android_connection::ConnectionView::default(),
         journal: journal::Journal::default(),
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         html: local_html::View::configured(),
     }
 }
@@ -1618,7 +1630,7 @@ fn desktop_init(profile: Option<String>) -> State {
 
 fn setup(s: &mut State, waker: Waker) {
     s.logo.load(waker.clone());
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     local_html::setup(waker.clone());
     if s.demo {
         return;
@@ -1626,8 +1638,8 @@ fn setup(s: &mut State, waker: Waker) {
     s.clipboard_image.set_wake(waker.clone());
     let syntax_waker = waker.clone();
     s.review.start_syntax(move || syntax_waker());
-    #[cfg(target_os = "macos")]
-    notifications::desktop::setup(waker.clone());
+    #[cfg(collie_webview)]
+    notifications::system::setup(waker.clone());
     if let Err(error) = s.command.setup(waker.clone()) {
         s.notice = format!("Couldn't start the Command settings writer: {error}");
     }
@@ -1825,6 +1837,12 @@ fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> boo
         s.terminal_drag = None;
     }
     s.preserve_pending_selection(&mut snapshot);
+    if s.snapshot.selected != snapshot.selected {
+        s.compact_composer = TextEdit::new("");
+    }
+    if s.snapshot.review.agent_route != snapshot.review.agent_route {
+        s.compact_review_composer = TextEdit::new("");
+    }
     let preserve_moved_focus = tx.focused() == Some("terminal")
         && s.snapshot.connection_epoch == snapshot.connection_epoch
         && command_ui::showing_shell_workspace(s)
@@ -1984,9 +2002,9 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= notifications::poll_archive(s, tx);
     changed |= task_cleanup_ui::poll(s, tx);
     changed |= archive_retention_ui::poll(s, tx);
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     {
-        changed |= notifications::desktop::poll(s, tx);
+        changed |= notifications::system::poll(s, tx);
     }
     changed |= wait_clock_ui::poll(s, tx);
     changed |= wait_editor_ui::poll_branch(s);
@@ -2048,7 +2066,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
             .as_ref()
             .is_some_and(|origin| origin.is_current(s));
         let follow = origin_is_current && command_ui::showing_shell_workspace(s);
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         let follow = follow && !s.html.open();
         if ui::terminal_for(s, &pending.target).is_some() {
             if let Some(receipt) = pending.review {
@@ -2105,7 +2123,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= command_ui::pulls::poll(s, tx);
     changed |= s.poll_today(tx);
     changed |= s.poll_epic(tx);
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     {
         changed |= local_html::poll(s, tx);
     }

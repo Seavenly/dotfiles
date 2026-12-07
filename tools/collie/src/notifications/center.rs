@@ -591,8 +591,8 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
             .min_w(0.0)
             .truncate(),
     );
-    #[cfg(target_os = "macos")]
-    if let Some(alerts) = super::desktop::controls(s) {
+    #[cfg(collie_webview)]
+    if let Some(alerts) = super::system::controls(s) {
         controls = controls.child(alerts);
     }
     controls = controls.child(

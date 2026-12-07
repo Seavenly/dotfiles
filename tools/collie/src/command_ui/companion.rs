@@ -43,7 +43,7 @@ fn visible(s: &State) -> Option<&Target> {
     if s.epic.open || s.today.open || s.review.open || super::split::visible(s) {
         return None;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.html.open() {
         return None;
     }

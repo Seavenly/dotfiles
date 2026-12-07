@@ -6,7 +6,6 @@ cd "$ROOT"
 
 ABI=arm64-v8a
 INSTALL=0
-FEATURE=android-prototype
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --abi)
@@ -14,9 +13,8 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --install) INSTALL=1 ;;
-    --shared) FEATURE=android-client ;;
     -h|--help)
-      echo "Usage: $0 [--abi arm64-v8a|x86_64] [--install] [--shared]"
+      echo "Usage: $0 [--abi arm64-v8a|x86_64] [--install]"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -78,29 +76,34 @@ export "PKG_CONFIG_PATH_${TARGET_ENV}=$GHOSTTY_PKGCONFIG"
 export "PKG_CONFIG_ALLOW_CROSS_${TARGET_ENV}=1"
 
 cargo +1.99.1 rustc --locked --target "$TARGET" --no-default-features \
-  --features "$FEATURE" --lib --crate-type cdylib
+  --features android-client --lib --crate-type cdylib
 
-OUT="$CARGO_TARGET_DIR/android-prototype"
+OUT="$CARGO_TARGET_DIR/android"
 mkdir -p "$OUT"
 STAGE="$(mktemp -d "$OUT/package.XXXXXX")"
 KEY_STAGE=
 trap 'rm -rf "$STAGE"; if [[ -n "$KEY_STAGE" ]]; then rm -rf "$KEY_STAGE"; fi' EXIT
-mkdir "$STAGE/dex"
+mkdir -p "$STAGE/dex" "$STAGE/res/mipmap-nodpi"
 
 SO="$STAGE/libcollie.so"
 "$NDK_BIN/llvm-strip" --strip-unneeded -o "$SO" "$CARGO_TARGET_DIR/$TARGET/debug/libcollie.so"
 python3 .deps/rune/scripts/check_android_so.py --so "$SO" --clang "$CLANG" \
   --nm "$NDK_BIN/llvm-nm" --readelf "$NDK_BIN/llvm-readelf" \
   --require-symbol JNI_OnLoad \
-  --require-symbol Java_dev_collie_prototype_CollieActivity_setPrivateDirectory
+  --require-symbol Java_dev_collie_prototype_CollieActivity_setPrivateDirectory \
+  --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieWebEvent \
+  --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieWebCover \
+  --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieAlertEvent
 
 "$KOTLINC" -cp "$ANDROID_JAR" -jvm-target 11 -d "$STAGE/classes.jar" \
-  .deps/rune/crates/rune/android/src/main/java/dev/rune/*.kt android-prototype/CollieActivity.kt
+  .deps/rune/crates/rune/android/src/main/java/dev/rune/*.kt android/*.kt
 "$SDK_BUILD/d8" --lib "$ANDROID_JAR" --min-api 26 --output "$STAGE/dex" \
   "$STAGE/classes.jar" "$KOTLIN_LIB/kotlin-stdlib.jar"
 
-"$SDK_BUILD/aapt2" link -I "$ANDROID_JAR" --manifest android-prototype/AndroidManifest.xml \
-  -o "$STAGE/unaligned.apk"
+cp assets/icon.png "$STAGE/res/mipmap-nodpi/collie.png"
+"$SDK_BUILD/aapt2" compile --dir "$STAGE/res" -o "$STAGE/resources.zip"
+"$SDK_BUILD/aapt2" link -I "$ANDROID_JAR" --manifest android/AndroidManifest.xml \
+  -o "$STAGE/unaligned.apk" "$STAGE/resources.zip"
 python3 - "$STAGE" "$SO" "$ABI" <<'PY'
 from pathlib import Path
 import sys
@@ -131,7 +134,7 @@ if [[ ! -f "$KEYSTORE" ]]; then
   fi
 fi
 
-APK="$OUT/collie-prototype-$ABI.apk"
+APK="$OUT/collie-android-$ABI.apk"
 "$SDK_BUILD/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
   --v4-signing-enabled false --out "$STAGE/collie.apk" "$STAGE/aligned.apk"
 "$SDK_BUILD/apksigner" verify "$STAGE/collie.apk"

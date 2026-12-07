@@ -53,13 +53,17 @@ pub(crate) fn private_directory() -> Option<&'static std::path::Path> {
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_collie_prototype_CollieActivity_setPrivateDirectory(
     mut env: jni::JNIEnv<'_>,
-    _activity: jni::objects::JObject<'_>,
+    activity: jni::objects::JObject<'_>,
     path: jni::objects::JString<'_>,
 ) {
     if let Ok(path) = env.get_string(&path) {
         let directory: String = path.into();
         let _ = PRIVATE_DIRECTORY.set(directory.into());
     }
+    #[cfg(collie_webview)]
+    let _ = crate::android_host::install(&mut env, &activity);
+    #[cfg(not(collie_webview))]
+    let _ = activity;
 }
 
 #[cfg(target_os = "android")]

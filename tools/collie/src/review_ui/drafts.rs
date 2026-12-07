@@ -27,7 +27,7 @@ mod library;
 mod list_view;
 mod quote;
 pub(crate) use excerpt::Excerpt;
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) use excerpt::report_selection;
 pub(super) use excerpt::{
     code_at, code_selection, context_line, open_excerpt, selected_patch_hunks,
@@ -334,10 +334,10 @@ pub(super) struct Panel {
 
 /// Where a comment over a report in Command opens: just below the text it quotes.
 pub(super) struct InPlace {
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(super) report: String,
     /// The quoted text's box in the window, when the page reported it.
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(super) area: Option<[f32; 4]>,
 }
 
@@ -350,14 +350,14 @@ struct Preparation {
 
 enum PasteDestination {
     Review(ReviewAgentRoute),
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     CommandReport(Box<crate::local_html::CommandReportPaste>),
 }
 
 enum Origin {
     Control(String),
     Conversation(String),
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     Report {
         id: String,
         page_epoch: u64,
@@ -376,7 +376,7 @@ impl Origin {
         {
             return Self::Conversation(owner.to_owned());
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if s.html.in_review() && agent.is_none() {
             let key = tx
                 .focused()
@@ -395,7 +395,7 @@ impl Origin {
     fn restore(self, s: &mut State, tx: &mut Tx) {
         match self {
             Self::Control(key) => tx.focus_when_shown(key, tx.by_keys()),
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             Self::Report { id, page_epoch } => {
                 if s.html
                     .shown_report()
@@ -419,7 +419,7 @@ impl Origin {
                 {
                     return;
                 }
-                #[cfg(target_os = "macos")]
+                #[cfg(collie_webview)]
                 if s.html.in_review() {
                     crate::local_html::focus_returned_report(s, tx);
                     return;
@@ -430,7 +430,7 @@ impl Origin {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) fn return_to_report_on_close(s: &mut State) {
     if let Some(binding) = s.html.shown_report()
         && let Some(panel) = &mut s.review.draft_panel
@@ -521,7 +521,7 @@ pub(super) fn report_scope(id: &str) -> String {
 /// The drafts the current view works with. A report open beside its terminal
 /// keeps to its own drafts, whatever Review last showed.
 pub(super) fn draft_scope(s: &State) -> Option<Scope<'_>> {
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if !s.review.open
         && let Some(binding) = s
             .html
@@ -538,7 +538,7 @@ fn matches_report(anchor: &Anchor, report: Option<&str>) -> bool {
 }
 
 fn selected_report(s: &State) -> Option<&str> {
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     {
         s.review
             .draft_report_id
@@ -558,14 +558,14 @@ fn selected_report(s: &State) -> Option<&str> {
                     .map(|binding| binding.id.as_str())
             })
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(collie_webview))]
     {
         let _ = s;
         None
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) fn has_report_notes(s: &State, id: &str) -> bool {
     s.command
         .review_drafts()
@@ -574,7 +574,7 @@ pub(crate) fn has_report_notes(s: &State, id: &str) -> bool {
         .any(|note| matches_report(&note.anchor, Some(id)))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 fn report_mark<'a>(
     anchor: &'a Anchor,
     report: &collie::hq::Report,
@@ -608,7 +608,7 @@ fn report_mark<'a>(
     })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 fn report_notes_at<'a>(
     s: &'a State,
     report: &collie::hq::Report,
@@ -623,7 +623,7 @@ fn report_notes_at<'a>(
     })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 /// The report comment being written or edited, whose quote its page keeps in view.
 pub(crate) fn active_report_anchor(s: &State) -> Option<&Anchor> {
     match &s.review.draft_panel.as_ref()?.page {
@@ -634,7 +634,7 @@ pub(crate) fn active_report_anchor(s: &State) -> Option<&Anchor> {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) fn report_marks<'a>(
     s: &'a State,
     report: &collie::hq::Report,
@@ -659,7 +659,7 @@ pub(crate) fn report_marks<'a>(
     marks
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) fn report_mark_anchor(
     s: &State,
     report: &collie::hq::Report,
@@ -672,7 +672,7 @@ pub(crate) fn report_mark_anchor(
         .map(|(note, _)| note.anchor.clone())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) fn edit_report_mark(s: &mut State, anchor: Anchor, tx: &mut Tx) -> bool {
     if !current_source(s, &anchor) {
         return false;
@@ -697,7 +697,7 @@ pub(crate) fn library_available(s: &State) -> bool {
 }
 
 /// Opens the comment over its report in Command, near the text it quotes.
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) fn place_over_report(
     s: &mut State,
     binding: &crate::reports::Binding,
@@ -836,7 +836,7 @@ pub(crate) fn list(s: &mut State, tx: &mut Tx) {
 }
 
 /// Opens a report's drafts over it in Command, rather than in Review.
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) fn list_over_report(s: &mut State, binding: &crate::reports::Binding, tx: &mut Tx) {
     if s.review.open || !s.html.shows_in_command(binding) {
         return;
@@ -924,7 +924,7 @@ pub(super) fn ask(s: &mut State, anchor: Anchor, context: String, tx: &mut Tx) {
 
 /// The conversation a report open beside its terminal belongs to, outside Review.
 fn command_report_owner(s: &State) -> Option<&str> {
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if !s.review.open
         && let Some(binding) = s.html.shown_report()
         && s.html.shows_in_command(binding)
@@ -1401,7 +1401,7 @@ fn prepare(
     position: Option<SourcePosition>,
     tx: &mut Tx,
 ) -> Result<(), &'static str> {
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if let Some(binding) = s.html.shown_report().cloned()
         && !s.review.open
         && s.html.shows_in_command(&binding)
@@ -1450,7 +1450,7 @@ fn queue_paste(
 ) -> Result<(), &'static str> {
     let target = match &destination {
         PasteDestination::Review(route) => ReviewQuestionDestination::Review(route.clone()),
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         PasteDestination::CommandReport(visit) => visit.destination(),
     };
     let (reply, received) = oneshot::channel();
@@ -1486,7 +1486,7 @@ fn queue_paste(
 
 /// Prepares a comment on a report open beside its terminal in that terminal, and shows the
 /// terminal with the prompt ready to send.
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 fn prepare_beside_report(
     s: &mut State,
     binding: &crate::reports::Binding,
@@ -1538,7 +1538,7 @@ pub(crate) fn poll_preparation(s: &mut State, tx: &mut Tx) -> bool {
     else {
         return false;
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if let PasteDestination::CommandReport(visit) = &destination
         && !visit.owns_page(s)
     {
@@ -1554,7 +1554,7 @@ pub(crate) fn poll_preparation(s: &mut State, tx: &mut Tx) -> bool {
     let result = result.and_then(|()| {
         let current = match &destination {
             PasteDestination::Review(route) => s.review_agent_route() == Some(route),
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             PasteDestination::CommandReport(visit) => visit.current(s),
         };
         if current {
@@ -1582,7 +1582,7 @@ pub(crate) fn poll_preparation(s: &mut State, tx: &mut Tx) -> bool {
             tx.focus_when_shown(agent::input_key(&route), false);
             crate::command_ui::navigation::set_review_handoff(s, route, tx);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         PasteDestination::CommandReport(visit) => visit.reveal_terminal(s, tx),
     }
     true
@@ -1796,7 +1796,7 @@ pub(super) fn finish_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
 
 fn jump(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
     let position = SourcePosition::capture(s, anchor);
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if reveal_report(s, anchor, tx) {
         SourcePosition::close_panel(s, position);
         crate::local_html::focus_returned_report(s, tx);
@@ -1817,7 +1817,7 @@ fn show_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
         .and_then(Excerpt::report_id)
         .is_some()
     {
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if reveal_report(s, anchor, tx) {
             return;
         }
@@ -1833,7 +1833,7 @@ fn show_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 fn reveal_report(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
     let Some(excerpt) = &anchor.excerpt else {
         return false;
@@ -1846,7 +1846,7 @@ fn reveal_report(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
         && excerpt.reveal(s, &anchor.path)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 fn find_in_current_report(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
     let Some(excerpt) = anchor.excerpt.as_ref().filter(|_| matches_draft(s, anchor)) else {
         return false;
@@ -2150,14 +2150,14 @@ fn near_quote(
 
 fn in_place(s: &State, panel: &Panel) -> Option<Option<[f32; 4]>> {
     let place = panel.in_place.as_ref()?;
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     {
         s.html
             .shown_report()
             .filter(|binding| binding.id == place.report && s.html.shows_in_command(binding))
             .map(|_| place.area)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(collie_webview))]
     {
         let _ = (s, place);
         None

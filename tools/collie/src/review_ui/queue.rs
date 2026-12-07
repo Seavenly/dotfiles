@@ -1123,9 +1123,8 @@ fn search_input(r: &ReviewState) -> El {
         })
 }
 
-pub(super) fn view(s: &State) -> El {
+pub(super) fn view(s: &State, queue_width: f32) -> El {
     let r = &s.review;
-    let queue_width = super::sizing::width(s);
     let compact = queue_width < entry::COMPACT_WIDTH;
     let (_, scope) = r.filter.option();
     let scope_open = matches!(r.picker, Some(Picker::Scope { .. }));

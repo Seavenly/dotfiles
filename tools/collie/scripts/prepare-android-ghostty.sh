@@ -17,7 +17,7 @@ mkdir -p "$build_dir"
 build_dir="$(cd "$build_dir" && pwd)"
 
 lock=$(rustup run 1.99.1 cargo metadata --format-version 1 --locked \
-  --filter-platform "$target" --no-default-features --features android-prototype \
+  --filter-platform "$target" --no-default-features --features android-client \
   | python3 -c '
 import json
 from pathlib import Path

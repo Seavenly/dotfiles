@@ -363,7 +363,7 @@ fn source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
     if jump(s, anchor, tx) {
         return;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if super::find_in_current_report(s, anchor, tx) {
         return;
     }
@@ -530,7 +530,7 @@ fn selected_actions(s: &State, note: &Note, index: usize, panel: &Panel) -> El {
             .shortcut_hint("o"),
         );
     } else {
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if anchor
             .excerpt
             .as_ref()
@@ -806,9 +806,9 @@ pub(super) fn view(s: &State, panel: &Panel) -> El {
             stick_bottom: false,
         });
     let list = if indices.is_empty() {
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         let report = s.html.in_review();
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(collie_webview))]
         let report = false;
         let message = if panel.filter.is_some() && note_count(s, panel) > 0 {
             "No drafts match."

@@ -152,7 +152,7 @@ fn show(s: &mut State, path: &str, tx: &mut Tx) {
         tx.announce(message, rune::LiveRegion::Polite);
         return;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if let Some(link) = collie::terminal_screen::WebLink::file(Path::new(path)) {
         crate::local_html::show_web(s, &link);
         tx.focus_when_shown("reload-html", tx.by_keys());

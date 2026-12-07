@@ -4,22 +4,16 @@
 #[cfg(feature = "client")]
 extern crate self as collie;
 
-#[cfg(feature = "android-prototype")]
-mod android_prototype;
-#[cfg(feature = "android-prototype")]
+#[cfg(all(target_os = "android", collie_webview))]
+mod android_host;
+#[cfg(feature = "android-client")]
 #[allow(unsafe_code)]
 mod android_ssh;
 
-#[cfg(feature = "android-prototype")]
-pub use android_prototype::start as run_android_prototype;
-
-#[cfg(all(feature = "android-prototype", target_os = "android"))]
+#[cfg(all(feature = "android-client", target_os = "android"))]
 #[allow(unsafe_code)]
 mod android_entry {
-    #[cfg(feature = "android-client")]
     rune::android_main!(crate::run_android_client);
-    #[cfg(not(feature = "android-client"))]
-    rune::android_main!(crate::run_android_prototype);
 }
 
 pub mod backend;

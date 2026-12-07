@@ -6,15 +6,21 @@ use crate::{
 use collie::hq::Notification;
 use rune::{Color, El, Key, LineCap, Path, Shape, Tx, canvas, col, el, row, text};
 
+#[cfg(all(target_os = "android", collie_webview))]
+pub(crate) mod android;
 mod archive;
 mod center;
 #[cfg(target_os = "macos")]
 pub(crate) mod desktop;
+#[cfg(all(target_os = "android", collie_webview))]
+pub(crate) use android as system;
 pub(crate) use archive::{ArchiveUndo, poll as poll_archive, undo_archive, undo_identity};
 use center::open_toast;
 pub(super) use center::{focus_first, sync_focus, view as center};
+#[cfg(target_os = "macos")]
+pub(crate) use desktop as system;
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(collie_webview, test))]
 pub(crate) fn system_alert(event: &collie::hq::Notification) -> bool {
     event.dismissed.is_none()
         && ((event.source == "agent" && event.question.is_some())

@@ -326,6 +326,7 @@ impl State {
     }
 
     fn choose_epic(&mut self, key: &str, tx: &mut Tx) {
+        self.compact_epic_pane = CompactPane::Graph;
         self.epic.opening = None;
         self.epic.feedback = None;
         crate::command_ui::navigation::clear_epic_feedback(self);
@@ -361,6 +362,7 @@ impl State {
             .model()
             .is_some_and(|model| model.stories.contains_key(key))
         {
+            self.compact_epic_pane = CompactPane::Story;
             if self.command.epic_hide_done()
                 && self
                     .epic
@@ -1196,14 +1198,57 @@ fn graph_pane(s: &State, compact: bool) -> El {
     )
 }
 
-pub(super) fn view(s: &State, compact: bool) -> El {
-    let detail = s
-        .epic
-        .model()
-        .zip(selected_story(s))
-        .filter(|_| !s.command.epic_hide_story());
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CompactPane {
+    Index,
+    Graph,
+    Story,
+}
+
+pub(super) fn view(s: &State, compact: bool, touch_layout: bool) -> El {
+    let detail = s.epic.model().zip(selected_story(s));
     let story_width = if compact { 224 } else { 320 };
     let badges = Rc::new(Catalog::new(s).agent_badges(s));
+    if touch_layout {
+        let active = if s.compact_epic_pane == CompactPane::Story && detail.is_none() {
+            CompactPane::Graph
+        } else {
+            s.compact_epic_pane
+        };
+        let tab = |id: &'static str, title, pane| {
+            chrome_button(id, title, active == pane, move |s, _| {
+                s.compact_epic_pane = pane
+            })
+            .h(44.0)
+        };
+        let control = row()
+            .key("compact-epic-tabs")
+            .w_full()
+            .gap(4.0)
+            .px(6.0)
+            .child(tab("compact-epic-index", "Epics", CompactPane::Index))
+            .child(tab("compact-epic-graph", "Graph", CompactPane::Graph))
+            .children(
+                detail
+                    .is_some()
+                    .then(|| tab("compact-epic-story", "Story", CompactPane::Story)),
+            );
+        let content = match (active, detail) {
+            (CompactPane::Index, _) => index::view(s, badges, false).w_full(),
+            (CompactPane::Story, Some((model, selected))) => {
+                story::view(s, model, selected, &badges).w_full()
+            }
+            _ => graph_pane(s, true),
+        };
+        return col()
+            .key("epic-workspace")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .child(control)
+            .child(crate::ui::workspace_pane(content.min_h(0.0).grow(1.0)));
+    }
+    let detail = detail.filter(|_| !s.command.epic_hide_story());
     let limits = index::limits(compact, if detail.is_some() { story_width + 5 } else { 0 });
     let mut body = row()
         .key("epic-workspace")

@@ -12,18 +12,18 @@ use tokio_tungstenite::{
 
 pub(crate) const API_REVISION: u64 = 24;
 
-#[cfg(feature = "android-prototype")]
+#[cfg(feature = "android-client")]
 use crate::android_ssh::SshConnection;
 
-#[cfg(feature = "android-prototype")]
+#[cfg(feature = "android-client")]
 pub(crate) trait RexIo: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
 
-#[cfg(feature = "android-prototype")]
+#[cfg(feature = "android-client")]
 impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> RexIo for T {}
 
-#[cfg(feature = "android-prototype")]
+#[cfg(feature = "android-client")]
 type Transport = Box<dyn RexIo>;
-#[cfg(not(feature = "android-prototype"))]
+#[cfg(not(feature = "android-client"))]
 type Transport = UnixStream;
 
 pub(crate) type Socket = WebSocketStream<Transport>;
@@ -31,7 +31,7 @@ pub(crate) type Socket = WebSocketStream<Transport>;
 #[derive(Clone)]
 pub(crate) enum Endpoint {
     Unix(String),
-    #[cfg(feature = "android-prototype")]
+    #[cfg(feature = "android-client")]
     Ssh(SshConnection),
 }
 
@@ -71,11 +71,11 @@ pub(crate) async fn connect_socket(
             let stream = UnixStream::connect(path)
                 .await
                 .with_context(|| format!("Connect to {path}"))?;
-            #[cfg(feature = "android-prototype")]
+            #[cfg(feature = "android-client")]
             let stream = Box::new(stream);
             stream
         }
-        #[cfg(feature = "android-prototype")]
+        #[cfg(feature = "android-client")]
         Endpoint::Ssh(ssh) => Box::new(ssh.open().await?),
     };
     let mut request = format!("ws://localhost{route}").into_client_request()?;

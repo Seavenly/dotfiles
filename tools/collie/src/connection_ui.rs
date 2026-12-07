@@ -48,14 +48,14 @@ fn open(s: &mut State, tx: &mut Tx) {
         open: true,
         copied: false,
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     crate::local_html::sync_cover(s);
     tx.focus("connection-close", tx.by_keys());
 }
 
 fn close(s: &mut State) {
     s.connection_details = View::default();
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     crate::local_html::sync_cover(s);
 }
 

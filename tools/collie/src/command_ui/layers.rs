@@ -199,7 +199,7 @@ fn panel(s: &State, origin: &str) -> Option<Layer> {
                 keys: vec![(format!("{PRIMARY}F"), "Find in its output"), focus_panes()],
             });
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if s.html.in_review() {
             return Some(Layer {
                 title: "Review report",

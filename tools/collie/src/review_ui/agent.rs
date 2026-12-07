@@ -187,7 +187,8 @@ fn choices(candidates: &[Companion<'_>], current: Option<Companion<'_>>) -> El {
         }))
 }
 
-pub(super) fn view(s: &State) -> El {
+pub(super) fn view(s: &State, compact: bool) -> El {
+    let touch_entry = compact || cfg!(target_os = "android");
     let candidates = s.review_companions();
     if let Some(agent) = s.review_companion() {
         let native_patch = matches!(s.review.detail, Detail::Diff(_));
@@ -296,7 +297,8 @@ pub(super) fn view(s: &State) -> El {
                     .as_ref()
                     .map(|error| label(error).wrap().padding(7.0)),
             )
-            .child(content);
+            .child(content)
+            .children(touch_entry.then(|| crate::ui::compact_composer(s, true)));
         return preview_card(
             "review-agent",
             title,
@@ -463,7 +465,7 @@ impl State {
             .then_some(route)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn review_report_owner(&self) -> Option<(&str, &Target)> {
         if !self.review.open
             || !self.review.show_agent

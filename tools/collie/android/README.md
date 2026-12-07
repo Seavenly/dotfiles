@@ -1,0 +1,57 @@
+# Collie on Android
+
+Android runs the same Collie views, Rex worker, and HQ workflows as desktop.
+A compact window uses drawers and full-width workspaces. Unfolded windows
+can show multiple panes. Hardware keyboards use the shared Collie shortcuts.
+Swipe inward from either side of the Command terminal to open its Sessions
+or Details drawer. Swipe vertically in the terminal to read its scrollback.
+Use the composer and its **Keys** menu for terminal input on a touch keyboard.
+
+## Set up
+
+1. Install the ARM64 APK and connect the phone to NetBird.
+2. Enter the VM’s NetBird address, SSH port, SSH user, and absolute Rex socket
+   path. On the VM, `rex whoami --json` reports the socket in its `endpoint`
+   field. Use the path after `unix://`.
+3. Enter the SHA256 fingerprint of the VM’s Ed25519 SSH host key. For default
+   OpenSSH installations, read it during a trusted SSH session with
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`.
+4. Copy Collie’s public key into the SSH account’s `authorized_keys`. Collie
+   generates the key inside its Android no-backup directory. Upgrades with the
+   same signing key reuse it. The SSH account needs Unix-socket forwarding
+   and permission to open the Rex socket.
+5. To connect Collie HQ, enter its host-local port, normally 8765, and paste
+   the HQ token directly into the masked field. HQ uses SSH TCP forwarding
+   and supplies Today, Review, Epic, and the linked report workflows.
+
+Collie saves its connection settings and last terminal in private Android
+storage. Open the connection status button and choose **Server settings** to
+edit the saved connection.
+
+An HQ-published report can open in Collie's Browser from a terminal link.
+Review links in the report open the focused patch in Review. Select report
+text and choose **Comment in Collie** to draft a question for the linked agent.
+Enable **Phone alerts** in the attention menu to receive system notifications
+while the app is running in the background.
+
+## Build
+
+Use Rust 1.99.1, Zig 0.17, Android SDK platform 35, build-tools 35.0.0,
+Android NDK r28c, Java 21, Kotlin 2.0.21, Python 3.11 or newer, and pkg-config.
+Run these commands from `tools/collie`.
+
+```sh
+./scripts/bootstrap.sh
+rustup target add --toolchain 1.99.1 aarch64-linux-android
+./scripts/build-android.sh
+```
+
+Set `ANDROID_HOME` to the SDK directory. The APK lands in
+`target/android/collie-android-arm64-v8a.apk`, or the corresponding directory
+under `CARGO_TARGET_DIR`. With Android Platform Tools installed, pass
+`--install` to install and start it on a phone attached to adb.
+
+Set `COLLIE_ANDROID_KEYSTORE` to keep the debug signing identity separately
+from the build cache. Keep using that identity for upgrades. The package ID
+continues to be `dev.collie.prototype` so existing installs retain their local
+settings and SSH key.

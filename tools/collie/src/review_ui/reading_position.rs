@@ -325,20 +325,20 @@ pub(super) struct Position {
     line_digest: Option<[u8; 32]>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(super) struct ReportPatchPosition {
     patch: Position,
     context: Option<ContextPosition>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 struct ContextPosition {
     cursor: super::context_gaps::Cursor,
     revision: (u64, u64),
     selected: bool,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 impl ReportPatchPosition {
     pub(super) fn capture(r: &ReviewState) -> Option<Self> {
         let patch = Position::capture(r)?;

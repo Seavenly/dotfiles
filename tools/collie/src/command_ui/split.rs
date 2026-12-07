@@ -67,7 +67,7 @@ fn workspace_visible(s: &State) -> bool {
     if s.epic.open || s.review.open {
         return false;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.html.open() {
         return false;
     }

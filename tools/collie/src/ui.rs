@@ -596,7 +596,7 @@ fn work_column(
     catalog: &crate::command_ui::Catalog<'_>,
     inline_shell_actions: Option<El>,
 ) -> El {
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.html.open() {
         return crate::local_html::view(s);
     }
@@ -610,7 +610,7 @@ fn work_column(
         .child(crate::command_ui::terminal_context(s, catalog));
     if let Some(target) = s.snapshot.selected.clone() {
         controls = controls.children(crate::command_ui::inspector::terminal_requests(s, &target));
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if crate::reports::published(s, &target).is_some() {
             let owner = target.clone();
             controls = controls.child(with_availability(
@@ -782,7 +782,8 @@ fn terminal_workspace(
                         crate::command_ui::companion::layout(s, work)
                     })
                     .children(
-                        (touch_entry && s.snapshot.selected.is_some()).then(|| compact_composer(s)),
+                        (touch_entry && s.snapshot.selected.is_some())
+                            .then(|| compact_composer(s, false)),
                     ),
             ),
     )
@@ -846,7 +847,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let view = app(s, width, workspace_inset, cx.titlebar_inset(), confirmation)
         // Ctrl-A starts the prefix from any focus, before the focused element sees it.
         .on_key_preview(crate::command_ui::leader::preview)
-        .on_layout_tx(crate::command_ui::pane_sizes::layout)
+        .on_layout_tx(move |s: &mut State, bounds, tx| {
+            crate::command_ui::pane_sizes::layout(s, bounds, tx);
+            let compact = width < 720.0;
+            if s.compact_layout != compact {
+                s.compact_layout = compact;
+                if !compact {
+                    s.compact_drawer = None;
+                }
+                tx.instant();
+            }
+        })
         .on_window_focus(|s: &mut State, focused, tx| {
             s.window_focused = Some(focused);
             crate::terminal::cursor::window_focus(s, focused, tx);
@@ -887,7 +898,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::connection_ui::dialog(s, height))
         .children(crate::task_cleanup_ui::view(s, width, height))
         .children(crate::archive_retention_ui::view(s, width, height));
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     let view = view.children(crate::local_html::cover_watch(s));
     if insets.iter().any(|inset| *inset > 0.0) {
         view.pt(top).pr(right).pb(bottom).pl(left)
@@ -1180,12 +1191,15 @@ fn app(
         header
     };
     if s.epic.open {
-        let header =
+        let header = if touch_layout {
+            header
+        } else {
             header
                 .child(crate::epic_ui::panels_button(s))
                 .children(s.epic_back_caption().map(|caption| {
                     chrome_button("epic-back", caption, false, State::hide_epic).press_on_return()
-                }));
+                }))
+        };
         return col()
             .key("root")
             .instant_changes()
@@ -1194,7 +1208,7 @@ fn app(
             .fill(color(theme::CANVAS))
             .child(header)
             .child(inset_workspace(
-                crate::epic_ui::view(s, compact_header),
+                crate::epic_ui::view(s, compact_header, touch_layout),
                 workspace_inset,
             ))
             .children(crate::epic_ui::panels_menu(s))
@@ -1220,12 +1234,17 @@ fn app(
                         None,
                         cfg!(target_os = "android") || touch_layout,
                     ),
+                    touch_layout,
                 ),
                 workspace_inset,
             ))
             .children(crate::notifications::toasts(s));
     }
-    let header = crate::review_ui::toolbar(s, header);
+    let header = if touch_layout {
+        header
+    } else {
+        crate::review_ui::toolbar(s, header)
+    };
     if s.review.open {
         return col()
             .key("root")
@@ -1234,7 +1253,10 @@ fn app(
             .h_full()
             .fill(color(theme::CANVAS))
             .child(header)
-            .child(inset_workspace(crate::review_ui::view(s), workspace_inset))
+            .child(inset_workspace(
+                crate::review_ui::view(s, width, touch_layout),
+                workspace_inset,
+            ))
             .children(crate::notifications::toasts(s));
     }
 
@@ -1408,6 +1430,14 @@ fn compact_header_view(s: &State) -> El {
             "Sessions",
         ));
     }
+    if s.epic.open {
+        navigation = navigation
+            .child(crate::epic_ui::panels_button(s).h(44.0))
+            .children(
+                s.epic_back_caption()
+                    .map(|_| chrome_button("epic-back", "Back", false, State::hide_epic).h(44.0)),
+            );
+    }
     navigation = navigation
         .child(el().key("compact-header-spacer").grow(1.0).min_w(0.0))
         .child(
@@ -1452,17 +1482,35 @@ fn compact_drawer_button(s: &State, drawer: Drawer, key: &'static str, caption: 
     .h(44.0)
 }
 
-fn compact_composer(s: &State) -> El {
-    row()
+fn terminal_draft(s: &mut State, review: bool) -> &mut rune::TextEdit {
+    if review {
+        &mut s.compact_review_composer
+    } else {
+        &mut s.compact_composer
+    }
+}
+
+pub(crate) fn compact_composer(s: &State, review: bool) -> El {
+    let draft = if review {
+        &s.compact_review_composer
+    } else {
+        &s.compact_composer
+    };
+    let submit = move |s: &mut State, tx: &mut Tx| {
+        let input = collie::worker::TerminalInput::Submit(terminal_draft(s, review).text.clone());
+        if crate::terminal::compact_input(s, review, tx, input) {
+            *terminal_draft(s, review) = rune::TextEdit::new("");
+        }
+    };
+    let input = row()
         .key("compact-composer")
         .w_full()
         .h(50.0)
         .gap(6.0)
         .px(6.0)
         .items_center()
-        .fill(color(theme::CHROME))
         .child(
-            text_input(&s.compact_composer, font(15.0, 450.0))
+            text_input(draft, font(15.0, 450.0))
                 .key("compact-terminal-input")
                 .label("Terminal input")
                 .placeholder("Terminal input", color(theme::MUTED))
@@ -1474,17 +1522,61 @@ fn compact_composer(s: &State) -> El {
                 .radius(6.0)
                 .fill(color(theme::FIELD))
                 .color(color(theme::TEXT))
-                .on_edit(|s: &mut State| &mut s.compact_composer)
-                .on_submit(crate::terminal::submit_compact),
+                .on_edit(move |s: &mut State| terminal_draft(s, review))
+                .on_submit(submit),
         )
         .child(
-            button(
-                "compact-terminal-send",
-                "Send",
-                crate::terminal::submit_compact,
-            )
+            button("compact-terminal-keys", "Keys", |s, _| {
+                s.compact_terminal_keys = !s.compact_terminal_keys;
+            })
             .h(44.0),
         )
+        .child(button("compact-terminal-send", "Send", submit).h(44.0));
+    let keys = s.compact_terminal_keys.then(|| {
+        [
+            ("Esc", "escape", "", "", 27),
+            ("Tab", "tab", "", "\t", 9),
+            ("↑", "up", "", "", 0),
+            ("↓", "down", "", "", 0),
+            ("←", "left", "", "", 0),
+            ("→", "right", "", "", 0),
+            ("Ctrl-C", "c", "ctrl", "", 99),
+        ]
+        .into_iter()
+        .fold(
+            row()
+                .key("compact-special-keys")
+                .w_full()
+                .h(46.0)
+                .gap(4.0)
+                .px(6.0),
+            |row, (label, key, mods, text, base)| {
+                row.child(
+                    button(
+                        &format!("compact-special-key/{key}"),
+                        label,
+                        move |s, tx| {
+                            crate::terminal::compact_input(s, review, tx, serde_json::json!({
+                        "type": "key", "payload": {
+                            "key": key, "mods": mods, "consumed_mods": "", "text": text,
+                            "unshifted_codepoint": base, "composing": false, "action": "press"
+                        }
+                    }).into());
+                        },
+                    )
+                    .h(44.0)
+                    .px(6.0)
+                    .min_w(32.0),
+                )
+            },
+        )
+    });
+    col()
+        .key("compact-input-deck")
+        .w_full()
+        .fill(color(theme::CHROME))
+        .children(keys)
+        .child(input)
 }
 
 pub fn demo() -> Snapshot {

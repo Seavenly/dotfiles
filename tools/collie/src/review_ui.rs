@@ -99,7 +99,7 @@ enum Filter {
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 enum Selection {
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     Report(String),
     Pull(String),
     Saved {
@@ -119,7 +119,7 @@ impl Selection {
         match self {
             Self::Pull(key) | Self::Saved { key, .. } => Some(key),
             Self::Worktree(_) | Self::Local { .. } => None,
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             Self::Report(_) => None,
         }
     }
@@ -381,11 +381,11 @@ pub struct ReviewState {
     pub(crate) tuicr_scroll_points: f32,
     focus: Option<Anchor>,
     report_origin: Option<crate::reports::Binding>,
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     draft_report_id: Option<String>,
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     report_selection_request: u64,
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     report_patch_position: Option<reading_position::ReportPatchPosition>,
     report_files: Option<ReportFiles>,
     hunk_focus: Option<HunkFocus>,
@@ -458,7 +458,7 @@ pub struct ReviewState {
     pub(super) show_queue: bool,
     queue_size: PaneSize,
     show_local_queue: bool,
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     show_report_queue: bool,
     pub(super) show_agent: bool,
     pub(super) show_questions: bool,
@@ -510,11 +510,11 @@ impl Default for ReviewState {
             tuicr_scroll_points: 0.0,
             focus: None,
             report_origin: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             draft_report_id: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             report_selection_request: 0,
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             report_patch_position: None,
             report_files: None,
             hunk_focus: None,
@@ -587,7 +587,7 @@ impl Default for ReviewState {
             show_queue: true,
             queue_size: PaneSize::default(),
             show_local_queue: false,
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             show_report_queue: false,
             show_agent: true,
             show_questions: false,
@@ -698,12 +698,12 @@ impl ReviewState {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn draft_revision(&self) -> u64 {
         self.draft_revision
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn report_origin(&self) -> Option<&crate::reports::Binding> {
         self.report_origin.as_ref()
     }
@@ -1007,7 +1007,7 @@ impl ReviewState {
         self.selection.as_ref().and_then(Selection::key)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn report_only(&self) -> bool {
         matches!(self.selection, Some(Selection::Report(_)))
     }
@@ -1017,7 +1017,7 @@ impl ReviewState {
             return Some(drafts::Scope::new(Cow::Borrowed(key), None));
         }
         match self.selection.as_ref()? {
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             Selection::Report(id) => Some(drafts::Scope::new(
                 Cow::Owned(drafts::report_scope(id)),
                 None,
@@ -1071,7 +1071,7 @@ impl ReviewState {
     }
 
     fn queue_visible(&self) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if self.report_only() {
             return self.show_report_queue;
         }
@@ -1148,7 +1148,7 @@ impl ReviewState {
                 .filter(|row| row.health == "current")
                 .map(|row| row.slug.as_str()),
             Selection::Local { .. } => None,
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             Selection::Report(_) => None,
         }
     }
@@ -1636,7 +1636,7 @@ impl State {
         self.review.epic_story = None;
         self.review.today_origin = None;
         self.clear_review_report();
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if self.review.report_only() {
             self.review.selection = None;
             self.review.question_agent = None;
@@ -1874,7 +1874,7 @@ impl State {
         tx: &mut Tx,
     ) {
         tx.clear_text_selection();
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         self.html.park_report(&binding);
         let anchor = Anchor::Line {
             file: link.file,
@@ -1912,20 +1912,20 @@ impl State {
                 ));
             }
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         {
             self.review.report_selection_request = self.selection_request;
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn retains_parked_report(&self, report: &crate::reports::Binding) -> bool {
         self.review.open
             && self.review.report_origin.as_ref() == Some(report)
             && self.review.report_selection_request == self.selection_request
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn agent_report(&self) -> Option<crate::reports::Binding> {
         let target = self.review_companion()?.target().clone();
         crate::ui::terminal_for(self, &target)?;
@@ -1933,7 +1933,7 @@ impl State {
         Some(crate::reports::Binding { target, id })
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn owns_review_report(&self, report: &crate::reports::Binding) -> bool {
         if !self.review.open {
             return false;
@@ -1951,7 +1951,7 @@ impl State {
             })
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     fn review_report(&self) -> Option<crate::reports::Binding> {
         if !self.review.open {
             return None;
@@ -1969,12 +1969,12 @@ impl State {
         self.agent_report()
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn can_toggle_review_report(&self) -> bool {
         self.html.in_review() || self.review_report().is_some()
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn review_report_covered(&self) -> bool {
         self.review.picker.is_some()
             || self.review.tools_open
@@ -1983,7 +1983,7 @@ impl State {
             || self.review.show_agent_picker
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn toggle_review_report(&mut self, tx: &mut Tx) -> bool {
         if self.html.in_review() {
             return self.show_review_diff(tx);
@@ -1997,7 +1997,7 @@ impl State {
         true
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn show_report_in_review(
         &mut self,
         report: crate::reports::Binding,
@@ -2019,7 +2019,7 @@ impl State {
         true
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn open_report_for_comment(
         &mut self,
         report: &crate::reports::Binding,
@@ -2048,7 +2048,7 @@ impl State {
         self.show_report_in_review(report.clone(), tx)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn show_review_diff(&mut self, tx: &mut Tx) -> bool {
         let Some(binding) = self.html.review_binding().cloned() else {
             return false;
@@ -2075,7 +2075,7 @@ impl State {
     }
 
     fn clear_review_report(&mut self) {
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         {
             if self.html.in_review() {
                 self.html.hide();
@@ -2139,6 +2139,7 @@ impl State {
     }
 
     fn select_review_with_owner(&mut self, selection: Selection, draft_owner: Option<String>) {
+        self.compact_review_pane = CompactPane::Detail;
         if self.review.selection.as_ref() == Some(&selection) {
             if self.review.draft_owner != draft_owner {
                 self.review.draft_panel = None;
@@ -2679,7 +2680,7 @@ impl State {
     }
 
     pub(super) fn review_overlay_open(&self, tx: &Tx) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if self.html.in_review() {
             return true;
         }
@@ -3418,23 +3419,23 @@ fn working_copy_scopes(
     choices
 }
 
-fn detail(s: &State) -> El {
+fn detail(s: &State, touch_layout: bool) -> El {
     let r = &s.review;
     if r.selection.is_none() {
         return empty("Select a pull request or a saved review.");
     }
     let key = r.selection_key();
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if r.report_only() && s.html.in_review() {
         return workspace::view(
             s,
             None,
             false,
-            r.show_agent && s.review_companion().is_some(),
+            !touch_layout && r.show_agent && s.review_companion().is_some(),
         );
     }
     let has_companion = !s.review_companions().is_empty();
-    let linked = r.show_agent && has_companion;
+    let linked = !touch_layout && r.show_agent && has_companion;
     let worktree = r.worktree();
     let local = match r.selection.as_ref() {
         Some(Selection::Local { root, scope, .. }) => Some((
@@ -3520,9 +3521,9 @@ fn detail(s: &State) -> El {
         }
         actions
     });
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     let show_patch_tools = patch_loaded && !s.html.in_review();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(collie_webview))]
     let show_patch_tools = patch_loaded;
     let mut buttons = row()
         .min_w(0.0)
@@ -3772,7 +3773,7 @@ fn set_queue_visible(s: &mut State, visible: bool) {
     let review = &mut s.review;
     review.queue_size.cancel();
     review.picker = None;
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if review.report_only() {
         review.show_report_queue = visible;
         return;
@@ -3882,7 +3883,14 @@ pub(super) fn has_visible_ages(s: &State) -> bool {
                 .any(|pull| pull.updated_at.is_some()))
 }
 
-pub fn view(s: &State) -> El {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CompactPane {
+    Queue,
+    Detail,
+    Agent,
+}
+
+pub fn view(s: &State, width: f32, touch_layout: bool) -> El {
     let mut layout = row()
         .key("review")
         .grow(1.0)
@@ -3899,10 +3907,49 @@ pub fn view(s: &State) -> El {
                 tx.live_only();
             }
         });
+    if touch_layout {
+        let selected = s.review.selection.is_some();
+        let has_agent = !s.review_companions().is_empty();
+        let active = match s.compact_review_pane {
+            CompactPane::Agent if !has_agent => CompactPane::Detail,
+            CompactPane::Detail if !selected => CompactPane::Queue,
+            pane => pane,
+        };
+        let tab = |id: &'static str, title, pane| {
+            chrome_button(id, title, active == pane, move |s, tx| {
+                s.compact_review_pane = pane;
+                if pane == CompactPane::Agent && !s.review.show_agent {
+                    s.review.show_agent = true;
+                    s.sync_review_previews();
+                }
+                tx.instant();
+            })
+            .h(44.0)
+        };
+        let controls = row()
+            .key("compact-review-tabs")
+            .w_full()
+            .gap(4.0)
+            .px(6.0)
+            .child(tab("compact-review-queue", "Queue", CompactPane::Queue))
+            .children(selected.then(|| tab("compact-review-detail", "Review", CompactPane::Detail)))
+            .children(has_agent.then(|| tab("compact-review-agent", "Agent", CompactPane::Agent)));
+        let pane = match active {
+            CompactPane::Queue => queue::view(s, width),
+            CompactPane::Detail => detail(s, true),
+            CompactPane::Agent => col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(agent::view(s, true).w_full())
+                .children(questions::view(s).map(|view| view.w_full())),
+        };
+        return layout.child(col().w_full().min_h(0.0).child(controls).child(pane));
+    }
     if s.review.queue_visible() {
         layout = layout
-            .child(crate::ui::workspace_pane(queue::view(s)))
+            .child(crate::ui::workspace_pane(queue::view(s, sizing::width(s))))
             .child(sizing::handle());
     }
-    layout.child(crate::ui::workspace_pane(detail(s)))
+    layout.child(crate::ui::workspace_pane(detail(s, false)))
 }

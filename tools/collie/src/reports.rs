@@ -1,4 +1,4 @@
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use collie::{
@@ -20,7 +20,7 @@ pub(super) fn published<'a>(s: &'a State, target: &Target) -> Option<&'a Report>
         .find(|report| &report.target == target)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(super) fn report_agent<'a>(s: &'a State, target: &Target) -> Option<&'a str> {
     let mut matching = s.attention.agents.iter().filter(|agent| {
         &agent.target == target && agent.archived_at.is_none() && !agent.background_viewer
@@ -29,7 +29,7 @@ pub(super) fn report_agent<'a>(s: &'a State, target: &Target) -> Option<&'a str>
     matching.next().is_none().then_some(owner)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(super) fn sole_linked_review<'a>(s: &'a State, owner: &str) -> Option<&'a str> {
     let mut reviews = s
         .attention
@@ -41,7 +41,7 @@ pub(super) fn sole_linked_review<'a>(s: &'a State, owner: &str) -> Option<&'a st
     reviews.all(|key| key == review).then_some(review)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(super) fn live_report_target<'a>(s: &'a State, id: &str) -> Option<&'a Target> {
     if s.hq_worker.is_none()
         || s.hq_error.is_some()
@@ -60,7 +60,7 @@ pub(super) fn live_report_target<'a>(s: &'a State, id: &str) -> Option<&'a Targe
     Some(target)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(super) fn updated(modified: Option<u64>) -> Option<String> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
     let elapsed = now.saturating_sub(modified? / 1000);
@@ -137,14 +137,14 @@ impl Binding {
     }
 
     fn matches_surface_owner(&self, s: &State) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if s.html.review_binding() == Some(self) {
             return self.matches_review_owner(s);
         }
         self.matches_preview_owner(s)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(super) fn matches_review_owner(&self, s: &State) -> bool {
         s.owns_review_report(self)
             && s.attention_loaded
@@ -160,7 +160,7 @@ pub(crate) struct Span {
     end: Point,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 #[derive(serde::Serialize)]
 pub(crate) struct DraftMark<'a> {
     pub span: &'a Span,
@@ -176,7 +176,7 @@ struct Point {
     offset: u32,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 impl Span {
     pub(super) fn bounded(&self) -> bool {
         self.start.path.len() <= 32 && self.end.path.len() <= 32 && self.start != self.end
@@ -556,7 +556,7 @@ pub(super) enum PatchLinkError {
     UnlinkedPull,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 impl PatchLinkError {
     pub(super) fn message(self) -> &'static str {
         match self {

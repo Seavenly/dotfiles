@@ -295,7 +295,7 @@ pub(super) fn footer_keys(s: &State) -> Vec<&'static str> {
         return Vec::new();
     };
     let mut keys: Vec<_> = recent::disclosures(s).collect();
-    if cfg!(target_os = "macos") && crate::reports::published(s, &tab.id()).is_some() {
+    if cfg!(collie_webview) && crate::reports::published(s, &tab.id()).is_some() {
         keys.push(REPORT_LINK);
     }
     if s.hq_expected()
@@ -328,7 +328,7 @@ fn footer(s: &State, tab: &Tab<'_>, online: bool) -> El {
         .into_iter()
         .chain(recent::closed_link(s))
         .collect();
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if let Some(report) = crate::reports::published(s, &target) {
         let owner = target.clone();
         let update = crate::reports::updated(report.modified);

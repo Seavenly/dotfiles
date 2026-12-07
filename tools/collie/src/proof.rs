@@ -1298,7 +1298,30 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     tap(rt, "close-compact-drawer")?;
     ensure!(rt.find("compact-drawer").is_none());
+    rt.touch(1, rune::TouchPhase::Started, 8.0, 220.0, 0.0);
+    rt.touch(1, rune::TouchPhase::Moved, 85.0, 222.0, 0.02);
+    rt.touch(1, rune::TouchPhase::Ended, 85.0, 222.0, 0.04);
+    step(rt);
+    ensure!(
+        rt.state.compact_drawer == Some(crate::ui::Drawer::Sessions),
+        "Left swipe did not open Sessions"
+    );
+    tap(rt, "close-compact-drawer")?;
 
+    rt.set_viewport((680.0, 360.0), 1.0);
+    capture(rt, &dir.join("command-landscape.png"))?;
+    ensure!(rt.find("compact-command-workspace").is_some());
+    tap(rt, "mobile-sessions")?;
+    let ([_, y, _, height], _) = rt.presented("compact-drawer").context("Landscape drawer")?;
+    ensure!(
+        y + height <= 360.5,
+        "Landscape drawer extends past the window"
+    );
+    tap(rt, "close-compact-drawer")?;
+
+    rt.set_viewport((840.0, 360.0), 1.0);
+    capture(rt, &dir.join("command-landscape-wide.png"))?;
+    ensure!(rt.find("command-workspace").is_some());
     rt.set_viewport((840.0, 720.0), 1.0);
     capture(rt, &dir.join("command-unfolded.png"))?;
     ensure!(rt.find("compact-command-workspace").is_none());
@@ -1313,8 +1336,31 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         .presented("compact-command-workspace")
         .context("Hinge layout")?;
     ensure!(x + width <= 410.5, "Compact workspace crosses the hinge");
+    rt.set_display_features([]);
+    rt.set_viewport((390.0, 800.0), 1.0);
+    rt.update(|s, _| {
+        s.today.open = true;
+    });
+    capture(rt, &dir.join("today-phone.png"))?;
+    ensure!(rt.find("today-rail").is_some());
+    tap(rt, "compact-today-terminal")?;
+    ensure!(rt.find("compact-composer").is_some() && rt.find("today-rail").is_none());
+    rt.update(|s, _| {
+        s.today.open = false;
+        s.review.open = true;
+    });
+    capture(rt, &dir.join("review-phone.png"))?;
+    ensure!(rt.find("review-queue-heading").is_some() && rt.find("review-detail").is_none());
+    rt.update(|s, _| {
+        s.review.open = false;
+        s.epic.open = true;
+    });
+    capture(rt, &dir.join("epic-phone-index.png"))?;
+    tap(rt, "compact-epic-graph")?;
+    capture(rt, &dir.join("epic-phone-graph.png"))?;
+    ensure!(rt.find("compact-epic-tabs").is_some());
     println!(
-        "PASS: responsive Command drawers, keyboard dismissal, and unfolded and hinge layouts"
+        "PASS: responsive workspaces, touch and keyboard drawer control, and unfolded and hinge layouts"
     );
     Ok(())
 }

@@ -26,8 +26,10 @@ pub(super) use clipboard::{
     copy_highlight_hunk, copy_highlight_report_link, copy_linked_changes, has_editor_line,
     highlight_report_href, line_context, open_highlight_editor, question_context,
 };
+pub(super) use find::Finder;
+#[cfg(feature = "desktop")]
+pub(super) use find::MATCH_MARK;
 pub(crate) use find::focus_find;
-pub(super) use find::{Finder, MATCH_MARK};
 
 pub(super) const FIND: &str = "diff-find-input";
 pub(super) const SCROLL: &str = "diff-scroll";

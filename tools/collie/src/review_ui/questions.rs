@@ -51,7 +51,7 @@ pub(crate) fn sync_focus(s: &mut State, tx: &mut Tx) {
         return;
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.html.in_review() {
         crate::local_html::focus_returned_report(s, tx);
         return;

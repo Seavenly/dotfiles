@@ -10,7 +10,7 @@ use crate::{
 pub(super) fn view(s: &State, key: Option<&str>, local: bool, linked: bool) -> El {
     let r = &s.review;
     let body = col().grow(1.0).min_h(0.0).min_w(0.0);
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.html.in_review() {
         return patch_panes(
             s,
@@ -39,7 +39,7 @@ pub(super) fn view(s: &State, key: Option<&str>, local: bool, linked: bool) -> E
                                 .child(review.w_full()),
                         )
                         .child(sizing::tuicr_handle())
-                        .child(agent::view(s)),
+                        .child(agent::view(s, false)),
                 )
             } else {
                 body.child(horizontal().child(review))
@@ -78,14 +78,14 @@ fn patch_panes(s: &State, body: El, patch: El, linked: bool) -> El {
                 .w(sizing::agent_width(s))
                 .h_full()
                 .min_h(0.0)
-                .child(agent::view(s).w_full().h(0.0))
+                .child(agent::view(s, false).w_full().h(0.0))
         } else {
             row()
                 .w_full()
                 .h(sizing::companion_height(s))
                 .min_h(0.0)
                 .shrink()
-                .child(agent::view(s))
+                .child(agent::view(s, false))
         };
         if let Some(view) = questions::view(s) {
             companion = if beside {
@@ -123,7 +123,7 @@ fn overview_panes(s: &State, key: Option<&str>, local: bool, linked: bool) -> El
     }
     let Some(key) = key else {
         return if r.show_agent {
-            horizontal().child(agent::view(s))
+            horizontal().child(agent::view(s, false))
         } else {
             empty("Open this saved review in tuicr.")
         };
@@ -140,7 +140,7 @@ fn overview_panes(s: &State, key: Option<&str>, local: bool, linked: bool) -> El
     if !linked {
         return horizontal().child(context());
     }
-    let primary = horizontal().child(agent::view(s));
+    let primary = horizontal().child(agent::view(s, false));
     if r.show_pr_context {
         primary.child(vertical_rule()).child(context().grow(0.65))
     } else {
