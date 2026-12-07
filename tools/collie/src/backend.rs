@@ -1,4 +1,4 @@
-use crate::protocol::{Control, request_status, target_missing};
+use crate::protocol::{API_REVISION, Control, Endpoint, request_status, target_missing};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -146,25 +146,36 @@ impl Frame {
 
 pub struct Backend {
     pub control: Control,
-    path: String,
+    endpoint: Endpoint,
     attached: HashSet<String>,
     owned: Option<Target>,
 }
 
 impl Backend {
     pub async fn connect(path: &str) -> Result<Self> {
-        Ok(Self::with_control(path, Control::connect(path).await?))
+        Self::connect_endpoint(&Endpoint::Unix(path.to_owned())).await
+    }
+
+    pub(crate) async fn connect_endpoint(endpoint: &Endpoint) -> Result<Self> {
+        Ok(Self::with_control(
+            endpoint,
+            Control::connect_endpoint(endpoint, API_REVISION).await?,
+        ))
     }
 
     pub(crate) async fn connect_for_shell_creation(path: &str) -> Result<Self> {
-        let control = Control::connect_through(path, KEYED_CREATION_REVISION).await?;
-        Ok(Self::with_control(path, control))
+        Self::connect_for_creation(&Endpoint::Unix(path.to_owned())).await
     }
 
-    fn with_control(path: &str, control: Control) -> Self {
+    async fn connect_for_creation(endpoint: &Endpoint) -> Result<Self> {
+        let control = Control::connect_endpoint(endpoint, KEYED_CREATION_REVISION).await?;
+        Ok(Self::with_control(endpoint, control))
+    }
+
+    fn with_control(endpoint: &Endpoint, control: Control) -> Self {
         Self {
             control,
-            path: path.to_owned(),
+            endpoint: endpoint.clone(),
             attached: HashSet::new(),
             owned: None,
         }
@@ -217,7 +228,7 @@ impl Backend {
         // A dead connection can mean Rex already created the layout. Only replay a fresh
         // request on the same server instance, where its key is still meaningful.
         let reconnect = timeout_at(deadline, async {
-            let mut backend = Self::connect_for_shell_creation(&self.path).await?;
+            let mut backend = Self::connect_for_creation(&self.endpoint).await?;
             ensure!(
                 backend.control.api_revision >= KEYED_CREATION_REVISION
                     && backend.server_instance().await? == instance,

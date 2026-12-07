@@ -1,4 +1,15 @@
 //! Throwaway native-client integration proof. Rex remains authoritative.
+#[cfg(feature = "android-prototype")]
+mod android_prototype;
+#[cfg(feature = "android-prototype")]
+mod android_ssh;
+
+#[cfg(feature = "android-prototype")]
+pub use android_prototype::start as run_android_prototype;
+
+#[cfg(all(feature = "android-prototype", target_os = "android"))]
+rune::android_main!(run_android_prototype);
+
 pub mod backend;
 pub mod epic;
 pub mod hq;

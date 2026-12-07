@@ -10,7 +10,30 @@ use tokio_tungstenite::{
     tungstenite::{Message, client::IntoClientRequest},
 };
 
-pub(crate) type Socket = WebSocketStream<UnixStream>;
+pub(crate) const API_REVISION: u64 = 24;
+
+#[cfg(feature = "android-prototype")]
+use crate::android_ssh::SshConnection;
+
+#[cfg(feature = "android-prototype")]
+pub(crate) trait RexIo: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+
+#[cfg(feature = "android-prototype")]
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> RexIo for T {}
+
+#[cfg(feature = "android-prototype")]
+type Transport = Box<dyn RexIo>;
+#[cfg(not(feature = "android-prototype"))]
+type Transport = UnixStream;
+
+pub(crate) type Socket = WebSocketStream<Transport>;
+
+#[derive(Clone)]
+pub(crate) enum Endpoint {
+    Unix(String),
+    #[cfg(feature = "android-prototype")]
+    Ssh(SshConnection),
+}
 
 #[derive(Debug)]
 struct Rejected {
@@ -38,10 +61,23 @@ pub(crate) fn request_status(error: &anyhow::Error, status: u64) -> bool {
         .is_some_and(|error| error.detail["status"] == status)
 }
 
-pub(crate) async fn connect_socket(path: &str, route: &str, protocol: &str) -> Result<Socket> {
-    let stream = UnixStream::connect(path)
-        .await
-        .with_context(|| format!("Connect to {path}"))?;
+pub(crate) async fn connect_socket(
+    endpoint: &Endpoint,
+    route: &str,
+    protocol: &str,
+) -> Result<Socket> {
+    let stream: Transport = match endpoint {
+        Endpoint::Unix(path) => {
+            let stream = UnixStream::connect(path)
+                .await
+                .with_context(|| format!("Connect to {path}"))?;
+            #[cfg(feature = "android-prototype")]
+            let stream = Box::new(stream);
+            stream
+        }
+        #[cfg(feature = "android-prototype")]
+        Endpoint::Ssh(ssh) => Box::new(ssh.open().await?),
+    };
     let mut request = format!("ws://localhost{route}").into_client_request()?;
     request
         .headers_mut()
@@ -70,12 +106,12 @@ pub struct Control {
 
 impl Control {
     pub async fn connect(path: &str) -> Result<Self> {
-        Self::connect_through(path, 24).await
+        Self::connect_endpoint(&Endpoint::Unix(path.to_owned()), API_REVISION).await
     }
 
-    pub(crate) async fn connect_through(path: &str, max_revision: u64) -> Result<Self> {
+    pub(crate) async fn connect_endpoint(endpoint: &Endpoint, max_revision: u64) -> Result<Self> {
         tokio::time::timeout(Duration::from_secs(10), async {
-            let socket = connect_socket(path, "/api/control", "rex.control.v1").await?;
+            let socket = connect_socket(endpoint, "/api/control", "rex.control.v1").await?;
             let mut client = Self { socket, next_id: 0, failure: None, version: String::new(), api_revision: 0, client_id: String::new() };
             client.socket.send(Message::text(json!({
                 "type":"hello", "api_revision":max_revision, "api_min_revision":19,

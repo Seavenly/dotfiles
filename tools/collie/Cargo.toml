@@ -7,6 +7,7 @@ default-run = "collie"
 [features]
 default = ["desktop"]
 desktop = ["dep:pulldown-cmark", "dep:rune", "dep:rune-kit", "dep:syntect", "dep:tempfile", "dep:time"]
+android-prototype = ["dep:jni", "dep:rand", "dep:rune", "dep:russh"]
 
 [dependencies]
 anyhow = "1"
@@ -29,6 +30,13 @@ rune-kit = { path = ".deps/rune/crates/rune-kit", optional = true, default-featu
 tempfile = { version = "3", optional = true }
 time = { version = "=0.3.55", features = ["formatting", "local-offset", "parsing"], optional = true }
 unicode-segmentation = "1.13.3"
+rand = { version = "0.10", optional = true }
+russh = { version = "=0.66.1", optional = true, default-features = false, features = ["ring"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.21", optional = true }
+# The sys crate can consume a prebuilt archive through pkg-config on Android.
+ghostty-vt-sys = { version = "=0.8.0", features = ["pkg-config"] }
 
 # Rune's documented patches must also be applied by the consuming workspace.
 [patch.crates-io]
@@ -49,6 +57,11 @@ required-features = ["desktop"]
 [[bin]]
 name = "rex-smoke"
 path = "src/bin/rex-smoke.rs"
+
+[[bin]]
+name = "collie-android-preview"
+path = "src/bin/collie-android-preview.rs"
+required-features = ["android-prototype"]
 
 [[bin]]
 name = "rex-latency"

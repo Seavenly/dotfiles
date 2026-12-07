@@ -1,6 +1,6 @@
 use crate::{
     backend::{Backend, Target},
-    protocol::{Socket, connect_socket},
+    protocol::{Endpoint, Socket, connect_socket},
 };
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -28,6 +28,14 @@ pub struct InitialSnapshot {
 impl TerminalStream {
     /// Opens a read-only stream. Input and ownership stay on the control connection.
     pub async fn connect(path: &str, backend: &mut Backend, target: &Target) -> Result<Self> {
+        Self::connect_endpoint(&Endpoint::Unix(path.to_owned()), backend, target).await
+    }
+
+    pub(crate) async fn connect_endpoint(
+        endpoint: &Endpoint,
+        backend: &mut Backend,
+        target: &Target,
+    ) -> Result<Self> {
         backend.attach(&target.session).await?;
         let response = backend
             .control
@@ -49,7 +57,7 @@ impl TerminalStream {
             .context("Invalid Rex data ticket")?;
         ensure!(ticket.len() == 16, "Invalid Rex data ticket length");
         tokio::time::timeout(Duration::from_secs(10), async {
-            let mut socket = connect_socket(path, "/api/data", PROTOCOL).await?;
+            let mut socket = connect_socket(endpoint, "/api/data", PROTOCOL).await?;
             let mut hello = vec![1];
             hello.extend(ticket);
             socket.send(Message::Binary(hello.into())).await?;
