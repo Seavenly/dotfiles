@@ -950,7 +950,12 @@ pub(crate) fn show_git(s: &mut State, tx: &mut rune::Tx, target: &Target, focus:
 }
 
 pub(super) fn showing_git(s: &State) -> bool {
-    s.command.inspector()
+    let visible = if s.compact_layout {
+        s.compact_drawer == Some(crate::ui::Drawer::Details)
+    } else {
+        s.command.inspector()
+    };
+    visible
         && active(s) == Panel::Git
         && !s.epic.open
         && !s.today.open

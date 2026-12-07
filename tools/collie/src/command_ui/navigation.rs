@@ -3,10 +3,10 @@ use std::time::{Duration, Instant};
 use collie::{backend::Target, worker::ReviewAgentRoute};
 use rune::{Align, Cx, El, Key, KeyEvent, Side, Tx, row, text};
 
-use super::{Catalog, Group, Tab, inspector, sidebar};
+use super::{Catalog, Group, Tab, inspector, pane_sizes, sidebar};
 use crate::{
     State, theme,
-    ui::{color, font, label, terminal_for},
+    ui::{Drawer, color, font, label, terminal_for},
 };
 
 mod history;
@@ -630,6 +630,25 @@ pub(super) fn cycle_workspace_focus(s: &mut State, tx: &mut Tx) -> bool {
 pub(super) fn cycle_focus(s: &mut State, tx: &mut Tx) {
     let from_terminal_actions = super::terminal_tools::owns_focus(tx);
     super::terminal_tools::reset(s);
+    if s.compact_layout {
+        match s.compact_drawer {
+            Some(Drawer::Sessions) => {
+                s.compact_drawer = None;
+                let key = if s.snapshot.frame.is_some() {
+                    "terminal"
+                } else {
+                    "show-finder"
+                };
+                tx.focus_when_shown(key, false);
+            }
+            None if from_terminal_actions || tx.focused() == Some("terminal") => {
+                pane_sizes::show(s, pane_sizes::Pane::Inspector);
+                tx.focus_when_shown(inspector::active_tab(s), false);
+            }
+            _ => sidebar::focus_main(s, tx),
+        }
+        return;
+    }
     let sidebar = if s.command.sidebar_visible() {
         let catalog = Catalog::new(s);
         catalog

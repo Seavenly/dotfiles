@@ -1364,6 +1364,12 @@ pub(crate) fn compact_input(
     sent
 }
 
+pub(crate) fn compact_key(s: &mut State, review: bool, event: KeyEvent, tx: &mut Tx) {
+    if let Some(input) = key_payload(&event, None, false) {
+        compact_input(s, review, tx, input.into());
+    }
+}
+
 #[cfg(target_os = "android")]
 pub(crate) fn attach_image(s: &mut State, tx: &mut Tx) {
     if let Some((target, _)) = keyboard_target(s) {
@@ -1512,11 +1518,15 @@ fn key_input(event: &KeyEvent, tx: &mut Tx) -> Option<Value> {
     if cfg!(target_os = "macos") && event.mods.cmd {
         return None;
     }
+    key_payload(event, tx.key_base(), tx.key_repeat())
+}
+
+fn key_payload(event: &KeyEvent, unshifted: Option<char>, repeat: bool) -> Option<Value> {
     let (physical, text, base) = match &event.key {
         Key::Text(t) => (
             "unidentified".to_string(),
             t.clone(),
-            tx.key_base()
+            unshifted
                 .or_else(|| t.chars().next())
                 .map(u32::from)
                 .unwrap_or(0),
@@ -1564,6 +1574,6 @@ fn key_input(event: &KeyEvent, tx: &mut Tx) -> Option<Value> {
     .collect::<Vec<_>>()
     .join("+");
     Some(
-        json!({"type":"key","payload":{"key":physical,"mods":mods,"consumed_mods":if consumed_shift {"shift"} else {""},"text":text,"unshifted_codepoint":base,"composing":false,"action":if tx.key_repeat() {"repeat"} else {"press"}}}),
+        json!({"type":"key","payload":{"key":physical,"mods":mods,"consumed_mods":if consumed_shift {"shift"} else {""},"text":text,"unshifted_codepoint":base,"composing":false,"action":if repeat {"repeat"} else {"press"}}}),
     )
 }

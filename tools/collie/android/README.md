@@ -5,7 +5,9 @@ A compact window uses drawers and full-width workspaces. Unfolded windows
 can show multiple panes. Hardware keyboards use the shared Collie shortcuts.
 Swipe inward from either side of the Command terminal to open its Sessions
 or Details drawer. Swipe vertically in the terminal to read its scrollback.
-Use the composer and its **Keys** menu for terminal input on a touch keyboard.
+Tap the terminal to type directly into the active program. Use the composer
+to draft and send text together, and **Keys** for arrows, Tab, Escape, and
+Ctrl-C.
 Use **Attach PNG image** in the terminal actions menu to paste the path to a
 screenshot saved on Rex.
 

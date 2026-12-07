@@ -104,8 +104,27 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
     ensure!(deliver(rt, Ime::Commit("復帰".into())));
     wait(rt, |_| read(&second) == "仮名🙂復帰".as_bytes())?;
     ensure!(read(&first) == format!("{composed}z").as_bytes());
+    rt.set_viewport((400.0, 800.0), 1.0);
+    step(rt);
+    tap(rt, "compact-terminal-keys")?;
+    let mut expected = read(&second);
+    for (key, bytes) in [
+        ("escape", &b"\x1b"[..]),
+        ("tab", &b"\t"[..]),
+        ("up", &b"\x1b[A"[..]),
+        ("down", &b"\x1b[B"[..]),
+        ("left", &b"\x1b[D"[..]),
+        ("right", &b"\x1b[C"[..]),
+        ("c", &b"\x03"[..]),
+    ] {
+        tap(rt, &format!("compact-special-key/{key}"))?;
+        expected.extend_from_slice(bytes);
+        wait(rt, |_| read(&second) == expected)
+            .with_context(|| format!("Touch key {key} did not deliver the expected PTY bytes"))?;
+    }
+    ensure!(read(&first) == format!("{composed}z").as_bytes());
     println!(
-        "PASS composed UTF-8 reaches only the focused Rex visit once, including from a hidden cursor"
+        "PASS composed UTF-8 and touch keys reach only the focused Rex visit, including from a hidden cursor"
     );
     Ok(())
 }

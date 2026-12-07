@@ -6,7 +6,7 @@ use super::{CommandView, showing_shell_workspace, terminal_tools};
 use crate::{
     State,
     pane_resize::{self, DIVIDER_THICKNESS, Edge},
-    ui::chrome_button,
+    ui::{Drawer, chrome_button},
 };
 
 const TERMINAL_MIN: u16 = 430;
@@ -22,6 +22,15 @@ pub(crate) enum Pane {
 }
 
 impl Pane {
+    fn drawer(self, s: &State) -> Option<Drawer> {
+        (s.compact_layout && !s.today.open && !s.review.open && !s.epic.open).then_some(
+            match self {
+                Self::Sidebar => Drawer::Sessions,
+                Self::Inspector => Drawer::Details,
+            },
+        )
+    }
+
     /// The narrowest and widest each panel can be dragged. The widest leaves room on a wide
     /// screen; the window still decides, since the terminal keeps its columns first.
     const fn limits(self) -> (u16, u16) {
@@ -170,6 +179,10 @@ pub(crate) fn restore_button() -> El {
 }
 
 pub(super) fn show(s: &mut State, pane: Pane) {
+    if let Some(drawer) = pane.drawer(s) {
+        s.compact_drawer = Some(drawer);
+        return;
+    }
     s.command.sizing.side_panels_hidden = false;
     if pane == Pane::Inspector && s.command.sizing.compact(&s.command) {
         s.command.sizing.compact_inspector_open = true;
@@ -188,6 +201,10 @@ pub(super) fn show(s: &mut State, pane: Pane) {
 }
 
 pub(super) fn toggle(s: &mut State, pane: Pane, tx: &mut Tx) {
+    if let Some(drawer) = pane.drawer(s) {
+        drawer.toggle(s, tx);
+        return;
+    }
     if side_panels_hidden(s) {
         show(s, pane);
         tx.instant();

@@ -140,7 +140,20 @@ impl State {
         self.open_epic(None, Opening::Terminal(holder), tx);
     }
 
-    pub(crate) fn cycle_epic_focus(&self, tx: &mut Tx) {
+    pub(crate) fn cycle_epic_focus(&mut self, tx: &mut Tx) {
+        if self.compact_layout {
+            self.compact_epic_pane = match self.compact_epic_pane {
+                CompactPane::Index => CompactPane::Graph,
+                CompactPane::Graph if selected_story(self).is_some() => CompactPane::Story,
+                _ => CompactPane::Index,
+            };
+            match self.compact_epic_pane {
+                CompactPane::Index => index::focus_search(tx),
+                CompactPane::Graph => tx.focus_when_shown(FOCUS, true),
+                CompactPane::Story => tx.focus_when_shown(STORY_SCROLL, true),
+            }
+            return;
+        }
         let focus = tx.focused().unwrap_or_default();
         let graph = graph_has_focus(focus);
         if graph && !self.command.epic_hide_story() && selected_story(self).is_some() {
@@ -1220,9 +1233,24 @@ pub(super) fn view(s: &State, compact: bool, touch_layout: bool) -> El {
                 s.compact_epic_pane = pane
             })
             .h(44.0)
+            .role("tab")
+            .focus_selected(active == pane)
+            .press_on_return()
         };
+        let keys = [
+            "compact-epic-index",
+            "compact-epic-graph",
+            "compact-epic-story",
+        ];
+        let tab_count = if detail.is_some() { 3 } else { 2 };
         let control = row()
             .key("compact-epic-tabs")
+            .role("tablist")
+            .label("Epic panes")
+            .focus_group()
+            .on_key(move |_: &mut State, event, tx| {
+                crate::ui::browse_tabs(&keys[..tab_count], event, tx, None)
+            })
             .w_full()
             .gap(4.0)
             .px(6.0)

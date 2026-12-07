@@ -6,6 +6,23 @@ use super::{
 };
 use crate::{State, theme, ui::color};
 
+#[cfg(any(target_os = "android", test))]
+fn android_commit(text: &str) -> serde_json::Value {
+    use rune::{Key, KeyEvent};
+
+    let key = match text {
+        "\n" | "\r" | "\r\n" => Key::Enter,
+        "\t" => Key::Tab,
+        text if text.chars().count() == 1 && !text.starts_with(char::is_control) => {
+            Key::Text(text.to_owned())
+        }
+        _ => return paste_event(text),
+    };
+    // A soft keyboard's Return and printable keystrokes are terminal keys. Keep longer
+    // commits as one paste, including any embedded newlines in the committed text.
+    super::key_payload(&KeyEvent::from(key), None, false).unwrap_or_else(|| paste_event(text))
+}
+
 #[derive(Default)]
 pub(crate) struct Composition {
     focused: Option<Surface>,
@@ -84,13 +101,38 @@ pub(crate) fn event(s: &mut State, event: &Ime, tx: &mut Tx) -> bool {
                     .and_then(|focused| capture(s, focused)),
             };
             let Some(visit) = visit else { return changed };
-            if !text.is_empty() && visit.input(s, paste_event(text).into()) {
-                follow_clipboard(s, tx, visit.preview());
+            if !text.is_empty() {
+                #[cfg(target_os = "android")]
+                let input = android_commit(text);
+                #[cfg(not(target_os = "android"))]
+                let input = paste_event(text);
+                if visit.input(s, input.into()) {
+                    follow_clipboard(s, tx, visit.preview());
+                }
             }
             true
         }
         Ime::Disabled => s.terminal_ime.marked.take().is_some(),
         Ime::Enabled | Ime::Select(_) => false,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn android_ime_uses_keys_for_terminal_actions_and_paste_for_composed_phrases() {
+    for newline in ["\n", "\r", "\r\n"] {
+        let enter = android_commit(newline);
+        assert_eq!(enter["type"], "key");
+        assert_eq!(enter["payload"]["key"], "enter");
+    }
+    let letter = android_commit("i");
+    assert_eq!(letter["payload"]["key"], "key_i");
+    assert_eq!(letter["payload"]["text"], "i");
+    assert_eq!(android_commit("\t")["payload"]["key"], "tab");
+    for phrase in ["日本語", "line one\nline two"] {
+        let input = android_commit(phrase);
+        assert_eq!(input["type"], "paste");
+        assert_eq!(input["payload"]["text"], phrase);
     }
 }
 

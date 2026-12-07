@@ -1307,6 +1307,31 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Left swipe did not open Sessions"
     );
     tap(rt, "close-compact-drawer")?;
+    let docked_panels = (
+        rt.state.command.sidebar_visible(),
+        rt.state.command.inspector(),
+    );
+    rt.update(|_, tx| tx.focus("terminal", true));
+    step(rt);
+    for drawer in [
+        Some(crate::ui::Drawer::Details),
+        Some(crate::ui::Drawer::Sessions),
+        None,
+    ] {
+        rt.key(app_chord('\\'));
+        step(rt);
+        ensure!(
+            rt.state.compact_drawer == drawer,
+            "Pane shortcut did not cycle the phone drawers"
+        );
+    }
+    ensure!(
+        docked_panels
+            == (
+                rt.state.command.sidebar_visible(),
+                rt.state.command.inspector()
+            )
+    );
 
     rt.set_viewport((680.0, 360.0), 1.0);
     capture(rt, &dir.join("command-landscape.png"))?;
@@ -1345,6 +1370,12 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(rt.find("today-rail").is_some());
     tap(rt, "compact-today-terminal")?;
     ensure!(rt.find("compact-composer").is_some() && rt.find("today-rail").is_none());
+    rt.key(app_chord('\\'));
+    step(rt);
+    ensure!(
+        rt.find("today-rail").is_some(),
+        "Today pane shortcut left Brief hidden"
+    );
     rt.update(|s, _| {
         s.today.open = false;
         s.review.open = true;
@@ -1359,6 +1390,12 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "compact-epic-graph")?;
     capture(rt, &dir.join("epic-phone-graph.png"))?;
     ensure!(rt.find("compact-epic-tabs").is_some());
+    rt.key(app_chord('\\'));
+    step(rt);
+    ensure!(matches!(
+        rt.state.compact_epic_pane,
+        crate::epic_ui::CompactPane::Index
+    ));
     println!(
         "PASS: responsive workspaces, touch and keyboard drawer control, and unfolded and hinge layouts"
     );

@@ -27,6 +27,16 @@ impl Drawer {
             Self::Details => "mobile-details",
         }
     }
+
+    pub(crate) fn toggle(self, s: &mut State, tx: &mut Tx) {
+        if s.compact_drawer == Some(self) {
+            s.compact_drawer = None;
+            tx.focus_when_shown(self.trigger(), tx.by_keys());
+        } else {
+            s.compact_drawer = Some(self);
+            tx.focus_when_shown("close-compact-drawer", tx.by_keys());
+        }
+    }
 }
 
 pub fn color(source: impl theme::ColorSource) -> Color {
@@ -1473,16 +1483,7 @@ fn compact_drawer_button(s: &State, drawer: Drawer, key: &'static str, caption: 
         key,
         caption,
         s.compact_drawer == Some(drawer),
-        move |s, tx| {
-            s.compact_drawer = if s.compact_drawer == Some(drawer) {
-                None
-            } else {
-                Some(drawer)
-            };
-            if s.compact_drawer.is_some() {
-                tx.focus("close-compact-drawer", true);
-            }
-        },
+        move |s, tx| drawer.toggle(s, tx),
     )
     .h(44.0)
 }
@@ -1539,13 +1540,13 @@ pub(crate) fn compact_composer(s: &State, review: bool) -> El {
         .child(button("compact-terminal-send", "Send", submit).h(44.0));
     let keys = s.compact_terminal_keys.then(|| {
         [
-            ("Esc", "escape", "", "", 27),
-            ("Tab", "tab", "", "\t", 9),
-            ("↑", "up", "", "", 0),
-            ("↓", "down", "", "", 0),
-            ("←", "left", "", "", 0),
-            ("→", "right", "", "", 0),
-            ("Ctrl-C", "c", "ctrl", "", 99),
+            ("Esc", "escape", Key::Escape),
+            ("Tab", "tab", Key::Tab),
+            ("↑", "up", Key::Up),
+            ("↓", "down", Key::Down),
+            ("←", "left", Key::Left),
+            ("→", "right", Key::Right),
+            ("Ctrl-C", "c", Key::Command('c')),
         ]
         .into_iter()
         .fold(
@@ -1555,20 +1556,13 @@ pub(crate) fn compact_composer(s: &State, review: bool) -> El {
                 .h(46.0)
                 .gap(4.0)
                 .px(6.0),
-            |row, (label, key, mods, text, base)| {
+            |row, (label, id, key)| {
                 row.child(
-                    button(
-                        &format!("compact-special-key/{key}"),
-                        label,
-                        move |s, tx| {
-                            crate::terminal::compact_input(s, review, tx, serde_json::json!({
-                        "type": "key", "payload": {
-                            "key": key, "mods": mods, "consumed_mods": "", "text": text,
-                            "unshifted_codepoint": base, "composing": false, "action": "press"
-                        }
-                    }).into());
-                        },
-                    )
+                    button(&format!("compact-special-key/{id}"), label, move |s, tx| {
+                        let mut event = KeyEvent::from(key.clone());
+                        event.mods.ctrl = id == "c";
+                        crate::terminal::compact_key(s, review, event, tx);
+                    })
                     .h(44.0)
                     .px(6.0)
                     .min_w(32.0),

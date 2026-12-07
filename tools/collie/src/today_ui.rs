@@ -236,9 +236,10 @@ impl State {
         }
     }
 
-    pub(crate) fn focus_today_pane(&self, tx: &mut Tx) {
+    pub(crate) fn focus_today_pane(&mut self, tx: &mut Tx) {
+        self.compact_today_terminal = false;
         let in_triage = tx.focused().is_some_and(triage_focus);
-        tx.focus(
+        tx.focus_when_shown(
             if in_triage {
                 self.today_primary_focus()
             } else {
@@ -248,9 +249,10 @@ impl State {
         );
     }
 
-    pub(crate) fn cycle_today_focus(&self, tx: &mut Tx) {
+    pub(crate) fn cycle_today_focus(&mut self, tx: &mut Tx) {
         if self.snapshot.frame.is_some() && tx.focused().is_some_and(brief_focus) {
-            tx.focus("terminal", false);
+            self.compact_today_terminal = true;
+            tx.focus_when_shown("terminal", false);
         } else {
             self.focus_today_pane(tx);
         }
@@ -1461,6 +1463,17 @@ pub(super) fn view(s: &State, terminal: El, touch_layout: bool) -> El {
         let showing_terminal = s.compact_today_terminal;
         let controls = row()
             .key("compact-today-tabs")
+            .role("tablist")
+            .label("Today panes")
+            .focus_group()
+            .on_key(|_: &mut State, event, tx| {
+                crate::ui::browse_tabs(
+                    &["compact-today-brief", "compact-today-terminal"],
+                    event,
+                    tx,
+                    None,
+                )
+            })
             .w_full()
             .gap(4.0)
             .px(6.0)
@@ -1473,7 +1486,10 @@ pub(super) fn view(s: &State, terminal: El, touch_layout: bool) -> El {
                         s.compact_today_terminal = false;
                     },
                 )
-                .h(44.0),
+                .h(44.0)
+                .role("tab")
+                .focus_selected(!showing_terminal)
+                .press_on_return(),
             )
             .child(
                 crate::ui::chrome_button(
@@ -1485,7 +1501,10 @@ pub(super) fn view(s: &State, terminal: El, touch_layout: bool) -> El {
                         tx.focus_when_shown("terminal", false);
                     },
                 )
-                .h(44.0),
+                .h(44.0)
+                .role("tab")
+                .focus_selected(showing_terminal)
+                .press_on_return(),
             );
         let content = if showing_terminal {
             terminal
