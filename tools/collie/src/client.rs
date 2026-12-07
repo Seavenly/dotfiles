@@ -115,6 +115,7 @@ pub struct State {
     show_dismissed: bool,
     notification_needs_you: bool,
     notification_return_focus: Option<String>,
+    notification_activation: Option<(String, Instant)>,
     relative_age_minute: Option<u64>,
     heading_focus: Option<journal::Panel>,
     attention_loaded: bool,
@@ -1576,6 +1577,7 @@ fn init() -> State {
         show_dismissed: false,
         notification_needs_you: false,
         notification_return_focus: None,
+        notification_activation: None,
         relative_age_minute: None,
         heading_focus: None,
         today: today_ui::Today::default(),
@@ -2009,6 +2011,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     {
         changed |= notifications::system::poll(s, tx);
     }
+    changed |= notifications::poll_activation(s, tx);
     changed |= wait_clock_ui::poll(s, tx);
     changed |= wait_editor_ui::poll_branch(s);
     changed |= command_ui::pulls::link_editor::poll(s, tx);

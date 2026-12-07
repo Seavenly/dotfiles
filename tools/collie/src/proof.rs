@@ -15334,6 +15334,48 @@ fn prove_notification_routes(rt: &mut Runtime<State>, dir: &Path, events: &str) 
         !visible_card.any(|node| node.text.as_deref() == Some(result)),
         "The ready timer repeated its note and deadline as a second status line"
     );
+    tap(rt, "show-epic")?;
+    rt.update(|s, tx| {
+        // Replay a native tap after Rex is ready but before HQ includes the event.
+        let index = s
+            .attention
+            .notifications
+            .iter()
+            .position(|event| event.id == claude)
+            .unwrap();
+        let event = s.attention.notifications.remove(index);
+        crate::notifications::queue_activation(s, tx, claude.to_owned());
+        crate::notifications::poll_activation(s, tx);
+        s.attention.notifications.insert(index, event);
+    });
+    ensure!(
+        rt.state.notification_activation.is_some() && !rt.state.show_notifications,
+        "A native alert should wait for its notification to arrive from HQ"
+    );
+    rt.update(|s, tx| {
+        s.launch.open = true;
+        crate::notifications::poll_activation(s, tx);
+    });
+    ensure!(
+        rt.state.notification_activation.is_some() && rt.state.launch.open,
+        "A queued native alert should preserve the open launcher"
+    );
+    rt.update(|s, _| s.launch.open = false);
+    wait(rt, |s| {
+        s.notification_activation.is_none()
+            && !s.epic.open
+            && !s.show_notifications
+            && s.snapshot.selected.as_ref() == Some(&expected)
+    })
+    .context("The queued native alert did not select Claude's terminal when HQ caught up")?;
+    rt.update(|s, tx| {
+        s.notification_activation = Some(("missing-alert".into(), std::time::Instant::now()));
+        crate::notifications::poll_activation(s, tx);
+    });
+    ensure!(
+        rt.state.notification_activation.is_none() && rt.state.show_notifications,
+        "An expired native alert should fall back to the notification center"
+    );
     println!(
         "PASS Notification actions from Epic reveal Claude's live terminal or Codex's resumed one and preserve Today when it already shows a terminal"
     );

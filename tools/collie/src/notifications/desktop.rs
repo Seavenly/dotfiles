@@ -3,13 +3,11 @@
 use std::{
     ffi::{CStr, CString, c_char, c_int},
     sync::Mutex,
-    time::{Duration, Instant},
 };
 
-use collie::{hq::Notification, worker::Connection};
+use collie::hq::Notification;
 use rune::{El, Tx, Waker};
 
-use super::open_toast;
 use crate::{State, command_ui::CommandView, ui::chrome_button};
 
 unsafe extern "C" {
@@ -43,7 +41,6 @@ static INBOX: Mutex<Inbox> = Mutex::new(Inbox {
 #[derive(Default)]
 pub(crate) struct View {
     permission: Permission,
-    activation: Option<(String, Instant)>,
 }
 
 extern "C" fn event(identifier: *const c_char, status: c_int) {
@@ -149,24 +146,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         previous != status
     });
     if let Some(id) = activation {
-        s.desktop_alerts.activation = Some((id, Instant::now() + Duration::from_secs(15)));
-        tx.wake_after(Duration::from_secs(15));
-    }
-    if let Some((id, expires)) = s.desktop_alerts.activation.take() {
-        if s.attention_loaded
-            && matches!(s.snapshot.connection, Connection::Online(_))
-            && !s.launch.open
-            && s.wait_target.is_none()
-            && s.link_draft.is_none()
-            && s.confirm_close.is_none()
-        {
-            s.notification_needs_you = false;
-            open_toast(s, tx, &id);
-            return true;
-        }
-        if Instant::now() < expires {
-            s.desktop_alerts.activation = Some((id, expires));
-        }
+        super::queue_activation(s, tx, id);
     }
     changed
 }

@@ -1,7 +1,7 @@
 //! Android system alerts for Collie HQ requests and waits.
 #![allow(unsafe_code)]
 
-use crate::{State, command_ui::CommandView, hq::Attention, ui::chrome_button, worker::Connection};
+use crate::{State, command_ui::CommandView, hq::Attention, ui::chrome_button};
 use jni::{
     JNIEnv,
     objects::{JObject, JString},
@@ -14,13 +14,11 @@ use std::{
         Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
 };
 
 #[derive(Default)]
 pub(crate) struct View {
     permission: bool,
-    activation: Option<(String, Instant)>,
 }
 
 #[derive(Default)]
@@ -141,24 +139,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         std::mem::replace(&mut s.desktop_alerts.permission, allowed) != allowed
     });
     if let Some(id) = activation {
-        s.desktop_alerts.activation = Some((id, Instant::now() + Duration::from_secs(15)));
-        tx.wake_after(Duration::from_secs(15));
-    }
-    if let Some((id, expires)) = s.desktop_alerts.activation.take() {
-        if s.attention_loaded
-            && matches!(s.snapshot.connection, Connection::Online(_))
-            && !s.launch.open
-            && s.wait_target.is_none()
-            && s.link_draft.is_none()
-            && s.confirm_close.is_none()
-        {
-            s.notification_needs_you = false;
-            super::open_toast(s, tx, &id);
-            return true;
-        }
-        if Instant::now() < expires {
-            s.desktop_alerts.activation = Some((id, expires));
-        }
+        super::queue_activation(s, tx, id);
     }
     changed
 }

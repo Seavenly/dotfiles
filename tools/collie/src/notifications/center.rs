@@ -183,6 +183,13 @@ fn primary(s: &State, event: &Notification) -> Option<Destination> {
         .find(|destination| destination.available(s))
 }
 
+pub(super) fn activation_ready(s: &State, id: &str) -> bool {
+    s.attention
+        .notifications
+        .iter()
+        .any(|event| event.id == id && primary(s, event).is_some())
+}
+
 pub(super) fn toast_action(s: &State, event: &Notification) -> &'static str {
     primary(s, event)
         .filter(|route| !route.is_current_review(s))

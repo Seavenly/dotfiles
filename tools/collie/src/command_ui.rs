@@ -1893,8 +1893,11 @@ pub(crate) fn showing_shell_workspace(s: &State) -> bool {
 }
 
 pub(crate) fn workspace_overlay_open(s: &State) -> bool {
-    s.show_notifications
-        || s.connection_details.open
+    s.show_notifications || workspace_dialog_open(s)
+}
+
+pub(crate) fn workspace_dialog_open(s: &State) -> bool {
+    s.connection_details.open
         || s.launch.open
         || s.command.palette.is_some()
         || s.command.shortcuts.is_some()

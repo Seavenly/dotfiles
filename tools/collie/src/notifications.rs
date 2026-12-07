@@ -27,6 +27,45 @@ pub(crate) fn system_alert(event: &collie::hq::Notification) -> bool {
             || (event.source == "wait" && event.target.is_some()))
 }
 
+pub(crate) fn queue_activation(s: &mut State, tx: &mut Tx, id: String) {
+    let timeout = std::time::Duration::from_secs(15);
+    s.notification_activation = Some((id, std::time::Instant::now() + timeout));
+    tx.wake_after(timeout);
+}
+
+pub(crate) fn poll_activation(s: &mut State, tx: &mut Tx) -> bool {
+    let Some((id, expires)) = s.notification_activation.take() else {
+        return false;
+    };
+    #[cfg(all(target_os = "android", feature = "android-client"))]
+    let configuring = s.android.editing;
+    #[cfg(not(all(target_os = "android", feature = "android-client")))]
+    let configuring = false;
+    let blocked = configuring
+        || crate::command_ui::workspace_dialog_open(s)
+        || crate::review_ui::drafts::open(s);
+    if std::time::Instant::now() >= expires {
+        if blocked {
+            return false;
+        }
+        s.notification_needs_you = false;
+        s.open_notifications(tx);
+        return true;
+    }
+    if !blocked
+        && s.attention_loaded
+        && s.hq_error.is_none()
+        && matches!(s.snapshot.connection, crate::worker::Connection::Online(_))
+        && center::activation_ready(s, &id)
+    {
+        s.notification_needs_you = false;
+        open_toast(s, tx, &id);
+        return true;
+    }
+    s.notification_activation = Some((id, expires));
+    false
+}
+
 pub(crate) fn hide_toasts(s: &mut State) {
     s.toast_ids.clear();
     s.archive_undo = None;
