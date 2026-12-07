@@ -1648,8 +1648,11 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
                        env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="clipboard-image"))
-        stored = list((root / "hq" / "clipboard-images").glob("collie-image-*.png"))
-        assert len(stored) == 4 and all(path.read_bytes() == png for path in stored)
+        stored = [path.read_bytes() for path in (root / "hq" / "clipboard-images").glob("collie-image-*.png")]
+        assert len(stored) == 5 and stored.count(png) == 4
+        converted, = (data for data in stored if data != png)
+        assert converted[:8] == b"\x89PNG\r\n\x1a\n"
+        assert converted[16:24] == b"\x00\x00\x00\x01\x00\x00\x00\x02", "JPEG orientation was lost"
         return
     if os.environ.get("COLLIE_TEST_REVIEW_CARET"):
         proof_env.pop("COLLIE_REVIEW_PROOF")

@@ -8,8 +8,9 @@ or Details drawer. Swipe vertically in the terminal to read its scrollback.
 Tap the terminal to type directly into the active program. Use the composer
 to draft and send text together, and **Keys** for arrows, Tab, Escape, and
 Ctrl-C.
-Hold the terminal in Command or Review and choose **Attach PNG image** to
-save a screenshot on Rex and paste its path into that terminal.
+Hold the terminal in Command or Review and choose **Attach image** to save a
+PNG or JPEG on Rex and paste its path into that terminal. Collie converts JPEGs
+to PNG before uploading.
 
 ## Set up
 

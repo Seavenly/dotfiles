@@ -78,7 +78,7 @@ fn items(
         .item(PopupItem::new("copy", "Copy selection").enabled(selected))
         .item(PopupItem::new("paste", "Paste"));
     if s.hq_worker.is_some() && (s.compact_layout || cfg!(target_os = "android")) {
-        menu = menu.item(PopupItem::new("attach-image", "Attach PNG image…"));
+        menu = menu.item(PopupItem::new("attach-image", "Attach image…"));
     }
     menu = menu.item(PopupItem::new("find", "Find output"));
     if history {

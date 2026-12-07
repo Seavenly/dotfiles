@@ -729,6 +729,7 @@ dependencies = [
  "futures-util",
  "ghostty-vt",
  "ghostty-vt-sys",
+ "image",
  "jni 0.21.1",
  "percent-encoding",
  "pulldown-cmark",

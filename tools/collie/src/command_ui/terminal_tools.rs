@@ -239,7 +239,7 @@ pub(crate) fn popover(s: &State) -> Option<El> {
         let menu = menu.children(s.hq_worker.is_some().then(|| {
             menu_item(
                 "terminal-attach-image",
-                "Attach PNG image…",
+                "Attach image…",
                 false,
                 |s, tx| {
                     reset(s);

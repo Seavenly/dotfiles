@@ -7,7 +7,7 @@ default-run = "collie"
 [features]
 default = ["desktop"]
 desktop = ["client"]
-client = ["dep:pulldown-cmark", "dep:rune", "dep:rune-kit", "dep:syntect", "dep:tempfile", "dep:time"]
+client = ["dep:image", "dep:pulldown-cmark", "dep:rune", "dep:rune-kit", "dep:syntect", "dep:tempfile", "dep:time"]
 android-client = ["client", "dep:jni", "dep:rand", "dep:russh", "rune/accessibility"]
 
 [dependencies]
@@ -16,6 +16,7 @@ blake3 = "1.8.7"
 base64 = "0.22"
 futures-util = { version = "0.3", features = ["sink"] }
 ghostty-vt = { version = "=0.8.0", default-features = false }
+image = { version = "=0.25.10", optional = true, default-features = false, features = ["jpeg", "png"] }
 percent-encoding = "2.3"
 pulldown-cmark = { version = "=0.13.5", optional = true, default-features = false }
 serde = { version = "1", features = ["derive"] }

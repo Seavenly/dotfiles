@@ -6010,6 +6010,7 @@ fn prove_agent_caret(rt: &mut Runtime<State>, dir: &Path, question: &str) -> Res
 }
 
 fn prove_review_clipboard_image(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    use image::ImageEncoder;
     use rune::clipboard::{ClipboardContent, ClipboardImage};
     let root = std::path::PathBuf::from(std::env::var("REVIEW_FIXTURE")?);
     let png = std::fs::read(root.join("clipboard-fixture.png"))?;
@@ -6062,38 +6063,62 @@ fn prove_review_clipboard_image(rt: &mut Runtime<State>, dir: &Path) -> Result<(
     let (x, y) = rt
         .find(&super::agent::input_key(route))
         .context("Phone agent terminal")?;
-    rt.touch(3, rune::TouchPhase::Started, x, y, 0.0);
-    rt.frame(0.6);
-    rt.touch(3, rune::TouchPhase::Ended, x, y, 0.7);
-    rt.resolve_popup(Some("attach-image"))
-        .context("Holding the phone agent terminal should offer Attach PNG image")?;
-    let (kind, options) = rt.file_dialog().context("Open the PNG file picker")?;
-    ensure!(
-        kind == rune::FileDialogKind::Open
-            && options.filters == [("PNG image".into(), vec!["png".into()])]
-            && rt.file_dialog_handles()
-    );
-    rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes("Screenshot.png", png)))?;
-    wait(rt, |s| {
-        s.snapshot.review.agent.as_ref().is_some_and(|frame| {
-            frame.as_ref().is_ok_and(|frame| {
-                frame
-                    .contents()
-                    .replace('\n', "")
-                    .matches("collie-image-")
-                    .count()
-                    == 2
+    let mut jpeg = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut jpeg);
+    // A 2×1 source whose EXIF orientation displays it rotated clockwise.
+    encoder.set_exif_metadata(
+        b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0".to_vec(),
+    )?;
+    encoder.encode(
+        &[200, 40, 10, 40, 80, 220],
+        2,
+        1,
+        image::ExtendedColorType::Rgb8,
+    )?;
+    for (index, (name, bytes)) in [("Screenshot.png", png), ("Photo.jpeg", jpeg)]
+        .into_iter()
+        .enumerate()
+    {
+        let time = index as f64;
+        rt.touch(3, rune::TouchPhase::Started, x, y, time);
+        rt.frame(time + 0.6);
+        rt.touch(3, rune::TouchPhase::Ended, x, y, time + 0.7);
+        rt.resolve_popup(Some("attach-image"))
+            .context("Holding the phone agent terminal should offer Attach image")?;
+        let (kind, options) = rt.file_dialog().context("Open the image picker")?;
+        ensure!(
+            kind == rune::FileDialogKind::Open
+                && rt.file_dialog_handles()
+                && options.filters
+                    == [(
+                        "PNG or JPEG image".into(),
+                        vec!["png".into(), "jpg".into(), "jpeg".into()]
+                    )]
+        );
+        rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes(name, bytes)))?;
+        wait(rt, |s| {
+            s.snapshot.review.agent.as_ref().is_some_and(|frame| {
+                frame.as_ref().is_ok_and(|frame| {
+                    frame
+                        .contents()
+                        .replace('\n', "")
+                        .matches("collie-image-")
+                        .count()
+                        == index + 2
+                })
             })
         })
-    })
-    .context("The file picker should paste into the linked agent terminal")?;
+        .with_context(|| {
+            format!("The picker should paste {name} into the linked agent terminal")
+        })?;
+    }
     screenshot(rt, &dir.join("review-phone-image-attached.png"))?;
     ensure!(
         rt.state.snapshot.selected == selected,
         "Image paste moved the Command terminal"
     );
     println!(
-        "PASS Review pastes host image paths from clipboard and the phone terminal's PNG picker"
+        "PASS Review pastes host image paths from clipboard and the phone terminal's PNG and JPEG picker"
     );
     Ok(())
 }
