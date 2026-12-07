@@ -39,6 +39,30 @@ impl Drawer {
     }
 }
 
+const DRAWER_SWIPE_EDGE: f32 = 24.0;
+
+fn drawer_swipes_available(s: &State) -> bool {
+    s.compact_drawer.is_none()
+        && !s.today.open
+        && crate::command_ui::showing_shell_workspace(s)
+        && {
+            #[cfg(collie_webview)]
+            {
+                !s.html.open()
+            }
+            #[cfg(not(collie_webview))]
+            {
+                true
+            }
+        }
+}
+
+#[cfg(target_os = "android")]
+fn clear_drawer_gesture_region(_: &mut State, tx: &mut Tx) {
+    crate::android_host::drawer_gesture_region(None);
+    tx.live_only();
+}
+
 pub fn color(source: impl theme::ColorSource) -> Color {
     rune::color::hex(source.hex()).unwrap_or(Color::WHITE)
 }
@@ -824,6 +848,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         };
         let [top, right, bottom, left] = insets;
         return col()
+            .key("android-server-setup")
+            .on_mount(clear_drawer_gesture_region)
             .w_full()
             .h_full()
             .pt(top)
@@ -924,6 +950,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::archive_retention_ui::view(s, width, height));
     #[cfg(collie_webview)]
     let view = view.children(crate::local_html::cover_watch(s));
+    #[cfg(target_os = "android")]
+    let view = view.children((!compact || !drawer_swipes_available(s)).then(|| {
+        el().key("reset-drawer-gesture-region")
+            .pin(Some(0.0), Some(0.0), None, None)
+            .size(0.0, 0.0)
+            .on_mount(clear_drawer_gesture_region)
+    }));
     if insets.iter().any(|inset| *inset > 0.0) {
         view.pt(top).pr(right).pb(bottom).pl(left)
     } else {
@@ -1322,7 +1355,7 @@ fn app(
             .w_full()
             .child(center);
         let drawer = s.compact_drawer.map(|drawer| {
-            let width = (width - 44.0).clamp(180.0, 320.0);
+            let width = (width - 44.0_f32.min(width * 0.2)).min(320.0);
             let panel = match drawer {
                 Drawer::Sessions => sidebar(width),
                 Drawer::Details => {
@@ -1336,8 +1369,7 @@ fn app(
                 .fill(color(theme::PANEL))
                 .child(
                     button("close-compact-drawer", "Close", move |s, tx| {
-                        s.compact_drawer = None;
-                        tx.focus(drawer.trigger(), true);
+                        drawer.toggle(s, tx)
                     })
                     .h(44.0)
                     .w_full(),
@@ -1350,7 +1382,7 @@ fn app(
                 .grow(1.0)
                 .h_full()
                 .fill(Color::BLACK.alpha(0.48))
-                .on_press(|s: &mut State| s.compact_drawer = None);
+                .on_press_tx(move |s: &mut State, tx| drawer.toggle(s, tx));
             let overlay =
                 row()
                     .key("compact-drawer-overlay")
@@ -1371,19 +1403,45 @@ fn app(
             .w_full()
             .min_h(0.0)
             .child(content)
-            .children(drawer)
-            .on_edge_drag(rune::SwipeEdge::Left, 24.0, |s: &mut State, drag, tx| {
-                if drag.phase == rune::Phase::Up && !drag.cancelled() && drag.dx > 48.0 {
-                    s.compact_drawer = Some(Drawer::Sessions);
-                    tx.focus_when_shown("close-compact-drawer", false);
-                }
-            })
-            .on_edge_drag(rune::SwipeEdge::Right, 24.0, |s: &mut State, drag, tx| {
-                if drag.phase == rune::Phase::Up && !drag.cancelled() && drag.dx < -48.0 {
-                    s.compact_drawer = Some(Drawer::Details);
-                    tx.focus_when_shown("close-compact-drawer", false);
-                }
-            });
+            .children(drawer);
+        let workspace = if drawer_swipes_available(s) {
+            let workspace = workspace
+                .on_edge_drag(rune::SwipeEdge::Left, DRAWER_SWIPE_EDGE, |s, drag, tx| {
+                    if drag.phase == rune::Phase::Up && !drag.cancelled() && drag.dx > 48.0 {
+                        Drawer::Sessions.toggle(s, tx);
+                    } else {
+                        tx.live_only();
+                    }
+                })
+                .on_edge_drag(rune::SwipeEdge::Right, DRAWER_SWIPE_EDGE, |s, drag, tx| {
+                    if drag.phase == rune::Phase::Up && !drag.cancelled() && drag.dx < -48.0 {
+                        Drawer::Details.toggle(s, tx);
+                    } else {
+                        tx.live_only();
+                    }
+                });
+            #[cfg(target_os = "android")]
+            let workspace = workspace.child(
+                el().key("drawer-gesture-region")
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .inert()
+                    .on_layout_tx(|s: &mut State, bounds, tx| {
+                        let scale = crate::command_ui::ui_scale::factor(s);
+                        let [x, y, w, h] = bounds.map(|dim| dim * scale);
+                        crate::android_host::drawer_gesture_region(Some([
+                            x,
+                            y,
+                            w,
+                            h,
+                            DRAWER_SWIPE_EDGE * scale,
+                        ]));
+                        tx.live_only();
+                    }),
+            );
+            workspace
+        } else {
+            workspace
+        };
         return col()
             .key("root")
             .instant_changes()

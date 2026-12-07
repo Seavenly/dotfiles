@@ -1349,6 +1349,23 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Left swipe did not open Sessions"
     );
     tap(rt, "close-compact-drawer")?;
+    rt.touch(2, rune::TouchPhase::Started, 382.0, 220.0, 0.06);
+    rt.touch(2, rune::TouchPhase::Moved, 304.0, 222.0, 0.08);
+    rt.touch(2, rune::TouchPhase::Ended, 304.0, 222.0, 0.10);
+    step(rt);
+    ensure!(
+        rt.state.compact_drawer == Some(crate::ui::Drawer::Details),
+        "Right swipe did not open Details"
+    );
+    rt.touch(3, rune::TouchPhase::Started, 8.0, 220.0, 0.12);
+    rt.touch(3, rune::TouchPhase::Moved, 85.0, 222.0, 0.14);
+    rt.touch(3, rune::TouchPhase::Ended, 85.0, 222.0, 0.16);
+    step(rt);
+    ensure!(
+        rt.state.compact_drawer == Some(crate::ui::Drawer::Details),
+        "A swipe across an open drawer should not replace it"
+    );
+    tap(rt, "close-compact-drawer")?;
     let docked_panels = (
         rt.state.command.sidebar_visible(),
         rt.state.command.inspector(),

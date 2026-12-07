@@ -3,8 +3,10 @@
 Android runs the same Collie views, Rex worker, and HQ workflows as desktop.
 A compact window uses drawers and full-width workspaces. Unfolded windows
 can show multiple panes. Hardware keyboards use the shared Collie shortcuts.
-Swipe inward from either side of the Command terminal to open its Sessions
-or Details drawer. Swipe vertically in the terminal to read its scrollback.
+On a narrow screen, swipe inward near the top of the Command terminal to
+open Sessions from the left or Details from the right. Android’s Back gesture
+is available along the rest of the edge. Swipe vertically in the terminal
+to read its scrollback.
 Tap the terminal to type directly into the active program. Use the composer
 to draft and send text together, and **Keys** for arrows, Tab, Escape, and
 Ctrl-C.

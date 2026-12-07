@@ -53,3 +53,11 @@ pub(crate) fn dispatch(method: &str, data: &str) -> jni::errors::Result<bool> {
     })?;
     Ok(result.is_some())
 }
+
+// Rune reports logical viewport bounds. The activity maps them to view pixels.
+pub(crate) fn drawer_gesture_region(bounds: Option<[f32; 5]>) {
+    let _ = dispatch(
+        "dispatchDrawerGestureRegion",
+        &serde_json::json!(bounds).to_string(),
+    );
+}

@@ -1,6 +1,7 @@
 package dev.collie.prototype
 
 import android.content.Intent
+import android.graphics.Rect
 import android.net.Uri
 import android.os.BadParcelableException
 import android.os.Build
@@ -8,7 +9,9 @@ import android.os.Bundle
 import android.os.Parcelable
 import android.view.KeyEvent
 import dev.rune.RuneActivity
+import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 class CollieActivity : RuneActivity() {
     private var web: CollieWebView? = null
@@ -127,6 +130,28 @@ class CollieActivity : RuneActivity() {
         web?.clear()
         web = null
         super.onDestroy()
+    }
+
+    fun dispatchDrawerGestureRegion(raw: String) = runOnUiThread {
+        if (isDestroyed || Build.VERSION.SDK_INT < 29) return@runOnUiThread
+        if (raw == "null") {
+            runeView.systemGestureExclusionRects = emptyList()
+            return@runOnUiThread
+        }
+        val bounds = JSONArray(raw)
+        val density = resources.displayMetrics.density
+        fun dim(index: Int) = bounds.getDouble(index).toFloat()
+        fun px(dp: Float) = (dp * density).roundToInt()
+        val left = px(dim(0)).coerceIn(0, runeView.width)
+        val right = px(dim(0) + dim(2)).coerceIn(left, runeView.width)
+        val top = px(dim(1)).coerceIn(0, runeView.height)
+        val bottom = px(dim(1) + dim(3).coerceAtMost(160f)).coerceIn(top, runeView.height)
+        val edge = px(dim(4)).coerceIn(0, (right - left) / 2)
+        runeView.systemGestureExclusionRects = if (edge > 0 && bottom > top) {
+            listOf(Rect(left, top, left + edge, bottom), Rect(right - edge, top, right, bottom))
+        } else {
+            emptyList()
+        }
     }
 
     fun cryptCollieCredential(name: String, encrypt: Boolean, bytes: ByteArray): ByteArray =
