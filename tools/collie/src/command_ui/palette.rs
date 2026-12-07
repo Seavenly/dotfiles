@@ -164,14 +164,21 @@ struct Command {
     id: &'static str,
     title: &'static str,
     terms: &'static str,
-    run: Handler,
-    appearance: Option<theme::Theme>,
+    action: Action,
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Run(Handler),
+    Theme(theme::Theme),
 }
 
 impl Command {
-    fn with_appearance(mut self, appearance: theme::Theme) -> Self {
-        self.appearance = Some(appearance);
-        self
+    fn appearance(self) -> Option<theme::Theme> {
+        match self.action {
+            Action::Theme(theme) => Some(theme),
+            Action::Run(_) => None,
+        }
     }
 }
 
@@ -182,8 +189,7 @@ fn command(id: &'static str, title: &'static str, terms: &'static str, run: Hand
         id,
         title,
         terms,
-        run,
-        appearance: None,
+        action: Action::Run(run),
     }
 }
 
@@ -196,44 +202,41 @@ fn toggle_current_pin(s: &mut State, tx: &mut Tx) {
 fn available(s: &State, visit: &Visit) -> Vec<Command> {
     let mut commands = workspace_commands(s, visit);
     use crate::theme::Theme;
-    commands.extend([
-        command(
-            "theme-moon",
-            Theme::Moon.name(),
-            "interface theme appearance colors rose pine moon default",
-            |s, tx| {
-                super::CommandView::set_interface_theme(s, Theme::Moon, tx);
-            },
-        )
-        .with_appearance(Theme::Moon),
-        command(
-            "theme-graphite",
-            Theme::Graphite.name(),
-            "interface theme appearance colors mint dark",
-            |s, tx| {
-                super::CommandView::set_interface_theme(s, Theme::Graphite, tx);
-            },
-        )
-        .with_appearance(Theme::Graphite),
-        command(
-            "theme-warm",
-            Theme::Warm.name(),
-            "interface theme appearance colors warm cream",
-            |s, tx| {
-                super::CommandView::set_interface_theme(s, Theme::Warm, tx);
-            },
-        )
-        .with_appearance(Theme::Warm),
-        command(
-            "theme-paper",
-            Theme::Paper.name(),
-            "interface theme appearance colors light ivory",
-            |s, tx| {
-                super::CommandView::set_interface_theme(s, Theme::Paper, tx);
-            },
-        )
-        .with_appearance(Theme::Paper),
-    ]);
+    commands.extend(Theme::ALL.map(|theme| {
+        let (id, terms) = match theme {
+            Theme::Moon => (
+                "theme-moon",
+                "interface theme appearance colors rose pine moon default",
+            ),
+            Theme::Graphite => (
+                "theme-graphite",
+                "interface theme appearance colors mint dark",
+            ),
+            Theme::Warm => ("theme-warm", "interface theme appearance colors warm cream"),
+            Theme::Paper => (
+                "theme-paper",
+                "interface theme appearance colors light ivory",
+            ),
+            Theme::Rex => (
+                "theme-rex",
+                "interface theme appearance colors rex superlogical dark",
+            ),
+            Theme::Moshi => (
+                "theme-moshi",
+                "interface theme appearance colors moshi green dark",
+            ),
+            Theme::Kanagawa => (
+                "theme-kanagawa",
+                "interface theme appearance colors kanagawa wave dark",
+            ),
+        };
+        Command {
+            id,
+            title: theme.name(),
+            terms,
+            action: Action::Theme(theme),
+        }
+    }));
     commands
 }
 
@@ -1017,7 +1020,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     else {
         return false;
     };
-    (command.run)(s, tx);
+    match command.action {
+        Action::Run(run) => run(s, tx),
+        Action::Theme(theme) => super::CommandView::set_interface_theme(s, theme, tx),
+    }
     true
 }
 
@@ -1175,7 +1181,7 @@ fn result(
                 .help_when_truncated(command.title)
                 .truncate(),
         )
-        .children(command.appearance.map(|appearance| {
+        .children(command.appearance().map(|appearance| {
             theme_swatches(appearance).key(format!("palette-swatches/{}", command.id))
         }))
         .children(
@@ -1257,7 +1263,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 active == Some(index),
                 shortcut(s, command.id, origin),
                 destination,
-                command.appearance == current_theme,
+                command.appearance() == current_theme,
             )
         }));
     }

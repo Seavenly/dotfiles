@@ -14,10 +14,21 @@ pub enum Theme {
     Graphite,
     Warm,
     Paper,
+    Rex,
+    Moshi,
+    Kanagawa,
 }
 
 impl Theme {
-    pub const ALL: [Self; 4] = [Self::Moon, Self::Graphite, Self::Warm, Self::Paper];
+    pub const ALL: [Self; 7] = [
+        Self::Moon,
+        Self::Graphite,
+        Self::Warm,
+        Self::Paper,
+        Self::Rex,
+        Self::Moshi,
+        Self::Kanagawa,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -25,6 +36,9 @@ impl Theme {
             Self::Graphite => "graphite",
             Self::Warm => "warm",
             Self::Paper => "paper",
+            Self::Rex => "rex",
+            Self::Moshi => "moshi",
+            Self::Kanagawa => "kanagawa",
         }
     }
 
@@ -34,6 +48,9 @@ impl Theme {
             Self::Graphite => "Graphite",
             Self::Warm => "Warm Charcoal",
             Self::Paper => "Paper",
+            Self::Rex => "Rex Dark",
+            Self::Moshi => "Moshi Dark",
+            Self::Kanagawa => "Kanagawa Wave",
         }
     }
 
@@ -91,7 +108,7 @@ impl ColorSource for Role {
 
 // Each role names one semantic position, even when two positions share a palette value.
 macro_rules! palette {
-    ($($constant:ident: $role:ident = [$moon:literal, $graphite:literal, $warm:literal, $paper:literal];)+) => {
+    ($($constant:ident: $role:ident = [$moon:literal, $graphite:literal, $warm:literal, $paper:literal, $rex:literal, $moshi:literal, $kanagawa:literal];)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Role {
             $($role,)+
@@ -107,6 +124,9 @@ macro_rules! palette {
                         Theme::Graphite => $graphite,
                         Theme::Warm => $warm,
                         Theme::Paper => $paper,
+                        Theme::Rex => $rex,
+                        Theme::Moshi => $moshi,
+                        Theme::Kanagawa => $kanagawa,
                     },)+
                 }
             }
@@ -115,44 +135,45 @@ macro_rules! palette {
 }
 
 palette! {
-    // Rosé Pine Moon, Graphite, Warm Charcoal, Paper.
-    CANVAS: Canvas = ["#1d1b2e", "#171c1e", "#211c1b", "#e8e5e1"];
-    PANEL: Panel = ["#232136", "#1c2325", "#292321", "#f7f5f1"];
-    CHROME: Chrome = ["#2a273f", "#232c2e", "#322925", "#eeece8"];
-    FIELD: Field = ["#1f1d30", "#171f21", "#241e1c", "#fffdf9"];
-    BORDER: Border = ["#393552", "#354346", "#483c36", "#d3cdd4"];
-    OPTION_HOVER: OptionHover = ["#343149", "#2b3739", "#3d312c", "#e6e2e7"];
-    SELECTED: Selected = ["#44415a", "#334648", "#4c3c36", "#ded8e2"];
-    PRIMARY: Primary = ["#514663", "#31524a", "#5d4438", "#ded2e7"];
-    PRIMARY_HOVER: PrimaryHover = ["#5e5273", "#3b6258", "#6e4e3f", "#d3c4e0"];
-    DANGER: Danger = ["#71384b", "#6e3844", "#713b43", "#f0cbd2"];
-    DANGER_HOVER: DangerHover = ["#834458", "#804453", "#84454e", "#e7bac4"];
-    ERROR_PANEL: ErrorPanel = ["#3b272e", "#35272d", "#3b2a2c", "#f4dce0"];
-    TEXT: Text = ["#e0def4", "#e6efea", "#f1e8dc", "#302b35"];
-    PROSE: Prose = ["#c9c6de", "#cbdad3", "#e2d0c3", "#4e4651"];
-    MUTED: Muted = ["#a7a3bf", "#a6b8b5", "#bda9a0", "#605865"];
-    QUIET: Quiet = ["#6e6a86", "#708b88", "#8a756b", "#817785"];
-    ACCENT: Accent = ["#ea9a97", "#91cfb9", "#eab497", "#995244"];
-    ACCENT_TEXT: AccentText = ["#efa7a3", "#9ad3bf", "#f1c3aa", "#834238"];
-    WORKING: Working = ["#f6c177", "#e6bd79", "#f0ca93", "#784d1d"];
-    BLOCKED: Blocked = ["#eb6f92", "#f38a97", "#f18f9a", "#8e3346"];
-    ERROR_TEXT: ErrorText = ["#e8a3b8", "#ffacb1", "#f5b1b6", "#842d42"];
-    DONE: Done = ["#9ccfd8", "#a4c8e3", "#a7c9b2", "#2a6267"];
-    LINK: Link = ["#c6b7ff", "#a9e6ce", "#ffcfaf", "#5e4279"];
-    PANE_EDGE: PaneEdge = ["#302c44", "#2b3537", "#3c322d", "#dedad7"];
-    PANE_FOCUS: PaneFocus = ["#8776b5", "#6f9e96", "#967865", "#796888"];
-    INFO: Info = ["#b7c9f4", "#b4d4ed", "#b6c9e8", "#435a83"];
-    PINE: Pine = ["#3e8fb0", "#66a8ab", "#75a99d", "#246374"];
-    IRIS: Iris = ["#c4a7e7", "#c0bbed", "#d1b4d7", "#714c86"];
-    HIGHLIGHT_HIGH: HighlightHigh = ["#56526e", "#516362", "#63534b", "#a69aae"];
-    SUBTLE: Subtle = ["#908caa", "#829894", "#a18d82", "#64596b"];
-    WAITING: Waiting = ["#97c5d3", "#a0c9dc", "#a7c0bb", "#43616c"];
-    DIFF_ADDED: DiffAdded = ["#203638", "#21352e", "#2c392c", "#e8f0e4"];
-    DIFF_ADDED_FOCUS: DiffAddedFocus = ["#263f40", "#2b4338", "#31452d", "#d5e8d5"];
-    DIFF_ADDED_INLINE: DiffAddedInline = ["#426f65", "#497460", "#586d4c", "#93bc9a"];
-    DIFF_REMOVED: DiffRemoved = ["#3c293f", "#37282d", "#432e32", "#f4e6e9"];
-    DIFF_REMOVED_FOCUS: DiffRemovedFocus = ["#593a54", "#573946", "#613d40", "#efdae0"];
-    DIFF_REMOVED_INLINE: DiffRemovedInline = ["#793f58", "#784b57", "#804953", "#d893a3"];
+    // Rosé Pine Moon, Graphite, Warm Charcoal, Paper, Rex, Moshi, Kanagawa.
+    // Rex and Moshi adapt their dark chrome to Collie. Kanagawa uses Wave's core hues.
+    CANVAS: Canvas = ["#1d1b2e", "#171c1e", "#211c1b", "#e8e5e1", "#181819", "#101210", "#16161d"];
+    PANEL: Panel = ["#232136", "#1c2325", "#292321", "#f7f5f1", "#222223", "#191a19", "#1f1f28"];
+    CHROME: Chrome = ["#2a273f", "#232c2e", "#322925", "#eeece8", "#2b2b2d", "#222522", "#2a2a37"];
+    FIELD: Field = ["#1f1d30", "#171f21", "#241e1c", "#fffdf9", "#1a1a1b", "#121512", "#181820"];
+    BORDER: Border = ["#393552", "#354346", "#483c36", "#d3cdd4", "#3b3b3e", "#343b34", "#414154"];
+    OPTION_HOVER: OptionHover = ["#343149", "#2b3739", "#3d312c", "#e6e2e7", "#333335", "#29302a", "#30303e"];
+    SELECTED: Selected = ["#44415a", "#334648", "#4c3c36", "#ded8e2", "#38383d", "#263928", "#35364a"];
+    PRIMARY: Primary = ["#514663", "#31524a", "#5d4438", "#ded2e7", "#3d4150", "#2c4831", "#354764"];
+    PRIMARY_HOVER: PrimaryHover = ["#5e5273", "#3b6258", "#6e4e3f", "#d3c4e0", "#4a5064", "#365539", "#415779"];
+    DANGER: Danger = ["#71384b", "#6e3844", "#713b43", "#f0cbd2", "#63353c", "#603337", "#653444"];
+    DANGER_HOVER: DangerHover = ["#834458", "#804453", "#84454e", "#e7bac4", "#754048", "#753d43", "#774052"];
+    ERROR_PANEL: ErrorPanel = ["#3b272e", "#35272d", "#3b2a2c", "#f4dce0", "#35282b", "#312424", "#34242d"];
+    TEXT: Text = ["#e0def4", "#e6efea", "#f1e8dc", "#302b35", "#f1f0ef", "#e9efe7", "#dcd7ba"];
+    PROSE: Prose = ["#c9c6de", "#cbdad3", "#e2d0c3", "#4e4651", "#cececf", "#c6d0c4", "#c8c093"];
+    MUTED: Muted = ["#a7a3bf", "#a6b8b5", "#bda9a0", "#605865", "#a9a9af", "#a0ad9e", "#a6a295"];
+    QUIET: Quiet = ["#6e6a86", "#708b88", "#8a756b", "#817785", "#86868c", "#788677", "#83808e"];
+    ACCENT: Accent = ["#ea9a97", "#91cfb9", "#eab497", "#995244", "#9daff4", "#75fb4c", "#7e9cd8"];
+    ACCENT_TEXT: AccentText = ["#efa7a3", "#9ad3bf", "#f1c3aa", "#834238", "#b2bfff", "#a5e48c", "#9cabca"];
+    WORKING: Working = ["#f6c177", "#e6bd79", "#f0ca93", "#784d1d", "#ebc278", "#e8c887", "#e6c384"];
+    BLOCKED: Blocked = ["#eb6f92", "#f38a97", "#f18f9a", "#8e3346", "#f38e93", "#ef9294", "#ff969a"];
+    ERROR_TEXT: ErrorText = ["#e8a3b8", "#ffacb1", "#f5b1b6", "#842d42", "#f4abae", "#f7a9ac", "#f4a9af"];
+    DONE: Done = ["#9ccfd8", "#a4c8e3", "#a7c9b2", "#2a6267", "#9fcab8", "#8cd7a1", "#a8c681"];
+    LINK: Link = ["#c6b7ff", "#a9e6ce", "#ffcfaf", "#5e4279", "#b1c1ff", "#9be6bd", "#a3bdf1"];
+    PANE_EDGE: PaneEdge = ["#302c44", "#2b3537", "#3c322d", "#dedad7", "#2d2d30", "#262c26", "#30303f"];
+    PANE_FOCUS: PaneFocus = ["#8776b5", "#6f9e96", "#967865", "#796888", "#788dbf", "#6ca478", "#7e9cd8"];
+    INFO: Info = ["#b7c9f4", "#b4d4ed", "#b6c9e8", "#435a83", "#b9c6ea", "#a5c8ed", "#aec5eb"];
+    PINE: Pine = ["#3e8fb0", "#66a8ab", "#75a99d", "#246374", "#82adba", "#70b7a0", "#7fb4ca"];
+    IRIS: Iris = ["#c4a7e7", "#c0bbed", "#d1b4d7", "#714c86", "#c9b7e9", "#c8b7e1", "#c0afd9"];
+    HIGHLIGHT_HIGH: HighlightHigh = ["#56526e", "#516362", "#63534b", "#a69aae", "#56565e", "#4e6450", "#54546d"];
+    SUBTLE: Subtle = ["#908caa", "#829894", "#a18d82", "#64596b", "#9b9ca5", "#92a18f", "#9a96a6"];
+    WAITING: Waiting = ["#97c5d3", "#a0c9dc", "#a7c0bb", "#43616c", "#a9c8de", "#a5cbd7", "#9dc3d7"];
+    DIFF_ADDED: DiffAdded = ["#203638", "#21352e", "#2c392c", "#e8f0e4", "#23352e", "#142b20", "#2b3328"];
+    DIFF_ADDED_FOCUS: DiffAddedFocus = ["#263f40", "#2b4338", "#31452d", "#d5e8d5", "#2b3e34", "#1b3728", "#333f30"];
+    DIFF_ADDED_INLINE: DiffAddedInline = ["#426f65", "#497460", "#586d4c", "#93bc9a", "#4a7360", "#3e7856", "#526747"];
+    DIFF_REMOVED: DiffRemoved = ["#3c293f", "#37282d", "#432e32", "#f4e6e9", "#39282c", "#352324", "#43242b"];
+    DIFF_REMOVED_FOCUS: DiffRemovedFocus = ["#593a54", "#573946", "#613d40", "#efdae0", "#493239", "#452b30", "#52313a"];
+    DIFF_REMOVED_INLINE: DiffRemovedInline = ["#793f58", "#784b57", "#804953", "#d893a3", "#79464d", "#7a4248", "#784653"];
 }
 
 pub fn secondary_text(on_selected_background: bool) -> Role {

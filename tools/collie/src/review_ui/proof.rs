@@ -1861,15 +1861,18 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.key(Key::Escape.into());
         step(rt);
         prove_theme_row(rt, &first, Theme::Moon)?;
-        change_theme(rt, "warm", Theme::Warm)?;
-        prove_theme_row(rt, &first, Theme::Warm)?;
-        screenshot(rt, &dir.join("theme-warm.png"))?;
-        change_theme(rt, "graphite", Theme::Graphite)?;
-        prove_theme_row(rt, &first, Theme::Graphite)?;
-        screenshot(rt, &dir.join("theme-graphite.png"))?;
-        change_theme(rt, "paper", Theme::Paper)?;
-        prove_theme_row(rt, &first, Theme::Paper)?;
-        screenshot(rt, &dir.join("theme-paper.png"))?;
+        for theme in [
+            Theme::Warm,
+            Theme::Graphite,
+            Theme::Rex,
+            Theme::Moshi,
+            Theme::Kanagawa,
+            Theme::Paper,
+        ] {
+            change_theme(rt, theme.key(), theme)?;
+            prove_theme_row(rt, &first, theme)?;
+            screenshot(rt, &dir.join(format!("theme-{}.png", theme.key())))?;
+        }
         prove_paper_layout(rt, &first, dir)?;
     }
     rt.key(Key::End.into());

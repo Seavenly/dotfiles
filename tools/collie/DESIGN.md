@@ -30,7 +30,7 @@ Keep Return and Escape predictable. The shared chrome, primary, and danger butto
 
 When arrow keys browse results while a search field keeps focus, expose the highlighted result and its list to assistive technology. Clear the active result when the query has no matches.
 
-Shortcuts opens with search and the key reference. Settings groups size and theme above panel hints, the optional terminal prefix, and the local journal. The Theme menu shows the saved choice and previews all four palettes. Arrow keys browse, Return applies, and Escape closes one layer at a time. Choosing a theme or closing the menu returns focus to Theme and preserves the shortcut search.
+Shortcuts opens with search and the key reference. Settings groups size and theme above panel hints, the optional terminal prefix, and the local journal. The Theme menu shows the saved choice and previews the built-in palettes. Arrow keys browse, Return applies, and Escape closes one layer at a time. Choosing a theme or closing the menu returns focus to Theme and preserves the shortcut search.
 
 Use the same quiet ellipsis for terminal, sidebar and inspector menus. Preserve the name and help of each control for keyboard and pointer discovery.
 
@@ -192,9 +192,11 @@ This runs the named proofs in disposable sessions, each with its own home folder
 
 ## Compare the built-in themes
 
-Open **Theme** in Shortcuts Settings or search for **Interface theme** in the command palette. Both show the surface, accent, and focus colors for Rosé Pine Moon, Graphite, Warm Charcoal, and Paper. Collie saves the choice in its Command profile and keeps the working context.
+Open **Theme** in Shortcuts Settings or search for **Interface theme** in the command palette. Both show the surface, accent, and focus colors for each built-in theme. Collie saves the choice in its Command profile and keeps the working context.
 
-Run the Review fixture with `COLLIE_TEST_LARGE_QUEUE=only COLLIE_TEST_INTERFACE_THEME=live` to produce `theme-moon.png`, `theme-graphite.png`, `theme-warm.png`, and `theme-paper.png`. It also checks scrolling to rows outside the initial viewport, returning to the default theme, and reopening the profile. Run `python3 scripts/design-board.py --compare-themes CAPTURES src/theme.rs REVISION OUTPUT.html` for a phone-readable comparison. The board keeps the data, viewport, and selected row constant.
+Rex Dark and Moshi Dark adapt their respective apps' dark appearances to Collie's color roles. Kanagawa Wave uses upstream Wave's ink surfaces, ivory text, and blue accents. [Rex reference](https://www.superlogical.com/videos/agents-at-work/wide.webp) · [Moshi reference](https://getmoshi.app/features/chat-view.webp) · [Kanagawa palette](https://github.com/rebelot/kanagawa.nvim/blob/master/lua/kanagawa/colors.lua)
+
+Run the Review fixture with `COLLIE_TEST_LARGE_QUEUE=only COLLIE_TEST_INTERFACE_THEME=live` to produce `theme-*.png` for each built-in palette. It also checks scrolling to rows outside the initial viewport, returning to the default theme, and reopening the profile. Run `python3 scripts/design-board.py --compare-themes CAPTURES src/theme.rs REVISION OUTPUT.html` for a phone-readable comparison. The board keeps the data, viewport, and selected row constant. The default board compares Moon, Graphite, Warm Charcoal, and Paper. Pass `--theme rex --theme moshi --theme kanagawa` to compare the three dark additions using their corresponding captures.
 
 Add the `patch-theme-*.png` captures from the Review fixture with `COLLIE_TEST_REPORT_REVIEW_LINKS=1 COLLIE_TEST_PATCH_THEME_CAPTURE=1` to show the same report-linked change in each theme. The patch keeps a narrow focus edge so the edit colors can stay soft. Syntax, line numbers, and inline changes remain readable together. Paper exercises both dark text on light surfaces and the dark terminal embedded beside a light patch.
 

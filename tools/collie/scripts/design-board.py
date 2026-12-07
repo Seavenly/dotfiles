@@ -393,15 +393,21 @@ THEMES = [
     ("graphite", "Graphite", "Blue-grey surfaces with a mint selection and focus."),
     ("warm", "Warm Charcoal", "Warm-grey surfaces with a peach selection and cream text."),
     ("paper", "Paper", "Ivory surfaces, plum focus, and soft green and rose diff lanes."),
+    ("rex", "Rex Dark", "Neutral charcoal with a cool blue focus ring."),
+    ("moshi", "Moshi Dark", "Nearly black surfaces, soft white text, and a green accent."),
+    ("kanagawa", "Kanagawa Wave", "Ink-blue surfaces with warm ivory text and muted blue highlights."),
 ]
 
 
-def render_themes(captures, theme_source, revision):
+def render_themes(captures, theme_source, revision, selected):
     choices, panels = [], []
-    show_patch = all((captures / f"patch-theme-{key}.png").is_file() for key, _, _ in THEMES)
-    show_command = all((captures / f"command-theme-{key}.png").is_file() for key, _, _ in THEMES)
-    for index, (key, title, description) in enumerate(THEMES):
-        checked = " checked" if index == 0 else ""
+    variants = [(index, key, title, description)
+                for index, (key, title, description) in enumerate(THEMES)
+                if key in selected]
+    show_patch = all((captures / f"patch-theme-{key}.png").is_file() for _, key, _, _ in variants)
+    show_command = all((captures / f"command-theme-{key}.png").is_file() for _, key, _, _ in variants)
+    for index, key, title, description in variants:
+        checked = " checked" if not choices else ""
         choices.append(f'<input class="theme-input" type="radio" name="theme" id="pick-{key}"{checked}>'
                        f'<label for="pick-{key}">{title}</label>')
         source = captures / f"theme-{key}.png"
@@ -435,7 +441,7 @@ def render_themes(captures, theme_source, revision):
     if palette_source.is_file():
         palette = picture(palette_source, "Theme choices in the command palette", "558:228:401:69")
     active_theme = ",\n".join(f"#pick-{key}:checked ~ .theme-panels #theme-{key}"
-                              for key, _, _ in THEMES)
+                              for _, key, _, _ in variants)
     return f"""<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -461,7 +467,7 @@ def render_themes(captures, theme_source, revision):
 <main>
 <header>
 <h1>Collie theme comparison</h1>
-<p>Compare the same Review in four themes. Tap a wide capture to zoom.</p>
+<p>Compare the same Review across themes. Tap a wide capture to zoom.</p>
 </header>
 <div class="theme-picker" role="group" aria-label="Theme">
 {"".join(choices)}
@@ -537,6 +543,8 @@ if __name__ == "__main__":
     modes.add_argument("--compare-themes", action="store_true")
     modes.add_argument("--compare-polish", action="store_true")
     modes.add_argument("--current", action="store_true")
+    parser.add_argument("--theme", action="append", choices=[key for key, _, _ in THEMES],
+                        help="Include a theme in the comparison. Repeat to compare several.")
     parser.add_argument("--capture-with", type=Path,
                         help="Capture the current components from a built Collie executable")
     parser.add_argument("captures", type=Path)
@@ -553,14 +561,14 @@ if __name__ == "__main__":
         if not binary.is_file() or not os.access(binary, os.X_OK):
             parser.error("--capture-with requires an executable Collie binary")
         capture_current(binary, args.captures)
-    renderer = render
+    if args.theme and not args.compare_themes:
+        parser.error("--theme requires --compare-themes")
     if args.compare_themes:
-        renderer = render_themes
-    elif args.compare_polish:
-        renderer = render_polish
-    elif args.current:
-        renderer = render_current
-    board = renderer(args.captures, args.theme_source, args.revision)
+        selected = args.theme or ["moon", "graphite", "warm", "paper"]
+        board = render_themes(args.captures, args.theme_source, args.revision, selected)
+    else:
+        renderer = render_polish if args.compare_polish else render_current if args.current else render
+        board = renderer(args.captures, args.theme_source, args.revision)
     if len(board.encode()) >= 512_000:
         parser.error("The inline board must be under 512 KB")
     args.output.write_text(board, encoding="utf-8")

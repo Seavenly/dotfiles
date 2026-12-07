@@ -9439,10 +9439,9 @@ fn prove_interface_size(rt: &mut Runtime<State>, dir: &Path, visit: &str) -> Res
         focused(rt, &initial_option),
         "The theme chooser should focus the saved theme"
     );
-    visible_controls(
-        rt,
-        &["shortcut-theme-menu", &initial_option, &alternate_option],
-    )?;
+    for theme in themes {
+        visible_controls(rt, &[&format!("shortcut-theme/{}", theme.key())])?;
+    }
     rt.pointer_move(0.0, 0.0);
     step(rt);
     screenshot(rt, &dir.join("shortcuts-theme-125.png"))?;
@@ -9459,13 +9458,23 @@ fn prove_interface_size(rt: &mut Runtime<State>, dir: &Path, visit: &str) -> Res
         "Escape should return to Theme without changing the profile"
     );
     return_on(rt, "shortcut-theme")?;
-    rt.key(Key::Down.into());
-    step(rt);
+    let kanagawa = "shortcut-theme/kanagawa";
+    for _ in 0..themes.len() {
+        if focused(rt, kanagawa) {
+            break;
+        }
+        rt.key(Key::Down.into());
+        step(rt);
+    }
+    ensure!(
+        focused(rt, kanagawa),
+        "Arrow keys should reach Kanagawa Wave"
+    );
     rt.key(Key::Enter.into());
     step(rt);
     ensure!(
         focused(rt, "shortcut-theme")
-            && rt.state.command.interface_theme() == alternate
+            && rt.state.command.interface_theme() == crate::theme::Theme::Kanagawa
             && rt.state.snapshot.selected.as_ref() == Some(&target),
         "Return should apply the theme and keep the same Settings and terminal"
     );
@@ -10389,7 +10398,7 @@ fn prove_terminal_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     screenshot(rt, &dir.join("terminal-program-background.png"))?;
     let epoch = rt.state.snapshot.connection_epoch;
     let target = rt.state.snapshot.selected.clone();
-    for appearance in [crate::theme::Theme::Graphite, crate::theme::Theme::Paper] {
+    for appearance in crate::theme::Theme::ALL {
         rt.key(palette_chord());
         step(rt);
         rt.paste(format!("interface theme {}", appearance.key()));
