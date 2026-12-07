@@ -18,6 +18,7 @@ use tokio::sync::oneshot;
 pub(crate) mod clipboard_image;
 mod context_menu;
 pub(crate) mod cursor;
+pub(crate) mod font_zoom;
 mod grid_rows;
 pub(crate) mod ime;
 pub(crate) mod link_hover;
@@ -143,15 +144,7 @@ pub(crate) fn font_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         (i16::from(current) + delta).clamp(i16::from(MIN_FONT_SIZE), i16::from(MAX_FONT_SIZE)) as u8
     };
     if requested != current && !tx.key_repeat() {
-        crate::command_ui::CommandView::save_terminal_font_size(s, requested);
-        s.scroll_points = 0.0;
-        if let Some((width, height)) = s.terminal_bounds {
-            let cells = CellSize::for_font(requested);
-            s.terminal_size = cells.fit(width, height, PADDING);
-            s.fit_terminal(tx);
-        }
-        reveal_cursor(s, tx);
-        crate::command_ui::navigation::set_feedback(s, format!("Terminal text {requested} pt"), tx);
+        font_zoom::apply(s, requested, tx);
     }
     true
 }
@@ -191,7 +184,7 @@ fn terminal_color(c: RgbColor) -> Color {
 }
 
 pub fn view(s: &State) -> El {
-    let size = s.command.terminal_font_size();
+    let size = font_zoom::size(s, Surface::Command);
     let cells = CellSize::for_font(size);
     let mut surface = col()
         .key("terminal")
@@ -210,8 +203,9 @@ pub fn view(s: &State) -> El {
         .on_press_tx(focus)
         .on_secondary_press(|s, press, tx| context_menu::open(s, press, None, tx))
         .on_key(key)
-        .on_layout_tx(move |s: &mut State, [_, _, w, h], tx| {
+        .on_layout_tx(|s: &mut State, [_, _, w, h], tx| {
             s.terminal_bounds = Some((w, h));
+            let cells = CellSize::for_font(s.command.terminal_font_size());
             s.terminal_size = cells.fit(w, h, PADDING);
             if !s.fit_terminal(tx) {
                 tx.live_only();
@@ -222,6 +216,8 @@ pub fn view(s: &State) -> El {
         surface = surface.focus_return("terminal");
     }
     if let Some(frame) = &s.snapshot.frame {
+        surface =
+            surface.on_magnify(|s, event, tx| font_zoom::magnify(s, Surface::Command, event, tx));
         let highlight = search::highlight(s);
         let painted_cursor = cursor::visible(s, Surface::Command, frame.cursor);
         let mut content = grid(
@@ -799,7 +795,10 @@ fn preview_window(
     window: std::ops::Range<usize>,
     interactive: Option<ReviewTerminal>,
 ) -> El {
-    let size = s.command.terminal_font_size();
+    let size = interactive.map_or_else(
+        || s.command.terminal_font_size(),
+        |kind| font_zoom::size(s, Surface::Review(kind)),
+    );
     let cells = CellSize::for_font(size);
     let highlight = interactive.and_then(|kind| search::preview_highlight(s, kind));
     let match_anchor = highlight.zip(interactive).map(|(found, kind)| {
@@ -958,6 +957,9 @@ pub fn tuicr(s: &State, frame: &TerminalFrame) -> El {
         .role("terminal")
         .label("tuicr terminal")
         .focusable(true)
+        .on_magnify(|s, event, tx| {
+            font_zoom::magnify(s, Surface::Review(ReviewTerminal::Tuicr), event, tx)
+        })
         .on_layout_tx(|s: &mut State, [_, _, w, h], tx| {
             let size =
                 CellSize::for_font(s.command.terminal_font_size()).fit(w, h, PREVIEW_PADDING);
@@ -1009,6 +1011,9 @@ pub fn review_agent(s: &State, frame: &TerminalFrame) -> El {
         .role("terminal")
         .label("Linked agent terminal")
         .focusable(true)
+        .on_magnify(|s, event, tx| {
+            font_zoom::magnify(s, Surface::Review(ReviewTerminal::Agent), event, tx)
+        })
         .on_layout_tx(|s: &mut State, [_, _, w, h], tx| {
             let size =
                 CellSize::for_font(s.command.terminal_font_size()).fit(w, h, PREVIEW_PADDING);

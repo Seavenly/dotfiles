@@ -8,6 +8,8 @@ open Sessions from the left or Details from the right. Android’s Back gesture
 is available along the rest of the edge. Swipe vertically in the terminal
 to read its scrollback. Android Back returns through the current workspace.
 Escape from a hardware keyboard or the **Keys** menu still goes to the terminal.
+Pinch with two fingers to resize terminal text in Command, Today, or Review.
+Collie applies the new terminal dimensions when you lift your fingers.
 Tap the terminal to type directly into the active program. Use the composer
 to draft and send text together, and **Keys** for arrows, Tab, Escape, and
 Ctrl-C.

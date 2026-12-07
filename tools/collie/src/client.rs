@@ -135,6 +135,7 @@ pub struct State {
     follow_terminal_cursor: bool,
     terminal_copy: Option<terminal::CopyRequest>,
     terminal_drag: Option<terminal::DragVisit>,
+    terminal_font_pinch: Option<terminal::font_zoom::Pinch>,
     link_hover: terminal::link_hover::LinkHover,
     terminal_search: terminal::search::Bar,
     terminal_ime: terminal::ime::Composition,
@@ -1599,6 +1600,7 @@ fn init() -> State {
         follow_terminal_cursor: true,
         terminal_copy: None,
         terminal_drag: None,
+        terminal_font_pinch: None,
         link_hover: Default::default(),
         terminal_search: terminal::search::Bar::default(),
         terminal_ime: terminal::ime::Composition::default(),
@@ -2138,6 +2140,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     command_ui::navigation::observe(s);
     changed |= journal::poll(s, tx);
     changed |= terminal::ime::poll(s, tx);
+    changed |= terminal::font_zoom::cancel_hidden(s);
     changed |= s.poll_review_previews(tx, changed);
     changed |= s.poll_review_agent_size(tx);
     changed |= s.poll_review_tuicr_size(tx);

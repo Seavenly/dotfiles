@@ -1366,6 +1366,38 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "A swipe across an open drawer should not replace it"
     );
     tap(rt, "close-compact-drawer")?;
+    let original_font = rt.state.command.terminal_font_size();
+    let original_grid = rt.state.terminal_size;
+    let original_width = rt
+        .elements()
+        .iter()
+        .find(|node| node.key.as_deref() == Some("terminal-grid"))
+        .context("Command grid before pinch")?
+        .rect[2];
+    rt.touch(4, rune::TouchPhase::Started, 110.0, 240.0, 0.20);
+    rt.touch(5, rune::TouchPhase::Started, 170.0, 240.0, 0.21);
+    rt.touch(5, rune::TouchPhase::Moved, 225.0, 240.0, 0.23);
+    step(rt);
+    ensure!(
+        rt.state.command.terminal_font_size() == original_font
+            && rt.state.terminal_size == original_grid,
+        "Pinching should keep the saved font and PTY dimensions steady until release"
+    );
+    ensure!(
+        rt.elements().iter().any(|node| {
+            node.key.as_deref() == Some("terminal-grid") && node.rect[2] > original_width
+        }),
+        "Terminal text should preview at the pinched size before release"
+    );
+    rt.touch(5, rune::TouchPhase::Ended, 225.0, 240.0, 0.26);
+    rt.touch(4, rune::TouchPhase::Ended, 110.0, 240.0, 0.28);
+    step(rt);
+    ensure!(
+        rt.state.command.terminal_font_size() > original_font && rt.state.compact_drawer.is_none(),
+        "A two-finger spread on Command should enlarge terminal text without opening a drawer"
+    );
+    screenshot(rt, &dir.join("command-phone-pinched-text.png"))?;
+    rt.update(|s, _| crate::command_ui::CommandView::save_terminal_font_size(s, original_font));
     let docked_panels = (
         rt.state.command.sidebar_visible(),
         rt.state.command.inspector(),
