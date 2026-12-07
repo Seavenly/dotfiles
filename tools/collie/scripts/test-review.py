@@ -1028,7 +1028,10 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                       f"echo {provider.upper()}_REVIEW_AGENT; stty -echo; exec /bin/cat")
         if route_pressure:
             script = f"echo {provider.upper()}_REVIEW_AGENT; stty raw -echo; exec /bin/cat"
-        if os.environ.get("COLLIE_TEST_REPORT_REVIEW_LINKS") or os.environ.get("COLLIE_TEST_REVIEW_QUESTION_OWNER"):
+        if any(os.environ.get(mode) for mode in (
+            "COLLIE_TEST_REPORT_REVIEW_LINKS", "COLLIE_TEST_REVIEW_QUESTION_OWNER",
+            "COLLIE_TEST_REVIEW_COMPACT",
+        )):
             script = f"echo {provider.upper()}_REVIEW_AGENT; stty -echo; exec /bin/cat"
         if scrollbar or review_cursor:
             history = f'printf "{provider} history %03d\\n" "$i";'
@@ -1729,9 +1732,11 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         run_review_alerts(root, binary, artifacts, proof_env, request, restart_service)
         return
     soak = int(proof_env.get("COLLIE_REVIEW_SOAK_SECONDS", "0"))
-    subprocess.run([str(binary), "--proof", str(artifacts)], env=proof_env, check=True,
-                   timeout=85 + soak)
-    if fullscreen or os.environ.get("COLLIE_TEST_REVIEW_COMPACT"):
+    compact = os.environ.get("COLLIE_TEST_REVIEW_COMPACT")
+    profile = ["--profile", "compact-review-fixture"] if compact else []
+    subprocess.run([str(binary), *profile, "--proof", str(artifacts)], env=proof_env,
+                   check=True, timeout=85 + soak)
+    if fullscreen or compact:
         return
     assert Path((root / "tuicr-cwd-2").read_text()).resolve() == (work / "src").resolve()
     assert Path((root / "tuicr-cwd-7").read_text()).resolve() == canonical.resolve()

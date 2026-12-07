@@ -1579,7 +1579,11 @@ pub(crate) fn poll_preparation(s: &mut State, tx: &mut Tx) -> bool {
     match destination {
         PasteDestination::Review(route) => {
             s.review.agent_follow_cursor = true;
-            tx.focus_when_shown(agent::input_key(&route), false);
+            if s.compact_layout {
+                s.focus_review_agent(tx);
+            } else {
+                tx.focus_when_shown(agent::input_key(&route), false);
+            }
             crate::command_ui::navigation::set_review_handoff(s, route, tx);
         }
         #[cfg(collie_webview)]
@@ -1899,7 +1903,9 @@ fn open_conversation(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
     }
     show_source(s, anchor, tx);
     SourcePosition::close_panel(s, position);
-    if let Some(route) = s.review_agent_route() {
+    if !s.compact_layout
+        && let Some(route) = s.review_agent_route()
+    {
         tx.focus_when_shown(agent::input_key(route), true);
     } else {
         s.focus_review_agent(tx);

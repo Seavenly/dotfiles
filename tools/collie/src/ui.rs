@@ -1493,16 +1493,63 @@ fn terminal_draft(s: &mut State, review: bool) -> &mut rune::TextEdit {
 }
 
 pub(crate) fn compact_composer(s: &State, review: bool) -> El {
+    use crate::command_ui::navigation;
+
     let draft = if review {
         &s.compact_review_composer
     } else {
         &s.compact_composer
     };
+    let question_ready = move |s: &State| {
+        if review {
+            navigation::review_handoff_pending(s)
+        } else {
+            navigation::command_handoff_pending(s)
+        }
+    };
     let submit = move |s: &mut State, tx: &mut Tx| {
+        if question_ready(s) {
+            if crate::terminal::compact_input(
+                s,
+                review,
+                tx,
+                collie::worker::TerminalInput::Submit(String::new()),
+            ) {
+                if review {
+                    navigation::clear_review_handoff(s);
+                } else {
+                    navigation::clear_command_handoff(s);
+                }
+            }
+            return;
+        }
         let input = collie::worker::TerminalInput::Submit(terminal_draft(s, review).text.clone());
         if crate::terminal::compact_input(s, review, tx, input) {
             *terminal_draft(s, review) = rune::TextEdit::new("");
         }
+    };
+    let ready = question_ready(s);
+    let entry = if ready {
+        label("Question ready in terminal")
+            .key("compact-question-ready")
+            .grow(1.0)
+            .min_w(0.0)
+            .truncate()
+    } else {
+        text_input(draft, font(15.0, 450.0))
+            .key("compact-terminal-input")
+            .label("Terminal input")
+            .placeholder("Terminal input", color(theme::MUTED))
+            .single_line()
+            .grow(1.0)
+            .min_w(0.0)
+            .h(42.0)
+            .px(10.0)
+            .radius(6.0)
+            .fill(color(theme::FIELD))
+            .color(color(theme::TEXT))
+            .on_edit(move |s: &mut State| terminal_draft(s, review))
+            .on_submit(submit)
     };
     let input = row()
         .key("compact-composer")
@@ -1511,29 +1558,21 @@ pub(crate) fn compact_composer(s: &State, review: bool) -> El {
         .gap(6.0)
         .px(6.0)
         .items_center()
-        .child(
-            text_input(draft, font(15.0, 450.0))
-                .key("compact-terminal-input")
-                .label("Terminal input")
-                .placeholder("Terminal input", color(theme::MUTED))
-                .single_line()
-                .grow(1.0)
-                .min_w(0.0)
-                .h(42.0)
-                .px(10.0)
-                .radius(6.0)
-                .fill(color(theme::FIELD))
-                .color(color(theme::TEXT))
-                .on_edit(move |s: &mut State| terminal_draft(s, review))
-                .on_submit(submit),
-        )
+        .child(entry)
         .child(
             button("compact-terminal-keys", "Keys", |s, _| {
                 s.compact_terminal_keys = !s.compact_terminal_keys;
             })
             .h(44.0),
         )
-        .child(button("compact-terminal-send", "Send", submit).h(44.0));
+        .child(
+            button(
+                "compact-terminal-send",
+                if ready { "Send question" } else { "Send" },
+                submit,
+            )
+            .h(44.0),
+        );
     let keys = s.compact_terminal_keys.then(|| {
         [
             ("Esc", "escape", Key::Escape),

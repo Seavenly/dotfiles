@@ -10106,6 +10106,71 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         screenshot(rt, &dir.join("review-phone-diff.png"))?;
         ensure!(rt.find("diff-options").is_some());
         ensure!(rt.find("review-list").is_none());
+        wait(rt, |s| s.review_agent_route().is_some())?;
+        let composer_draft = "A separate unsent draft";
+        rt.update(|s, _| s.compact_review_composer = rune::TextEdit::new(composer_draft));
+        let route = rt
+            .state
+            .review_agent_route()
+            .context("Linked agent")?
+            .clone();
+        let line = rt
+            .elements()
+            .into_iter()
+            .find(|node| {
+                node.key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("diff-new-line/"))
+                    && node.visible[2] >= node.rect[2] - 1.0
+                    && node.visible[3] >= node.rect[3] - 1.0
+            })
+            .context("Visible new-side patch line")?;
+        let [x, y, width, height] = line.rect;
+        let (x, y) = (x + width / 2.0, y + height / 2.0);
+        rt.touch(7, rune::TouchPhase::Started, x, y, 0.0);
+        rt.frame(0.6);
+        rt.touch(7, rune::TouchPhase::Ended, x, y, 0.7);
+        rt.resolve_popup(Some("ask"))
+            .context("Hold a line to ask its agent")?;
+        step(rt);
+        ensure!(rt.find("review-draft-input").is_some());
+        let question = "Can you explain this line?";
+        rt.paste(question);
+        screenshot(rt, &dir.join("review-phone-line-question.png"))?;
+        tap(rt, "review-question-prepare")?;
+        let prepared = wait(rt, |s| {
+            crate::command_ui::navigation::review_handoff_pending(s)
+        });
+        if let Err(error) = prepared {
+            screenshot(rt, &dir.join("review-phone-question-handoff-failed.png"))?;
+            return Err(error).context("Wait for Rex to acknowledge the phone review paste");
+        }
+        ensure!(
+            rt.state.compact_review_pane == super::CompactPane::Agent
+                && rt.state.review_agent_route() == Some(&route)
+                && crate::proof::focused(rt, &super::agent::input_key(&route))
+                && rt.find("review-agent-handoff-ready").is_some()
+                && rt.find("compact-question-ready").is_some(),
+            "A prepared phone review question should reveal and focus its exact linked terminal"
+        );
+        screenshot(rt, &dir.join("review-phone-question-ready.png"))?;
+        ensure!(
+            !preview_contains(&rt.state.snapshot.review.agent, question),
+            "Preparing should leave the question unsent"
+        );
+        let (x, y) = rt
+            .find("compact-terminal-send")
+            .context("Send question button")?;
+        rt.touch(8, rune::TouchPhase::Started, x, y, 1.0);
+        rt.touch(8, rune::TouchPhase::Ended, x, y, 1.1);
+        wait(rt, |s| preview_contains(&s.snapshot.review.agent, question))
+            .context("Send should submit the prepared question to the active agent")?;
+        ensure!(
+            !crate::command_ui::navigation::review_handoff_pending(&rt.state)
+                && rt.state.compact_review_composer.text == composer_draft
+                && !preview_contains(&rt.state.snapshot.review.agent, composer_draft),
+            "Send should dismiss the cue and preserve any separate composer draft"
+        );
         tap(rt, "compact-review-agent")?;
         wait(rt, |s| s.review_agent_route().is_some())?;
         screenshot(rt, &dir.join("review-phone-agent.png"))?;
@@ -10117,7 +10182,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         step(rt);
         ensure!(rt.state.compact_review_pane == super::CompactPane::Agent);
         println!(
-            "PASS compact Review preserves keyboard queue navigation, opens the patch and focuses its linked terminal"
+            "PASS compact Review supports keyboard navigation and long-press questions that open the linked agent and await Send"
         );
         return Ok(());
     }
