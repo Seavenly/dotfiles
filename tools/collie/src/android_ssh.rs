@@ -68,27 +68,24 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_setPrivateDirect
 
 #[cfg(target_os = "android")]
 fn load_android_key() -> Result<PrivateKey> {
-    use std::{fs, io::Write};
-
     let directory = private_directory().context("Missing Android private storage")?;
-    let path = directory.join("rex-ssh-key");
-    match fs::read_to_string(&path) {
-        Ok(encoded) => return Ok(russh::keys::decode_secret_key(&encoded, None)?),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
+    let file = crate::android_credentials::Credential::new(directory, "rex-ssh-key");
+    let decode = |bytes: &[u8]| {
+        Ok(russh::keys::decode_secret_key(
+            std::str::from_utf8(bytes)?,
+            None,
+        )?)
+    };
+    if let Some(key) = file.load(decode)? {
+        return Ok(key);
     }
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
     let encoded = key.to_openssh(russh::keys::ssh_key::LineEnding::LF)?;
-    // Write and sync a private temporary file so an interrupted startup can retry.
-    let mut file = tempfile::NamedTempFile::new_in(directory)?;
-    file.write_all(encoded.as_bytes())?;
-    file.as_file().sync_all()?;
-    match file.persist_noclobber(&path) {
-        Ok(_) => Ok(key),
-        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(
-            russh::keys::decode_secret_key(&fs::read_to_string(path)?, None)?,
-        ),
-        Err(error) => Err(error.error.into()),
+    if file.create(encoded.as_bytes())? {
+        Ok(key)
+    } else {
+        file.load(decode)?
+            .context("The phone's SSH key disappeared")
     }
 }
 

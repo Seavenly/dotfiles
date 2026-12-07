@@ -129,6 +129,9 @@ class CollieActivity : RuneActivity() {
         super.onDestroy()
     }
 
+    fun cryptCollieCredential(name: String, encrypt: Boolean, bytes: ByteArray): ByteArray =
+        CollieCredentialCrypto.crypt(name, encrypt, bytes)
+
     private external fun setPrivateDirectory(path: String)
     private external fun detachCollieHost()
     private external fun onCollieWebEvent(event: String)

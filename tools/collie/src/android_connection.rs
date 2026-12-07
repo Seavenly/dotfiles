@@ -1,13 +1,13 @@
 //! Android connection setup for the shared Collie client.
 use crate::{
     Snapshot, State, Worker,
+    android_credentials::Credential,
     android_ssh::{HqForward, Identity, SshProfile, private_directory},
     theme,
     ui::{button, color, font, primary_button},
 };
 use anyhow::{Context, Result, ensure};
 use rune::{El, ScrollSpec, TextEdit, Waker, col, row, text, text_input};
-use std::{fs, path::PathBuf};
 
 pub(crate) struct ConnectionView {
     pub editing: bool,
@@ -59,28 +59,18 @@ impl Default for ConnectionView {
     }
 }
 
-fn profile_path() -> Result<PathBuf> {
-    Ok(private_directory()
-        .context("Android did not supply Collie's private storage")?
-        .join("rex-server.json"))
+fn profile_file() -> Result<Credential<'static>> {
+    let directory =
+        private_directory().context("Android did not supply Collie's private storage")?;
+    Ok(Credential::new(directory, "rex-server.json"))
 }
 
 fn load_profile() -> Result<Option<ServerProfile>> {
-    match fs::read(profile_path()?) {
-        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
-    }
+    profile_file()?.load(|bytes| Ok(serde_json::from_slice(bytes)?))
 }
 
 fn save_profile(profile: &ServerProfile) -> Result<()> {
-    let path = profile_path()?;
-    let mut file =
-        tempfile::NamedTempFile::new_in(path.parent().context("Missing profile folder")?)?;
-    serde_json::to_writer(&mut file, profile)?;
-    file.as_file().sync_all()?;
-    file.persist(path)?;
-    Ok(())
+    profile_file()?.save(&serde_json::to_vec(profile)?)
 }
 
 pub(crate) fn setup(s: &mut State, wake: Waker) {
@@ -176,6 +166,10 @@ fn start(s: &mut State, profile: ServerProfile, restore: bool) -> Result<()> {
 fn connect(s: &mut State) {
     let result = (|| -> Result<()> {
         let form = &s.android;
+        ensure!(
+            form.identity.is_some(),
+            "The phone’s SSH key is unavailable. Reopen Collie to retry loading it."
+        );
         let rex = SshProfile {
             host: form.host.text.trim().to_owned(),
             port: form

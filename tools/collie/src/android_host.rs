@@ -30,17 +30,26 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_detachCollieHost
     }
 }
 
-pub(crate) fn dispatch(method: &str, data: &str) -> jni::errors::Result<bool> {
+pub(crate) fn with_activity<T>(
+    f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> jni::errors::Result<T>,
+) -> jni::errors::Result<Option<T>> {
     let Some((vm, activity)) = ACTIVITY.lock().unwrap().clone() else {
-        return Ok(false);
+        return Ok(None);
     };
     let mut env = vm.attach_current_thread()?;
-    let input = JObject::from(env.new_string(data)?);
-    env.call_method(
-        activity.as_obj(),
-        method,
-        "(Ljava/lang/String;)V",
-        &[JValue::Object(&input)],
-    )?;
-    Ok(true)
+    f(&mut env, activity.as_obj()).map(Some)
+}
+
+pub(crate) fn dispatch(method: &str, data: &str) -> jni::errors::Result<bool> {
+    let result = with_activity(|env, activity| {
+        let input = JObject::from(env.new_string(data)?);
+        env.call_method(
+            activity,
+            method,
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&input)],
+        )?;
+        Ok(())
+    })?;
+    Ok(result.is_some())
 }
