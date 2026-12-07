@@ -232,10 +232,18 @@ pub fn view(s: &State) -> El {
         .h_full();
         let active_visit = TerminalVisit::capture(s, frame.target.clone());
         let touch_visit = active_visit.clone();
+        #[cfg(collie_webview)]
+        let press_target = routes::RoutedTerminal::Main(active_visit.clone());
         let mut canvas = col()
             .w(frame.columns as f32 * cells.width)
             .h(frame.height() as f32 * cells.height)
-            .on_press_tx(focus)
+            .on_press_tx(move |s, tx| {
+                #[cfg(collie_webview)]
+                if link_hover::open_touch_report(s, &press_target, cells, 0, tx) {
+                    return;
+                }
+                focus(s, tx);
+            })
             .on_secondary_press_local({
                 let frame = frame.clone();
                 move |s: &mut State, event, tx| {
@@ -895,6 +903,15 @@ fn preview_window(
                 let y = (event.y / cells.height).floor() as usize + first_row;
                 context_menu::review(s, event.window(), &grid_visit, Some((x, y)), tx);
             });
+            #[cfg(collie_webview)]
+            {
+                let press_target = routes::RoutedTerminal::Review(visit.clone());
+                content = content.on_press_tx(move |s, tx| {
+                    if !link_hover::open_touch_report(s, &press_target, cells, first_row, tx) {
+                        tx.live_only();
+                    }
+                });
+            }
             viewport = viewport.on_secondary_press(move |s, press, tx| {
                 context_menu::review(s, press, &visit, None, tx);
             });
