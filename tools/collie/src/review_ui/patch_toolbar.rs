@@ -119,23 +119,35 @@ pub(crate) fn go_to_file(s: &mut State, tx: &mut Tx) {
     }
 }
 
+pub(super) fn reveal_patch(s: &mut State, _tx: &mut Tx) -> bool {
+    #[cfg(collie_webview)]
+    if s.show_review_diff(_tx) {
+        return true;
+    }
+    let revealed = s.compact_layout && s.compact_review_pane != super::CompactPane::Detail;
+    if revealed {
+        s.compact_review_pane = super::CompactPane::Detail;
+    }
+    revealed
+}
+
 pub(crate) fn find_in_patch(s: &mut State, tx: &mut Tx) {
-    if navigation_available(s) {
-        #[cfg(target_os = "macos")]
-        let returned_to_patch = s.show_review_diff(tx);
-        #[cfg(not(target_os = "macos"))]
-        let returned_to_patch = false;
-        let origin = if s.review.patch_options_open {
-            Some(options_origin(&s.review))
-        } else {
-            (tx.focused() == Some(OPTIONS)).then_some(OPTIONS)
-        };
-        s.review.patch_options_open = false;
-        if s.review.finder.open && !returned_to_patch {
-            s.review.close_find(tx, false);
-        } else {
-            s.review.open_find(tx, origin);
-        }
+    if !navigation_available(s) {
+        return;
+    }
+    let revealed = reveal_patch(s, tx);
+    let origin = if revealed {
+        None
+    } else if s.review.patch_options_open {
+        Some(options_origin(&s.review))
+    } else {
+        (tx.focused() == Some(OPTIONS)).then_some(OPTIONS)
+    };
+    s.review.patch_options_open = false;
+    if s.review.finder.open && !revealed {
+        s.review.close_find(tx, false);
+    } else {
+        s.review.open_find(tx, origin);
     }
 }
 

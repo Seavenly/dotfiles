@@ -10291,6 +10291,47 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         })
         .context("Copy the exact linked agent selection")?;
         ensure!(rt.find("terminal-touch-selection").is_none());
+
+        rt.key(crate::proof::palette_chord());
+        step(rt);
+        rt.paste("Find in patch");
+        step(rt);
+        tap(rt, "palette-command/review-find-patch")?;
+        wait(rt, |s| s.review.finder.open).with_context(|| {
+            format!(
+                "Find in patch did not open (compact={}, palette={}, agent={})",
+                rt.state.compact_layout,
+                rt.find("palette-query").is_some(),
+                rt.state.compact_review_pane == super::CompactPane::Agent
+            )
+        })?;
+        ensure!(
+            rt.state.compact_review_pane == super::CompactPane::Detail
+                && rt.find("diff-find-input").is_some()
+                && crate::proof::focused(rt, "diff-find-input"),
+            "Find in patch should reveal and focus the compact patch (compact={}, detail={}, input={}, focused={})",
+            rt.state.compact_layout,
+            rt.state.compact_review_pane == super::CompactPane::Detail,
+            rt.find("diff-find-input").is_some(),
+            crate::proof::focused(rt, "diff-find-input")
+        );
+        screenshot(rt, &dir.join("review-phone-find-from-agent.png"))?;
+        rt.key(Key::Escape.into());
+        step(rt);
+        tap(rt, "compact-review-agent")?;
+        rt.key(crate::proof::palette_chord());
+        step(rt);
+        rt.paste("Go to file");
+        step(rt);
+        tap(rt, "palette-command/review-go-file")?;
+        wait(rt, |s| crate::review_ui::files::open(s))?;
+        ensure!(
+            rt.state.compact_review_pane == super::CompactPane::Detail
+                && rt.find("diff-file-query").is_some(),
+            "Go to file should reveal the compact patch behind its picker"
+        );
+        rt.key(Key::Escape.into());
+        step(rt);
         tap(rt, "compact-review-detail")?;
         let selection = rt
             .state

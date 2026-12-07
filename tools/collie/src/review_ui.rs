@@ -2039,6 +2039,7 @@ impl State {
             return false;
         }
         self.take_active_menu_trigger();
+        self.compact_review_pane = CompactPane::Detail;
         self.review.draft_report_id = Some(report.id);
         self.review.report_patch_position =
             reading_position::ReportPatchPosition::capture(&self.review);
@@ -2088,6 +2089,7 @@ impl State {
             tx.focus_when_shown("terminal", tx.by_keys());
             return true;
         }
+        self.compact_review_pane = CompactPane::Detail;
         self.html.park_report(&binding);
         if self.html.in_review() {
             self.html.hide();

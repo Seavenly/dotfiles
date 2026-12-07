@@ -110,8 +110,7 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) -> bool {
     if s.review.file_picker.is_some() {
         close(s, tx);
     } else {
-        #[cfg(target_os = "macos")]
-        s.show_review_diff(tx);
+        let revealed = super::patch_toolbar::reveal_patch(s, tx);
         let scope = if s.review.scoped_report_files().is_some_and(|group| {
             s.review.is_local_diff() || !group.indices.is_empty() || group.paths.len() > 1
         }) {
@@ -119,16 +118,18 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) -> bool {
         } else {
             Scope::Files
         };
-        show(s, tx, scope);
+        show(s, tx, scope, revealed);
     }
     true
 }
 
-fn show(s: &mut State, tx: &mut Tx, scope: Scope) {
+fn show(s: &mut State, tx: &mut Tx, scope: Scope, return_to_patch: bool) {
     let review = &mut s.review;
     let current = scope.current(review);
     let return_focus = if let Some(picker) = review.file_picker.take() {
         picker.return_focus
+    } else if return_to_patch {
+        None
     } else {
         tx.focused().map(|key| {
             let key = if key == "diff-file-picker" {
@@ -166,7 +167,7 @@ fn scope_tab(scope: Scope, active: Scope) -> El {
             .as_ref()
             .is_some_and(|picker| picker.scope != scope)
         {
-            show(s, tx, scope);
+            show(s, tx, scope, false);
         }
     })
     .role("tab")

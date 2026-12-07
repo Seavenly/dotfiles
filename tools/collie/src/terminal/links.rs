@@ -54,10 +54,17 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     let Some(visit) = tx.focused().and_then(|focus| Visit::capture(s, focus)) else {
         return;
     };
-    #[cfg(target_os = "macos")]
-    if visit.link.is_local() && context_menu::can_preview(s, &visit.terminal) {
-        context_menu::open_in_collie(s, &visit.terminal, &visit.link, tx);
-        return;
+    #[cfg(collie_webview)]
+    {
+        let preview = if cfg!(target_os = "android") {
+            visit.link.report_id().is_some()
+        } else {
+            visit.link.is_local()
+        };
+        if preview && context_menu::can_preview(s, &visit.terminal) {
+            context_menu::open_in_collie(s, &visit.terminal, &visit.link, tx);
+            return;
+        }
     }
     if visit.link.opens_outside()
         && let Err(error) = open_outside(&visit.link, tx)

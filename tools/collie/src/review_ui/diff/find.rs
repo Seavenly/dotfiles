@@ -284,7 +284,7 @@ impl ReviewState {
     ) {
         self.finder.open = true;
         self.finder.return_focus = return_focus;
-        tx.focus(FIND, false);
+        tx.focus_when_shown(FIND, false);
     }
 
     pub(in crate::review_ui) fn close_find(&mut self, tx: &mut Tx, restore_origin: bool) {
@@ -539,7 +539,8 @@ pub(crate) fn focus_find(s: &mut State, tx: &mut Tx) -> bool {
     if !s.review.open || !matches!(s.review.detail, Detail::Diff(_)) {
         return false;
     }
-    if !s.review.finder.open {
+    let revealed = patch_toolbar::reveal_patch(s, tx);
+    if !s.review.finder.open || revealed {
         s.review.open_find(tx, None);
     } else {
         tx.focus(FIND, false);
