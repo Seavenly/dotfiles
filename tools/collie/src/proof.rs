@@ -1418,6 +1418,23 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.find("today-rail").is_some(),
         "Today pane shortcut left Brief hidden"
     );
+    rt.set_viewport((880.0, 680.0), 1.0);
+    step(rt);
+    tap(rt, "terminal")?;
+    ensure!(focused(rt, "terminal"));
+    rt.set_viewport((390.0, 800.0), 1.0);
+    capture(rt, &dir.join("today-refolded-terminal.png"))?;
+    let today_terminal_kept = focused(rt, "terminal") && rt.find("today-rail").is_none();
+    rt.set_viewport((880.0, 680.0), 1.0);
+    step(rt);
+    rt.update(|_, tx| tx.focus_when_shown("today-brief", true));
+    step(rt);
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    ensure!(
+        focused(rt, "today-brief"),
+        "Refolding left Today Brief unfocused"
+    );
     rt.update(|s, _| {
         s.today.open = false;
         s.review.open = true;
@@ -1438,6 +1455,34 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.state.compact_epic_pane,
         crate::epic_ui::CompactPane::Index
     ));
+    rt.set_viewport((880.0, 680.0), 1.0);
+    step(rt);
+    rt.update(|_, tx| tx.focus_when_shown("epic-graph", true));
+    step(rt);
+    ensure!(focused(rt, "epic-graph"));
+    rt.set_viewport((390.0, 800.0), 1.0);
+    capture(rt, &dir.join("epic-refolded-graph.png"))?;
+    let epic_graph_kept = focused(rt, "epic-graph") && rt.find("epic-index").is_none();
+    ensure!(
+        today_terminal_kept && epic_graph_kept,
+        "After refolding, keep the focused pane in Today ({today_terminal_kept}) and Epic ({epic_graph_kept})"
+    );
+    rt.set_viewport((880.0, 680.0), 1.0);
+    step(rt);
+    rt.update(|_, tx| tx.focus_when_shown("epic-index-search", true));
+    step(rt);
+    rt.paste("fixture");
+    step(rt);
+    rt.set_viewport((390.0, 800.0), 1.0);
+    capture(rt, &dir.join("epic-refolded-search.png"))?;
+    ensure!(
+        focused(rt, "epic-index-search")
+            && rt.elements().iter().any(|node| {
+                node.key.as_deref() == Some("epic-index-search")
+                    && node.text.as_deref() == Some("fixture")
+            }),
+        "Refolding should keep Epic search and its text focused"
+    );
     println!(
         "PASS: responsive workspaces, touch and keyboard drawer control, and unfolded and hinge layouts"
     );

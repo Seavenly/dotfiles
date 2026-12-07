@@ -217,6 +217,7 @@ pub(super) fn view(
         .child(
             col()
                 .key(STORY_SCROLL)
+                .focus_return(STORY_SCROLL)
                 .focusable(true)
                 .label("Story details")
                 .on_key(|s: &mut State, event, tx| {

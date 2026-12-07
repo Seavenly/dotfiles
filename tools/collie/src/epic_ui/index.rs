@@ -327,6 +327,7 @@ pub(super) fn view(s: &State, badges: Rc<HashMap<Target, AgentBadge>>, narrow: b
     let selected = highlighted(&s.epic.search, &entries);
     let mut query = form_field(&s.epic.search.text)
         .key(INPUT)
+        .focus_return(INPUT)
         .role("searchbox")
         .label("Find an epic")
         .controls(SCROLL)

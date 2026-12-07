@@ -218,6 +218,9 @@ pub fn view(s: &State) -> El {
             }
             reveal_cursor(s, tx);
         });
+    if s.today.open {
+        surface = surface.focus_return("terminal");
+    }
     if let Some(frame) = &s.snapshot.frame {
         let highlight = search::highlight(s);
         let painted_cursor = cursor::visible(s, Surface::Command, frame.cursor);

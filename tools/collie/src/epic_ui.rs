@@ -263,6 +263,15 @@ impl State {
     }
 
     pub(super) fn poll_epic(&mut self, tx: &mut Tx) -> bool {
+        if self.epic.open && !self.compact_layout {
+            if tx.focus_within("epic-graph-pane") {
+                self.compact_epic_pane = CompactPane::Graph;
+            } else if tx.focus_within("epic-index") {
+                self.compact_epic_pane = CompactPane::Index;
+            } else if tx.focus_within("epic-story-detail") {
+                self.compact_epic_pane = CompactPane::Story;
+            }
+        }
         let expired = self
             .epic
             .feedback
@@ -1109,6 +1118,7 @@ fn graph_pane(s: &State, compact: bool) -> El {
     }
     let mut body = col()
         .key(FOCUS)
+        .focus_return(FOCUS)
         .grow(1.0)
         .w_full()
         .min_w(0.0)

@@ -827,6 +827,7 @@ pub(super) fn view(s: &State) -> El {
     }
     surface()
         .key("today-triage")
+        .focus_return("today-triage")
         .focusable(true)
         .on_key(triage_key)
         .child(header)

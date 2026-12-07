@@ -588,6 +588,20 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     }
     screenshot(rt, &dir.join("epic-graph-keyboard-heading.png"))?;
     println!("PASS Epic cycles graph, selected story, and run list with one shortcut");
+    rt.key(crate::proof::app_chord('\\'));
+    step(rt);
+    rt.set_viewport((390.0, 800.0), 1.0);
+    screenshot(rt, &dir.join("epic-refolded-story.png"))?;
+    ensure!(
+        crate::proof::focused(rt, "epic-story-scroll")
+            && rt.state.epic.selected.as_deref() == Some("EPIC-5")
+            && rt.find("epic-graph").is_none(),
+        "Refolding should keep the same story details focused"
+    );
+    rt.set_viewport((1360.0, 840.0), 1.0);
+    step(rt);
+    rt.update(|_, tx| tx.focus_when_shown(super::FOCUS, true));
+    step(rt);
     let attention_story = rt.find("epic-story/EPIC-5").expect("Attention story");
     let provider =
         std::path::PathBuf::from(std::env::var_os("EPIC_PROOF_MODE").expect("Provider fixture"));

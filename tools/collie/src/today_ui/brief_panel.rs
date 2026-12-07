@@ -409,6 +409,7 @@ pub(super) fn view(s: &State) -> El {
     }
     surface()
         .key(PANEL)
+        .focus_return(PANEL)
         .gap(5.0)
         .focusable(true)
         .on_key(key)

@@ -275,6 +275,13 @@ impl State {
     }
 
     pub(super) fn poll_today(&mut self, tx: &mut Tx) -> bool {
+        if self.today.open && !self.compact_layout {
+            if tx.focus_within("workspace-terminal-pane") {
+                self.compact_today_terminal = true;
+            } else if tx.focus_within("today-rail") {
+                self.compact_today_terminal = false;
+            }
+        }
         let mut changed = decision_toast::expire(self);
         let hint = tx
             .focused()
