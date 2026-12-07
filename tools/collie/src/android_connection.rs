@@ -140,7 +140,8 @@ fn start(
     s.attention_loaded = false;
     s.attention = crate::hq::Attention::default();
     s.android.hq_forward = None;
-    let observe = crate::notifications::system::attention_feed(s.command.desktop_alerts());
+    let alerts_enabled = s.command.desktop_alerts();
+    let (alert_generation, observe) = crate::notifications::system::attention_feed(alerts_enabled);
     if let Some(hq) = &profile.hq {
         let connection = (|| {
             let forward = match checked_hq {
@@ -165,6 +166,11 @@ fn start(
         s.review.open = false;
         s.epic.open = false;
     }
+    crate::notifications::system::configure(
+        alert_generation,
+        alerts_enabled,
+        s.hq_worker.is_some(),
+    );
     s.android.profile = Some(profile);
     s.android.editing = false;
     s.android.notice.clear();

@@ -91,12 +91,11 @@ class CollieActivity : RuneActivity() {
 
     override fun onResume() {
         super.onResume()
-        alerts.foreground = true
-        alerts.status()
+        alerts.resume()
     }
 
     override fun onPause() {
-        alerts.foreground = false
+        alerts.pause()
         super.onPause()
     }
 
@@ -157,6 +156,7 @@ class CollieActivity : RuneActivity() {
             }
         }
         systemBackCallback = null
+        alerts.close()
         detachCollieHost()
         web?.clear()
         web = null

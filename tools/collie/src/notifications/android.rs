@@ -25,6 +25,7 @@ pub(crate) struct View {
 struct Inbox {
     permission: Option<bool>,
     activation: Option<String>,
+    error: Option<String>,
     wake: Option<Waker>,
 }
 
@@ -63,6 +64,9 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieAlertEve
         {
             inbox.activation = Some(id.to_owned());
         }
+        if let Some(error) = event["error"].as_str() {
+            inbox.error = Some(error.to_owned());
+        }
         inbox.wake.clone()
     });
     if let Some(wake) = wake {
@@ -83,26 +87,24 @@ pub(super) fn controls(s: &State) -> Option<El> {
             let enabled = !allowed || !s.command.desktop_alerts();
             CommandView::save_desktop_alerts(s, enabled);
             ENABLED.store(enabled, Ordering::Relaxed);
+            dispatch(json!({ "op": "enabled", "value": enabled }));
             if enabled && !allowed {
                 dispatch(json!({ "op": "request" }));
-            } else if !enabled {
-                dispatch(json!({ "op": "clear" }));
             }
         })
         .h(44.0)
         .press_on_return()
         .checked(enabled)
-        .help("Show phone notifications for agent requests and waits"),
+        .help("Keep agent requests and waits available while Collie is in the background"),
     )
 }
 
 /// Run from the HQ reader, which keeps polling while Rune has no drawing surface.
-pub(crate) fn attention_feed(enabled: bool) -> impl FnMut(&Attention) + Send + 'static {
+pub(crate) fn attention_feed(enabled: bool) -> (u64, impl FnMut(&Attention) + Send + 'static) {
     ENABLED.store(enabled, Ordering::Relaxed);
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
-    dispatch(json!({ "op": "reset", "generation": generation }));
     let mut previous: Option<HashSet<String>> = None;
-    move |attention| {
+    let observe = move |attention: &Attention| {
         if generation != GENERATION.load(Ordering::Relaxed) {
             return;
         }
@@ -129,17 +131,34 @@ pub(crate) fn attention_feed(enabled: bool) -> impl FnMut(&Attention) + Send + '
             }
         }
         previous = Some(live);
-    }
+    };
+    (generation, observe)
+}
+
+pub(crate) fn configure(generation: u64, enabled: bool, available: bool) {
+    dispatch(json!({
+        "op": "reset", "generation": generation, "enabled": enabled,
+        "available": available
+    }));
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    let (permission, activation) =
-        inbox(|inbox| (inbox.permission.take(), inbox.activation.take()));
+    let (permission, activation, error) = inbox(|inbox| {
+        (
+            inbox.permission.take(),
+            inbox.activation.take(),
+            inbox.error.take(),
+        )
+    });
     let changed = permission.is_some_and(|allowed| {
         std::mem::replace(&mut s.desktop_alerts.permission, allowed) != allowed
     });
     if let Some(id) = activation {
         super::queue_activation(s, tx, id);
+    }
+    if let Some(error) = error {
+        crate::command_ui::navigation::set_feedback(s, error, tx);
+        return true;
     }
     changed
 }
