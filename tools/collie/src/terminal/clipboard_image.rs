@@ -47,6 +47,63 @@ pub(super) fn stage(
         navigation::set_feedback(s, "The clipboard image is larger than 16 MiB.".into(), tx);
         return;
     }
+    let image = image.clone();
+    stage_image(s, visit, revision, tx, || Ok(image));
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
+    let revision = s.terminal_interaction_revision;
+    let options = rune::FileDialogOptions::new().filter("PNG image", &["image/png"]);
+    tx.pick_file(options, move |s: &mut State, result, tx| {
+        if !visit.current(s) || s.terminal_interaction_revision != revision {
+            return;
+        }
+        let file = match result {
+            Ok(Some(file)) => file,
+            Ok(None) => return,
+            Err(error) => {
+                navigation::set_feedback(
+                    s,
+                    format!("Could not open the image picker. {error}"),
+                    tx,
+                );
+                return;
+            }
+        };
+        tx.focus_when_shown(visit.focus(), false);
+        stage_image(s, visit, revision, tx, move || read_png(file));
+    });
+}
+
+#[cfg(target_os = "android")]
+fn read_png(file: rune::FileHandle) -> Result<ClipboardImage, String> {
+    use std::io::Read;
+
+    let mut bytes = Vec::new();
+    file.reader()
+        .and_then(|reader| {
+            reader
+                .take(ImageDestination::MAX_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|error| format!("Could not read the selected image. {error}"))?;
+    if bytes.len() > ImageDestination::MAX_BYTES {
+        return Err("The selected image is larger than 16 MiB.".into());
+    }
+    ClipboardImage::from_png(bytes).ok_or_else(|| "Choose a PNG image.".into())
+}
+
+fn stage_image(
+    s: &mut State,
+    visit: RoutedTerminal,
+    revision: u64,
+    tx: &mut Tx,
+    load: impl FnOnce() -> Result<ClipboardImage, String> + Send + 'static,
+) {
+    if s.terminal_interaction_revision != revision {
+        return;
+    }
     if s.clipboard_image.pending.is_some() {
         navigation::set_feedback(
             s,
@@ -65,15 +122,16 @@ pub(super) fn stage(
     };
     let destination = worker.image_destination();
     let wake = wake.clone();
-    let image = image.clone();
     let target = visit.target().clone();
     let (deliver, reply) = oneshot::channel();
     match std::thread::Builder::new()
         .name("rex-clipboard-image".into())
         .spawn(move || {
-            let saved = destination
-                .save(&target, image.png())
-                .map_err(|error| error.to_string());
+            let saved = load().and_then(|image| {
+                destination
+                    .save(&target, image.png())
+                    .map_err(|error| error.to_string())
+            });
             let _ = deliver.send(saved);
             wake();
         }) {

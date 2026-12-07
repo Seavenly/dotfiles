@@ -574,7 +574,7 @@ impl Worker {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self> {
         let client = Client::new(origin, token_file)?;
-        Self::with_client(client, wake)
+        Self::with_client(client, wake, |_| {})
     }
 
     #[cfg(all(target_os = "android", feature = "android-client"))]
@@ -582,11 +582,16 @@ impl Worker {
         origin: &str,
         token: &str,
         wake: impl Fn() + Send + Sync + 'static,
+        observe: impl FnMut(&Attention) + Send + 'static,
     ) -> Result<Self> {
-        Self::with_client(Client::with_token(origin, token)?, wake)
+        Self::with_client(Client::with_token(origin, token)?, wake, observe)
     }
 
-    fn with_client(client: Client, wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
+    fn with_client(
+        client: Client,
+        wake: impl Fn() + Send + Sync + 'static,
+        mut observe: impl FnMut(&Attention) + Send + 'static,
+    ) -> Result<Self> {
         let origin = client.origin.clone();
         let (commands, receiver) = mpsc::sync_channel(16);
         let (branch_lookups, lookups) = mpsc::sync_channel::<BranchLookup>(1);
@@ -659,6 +664,9 @@ impl Worker {
                     let visible = healthy || missed_read || !matches!(previous, Some(Ok(_)));
                     missed_read = !healthy;
                     if visible && previous.as_ref() != Some(&result) {
+                        if let Ok(attention) = &result {
+                            observe(attention);
+                        }
                         previous = Some(result.clone());
                         *shared.lock().expect("HQ update lock") = Some(result);
                         attention_wake();

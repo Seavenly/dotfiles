@@ -757,6 +757,9 @@ fn terminal_workspace(
     }
     // The tab strip can appear after the selected terminal is already receiving input.
     let work = work_column(s, catalog, inline_shell_actions).key("terminal-work-column");
+    let touch_entry = touch_entry && s.snapshot.selected.is_some();
+    #[cfg(collie_webview)]
+    let touch_entry = touch_entry && !s.html.open();
     workspace_pane(
         col()
             .key("workspace-terminal-pane")
@@ -781,10 +784,7 @@ fn terminal_workspace(
                     } else {
                         crate::command_ui::companion::layout(s, work)
                     })
-                    .children(
-                        (touch_entry && s.snapshot.selected.is_some())
-                            .then(|| compact_composer(s, false)),
-                    ),
+                    .children(touch_entry.then(|| compact_composer(s, false))),
             ),
     )
 }
@@ -833,9 +833,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             ),
     );
     let [top, right, bottom, left] = insets;
-    let (outer_width, outer_height) = cx
-        .layout_with("root", |rect| (rect[2], rect[3]))
-        .unwrap_or(viewport);
+    let (outer_width, outer_height) = viewport;
     let width = (outer_width - left - right).max(0.0);
     let height = (outer_height - top - bottom).max(0.0);
     let workspace_inset = if height >= 720.0 {
@@ -844,20 +842,27 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         0.5
     };
     let confirmation = crate::command_ui::navigation::header_confirmation(s, cx);
+    let compact = width < 720.0;
     let view = app(s, width, workspace_inset, cx.titlebar_inset(), confirmation)
         // Ctrl-A starts the prefix from any focus, before the focused element sees it.
         .on_key_preview(crate::command_ui::leader::preview)
-        .on_layout_tx(move |s: &mut State, bounds, tx| {
-            crate::command_ui::pane_sizes::layout(s, bounds, tx);
-            let compact = width < 720.0;
-            if s.compact_layout != compact {
+        .on_layout_tx(crate::command_ui::pane_sizes::layout)
+        .child(
+            el().key(if compact {
+                "compact-layout"
+            } else {
+                "wide-layout"
+            })
+            .pin(Some(0.0), None, Some(0.0), None)
+            .size(0.0, 0.0)
+            .on_mount(move |s: &mut State, tx| {
                 s.compact_layout = compact;
                 if !compact {
                     s.compact_drawer = None;
                 }
                 tx.instant();
-            }
-        })
+            }),
+        )
         .on_window_focus(|s: &mut State, focused, tx| {
             s.window_focused = Some(focused);
             crate::terminal::cursor::window_focus(s, focused, tx);

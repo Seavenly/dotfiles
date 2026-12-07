@@ -15,12 +15,17 @@ import org.json.JSONObject
 /** Posts the same HQ attention events as Collie's macOS banners. */
 internal class CollieAlerts(private val activity: Activity, private val emit: (String) -> Unit) {
     private val manager = activity.getSystemService(NotificationManager::class.java)
+    private var generation = 0L
     var foreground = false
 
     fun request() {
+        val preferences = activity.getPreferences(Activity.MODE_PRIVATE)
         if (Build.VERSION.SDK_INT >= 33 &&
-            activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            (!preferences.getBoolean("askedForAlerts", false) ||
+                activity.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))
         ) {
+            preferences.edit().putBoolean("askedForAlerts", true).apply()
             activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PERMISSION_REQUEST)
         } else if (!manager.areNotificationsEnabled()) {
             activity.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -45,10 +50,19 @@ internal class CollieAlerts(private val activity: Activity, private val emit: (S
         when (command.optString("op")) {
             "request" -> request()
             "status" -> status()
-            "remove" -> manager.cancel(command.getString("id"), 1)
+            "clear" -> clear()
+            "reset" -> {
+                if (generation != 0L) clear()
+                generation = command.getLong("generation")
+            }
+            "remove" -> if (command.optLong("generation") == generation) {
+                manager.cancel(command.getString("id"), 1)
+            }
             "post" -> {
                 val id = command.getString("id")
-                if (foreground || !ID.matches(id) || !manager.areNotificationsEnabled()) return
+                if (command.optLong("generation") != generation || foreground ||
+                    !ID.matches(id) || !manager.areNotificationsEnabled()
+                ) return
                 val intent = Intent(activity, CollieActivity::class.java)
                     .setData(Uri.parse("collie-alert://attention/$id"))
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -66,6 +80,11 @@ internal class CollieAlerts(private val activity: Activity, private val emit: (S
                     .build())
             }
         }
+    }
+
+    private fun clear() {
+        manager.activeNotifications.filter { it.notification.channelId == CHANNEL }
+            .forEach { manager.cancel(it.tag, it.id) }
     }
 
     companion object {

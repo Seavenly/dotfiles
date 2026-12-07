@@ -10088,6 +10088,39 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         |s| matches!(&s.review.detail, Detail::Diff(diff) if diff.files.len() == 5),
     )
     .context("Shift-D should open the selected PR's native diff from the queue")?;
+    if std::env::var_os("COLLIE_TEST_REVIEW_COMPACT").is_some() {
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        rt.update(super::focus_queue);
+        step(rt);
+        screenshot(rt, &dir.join("review-phone-queue.png"))?;
+        rt.key(Key::Right.into());
+        step(rt);
+        ensure!(rt.state.review.selection_key() == Some("sample/alpha#2"));
+        ensure!(rt.find("review-detail").is_none());
+        rt.key(Key::Text("h".into()).into());
+        step(rt);
+        ensure!(rt.state.review.selection_key() == Some("sample/alpha#1"));
+        rt.key(Key::Text("D".into()).into());
+        wait(rt, |s| matches!(&s.review.detail, Detail::Diff(_)))?;
+        screenshot(rt, &dir.join("review-phone-diff.png"))?;
+        ensure!(rt.find("diff-options").is_some());
+        ensure!(rt.find("review-list").is_none());
+        tap(rt, "compact-review-agent")?;
+        wait(rt, |s| s.review_agent_route().is_some())?;
+        screenshot(rt, &dir.join("review-phone-agent.png"))?;
+        ensure!(rt.find("compact-terminal-input").is_some());
+        ensure!(rt.find("review-detail").is_none());
+        rt.update(super::focus_queue);
+        step(rt);
+        rt.key(Key::Text("a".into()).into());
+        step(rt);
+        ensure!(rt.state.compact_review_pane == super::CompactPane::Agent);
+        println!(
+            "PASS compact Review preserves keyboard queue navigation, opens the patch and focuses its linked terminal"
+        );
+        return Ok(());
+    }
     ensure!(
         rt.find("review-agent-questions").is_none(),
         "A new Review profile should leave the questions pane collapsed until requested",

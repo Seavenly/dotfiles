@@ -1,4 +1,4 @@
-//! SSH transport for the Android prototype. NetBird supplies network routing.
+//! SSH transport for Collie on Android. NetBird supplies network routing.
 use crate::protocol::Endpoint;
 use anyhow::{Context, Result, bail, ensure};
 use russh::{
@@ -68,7 +68,7 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_setPrivateDirect
 
 #[cfg(target_os = "android")]
 fn load_android_key() -> Result<PrivateKey> {
-    use std::{fs, io::Write, os::unix::fs::OpenOptionsExt};
+    use std::{fs, io::Write};
 
     let directory = private_directory().context("Missing Android private storage")?;
     let path = directory.join("rex-ssh-key");
@@ -80,17 +80,16 @@ fn load_android_key() -> Result<PrivateKey> {
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
     let encoded = key.to_openssh(russh::keys::ssh_key::LineEnding::LF)?;
     // Write and sync a private temporary file so an interrupted startup can retry.
-    let temporary = directory.join("rex-ssh-key.tmp");
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&temporary)?;
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
     file.write_all(encoded.as_bytes())?;
-    file.sync_all()?;
-    fs::rename(temporary, path)?;
-    Ok(key)
+    file.as_file().sync_all()?;
+    match file.persist_noclobber(&path) {
+        Ok(_) => Ok(key),
+        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(
+            russh::keys::decode_secret_key(&fs::read_to_string(path)?, None)?,
+        ),
+        Err(error) => Err(error.error.into()),
+    }
 }
 
 struct HostKey(String);

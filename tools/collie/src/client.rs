@@ -1380,7 +1380,7 @@ impl State {
         if self.attention_loaded {
             notifications::sync_focus(self, &attention.notifications, tx);
             command_ui::inspector::sync_wait_focus(self, &attention.waits, tx);
-            #[cfg(collie_webview)]
+            #[cfg(target_os = "macos")]
             for event in self
                 .attention
                 .notifications
@@ -1411,7 +1411,7 @@ impl State {
             });
             let fresh: Vec<_> = fresh
                 .map(|event| {
-                    #[cfg(collie_webview)]
+                    #[cfg(target_os = "macos")]
                     notifications::system::post(self, event);
                     event.id.clone()
                 })

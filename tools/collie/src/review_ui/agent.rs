@@ -426,9 +426,20 @@ impl State {
         }
     }
 
-    pub(crate) fn focus_review_agent(&self, tx: &mut Tx) -> bool {
+    pub(crate) fn focus_review_agent(&mut self, tx: &mut Tx) -> bool {
+        if self.compact_layout && !self.review_companions().is_empty() {
+            self.compact_review_pane = super::CompactPane::Agent;
+            if !self.review.show_agent {
+                self.review.show_agent = true;
+                self.sync_review_previews();
+            }
+        }
         if let Some(visit) = self.review_agent_route() {
-            tx.focus(input_key(visit), false);
+            if self.compact_layout {
+                tx.focus_when_shown(input_key(visit), false);
+            } else {
+                tx.focus(input_key(visit), false);
+            }
             true
         } else if self.review.requested_agent.is_some() {
             let serial = self.review.agent_serial;

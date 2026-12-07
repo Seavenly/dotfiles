@@ -119,7 +119,30 @@ internal class CollieWebView(
 
     private fun openLocal(encodedUri: String) {
         val uri = Uri.parse(encodedUri)
-        val html = try {
+        clear()
+        shown = true
+        status = "loading"
+        eventPage()
+        val epoch = generation
+        kotlin.concurrent.thread(isDaemon = true, name = "collie-html-file") {
+            val html = readLocal(uri)
+            activity.runOnUiThread {
+                if (generation != epoch) return@runOnUiThread
+                if (html == null) {
+                    error("missing")
+                    return@runOnUiThread
+                }
+                anchor = LOCAL_DOCUMENT
+                scope = Scope(LOCAL_DOCUMENT, "/local-document")
+                val view = createWebView()
+                view.loadDataWithBaseURL(LOCAL_DOCUMENT.toString(), html, "text/html", "UTF-8", null)
+                updateVisibility()
+            }
+        }
+    }
+
+    private fun readLocal(uri: Uri): String? {
+        return try {
             val source = when (uri.scheme) {
                 "content" -> activity.contentResolver.openInputStream(uri)
                 else -> null
@@ -138,17 +161,6 @@ internal class CollieWebView(
         } catch (_: Exception) {
             null
         }
-        if (html == null) {
-            error("missing")
-            return
-        }
-        clear()
-        shown = true
-        anchor = LOCAL_DOCUMENT
-        scope = Scope(LOCAL_DOCUMENT, "/local-document")
-        val view = createWebView()
-        view.loadDataWithBaseURL(LOCAL_DOCUMENT.toString(), html, "text/html", "UTF-8", null)
-        updateVisibility()
     }
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")

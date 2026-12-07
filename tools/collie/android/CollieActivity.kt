@@ -20,7 +20,9 @@ class CollieActivity : RuneActivity() {
         alerts.activate(intent)
     }
 
-    fun dispatchCollieAlerts(raw: String) = runOnUiThread { alerts.dispatch(raw) }
+    fun dispatchCollieAlerts(raw: String) = runOnUiThread {
+        if (!isDestroyed) alerts.dispatch(raw)
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -45,6 +47,7 @@ class CollieActivity : RuneActivity() {
 
     fun dispatchCollieWebCommand(raw: String) {
         runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
             val operation = JSONObject(raw).optString("op")
             if (operation == "chooseFile") {
                 startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -77,12 +80,14 @@ class CollieActivity : RuneActivity() {
     }
 
     override fun onDestroy() {
+        detachCollieHost()
         web?.clear()
         web = null
         super.onDestroy()
     }
 
     private external fun setPrivateDirectory(path: String)
+    private external fun detachCollieHost()
     private external fun onCollieWebEvent(event: String)
     private external fun onCollieWebCover(width: Int, height: Int, rgba: ByteArray)
     private external fun onCollieAlertEvent(event: String)

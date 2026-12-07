@@ -6,6 +6,7 @@ cd "$ROOT"
 
 ABI=arm64-v8a
 INSTALL=0
+PROFILE=dev
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --abi)
@@ -13,8 +14,9 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --install) INSTALL=1 ;;
+    --release) PROFILE=release ;;
     -h|--help)
-      echo "Usage: $0 [--abi arm64-v8a|x86_64] [--install]"
+      echo "Usage: $0 [--abi arm64-v8a|x86_64] [--release] [--install]"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -75,7 +77,7 @@ GHOSTTY_PKGCONFIG="$(scripts/prepare-android-ghostty.sh "$TARGET" "$NDK")"
 export "PKG_CONFIG_PATH_${TARGET_ENV}=$GHOSTTY_PKGCONFIG"
 export "PKG_CONFIG_ALLOW_CROSS_${TARGET_ENV}=1"
 
-cargo +1.99.1 rustc --locked --target "$TARGET" --no-default-features \
+cargo +1.99.1 rustc --locked --profile "$PROFILE" --target "$TARGET" --no-default-features \
   --features android-client --lib --crate-type cdylib
 
 OUT="$CARGO_TARGET_DIR/android"
@@ -86,11 +88,16 @@ trap 'rm -rf "$STAGE"; if [[ -n "$KEY_STAGE" ]]; then rm -rf "$KEY_STAGE"; fi' E
 mkdir -p "$STAGE/dex" "$STAGE/res/mipmap-nodpi"
 
 SO="$STAGE/libcollie.so"
-"$NDK_BIN/llvm-strip" --strip-unneeded -o "$SO" "$CARGO_TARGET_DIR/$TARGET/debug/libcollie.so"
+PROFILE_OUTPUT="$PROFILE"
+if [[ "$PROFILE" == dev ]]; then
+  PROFILE_OUTPUT=debug
+fi
+"$NDK_BIN/llvm-strip" --strip-unneeded -o "$SO" "$CARGO_TARGET_DIR/$TARGET/$PROFILE_OUTPUT/libcollie.so"
 python3 .deps/rune/scripts/check_android_so.py --so "$SO" --clang "$CLANG" \
   --nm "$NDK_BIN/llvm-nm" --readelf "$NDK_BIN/llvm-readelf" \
   --require-symbol JNI_OnLoad \
   --require-symbol Java_dev_collie_prototype_CollieActivity_setPrivateDirectory \
+  --require-symbol Java_dev_collie_prototype_CollieActivity_detachCollieHost \
   --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieWebEvent \
   --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieWebCover \
   --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieAlertEvent

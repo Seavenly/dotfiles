@@ -1731,7 +1731,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     soak = int(proof_env.get("COLLIE_REVIEW_SOAK_SECONDS", "0"))
     subprocess.run([str(binary), "--proof", str(artifacts)], env=proof_env, check=True,
                    timeout=85 + soak)
-    if fullscreen:
+    if fullscreen or os.environ.get("COLLIE_TEST_REVIEW_COMPACT"):
         return
     assert Path((root / "tuicr-cwd-2").read_text()).resolve() == (work / "src").resolve()
     assert Path((root / "tuicr-cwd-7").read_text()).resolve() == canonical.resolve()

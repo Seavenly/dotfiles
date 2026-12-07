@@ -145,13 +145,18 @@ fn start(s: &mut State, profile: ServerProfile, restore: bool) -> Result<()> {
     s.attention_loaded = false;
     s.attention = crate::hq::Attention::default();
     s.android.hq_forward = None;
+    let observe = crate::notifications::system::attention_feed(s.command.desktop_alerts());
     if let Some(hq) = &profile.hq {
         let connection = (|| {
             let forward = HqForward::start(profile.rex.clone(), identity, hq.port)
                 .context("Open the Collie HQ forward")?;
             let hq_wake = wake.clone();
-            let worker =
-                crate::hq::Worker::start_with_token(&forward.origin, &hq.token, move || hq_wake())?;
+            let worker = crate::hq::Worker::start_with_token(
+                &forward.origin,
+                &hq.token,
+                move || hq_wake(),
+                observe,
+            )?;
             s.android.hq_forward = Some(forward);
             Ok(Some(worker))
         })();

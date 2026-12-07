@@ -2123,6 +2123,7 @@ impl State {
     }
 
     pub(super) fn focus_diff(&mut self, anchor: Anchor, tx: &mut Tx) {
+        self.compact_review_pane = CompactPane::Detail;
         self.review.focus = Some(anchor);
         self.review.thread_preview = None;
         if matches!(self.review.detail, Detail::Diff(_)) {
@@ -2380,6 +2381,7 @@ impl State {
 
     fn open_review_tuicr(&mut self, tx: &mut Tx) -> bool {
         if matches!(self.review.detail, Detail::Tuicr(_)) && self.review_tuicr_target().is_some() {
+            self.compact_review_pane = CompactPane::Detail;
             self.focus_tuicr(tx);
             return true;
         }
@@ -2395,6 +2397,7 @@ impl State {
 
     fn request_tuicr(&mut self, source: TuicrSource, tx: &mut Tx) {
         if self.start_tuicr(source) {
+            self.compact_review_pane = CompactPane::Detail;
             tx.focus_when_shown(TUICR_INPUT, false);
         }
     }
@@ -2414,6 +2417,7 @@ impl State {
         if !self.review.has_native_patch() {
             return false;
         }
+        self.compact_review_pane = CompactPane::Detail;
         if !self.review.pending && !matches!(self.review.detail, Detail::Diff(_)) {
             self.request_review();
         }
@@ -3911,9 +3915,17 @@ pub fn view(s: &State, width: f32, touch_layout: bool) -> El {
         let selected = s.review.selection.is_some();
         let has_agent = !s.review_companions().is_empty();
         let active = match s.compact_review_pane {
+            CompactPane::Agent if !has_agent && !selected => CompactPane::Queue,
             CompactPane::Agent if !has_agent => CompactPane::Detail,
             CompactPane::Detail if !selected => CompactPane::Queue,
             pane => pane,
+        };
+        let detail_caption = match s.review.detail {
+            #[cfg(collie_webview)]
+            _ if s.html.in_review() => "Report",
+            Detail::Diff(_) => "Patch",
+            Detail::Tuicr(_) => "tuicr",
+            Detail::Overview => "Details",
         };
         let tab = |id: &'static str, title, pane| {
             chrome_button(id, title, active == pane, move |s, tx| {
@@ -3925,14 +3937,26 @@ pub fn view(s: &State, width: f32, touch_layout: bool) -> El {
                 tx.instant();
             })
             .h(44.0)
+            .role("tab")
+            .focus_selected(active == pane)
+            .press_on_return()
         };
+        let mut keys = vec!["compact-review-queue"];
+        keys.extend(selected.then_some("compact-review-detail"));
+        keys.extend(has_agent.then_some("compact-review-agent"));
         let controls = row()
             .key("compact-review-tabs")
+            .role("tablist")
+            .label("Review panes")
+            .focus_group()
+            .on_key(move |_: &mut State, event, tx| crate::ui::browse_tabs(&keys, event, tx, None))
             .w_full()
             .gap(4.0)
             .px(6.0)
             .child(tab("compact-review-queue", "Queue", CompactPane::Queue))
-            .children(selected.then(|| tab("compact-review-detail", "Review", CompactPane::Detail)))
+            .children(
+                selected.then(|| tab("compact-review-detail", detail_caption, CompactPane::Detail)),
+            )
             .children(has_agent.then(|| tab("compact-review-agent", "Agent", CompactPane::Agent)));
         let pane = match active {
             CompactPane::Queue => queue::view(s, width),

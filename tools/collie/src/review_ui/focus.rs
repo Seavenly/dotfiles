@@ -41,6 +41,9 @@ impl Pane {
     }
 
     fn focus(self, s: &mut State, tx: &mut Tx) {
+        if s.compact_layout && matches!(self, Self::Overview | Self::Diff | Self::Tuicr) {
+            s.compact_review_pane = super::CompactPane::Detail;
+        }
         match self {
             Self::Queue => queue::focus(s, tx),
             Self::Agent => {
@@ -71,17 +74,18 @@ pub(crate) fn next(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     }
     let mut panes = Vec::with_capacity(4);
-    if r.queue_visible() {
+    if s.compact_layout || r.queue_visible() {
         panes.push(Pane::Queue);
     }
-    let linked = r.show_agent && !s.review_companions().is_empty();
-    let focus_agent = linked && (r.requested_agent.is_some() || s.review_companion().is_none());
+    let linked = (s.compact_layout || r.show_agent) && !s.review_companions().is_empty();
+    let focus_agent = linked
+        && (s.compact_layout || r.requested_agent.is_some() || s.review_companion().is_none());
     match &r.detail {
         Detail::Overview => {
             if focus_agent {
                 panes.push(Pane::Agent);
             }
-            if r.selection_key().is_some() && (!linked || r.show_pr_context) {
+            if r.selection_key().is_some() && (s.compact_layout || !linked || r.show_pr_context) {
                 panes.push(Pane::Overview);
             }
         }

@@ -234,8 +234,21 @@ pub(crate) fn popover(s: &State) -> Option<El> {
     (super::showing_shell_workspace(s) && expanded(s)).then(|| {
         let close = target.clone();
         let find = target.clone();
-        anchored_menu(MENU, "Terminal actions", TRIGGER)
-            .w(230.0)
+        let menu = anchored_menu(MENU, "Terminal actions", TRIGGER);
+        #[cfg(target_os = "android")]
+        let menu = menu.children(s.hq_worker.is_some().then(|| {
+            menu_item(
+                "terminal-attach-image",
+                "Attach PNG image…",
+                false,
+                |s, tx| {
+                    reset(s);
+                    crate::terminal::attach_image(s, tx);
+                },
+            )
+            .h(44.0)
+        }));
+        menu.w(230.0)
             .on_key(escape)
             .children(current_directory(s).map(|directory| {
                 row()

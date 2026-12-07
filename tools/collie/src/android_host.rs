@@ -1,4 +1,5 @@
 //! Thread-safe access to the activity that owns Android's native surfaces.
+#![allow(unsafe_code)]
 use jni::{
     JNIEnv, JavaVM,
     objects::{GlobalRef, JObject, JValue},
@@ -13,6 +14,20 @@ pub(crate) fn install(env: &mut JNIEnv<'_>, activity: &JObject<'_>) -> jni::erro
     let activity = env.new_global_ref(activity)?;
     *ACTIVITY.lock().unwrap() = Some((vm, activity));
     Ok(())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_collie_prototype_CollieActivity_detachCollieHost(
+    env: JNIEnv<'_>,
+    activity: JObject<'_>,
+) {
+    let mut current = ACTIVITY.lock().unwrap();
+    if current.as_ref().is_some_and(|(_, installed)| {
+        env.is_same_object(installed.as_obj(), &activity)
+            .unwrap_or(false)
+    }) {
+        *current = None;
+    }
 }
 
 pub(crate) fn dispatch(method: &str, data: &str) -> jni::errors::Result<bool> {

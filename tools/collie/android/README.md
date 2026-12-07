@@ -6,6 +6,8 @@ can show multiple panes. Hardware keyboards use the shared Collie shortcuts.
 Swipe inward from either side of the Command terminal to open its Sessions
 or Details drawer. Swipe vertically in the terminal to read its scrollback.
 Use the composer and its **Keys** menu for terminal input on a touch keyboard.
+Use **Attach PNG image** in the terminal actions menu to paste the path to a
+screenshot saved on Rex.
 
 ## Set up
 
@@ -50,6 +52,7 @@ Set `ANDROID_HOME` to the SDK directory. The APK lands in
 `target/android/collie-android-arm64-v8a.apk`, or the corresponding directory
 under `CARGO_TARGET_DIR`. With Android Platform Tools installed, pass
 `--install` to install and start it on a phone attached to adb.
+Use `--release` to build an optimized APK with the same signing identity.
 
 Set `COLLIE_ANDROID_KEYSTORE` to keep the debug signing identity separately
 from the build cache. Keep using that identity for upgrades. The package ID

@@ -1,9 +1,7 @@
 //! Android system alerts for Collie HQ requests and waits.
 #![allow(unsafe_code)]
 
-use crate::{
-    State, command_ui::CommandView, hq::Notification, ui::chrome_button, worker::Connection,
-};
+use crate::{State, command_ui::CommandView, hq::Attention, ui::chrome_button, worker::Connection};
 use jni::{
     JNIEnv,
     objects::{JObject, JString},
@@ -11,7 +9,11 @@ use jni::{
 use rune::{El, Tx, Waker};
 use serde_json::{Value, json};
 use std::{
-    sync::Mutex,
+    collections::HashSet,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -29,6 +31,8 @@ struct Inbox {
 }
 
 static INBOX: Mutex<Option<Inbox>> = Mutex::new(None);
+static ENABLED: AtomicBool = AtomicBool::new(false);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn inbox<R>(f: impl FnOnce(&mut Inbox) -> R) -> R {
     f(INBOX.lock().unwrap().get_or_insert_with(Inbox::default))
@@ -80,8 +84,11 @@ pub(super) fn controls(s: &State) -> Option<El> {
             let allowed = s.desktop_alerts.permission;
             let enabled = !allowed || !s.command.desktop_alerts();
             CommandView::save_desktop_alerts(s, enabled);
+            ENABLED.store(enabled, Ordering::Relaxed);
             if enabled && !allowed {
                 dispatch(json!({ "op": "request" }));
+            } else if !enabled {
+                dispatch(json!({ "op": "clear" }));
             }
         })
         .h(44.0)
@@ -91,15 +98,40 @@ pub(super) fn controls(s: &State) -> Option<El> {
     )
 }
 
-pub(crate) fn post(s: &State, event: &Notification) {
-    if s.command.desktop_alerts() && s.desktop_alerts.permission && super::system_alert(event) {
-        let title: String = event.title.chars().take(120).collect();
-        dispatch(json!({ "op": "post", "id": event.id, "title": title }));
+/// Run from the HQ reader, which keeps polling while Rune has no drawing surface.
+pub(crate) fn attention_feed(enabled: bool) -> impl FnMut(&Attention) + Send + 'static {
+    ENABLED.store(enabled, Ordering::Relaxed);
+    let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+    dispatch(json!({ "op": "reset", "generation": generation }));
+    let mut previous: Option<HashSet<String>> = None;
+    move |attention| {
+        if generation != GENERATION.load(Ordering::Relaxed) {
+            return;
+        }
+        let live: HashSet<_> = attention
+            .notifications
+            .iter()
+            .filter(|event| super::system_alert(event))
+            .map(|event| event.id.clone())
+            .collect();
+        if let Some(previous) = &previous {
+            for id in previous.difference(&live) {
+                dispatch(json!({ "op": "remove", "id": id, "generation": generation }));
+            }
+            if ENABLED.load(Ordering::Relaxed) {
+                for event in attention
+                    .notifications
+                    .iter()
+                    .filter(|event| live.contains(&event.id) && !previous.contains(&event.id))
+                {
+                    let title: String = event.title.chars().take(120).collect();
+                    dispatch(json!({ "op": "post", "id": event.id, "title": title,
+                        "generation": generation }));
+                }
+            }
+        }
+        previous = Some(live);
     }
-}
-
-pub(crate) fn remove(id: &str) {
-    dispatch(json!({ "op": "remove", "id": id }));
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {

@@ -5,7 +5,7 @@ use collie::{
     review::TuicrSource,
     worker::{Command, Connection, TerminalInput},
 };
-use rune::{El, Tx, col, row};
+use rune::{El, Key, Tx, col, row};
 
 use super::{Detail, TUICR_INPUT, preview_card, terminal_content};
 use crate::{
@@ -203,12 +203,42 @@ pub(super) fn pane(s: &State, target: &Target) -> El {
     let terminal = terminal_content(preview.tuicr.as_ref(), target, |frame| {
         terminal::tuicr(s, frame)
     });
+    let touch_keys = (s.compact_layout || cfg!(target_os = "android")).then(|| touch_keys(target));
     preview_card(
         "review-tuicr-preview",
         super::subhead("tuicr").color(color(theme::TEXT)),
         Some(theme::DONE),
         bar,
-        content.child(terminal),
+        content.child(terminal).children(touch_keys),
         false,
     )
+}
+
+fn touch_keys(target: &Target) -> El {
+    let keys = [
+        ("escape", "Esc", "Escape", Key::Escape),
+        ("tab", "Tab", "Tab", Key::Tab),
+        ("up", "↑", "Up arrow", Key::Up),
+        ("down", "↓", "Down arrow", Key::Down),
+        ("left", "←", "Left arrow", Key::Left),
+        ("right", "→", "Right arrow", Key::Right),
+        ("enter", "↵", "Enter", Key::Enter),
+    ];
+    row()
+        .key("review-tuicr-touch-keys")
+        .w_full()
+        .px(4.0)
+        .items_center()
+        .gap(3.0)
+        .children(keys.into_iter().map(|(id, caption, label, key)| {
+            let target = target.clone();
+            chrome_button(&format!("tuicr-key/{id}"), caption, false, move |s, tx| {
+                terminal::tuicr_touch_key(s, &target, key.clone(), tx);
+            })
+            .label(label)
+            .px(3.0)
+            .h(44.0)
+            .min_w(0.0)
+            .grow(1.0)
+        }))
 }

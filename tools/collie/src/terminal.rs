@@ -1033,6 +1033,14 @@ pub fn review_agent(s: &State, frame: &TerminalFrame) -> El {
         .children(search::preview_bar(s, ReviewTerminal::Agent))
 }
 
+pub(crate) fn tuicr_touch_key(s: &mut State, target: &Target, key: Key, tx: &mut Tx) {
+    if s.review_tuicr_visit_ref()
+        .is_some_and(|(current, _)| current == target)
+    {
+        forward_review_key(s, &key.into(), tx, ReviewTerminal::Tuicr);
+    }
+}
+
 fn forward_review_key(
     s: &mut State,
     event: &KeyEvent,
@@ -1354,6 +1362,14 @@ pub(crate) fn compact_input(
         follow_cursor(s, tx);
     }
     sent
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn attach_image(s: &mut State, tx: &mut Tx) {
+    if let Some((target, _)) = keyboard_target(s) {
+        let visit = routes::RoutedTerminal::Main(TerminalVisit::capture(s, target));
+        clipboard_image::pick(s, visit, tx);
+    }
 }
 
 fn paste_clipboard(s: &mut State, visit: TerminalVisit, tx: &mut Tx) {

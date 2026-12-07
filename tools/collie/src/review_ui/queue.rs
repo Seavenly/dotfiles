@@ -416,6 +416,9 @@ pub(super) fn reveal_selected(s: &State, tx: &mut Tx) -> bool {
 }
 
 pub(super) fn focus(s: &mut State, tx: &mut Tx) {
+    if s.compact_layout {
+        s.compact_review_pane = super::CompactPane::Queue;
+    }
     if let Some(key) = selected_row(s) {
         reveal(tx, key, true);
     } else {
@@ -454,6 +457,9 @@ fn move_focus(s: &mut State, event: &KeyEvent, tx: &mut Tx, searching: bool) -> 
         s.review.query_open = false;
     }
     s.select_review(entry.selection.clone().into());
+    if s.compact_layout {
+        s.compact_review_pane = super::CompactPane::Queue;
+    }
     reveal(tx, entry.key.clone(), true);
     true
 }

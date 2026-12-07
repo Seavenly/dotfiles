@@ -61,7 +61,12 @@ fn script(action: &str, args: Value) -> bool {
 }
 
 pub(super) fn setup(wake: Waker) {
-    inbox(|inbox| inbox.wake = Some(wake));
+    inbox(|inbox| {
+        *inbox = Inbox {
+            wake: Some(wake),
+            ..Inbox::default()
+        }
+    });
 }
 
 #[unsafe(no_mangle)]
