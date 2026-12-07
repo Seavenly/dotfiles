@@ -937,7 +937,12 @@ collie-hq report-patch-link --worktree committed --base refs/remotes/origin/main
   'src/parser.rs' --line 81 --line-text 'return parser.finish();' --html
 ```
 
-For Claude Code's question dialogs, opt in per session.
+A `claude` you type in a Rex terminal is tracked like the sessions Collie
+opens. The dotfiles shell runs it as `collie-hq claude`, which starts Claude
+with HQ's hooks and launch stamp, so Collie shows its questions, settles it
+once its reply is read, and doesn't mark it outdated. Subcommands such as
+`claude mcp`, print runs (`-p`), background starts (`--bg`), and a run with its
+own `--settings` start as typed. Outside the dotfiles shell, opt in per session:
 
 ```sh
 claude --settings "$(collie-hq claude-settings)"
@@ -1176,6 +1181,9 @@ python3 scripts/test-codex-questions.py
 
 # Installed Claude CLI and an interactive question in a disposable Rex server.
 python3 scripts/test-claude-review.py
+
+# A claude typed in a Rex terminal, through the dotfiles shell, starts with HQ's hooks.
+python3 scripts/test-terminal-claude.py
 
 # Installed Claude and Codex together with live prompts in Collie.
 python3 scripts/test-provider-pair.py ./target/debug/collie artifacts/provider-pair

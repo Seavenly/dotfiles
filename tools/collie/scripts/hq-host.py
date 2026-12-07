@@ -2578,6 +2578,32 @@ def launch_stamp(provider):
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
+# Claude's subcommands and the flags of a run that isn't an interactive session in this terminal.
+CLAUDE_SUBCOMMANDS = frozenset("""accept-program agents attach auth auto-mode doctor gateway import install
+    logs mcp plugin plugins purge respawn rm setup-token stop kill ultrareview update upgrade""".split())
+CLAUDE_UNTRACKED_FLAGS = frozenset(("-p", "--print", "-v", "--version", "-h", "--help", "--bg", "--background"))
+
+
+def terminal_claude(arguments, environ=None):
+    """The command and environment for a `claude` typed in a Rex terminal. An interactive session
+    there starts as HQ starts the sessions Collie opens: with HQ's hooks and launch stamp, so
+    Collie tracks it, says when its reply is read, and doesn't call it outdated. Anything else
+    runs as typed: a subcommand, a print or background run, a run that brings its own
+    --settings, or a terminal outside Rex."""
+    environ = dict(os.environ if environ is None else environ)
+    program = executable("claude")
+    flags = {argument.split("=", 1)[0] for argument in arguments if argument.startswith("-")}
+    interactive = (environ.get("REX_BLOCK")
+                   and not (arguments and arguments[0] in CLAUDE_SUBCOMMANDS)
+                   and not flags & (CLAUDE_UNTRACKED_FLAGS | {"--settings"}))
+    if not interactive:
+        return program, [program, *arguments], environ
+    environ.update(COLLIE_HQ_STATE=str(workspace()), COLLIE_HQ_LAUNCH=launch_stamp("claude"))
+    # A title from an enclosing HQ terminal would name this session after another task.
+    environ.pop("COLLIE_HQ_TITLE", None)
+    return program, [*agent_command("claude"), *arguments], environ
+
+
 def agent_environment(root, title, provider=None):
     env = dict(os.environ, COLLIE_HQ_STATE=str(root), COLLIE_HQ_TITLE=title)
     if provider:
@@ -3587,6 +3613,11 @@ def serve(root, port):
 
 
 def main():
+    if sys.argv[1:2] == ["claude"]:
+        # Before argparse, since every later argument is Claude's, and before the umask, which
+        # Claude would otherwise inherit for the files it writes.
+        program, command, environ = terminal_claude(sys.argv[2:])
+        os.execve(program, command, environ)
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -3686,6 +3717,8 @@ def main():
     standing.add_argument("summary", nargs="?", help="a short progress or handoff summary")
     standing.add_argument("--decision", action="append", default=[], help="record a decision, repeat for several")
     standing.add_argument("--clear", action="store_true", help="clear the saved summary")
+    commands.add_parser("claude", help="start Claude Code with HQ's hooks, so Collie tracks a session "
+                        "started from a Rex terminal; arguments go to Claude")
     commands.add_parser("claude-settings", help="print opt-in settings for Claude Code")
     commands.add_parser("claude-hook", help="record Claude Code sessions and questions")
     commands.add_parser("codex-hooks", help="print a Codex hooks.json fragment for session tracking")
