@@ -12,6 +12,7 @@ import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -38,6 +39,7 @@ internal class CollieWebView(
 ) {
     private var web: WebView? = null
     private var anchor: Uri? = null
+    private var localDocument: String? = null
     @Volatile private var scope: Scope? = null
     private var generation = 0L
     private var shown = false
@@ -84,7 +86,7 @@ internal class CollieWebView(
                 reviewKeys = command.optBoolean("active")
                 reviewPrefix = command.optBoolean("prefix")
             }
-            "reload" -> web?.reload()
+            "reload" -> reload()
             "back" -> web?.goBack()
             "focus" -> web?.requestFocus()
             "overview" -> anchor?.let { web?.loadUrl(it.toString()) }
@@ -121,6 +123,7 @@ internal class CollieWebView(
     private fun openLocal(encodedUri: String) {
         val uri = Uri.parse(encodedUri)
         clear()
+        localDocument = encodedUri
         shown = true
         status = "loading"
         eventPage()
@@ -282,6 +285,21 @@ internal class CollieWebView(
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, error: WebResourceResponse) {
                 if (request.isForMainFrame) error(if (error.statusCode == 404) "missing" else "failed")
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (view === web) {
+                    discardWebView()
+                    generation++
+                    readyDocument = null
+                    heldSelection = null
+                    painted = false
+                    findText = ""
+                    revisions.clear()
+                    focusRune()
+                    error("failed")
+                }
+                return true
             }
         }
         view.setFindListener { _, matches, countingDone ->
@@ -480,15 +498,34 @@ internal class CollieWebView(
         web?.visibility = if (shown && !covered && layout[2] > 0 && layout[3] > 0) View.VISIBLE else View.GONE
     }
 
-    fun clear() {
+    private fun reload() {
+        val current = web
+        if (current != null) {
+            current.reload()
+        } else {
+            val document = localDocument
+            if (document != null) {
+                openLocal(document)
+            } else {
+                anchor?.let { open(it.toString(), scope?.report != null) }
+            }
+        }
+    }
+
+    private fun discardWebView() {
         val current = web
         web = null
         current?.let {
             (it.parent as? FrameLayout)?.removeView(it)
             it.destroy()
         }
+    }
+
+    fun clear() {
+        discardWebView()
         scope = null
         anchor = null
+        localDocument = null
         generation++
         shown = false
         covered = false
