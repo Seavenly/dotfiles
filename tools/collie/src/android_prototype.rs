@@ -553,6 +553,8 @@ fn setup_view(s: &State) -> El {
                 )
                 .child(
                     row()
+                        .w_full()
+                        .min_w(0.0)
                         .gap(8.0)
                         .child(field(
                             s,
@@ -565,6 +567,8 @@ fn setup_view(s: &State) -> El {
                         .child(
                             field(s, "port", "Port", "22", |s| &s.port, |s| &mut s.port)
                                 .grow(0.0)
+                                .shrink_by(0.0)
+                                .min_w(68.0)
                                 .w(68.0),
                         ),
                 )
