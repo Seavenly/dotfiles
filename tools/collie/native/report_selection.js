@@ -185,7 +185,7 @@ function commentsAt(x, y, target = document.elementFromPoint(x, y)) {
 }
 
 function trackDraftClicks(entries, paint) {
-    const channel = window.webkit?.messageHandlers?.collieDraft;
+    const channel = globalThis.collieAndroidDraftChannel ?? window.webkit?.messageHandlers?.collieDraft;
     if (!channel) return;
     const state = globalThis.collieDraftClickState ??= { listening: false };
     state.entries = entries;

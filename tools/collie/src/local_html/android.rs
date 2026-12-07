@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::{path::Path, sync::Mutex};
 
 const REPORT_SCRIPT: &str = include_str!("../../native/report_selection.js");
+const REPORT_DRAFT_CHANNEL: &str = include_str!("../../native/report_draft_channel.js");
 
 #[derive(serde::Deserialize, Default)]
 #[serde(default)]
@@ -89,7 +90,10 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieWebEvent
     let wake = inbox(|inbox| {
         match message["event"].as_str() {
             Some("page") => {
-                if let Ok(page) = serde_json::from_value(data) {
+                if let Ok(page) = serde_json::from_value::<Page>(data) {
+                    if page.epoch != inbox.page.epoch || page.status != "ready" {
+                        inbox.mark = None;
+                    }
                     inbox.page = page;
                 }
             }
@@ -234,7 +238,13 @@ pub(super) fn open_local(_path: &Path) {
 }
 
 pub(super) fn open_report(url: &str) {
-    send(json!({ "op": "open", "url": url, "report": true, "source": REPORT_SCRIPT }));
+    send(json!({
+        "op": "open",
+        "url": url,
+        "report": true,
+        "source": REPORT_SCRIPT,
+        "draftChannel": REPORT_DRAFT_CHANNEL,
+    }));
 }
 
 pub(super) fn open_web(url: &str) -> bool {

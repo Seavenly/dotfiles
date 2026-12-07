@@ -8,7 +8,9 @@ from pathlib import Path
 
 
 def main(chromium, browser_flags):
-    script = (Path(__file__).resolve().parents[1] / "native/report_selection.js").read_text()
+    native = Path(__file__).resolve().parents[1] / "native"
+    script = (native / "report_selection.js").read_text()
+    channel = (native / "report_draft_channel.js").read_text()
     html = r"""
 <!doctype html>
 <meta charset="utf-8">
@@ -183,7 +185,24 @@ try {
     check(document.activeElement.id === "folded-heading",
           "focus the requested heading after opening the section");
     check(last.getAttribute("tabindex") === "0", "preserve an existing tab stop after blur");
-    document.getElementById("result").textContent = "PASS";
+    // The first click can arrive before the host transfers its port. The next click
+    // arrives long after the old tap-delay window would have done its one read.
+    new Function(`DRAFT_CHANNEL`)();
+    const drafts = globalThis.collieAndroidDraftChannel;
+    const messages = [];
+    const messageChannel = new MessageChannel();
+    messageChannel.port1.onmessage = event => {
+        messages.push(JSON.parse(event.data));
+        if (messages.length === 2) {
+            document.getElementById("result").textContent =
+                messages[0].paint === 7 && messages[0].index === 3
+                && messages[0].rect.join() === "4,8,32,16"
+                && messages[1].paint === 8 && messages[1].index === null ? "PASS" : "FAIL lost draft identity";
+        }
+    };
+    drafts.postMessage({ paint: 7, index: 3, rect: [4, 8, 32, 16] });
+    window.postMessage("collie-report-drafts", "*", [messageChannel.port2]);
+    setTimeout(() => drafts.postMessage({ paint: 8, index: null, rect: null }), 75);
 } catch (error) {
     document.getElementById("result").textContent = `FAIL ${error}`;
 }
@@ -192,6 +211,7 @@ try {
 """
     # Embed the JavaScript source as a string without changing its escapes.
     html = html.replace("`SCRIPT_BODY`", json.dumps(script))
+    html = html.replace("`DRAFT_CHANNEL`", json.dumps(channel))
     with tempfile.TemporaryDirectory(prefix="collie-report-selection-") as directory:
         fixture = Path(directory) / "report.html"
         fixture.write_text(html, encoding="utf-8")
@@ -203,6 +223,7 @@ try {
                 "--disable-dev-shm-usage",
                 *browser_flags,
                 f"--user-data-dir={directory}/profile",
+                "--virtual-time-budget=1000",
                 "--dump-dom",
                 fixture.as_uri(),
             ],
@@ -214,7 +235,7 @@ try {
         if result.returncode or '<output id="result">PASS</output>' not in result.stdout:
             rendered = next((line for line in result.stdout.splitlines() if "<output" in line), "")
             raise SystemExit(rendered or result.stderr)
-    print("PASS report ranges and heading jumps reopen the exact occurrence")
+    print("PASS report ranges, heading jumps, and draft messages preserve their exact targets")
 
 
 if __name__ == "__main__":

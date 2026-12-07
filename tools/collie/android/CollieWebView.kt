@@ -9,10 +9,11 @@ import android.view.ActionMode
 import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
-import android.view.MotionEvent
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebMessage
+import android.webkit.WebMessagePort
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -54,6 +55,8 @@ internal class CollieWebView(
     private var findText = ""
     private var heldSelection: String? = null
     private var reportScript = ""
+    private var draftChannelScript = ""
+    private var draftPort: WebMessagePort? = null
     private val revisions = ConcurrentHashMap<String, String>()
 
     private sealed interface LocalDocument {
@@ -79,6 +82,7 @@ internal class CollieWebView(
         when (command.optString("op")) {
             "open" -> {
                 if (command.has("source")) reportScript = command.getString("source")
+                if (command.has("draftChannel")) draftChannelScript = command.getString("draftChannel")
                 open(command.getString("url"), command.optBoolean("report"))
             }
             "openFile" -> openLocal(LocalDocument.Picked(Uri.parse(command.getString("url"))))
@@ -266,6 +270,7 @@ internal class CollieWebView(
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                closeDraftPort()
                 if (scope?.allows(Uri.parse(url)) != true) {
                     view.stopLoading()
                     error("failed")
@@ -315,16 +320,6 @@ internal class CollieWebView(
         }
         view.onFocusChangeListener = View.OnFocusChangeListener { _, focused ->
             if (!focused) evaluate("capture") { if (it is String) heldSelection = it }
-        }
-        view.setOnTouchListener { _, touch ->
-            if (touch.actionMasked == MotionEvent.ACTION_UP && painted) {
-                view.postDelayed({
-                    evaluate("takeMark") {
-                        if (it is JSONObject && it.optLong("paint", -1) == paintToken) event("mark", it)
-                    }
-                }, 32)
-            }
-            false
         }
         val content = activity.findViewById<FrameLayout>(android.R.id.content)
         content.addView(view, frame())
@@ -400,6 +395,7 @@ internal class CollieWebView(
         val callback: (Any?) -> Unit = when (action) {
             "capture" -> { value -> event("selection", value ?: heldSelection ?: JSONObject.NULL) }
             "outline" -> { value -> event("outline", value ?: JSONObject.NULL) }
+            "mark" -> { value -> if (value == true && painted) openDraftPort() }
             else -> { _ -> }
         }
         val args = command.optJSONObject("args") ?: JSONObject()
@@ -421,18 +417,11 @@ internal class CollieWebView(
         ) return false
         val epoch = generation
         val options = JSONObject(args.toString()).put("action", action).put("address", address)
+        val draftChannel = if (action == "mark") draftChannelScript else ""
         val script = """
             (function(args) {
                 const {action, address, direction, heading, marks, paint, span, quote, x, y} = args;
-                if (action === "takeMark") {
-                    const mark = globalThis.collieAndroidMark;
-                    delete globalThis.collieAndroidMark;
-                    return mark || null;
-                }
-                const window = globalThis;
-                if (!window.webkit) window.webkit = {messageHandlers:{collieDraft:{
-                    postMessage(mark) { globalThis.collieAndroidMark = mark; }
-                }}};
+                $draftChannel
                 $reportScript
             })($options);
         """.trimIndent()
@@ -442,6 +431,42 @@ internal class CollieWebView(
             }
         }
         return true
+    }
+
+    private fun openDraftPort() {
+        val page = web ?: return
+        val document = readyDocument ?: return
+        val target = scope ?: return
+        if (draftPort != null || !target.allows(Uri.parse(document))) return
+        val epoch = generation
+        val origin = Uri.Builder()
+            .scheme(target.origin.scheme)
+            .encodedAuthority(target.origin.encodedAuthority)
+            .build()
+        val ports = runCatching { page.createWebMessageChannel() }.getOrNull() ?: return
+        draftPort = ports[0]
+        try {
+            ports[0].setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
+                override fun onMessage(port: WebMessagePort, message: WebMessage) {
+                    if (ports[0] !== draftPort || page !== web || epoch != generation ||
+                        document != readyDocument || status != "ready" || !shown || covered || !painted
+                    ) return
+                    val data = message.data?.takeIf { it.length <= 4096 } ?: return
+                    val mark = runCatching { JSONObject(data) }.getOrNull() ?: return
+                    if (mark.optLong("paint", -1) == paintToken) event("mark", mark)
+                }
+            })
+            page.postWebMessage(WebMessage("collie-report-drafts", arrayOf(ports[1])), origin)
+        } catch (_: RuntimeException) {
+            closeDraftPort()
+            runCatching { ports[1].close() }
+        }
+    }
+
+    private fun closeDraftPort() {
+        val port = draftPort
+        draftPort = null
+        runCatching { port?.close() }
     }
 
     private fun visit(path: String) {
@@ -521,6 +546,7 @@ internal class CollieWebView(
     }
 
     private fun discardWebView() {
+        closeDraftPort()
         val current = web
         web = null
         current?.let {
@@ -581,6 +607,7 @@ internal class CollieWebView(
     }
 
     private fun error(message: String) {
+        closeDraftPort()
         status = message
         eventPage()
     }
