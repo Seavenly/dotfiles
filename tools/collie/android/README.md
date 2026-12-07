@@ -34,7 +34,9 @@ An HQ-published report can open in Collie's Browser from a terminal link.
 Review links in the report open the focused patch in Review. Select report
 text and choose **Comment in Collie** to draft a question for the linked agent.
 Enable **Phone alerts** in the attention menu to receive system notifications
-while the app is running in the background.
+while Android keeps Collie running in the background.
+
+Meeting recording and transcription use the optional macOS recorder.
 
 ## Build
 

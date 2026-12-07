@@ -105,9 +105,13 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     wait(rt, |s| {
         s.active_terminal_agent(&claude.target)
             .is_some_and(|agent| agent.phase == AgentPhase::Done)
+            && crate::ui::terminal_for(s, &claude.target)
+                .is_some_and(|block| block.activity() == "done")
+            && ask(s).is_none()
             && approval(s).as_deref() == Some(&approval_id)
     })
     .context("The Claude reply must be unread while Codex still needs approval")?;
+    screenshot(rt, &dir.join("claude-reply-before-codex-approval.png"))?;
     let entries = rt.elements();
     let top = |caption: &str| {
         entries
@@ -121,7 +125,6 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
             .is_some_and(|(done, blocked)| done < blocked),
         "The sidebar should list unread replies before open approvals"
     );
-    screenshot(rt, &dir.join("claude-reply-before-codex-approval.png"))?;
     println!("PASS unread Claude replies appear above open Codex approvals in Command");
     answer(rt, &codex, &approval_id, "Yes, proceed", None)
         .context("Approving the live Codex command through Collie")?;

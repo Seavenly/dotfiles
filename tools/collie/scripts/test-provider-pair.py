@@ -254,12 +254,15 @@ def run(binary, captures, root):
             assert CLAUDE["Messages"].received_answer, "The real Claude model never received its choice"
             assert CODEX_MARKER in json.dumps(CodexModel.command_output), "The real Codex command never ran"
         except BaseException:
-            (captures / "claude-terminal.txt").write_text(screen(claude_target))
-            (captures / "codex-terminal.txt").write_text(screen(codex_target))
-            statuses = rpc("com.superlogical.terminal.program_status", {
-                "session_id": codex_target["session"], "block_id": codex_target["block"], "args": {},
-            })
-            (captures / "codex-status.json").write_text(json.dumps(statuses, indent=2))
+            for provider, target in (("claude", claude_target), ("codex", codex_target)):
+                try:
+                    (captures / f"{provider}-terminal.txt").write_text(screen(target))
+                    statuses = rpc("com.superlogical.terminal.program_status", {
+                        "session_id": target["session"], "block_id": target["block"], "args": {},
+                    })
+                    (captures / f"{provider}-status.json").write_text(json.dumps(statuses, indent=2))
+                except subprocess.CalledProcessError:
+                    pass  # Rex can remove the fixture terminal when the provider process exits.
             raise
 
 

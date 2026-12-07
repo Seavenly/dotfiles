@@ -187,10 +187,19 @@ def accept_onboarding(screen, keys, accepted):
         if stage == "key":
             if "collie-synthetic-key" not in screen:
                 raise RuntimeError("The custom API key was not the fixture credential.")
-            if "❯ 1. yes" not in screen:
-                if "❯ 2. no" in screen and "key-up" not in accepted:
+            if not any(selected in screen for selected in ("❯ 1. yes", "❯ yes")):
+                if "key-up" not in accepted and any(
+                    selected in screen for selected in ("❯ 2. no", "❯ no")
+                ):
                     keys("up")
                     accepted.add("key-up")
+                return None
+        if stage == "trust":
+            if "❯ no, exit" in screen:
+                if "yes, i trust this folder" not in screen:
+                    return None
+                answer = ("down", "enter")
+            elif not any(selected in screen for selected in ("❯ 1. yes", "❯ yes")):
                 return None
         keys(*answer)
         accepted.add(stage)
