@@ -142,16 +142,12 @@ impl State {
 
     pub(crate) fn cycle_epic_focus(&mut self, tx: &mut Tx) {
         if self.compact_layout {
-            self.compact_epic_pane = match self.compact_epic_pane {
+            let next = match self.compact_epic_pane {
                 CompactPane::Index => CompactPane::Graph,
                 CompactPane::Graph if selected_story(self).is_some() => CompactPane::Story,
                 _ => CompactPane::Index,
             };
-            match self.compact_epic_pane {
-                CompactPane::Index => index::focus_search(tx),
-                CompactPane::Graph => tx.focus_when_shown(FOCUS, true),
-                CompactPane::Story => tx.focus_when_shown(STORY_SCROLL, true),
-            }
+            self.focus_compact_epic_pane(next, tx);
             return;
         }
         let focus = tx.focused().unwrap_or_default();
@@ -162,6 +158,20 @@ impl State {
             index::focus_search(tx);
         } else {
             tx.focus(FOCUS, true);
+        }
+    }
+
+    fn focus_compact_epic_pane(&mut self, pane: CompactPane, tx: &mut Tx) {
+        self.compact_epic_pane = pane;
+        match pane {
+            CompactPane::Index => index::focus_search(tx),
+            CompactPane::Graph => {
+                tx.focus_when_shown(FOCUS, tx.by_keys());
+                if let Some(key) = &self.epic.selected {
+                    reveal_story(tx, key);
+                }
+            }
+            CompactPane::Story => tx.focus_when_shown(STORY_SCROLL, tx.by_keys()),
         }
     }
 
@@ -354,7 +364,7 @@ impl State {
         crate::command_ui::navigation::clear_epic_feedback(self);
         self.epic.choose(key.to_owned(), tx);
         CommandView::save_epic(self, key);
-        tx.focus(FOCUS, false);
+        tx.focus_when_shown(FOCUS, false);
         self.reconcile_epic_story(tx);
     }
 
@@ -379,31 +389,32 @@ impl State {
     }
 
     fn choose_story(&mut self, key: &str, tx: &mut Tx) {
-        if self
-            .epic
-            .model()
-            .is_some_and(|model| model.stories.contains_key(key))
-        {
-            self.compact_epic_pane = CompactPane::Story;
-            if self.command.epic_hide_done()
-                && self
-                    .epic
-                    .model()
-                    .is_some_and(|m| m.stories[key].status == Status::Done)
-            {
-                CommandView::toggle_epic_done(self);
+        if self.select_story(key, tx) {
+            if self.compact_layout {
+                self.focus_compact_epic_pane(CompactPane::Story, tx);
+            } else {
+                tx.focus(FOCUS, false);
             }
-            if self.epic.selected.as_deref() != Some(key) {
-                self.epic.selected = Some(key.to_owned());
-                self.epic.feedback = None;
-                tx.scroll_to_instant(STORY_SCROLL, 0.0, 0.0);
-            }
-            if let Some(epic) = self.epic.chosen.clone() {
-                CommandView::save_epic_story(self, epic, key);
-            }
-            tx.focus(FOCUS, false);
-            reveal_story(tx, key);
         }
+    }
+
+    fn select_story(&mut self, key: &str, tx: &mut Tx) -> bool {
+        let Some(story) = self.epic.model().and_then(|model| model.stories.get(key)) else {
+            return false;
+        };
+        if self.command.epic_hide_done() && story.status == Status::Done {
+            CommandView::toggle_epic_done(self);
+        }
+        if self.epic.selected.as_deref() != Some(key) {
+            self.epic.selected = Some(key.to_owned());
+            self.epic.feedback = None;
+            tx.scroll_to_instant(STORY_SCROLL, 0.0, 0.0);
+        }
+        if let Some(epic) = self.epic.chosen.clone() {
+            CommandView::save_epic_story(self, epic, key);
+        }
+        reveal_story(tx, key);
+        true
     }
 
     pub(crate) fn toggle_epic_done(&mut self, tx: &mut Tx) {
@@ -423,19 +434,40 @@ impl State {
 
     pub(crate) fn toggle_epic_story(&mut self, tx: &mut Tx) {
         self.epic.panels_open = false;
+        if self.compact_layout {
+            if selected_story(self).is_some() {
+                let next = if self.compact_epic_pane == CompactPane::Story {
+                    CompactPane::Graph
+                } else {
+                    CompactPane::Story
+                };
+                self.focus_compact_epic_pane(next, tx);
+            }
+            return;
+        }
         CommandView::toggle_epic_story(self);
         tx.focus(FOCUS, false);
     }
 
     pub(crate) fn find_epic(&mut self, tx: &mut Tx) {
         self.epic.panels_open = false;
-        CommandView::set_epic_hide_index(self, false);
-        index::focus_search(tx);
+        if self.compact_layout {
+            self.focus_compact_epic_pane(CompactPane::Index, tx);
+        } else {
+            CommandView::set_epic_hide_index(self, false);
+            index::focus_search(tx);
+        }
     }
 
     pub(crate) fn toggle_epic_index(&mut self, tx: &mut Tx) {
         self.epic.panels_open = false;
-        if self.command.epic_hide_index() {
+        if self.compact_layout {
+            if self.compact_epic_pane == CompactPane::Index {
+                self.focus_compact_epic_pane(CompactPane::Graph, tx);
+            } else {
+                self.find_epic(tx);
+            }
+        } else if self.command.epic_hide_index() {
             self.find_epic(tx);
         } else {
             self.epic.index_size.cancel();
@@ -740,7 +772,8 @@ fn graph_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     };
     if let Some((x, y)) = movement {
         if let Some(key) = s.epic.move_story(s.command.epic_hide_done(), x, y) {
-            s.choose_story(&key, tx);
+            s.select_story(&key, tx);
+            tx.focus(FOCUS, false);
         } else {
             tx.live_only();
         }
@@ -995,7 +1028,13 @@ fn graph_driver(s: &State, model: &Model, compact: bool) -> Option<El> {
 }
 
 pub(crate) fn panel_index_action(s: &State) -> (&'static str, &'static str) {
-    if s.command.epic_hide_index() {
+    if s.compact_layout {
+        if s.compact_epic_pane == CompactPane::Index {
+            ("epic-index-hide", "Return to graph")
+        } else {
+            ("epic-index-show", "Open epic list")
+        }
+    } else if s.command.epic_hide_index() {
         ("epic-index-show", "Show epic list")
     } else {
         ("epic-index-hide", "Hide epic list")
@@ -1004,7 +1043,13 @@ pub(crate) fn panel_index_action(s: &State) -> (&'static str, &'static str) {
 
 pub(crate) fn story_panel_action(s: &State) -> Option<&'static str> {
     selected_story(s)?;
-    Some(if s.command.epic_hide_story() {
+    Some(if s.compact_layout {
+        if s.compact_epic_pane == CompactPane::Story {
+            "Return to graph"
+        } else {
+            "Open story details"
+        }
+    } else if s.command.epic_hide_story() {
         "Show story details"
     } else {
         "Hide story details"
@@ -1028,7 +1073,7 @@ pub(crate) fn take_menu_focus_trigger(s: &mut State) -> Option<&'static str> {
 }
 
 pub(super) fn panels_menu(s: &State) -> Option<El> {
-    if !s.epic.open || !s.epic.panels_open || s.show_notifications {
+    if !s.epic.open || s.compact_layout || !s.epic.panels_open || s.show_notifications {
         return None;
     }
     let (index_key, index_label) = panel_index_action(s);

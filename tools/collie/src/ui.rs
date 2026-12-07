@@ -867,7 +867,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .size(0.0, 0.0)
             .on_mount(move |s: &mut State, tx| {
                 s.compact_layout = compact;
-                if !compact {
+                if compact {
+                    crate::epic_ui::take_menu_focus_trigger(s);
+                } else {
                     s.compact_drawer = None;
                 }
                 tx.instant();
@@ -1442,12 +1444,10 @@ fn compact_header_view(s: &State) -> El {
         ));
     }
     if s.epic.open {
-        navigation = navigation
-            .child(crate::epic_ui::panels_button(s).h(44.0))
-            .children(
-                s.epic_back_caption()
-                    .map(|_| chrome_button("epic-back", "Back", false, State::hide_epic).h(44.0)),
-            );
+        navigation = navigation.children(
+            s.epic_back_caption()
+                .map(|_| chrome_button("epic-back", "Back", false, State::hide_epic).h(44.0)),
+        );
     }
     navigation = navigation
         .child(el().key("compact-header-spacer").grow(1.0).min_w(0.0))

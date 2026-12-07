@@ -6,7 +6,7 @@ use collie::{
 };
 use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
 
-use super::{EpicView, FOCUS, count, holder_questions, live_driver, pane_title};
+use super::{CompactPane, EpicView, FOCUS, count, holder_questions, live_driver, pane_title};
 use crate::{
     State,
     command_ui::{AgentBadge, CommandView, match_words},
@@ -121,7 +121,11 @@ fn search_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         if let Some(key) = &s.epic.chosen {
             tx.scroll_into_view_in(SCROLL, key_for(key));
         }
-        tx.focus(FOCUS, false);
+        if s.compact_layout {
+            s.focus_compact_epic_pane(CompactPane::Graph, tx);
+        } else {
+            tx.focus(FOCUS, false);
+        }
         return true;
     }
     if !matches!(event.key, Key::Down | Key::Up | Key::Enter) {

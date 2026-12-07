@@ -264,8 +264,22 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                 shortcut("Move across stories", "Arrow keys or H J K L"),
                 shortcut("Previous or next epic", "[ or ]"),
                 shortcut("Show or hide completed stories", "D"),
-                shortcut("Show or hide story details", "I"),
-                shortcut("Show or hide the epic list", "E"),
+                shortcut(
+                    if s.compact_layout {
+                        "Open story details"
+                    } else {
+                        "Show or hide story details"
+                    },
+                    "I",
+                ),
+                shortcut(
+                    if s.compact_layout {
+                        "Open the epic list"
+                    } else {
+                        "Show or hide the epic list"
+                    },
+                    "E",
+                ),
                 shortcut("Go to the driving agent", "A"),
                 shortcut("Open the story’s pull request or tracker page", "Return"),
                 shortcut("Open the story in the tracker", "O"),

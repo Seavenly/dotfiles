@@ -223,7 +223,11 @@ pub(super) fn view(
                 .on_key(|s: &mut State, event, tx| {
                     if event.key == Key::Escape && event.mods == Default::default() {
                         if !tx.key_repeat() {
-                            s.hide_epic(tx);
+                            if s.compact_layout {
+                                s.focus_compact_epic_pane(super::CompactPane::Graph, tx);
+                            } else {
+                                s.hide_epic(tx);
+                            }
                         }
                         true
                     } else {
