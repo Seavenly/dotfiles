@@ -1649,7 +1649,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
                        env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="clipboard-image"))
         stored = list((root / "hq" / "clipboard-images").glob("collie-image-*.png"))
-        assert len(stored) == 3 and all(path.read_bytes() == png for path in stored)
+        assert len(stored) == 4 and all(path.read_bytes() == png for path in stored)
         return
     if os.environ.get("COLLIE_TEST_REVIEW_CARET"):
         proof_env.pop("COLLIE_REVIEW_PROOF")

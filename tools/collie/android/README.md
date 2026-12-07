@@ -8,8 +8,8 @@ or Details drawer. Swipe vertically in the terminal to read its scrollback.
 Tap the terminal to type directly into the active program. Use the composer
 to draft and send text together, and **Keys** for arrows, Tab, Escape, and
 Ctrl-C.
-Use **Attach PNG image** in the terminal actions menu to paste the path to a
-screenshot saved on Rex.
+Hold the terminal in Command or Review and choose **Attach PNG image** to
+save a screenshot on Rex and paste its path into that terminal.
 
 ## Set up
 

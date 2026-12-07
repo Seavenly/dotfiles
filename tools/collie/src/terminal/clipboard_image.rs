@@ -51,10 +51,9 @@ pub(super) fn stage(
     stage_image(s, visit, revision, tx, || Ok(image));
 }
 
-#[cfg(target_os = "android")]
 pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
     let revision = s.terminal_interaction_revision;
-    let options = rune::FileDialogOptions::new().filter("PNG image", &["image/png"]);
+    let options = rune::FileDialogOptions::new().filter("PNG image", &["png"]);
     tx.pick_file(options, move |s: &mut State, result, tx| {
         if !visit.current(s) || s.terminal_interaction_revision != revision {
             return;
@@ -76,7 +75,6 @@ pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
     });
 }
 
-#[cfg(target_os = "android")]
 fn read_png(file: rune::FileHandle) -> Result<ClipboardImage, String> {
     use std::io::Read;
 

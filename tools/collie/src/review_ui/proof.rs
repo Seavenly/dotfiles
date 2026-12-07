@@ -4700,7 +4700,7 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
         return prove_review_scrollbar(rt, dir);
     }
     if mode == "clipboard-image" {
-        return prove_review_clipboard_image(rt);
+        return prove_review_clipboard_image(rt, dir);
     }
     if mode == "agent-context" {
         return prove_agent_context(rt, dir);
@@ -6009,11 +6009,11 @@ fn prove_agent_caret(rt: &mut Runtime<State>, dir: &Path, question: &str) -> Res
     Ok(())
 }
 
-fn prove_review_clipboard_image(rt: &mut Runtime<State>) -> Result<()> {
+fn prove_review_clipboard_image(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     use rune::clipboard::{ClipboardContent, ClipboardImage};
     let root = std::path::PathBuf::from(std::env::var("REVIEW_FIXTURE")?);
-    let image = ClipboardImage::from_png(std::fs::read(root.join("clipboard-fixture.png"))?)
-        .context("Review clipboard image")?;
+    let png = std::fs::read(root.join("clipboard-fixture.png"))?;
+    let image = ClipboardImage::from_png(png.clone()).context("Review clipboard image")?;
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
     clipboard.set_content(ClipboardContent::default().with_image(image));
@@ -6049,11 +6049,52 @@ fn prove_review_clipboard_image(rt: &mut Runtime<State>) -> Result<()> {
     rt.key(app_chord('v'));
     wait(rt, |s| has_path(s.snapshot.review.tuicr.as_ref()))
         .with_context(|| format!("Image path for tuicr. Status: {}", rt.state.notice))?;
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    tap(rt, "compact-review-agent")?;
+    wait(rt, |s| {
+        preview_contains(&s.snapshot.review.agent, "CLAUDE_REVIEW_AGENT")
+    })?;
+    let route = rt
+        .state
+        .review_agent_route()
+        .context("Linked phone agent")?;
+    let (x, y) = rt
+        .find(&super::agent::input_key(route))
+        .context("Phone agent terminal")?;
+    rt.touch(3, rune::TouchPhase::Started, x, y, 0.0);
+    rt.frame(0.6);
+    rt.touch(3, rune::TouchPhase::Ended, x, y, 0.7);
+    rt.resolve_popup(Some("attach-image"))
+        .context("Holding the phone agent terminal should offer Attach PNG image")?;
+    let (kind, options) = rt.file_dialog().context("Open the PNG file picker")?;
+    ensure!(
+        kind == rune::FileDialogKind::Open
+            && options.filters == [("PNG image".into(), vec!["png".into()])]
+            && rt.file_dialog_handles()
+    );
+    rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes("Screenshot.png", png)))?;
+    wait(rt, |s| {
+        s.snapshot.review.agent.as_ref().is_some_and(|frame| {
+            frame.as_ref().is_ok_and(|frame| {
+                frame
+                    .contents()
+                    .replace('\n', "")
+                    .matches("collie-image-")
+                    .count()
+                    == 2
+            })
+        })
+    })
+    .context("The file picker should paste into the linked agent terminal")?;
+    screenshot(rt, &dir.join("review-phone-image-attached.png"))?;
     ensure!(
         rt.state.snapshot.selected == selected,
         "Image paste moved the Command terminal"
     );
-    println!("PASS Review pastes exact host image paths into Claude, Codex, and tuicr");
+    println!(
+        "PASS Review pastes host image paths from clipboard and the phone terminal's PNG picker"
+    );
     Ok(())
 }
 

@@ -20,6 +20,7 @@ pub(super) fn open(s: &mut State, press: PointerPress, web_link: Option<WebLink>
     let visit = TerminalVisit::capture(s, target);
     let selected = frame.rows.iter().any(|row| row.selected.is_some());
     let mut menu = items(
+        s,
         selected,
         frame.reading_history,
         web_link.as_ref(),
@@ -45,6 +46,9 @@ pub(super) fn open(s: &mut State, press: PointerPress, web_link: Option<WebLink>
                 tx.focus("terminal", false);
                 paste_clipboard(s, visit, tx);
             }
+            Some("attach-image") => {
+                super::clipboard_image::pick(s, RoutedTerminal::Main(visit), tx)
+            }
             Some("find") => search::open(s, tx),
             Some("live") => jump_live(s, tx),
             Some("side-panels") => pane_sizes::toggle_focus(s, tx),
@@ -63,11 +67,20 @@ pub(super) fn open(s: &mut State, press: PointerPress, web_link: Option<WebLink>
     });
 }
 
-fn items(selected: bool, history: bool, web_link: Option<&WebLink>, preview: bool) -> PopupMenu {
+fn items(
+    s: &State,
+    selected: bool,
+    history: bool,
+    web_link: Option<&WebLink>,
+    preview: bool,
+) -> PopupMenu {
     let mut menu = PopupMenu::new()
         .item(PopupItem::new("copy", "Copy selection").enabled(selected))
-        .item(PopupItem::new("paste", "Paste"))
-        .item(PopupItem::new("find", "Find output"));
+        .item(PopupItem::new("paste", "Paste"));
+    if s.hq_worker.is_some() && (s.compact_layout || cfg!(target_os = "android")) {
+        menu = menu.item(PopupItem::new("attach-image", "Attach PNG image…"));
+    }
+    menu = menu.item(PopupItem::new("find", "Find output"));
     if history {
         menu = menu.item(PopupItem::new("live", "Back to live"));
     }
@@ -187,6 +200,7 @@ pub(super) fn review(
         .and_then(|(x, y)| frame.web_link_at(x, y))
         .map(std::borrow::Cow::into_owned);
     let menu = items(
+        s,
         selected,
         frame.reading_history,
         link.as_ref(),
@@ -207,6 +221,7 @@ pub(super) fn review(
                 tx.focus(visit.focus(), false);
                 request_review_clipboard(s, visit, tx);
             }
+            Some("attach-image") => super::clipboard_image::pick(s, target, tx),
             Some("find") => search::open_target(s, tx, target),
             Some("live") => jump_to_live(s, tx, &target),
             #[cfg(collie_webview)]
