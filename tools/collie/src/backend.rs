@@ -163,11 +163,7 @@ impl Backend {
         ))
     }
 
-    pub(crate) async fn connect_for_shell_creation(path: &str) -> Result<Self> {
-        Self::connect_for_creation(&Endpoint::Unix(path.to_owned())).await
-    }
-
-    async fn connect_for_creation(endpoint: &Endpoint) -> Result<Self> {
+    pub(crate) async fn connect_for_shell_creation(endpoint: &Endpoint) -> Result<Self> {
         let control = Control::connect_endpoint(endpoint, KEYED_CREATION_REVISION).await?;
         Ok(Self::with_control(endpoint, control))
     }
@@ -228,7 +224,7 @@ impl Backend {
         // A dead connection can mean Rex already created the layout. Only replay a fresh
         // request on the same server instance, where its key is still meaningful.
         let reconnect = timeout_at(deadline, async {
-            let mut backend = Self::connect_for_creation(&self.endpoint).await?;
+            let mut backend = Self::connect_for_shell_creation(&self.endpoint).await?;
             ensure!(
                 backend.control.api_revision >= KEYED_CREATION_REVISION
                     && backend.server_instance().await? == instance,

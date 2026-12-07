@@ -1299,6 +1299,22 @@ fn send_paste(
     }
 }
 
+pub(crate) fn submit_compact(s: &mut State, tx: &mut Tx) {
+    let Some((target, requirement)) = keyboard_target(s) else {
+        return;
+    };
+    let input = TerminalInput::Submit(s.compact_composer.text.clone());
+    if s.send(Command::Input(
+        target,
+        input,
+        s.snapshot.connection_epoch,
+        requirement,
+    )) {
+        s.compact_composer = rune::TextEdit::new("");
+        follow_cursor(s, tx);
+    }
+}
+
 fn paste_clipboard(s: &mut State, visit: TerminalVisit, tx: &mut Tx) {
     request_clipboard(s, routes::RoutedTerminal::Main(visit), None, tx);
 }

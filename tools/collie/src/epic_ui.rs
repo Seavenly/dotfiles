@@ -1,5 +1,6 @@
 mod graph;
 mod index;
+#[cfg(feature = "desktop")]
 pub(crate) mod proof;
 mod story;
 

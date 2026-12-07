@@ -42,6 +42,12 @@ Notifications keeps its heading and Close control in place when filtering or dis
 
 ## Command and terminals
 
+On compact windows, put the terminal first and open Sessions and Details as
+drawers. Reuse the same sidebar and inspector content in the drawer and on
+wide windows. Keep the input composer above the on-screen keyboard and the
+underlying terminal out of the focus order while a drawer is open. A separating
+hinge keeps the active workspace in one contiguous display area.
+
 Cycle panes from the surface that owns the focused control. Terminal Find and its match buttons belong to the terminal being searched, including the linked agent and independent tuicr panes. A pane shortcut closes an open terminal Actions menu. Keep the Find query available after focus moves.
 
 Follow the program's VT cursor settings. Blink only the focused live cursor in the active window. Keep the caret's IME position available during the hidden phase and leave passive terminal previews steady.

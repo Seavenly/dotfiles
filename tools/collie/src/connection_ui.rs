@@ -225,6 +225,20 @@ pub(super) fn dialog(s: &State, height: f32) -> Option<El> {
                 ),
         );
     }
+    #[cfg(all(target_os = "android", feature = "android-client"))]
+    let facts = facts.child(
+        chrome_button(
+            "connection-edit-server",
+            "Server settings",
+            false,
+            |s, _| {
+                close(s);
+                crate::android_connection::edit(s);
+            },
+        )
+        .h(44.0)
+        .press_on_return(),
+    );
     let actions = row()
         .w_full()
         .padding(12.0)

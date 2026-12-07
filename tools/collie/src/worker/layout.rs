@@ -1,5 +1,6 @@
 use super::Wake;
 use crate::backend::{Backend, PanePlacement, SplitBoundary, Target};
+use crate::protocol::Endpoint;
 use anyhow::Result;
 use tokio::{
     sync::{mpsc, oneshot},
@@ -123,8 +124,8 @@ impl Job {
         }
     }
 
-    async fn apply(self, socket: &str, refresh_catalog: &(impl Fn() + Sync)) -> bool {
-        let mut client = match Backend::connect(socket).await {
+    async fn apply(self, endpoint: &Endpoint, refresh_catalog: &(impl Fn() + Sync)) -> bool {
+        let mut client = match Backend::connect_endpoint(endpoint).await {
             Ok(client) => client,
             Err(error) => {
                 refresh_catalog();
@@ -177,18 +178,18 @@ pub(super) struct Worker {
 
 impl Worker {
     pub fn start(
-        socket: &str,
+        endpoint: &Endpoint,
         refresh_catalog: impl Fn() + Send + Sync + 'static,
         wake: Wake,
     ) -> Self {
-        let socket = socket.to_owned();
+        let endpoint = endpoint.clone();
         let (requests, mut jobs) = mpsc::channel::<Job>(4);
         let on_result = wake.clone();
         // Apply layout changes in order without holding the PTY input
         // connection. Dropping this worker ends both the active and queued jobs.
         let task = tokio::spawn(async move {
             while let Some(job) = jobs.recv().await {
-                if !job.is_closed() && job.apply(&socket, &refresh_catalog).await {
+                if !job.is_closed() && job.apply(&endpoint, &refresh_catalog).await {
                     on_result();
                 }
             }

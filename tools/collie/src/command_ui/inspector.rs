@@ -639,12 +639,11 @@ fn working_directory(path: &str) -> El {
     )
 }
 
-pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
+pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32) -> El {
     let active = active(s);
     let hq = s.hq_expected();
     let picking = hq && s.command.inspector.picker_open;
     let activity_header = hq && active == Panel::Activity;
-    let width = super::pane_sizes::width(s, super::pane_sizes::Pane::Inspector);
     let mut header = row()
         .h(31.0)
         .px(7.0)

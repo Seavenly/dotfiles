@@ -14,6 +14,21 @@ pub(crate) mod brand;
 pub(crate) mod question_details;
 mod terminal_close;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Drawer {
+    Sessions,
+    Details,
+}
+
+impl Drawer {
+    pub(crate) fn trigger(self) -> &'static str {
+        match self {
+            Self::Sessions => "mobile-sessions",
+            Self::Details => "mobile-details",
+        }
+    }
+}
+
 pub fn color(source: impl theme::ColorSource) -> Color {
     rune::color::hex(source.hex()).unwrap_or(Color::WHITE)
 }
@@ -723,6 +738,7 @@ fn terminal_workspace(
     session: Option<&Session>,
     catalog: &crate::command_ui::Catalog<'_>,
     cached: Option<&crate::command_ui::Catalog<'_>>,
+    touch_entry: bool,
 ) -> El {
     let remembered = || {
         let target = s.snapshot.selected.as_ref()?;
@@ -764,7 +780,10 @@ fn terminal_workspace(
                         work
                     } else {
                         crate::command_ui::companion::layout(s, work)
-                    }),
+                    })
+                    .children(
+                        (touch_entry && s.snapshot.selected.is_some()).then(|| compact_composer(s)),
+                    ),
             ),
     )
 }
@@ -775,6 +794,29 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.zoom(crate::command_ui::ui_scale::factor(s));
     cx.foreground(color(theme::TEXT));
     cx.focus_ring(1.0, -1.0, color(theme::LINK));
+    let mut viewport = cx.window_size();
+    if viewport.0 <= 0.0 || viewport.1 <= 0.0 {
+        viewport = (1360.0, 840.0);
+    }
+    let insets = content_insets(
+        viewport,
+        cx.safe_area(),
+        cx.keyboard_inset(),
+        cx.display_features(),
+    );
+    #[cfg(all(target_os = "android", feature = "android-client"))]
+    if !s.demo && s.android.editing {
+        let [top, right, bottom, left] = insets;
+        return col()
+            .w_full()
+            .h_full()
+            .pt(top)
+            .pr(right)
+            .pb(bottom)
+            .pl(left)
+            .fill(color(theme::CANVAS))
+            .child(crate::android_connection::view(s));
+    }
     cx.help_look(
         rune::HelpLook::system(appearance.is_dark())
             .fill(color(theme::CHROME))
@@ -789,9 +831,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 false,
             ),
     );
-    let (width, height) = cx
+    let [top, right, bottom, left] = insets;
+    let (outer_width, outer_height) = cx
         .layout_with("root", |rect| (rect[2], rect[3]))
-        .unwrap_or((1360.0, 840.0));
+        .unwrap_or(viewport);
+    let width = (outer_width - left - right).max(0.0);
+    let height = (outer_height - top - bottom).max(0.0);
     let workspace_inset = if height >= 720.0 {
         f32::from(crate::pane_resize::DIVIDER_THICKNESS)
     } else {
@@ -844,7 +889,43 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::archive_retention_ui::view(s, width, height));
     #[cfg(target_os = "macos")]
     let view = view.children(crate::local_html::cover_watch(s));
-    view
+    if insets.iter().any(|inset| *inset > 0.0) {
+        view.pt(top).pr(right).pb(bottom).pl(left)
+    } else {
+        view
+    }
+}
+
+fn content_insets(
+    (width, height): (f32, f32),
+    [mut top, mut right, mut bottom, mut left]: [f32; 4],
+    keyboard: f32,
+    features: &[rune::DisplayFeature],
+) -> [f32; 4] {
+    bottom = bottom.max(keyboard);
+    // A flat crease leaves one continuous canvas. A separating hinge needs
+    // contiguous space for the terminal and the focused controls.
+    for feature in features.iter().filter(|feature| feature.is_separating()) {
+        let [x, y, w, h] = feature.bounds;
+        match feature.orientation {
+            rune::DisplayFeatureOrientation::Vertical if x > left && x + w < width - right => {
+                if x - left >= width - right - x - w {
+                    right = width - x;
+                } else {
+                    left = x + w;
+                }
+            }
+            rune::DisplayFeatureOrientation::Horizontal if y > top && y + h < height - bottom => {
+                if y - top >= height - bottom - y - h {
+                    bottom = height - y;
+                } else {
+                    top = y + h;
+                }
+            }
+            _ => {}
+        }
+    }
+    [top, right, bottom, left]
 }
 
 const WORKSPACE_TAB_HEIGHT: f32 = 30.0;
@@ -1020,6 +1101,7 @@ fn app(
     titlebar: f32,
     confirmation: Option<&str>,
 ) -> El {
+    let touch_layout = width < 720.0;
     let compact_header = width
         < if cfg!(target_os = "macos") {
             1060.0
@@ -1092,6 +1174,11 @@ fn app(
         .child(crate::command_ui::finder_button())
         .child(crate::command_ui::shortcuts::toolbar_button())
         .children(crate::notifications::toolbar(s));
+    let header = if touch_layout {
+        compact_header_view(s)
+    } else {
+        header
+    };
     if s.epic.open {
         let header =
             header
@@ -1124,7 +1211,16 @@ fn app(
             .fill(color(theme::CANVAS))
             .child(header)
             .child(inset_workspace(
-                crate::today_ui::view(s, terminal_workspace(s, session, &model, None)),
+                crate::today_ui::view(
+                    s,
+                    terminal_workspace(
+                        s,
+                        session,
+                        &model,
+                        None,
+                        cfg!(target_os = "android") || touch_layout,
+                    ),
+                ),
                 workspace_inset,
             ))
             .children(crate::notifications::toasts(s));
@@ -1149,7 +1245,9 @@ fn app(
         .cached_sessions
         .as_ref()
         .map(|sessions| crate::command_ui::Catalog::from_sessions(s, sessions));
-    let header = if crate::command_ui::pane_sizes::side_panels_hidden(s) {
+    let header = if touch_layout {
+        header
+    } else if crate::command_ui::pane_sizes::side_panels_hidden(s) {
         header.child(crate::command_ui::pane_sizes::restore_button())
     } else {
         use crate::command_ui::{pane_sizes::Pane, panel_button};
@@ -1162,21 +1260,107 @@ fn app(
         selected.map(|(session, _)| session),
         &model,
         cached.as_ref(),
+        cfg!(target_os = "android") || touch_layout,
     );
-    let sidebar = || {
+    let sidebar = |width| {
         let view = if let Some(cached) = &cached {
-            crate::command_ui::sidebar(s, cached, online).inert()
+            crate::command_ui::sidebar(s, cached, online, width).inert()
         } else {
-            crate::command_ui::sidebar(s, &model, online)
+            crate::command_ui::sidebar(s, &model, online, width)
         };
         workspace_pane(view)
     };
+    if touch_layout {
+        let content = col()
+            .key("compact-command-content")
+            .grow(1.0)
+            .min_h(0.0)
+            .w_full()
+            .child(center);
+        let drawer = s.compact_drawer.map(|drawer| {
+            let width = (width - 44.0).clamp(180.0, 320.0);
+            let panel = match drawer {
+                Drawer::Sessions => sidebar(width),
+                Drawer::Details => {
+                    workspace_pane(crate::command_ui::inspector::view(s, &model, online, width))
+                }
+            };
+            let panel = col()
+                .key("compact-drawer")
+                .w(width)
+                .h_full()
+                .fill(color(theme::PANEL))
+                .child(
+                    button("close-compact-drawer", "Close", move |s, tx| {
+                        s.compact_drawer = None;
+                        tx.focus(drawer.trigger(), true);
+                    })
+                    .h(44.0)
+                    .w_full(),
+                )
+                .child(col().w_full().grow(1.0).min_h(0.0).child(panel));
+            let scrim = el()
+                .key("compact-drawer-scrim")
+                .role("button")
+                .label("Close panel")
+                .grow(1.0)
+                .h_full()
+                .fill(Color::BLACK.alpha(0.48))
+                .on_press(|s: &mut State| s.compact_drawer = None);
+            let overlay =
+                row()
+                    .key("compact-drawer-overlay")
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+            match drawer {
+                Drawer::Sessions => overlay.child(panel).child(scrim),
+                Drawer::Details => overlay.child(scrim).child(panel),
+            }
+        });
+        let content = if drawer.is_some() {
+            content.inert()
+        } else {
+            content
+        };
+        let workspace = col()
+            .key("compact-command-workspace")
+            .grow(1.0)
+            .w_full()
+            .min_h(0.0)
+            .child(content)
+            .children(drawer)
+            .on_edge_drag(rune::SwipeEdge::Left, 24.0, |s: &mut State, drag, tx| {
+                if drag.phase == rune::Phase::Up && !drag.cancelled() && drag.dx > 48.0 {
+                    s.compact_drawer = Some(Drawer::Sessions);
+                    tx.focus_when_shown("close-compact-drawer", false);
+                }
+            })
+            .on_edge_drag(rune::SwipeEdge::Right, 24.0, |s: &mut State, drag, tx| {
+                if drag.phase == rune::Phase::Up && !drag.cancelled() && drag.dx < -48.0 {
+                    s.compact_drawer = Some(Drawer::Details);
+                    tx.focus_when_shown("close-compact-drawer", false);
+                }
+            });
+        return col()
+            .key("root")
+            .instant_changes()
+            .w_full()
+            .h_full()
+            .fill(color(theme::CANVAS))
+            .child(header)
+            .child(inset_workspace(workspace, workspace_inset))
+            .children(crate::notifications::toasts(s));
+    }
     let mut workspace = row()
         .key("command-workspace")
         .grow(1.0)
         .w_full()
         .min_h(0.0)
-        .children(s.command.sidebar_visible().then(sidebar))
+        .children(s.command.sidebar_visible().then(|| {
+            sidebar(crate::command_ui::pane_sizes::width(
+                s,
+                crate::command_ui::pane_sizes::Pane::Sidebar,
+            ))
+        }))
         .children(s.command.sidebar_visible().then(|| {
             crate::command_ui::pane_sizes::handle(crate::command_ui::pane_sizes::Pane::Sidebar)
         }))
@@ -1187,7 +1371,13 @@ fn app(
                 crate::command_ui::pane_sizes::Pane::Inspector,
             ))
             .child(workspace_pane(crate::command_ui::inspector::view(
-                s, &model, online,
+                s,
+                &model,
+                online,
+                crate::command_ui::pane_sizes::width(
+                    s,
+                    crate::command_ui::pane_sizes::Pane::Inspector,
+                ),
             )));
     }
     col()
@@ -1199,6 +1389,102 @@ fn app(
         .child(header)
         .child(inset_workspace(workspace, workspace_inset))
         .children(crate::notifications::toasts(s))
+}
+
+fn compact_header_view(s: &State) -> El {
+    let command = !s.today.open && !s.review.open && !s.epic.open;
+    let mut navigation = row()
+        .key("compact-actions")
+        .w_full()
+        .h(48.0)
+        .px(6.0)
+        .gap(4.0)
+        .items_center();
+    if command {
+        navigation = navigation.child(compact_drawer_button(
+            s,
+            Drawer::Sessions,
+            "mobile-sessions",
+            "Sessions",
+        ));
+    }
+    navigation = navigation
+        .child(el().key("compact-header-spacer").grow(1.0).min_w(0.0))
+        .child(
+            crate::connection_ui::status_button(s, true, true)
+                .h(44.0)
+                .w(44.0),
+        )
+        .child(crate::command_ui::finder_button().h(44.0).w(44.0))
+        .children(crate::notifications::toolbar(s));
+    if command {
+        navigation = navigation.child(compact_drawer_button(
+            s,
+            Drawer::Details,
+            "mobile-details",
+            "Details",
+        ));
+    }
+    col()
+        .key("app-header")
+        .w_full()
+        .fill(color(theme::CHROME))
+        .child(navigation)
+        .child(workspace_tabs(s, true).h(38.0))
+}
+
+fn compact_drawer_button(s: &State, drawer: Drawer, key: &'static str, caption: &str) -> El {
+    chrome_button(
+        key,
+        caption,
+        s.compact_drawer == Some(drawer),
+        move |s, tx| {
+            s.compact_drawer = if s.compact_drawer == Some(drawer) {
+                None
+            } else {
+                Some(drawer)
+            };
+            if s.compact_drawer.is_some() {
+                tx.focus("close-compact-drawer", true);
+            }
+        },
+    )
+    .h(44.0)
+}
+
+fn compact_composer(s: &State) -> El {
+    row()
+        .key("compact-composer")
+        .w_full()
+        .h(50.0)
+        .gap(6.0)
+        .px(6.0)
+        .items_center()
+        .fill(color(theme::CHROME))
+        .child(
+            text_input(&s.compact_composer, font(15.0, 450.0))
+                .key("compact-terminal-input")
+                .label("Terminal input")
+                .placeholder("Terminal input", color(theme::MUTED))
+                .single_line()
+                .grow(1.0)
+                .min_w(0.0)
+                .h(42.0)
+                .px(10.0)
+                .radius(6.0)
+                .fill(color(theme::FIELD))
+                .color(color(theme::TEXT))
+                .on_edit(|s: &mut State| &mut s.compact_composer)
+                .on_submit(crate::terminal::submit_compact),
+        )
+        .child(
+            button(
+                "compact-terminal-send",
+                "Send",
+                crate::terminal::submit_compact,
+            )
+            .h(44.0),
+        )
 }
 
 pub fn demo() -> Snapshot {

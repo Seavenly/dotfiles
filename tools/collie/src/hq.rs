@@ -574,6 +574,19 @@ impl Worker {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self> {
         let client = Client::new(origin, token_file)?;
+        Self::with_client(client, wake)
+    }
+
+    #[cfg(all(target_os = "android", feature = "android-client"))]
+    pub(crate) fn start_with_token(
+        origin: &str,
+        token: &str,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self> {
+        Self::with_client(Client::with_token(origin, token)?, wake)
+    }
+
+    fn with_client(client: Client, wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
         let origin = client.origin.clone();
         let (commands, receiver) = mpsc::sync_channel(16);
         let (branch_lookups, lookups) = mpsc::sync_channel::<BranchLookup>(1);
@@ -1207,6 +1220,11 @@ pub fn check_attention(origin: &str, token_file: &std::path::Path) -> Result<Att
 
 impl Client {
     fn new(origin: &str, token_file: &std::path::Path) -> Result<Self> {
+        let token = std::fs::read_to_string(token_file).context("Cannot read HQ token file")?;
+        Self::with_token(origin, token.trim())
+    }
+
+    fn with_token(origin: &str, token: &str) -> Result<Self> {
         let uri: Uri = origin.parse().context("Invalid HQ URL")?;
         ensure!(
             uri.scheme_str() == Some("http")
@@ -1217,8 +1235,6 @@ impl Client {
                 && !origin.contains('@'),
             "HQ URL must point to a forwarded port on 127.0.0.1"
         );
-        let token = std::fs::read_to_string(token_file).context("Cannot read HQ token file")?;
-        let token = token.trim();
         ensure!(token_valid(token, 64), "Invalid HQ token");
         Ok(Self {
             origin: origin.trim_end_matches('/').to_owned(),

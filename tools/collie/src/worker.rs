@@ -1,7 +1,7 @@
 use crate::{
     backend::{Axis, Backend, LabelTarget, Session, Target},
     hq::FolderCheck,
-    protocol::target_missing,
+    protocol::{Endpoint, target_missing},
     terminal_screen::{SelectionEvent, TerminalFrame},
 };
 use anyhow::{Context, Result};
@@ -24,6 +24,22 @@ use readers::{PreviewReader, Readers};
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 pub const MAX_PASSIVE_PANES: usize = 7;
+
+enum Source {
+    Unix(String),
+    #[cfg(feature = "android-client")]
+    Ssh(crate::android_ssh::SshProfile, crate::android_ssh::Identity),
+}
+
+impl Source {
+    async fn connect(&self) -> Result<Endpoint> {
+        match self {
+            Self::Unix(path) => Ok(Endpoint::Unix(path.clone())),
+            #[cfg(feature = "android-client")]
+            Self::Ssh(profile, identity) => crate::android_ssh::connect(profile, identity).await,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Connection {
@@ -274,6 +290,7 @@ pub enum SearchAction {
 #[derive(Debug)]
 pub enum TerminalInput {
     Event(Value),
+    Submit(String),
     Clipboard(oneshot::Receiver<serde_json::Value>),
     ScrollKeys {
         lines: isize,
@@ -340,6 +357,24 @@ impl Worker {
         selected: Option<Target>,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Self {
+        Self::start_source(Source::Unix(socket), selected, wake)
+    }
+
+    #[cfg(feature = "android-client")]
+    pub(crate) fn start_ssh(
+        profile: crate::android_ssh::SshProfile,
+        identity: crate::android_ssh::Identity,
+        selected: Option<Target>,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        Self::start_source(Source::Ssh(profile, identity), selected, wake)
+    }
+
+    fn start_source(
+        source: Source,
+        selected: Option<Target>,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
         let (tx, rx) = mpsc::channel(64);
         let shared = Arc::new(Mutex::new(Published::default()));
         let output = shared.clone();
@@ -349,7 +384,7 @@ impl Worker {
                 .build()
             {
                 Ok(rt) => tokio::task::LocalSet::new()
-                    .block_on(&rt, run(socket, rx, output, Arc::new(wake), selected)),
+                    .block_on(&rt, run(source, rx, output, Arc::new(wake), selected)),
                 Err(e) => {
                     let mut value = output.lock().unwrap();
                     value.revision += 1;
@@ -412,7 +447,7 @@ fn publish(shared: &Mutex<Published>, snapshot: &Snapshot, wake: &Wake, change: 
 }
 
 async fn run(
-    socket: String,
+    source: Source,
     mut rx: mpsc::Receiver<Envelope>,
     shared: Arc<Mutex<Published>>,
     wake: Wake,
@@ -432,7 +467,11 @@ async fn run(
         };
         publish(&shared, &snapshot, &wake, Change::Full);
         let started = tokio::time::Instant::now();
-        let result = connected(&socket, &mut rx, &mut snapshot, &shared, &wake).await;
+        let result = async {
+            let endpoint = source.connect().await?;
+            connected(&endpoint, &mut rx, &mut snapshot, &shared, &wake).await
+        }
+        .await;
         selected = snapshot.selected.clone();
         cached_sessions = if snapshot.sessions.is_empty() {
             snapshot.cached_sessions.clone()
@@ -491,28 +530,28 @@ async fn wait_to_reconnect(
 }
 
 async fn connected(
-    socket: &str,
+    endpoint: &Endpoint,
     rx: &mut mpsc::Receiver<Envelope>,
     state: &mut Snapshot,
     shared: &Mutex<Published>,
     wake: &Wake,
 ) -> Result<bool> {
-    let mut backend = Backend::connect(socket).await?;
+    let mut backend = Backend::connect_endpoint(endpoint).await?;
     state.connection = Connection::Online(backend.control.version.clone());
     state.native_window_ops = backend.control.api_revision >= 24;
-    let mut readers = Readers::start(socket, wake.clone());
-    let layout = layout::Worker::start(socket, readers.catalog_refresher(), wake.clone());
+    let mut readers = Readers::start(endpoint, wake.clone());
+    let layout = layout::Worker::start(endpoint, readers.catalog_refresher(), wake.clone());
     // The saved address can be verified by its stream while the independent
     // catalog reader loads all spaces and terminal metadata.
     if state.selected.is_some() {
         readers.preview.select(state.selected.clone());
     }
-    let mut agent_preview = PreviewReader::start(socket, wake.clone());
-    let mut tuicr_preview = PreviewReader::start(socket, wake.clone());
-    let mut companion_preview = PreviewReader::start(socket, wake.clone());
+    let mut agent_preview = PreviewReader::start(endpoint, wake.clone());
+    let mut tuicr_preview = PreviewReader::start(endpoint, wake.clone());
+    let mut companion_preview = PreviewReader::start(endpoint, wake.clone());
     let mut companion_target = None;
     let pane_changed = Arc::new(Notify::new());
-    let mut pane_readers = panes::PaneReaders::new(socket, pane_changed.clone());
+    let mut pane_readers = panes::PaneReaders::new(endpoint, pane_changed.clone());
     let mut tuicr_target = None;
     let mut tuicr_controller = None::<Backend>;
     // Its own connection, so sizing the review agent never releases the Command terminal.
@@ -593,11 +632,11 @@ async fn connected(
                         } else {
                             // Shell creation can wait on directory checks and layout replies.
                             // Keep that work off the active terminal's ordered input connection.
-                            let socket = socket.to_owned();
+                            let endpoint = endpoint.clone();
                             let selected = state.selected.clone();
                             shell_commands.spawn(async move {
                                 let result = async {
-                                    let mut client = Backend::connect_for_shell_creation(&socket).await?;
+                                    let mut client = Backend::connect_for_shell_creation(&endpoint).await?;
                                     open_shell(&mut client, place, directory, selected.as_ref()).await
                                 }.await.map_err(|error| format!("{error:#}"));
                                 (reply, result)
@@ -771,7 +810,7 @@ async fn connected(
                         let result = async {
                             let mut connection = match agent_controller.take() {
                                 Some(connection) => connection,
-                                None => Backend::connect(socket).await?,
+                                None => Backend::connect_endpoint(endpoint).await?,
                             };
                             // Refused while another client holds the size; Review asks again later.
                             connection.request_size(&visit.target, cols, rows).await?;
@@ -811,7 +850,7 @@ async fn connected(
                         let result = async {
                             let mut connection = match tuicr_controller.take() {
                                 Some(connection) => connection,
-                                None => Backend::connect(socket).await?,
+                                None => Backend::connect_endpoint(endpoint).await?,
                             };
                             let owns_size = if take {
                                 connection.take_size(&target, cols, rows).await?;
@@ -1060,6 +1099,25 @@ async fn deliver_input(
 ) -> Result<bool> {
     match input {
         TerminalInput::Event(event) => backend.event(target, event).await.map(|_| true),
+        TerminalInput::Submit(text) => {
+            if !text.is_empty() {
+                backend
+                    .event(target, json!({"type": "paste", "payload": {"text": text}}))
+                    .await?;
+            }
+            backend
+                .event(
+                    target,
+                    json!({
+                        "type": "key", "payload": {
+                            "key": "enter", "mods": "", "consumed_mods": "", "text": "\r",
+                            "unshifted_codepoint": 13, "composing": false, "action": "press"
+                        }
+                    }),
+                )
+                .await?;
+            Ok(true)
+        }
         TerminalInput::Clipboard(reply) => {
             let Ok(Ok(event)) = tokio::time::timeout(Duration::from_secs(1), reply).await else {
                 return Ok(false);

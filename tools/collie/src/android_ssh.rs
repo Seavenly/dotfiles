@@ -8,7 +8,11 @@ use russh::{
 use std::{borrow::Cow, sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "android-client",
+    derive(serde::Deserialize, serde::Serialize)
+)]
 pub(crate) struct SshProfile {
     pub host: String,
     pub port: u16,
@@ -41,6 +45,11 @@ impl Identity {
 static PRIVATE_DIRECTORY: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
 #[cfg(target_os = "android")]
+pub(crate) fn private_directory() -> Option<&'static std::path::Path> {
+    PRIVATE_DIRECTORY.get().map(std::path::PathBuf::as_path)
+}
+
+#[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_collie_prototype_CollieActivity_setPrivateDirectory(
     mut env: jni::JNIEnv<'_>,
@@ -57,9 +66,7 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_setPrivateDirect
 fn load_android_key() -> Result<PrivateKey> {
     use std::{fs, io::Write, os::unix::fs::OpenOptionsExt};
 
-    let directory = PRIVATE_DIRECTORY
-        .get()
-        .context("Missing Android private storage")?;
+    let directory = private_directory().context("Missing Android private storage")?;
     let path = directory.join("rex-ssh-key");
     match fs::read_to_string(&path) {
         Ok(encoded) => return Ok(russh::keys::decode_secret_key(&encoded, None)?),
@@ -115,6 +122,10 @@ impl SshConnection {
 }
 
 pub(crate) async fn connect(profile: &SshProfile, identity: &Identity) -> Result<Endpoint> {
+    authenticated(profile, identity).await.map(Endpoint::Ssh)
+}
+
+async fn authenticated(profile: &SshProfile, identity: &Identity) -> Result<SshConnection> {
     let host = profile.host.trim();
     let user = profile.user.trim();
     let socket = profile.socket.trim();
@@ -161,11 +172,91 @@ pub(crate) async fn connect(profile: &SshProfile, identity: &Identity) -> Result
         if !reply.success() {
             bail!("SSH rejected the Collie key. Add the public key shown in Collie to this SSH account.");
         }
-        Ok(Endpoint::Ssh(SshConnection {
+        Ok(SshConnection {
             handle: Arc::new(handle),
             socket: socket.to_owned(),
-        }))
+        })
     })
     .await
     .context("SSH timed out. Check NetBird and the server address.")?
+}
+
+#[cfg(all(target_os = "android", feature = "android-client"))]
+pub(crate) struct HqForward {
+    pub origin: String,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+#[cfg(all(target_os = "android", feature = "android-client"))]
+impl HqForward {
+    pub fn start(profile: SshProfile, identity: Identity, port: u16) -> Result<Self> {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+        listener.set_nonblocking(true)?;
+        let origin = format!("http://{}", listener.local_addr()?);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        std::thread::Builder::new()
+            .name("collie-hq-ssh".into())
+            .spawn(move || {
+                runtime.block_on(async move {
+                    let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
+                        return;
+                    };
+                    tokio::select! {
+                        _ = stopped => {}
+                        _ = forward_hq(listener, &profile, &identity, port) => {}
+                    }
+                });
+            })?;
+        Ok(Self {
+            origin,
+            stop: Some(stop),
+        })
+    }
+}
+
+#[cfg(all(target_os = "android", feature = "android-client"))]
+impl Drop for HqForward {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+    }
+}
+
+#[cfg(all(target_os = "android", feature = "android-client"))]
+async fn forward_hq(
+    listener: tokio::net::TcpListener,
+    profile: &SshProfile,
+    identity: &Identity,
+    port: u16,
+) {
+    let mut channels = tokio::task::JoinSet::new();
+    let mut connection: Option<SshConnection> = None;
+    loop {
+        tokio::select! {
+            _ = channels.join_next(), if !channels.is_empty() => {}
+            next = listener.accept(), if channels.len() < 16 => {
+                let Ok((mut local, peer)) = next else {
+                    break;
+                };
+                if connection.as_ref().is_none_or(|ssh| ssh.handle.is_closed()) {
+                    connection = authenticated(profile, identity).await.ok();
+                }
+                let Some(ssh) = connection.clone() else {
+                    continue;
+                };
+                channels.spawn(async move {
+                    let open = ssh.handle.channel_open_direct_tcpip(
+                        "127.0.0.1", u32::from(port), peer.ip().to_string(), u32::from(peer.port()),
+                    );
+                    if let Ok(Ok(channel)) = tokio::time::timeout(Duration::from_secs(5), open).await {
+                        let _ = tokio::io::copy_bidirectional(&mut local, &mut channel.into_stream()).await;
+                    }
+                });
+            }
+        }
+    }
 }

@@ -213,7 +213,8 @@ pub(crate) use space_order::poll;
 pub(super) use space_order::{PendingMove, bind as bind_space};
 
 fn compact_mode(s: &State) -> bool {
-    pane_sizes::width(s, pane_sizes::Pane::Sidebar) < FULL_SIDEBAR_MIN
+    s.compact_drawer != Some(crate::ui::Drawer::Sessions)
+        && pane_sizes::width(s, pane_sizes::Pane::Sidebar) < FULL_SIDEBAR_MIN
 }
 
 pub(super) fn set_space_folded(s: &mut State, space: &str, folded: bool) {
@@ -329,11 +330,10 @@ pub(super) fn spaces_disclosure(s: &State, count: usize, compact: bool) -> El {
         }))
 }
 
-pub(super) fn compact(s: &State, catalog: &Catalog<'_>) -> Option<El> {
-    if !compact_mode(s) {
+pub(super) fn compact(s: &State, catalog: &Catalog<'_>, sidebar_width: f32) -> Option<El> {
+    if sidebar_width >= FULL_SIDEBAR_MIN {
         return None;
     }
-    let sidebar_width = pane_sizes::width(s, pane_sizes::Pane::Sidebar);
     let spaces_collapsed = s.command.preferences.spaces_collapsed;
     let mut spaces = col().w_full().gap(2.0);
     for (space, tabs) in catalog.spaces.iter().filter(|_| !spaces_collapsed) {

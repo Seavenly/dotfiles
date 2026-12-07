@@ -6,8 +6,10 @@ default-run = "collie"
 
 [features]
 default = ["desktop"]
-desktop = ["dep:pulldown-cmark", "dep:rune", "dep:rune-kit", "dep:syntect", "dep:tempfile", "dep:time"]
+desktop = ["client"]
+client = ["dep:pulldown-cmark", "dep:rune", "dep:rune-kit", "dep:syntect", "dep:tempfile", "dep:time"]
 android-prototype = ["dep:jni", "dep:rand", "dep:rune", "dep:russh"]
+android-client = ["client", "android-prototype"]
 
 [dependencies]
 anyhow = "1"

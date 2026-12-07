@@ -1462,6 +1462,7 @@ pub(super) fn view(s: &State, terminal: El) -> El {
         .child(terminal)
 }
 
+#[cfg(feature = "desktop")]
 pub(super) mod proof;
 
 mod standup;

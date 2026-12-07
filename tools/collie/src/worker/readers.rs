@@ -2,6 +2,7 @@
 use super::{SearchAction, SelectionAction, ViewportChange, Wake};
 use crate::{
     backend::{Backend, Session, Target},
+    protocol::Endpoint,
     terminal_screen::{TerminalFrame, TerminalScreen},
     terminal_stream::TerminalStream,
 };
@@ -45,13 +46,13 @@ impl Drop for Readers {
     }
 }
 impl Readers {
-    pub fn start(socket: &str, wake: Wake) -> Self {
+    pub fn start(endpoint: &Endpoint, wake: Wake) -> Self {
         let (catalog_request, requests) = watch::channel(0);
         let (catalog_output, catalog) = watch::channel(None);
-        let catalog_task = tokio::spawn(catalog_loop(socket.into(), requests, catalog_output));
+        let catalog_task = tokio::spawn(catalog_loop(endpoint.clone(), requests, catalog_output));
         Self {
             catalog,
-            preview: PreviewReader::start(socket, wake),
+            preview: PreviewReader::start(endpoint, wake),
             catalog_request,
             task: catalog_task,
         }
@@ -83,12 +84,17 @@ impl Drop for PreviewReader {
 }
 
 impl PreviewReader {
-    pub fn start(socket: &str, wake: Wake) -> Self {
+    pub fn start(endpoint: &Endpoint, wake: Wake) -> Self {
         let (request, requests) = watch::channel(Request::default());
         let (output, frames) = watch::channel(None);
         let (selection, actions) = mpsc::channel(64);
-        let task =
-            tokio::task::spawn_local(preview_loop(socket.into(), requests, output, actions, wake));
+        let task = tokio::task::spawn_local(preview_loop(
+            endpoint.clone(),
+            requests,
+            output,
+            actions,
+            wake,
+        ));
         Self {
             frames,
             request,
@@ -181,7 +187,7 @@ impl PreviewReader {
 }
 
 async fn catalog_loop(
-    socket: String,
+    endpoint: Endpoint,
     mut requests: watch::Receiver<u64>,
     output: watch::Sender<Catalog>,
 ) {
@@ -193,7 +199,7 @@ async fn catalog_loop(
         let result = tokio::select! {
             result = async {
                 if backend.is_none() {
-                    backend = Some(Backend::connect(&socket).await?);
+                    backend = Some(Backend::connect_endpoint(&endpoint).await?);
                 }
                 backend.as_mut().expect("connected catalog").catalog().await
             } => result,
@@ -230,7 +236,7 @@ async fn catalog_loop(
 }
 
 async fn preview_loop(
-    socket: String,
+    endpoint: Endpoint,
     mut requests: watch::Receiver<Request>,
     output: watch::Sender<Preview>,
     mut actions: mpsc::Receiver<(u64, SelectionAction)>,
@@ -241,7 +247,7 @@ async fn preview_loop(
         let mut selection = requests.clone();
         if let Some(target) = &request.target {
             let result = tokio::select! {
-                result = preview(&socket, &request, target, &mut requests, &output, &mut actions, &wake) => result,
+                result = preview(&endpoint, &request, target, &mut requests, &output, &mut actions, &wake) => result,
                 _ = selection.wait_for(|next| next.epoch != request.epoch) => continue,
             };
             if let Err(error) = result
@@ -263,7 +269,7 @@ async fn preview_loop(
 }
 
 async fn preview(
-    socket: &str,
+    endpoint: &Endpoint,
     initial: &Request,
     target: &Target,
     requests: &mut watch::Receiver<Request>,
@@ -271,8 +277,8 @@ async fn preview(
     actions: &mut mpsc::Receiver<(u64, SelectionAction)>,
     wake: &Wake,
 ) -> Result<()> {
-    let mut backend = Backend::connect(socket).await?;
-    let mut stream = TerminalStream::connect(socket, &mut backend, target).await?;
+    let mut backend = Backend::connect_endpoint(endpoint).await?;
+    let mut stream = TerminalStream::connect_endpoint(endpoint, &mut backend, target).await?;
     let mut screen = TerminalScreen::restore(stream.initial_snapshot().await?, stream.nonce)?;
     let mut last_request = initial.clone();
     let mut frame = screen.frame(target)?;

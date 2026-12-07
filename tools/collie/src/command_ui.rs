@@ -227,6 +227,13 @@ impl CommandView {
         self.preferences.last_target.clone()
     }
 
+    #[cfg(all(target_os = "android", feature = "android-client"))]
+    pub(crate) fn forget_connection_target(s: &mut State) {
+        s.command.last_tab.clear();
+        s.command.pane_history.clear();
+        Self::change(s, |prefs| prefs.last_target = None);
+    }
+
     pub(crate) fn workspace_path(&self, session: &str) -> Option<&str> {
         self.preferences
             .repo_sessions
@@ -1485,8 +1492,8 @@ pub(in crate::command_ui) fn group_text(
         }))
 }
 
-pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
-    if let Some(rail) = sidebar::compact(s, catalog) {
+pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32) -> El {
+    if let Some(rail) = sidebar::compact(s, catalog, width) {
         return rail;
     }
     let mut spaces = col().w_full().gap(2.0);
@@ -1751,7 +1758,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
     });
     col()
         .key("command-sidebar")
-        .w(pane_sizes::width(s, pane_sizes::Pane::Sidebar))
+        .w(width)
         .h_full()
         .min_h(0.0)
         .fill(color(crate::theme::PANEL))

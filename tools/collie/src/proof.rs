@@ -389,11 +389,14 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         },
         TextSystem::new(&[], ("Inter", "ui-monospace")),
     );
-    rt.on_key = Some(crate::command_ui::key);
+    rt.on_key = Some(crate::client_key);
     rt.set_font_smoothing(rune::FontSmoothing::Off);
     cpu_boot::attach_text(&mut rt.text.atlas);
     rt.set_srgb_blend(true);
     if demo {
+        if std::env::var_os("COLLIE_RESPONSIVE_PROOF").is_some() {
+            return prove_responsive_layout(&mut rt, dir);
+        }
         screenshot(&mut rt, &dir.join("demo.png"))?;
         println!("PASS: demo UI laid out and CPU-rendered using Rune");
         return Ok(());
@@ -1267,6 +1270,52 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     cleanup.context("Could not remove the UI proof's disposable session")?;
     result?;
     println!("PASS: UI proof session removed");
+    Ok(())
+}
+
+fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    rt.set_viewport((390.0, 800.0), 1.0);
+    capture(rt, &dir.join("command-phone.png"))?;
+    ensure!(rt.find("compact-composer").is_some());
+    ensure!(rt.find("compact-drawer").is_none());
+    tap(rt, "mobile-sessions")?;
+    capture(rt, &dir.join("command-phone-sessions.png"))?;
+    ensure!(rt.find("compact-drawer").is_some());
+    let ([_, _, width, _], _) = rt.presented("command-sidebar").context("Sessions drawer")?;
+    ensure!(
+        width >= 300.0,
+        "The sessions content was narrowed inside its drawer"
+    );
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(rt.find("compact-drawer").is_none());
+    tap(rt, "mobile-details")?;
+    capture(rt, &dir.join("command-phone-details.png"))?;
+    let ([_, _, width, _], _) = rt.presented("agent-inspector").context("Details drawer")?;
+    ensure!(
+        width >= 300.0,
+        "The details content was narrowed inside its drawer"
+    );
+    tap(rt, "close-compact-drawer")?;
+    ensure!(rt.find("compact-drawer").is_none());
+
+    rt.set_viewport((840.0, 720.0), 1.0);
+    capture(rt, &dir.join("command-unfolded.png"))?;
+    ensure!(rt.find("compact-command-workspace").is_none());
+    ensure!(rt.find("command-workspace").is_some());
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [410.0, 0.0, 20.0, 720.0],
+        rune::DisplayFeatureOrientation::Vertical,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    capture(rt, &dir.join("command-hinge.png"))?;
+    let ([x, _, width, _], _) = rt
+        .presented("compact-command-workspace")
+        .context("Hinge layout")?;
+    ensure!(x + width <= 410.5, "Compact workspace crosses the hinge");
+    println!(
+        "PASS: responsive Command drawers, keyboard dismissal, and unfolded and hinge layouts"
+    );
     Ok(())
 }
 

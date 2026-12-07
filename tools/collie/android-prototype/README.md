@@ -1,11 +1,29 @@
 # Collie Android prototype
 
+The shared-client build uses the same Collie Command, Today, Review, and Epic
+views as desktop. Build it with `./scripts/build-android-prototype.sh --shared`.
+The Android package ID and signing key stay the same, so this build can update
+an installed Android prototype and reuse its SSH key.
+
+The shared client saves its server settings in private Android storage and
+remembers the selected terminal through Collie’s existing preferences. The
+optional HQ token enables Today, Review, Epic, and the rest of the HQ-backed
+workflows through an SSH forward. Enter the token from the Rex host directly
+into the masked field on the phone. Leave the HQ port at 8765 for a standard
+Collie HQ installation.
+
+Command shows Sessions and Details as drawers on narrow screens and docks its
+panels when there is room. The composer sends to the current terminal. A
+separating fold or hinge keeps the workspace within a contiguous display area.
+
+## Original terminal prototype
+
 This prototype opens existing Rex terminals over the phone's NetBird VPN.
 It uses the VM's regular SSH service and opens Rex's Unix socket through SSH.
 It can list Claude and Codex sessions, display live output and scrollback,
 and submit text and common terminal keys.
 
-## Connect from Android
+### Connect from Android
 
 1. Install the arm64 APK and connect the phone to NetBird.
 2. In Collie, enter the VM's NetBird address, SSH port and username, and the

@@ -28,6 +28,7 @@ use super::{
 
 pub(crate) mod link_editor;
 
+#[cfg(feature = "desktop")]
 pub(crate) mod proof;
 mod sidebar;
 pub(super) use sidebar::{

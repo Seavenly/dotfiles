@@ -6,6 +6,7 @@ cd "$ROOT"
 
 ABI=arm64-v8a
 INSTALL=0
+FEATURE=android-prototype
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --abi)
@@ -13,8 +14,9 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --install) INSTALL=1 ;;
+    --shared) FEATURE=android-client ;;
     -h|--help)
-      echo "Usage: $0 [--abi arm64-v8a|x86_64] [--install]"
+      echo "Usage: $0 [--abi arm64-v8a|x86_64] [--install] [--shared]"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -76,7 +78,7 @@ export "PKG_CONFIG_PATH_${TARGET_ENV}=$GHOSTTY_PKGCONFIG"
 export "PKG_CONFIG_ALLOW_CROSS_${TARGET_ENV}=1"
 
 cargo +1.99.1 rustc --locked --target "$TARGET" --no-default-features \
-  --features android-prototype --lib --crate-type cdylib
+  --features "$FEATURE" --lib --crate-type cdylib
 
 OUT="$CARGO_TARGET_DIR/android-prototype"
 mkdir -p "$OUT"

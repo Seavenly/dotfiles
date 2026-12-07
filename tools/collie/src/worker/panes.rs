@@ -5,6 +5,7 @@ use std::{
 
 use tokio::{sync::Notify, task::JoinHandle};
 
+use crate::protocol::Endpoint;
 use crate::{backend::Target, terminal_screen::TerminalFrame};
 
 use super::{ViewportChange, readers::PreviewReader};
@@ -23,15 +24,15 @@ impl Drop for WatchedPane {
 }
 
 pub(super) struct PaneReaders {
-    socket: String,
+    endpoint: Endpoint,
     changed: Arc<Notify>,
     panes: HashMap<Target, WatchedPane>,
 }
 
 impl PaneReaders {
-    pub(super) fn new(socket: &str, changed: Arc<Notify>) -> Self {
+    pub(super) fn new(endpoint: &Endpoint, changed: Arc<Notify>) -> Self {
         Self {
-            socket: socket.to_owned(),
+            endpoint: endpoint.clone(),
             changed,
             panes: HashMap::new(),
         }
@@ -45,8 +46,10 @@ impl PaneReaders {
             self.panes.entry(target.clone()).or_insert_with(|| {
                 let notice = self.changed.clone();
                 let copy_notice = notice.clone();
-                let reader =
-                    PreviewReader::start(&self.socket, Arc::new(move || copy_notice.notify_one()));
+                let reader = PreviewReader::start(
+                    &self.endpoint,
+                    Arc::new(move || copy_notice.notify_one()),
+                );
                 let mut watched = reader.frames.clone();
                 let watcher = tokio::task::spawn_local(async move {
                     while watched.changed().await.is_ok() {

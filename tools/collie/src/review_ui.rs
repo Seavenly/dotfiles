@@ -25,6 +25,7 @@ mod overview;
 mod patch_stream;
 pub(crate) mod patch_toolbar;
 pub(crate) mod progress;
+#[cfg(feature = "desktop")]
 pub(super) mod proof;
 mod questions;
 mod queue;
