@@ -48,6 +48,7 @@ internal class CollieWebView(
     private var paintToken = 0L
     private var layout = intArrayOf(0, 0, 0, 0)
     private var status = "empty"
+    private var readyDocument: String? = null
     private var findText = ""
     private var heldSelection: String? = null
     private var reportScript = ""
@@ -222,13 +223,25 @@ internal class CollieWebView(
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
-                if (request.isForMainFrame && request.hasGesture() && scope?.report != null &&
-                    status == "ready" && url.scheme == "collie"
-                ) {
-                    event("link", url.toString())
-                    return true
+                if (request.isForMainFrame && request.hasGesture()) {
+                    reviewFragment(view, url)?.let { fragment ->
+                        event("link", fragment)
+                        return true
+                    }
                 }
                 return !request.isForMainFrame || scope?.allows(url) != true
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                // WebView can change only the fragment without consulting shouldOverrideUrlLoading.
+                if (isReload || url.substringBefore('#') != readyDocument) return
+                val fragment = reviewFragment(view, Uri.parse(url)) ?: return
+                val hash = JSONObject.quote("#$fragment")
+                view.evaluateJavascript(
+                    "if (location.hash === $hash) history.replaceState(history.state, '', location.pathname + location.search)",
+                    null,
+                )
+                event("link", fragment)
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -248,6 +261,7 @@ internal class CollieWebView(
                     return
                 }
                 generation++
+                readyDocument = null
                 heldSelection = null
                 painted = false
                 status = "loading"
@@ -256,6 +270,7 @@ internal class CollieWebView(
 
             override fun onPageFinished(view: WebView, url: String) {
                 if (status == "loading" && scope?.allows(Uri.parse(url)) == true) {
+                    readyDocument = url.substringBefore('#')
                     status = "ready"
                     eventPage()
                 }
@@ -294,6 +309,19 @@ internal class CollieWebView(
         if (menu.findItem(COMMENT_SELECTION) == null) {
             menu.add(0, COMMENT_SELECTION, 60, "Comment in Collie")
                 .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+        }
+    }
+
+    private fun reviewFragment(view: WebView, url: Uri): String? {
+        val currentScope = scope ?: return null
+        val currentDocument = readyDocument ?: return null
+        if (view !== web || !shown || covered || status != "ready" ||
+            currentScope.report?.startsWith("/reports/") != true ||
+            !currentScope.allows(Uri.parse(currentDocument)) || !currentScope.allows(url)
+        ) return null
+        return url.encodedFragment?.takeIf { fragment ->
+            (fragment.startsWith("collie-review?") || fragment.startsWith("rune-review?")) &&
+                fragment.toByteArray(Charsets.UTF_8).size <= 4096
         }
     }
 
@@ -465,6 +493,7 @@ internal class CollieWebView(
         shown = false
         covered = false
         status = "empty"
+        readyDocument = null
         heldSelection = null
         findText = ""
         painted = false
