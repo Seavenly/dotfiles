@@ -144,6 +144,11 @@ impl View {
         !matches!(self.mode, Mode::Terminal)
     }
 
+    #[cfg(target_os = "android")]
+    pub(super) fn showing_local(&self) -> bool {
+        matches!(self.mode, Mode::Local)
+    }
+
     /// The task report the page shows, beside its terminal or in Review.
     /// The web or file page the Browser view shows, if it shows one.
     pub(crate) fn web_link(&self) -> Option<&WebLink> {
@@ -263,7 +268,7 @@ fn covered(s: &State) -> bool {
                 && s.compact_review_pane != crate::review_ui::CompactPane::Detail)
             || (s.today.open && !s.compact_today_terminal));
     #[cfg(target_os = "android")]
-    let compact_overlay = compact_overlay || s.android.editing;
+    let compact_overlay = compact_overlay || (s.android.editing && !s.html.showing_local());
     compact_overlay
         || crate::command_ui::workspace_overlay_open(s)
         || (s.html.in_review() && s.review_report_covered())
@@ -292,6 +297,10 @@ pub(super) fn return_to_terminal(s: &mut State, tx: &mut Tx) {
         return;
     }
     s.hide_report();
+    #[cfg(target_os = "android")]
+    if s.android.editing {
+        return;
+    }
     tx.focus_when_shown("terminal", tx.by_keys());
 }
 
@@ -1129,10 +1138,18 @@ fn poll_cover(s: &mut State) -> bool {
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     #[cfg(target_os = "android")]
-    if let Some(document) = native::take_document() {
+    if !crate::command_ui::workspace_dialog_open(s)
+        && !crate::review_ui::drafts::open(s)
+        && let Some(document) = native::take_document()
+    {
+        s.show_command(tx);
+        s.compact_drawer = None;
+        s.html.hide();
+        s.html.discard_parked_report();
         s.html.mode = Mode::Local;
-        s.html.placement = Placement::Command;
+        s.html.status = Status::Loading;
         native::open_document(&document);
+        tx.focus_when_shown("show-terminal", false);
         return true;
     }
     let cover = poll_cover(s);
@@ -1144,6 +1161,10 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if !s.html.open() {
         return cover;
     }
+    #[cfg(target_os = "android")]
+    let workspace_shortcuts = !s.android.editing;
+    #[cfg(not(target_os = "android"))]
+    let workspace_shortcuts = true;
     match native::shortcut() {
         Some(Shortcut::Close) => {
             if !covered(s) {
@@ -1185,11 +1206,13 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             native::step_comments(false);
             return false;
         }
-        Some(Shortcut::Shortcuts) => {
+        Some(Shortcut::Shortcuts) if workspace_shortcuts => {
             crate::command_ui::shortcuts::toggle(s, tx);
             return true;
         }
-        Some(Shortcut::Palette) => return crate::command_ui::palette::toggle(s, tx),
+        Some(Shortcut::Palette) if workspace_shortcuts => {
+            return crate::command_ui::palette::toggle(s, tx);
+        }
         Some(Shortcut::Reload) => {
             reload(s, tx);
             return true;
@@ -1198,7 +1221,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             find::open(s, tx);
             return true;
         }
-        None => {}
+        Some(Shortcut::Shortcuts | Shortcut::Palette) | None => {}
     }
     let source_changed = refresh_task(s, tx);
     let status = native::status();
@@ -1242,6 +1265,10 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn close_report_label(s: &State) -> &'static str {
+    #[cfg(target_os = "android")]
+    if s.android.editing && s.html.showing_local() {
+        return "Close HTML";
+    }
     if s.html.in_review() && !s.review.report_only() {
         "Diff"
     } else {

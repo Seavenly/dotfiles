@@ -244,6 +244,9 @@ fn connect(s: &mut State) {
 }
 
 pub(crate) fn edit(s: &mut State) {
+    if s.html.showing_local() {
+        s.hide_report();
+    }
     s.android.editing = true;
 }
 

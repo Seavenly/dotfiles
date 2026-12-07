@@ -39,7 +39,8 @@ text and choose **Comment in Collie** to draft a question for the linked agent.
 With a hardware keyboard, **Ctrl+Shift+Space** opens the command palette,
 **Ctrl+F** finds text in the report, and **Ctrl+R** reloads it. To check the
 Browser without HQ, choose **Open local HTML** in the command palette, then
-**Open example**.
+**Open example**. You can also open or share a local HTML file to **Collie**
+from Android Files, even before configuring a Rex connection.
 Enable **Phone alerts** in the attention menu to receive system notifications
 while Android keeps Collie running in the background.
 

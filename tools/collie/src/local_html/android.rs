@@ -65,6 +65,7 @@ pub(super) fn setup(wake: Waker) {
     inbox(|inbox| {
         *inbox = Inbox {
             wake: Some(wake),
+            document: inbox.document.take(),
             ..Inbox::default()
         }
     });

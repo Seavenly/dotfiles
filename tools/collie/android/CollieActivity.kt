@@ -1,7 +1,11 @@
 package dev.collie.prototype
 
 import android.content.Intent
+import android.net.Uri
+import android.os.BadParcelableException
+import android.os.Build
 import android.os.Bundle
+import android.os.Parcelable
 import android.view.KeyEvent
 import dev.rune.RuneActivity
 import org.json.JSONObject
@@ -27,6 +31,47 @@ class CollieActivity : RuneActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         alerts.activate(intent)
+    }
+
+    override fun dispatchViewIntent(intent: Intent?): Boolean {
+        if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
+            return super.dispatchViewIntent(intent)
+        }
+        val uri = when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                val data = intent.data
+                if (data?.scheme != "content" || !isHtmlView(intent)) {
+                    return super.dispatchViewIntent(intent)
+                }
+                data
+            }
+            Intent.ACTION_SEND -> if (intent.type == "text/html") sharedDocument(intent) else null
+            else -> return super.dispatchViewIntent(intent)
+        }
+        return openHtmlDocument(uri)
+    }
+
+    private fun isHtmlView(intent: Intent): Boolean = try {
+        intent.resolveType(contentResolver) == "text/html"
+    } catch (_: SecurityException) {
+        false
+    }
+
+    @Suppress("DEPRECATION")
+    private fun sharedDocument(intent: Intent): Uri? = try {
+        if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableExtra<Parcelable>(Intent.EXTRA_STREAM) as? Uri
+        }
+    } catch (_: BadParcelableException) {
+        null
+    }
+
+    private fun openHtmlDocument(uri: Uri?): Boolean {
+        if (uri?.scheme != "content") return false
+        onCollieWebEvent(JSONObject().put("event", "picked").put("data", uri.toString()).toString())
+        return true
     }
 
     override fun onResume() {
@@ -69,9 +114,7 @@ class CollieActivity : RuneActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == HTML_FILE && resultCode == RESULT_OK) {
-            data?.data?.let { uri ->
-                onCollieWebEvent(JSONObject().put("event", "picked").put("data", uri.toString()).toString())
-            }
+            openHtmlDocument(data?.data)
         }
     }
 

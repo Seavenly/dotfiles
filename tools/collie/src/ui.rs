@@ -817,6 +817,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     );
     #[cfg(all(target_os = "android", feature = "android-client"))]
     if !s.demo && s.android.editing {
+        let content = if s.html.showing_local() {
+            crate::local_html::view(s).on_key_preview(crate::local_html::key)
+        } else {
+            crate::android_connection::view(s)
+        };
         let [top, right, bottom, left] = insets;
         return col()
             .w_full()
@@ -826,7 +831,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .pb(bottom)
             .pl(left)
             .fill(color(theme::CANVAS))
-            .child(crate::android_connection::view(s));
+            .child(content);
     }
     cx.help_look(
         rune::HelpLook::system(appearance.is_dark())
