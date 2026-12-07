@@ -203,7 +203,8 @@ pub(super) fn pane(s: &State, target: &Target) -> El {
     let terminal = terminal_content(preview.tuicr.as_ref(), target, |frame| {
         terminal::tuicr(s, frame)
     });
-    let touch_keys = (s.compact_layout || cfg!(target_os = "android")).then(|| touch_keys(target));
+    let touch_keys = terminal::selection::touch_bar(s, Some(terminal::ReviewTerminal::Tuicr))
+        .or_else(|| (s.compact_layout || cfg!(target_os = "android")).then(|| touch_keys(target)));
     preview_card(
         "review-tuicr-preview",
         super::subhead("tuicr").color(color(theme::TEXT)),

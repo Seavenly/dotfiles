@@ -4,19 +4,170 @@ use collie::{
     terminal_screen::{SelectionEvent, SelectionPointer, WheelBehavior},
     worker::{ClipboardText, ReservedCommand, SelectionAction, TerminalInput},
 };
-use rune::{Drag, Phase, Tx};
+use rune::{Drag, El, Key, KeyEvent, Phase, Tx, row};
 use serde_json::json;
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use super::{
-    CellSize, ReviewTerminal, TerminalVisit, input_target,
-    routes::{ReviewVisit, RoutedTerminal},
+    CellSize, ReviewTerminal, Surface, TerminalVisit, input_target,
+    routes::{ReviewVisit, RoutedTerminal, visible_target},
 };
 use crate::{State, command_ui::leader};
 
 pub(crate) struct CopyRequest {
     visit: RoutedTerminal,
     reply: oneshot::Receiver<ClipboardText>,
+}
+
+pub(crate) struct TouchSelection(RoutedTerminal);
+
+impl TouchSelection {
+    fn current(&self, s: &State) -> bool {
+        let terminal = &self.0;
+        let surface = terminal.preview().map_or(Surface::Command, Surface::Review);
+        (s.compact_layout || cfg!(target_os = "android"))
+            && visible_target(s, surface) == Some(terminal.target())
+            && terminal.current(s)
+    }
+}
+
+pub(super) fn begin_touch(s: &mut State, terminal: RoutedTerminal, tx: &mut Tx) {
+    let touch = TouchSelection(terminal);
+    if !touch.current(s) || touch.0.frame(s).is_none() {
+        return;
+    }
+    cancel_touch(s, tx, false);
+    leader::cancel(s);
+    s.terminal_font_pinch = None;
+    s.send(
+        touch
+            .0
+            .selection(SelectionAction::Pointer(SelectionEvent::Cancel)),
+    );
+    tx.focus(touch.0.focus(), false);
+    s.terminal_touch_selection = Some(touch);
+}
+
+pub(super) fn touch_active(s: &State, terminal: &RoutedTerminal) -> bool {
+    s.terminal_touch_selection
+        .as_ref()
+        .is_some_and(|touch| &touch.0 == terminal && touch.current(s))
+}
+
+pub(super) fn touch_drag(
+    s: &mut State,
+    terminal: &RoutedTerminal,
+    event: &Drag,
+    tx: &mut Tx,
+    cells: CellSize,
+    first_row: usize,
+) -> bool {
+    if !touch_active(s, terminal) {
+        return false;
+    }
+    let repaint = !s.notice.is_empty();
+    if s.send(terminal.selection(SelectionAction::Pointer(pointer(
+        event, tx, cells, first_row,
+    )))) && !repaint
+    {
+        tx.live_only();
+    }
+    true
+}
+
+fn cancel_touch(s: &mut State, tx: &mut Tx, restore_focus: bool) -> bool {
+    let Some(TouchSelection(terminal)) = s.terminal_touch_selection.take() else {
+        return false;
+    };
+    if terminal.current(s) {
+        s.send(terminal.selection(SelectionAction::Pointer(SelectionEvent::Cancel)));
+        if restore_focus {
+            tx.focus_when_shown(terminal.focus(), false);
+        }
+    }
+    true
+}
+
+pub(crate) fn cancel_hidden_touch(s: &mut State, tx: &mut Tx) -> bool {
+    s.terminal_touch_selection
+        .as_ref()
+        .is_some_and(|touch| !touch.current(s))
+        && cancel_touch(s, tx, false)
+}
+
+pub(crate) fn touch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if !s
+        .terminal_touch_selection
+        .as_ref()
+        .is_some_and(|touch| touch.current(s))
+    {
+        return false;
+    }
+    if event.key == Key::Escape {
+        return cancel_touch(s, tx, true);
+    }
+    if super::clipboard_command(event, 'c') {
+        copy_touch(s, tx);
+        return true;
+    }
+    false
+}
+
+fn copy_touch(s: &mut State, tx: &mut Tx) {
+    let Some(touch) = s
+        .terminal_touch_selection
+        .as_ref()
+        .filter(|touch| touch.current(s))
+    else {
+        return;
+    };
+    let terminal = touch.0.clone();
+    if copy(s, terminal) {
+        cancel_touch(s, tx, true);
+    }
+}
+
+pub(crate) fn touch_bar(s: &State, preview: Option<ReviewTerminal>) -> Option<El> {
+    let touch = s.terminal_touch_selection.as_ref()?;
+    if touch.0.preview() != preview || !touch.current(s) {
+        return None;
+    }
+    let selected = touch
+        .0
+        .frame(s)
+        .is_some_and(|frame| frame.rows.iter().any(|row| row.selected.is_some()));
+    use crate::{theme, ui};
+    Some(
+        row()
+            .key("terminal-touch-selection")
+            .w_full()
+            .h(if preview == Some(ReviewTerminal::Tuicr) {
+                44.0
+            } else {
+                50.0
+            })
+            .px(6.0)
+            .gap(4.0)
+            .items_center()
+            .fill(ui::color(theme::CHROME))
+            .child(
+                ui::label("Drag to select text")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
+            )
+            .child(
+                ui::chrome_button("terminal-touch-cancel", "Cancel", false, |s, tx| {
+                    cancel_touch(s, tx, true);
+                })
+                .h(44.0),
+            )
+            .child(
+                ui::chrome_button("terminal-touch-copy", "Copy", selected, copy_touch)
+                    .disabled(!selected)
+                    .h(44.0),
+            ),
+    )
 }
 
 pub(crate) struct DragVisit {
@@ -138,7 +289,7 @@ fn drag(s: &mut State, terminal: RoutedTerminal, event: &Drag, tx: &mut Tx, cell
                 release,
             })
         } else {
-            s.send(terminal.selection(SelectionAction::Pointer(pointer(event, tx, cells))));
+            s.send(terminal.selection(SelectionAction::Pointer(pointer(event, tx, cells, 0))));
             None
         };
         s.terminal_drag = Some(DragVisit {
@@ -194,7 +345,7 @@ fn drag(s: &mut State, terminal: RoutedTerminal, event: &Drag, tx: &mut Tx, cell
             mouse.ctrl = mods.ctrl;
         }
     } else {
-        s.send(terminal.selection(SelectionAction::Pointer(pointer(event, tx, cells))));
+        s.send(terminal.selection(SelectionAction::Pointer(pointer(event, tx, cells, 0))));
     }
     // Local pages, such as a review's report, open inside Collie; any other link goes to
     // the browser. The context menu still offers Open in Collie for those.
@@ -243,15 +394,15 @@ fn mouse_input(action: &str, (x, y): (u16, u16), ctrl: bool) -> TerminalInput {
     .into()
 }
 
-fn pointer(event: &Drag, tx: &Tx, cells: CellSize) -> SelectionEvent {
+fn pointer(event: &Drag, tx: &Tx, cells: CellSize, first_row: usize) -> SelectionEvent {
     let pointer = || SelectionPointer {
         x: event.x,
-        y: event.y,
+        y: event.y + first_row as f32 * cells.height,
         cell_width: cells.width,
         cell_height: cells.height,
         at: Instant::now(),
-        rectangle: tx.mods().alt,
-        clicks: event.clicks,
+        rectangle: !event.touch() && tx.mods().alt,
+        clicks: if event.touch() { 1 } else { event.clicks },
     };
     match event.phase {
         Phase::Down => SelectionEvent::Press(pointer()),
@@ -261,14 +412,16 @@ fn pointer(event: &Drag, tx: &Tx, cells: CellSize) -> SelectionEvent {
     }
 }
 
-fn copy(s: &mut State, visit: RoutedTerminal) {
+fn copy(s: &mut State, visit: RoutedTerminal) -> bool {
     let (reply, response) = oneshot::channel();
     if s.send(visit.selection(SelectionAction::Copy(reply))) {
         s.terminal_copy = Some(CopyRequest {
             visit,
             reply: response,
         });
+        return true;
     }
+    false
 }
 
 pub(super) fn copy_command(s: &mut State, visit: TerminalVisit) {

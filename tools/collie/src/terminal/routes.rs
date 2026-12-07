@@ -262,3 +262,38 @@ impl ReviewVisit {
         }
     }
 }
+
+pub(super) fn visible_target(s: &State, surface: Surface) -> Option<&Target> {
+    if s.window_focused == Some(false) || command_ui::workspace_overlay_open(s) {
+        return None;
+    }
+    match surface {
+        Surface::Command
+            if command_ui::showing_shell_workspace(s)
+                && s.compact_drawer.is_none()
+                && (!s.today.open || !s.compact_layout || s.compact_today_terminal) =>
+        {
+            #[cfg(collie_webview)]
+            if s.html.open() {
+                return None;
+            }
+            s.snapshot.selected.as_ref()
+        }
+        Surface::Review(kind)
+            if s.review.open
+                && (!s.compact_layout
+                    || s.compact_review_pane
+                        == match kind {
+                            ReviewTerminal::Agent => review_ui::CompactPane::Agent,
+                            ReviewTerminal::Tuicr => review_ui::CompactPane::Detail,
+                        }) =>
+        {
+            let preview = match kind {
+                ReviewTerminal::Agent => &s.snapshot.review.agent,
+                ReviewTerminal::Tuicr => &s.snapshot.review.tuicr,
+            };
+            Some(&preview.as_ref()?.as_ref().ok()?.target)
+        }
+        _ => None,
+    }
+}

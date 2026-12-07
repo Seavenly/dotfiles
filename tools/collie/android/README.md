@@ -7,7 +7,10 @@ On a narrow screen, swipe inward near the top of the Command terminal to
 open Sessions from the left or Details from the right. Android’s Back gesture
 is available along the rest of the edge. Swipe vertically in the terminal
 to read its scrollback. Android Back returns through the current workspace.
-Escape from a hardware keyboard or the **Keys** menu still goes to the terminal.
+Escape from a hardware keyboard or the **Keys** menu goes to the terminal during
+normal typing. To copy output, hold the terminal and choose **Select text**.
+Drag across the text, then tap **Copy**. **Cancel**, Escape, or Android Back
+returns to terminal input.
 Pinch with two fingers to resize terminal text in Command, Today, or Review.
 Collie applies the new terminal dimensions when you lift your fingers.
 Tap the terminal to type directly into the active program. Use the composer

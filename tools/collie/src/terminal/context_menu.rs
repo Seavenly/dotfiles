@@ -42,6 +42,7 @@ pub(super) fn open(s: &mut State, press: PointerPress, web_link: Option<WebLink>
         }
         match picked {
             Some("copy") => copy_selection(s, visit),
+            Some("select-text") => selection::begin_touch(s, RoutedTerminal::Main(visit), tx),
             Some("paste") => {
                 tx.focus("terminal", false);
                 paste_clipboard(s, visit, tx);
@@ -77,6 +78,9 @@ fn items(
     let mut menu = PopupMenu::new()
         .item(PopupItem::new("copy", "Copy selection").enabled(selected))
         .item(PopupItem::new("paste", "Paste"));
+    if s.compact_layout || cfg!(target_os = "android") {
+        menu = menu.item(PopupItem::new("select-text", "Select text"));
+    }
     if s.hq_worker.is_some() && (s.compact_layout || cfg!(target_os = "android")) {
         menu = menu.item(PopupItem::new("attach-image", "Attach image…"));
     }
@@ -213,6 +217,7 @@ pub(super) fn review(
             return;
         }
         match picked {
+            Some("select-text") => selection::begin_touch(s, target, tx),
             Some("copy") => {
                 tx.focus(visit.focus(), false);
                 selection::copy_review(s, visit.kind());

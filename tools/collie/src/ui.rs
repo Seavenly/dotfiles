@@ -43,6 +43,7 @@ const DRAWER_SWIPE_EDGE: f32 = 24.0;
 
 fn drawer_swipes_available(s: &State) -> bool {
     s.compact_drawer.is_none()
+        && s.terminal_touch_selection.is_none()
         && !s.today.open
         && crate::command_ui::showing_shell_workspace(s)
         && {
@@ -1558,7 +1559,13 @@ fn terminal_draft(s: &mut State, review: bool) -> &mut rune::TextEdit {
 }
 
 pub(crate) fn compact_composer(s: &State, review: bool) -> El {
-    use crate::command_ui::navigation;
+    use crate::{command_ui::navigation, terminal};
+
+    if let Some(bar) =
+        terminal::selection::touch_bar(s, review.then_some(terminal::ReviewTerminal::Agent))
+    {
+        return bar;
+    }
 
     let draft = if review {
         &s.compact_review_composer

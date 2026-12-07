@@ -26,7 +26,7 @@ pub(crate) mod links;
 mod routes;
 mod scrollbar;
 pub(crate) mod search;
-mod selection;
+pub(crate) mod selection;
 use grid_rows::RowCache;
 use routes::Surface;
 pub(crate) use selection::{CopyRequest, DragVisit, poll_copy};
@@ -230,7 +230,8 @@ pub fn view(s: &State) -> El {
         .w_full()
         .h_full();
         let active_visit = TerminalVisit::capture(s, frame.target.clone());
-        let touch_visit = active_visit.clone();
+        let touch_visit = routes::RoutedTerminal::Main(active_visit.clone());
+        let selecting = selection::touch_active(s, &touch_visit);
         #[cfg(collie_webview)]
         let press_target = routes::RoutedTerminal::Main(active_visit.clone());
         let mut canvas = col()
@@ -238,7 +239,9 @@ pub fn view(s: &State) -> El {
             .h(frame.height() as f32 * cells.height)
             .on_press_tx(move |s, tx| {
                 #[cfg(collie_webview)]
-                if link_hover::open_touch_report(s, &press_target, cells, 0, tx) {
+                if !selection::touch_active(s, &press_target)
+                    && link_hover::open_touch_report(s, &press_target, cells, 0, tx)
+                {
                     return;
                 }
                 focus(s, tx);
@@ -255,10 +258,10 @@ pub fn view(s: &State) -> El {
                     context_menu::open(s, event.window(), link, tx);
                 }
             })
-            .touch_drag_axis(false)
             .on_drag(move |s: &mut State, event, tx| {
                 if event.touch() {
-                    if touch_visit.current(s)
+                    if !selection::touch_drag(s, &touch_visit, event, tx, cells, 0)
+                        && touch_visit.current(s)
                         && let Some(delta) = touch_delta(event)
                     {
                         wheel(s, delta, tx, cells);
@@ -268,6 +271,11 @@ pub fn view(s: &State) -> El {
                 }
             })
             .on_wheel(move |s: &mut State, event, tx| wheel(s, event, tx, cells));
+        canvas = if selecting {
+            canvas.touch_drags_at_once()
+        } else {
+            canvas.touch_drag_axis(false)
+        };
         canvas = link_hover::bind(s, routes::RoutedTerminal::Main(active_visit), cells, canvas);
         if let Some(caret) = frame.cursor {
             content = content.grid_caret(caret.x, caret.y);
@@ -694,7 +702,7 @@ fn wheel(s: &mut State, event: WheelEvent, tx: &mut Tx, cells: CellSize) -> bool
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ReviewTerminal {
+pub(crate) enum ReviewTerminal {
     Agent,
     Tuicr,
 }
@@ -873,6 +881,8 @@ fn preview_window(
         if let Some(visit) = routes::ReviewVisit::capture(s, terminal) {
             let grid_visit = visit.clone();
             let drag_visit = visit.clone();
+            let touch_visit = routes::RoutedTerminal::Review(visit.clone());
+            let selecting = selection::touch_active(s, &touch_visit);
             let first_row = window.start;
             scrollbar = frame.scrollback.map(|history| {
                 scrollbar::view(
@@ -888,10 +898,10 @@ fn preview_window(
                 cells,
                 content,
             )
-            .touch_drag_axis(false)
             .on_drag(move |s, event, tx| {
                 if event.touch() {
-                    if drag_visit.current(s)
+                    if !selection::touch_drag(s, &touch_visit, event, tx, cells, first_row)
+                        && drag_visit.current(s)
                         && let Some(delta) = touch_delta(event)
                     {
                         review_wheel(s, terminal, delta, tx, 0.0);
@@ -905,11 +915,18 @@ fn preview_window(
                 let y = (event.y / cells.height).floor() as usize + first_row;
                 context_menu::review(s, event.window(), &grid_visit, Some((x, y)), tx);
             });
+            content = if selecting {
+                content.touch_drags_at_once()
+            } else {
+                content.touch_drag_axis(false)
+            };
             #[cfg(collie_webview)]
             {
                 let press_target = routes::RoutedTerminal::Review(visit.clone());
                 content = content.on_press_tx(move |s, tx| {
-                    if !link_hover::open_touch_report(s, &press_target, cells, first_row, tx) {
+                    if selection::touch_active(s, &press_target)
+                        || !link_hover::open_touch_report(s, &press_target, cells, first_row, tx)
+                    {
                         tx.live_only();
                     }
                 });
@@ -972,6 +989,9 @@ pub fn tuicr(s: &State, frame: &TerminalFrame) -> El {
             cursor::restart_for(s, Surface::Review(ReviewTerminal::Tuicr), tx);
         })
         .on_key(|s: &mut State, event, tx| {
+            if selection::touch_key(s, event, tx) {
+                return true;
+            }
             if crate::command_ui::leader::key(
                 s,
                 event,
@@ -1031,6 +1051,9 @@ pub fn review_agent(s: &State, frame: &TerminalFrame) -> El {
             }
         })
         .on_key(|s: &mut State, event, tx| {
+            if selection::touch_key(s, event, tx) {
+                return true;
+            }
             if crate::command_ui::leader::key(
                 s,
                 event,
@@ -1462,6 +1485,9 @@ fn keyboard_target(s: &State) -> Option<(Target, InputRequirement)> {
 }
 
 fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if selection::touch_key(s, event, tx) {
+        return true;
+    }
     if crate::command_ui::leader::key(s, event, tx, crate::command_ui::leader::Terminal::Main) {
         return true;
     }

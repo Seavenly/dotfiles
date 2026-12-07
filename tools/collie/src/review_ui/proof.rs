@@ -10242,6 +10242,55 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         screenshot(rt, &dir.join("review-phone-agent.png"))?;
         ensure!(rt.find("compact-terminal-input").is_some());
         ensure!(rt.find("review-detail").is_none());
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        let prefix = "CLAUDE_REVIEW_AGENT";
+        let terminal_row = || {
+            let frame = rt.state.snapshot.review.agent.as_ref()?.as_ref().ok()?;
+            frame
+                .contents()
+                .lines()
+                .position(|line| line.starts_with(prefix))
+        };
+        let terminal_row = terminal_row().context("Visible agent output")?;
+        let grid = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("review-agent-grid-content"))
+            .context("Review agent grid")?
+            .rect;
+        let cell = rune::text::measure("M", &[], crate::ui::mono(), None).0;
+        let start = grid[0] + 0.2 * cell;
+        let end = grid[0] + (prefix.len() as f32 - 0.2) * cell;
+        let y = grid[1] + (terminal_row as f32 + 0.5) * crate::terminal::CELL_H;
+        rt.touch(9, rune::TouchPhase::Started, start, y, 2.0);
+        rt.frame(2.6);
+        rt.touch(9, rune::TouchPhase::Ended, start, y, 2.7);
+        rt.resolve_popup(Some("select-text"))
+            .context("Select linked agent output")?;
+        step(rt);
+        rt.touch(10, rune::TouchPhase::Started, start, y, 3.0);
+        rt.touch(10, rune::TouchPhase::Moved, end, y, 3.05);
+        rt.touch(10, rune::TouchPhase::Ended, end, y, 3.1);
+        wait(rt, |s| {
+            s.snapshot
+                .review
+                .agent
+                .as_ref()
+                .and_then(|frame| frame.as_ref().ok())
+                .is_some_and(|frame| frame.rows.iter().any(|row| row.selected.is_some()))
+        })?;
+        screenshot(rt, &dir.join("review-phone-touch-selection.png"))?;
+        let (x, y) = rt
+            .find("terminal-touch-copy")
+            .context("Agent clipboard action")?;
+        rt.touch(11, rune::TouchPhase::Started, x, y, 4.0);
+        rt.touch(11, rune::TouchPhase::Ended, x, y, 4.05);
+        wait(rt, |_| {
+            clipboard.text().is_some_and(|text| text.as_str() == prefix)
+        })
+        .context("Copy the exact linked agent selection")?;
+        ensure!(rt.find("terminal-touch-selection").is_none());
         tap(rt, "compact-review-detail")?;
         let selection = rt
             .state

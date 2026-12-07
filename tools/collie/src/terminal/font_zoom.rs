@@ -1,7 +1,6 @@
 //! Preview terminal type locally during a pinch. Refit Rex when the gesture ends.
-use super::{
-    CellSize, MAX_FONT_SIZE, MIN_FONT_SIZE, PADDING, PREVIEW_PADDING, ReviewTerminal, Surface,
-};
+use super::routes::visible_target;
+use super::{CellSize, MAX_FONT_SIZE, MIN_FONT_SIZE, PADDING, PREVIEW_PADDING, Surface};
 use crate::{State, command_ui, review_ui};
 use collie::backend::Target;
 use rune::{GesturePhase, MagnifyEvent, Tx};
@@ -20,48 +19,13 @@ impl Pinch {
         self.connection == s.snapshot.connection_epoch
             && self.selection == s.selection_request
             && self.saved == s.command.terminal_font_size()
-            && target(s, self.surface) == Some(&self.target)
+            && visible_target(s, self.surface) == Some(&self.target)
     }
 
     fn size(&self) -> u8 {
         self.points
             .round()
             .clamp(f32::from(MIN_FONT_SIZE), f32::from(MAX_FONT_SIZE)) as u8
-    }
-}
-
-fn target(s: &State, surface: Surface) -> Option<&Target> {
-    if s.window_focused == Some(false) || command_ui::workspace_overlay_open(s) {
-        return None;
-    }
-    match surface {
-        Surface::Command
-            if command_ui::showing_shell_workspace(s)
-                && s.compact_drawer.is_none()
-                && (!s.today.open || !s.compact_layout || s.compact_today_terminal) =>
-        {
-            #[cfg(collie_webview)]
-            if s.html.open() {
-                return None;
-            }
-            s.snapshot.selected.as_ref()
-        }
-        Surface::Review(kind)
-            if s.review.open
-                && (!s.compact_layout
-                    || s.compact_review_pane
-                        == match kind {
-                            ReviewTerminal::Agent => review_ui::CompactPane::Agent,
-                            ReviewTerminal::Tuicr => review_ui::CompactPane::Detail,
-                        }) =>
-        {
-            let preview = match kind {
-                ReviewTerminal::Agent => &s.snapshot.review.agent,
-                ReviewTerminal::Tuicr => &s.snapshot.review.tuicr,
-            };
-            Some(&preview.as_ref()?.as_ref().ok()?.target)
-        }
-        _ => None,
     }
 }
 
@@ -84,13 +48,13 @@ pub(crate) fn cancel_hidden(s: &mut State) -> bool {
 }
 
 pub(super) fn magnify(s: &mut State, surface: Surface, event: MagnifyEvent, tx: &mut Tx) -> bool {
-    if event.wheel {
+    if event.wheel || s.terminal_touch_selection.is_some() {
         return false;
     }
     let previous = size(s, surface);
     match event.phase {
         GesturePhase::Began => {
-            let Some(target) = target(s, surface).cloned() else {
+            let Some(target) = visible_target(s, surface).cloned() else {
                 return false;
             };
             let saved = s.command.terminal_font_size();

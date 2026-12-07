@@ -134,6 +134,7 @@ pub struct State {
     wheel_visit: terminal::WheelVisit,
     follow_terminal_cursor: bool,
     terminal_copy: Option<terminal::CopyRequest>,
+    terminal_touch_selection: Option<terminal::selection::TouchSelection>,
     terminal_drag: Option<terminal::DragVisit>,
     terminal_font_pinch: Option<terminal::font_zoom::Pinch>,
     link_hover: terminal::link_hover::LinkHover,
@@ -451,6 +452,7 @@ impl State {
         self.scroll_points = 0.0;
         self.follow_terminal_cursor = true;
         self.terminal_copy = None;
+        self.terminal_touch_selection = None;
         terminal::search::reset(self);
         command_ui::split::reset_zoom(self);
         // Clear the old frame and disable input immediately, before the worker catches up.
@@ -1599,6 +1601,7 @@ fn init() -> State {
         wheel_visit: terminal::WheelVisit::default(),
         follow_terminal_cursor: true,
         terminal_copy: None,
+        terminal_touch_selection: None,
         terminal_drag: None,
         terminal_font_pinch: None,
         link_hover: Default::default(),
@@ -2108,6 +2111,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     if reorder {
         command_ui::order::reconcile(s);
     }
+    changed |= terminal::selection::cancel_hidden_touch(s, tx);
     changed |= terminal::poll_copy(s, tx);
     changed |= terminal::clipboard_image::poll(s, tx);
     changed |= terminal::cursor::poll(s, tx);
@@ -2247,7 +2251,9 @@ fn client_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         tx.focus(drawer.trigger(), true);
         return true;
     }
-    command_ui::key(s, event, tx) || system_back::navigate(s, event, tx)
+    terminal::selection::touch_key(s, event, tx)
+        || command_ui::key(s, event, tx)
+        || system_back::navigate(s, event, tx)
 }
 
 #[cfg(feature = "desktop")]
