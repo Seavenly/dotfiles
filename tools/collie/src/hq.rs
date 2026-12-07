@@ -1226,6 +1226,12 @@ pub fn check_attention(origin: &str, token_file: &std::path::Path) -> Result<Att
     Client::new(origin, token_file)?.attention()
 }
 
+#[cfg(all(feature = "android-client", any(target_os = "android", test)))]
+pub(crate) fn check_forwarded_attention(origin: &str, token: &str) -> Result<()> {
+    Client::with_token(origin, token)?.read_attention(Duration::from_secs(15))?;
+    Ok(())
+}
+
 impl Client {
     fn new(origin: &str, token_file: &std::path::Path) -> Result<Self> {
         let token = std::fs::read_to_string(token_file).context("Cannot read HQ token file")?;
@@ -1286,9 +1292,16 @@ impl Client {
     }
 
     fn attention(&self) -> Result<Attention> {
+        self.read_attention(Duration::from_secs(3))
+    }
+
+    fn read_attention(&self, timeout: Duration) -> Result<Attention> {
         let mut response = self
             .agent
             .get(format!("{}/v1/attention?scope=live", self.origin))
+            .config()
+            .timeout_global(Some(timeout))
+            .build()
             .header("Authorization", &self.authorization)
             .call()
             .context("Could not reach the HQ service")?;

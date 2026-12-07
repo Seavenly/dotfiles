@@ -1946,6 +1946,10 @@ fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> boo
 
 fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
+    #[cfg(all(target_os = "android", feature = "android-client"))]
+    {
+        changed |= android_connection::poll(s, tx);
+    }
     changed |= command_ui::navigation::poll_feedback(s);
     let mut reorder = false;
     if let Some(update) = s.worker.as_ref().and_then(|w| w.next_update(s.revision)) {

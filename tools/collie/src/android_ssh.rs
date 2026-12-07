@@ -181,13 +181,42 @@ async fn authenticated(profile: &SshProfile, identity: &Identity) -> Result<SshC
     .context("SSH timed out. Check NetBird and the server address.")?
 }
 
-#[cfg(all(target_os = "android", feature = "android-client"))]
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn verify_connection(
+    profile: &SshProfile,
+    identity: &Identity,
+    hq: Option<(u16, &str)>,
+) -> Result<Option<HqForward>> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let endpoint = connect(profile, identity)
+                .await
+                .context("Check the SSH connection")?;
+            crate::backend::Backend::connect_endpoint(&endpoint)
+                .await
+                .context("Check the Rex socket")?;
+            Ok::<_, anyhow::Error>(())
+        })?;
+
+    let Some((port, token)) = hq else {
+        return Ok(None);
+    };
+    let forward = HqForward::start(profile.clone(), identity.clone(), port)
+        .context("Open the Collie HQ forward")?;
+    crate::hq::check_forwarded_attention(&forward.origin, token)
+        .context("Check the Collie HQ port and token")?;
+    Ok(Some(forward))
+}
+
+#[cfg(any(target_os = "android", test))]
 pub(crate) struct HqForward {
     pub origin: String,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
-#[cfg(all(target_os = "android", feature = "android-client"))]
+#[cfg(any(target_os = "android", test))]
 impl HqForward {
     pub fn start(profile: SshProfile, identity: Identity, port: u16) -> Result<Self> {
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
@@ -217,7 +246,7 @@ impl HqForward {
     }
 }
 
-#[cfg(all(target_os = "android", feature = "android-client"))]
+#[cfg(any(target_os = "android", test))]
 impl Drop for HqForward {
     fn drop(&mut self) {
         if let Some(stop) = self.stop.take() {
@@ -226,7 +255,7 @@ impl Drop for HqForward {
     }
 }
 
-#[cfg(all(target_os = "android", feature = "android-client"))]
+#[cfg(any(target_os = "android", test))]
 async fn forward_hq(
     listener: tokio::net::TcpListener,
     profile: &SshProfile,
@@ -258,5 +287,55 @@ async fn forward_hq(
                 });
             }
         }
+    }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires the disposable OpenSSH, Rex and HQ fixture"]
+    fn settings_preflight_checks_pin_socket_and_hq_before_accepting_a_profile() -> Result<()> {
+        let settings: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(std::env::var("COLLIE_PHONE_PROFILE")?)?)?;
+        let profile: SshProfile = serde_json::from_value(settings.clone())?;
+        let encoded = std::fs::read_to_string(std::env::var("COLLIE_SSH_PROOF_KEY")?)?;
+        let identity = Identity(Arc::new(russh::keys::decode_secret_key(&encoded, None)?));
+        let port = settings["hq"]["port"].as_u64().context("Fixture HQ port")? as u16;
+        let token = settings["hq"]["token"]
+            .as_str()
+            .context("Fixture HQ token")?;
+
+        let mut candidate = profile.clone();
+        candidate.fingerprint = std::env::var("COLLIE_SSH_PROOF_WRONG_PIN")?;
+        assert!(verify_connection(&candidate, &identity, None).is_err());
+
+        candidate = profile.clone();
+        candidate.socket.push_str(".missing");
+        let failure = verify_connection(&candidate, &identity, None)
+            .err()
+            .context("Accepted a missing Rex socket")?;
+        assert!(format!("{failure:#}").contains("Check the Rex socket"));
+
+        let failure = verify_connection(&profile, &identity, Some((port, &"0".repeat(64))))
+            .err()
+            .context("Accepted a rejected HQ token")?;
+        // HQ hides protected routes when the bearer token is rejected.
+        assert!(
+            failure.chain().any(|cause| {
+                matches!(
+                    cause.downcast_ref::<ureq::Error>(),
+                    Some(ureq::Error::StatusCode(404))
+                )
+            }),
+            "{failure:#}"
+        );
+
+        assert!(verify_connection(&profile, &identity, None)?.is_none());
+        let forward = verify_connection(&profile, &identity, Some((port, token)))?
+            .context("Missing checked HQ forward")?;
+        crate::hq::check_forwarded_attention(&forward.origin, token)?;
+        Ok(())
     }
 }

@@ -38,7 +38,8 @@ Collie saves its connection settings and last terminal in private Android
 storage. Android Keystore protects the saved server profile and SSH identity.
 On upgrade, Collie protects the existing credentials in place and keeps the
 same public key. Open the connection status button and choose **Server
-settings** to edit the saved connection.
+settings** to edit the saved connection. Collie checks the new Rex and HQ
+settings before replacing the saved connection. **Back** discards the edits.
 
 An HQ-published report can open in Collie's Browser from a terminal link.
 Review links in the report open the focused patch in Review. Select report
