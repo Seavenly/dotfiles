@@ -208,8 +208,7 @@ pub(crate) fn actions_menu(s: &State) -> Option<El> {
     )
 }
 
-fn header(s: &State, displayed: Option<&Snapshot>) -> El {
-    let width = super::rail_width(s);
+fn header(s: &State, displayed: Option<&Snapshot>, width: f32) -> El {
     let earlier = s.today.browsing_history();
     let compact = width < if earlier { 600.0 } else { 500.0 };
     let mut identity = row()
@@ -343,7 +342,7 @@ fn header(s: &State, displayed: Option<&Snapshot>) -> El {
         .child(navigation)
 }
 
-pub(super) fn view(s: &State) -> El {
+pub(super) fn view(s: &State, width: f32) -> El {
     if let Some(source) = &s.today.source {
         return source_panel(s, source);
     }
@@ -413,7 +412,7 @@ pub(super) fn view(s: &State) -> El {
         .gap(5.0)
         .focusable(true)
         .on_key(key)
-        .child(header(s, displayed))
+        .child(header(s, displayed, width))
         .child(crate::ui::divider())
         .child(scroll(SCROLL, content))
         .children(key_hints(s, displayed))

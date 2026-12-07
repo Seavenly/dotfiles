@@ -853,7 +853,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     let confirmation = crate::command_ui::navigation::header_confirmation(s, cx);
     let compact = width < 720.0;
-    let view = app(s, width, workspace_inset, cx.titlebar_inset(), confirmation)
+    let size = (width, height);
+    let view = app(s, size, workspace_inset, cx.titlebar_inset(), confirmation)
         // Ctrl-A starts the prefix from any focus, before the focused element sees it.
         .on_key_preview(crate::command_ui::leader::preview)
         .on_layout_tx(crate::command_ui::pane_sizes::layout)
@@ -1125,7 +1126,7 @@ fn workspace_tabs(s: &State, compact: bool) -> El {
 /// it. `titlebar` is how far the buttons reach in from the leading edge: 0 in full screen.
 fn app(
     s: &State,
-    width: f32,
+    (width, height): (f32, f32),
     workspace_inset: f32,
     titlebar: f32,
     confirmation: Option<&str>,
@@ -1252,6 +1253,7 @@ fn app(
                         cfg!(target_os = "android") || touch_layout,
                     ),
                     touch_layout,
+                    (width, height),
                 ),
                 workspace_inset,
             ));

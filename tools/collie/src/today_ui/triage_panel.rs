@@ -4,7 +4,7 @@ use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 
 use super::{
     HistoryFocus, SKIM, Today, can_open, copy, history_focus, panel_heading, plain_key, prefix_key,
-    rail_width, refs, scroll, section_heading, surface, triage_reference, triage_row_id, warning,
+    refs, scroll, section_heading, surface, triage_reference, triage_row_id, warning,
 };
 use crate::{
     State, theme,
@@ -56,7 +56,7 @@ fn item_metadata(item: &Item, inbox_context: bool) -> String {
     metadata.join(" · ")
 }
 
-fn triage_item(s: &State, item: &Item) -> El {
+fn triage_item(s: &State, item: &Item, compact: bool) -> El {
     let saving = s
         .today
         .pending_decision
@@ -65,7 +65,6 @@ fn triage_item(s: &State, item: &Item) -> El {
         == Some(&item.id);
     let id = item.id.clone();
     let expanded = s.today.selected.as_ref() == Some(&id);
-    let compact = rail_width(s) <= 410.0;
     let inbox_context = s
         .today
         .snapshot
@@ -731,7 +730,8 @@ fn recent_actions(history: &[today::HistoryEntry]) -> El {
     content
 }
 
-pub(super) fn view(s: &State) -> El {
+pub(super) fn view(s: &State, width: f32) -> El {
+    let compact = width <= 410.0;
     let mut header = row()
         .w_full()
         .min_h(28.0)
@@ -797,7 +797,7 @@ pub(super) fn view(s: &State) -> El {
             content = content.child(copy(&message));
         }
         for item in &triage.items {
-            content = content.child(triage_item(s, item));
+            content = content.child(triage_item(s, item, compact));
         }
         if !triage.brief.is_empty() {
             content = content.child(
@@ -807,13 +807,13 @@ pub(super) fn view(s: &State) -> El {
                     .pb(4.0),
             );
             for item in &triage.brief {
-                content = content.child(triage_item(s, item));
+                content = content.child(triage_item(s, item, compact));
             }
         }
         if s.today.show_skim && triage.fyi > 0 {
             content = content.child(section_heading("Skim").px(8.0).pt(9.0).pb(4.0));
             for item in &triage.skim {
-                content = content.child(triage_item(s, item));
+                content = content.child(triage_item(s, item, compact));
             }
             if triage.fyi > triage.skim.len() {
                 content = content.child(label(format!(

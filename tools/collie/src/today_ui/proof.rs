@@ -914,6 +914,30 @@ fn prove_triage_height(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "A smaller window should clamp the displayed split while keeping the brief and live terminal",
     );
     screenshot(rt, &dir.join("today-triage-room.png"))?;
+    rt.update(|_, tx| tx.focus_when_shown("today-triage", true));
+    step(rt);
+    rt.set_viewport((680.0, 360.0), 1.0);
+    screenshot(rt, &dir.join("today-landscape-brief-and-triage.png"))?;
+    let ([x, y, width, height], _) = rt.presented("today-triage").context("Landscape Triage")?;
+    ensure!(
+        x >= 300.0
+            && width >= 300.0
+            && y + height <= 360.5
+            && crate::proof::focused(rt, "today-triage")
+            && rt.state.command.today_triage_height() == saved
+            && rt.state.snapshot.selected == selected,
+        "Rotating to landscape should keep Triage focused inside the window and preserve the saved split"
+    );
+    rt.key(Key::Down.into());
+    step(rt);
+    ensure!(
+        rt.elements().iter().any(|node| node.focused
+            && node
+                .key
+                .as_deref()
+                .is_some_and(|key| key.starts_with("triage/"))),
+        "The first action should stay reachable with the keyboard in landscape"
+    );
     rt.set_viewport((1360.0, 840.0), 1.0);
     wait(rt, |s| triage_height(s) == original + 134.0)?;
     rt.update(|_, tx| tx.focus("resize-today-triage", true));

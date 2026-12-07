@@ -1410,6 +1410,23 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     });
     capture(rt, &dir.join("today-phone.png"))?;
     ensure!(rt.find("today-rail").is_some());
+    rt.set_viewport((680.0, 360.0), 1.0);
+    capture(rt, &dir.join("today-phone-landscape.png"))?;
+    let ([brief_x, brief_y, brief_w, brief_h], _) =
+        rt.presented("today-brief").context("Landscape Brief")?;
+    let ([triage_x, triage_y, triage_w, triage_h], _) =
+        rt.presented("today-triage").context("Landscape Triage")?;
+    ensure!(
+        brief_x + brief_w <= triage_x + 0.5
+            && (brief_y - triage_y).abs() <= 1.0
+            && brief_w >= 300.0
+            && triage_w >= 300.0
+            && brief_y + brief_h <= 360.5
+            && triage_y + triage_h <= 360.5,
+        "A short landscape Today should keep Brief and Triage side by side and fully in view"
+    );
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
     tap(rt, "compact-today-terminal")?;
     ensure!(rt.find("compact-composer").is_some() && rt.find("today-rail").is_none());
     rt.key(app_chord('\\'));

@@ -27,6 +27,8 @@ const LIMITS: Limits = Limits {
 const BRIEF_MIN_HEIGHT: u16 = 120;
 const TRIAGE_MIN_HEIGHT: u16 = 160;
 const TRIAGE_DEFAULT_ROOM: u16 = 332;
+const LANDSCAPE_PANE_MIN_WIDTH: f32 = 260.0;
+const LANDSCAPE_MAX_HEIGHT: f32 = 430.0;
 const SKIM: &str = "today-skim";
 
 #[derive(PartialEq, Eq)]
@@ -1432,7 +1434,7 @@ fn triage_divider() -> El {
         })
 }
 
-pub(super) fn view(s: &State, terminal: El, touch_layout: bool) -> El {
+pub(super) fn view(s: &State, terminal: El, touch_layout: bool, (width, height): (f32, f32)) -> El {
     let workspace = row()
         .key("today-workspace")
         .w_full()
@@ -1445,27 +1447,46 @@ pub(super) fn view(s: &State, terminal: El, touch_layout: bool) -> El {
                 tx.live_only();
             }
         });
-    let rail = col()
-        .key("today-rail")
-        .w(rail_width(s))
-        .h_full()
-        .min_h(0.0)
-        .child(crate::ui::workspace_pane(
-            brief_panel::view(s)
-                .min_h(f32::from(BRIEF_MIN_HEIGHT))
-                .fill(color(theme::PANEL))
-                .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
-        ))
-        .child(triage_divider())
-        .child(crate::ui::workspace_pane(
-            col()
-                .w_full()
-                .h(triage_height(s))
-                .child(triage_panel::view(s))
-                .padding(1.0)
-                .fill(color(theme::PANEL))
-                .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
-        ));
+    let gap = f32::from(pane_resize::DIVIDER_THICKNESS);
+    let sideways = touch_layout
+        && width >= 2.0 * LANDSCAPE_PANE_MIN_WIDTH + gap
+        && height <= LANDSCAPE_MAX_HEIGHT;
+    let rail_width = if touch_layout { width } else { rail_width(s) };
+    let pane_width = if sideways {
+        (rail_width - gap) * 0.5
+    } else {
+        rail_width
+    };
+    let brief = crate::ui::workspace_pane(
+        brief_panel::view(s, pane_width)
+            .fill(color(theme::PANEL))
+            .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
+    );
+    let triage = crate::ui::workspace_pane(
+        col()
+            .key("today-triage-pane")
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(triage_panel::view(s, pane_width))
+            .padding(1.0)
+            .fill(color(theme::PANEL))
+            .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
+    );
+    let rail = if sideways {
+        row()
+            .gap(gap)
+            .child(brief.w(0.0).grow(1.0).h_full())
+            .child(triage.w(0.0).grow(1.0).h_full())
+    } else {
+        col()
+            .child(brief.min_h(f32::from(BRIEF_MIN_HEIGHT)))
+            .child(triage_divider())
+            .child(triage.w_full().h(triage_height(s)))
+    }
+    .key("today-rail")
+    .w(rail_width)
+    .h_full()
+    .min_h(0.0);
     if touch_layout {
         let showing_terminal = s.compact_today_terminal;
         let controls = row()
