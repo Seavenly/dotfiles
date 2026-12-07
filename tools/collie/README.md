@@ -150,6 +150,8 @@ From this directory:
 
 The launcher fetches the pinned Rune source and Zig toolchain, builds the app,
 and forwards a private Unix socket through your existing SSH configuration.
+When the Rune pin changes, the launcher preserves the old downloaded source
+under `.deps/` and installs the newly pinned snapshot.
 The first build takes several minutes. The app uses the forwarded socket for
 its own WebSocket connection to Rex. The server is never exposed over TCP.
 The launcher closes only its SSH tunnel when the app quits; Rex's sessions
@@ -252,7 +254,7 @@ the connection indicator. Repeated failures show **HQ recovering**.
    Use **Shift-Up** or **Shift-Down** to move the focused space, shell tab,
    or agent. Space and shell tab moves update the order shared by Rex
    clients. Their right-click menus also offer move and rename actions.
-   With Rex preview.25, **Move tab to Space…** in the command palette or tab
+   With Rex API revision 24, **Move tab to Space…** in the command palette or tab
    context menu moves the running tab to another Space. Agent reports and PR
    links follow the task. **Undo terminal close** in the palette restores a
    recently closed ordinary terminal with its process still running, while Rex
@@ -654,9 +656,9 @@ token where it was, so rebuild its app with
 After updating an existing installation, run `systemctl --user restart collie-hq`
 to load the new host code.
 
-Rex preview.25 supplies the block ID in new terminals. Update HQ before
-upgrading Rex so agent hooks and report publishing can resolve the session
-from that block.
+Rex preview.25 and 1.0.1 supply the block ID in new terminals. Update older
+HQ installations before upgrading Rex so agent hooks and report publishing
+can resolve the session from that block.
 
 The service listens on `127.0.0.1:8765`. State and the private API token live
 in `${XDG_STATE_HOME:-$HOME/.local/state}/collie-hq`.
@@ -1116,14 +1118,19 @@ See [the Collie design system](DESIGN.md) for interaction patterns, semantic
 colors, and the steps to rebuild the component board from Rune captures.
 
 - Rust **1.99.1**; Rune pinned to
-  `bf546c9688c9d2cdcdb2663c3b6bb258b8419bbe`.
+  `a32440d3cf787e90bb9eafcf6618ea1b67eadfac`.
 - The graphics crates are pinned in `Cargo.lock` to Rune's own **30.0.1**
   wgpu set. Keep the lockfile and use `--locked`.
-- Linux desktop builds link against xkbcommon. Install `libxkbcommon-dev`
+- Linux desktop builds load xkbcommon at runtime. Install `libxkbcommon0`
   on Debian or Ubuntu, and `libxkbcommon-x11-0` when running under X11.
-- Rex control API **revisions 19–24**, exercised against **0.1.0-preview.22**
-  and **0.1.0-preview.25**. Native terminal close undo and tab transfer use
-  revision 24.
+- Rex control API **revisions 19–24**, exercised against **0.1.0-preview.22**,
+  **0.1.0-preview.25**, and **1.0.1**. Rex 1.0.1 advertises revision 31 and
+  negotiates a compatible revision with Collie. Native terminal close undo
+  and tab transfer use revision 24.
+- The separate shell creation connection can negotiate revision 31. If
+  it drops right after opening a space, tab, or split, Collie can retry
+  once with the same request key on the same running server instance.
+  Rex returns the existing terminal if it already created it.
 - Real Rex smoke checks exercise snapshot decoding, live output, input, resize,
   scrollback on reattachment, agent progress, and cleanup.
 - The worker latency harness also drops its private transport and tests

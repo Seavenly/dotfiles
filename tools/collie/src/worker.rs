@@ -597,7 +597,7 @@ async fn connected(
                             let selected = state.selected.clone();
                             shell_commands.spawn(async move {
                                 let result = async {
-                                    let mut client = Backend::connect(&socket).await?;
+                                    let mut client = Backend::connect_for_shell_creation(&socket).await?;
                                     open_shell(&mut client, place, directory, selected.as_ref()).await
                                 }.await.map_err(|error| format!("{error:#}"));
                                 (reply, result)

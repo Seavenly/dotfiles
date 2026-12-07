@@ -3,12 +3,19 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::time::{Instant, timeout_at};
 
 mod window;
 pub use window::{Axis, Layout, Split, SplitBoundary, Window};
 
 const TERMINAL: &str = "com.superlogical.terminal";
 const MAX_SNAPSHOT: usize = 4 * 1024 * 1024;
+// Rex 1.0.1 is the first stable build on which we verify keyed creation.
+const KEYED_CREATION_REVISION: u64 = 31;
+const CREATION_REPLAY_WINDOW: Duration = Duration::from_secs(3);
+static CREATION_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug)]
 pub enum PanePlacement {
@@ -139,17 +146,28 @@ impl Frame {
 
 pub struct Backend {
     pub control: Control,
+    path: String,
     attached: HashSet<String>,
     owned: Option<Target>,
 }
 
 impl Backend {
     pub async fn connect(path: &str) -> Result<Self> {
-        Ok(Self {
-            control: Control::connect(path).await?,
+        Ok(Self::with_control(path, Control::connect(path).await?))
+    }
+
+    pub(crate) async fn connect_for_shell_creation(path: &str) -> Result<Self> {
+        let control = Control::connect_through(path, KEYED_CREATION_REVISION).await?;
+        Ok(Self::with_control(path, control))
+    }
+
+    fn with_control(path: &str, control: Control) -> Self {
+        Self {
+            control,
+            path: path.to_owned(),
             attached: HashSet::new(),
             owned: None,
-        })
+        }
     }
 
     pub async fn attach(&mut self, session: &str) -> Result<()> {
@@ -160,6 +178,63 @@ impl Backend {
             self.attached.insert(session.to_owned());
         }
         Ok(())
+    }
+
+    async fn server_instance(&mut self) -> Result<String> {
+        let status = self.control.call("server.status", json!({})).await?;
+        status["instance_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .context("Missing Rex server instance ID")
+    }
+
+    async fn create_layout(&mut self, method: &str, mut payload: Value) -> Result<Value> {
+        if self.control.api_revision < KEYED_CREATION_REVISION {
+            return self.control.call(method, payload).await;
+        }
+
+        let session = payload["session_id"].as_str().map(str::to_owned);
+        let instance = self.server_instance().await?;
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let sequence = CREATION_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        payload["idempotency_key"] = json!(format!(
+            "collie-{}-{timestamp:x}-{sequence:x}",
+            std::process::id()
+        ));
+
+        let deadline = Instant::now() + CREATION_REPLAY_WINDOW;
+        let error = match self.control.call(method, payload.clone()).await {
+            Ok(reply) => return Ok(reply),
+            Err(error) if self.control.ensure_usable().is_err() && Instant::now() < deadline => {
+                error
+            }
+            Err(error) => return Err(error),
+        };
+        // A dead connection can mean Rex already created the layout. Only replay a fresh
+        // request on the same server instance, where its key is still meaningful.
+        let reconnect = timeout_at(deadline, async {
+            let mut backend = Self::connect_for_shell_creation(&self.path).await?;
+            ensure!(
+                backend.control.api_revision >= KEYED_CREATION_REVISION
+                    && backend.server_instance().await? == instance,
+                "The Rex server changed while opening the terminal"
+            );
+            if let Some(session) = session {
+                backend.attach(&session).await?;
+            }
+            Ok::<_, anyhow::Error>(backend)
+        })
+        .await;
+        let Ok(Ok(mut backend)) = reconnect else {
+            return Err(error);
+        };
+        let result = backend.control.call(method, payload).await;
+        *self = backend;
+        result
     }
 
     pub async fn terminal_call(&mut self, t: &Target, method: &str, args: Value) -> Result<Value> {
@@ -510,8 +585,7 @@ impl Backend {
         cwd: Option<&str>,
     ) -> Result<Target> {
         let reply = self
-            .control
-            .call(
+            .create_layout(
                 "session.create",
                 json!({
                     "label": label.unwrap_or_default(),
@@ -630,8 +704,7 @@ impl Backend {
     pub async fn new_terminal_in(&mut self, session: &str, cwd: Option<&str>) -> Result<Target> {
         self.attach(session).await?;
         let reply = self
-            .control
-            .call(
+            .create_layout(
                 "session.new_window",
                 json!({
                     "session_id": session,
@@ -656,8 +729,7 @@ impl Backend {
     ) -> Result<Target> {
         self.attach(&anchor.session).await?;
         let reply = self
-            .control
-            .call(
+            .create_layout(
                 "session.new_split",
                 json!({
                     "session_id": anchor.session,

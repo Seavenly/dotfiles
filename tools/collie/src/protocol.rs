@@ -70,18 +70,22 @@ pub struct Control {
 
 impl Control {
     pub async fn connect(path: &str) -> Result<Self> {
+        Self::connect_through(path, 24).await
+    }
+
+    pub(crate) async fn connect_through(path: &str, max_revision: u64) -> Result<Self> {
         tokio::time::timeout(Duration::from_secs(10), async {
             let socket = connect_socket(path, "/api/control", "rex.control.v1").await?;
             let mut client = Self { socket, next_id: 0, failure: None, version: String::new(), api_revision: 0, client_id: String::new() };
             client.socket.send(Message::text(json!({
-                "type":"hello", "api_revision":24, "api_min_revision":19,
+                "type":"hello", "api_revision":max_revision, "api_min_revision":19,
                 "client":{"kind":"app", "name":"Collie prototype", "version":env!("CARGO_PKG_VERSION"), "platform":std::env::consts::OS}
             }).to_string())).await?;
             let welcome = client.read().await?;
             let revision = welcome["api_revision"].as_u64().unwrap_or_default();
             ensure!(
-                welcome["type"] == "welcome" && (19..=24).contains(&revision),
-                "Rex API revisions 19 through 24 are supported: {welcome}"
+                welcome["type"] == "welcome" && (19..=max_revision).contains(&revision),
+                "Rex API revisions 19 through {max_revision} are supported: {welcome}"
             );
             client.api_revision = revision;
             client.client_id = welcome["client"]["id"].as_str().context("Missing Rex client identity")?.to_owned();

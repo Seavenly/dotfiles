@@ -101,6 +101,15 @@ class CatalogRelay(socketserver.StreamRequestHandler):
             if (method, mode) in (("session.create", "new-space-input"),
                                   ("session.new_window", "new-window-input")):
                 delayed_replies[value["id"]] = "shell"
+            release = {"session.create": "shell", "session.new_window": "shell",
+                       "session.new_split": "split"}.get(method)
+            if (release and os.environ.get("COLLIE_TEST_LOST_SHELL_REPLY") == "1"
+                    and (root / f"{release}-reply-release").is_file()):
+                trace = root / "creation-keys"
+                with trace.open("a") as output:
+                    output.write(value.get("payload", {}).get("idempotency_key", "") + "\n")
+                if len(trace.read_text().splitlines()) == 1:
+                    delayed_replies[value["id"]] = "drop-created-shell"
             if method == "session.set_layer_state" and mode == "layer-input":
                 delayed_replies[value["id"]] = "layer"
                 with (root / "layer-request-count").open("a") as count:
@@ -131,6 +140,8 @@ class CatalogRelay(socketserver.StreamRequestHandler):
             if value.get("type") == "response" and value.get("id") in delayed_replies:
                 operation = delayed_replies.pop(value["id"])
                 assert not value.get("error"), f"Rex {operation} operation failed: {value}"
+                if operation == "drop-created-shell":
+                    return None
                 (root / f"{operation}-reply-held").touch()
                 deadline = time.monotonic() + 5
                 while not (root / f"{operation}-reply-release").exists() and time.monotonic() < deadline:
@@ -310,6 +321,9 @@ def prove(binary, proof, root, mode):
                         subprocess.run(app, env=env, timeout=45, check=True)
                     if mode == "mutation":
                         assert (root / "mutation-count").read_text().splitlines() == ["1"]
+                    if os.environ.get("COLLIE_TEST_LOST_SHELL_REPLY") == "1":
+                        first, second = (root / "creation-keys").read_text().splitlines()
+                        assert first and first == second
                     if mode == "mixed-layout-input":
                         assert (root / "tab-order-requests").read_text().splitlines() == ["after divider"]
                 finally:

@@ -1734,9 +1734,14 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
     let central_creation =
         crate::terminal::shows_empty_workspace_action(s) && s.snapshot.sessions.len() != 1;
     let actions = (!central_creation).then(|| {
-        let actions = row().h(sidebar::FOOTER).px(10.0).gap(6.0).items_center();
+        let actions = row()
+            .key("command-sidebar-actions")
+            .h(sidebar::FOOTER)
+            .px(10.0)
+            .gap(6.0)
+            .items_center();
         [
-            divider(),
+            divider().key("command-sidebar-actions-divider"),
             actions.child(if online {
                 sidebar::new_control(s)
             } else {
@@ -1757,7 +1762,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
         .child(spaces)
         .children(
             show_agents
-                .then(|| [divider(), agents])
+                .then(|| [divider().key("command-agents-divider"), agents])
                 .into_iter()
                 .flatten(),
         )

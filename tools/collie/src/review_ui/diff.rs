@@ -288,7 +288,8 @@ fn line_background(kind: Kind, highlight: bool) -> theme::Role {
 }
 
 fn line_focus_indicator() -> El {
-    el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+    el().key("patch-line-focus-indicator")
+        .pin(Some(0.0), Some(0.0), None, Some(0.0))
         .w(2.0)
         .fill(color(theme::LINK))
 }

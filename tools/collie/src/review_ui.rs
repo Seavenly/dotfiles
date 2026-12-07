@@ -3714,6 +3714,7 @@ fn detail(s: &State) -> El {
         .gap(if compact_patch { 3.0 } else { 6.0 })
         .child(
             row()
+                .key("review-detail-primary-row")
                 .w_full()
                 .min_w(0.0)
                 .flex_wrap()
@@ -3725,6 +3726,7 @@ fn detail(s: &State) -> El {
     header = if show_patch_tools && local_actions.is_some() {
         header.child(
             row()
+                .key("review-detail-patch-actions-row")
                 .w_full()
                 .min_w(0.0)
                 .items_center()

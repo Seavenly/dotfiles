@@ -6,19 +6,47 @@ if [[ "$(uname -s)" == Darwin ]] && ! xcrun --find clang >/dev/null 2>&1; then
   echo "Install the Apple Command Line Tools with xcode-select --install, then rerun this command." >&2
   exit 1
 fi
-revision=bf546c9688c9d2cdcdb2663c3b6bb258b8419bbe
-if [[ -d .deps/rune/.git ]]; then
+revision=a32440d3cf787e90bb9eafcf6618ea1b67eadfac
+if [[ -e .deps/rune/.git ]]; then
   actual=$(git -C .deps/rune rev-parse HEAD)
   [[ "$actual" == "$revision" ]] || { echo "Rune checkout does not match pinned revision." >&2; exit 1; }
-elif [[ ! -f .deps/rune-revision ]] || [[ "$(cat .deps/rune-revision)" != "$revision" ]]; then
-  [[ ! -e .deps/rune ]] || { echo "Unexpected .deps/rune directory; move it aside before bootstrapping." >&2; exit 1; }
+elif [[ ! -d .deps/rune || ! -f .deps/rune-revision ]] || [[ "$(cat .deps/rune-revision)" != "$revision" ]]; then
+  previous=$(cat .deps/rune-revision 2>/dev/null || true)
+  if [[ -e .deps/rune || -L .deps/rune ]]; then
+    [[ -d .deps/rune && ! -L .deps/rune && "$previous" =~ ^[0-9a-f]{40}$ ]] ||
+      { echo "Unexpected .deps/rune directory; move it aside before bootstrapping." >&2; exit 1; }
+  fi
   mkdir -p .deps
   stage=$(mktemp -d .deps/rune-download.XXXXXX)
   trap 'rm -rf "$stage"' EXIT
   curl --fail --location --retry 3 "https://codeload.github.com/anomalyco/rune/tar.gz/$revision" -o "$stage/rune.tar.gz"
   tar -xzf "$stage/rune.tar.gz" -C "$stage"
-  mv "$stage/rune-$revision" .deps/rune
-  printf '%s\n' "$revision" > .deps/rune-revision
+  printf '%s\n' "$revision" > "$stage/revision"
+  lock=.deps/rune-install.lock
+  mkdir "$lock" || { echo "Another bootstrap is installing Rune." >&2; exit 1; }
+  trap 'rmdir "$lock"; rm -rf "$stage"' EXIT
+  installed=$(cat .deps/rune-revision 2>/dev/null || true)
+  if [[ "$installed" != "$revision" || ! -d .deps/rune ]]; then
+    if [[ "$installed" != "$previous" ]]; then
+      echo "The Rune source changed during download. Rerun bootstrap." >&2
+      exit 1
+    fi
+    backup=
+    if [[ -d .deps/rune ]]; then
+      backup=$(mktemp -d ".deps/rune-$previous.XXXXXX")
+      mv .deps/rune "$backup/rune"
+      printf 'Previous Rune source saved at %s/rune\n' "$backup"
+    fi
+    if ! mv "$stage/rune-$revision" .deps/rune; then
+      if [[ -n "$backup" ]]; then
+        mv "$backup/rune" .deps/rune
+      fi
+      exit 1
+    fi
+    mv "$stage/revision" .deps/rune-revision
+  fi
+  rmdir "$lock"
+  trap 'rm -rf "$stage"' EXIT
 fi
 if ! rustup run 1.99.1 rustc --version >/dev/null 2>&1; then
   rustup toolchain install 1.99.1 --profile minimal
