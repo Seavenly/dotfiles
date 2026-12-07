@@ -50,6 +50,7 @@ report open the focused patch. From a report in Review, **Ctrl+P** opens the
 patch's file picker. **Find in patch** in the palette searches that patch.
 Select report
 text and choose **Comment in Collie** to draft a question for the linked agent.
+Tap the magnifying glass, then **Commands**, to open the command palette.
 With a hardware keyboard, **Ctrl+Shift+Space** opens the command palette,
 **Ctrl+F** finds text in the report, and **Ctrl+R** reloads it. To check the
 Browser without HQ, choose **Open local HTML** in the command palette, then

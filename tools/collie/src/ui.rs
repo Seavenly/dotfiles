@@ -1240,7 +1240,9 @@ fn app(
             compact_header,
             narrow_header,
         ))
-        .child(crate::command_ui::finder_button())
+        .child(
+            crate::command_ui::finder_button().preserve_focus_on_press(cfg!(target_os = "android")),
+        )
         .child(crate::command_ui::shortcuts::toolbar_button())
         .children(crate::notifications::toolbar(s));
     let header = if touch_layout {
@@ -1522,7 +1524,12 @@ fn compact_header_view(s: &State) -> El {
                 .h(44.0)
                 .w(44.0),
         )
-        .child(crate::command_ui::finder_button().h(44.0).w(44.0))
+        .child(
+            crate::command_ui::finder_button()
+                .preserve_focus_on_press(true)
+                .h(44.0)
+                .w(44.0),
+        )
         .children(crate::notifications::toolbar(s));
     if command {
         navigation = navigation.child(compact_drawer_button(

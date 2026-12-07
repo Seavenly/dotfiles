@@ -945,27 +945,34 @@ fn blocked(s: &State) -> bool {
 pub(crate) fn toggle(s: &mut State, tx: &mut Tx) -> bool {
     if s.command.palette.is_some() {
         close(s, tx);
-    } else {
-        if blocked(s) {
-            return false;
-        }
-        s.command.palette_activation = None;
-        let origin = s
-            .take_active_menu_trigger()
-            .or_else(|| tx.focused())
-            .map(|key| (key.to_owned(), tx.focus_visible()));
-        let visit = Visit::capture(s, origin.as_ref().map(|(key, _)| key.as_str()));
-        s.command.palette = Some(Palette {
-            query: TextEdit::new(""),
-            active: None,
-            origin,
-            visit,
-        });
-        #[cfg(collie_webview)]
-        crate::local_html::sync_cover(s);
-        tx.focus(INPUT, false);
-        tx.instant();
+        return true;
     }
+    if blocked(s) {
+        return false;
+    }
+    let origin = s
+        .take_active_menu_trigger()
+        .or_else(|| tx.focused())
+        .map(|key| (key.to_owned(), tx.focus_visible()));
+    open(s, tx, origin)
+}
+
+pub(super) fn open(s: &mut State, tx: &mut Tx, origin: Option<(String, bool)>) -> bool {
+    if blocked(s) {
+        return false;
+    }
+    s.command.palette_activation = None;
+    let visit = Visit::capture(s, origin.as_ref().map(|(key, _)| key.as_str()));
+    s.command.palette = Some(Palette {
+        query: TextEdit::new(""),
+        active: None,
+        origin,
+        visit,
+    });
+    #[cfg(collie_webview)]
+    crate::local_html::sync_cover(s);
+    tx.focus(INPUT, false);
+    tx.instant();
     true
 }
 

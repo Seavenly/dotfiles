@@ -142,11 +142,16 @@ pub(super) struct Finder {
     query: TextEdit,
     selected: Option<Choice>,
     menu_trigger: Option<&'static str>,
+    origin: Option<(String, bool)>,
     archive_search: ArchiveSearch,
 }
 
 impl Finder {
-    fn new(wake: Option<rune::Waker>, menu_trigger: Option<&'static str>) -> Self {
+    fn new(
+        wake: Option<rune::Waker>,
+        menu_trigger: Option<&'static str>,
+        origin: Option<(String, bool)>,
+    ) -> Self {
         let job = Latest::default().debounce(Duration::from_millis(45));
         if let Some(wake) = wake {
             job.set_waker(wake);
@@ -155,6 +160,7 @@ impl Finder {
             query: TextEdit::new(""),
             selected: None,
             menu_trigger,
+            origin,
             archive_search: ArchiveSearch {
                 job,
                 current: None,
@@ -230,8 +236,16 @@ pub(super) fn toggle(s: &mut State, tx: &mut Tx) {
         crate::journal::Overlay::Finder,
         menu_trigger.or_else(|| tx.focused()),
     );
-    s.hide_report();
-    s.command.finder = Some(Finder::new(s.command.finder_waker.clone(), menu_trigger));
+    let origin = menu_trigger
+        .or_else(|| tx.focused())
+        .map(|key| (key.to_owned(), tx.focus_visible()));
+    s.command.finder = Some(Finder::new(
+        s.command.finder_waker.clone(),
+        menu_trigger,
+        origin,
+    ));
+    #[cfg(collie_webview)]
+    crate::local_html::sync_cover(s);
     tx.focus(INPUT, false);
 }
 
@@ -262,11 +276,25 @@ fn cancel(s: &mut State, tx: &mut Tx) {
         tx.focus_when_shown(trigger, tx.by_keys());
     }
     crate::journal::close_overlay(s, crate::journal::Overlay::Finder, false);
+    #[cfg(collie_webview)]
+    crate::local_html::sync_cover(s);
+}
+
+fn commands(s: &mut State, tx: &mut Tx) {
+    let Some(finder) = s.command.finder.take() else {
+        return;
+    };
+    if super::palette::open(s, tx, finder.origin.clone()) {
+        crate::journal::close_overlay(s, crate::journal::Overlay::Finder, true);
+    } else {
+        s.command.finder = Some(finder);
+    }
 }
 
 fn choose(s: &mut State, tx: &mut Tx, choice: &Choice) {
     s.command.finder = None;
     crate::journal::close_overlay(s, crate::journal::Overlay::Finder, true);
+    s.hide_report();
     s.show_command(tx);
     match choice {
         Choice::Open(target) => s.open_terminal(target, tx),
@@ -724,7 +752,14 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         .grow(1.0)
         .min_w(0.0)
         .color(color(theme::TEXT))
-        .placeholder("Task, space, folder, or wait note…", color(theme::MUTED))
+        .placeholder(
+            if s.compact_layout {
+                "Search tasks…"
+            } else {
+                "Task, space, folder, or wait note…"
+            },
+            color(theme::MUTED),
+        )
         .on_edit(|s: &mut State| &mut s.command.finder.as_mut().expect("finder is open").query)
         .on_input_change(|s: &mut State, tx| {
             if let Some(finder) = &mut s.command.finder {
@@ -738,6 +773,12 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     if let Some(&active) = options.get(active) {
         query = query.active_descendant(active.key());
     }
+    let compact_controls = s.compact_layout || cfg!(target_os = "android");
+    let commands = compact_controls
+        .then(|| chrome_button("finder-commands", "Commands", false, commands).h(44.0));
+    let close = chrome_button("finder-close", "Close", false, cancel)
+        .press_on_return()
+        .h(if compact_controls { 44.0 } else { 28.0 });
     let dialog = col()
         .key("terminal-finder")
         .w(dialog_width)
@@ -755,7 +796,8 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 .gap(8.0)
                 .child(search_icon().a11y_hidden())
                 .child(query)
-                .child(chrome_button("finder-close", "Close", false, cancel).press_on_return()),
+                .children(commands)
+                .child(close),
         )
         .child(divider())
         .child(

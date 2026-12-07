@@ -297,6 +297,36 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resul
         "Android Back should exit selection and restore the input deck"
     );
 
+    tap(rt, "terminal")?;
+    let (x, y) = rt.find("show-finder").context("Compact Search button")?;
+    rt.touch(10, rune::TouchPhase::Started, x, y, 5.0);
+    rt.touch(10, rune::TouchPhase::Ended, x, y, 5.05);
+    step(rt);
+    let (x, y) = rt
+        .find("finder-commands")
+        .context("Compact Search should offer Commands")?;
+    super::visible_controls(rt, &["finder-input", "finder-commands", "finder-close"])?;
+    screenshot(rt, &dir.join("compact-finder-commands.png"))?;
+    rt.touch(11, rune::TouchPhase::Started, x, y, 6.0);
+    rt.touch(11, rune::TouchPhase::Ended, x, y, 6.05);
+    step(rt);
+    ensure!(rt.find("finder-input").is_none() && super::focused(rt, "palette-query"));
+    clipboard.set_text("before touch link copy");
+    rt.paste("Copy last terminal link");
+    step(rt);
+    let (x, y) = rt
+        .find("palette-command/copy-last-terminal-link")
+        .context("Finder should preserve the focused terminal for palette commands")?;
+    rt.touch(12, rune::TouchPhase::Started, x, y, 7.0);
+    rt.touch(12, rune::TouchPhase::Ended, x, y, 7.05);
+    wait(rt, |_| {
+        clipboard
+            .text()
+            .is_some_and(|text| text.as_str() == "https://example.com/review?q=1")
+    })?;
+    ensure!(super::focused(rt, "terminal"));
+    println!("PASS compact Search opens the palette by touch and keeps the focused Rex terminal");
+
     println!("PASS touch selection copies exact terminal output and responds to Android Back");
     Ok(())
 }
