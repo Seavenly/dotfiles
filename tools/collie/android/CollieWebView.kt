@@ -39,7 +39,7 @@ internal class CollieWebView(
 ) {
     private var web: WebView? = null
     private var anchor: Uri? = null
-    private var localDocument: String? = null
+    private var localDocument: LocalDocument? = null
     @Volatile private var scope: Scope? = null
     private var generation = 0L
     private var shown = false
@@ -55,6 +55,11 @@ internal class CollieWebView(
     private var heldSelection: String? = null
     private var reportScript = ""
     private val revisions = ConcurrentHashMap<String, String>()
+
+    private sealed interface LocalDocument {
+        data class Picked(val uri: Uri) : LocalDocument
+        data class Example(val html: String) : LocalDocument
+    }
 
     private data class Scope(val origin: Uri, val report: String?) {
         fun allows(url: Uri): Boolean {
@@ -76,7 +81,8 @@ internal class CollieWebView(
                 if (command.has("source")) reportScript = command.getString("source")
                 open(command.getString("url"), command.optBoolean("report"))
             }
-            "openFile" -> openLocal(command.getString("url"))
+            "openFile" -> openLocal(LocalDocument.Picked(Uri.parse(command.getString("url"))))
+            "openExample" -> openLocal(LocalDocument.Example(command.getString("html")))
             "show" -> { shown = true; updateVisibility() }
             "hide" -> { shown = false; updateVisibility() }
             "clear" -> clear()
@@ -120,16 +126,18 @@ internal class CollieWebView(
         updateVisibility()
     }
 
-    private fun openLocal(encodedUri: String) {
-        val uri = Uri.parse(encodedUri)
+    private fun openLocal(document: LocalDocument) {
         clear()
-        localDocument = encodedUri
+        localDocument = document
         shown = true
         status = "loading"
         eventPage()
         val epoch = generation
         kotlin.concurrent.thread(isDaemon = true, name = "collie-html-file") {
-            val html = readLocal(uri)
+            val html = when (document) {
+                is LocalDocument.Picked -> readLocal(document.uri)
+                is LocalDocument.Example -> document.html
+            }
             activity.runOnUiThread {
                 if (generation != epoch) return@runOnUiThread
                 if (html == null) {

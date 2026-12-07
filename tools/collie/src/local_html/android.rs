@@ -222,6 +222,13 @@ pub(super) fn open_document(uri: &str) {
     send(json!({ "op": "openFile", "url": uri }));
 }
 
+pub(super) fn open_example() {
+    send(json!({
+        "op": "openExample",
+        "html": include_str!("../../examples/pr-overview.html"),
+    }));
+}
+
 pub(super) fn open_local(_path: &Path) {
     choose_file();
 }

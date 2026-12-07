@@ -1353,9 +1353,7 @@ pub(super) fn view(s: &State) -> El {
             ..
         }) => Some("This report isn’t available for the current task."),
         _ => match view.status {
-            Status::Empty if matches!(view.mode, Mode::Local) => {
-                Some("Choose an HTML file from this Mac.")
-            }
+            Status::Empty if matches!(view.mode, Mode::Local) => Some("Choose a local HTML file."),
             Status::Loading | Status::Empty => Some("Loading HTML…"),
             Status::Missing => Some("The HTML document is unavailable."),
             Status::Failed => Some("Couldn’t load this HTML document."),
@@ -1547,6 +1545,12 @@ pub(super) fn view(s: &State) -> El {
         )
 }
 
+#[cfg(target_os = "android")]
+fn open_example() {
+    native::open_example();
+}
+
+#[cfg(not(target_os = "android"))]
 fn open_example() {
     let fallback =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/pr-overview.html");
