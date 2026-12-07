@@ -1527,7 +1527,10 @@ pub(crate) fn compact_composer(s: &State, review: bool) -> El {
         }
         let input = collie::worker::TerminalInput::Submit(terminal_draft(s, review).text.clone());
         if crate::terminal::compact_input(s, review, tx, input) {
-            *terminal_draft(s, review) = rune::TextEdit::new("");
+            terminal_draft(s, review).clear();
+        }
+        if tx.focused() == Some("compact-terminal-send") {
+            tx.focus_when_shown("compact-terminal-input", false);
         }
     };
     let ready = question_ready(s);
@@ -1565,6 +1568,9 @@ pub(crate) fn compact_composer(s: &State, review: bool) -> El {
             button("compact-terminal-keys", "Keys", |s, _| {
                 s.compact_terminal_keys = !s.compact_terminal_keys;
             })
+            .preserve_focus_on_press(true)
+            .press_on_return()
+            .expanded(s.compact_terminal_keys)
             .h(44.0),
         )
         .child(
@@ -1573,6 +1579,9 @@ pub(crate) fn compact_composer(s: &State, review: bool) -> El {
                 if ready { "Send question" } else { "Send" },
                 submit,
             )
+            // Let Rune finish an active composition on focus loss before submitting.
+            .preserve_focus_on_press(ready || !draft.is_composing())
+            .press_on_return()
             .h(44.0),
         );
     let keys = s.compact_terminal_keys.then(|| {
@@ -1600,6 +1609,8 @@ pub(crate) fn compact_composer(s: &State, review: bool) -> El {
                         event.mods.ctrl = id == "c";
                         crate::terminal::compact_key(s, review, event, tx);
                     })
+                    .preserve_focus_on_press(true)
+                    .press_on_return()
                     .h(44.0)
                     .px(6.0)
                     .min_w(32.0),

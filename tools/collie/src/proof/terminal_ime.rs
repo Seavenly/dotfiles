@@ -4,7 +4,9 @@ use anyhow::{Context, Result, ensure};
 use rune::{Ime, Key, Runtime};
 use serde::Deserialize;
 
-use super::{laptop_scale, screenshot, step, tap, visible_controls, wait, wait_through_reconnect};
+use super::{
+    focused, laptop_scale, screenshot, step, tap, visible_controls, wait, wait_through_reconnect,
+};
 use crate::State;
 
 pub(crate) fn deliver(rt: &mut Runtime<State>, event: Ime) -> bool {
@@ -104,9 +106,33 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
     ensure!(deliver(rt, Ime::Commit("復帰".into())));
     wait(rt, |_| read(&second) == "仮名🙂復帰".as_bytes())?;
     ensure!(read(&first) == format!("{composed}z").as_bytes());
-    rt.set_viewport((400.0, 800.0), 1.0);
+    laptop_scale(rt, false);
+    rt.set_viewport((320.0, 680.0), 1.0);
     step(rt);
-    tap(rt, "compact-terminal-keys")?;
+    let started = std::time::Instant::now();
+    let touch = |rt: &mut Runtime<State>, key: &str| -> Result<()> {
+        let (x, y) = rt
+            .find(key)
+            .with_context(|| format!("Touch control {key}"))?;
+        let now = started.elapsed().as_secs_f64();
+        rt.touch(1, rune::TouchPhase::Started, x, y, now);
+        rt.touch(1, rune::TouchPhase::Ended, x, y, now + 0.05);
+        step(rt);
+        Ok(())
+    };
+    touch(rt, "compact-terminal-input")?;
+    rt.set_keyboard_inset(250.0);
+    step(rt);
+    let draft = "作業メモ";
+    rt.ime(Ime::Commit(draft.into()));
+    step(rt);
+    ensure!(rt.state.compact_composer.text == draft);
+    touch(rt, "compact-terminal-keys")?;
+    screenshot(rt, &directory.join("terminal-touch-keys-with-ime.png"))?;
+    ensure!(
+        focused(rt, "compact-terminal-input"),
+        "Opening special keys should keep the soft keyboard focused on the composer"
+    );
     let mut expected = read(&second);
     for (key, bytes) in [
         ("escape", &b"\x1b"[..]),
@@ -117,11 +143,30 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
         ("right", &b"\x1b[C"[..]),
         ("c", &b"\x03"[..]),
     ] {
-        tap(rt, &format!("compact-special-key/{key}"))?;
+        let control = format!("compact-special-key/{key}");
+        visible_controls(rt, &[&control])?;
+        touch(rt, &control)?;
         expected.extend_from_slice(bytes);
         wait(rt, |_| read(&second) == expected)
             .with_context(|| format!("Touch key {key} did not deliver the expected PTY bytes"))?;
+        ensure!(focused(rt, "compact-terminal-input") && rt.state.compact_composer.text == draft);
     }
+    touch(rt, "compact-terminal-send")?;
+    expected.extend_from_slice(draft.as_bytes());
+    expected.push(b'\r');
+    wait(rt, |_| read(&second) == expected)
+        .context("The composer should send once to the active PTY")?;
+    ensure!(focused(rt, "compact-terminal-input") && rt.state.compact_composer.text.is_empty());
+    let pending = "かきかけ";
+    rt.ime(Ime::Preedit(pending.into(), None, Vec::new()));
+    step(rt);
+    ensure!(rt.state.compact_composer.is_composing());
+    touch(rt, "compact-terminal-send")?;
+    expected.extend_from_slice(pending.as_bytes());
+    expected.push(b'\r');
+    wait(rt, |_| read(&second) == expected)
+        .context("Send should finish the visible composition before submitting the line")?;
+    ensure!(focused(rt, "compact-terminal-input") && rt.state.compact_composer.text.is_empty());
     ensure!(read(&first) == format!("{composed}z").as_bytes());
     println!(
         "PASS composed UTF-8 and touch keys reach only the focused Rex visit, including from a hidden cursor"
