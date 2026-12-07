@@ -880,6 +880,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 tx.wake_after(Duration::ZERO);
             }
         })
+        .children(crate::notifications::toasts(s, width))
         .children(crate::notifications::center(s, height))
         .children(
             crate::command_ui::split::layers::restoring(s)
@@ -1226,8 +1227,7 @@ fn app(
                 crate::epic_ui::view(s, compact_header, touch_layout),
                 workspace_inset,
             ))
-            .children(crate::epic_ui::panels_menu(s))
-            .children(crate::notifications::toasts(s));
+            .children(crate::epic_ui::panels_menu(s));
     }
     if s.today.open {
         let model = crate::command_ui::Catalog::new(s);
@@ -1252,8 +1252,7 @@ fn app(
                     touch_layout,
                 ),
                 workspace_inset,
-            ))
-            .children(crate::notifications::toasts(s));
+            ));
     }
     let header = if touch_layout {
         header
@@ -1271,8 +1270,7 @@ fn app(
             .child(inset_workspace(
                 crate::review_ui::view(s, width, touch_layout),
                 workspace_inset,
-            ))
-            .children(crate::notifications::toasts(s));
+            ));
     }
 
     let selected = selected_terminal(s);
@@ -1384,8 +1382,7 @@ fn app(
             .h_full()
             .fill(color(theme::CANVAS))
             .child(header)
-            .child(inset_workspace(workspace, workspace_inset))
-            .children(crate::notifications::toasts(s));
+            .child(inset_workspace(workspace, workspace_inset));
     }
     let mut workspace = row()
         .key("command-workspace")
@@ -1425,7 +1422,6 @@ fn app(
         .fill(color(theme::CANVAS))
         .child(header)
         .child(inset_workspace(workspace, workspace_inset))
-        .children(crate::notifications::toasts(s))
 }
 
 fn compact_header_view(s: &State) -> El {

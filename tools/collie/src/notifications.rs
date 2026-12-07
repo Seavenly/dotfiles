@@ -206,7 +206,7 @@ fn toast(s: &State, event: &Notification) -> El {
         )
 }
 
-pub(super) fn toasts(s: &State) -> Option<El> {
+pub(super) fn toasts(s: &State, width: f32) -> Option<El> {
     let today = crate::today_ui::undo_toast(s);
     if (s.toast_ids.is_empty()
         && !s.archive_undo.as_ref().is_some_and(ArchiveUndo::available)
@@ -221,12 +221,12 @@ pub(super) fn toasts(s: &State) -> Option<El> {
     {
         return None;
     }
-    let mut stack =
-        col()
-            .key("notification-toasts")
-            .w(326.0)
-            .gap(8.0)
-            .pin(None, None, Some(22.0), Some(22.0));
+    let margin = if width < 370.0 { 12.0 } else { 22.0 };
+    let mut stack = col()
+        .key("notification-toasts")
+        .w((width - 2.0 * margin).clamp(0.0, 326.0))
+        .gap(8.0)
+        .pin(None, None, Some(margin), Some(margin));
     if !s.toast_ids.is_empty() {
         stack = stack.child(
             row().w_full().justify_end().child(

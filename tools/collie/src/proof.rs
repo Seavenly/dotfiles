@@ -1274,6 +1274,48 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
 }
 
 fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    rt.set_viewport((320.0, 680.0), 1.0);
+    let toast_id = "compact-alert";
+    rt.update(|s, _| {
+        s.attention.notifications.push(collie::hq::Notification {
+            id: toast_id.into(),
+            target: None,
+            agent: None,
+            agent_archived_at: None,
+            pr: None,
+            question: Some("compact-request".into()),
+            day: None,
+            title: "Question from the review agent".into(),
+            body: "Can we keep the existing deployment path?".into(),
+            level: "warning".into(),
+            source: "agent".into(),
+            at: 0,
+            dismissed: None,
+        });
+        s.toast_ids.push(toast_id.into());
+    });
+    capture(rt, &dir.join("command-phone-alert.png"))?;
+    let ([left, _, width, _], _) = rt
+        .presented("notification-toasts")
+        .context("Compact notification stack")?;
+    ensure!(
+        left >= 0.0 && left + width <= 320.0,
+        "Compact notifications extend beyond the window: left {left}, width {width}"
+    );
+    visible_controls(
+        rt,
+        &[
+            "hide-toasts",
+            "toast-open/compact-alert",
+            "toast-dismiss/compact-alert",
+        ],
+    )?;
+    rt.update(|s, _| {
+        s.toast_ids.retain(|id| id != toast_id);
+        s.attention
+            .notifications
+            .retain(|event| event.id != toast_id);
+    });
     rt.set_viewport((390.0, 800.0), 1.0);
     capture(rt, &dir.join("command-phone.png"))?;
     ensure!(rt.find("compact-composer").is_some());
