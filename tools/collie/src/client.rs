@@ -13,6 +13,9 @@ mod notifications;
 mod pane_resize;
 #[cfg(feature = "desktop")]
 mod proof;
+#[cfg(any(collie_webview, test))]
+#[path = "local_html/keyboard.rs"]
+mod report_keyboard;
 mod reports;
 mod review_ui;
 mod task_cleanup_ui;

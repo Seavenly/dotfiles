@@ -35,6 +35,10 @@ edit the saved connection.
 An HQ-published report can open in Collie's Browser from a terminal link.
 Review links in the report open the focused patch in Review. Select report
 text and choose **Comment in Collie** to draft a question for the linked agent.
+With a hardware keyboard, **Ctrl+Shift+Space** opens the command palette,
+**Ctrl+F** finds text in the report, and **Ctrl+R** reloads it. To check the
+Browser without HQ, choose **Open local HTML** in the command palette, then
+**Open example**.
 Enable **Phone alerts** in the attention menu to receive system notifications
 while Android keeps Collie running in the background.
 

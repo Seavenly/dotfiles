@@ -309,8 +309,11 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     let mods = event.mods;
+    if !crate::report_keyboard::primary(mods, cfg!(target_os = "macos")) {
+        return false;
+    }
     let pressed = |key| event.is_command(key) || tx.key_base() == Some(key);
-    if s.html.task_binding().is_some() && mods.cmd && mods.shift && !mods.alt && !mods.ctrl {
+    if s.html.task_binding().is_some() && mods.shift {
         let action: Option<fn(&mut State, &mut Tx)> = if pressed('m') {
             Some(comment_selection)
         } else if pressed('d') {
@@ -327,7 +330,7 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    if mods.cmd && !mods.alt && !mods.ctrl && !mods.shift {
+    if !mods.shift {
         let action: Option<fn(&mut State, &mut Tx)> = if pressed('[') && s.html.in_review() {
             Some(return_to_terminal)
         } else if pressed('[') && can_go_back(&s.html) {
@@ -347,6 +350,15 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     false
+}
+
+fn browser_chord(key: &str) -> String {
+    let modifier = if cfg!(target_os = "macos") {
+        "Command-"
+    } else {
+        "Ctrl-"
+    };
+    format!("{modifier}{key}")
 }
 
 fn can_go_back(view: &View) -> bool {
@@ -1398,7 +1410,7 @@ pub(super) fn view(s: &State) -> El {
         controls = controls.child(if view.in_review() {
             back
         } else {
-            back.shortcut_hint("Command-[")
+            back.shortcut_hint(browser_chord("["))
         });
     } else if native::showing_subpage() {
         controls = controls.child(toolbar_action("report-overview", "Overview", |s, _| {
@@ -1428,7 +1440,7 @@ pub(super) fn view(s: &State) -> El {
                 .w(31.0)
         };
         controls = controls.child(with_availability(
-            reload_button.shortcut_hint("Command-R"),
+            reload_button.shortcut_hint(browser_chord("R")),
             can_reload(s),
         ));
     }
@@ -1438,7 +1450,7 @@ pub(super) fn view(s: &State) -> El {
     {
         controls = controls.child(
             toolbar_action("report-comment", "Comment", comment_selection)
-                .shortcut_hint("Command-Shift-M")
+                .shortcut_hint(browser_chord("Shift-M"))
                 .help("Comment on selected report text")
                 .h(28.0)
                 .disabled(!page_ready(s)),
@@ -1461,15 +1473,18 @@ pub(super) fn view(s: &State) -> El {
                         tx.live_only();
                     },
                 )
-                .help("Command-Shift-Up goes to the previous comment")
-                .shortcut_hint("Command-Shift-Down")
+                .help(format!(
+                    "{} goes to the previous comment",
+                    browser_chord("Shift-Up")
+                ))
+                .shortcut_hint(browser_chord("Shift-Down"))
                 .h(28.0),
             );
         }
         controls = controls.child(
             toolbar_action("report-notes", "Drafts", open_report_drafts)
                 .help("Click a marked passage to open its saved draft")
-                .shortcut_hint("Command-Shift-D")
+                .shortcut_hint(browser_chord("Shift-D"))
                 .h(28.0),
         );
     }
@@ -1495,9 +1510,9 @@ pub(super) fn view(s: &State) -> El {
                     controls.child(
                         toolbar_action("show-terminal", close_report_label(s), return_to_terminal)
                             .shortcut_hint(if view.in_review() {
-                                "Command-[ or Escape"
+                                browser_chord("[ or Escape")
                             } else {
-                                "Escape"
+                                "Escape".into()
                             })
                             .h(28.0),
                     ),

@@ -1133,9 +1133,17 @@ fn shortcut(s: &State, id: &str, origin: Option<&str>) -> Option<String> {
             "D"
         }),
         #[cfg(collie_webview)]
-        REPORT_OUTLINE => primary("⇧O"),
+        REPORT_OUTLINE => primary(if cfg!(target_os = "macos") {
+            "⇧O"
+        } else {
+            "O"
+        }),
         #[cfg(collie_webview)]
-        BACK_TO_REPORT | "review-close-report" => primary("["),
+        BACK_TO_REPORT => primary("["),
+        #[cfg(collie_webview)]
+        "review-close-report" if cfg!(target_os = "android") => Some("Ctrl+[".into()),
+        #[cfg(collie_webview)]
+        "review-close-report" => primary("["),
         _ => None,
     }
 }
