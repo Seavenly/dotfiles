@@ -1560,6 +1560,7 @@ fn key_payload(event: &KeyEvent, unshifted: Option<char>, repeat: bool) -> Optio
         Key::Enter => ("enter".into(), "\r".into(), 13),
         Key::Backspace => ("backspace".into(), String::new(), 0),
         Key::Tab => ("tab".into(), "\t".into(), 9),
+        Key::Escape if crate::system_back::is_back(event) => return None,
         Key::Escape => ("escape".into(), String::new(), 0),
         Key::Delete => ("delete".into(), String::new(), 0),
         Key::Left => ("arrow_left".into(), String::new(), 0),
@@ -1597,4 +1598,16 @@ fn key_payload(event: &KeyEvent, unshifted: Option<char>, repeat: bool) -> Optio
     Some(
         json!({"type":"key","payload":{"key":physical,"mods":mods,"consumed_mods":if consumed_shift {"shift"} else {""},"text":text,"unshifted_codepoint":base,"composing":false,"action":if repeat {"repeat"} else {"press"}}}),
     )
+}
+
+#[cfg(test)]
+#[test]
+fn android_back_has_no_rex_escape_payload() {
+    let escape = Key::Escape.into();
+    assert!(key_payload(&escape, None, false).is_some());
+    crate::system_back::dispatching(true);
+    let system_payload = key_payload(&escape, None, false);
+    crate::system_back::dispatching(false);
+    assert!(system_payload.is_none());
+    assert!(key_payload(&escape, None, false).is_some());
 }

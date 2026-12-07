@@ -249,6 +249,14 @@ impl State {
         tx.focus(FOCUS, false);
     }
 
+    pub(super) fn back_in_epic(&mut self, tx: &mut Tx) {
+        match (self.compact_layout, self.compact_epic_pane) {
+            (true, CompactPane::Story) => self.focus_compact_epic_pane(CompactPane::Graph, tx),
+            (true, CompactPane::Graph) => self.focus_compact_epic_pane(CompactPane::Index, tx),
+            _ => self.hide_epic(tx),
+        }
+    }
+
     pub(super) fn hide_epic(&mut self, tx: &mut Tx) {
         self.epic.panels_open = false;
         self.epic.open = false;
@@ -780,6 +788,7 @@ fn graph_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     let action: fn(&mut State, &mut Tx) = match &event.key {
+        Key::Escape if crate::system_back::is_back(event) => State::back_in_epic,
         Key::Escape => State::hide_epic,
         Key::Enter => |s, tx| {
             if let Some(url) = selected_story_url(s) {

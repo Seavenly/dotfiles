@@ -117,9 +117,16 @@ fn search_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     if event.key == Key::Escape {
+        let system_back = crate::system_back::is_back(event);
+        if system_back && s.epic.search.text.text.is_empty() {
+            return false;
+        }
         s.epic.search = Search::default();
         if let Some(key) = &s.epic.chosen {
             tx.scroll_into_view_in(SCROLL, key_for(key));
+        }
+        if system_back {
+            return true;
         }
         if s.compact_layout {
             s.focus_compact_epic_pane(CompactPane::Graph, tx);

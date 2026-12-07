@@ -244,6 +244,14 @@ pub(crate) fn edit(s: &mut State) {
     s.android.editing = true;
 }
 
+pub(crate) fn cancel_edit(s: &mut State) -> bool {
+    if s.android.profile.is_none() {
+        return false;
+    }
+    s.android.editing = false;
+    true
+}
+
 pub(crate) fn view(s: &State) -> El {
     let heading = |title| {
         text(title)
@@ -348,7 +356,7 @@ pub(crate) fn view(s: &State) -> El {
         .child(primary_button("android-connect", "Connect", |s, _| connect(s)).h(44.0))
         .children(s.android.profile.is_some().then(|| {
             button("android-connection-cancel", "Back", |s, _| {
-                s.android.editing = false;
+                cancel_edit(s);
             })
             .h(44.0)
         }))

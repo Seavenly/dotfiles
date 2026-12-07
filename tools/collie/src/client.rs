@@ -18,6 +18,7 @@ mod proof;
 mod report_keyboard;
 mod reports;
 mod review_ui;
+mod system_back;
 mod task_cleanup_ui;
 mod terminal;
 mod theme;
@@ -2239,7 +2240,7 @@ fn client_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
         tx.focus(drawer.trigger(), true);
         return true;
     }
-    command_ui::key(s, event, tx)
+    command_ui::key(s, event, tx) || system_back::navigate(s, event, tx)
 }
 
 #[cfg(feature = "desktop")]

@@ -1626,6 +1626,36 @@ impl State {
         self.sync_review_previews();
     }
 
+    pub(super) fn back_in_review(&mut self, tx: &mut Tx) -> bool {
+        if self.compact_layout
+            && self.compact_review_pane == CompactPane::Agent
+            && self.review.selection.is_some()
+        {
+            self.compact_review_pane = CompactPane::Detail;
+            let focus = if matches!(self.review.detail, Detail::Diff(_)) {
+                self.review.patch_keyboard_target()
+            } else {
+                "compact-review-detail"
+            };
+            tx.focus_when_shown(focus, false);
+            return true;
+        }
+        if self.review.today_origin.is_some() {
+            self.back_to_today(tx);
+            return true;
+        }
+        if self.review.came_from_epic() {
+            self.show_epic(tx);
+            return true;
+        }
+        if self.compact_layout && self.compact_review_pane != CompactPane::Queue {
+            self.compact_review_pane = CompactPane::Queue;
+            queue::focus_filter_control(self, tx, false);
+            return true;
+        }
+        false
+    }
+
     pub(super) fn hide_review(&mut self, tx: &mut Tx) {
         self.terminal_drag = None;
         authoring::cancel(self);

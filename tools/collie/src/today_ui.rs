@@ -260,6 +260,18 @@ impl State {
         }
     }
 
+    pub(super) fn back_in_today(&mut self, tx: &mut Tx) -> bool {
+        if self.compact_layout && self.compact_today_terminal {
+            self.focus_today_pane(tx);
+            return true;
+        }
+        if self.today.source.is_some() {
+            self.today.close_source(tx);
+            return true;
+        }
+        false
+    }
+
     pub(super) fn hide_today(&mut self) {
         self.terminal_drag = None;
         self.today.open = false;

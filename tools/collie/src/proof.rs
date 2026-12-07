@@ -1446,6 +1446,15 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     tap(rt, "compact-today-terminal")?;
     ensure!(rt.find("compact-composer").is_some() && rt.find("today-rail").is_none());
+    crate::system_back::dispatching(true);
+    rt.key(Key::Escape.into());
+    step(rt);
+    crate::system_back::dispatching(false);
+    ensure!(
+        rt.state.today.open && rt.find("today-rail").is_some(),
+        "Android Back should return from Today’s terminal to its rail"
+    );
+    tap(rt, "compact-today-terminal")?;
     rt.key(app_chord('\\'));
     step(rt);
     ensure!(
@@ -1475,6 +1484,14 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     });
     capture(rt, &dir.join("review-phone.png"))?;
     ensure!(rt.find("review-queue-heading").is_some() && rt.find("review-detail").is_none());
+    crate::system_back::dispatching(true);
+    rt.key(Key::Escape.into());
+    step(rt);
+    crate::system_back::dispatching(false);
+    ensure!(
+        !rt.state.review.open && rt.find("compact-command-workspace").is_some(),
+        "Android Back should return from the Review queue to Command"
+    );
     rt.update(|s, _| {
         s.review.open = false;
         s.epic.open = true;
@@ -1516,6 +1533,17 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                     && node.text.as_deref() == Some("fixture")
             }),
         "Refolding should keep Epic search and its text focused"
+    );
+    tap(rt, "compact-epic-graph")?;
+    rt.update(|_, tx| tx.focus_when_shown("epic-graph", true));
+    step(rt);
+    crate::system_back::dispatching(true);
+    rt.key(Key::Escape.into());
+    step(rt);
+    crate::system_back::dispatching(false);
+    ensure!(
+        rt.state.epic.open && rt.state.compact_epic_pane == crate::epic_ui::CompactPane::Index,
+        "Android Back should return from the Epic graph to the Epic index"
     );
     println!(
         "PASS: responsive workspaces, touch and keyboard drawer control, and unfolded and hinge layouts"

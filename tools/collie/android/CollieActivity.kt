@@ -8,6 +8,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Parcelable
 import android.view.KeyEvent
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import dev.rune.RuneActivity
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,6 +18,7 @@ import kotlin.math.roundToInt
 class CollieActivity : RuneActivity() {
     private var web: CollieWebView? = null
     private lateinit var alerts: CollieAlerts
+    private var systemBackCallback: Any? = null
 
     override fun nativeLibraryName(): String = "collie"
 
@@ -24,6 +27,15 @@ class CollieActivity : RuneActivity() {
         alerts = CollieAlerts(this, ::onCollieAlertEvent)
         setPrivateDirectory(noBackupFilesDir.absolutePath)
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33) {
+            // Register after Rune's default callback so Back reaches its synchronous
+            // dispatch with Collie’s navigation context set.
+            val callback = OnBackInvokedCallback { dispatchSystemBack() }
+            systemBackCallback = callback
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback,
+            )
+        }
         alerts.activate(intent)
     }
 
@@ -125,7 +137,26 @@ class CollieActivity : RuneActivity() {
         return web?.key(event) == true || super.dispatchKeyEvent(event)
     }
 
+    @Deprecated("Used by Android releases before predictive Back")
+    override fun onBackPressed() = dispatchSystemBack()
+
+    private fun dispatchSystemBack() {
+        setSystemBackDispatching(true)
+        val handled = try {
+            runeView.handleBack()
+        } finally {
+            setSystemBackDispatching(false)
+        }
+        if (!handled) onUnhandledBack()
+    }
+
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            (systemBackCallback as? OnBackInvokedCallback)?.let {
+                onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
+            }
+        }
+        systemBackCallback = null
         detachCollieHost()
         web?.clear()
         web = null
@@ -157,6 +188,7 @@ class CollieActivity : RuneActivity() {
     fun cryptCollieCredential(name: String, encrypt: Boolean, bytes: ByteArray): ByteArray =
         CollieCredentialCrypto.crypt(name, encrypt, bytes)
 
+    private external fun setSystemBackDispatching(active: Boolean)
     private external fun setPrivateDirectory(path: String)
     private external fun detachCollieHost()
     private external fun onCollieWebEvent(event: String)

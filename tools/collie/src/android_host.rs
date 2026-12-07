@@ -30,6 +30,15 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_detachCollieHost
     }
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_collie_prototype_CollieActivity_setSystemBackDispatching(
+    _env: JNIEnv<'_>,
+    _activity: JObject<'_>,
+    active: jni::sys::jboolean,
+) {
+    crate::system_back::dispatching(active != jni::sys::JNI_FALSE);
+}
+
 pub(crate) fn with_activity<T>(
     f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> jni::errors::Result<T>,
 ) -> jni::errors::Result<Option<T>> {
