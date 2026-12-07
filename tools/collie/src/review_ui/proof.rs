@@ -10217,13 +10217,55 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         screenshot(rt, &dir.join("review-phone-agent.png"))?;
         ensure!(rt.find("compact-terminal-input").is_some());
         ensure!(rt.find("review-detail").is_none());
+        tap(rt, "compact-review-detail")?;
+        let selection = rt
+            .state
+            .review
+            .selection_key()
+            .context("Selected review")?
+            .to_owned();
+        rt.set_viewport((840.0, 420.0), 1.0);
+        screenshot(rt, &dir.join("review-landscape-patch-agent.png"))?;
+        let input = super::agent::input_key(rt.state.review_agent_route().context("Wide agent")?);
+        ensure!(rt.find("review-detail").is_some() && rt.find(&input).is_some());
+        tap(rt, &input)?;
+        ensure!(crate::proof::focused(rt, &input));
+        rt.set_viewport((390.0, 800.0), 1.0);
+        screenshot(rt, &dir.join("review-refolded-agent.png"))?;
+        ensure!(
+            rt.state.compact_review_pane == super::CompactPane::Agent
+                && crate::proof::focused(rt, &input)
+                && rt.state.review.selection_key() == Some(&selection),
+            "Refolding should keep the same review and the linked agent's keyboard focus"
+        );
+        rt.set_viewport((1040.0, 720.0), 1.0);
+        screenshot(rt, &dir.join("review-unfolded-agent.png"))?;
+        ensure!(rt.find("review-detail").is_some() && crate::proof::focused(rt, &input));
+        rt.set_display_features([rune::DisplayFeature::hinge(
+            [510.0, 0.0, 20.0, 720.0],
+            rune::DisplayFeatureOrientation::Vertical,
+            rune::DisplayFeatureState::Flat,
+        )]);
+        screenshot(rt, &dir.join("review-with-hinge.png"))?;
+        let ([x, _, width, _], _) = rt.presented(&input).context("Agent beside the hinge")?;
+        ensure!(x + width <= 510.5 && crate::proof::focused(rt, &input));
+        let after_fold = "AGENT_INPUT_AFTER_FOLD";
+        rt.key(Key::Text(after_fold.into()).into());
+        rt.key(Key::Enter.into());
+        wait(rt, |s| {
+            preview_contains(&s.snapshot.review.agent, after_fold)
+        })
+        .context("Hardware keyboard should keep sending to the linked terminal after resizing")?;
+        rt.set_display_features([]);
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
         rt.update(super::focus_queue);
         step(rt);
         rt.key(Key::Text("a".into()).into());
         step(rt);
         ensure!(rt.state.compact_review_pane == super::CompactPane::Agent);
         println!(
-            "PASS compact Review supports keyboard navigation and long-press questions that open the linked agent and await Send"
+            "PASS compact Review keeps its linked terminal through fold transitions and sends long-press questions after confirmation"
         );
         return Ok(());
     }

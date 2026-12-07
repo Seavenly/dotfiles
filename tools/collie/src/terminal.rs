@@ -1001,7 +1001,8 @@ pub fn review_agent(s: &State, frame: &TerminalFrame) -> El {
     let key = crate::review_ui::agent::input_key(visit);
     let focus_key = key.clone();
     let terminal = review_grid(s, frame, ReviewTerminal::Agent)
-        .key(key)
+        .key(key.clone())
+        .focus_return(key)
         .role("terminal")
         .label("Linked agent terminal")
         .focusable(true)

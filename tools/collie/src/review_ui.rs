@@ -3024,6 +3024,17 @@ impl State {
     }
 
     pub(super) fn poll_review(&mut self, tx: &mut Tx) -> bool {
+        // Keep the selected compact pane aligned with the focused wide pane before
+        // resizing can unmount that pane's controls.
+        if self.review.open && !self.compact_layout {
+            if tx.focus_within("review-agent") || tx.focus_within("review-agent-questions") {
+                self.compact_review_pane = CompactPane::Agent;
+            } else if tx.focus_within("review-queue") {
+                self.compact_review_pane = CompactPane::Queue;
+            } else if tx.focus_within("review-detail") || tx.focus_within("review-report-pane") {
+                self.compact_review_pane = CompactPane::Detail;
+            }
+        }
         let updates: Vec<_> = self
             .review
             .worker
