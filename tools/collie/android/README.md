@@ -114,9 +114,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.91 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.92 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`4b534f97ce5891b739dfe39b9ec898c03c9a0c56c3ebe65246d249fc599a122b`.
+`977fe177b6f9bcca72b51d8154e04871f060c35a763f95816457638a4fc79c28`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -156,6 +156,12 @@ exact HQ event and retained the protected credentials and Rex selection.
 The emulator rendered Command in compact and wide layouts. One Android
 accessibility client received the wide tree on resize and the compact
 Sessions control when the window returned to its original width.
+
+Version 0.2.92 passed 99 Rust unit tests and the desktop terminal-menu,
+responsive layout, and terminal composition fixtures. The shared renderer
+returned focus to the terminal when unfolding closed a drawer. The Android
+WebView adapter fixture exercised page callbacks, redirect handling, and
+retry with a simulated WebView.
 
 A published report intent opened Collie’s report pane. An Android
 system dialog interrupted verification before the WebView displayed
