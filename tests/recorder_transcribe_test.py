@@ -1,17 +1,27 @@
 #!/usr/bin/env python3
-"""Behavioral tests for the recorder's transcript assembly and echo gate."""
+"""Behavioral tests for the recorder's transcript assembly, echo gate and voice prints."""
 
 import contextlib
 import importlib.util
 import io
+import json
+import os
+import stat
+import sys
+import tempfile
 import unittest
+import unittest.mock
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
 
-MODULE_PATH = Path(__file__).parents[1] / "tools" / "recorder" / "transcribe.py"
+RECORDER = Path(__file__).parents[1] / "tools" / "recorder"
+sys.path.insert(0, str(RECORDER))
+import voices  # noqa: E402
+
+MODULE_PATH = RECORDER / "transcribe.py"
 SPEC = importlib.util.spec_from_file_location("recorder_transcribe", MODULE_PATH)
 transcribe = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
@@ -136,6 +146,191 @@ class TranscriptAssemblyTest(unittest.TestCase):
             [(s["speaker"], s["text"]) for s in merged],
             [("Speaker 1", "hello"), ("Me", "hi"), ("Speaker 1", "so anyway")],
         )
+
+
+def voice(*weights):
+    """A unit embedding mixing the first axes by `weights`."""
+    vector = np.zeros(256)
+    vector[: len(weights)] = weights
+    return vector / np.linalg.norm(vector)
+
+
+ME_VOICE, ALEX, SAM, ROBIN = voice(1), voice(0, 1), voice(0, 0, 1), voice(0, 0, 0, 1)
+
+
+def cluster(seconds, embedding, during_call=0.0, echoed=0.0):
+    return transcribe.Cluster(seconds, embedding, during_call, echoed)
+
+
+class VoiceStoreTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.path = Path(self.folder.name) / "recorder" / "voices.json"
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def test_a_recording_taught_again_replaces_its_sample(self):
+        store = voices.VoiceStore(self.path, "model")
+        store.learn("Me", "2026-01-01_1000", voice(1, 0.2), 120)
+        store.learn("Me", "2026-01-01_1000", ME_VOICE, 300)
+
+        self.assertEqual(list(store.voices["Me"]["samples"]), ["2026-01-01_1000"])
+        self.assertAlmostEqual(voices.similarity(store.prints()["Me"], ME_VOICE), 1.0)
+
+    def test_a_print_weighs_samples_by_speech_and_keeps_the_newest(self):
+        store = voices.VoiceStore(self.path, "model")
+        store.learn("Me", "2026-01-01_1000", ME_VOICE, 600)
+        store.learn("Me", "2026-01-02_1000", ALEX, 60)
+        self.assertGreater(voices.similarity(store.prints()["Me"], ME_VOICE), 0.99)
+
+        for day in range(voices.MAX_SAMPLES):
+            store.learn("Me", f"2026-02-{day + 1:02d}_1000", ME_VOICE, 60)
+        self.assertEqual(len(store.voices["Me"]["samples"]), voices.MAX_SAMPLES)
+        self.assertNotIn("2026-01-01_1000", store.voices["Me"]["samples"])
+
+    def test_the_store_is_private_and_belongs_to_one_model(self):
+        store = voices.VoiceStore(self.path, "model")
+        store.learn("Me", "2026-01-01_1000", ME_VOICE, 60)
+        store.save()
+
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path.parent).st_mode), 0o700)
+        self.assertIn("Me", voices.VoiceStore.load("model", self.path).prints())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(voices.VoiceStore.load("another model", self.path).voices, {})
+
+    def test_forget_drops_one_sample_or_the_whole_print(self):
+        store = voices.VoiceStore(self.path, "model")
+        store.learn("Me", "2026-01-01_1000", ME_VOICE, 60)
+        store.learn("Me", "2026-01-02_1000", ME_VOICE, 60)
+
+        self.assertTrue(store.forget("Me", "2026-01-01_1000"))
+        self.assertEqual(list(store.voices["Me"]["samples"]), ["2026-01-02_1000"])
+        self.assertFalse(store.forget("Me", "2026-01-01_1000"))
+        self.assertTrue(store.forget("Me"))
+        self.assertEqual(store.prints(), {})
+
+    def test_the_default_store_lives_outside_the_repository(self):
+        with unittest.mock.patch.dict(os.environ, {"XDG_DATA_HOME": "/data", "REC_VOICES": ""}):
+            self.assertEqual(voices.store_path(), Path("/data/dotfiles/recorder/voices.json"))
+
+
+class MicSpeakerTest(unittest.TestCase):
+    def test_a_remote_meeting_without_a_print_teaches_one(self):
+        mic = {"SPEAKER_00": cluster(400, ME_VOICE), "SPEAKER_01": cluster(4, voice(1, 0.3))}
+
+        naming = transcribe.name_mic_speakers(mic, True, {})
+
+        self.assertEqual(naming.names, {"SPEAKER_00": "Me", "SPEAKER_01": "Me"})
+        self.assertIs(naming.learn, mic["SPEAKER_00"])
+
+    def test_a_speaker_whose_words_echo_the_call_is_echo(self):
+        mic = {"SPEAKER_00": cluster(400, ME_VOICE), "SPEAKER_01": cluster(60, ALEX, 0.8, echoed=0.7)}
+
+        naming = transcribe.name_mic_speakers(mic, True, {"Me": ME_VOICE})
+
+        self.assertEqual(naming.names, {"SPEAKER_00": "Me", "SPEAKER_01": transcribe.ECHO})
+        self.assertIs(naming.learn, mic["SPEAKER_00"])
+
+    def test_mic_words_the_call_also_has_are_echo(self):
+        Word = transcribe.Word
+        call = [Word("So,", 1.0, 1.3, 0), Word("the", 1.3, 1.4, 0), Word("plan", 1.4, 1.8, 0)]
+        mic = [Word("so", 1.2, 1.4, 0), Word("Plan.", 1.5, 1.9, 0), Word("plan", 4.0, 4.3, 1),
+               Word("right", 1.4, 1.6, 0)]
+
+        echoed = transcribe.echoed_words(mic, call)
+        self.assertEqual(echoed, [True, True, False, False])
+
+        clusters = {"SPEAKER_00": cluster(2, ALEX), "SPEAKER_01": cluster(2, ME_VOICE)}
+        for word, label in zip(mic, ["SPEAKER_00", "SPEAKER_00", "SPEAKER_01", "SPEAKER_01"]):
+            word.speaker = label
+        transcribe.measure_echo(mic, echoed, clusters)
+        self.assertEqual((clusters["SPEAKER_00"].echoed, clusters["SPEAKER_01"].echoed), (1.0, 0.0))
+
+    def test_talking_over_the_call_is_me_though_it_matches_nobody(self):
+        mic = {"SPEAKER_00": cluster(400, ME_VOICE), "SPEAKER_01": cluster(50, ROBIN, during_call=0.6)}
+
+        naming = transcribe.name_mic_speakers(mic, True, {"Me": ME_VOICE})
+
+        self.assertEqual(naming.names, {"SPEAKER_00": "Me", "SPEAKER_01": "Me"})
+
+    def test_crosstalk_is_measured_against_the_call(self):
+        # The call talks from 10 s to 20 s.
+        system = np.concatenate([silence(10), tone(10, 0.1), silence(10)])
+        clusters = {"SPEAKER_00": cluster(10, ME_VOICE), "SPEAKER_01": cluster(10, ROBIN)}
+        turns = [(0.0, 10.0, "SPEAKER_00"), (15.0, 25.0, "SPEAKER_01")]
+
+        transcribe.measure_crosstalk(turns, clusters, system)
+
+        self.assertEqual(clusters["SPEAKER_00"].during_call, 0.0)
+        self.assertAlmostEqual(clusters["SPEAKER_01"].during_call, 0.5, places=2)
+
+    def test_in_person_the_print_finds_me_among_the_room(self):
+        mic = {"SPEAKER_00": cluster(500, SAM), "SPEAKER_01": cluster(200, voice(1, 0.3)),
+               "SPEAKER_02": cluster(5, ROBIN)}
+
+        naming = transcribe.name_mic_speakers(mic, False, {"Me": ME_VOICE})
+
+        self.assertEqual(naming.names, {"SPEAKER_00": transcribe.ROOM, "SPEAKER_01": "Me",
+                                        "SPEAKER_02": transcribe.ROOM})
+        self.assertIsNone(naming.learn, "only remote meetings, where the mic hears only me, teach")
+
+    def test_in_person_without_a_print_names_nobody_me(self):
+        mic = {"SPEAKER_00": cluster(500, SAM), "SPEAKER_01": cluster(200, ME_VOICE)}
+
+        naming = transcribe.name_mic_speakers(mic, False, {})
+
+        self.assertEqual(set(naming.names.values()), {transcribe.ROOM})
+
+    def test_a_hybrid_meeting_keeps_the_people_in_the_room(self):
+        mic = {"SPEAKER_00": cluster(300, ME_VOICE), "SPEAKER_01": cluster(200, ROBIN, during_call=0.1)}
+
+        naming = transcribe.name_mic_speakers(mic, True, {"Me": ME_VOICE})
+
+        self.assertEqual(naming.names, {"SPEAKER_00": "Me", "SPEAKER_01": transcribe.ROOM})
+
+    def test_a_print_that_doesnt_match_closely_teaches_nothing(self):
+        close = (transcribe.PRINT_MATCH + transcribe.LEARN_MATCH) / 2
+        mic = {"SPEAKER_00": cluster(300, voice(close, 0, 0, 0, (1 - close**2) ** 0.5))}
+
+        naming = transcribe.name_mic_speakers(mic, True, {"Me": ME_VOICE})
+
+        self.assertEqual(naming.names, {"SPEAKER_00": "Me"})
+        self.assertIsNone(naming.learn)
+
+    def test_in_a_call_the_main_mic_speaker_is_me_when_no_print_matches(self):
+        mic = {"SPEAKER_00": cluster(300, ROBIN)}
+
+        naming = transcribe.name_mic_speakers(mic, True, {"Me": ME_VOICE})
+
+        self.assertEqual(naming.names, {"SPEAKER_00": "Me"})
+        self.assertIsNone(naming.learn, "a voice unlike the print must not teach it")
+
+    def test_speakers_are_numbered_across_both_tracks_in_time_order(self):
+        words = [
+            transcribe.Word("hi", 0.0, 0.5, 0, "call:SPEAKER_00"),
+            transcribe.Word("hey", 1.0, 1.5, 1, "Me"),
+            transcribe.Word("so", 2.0, 2.5, 2, "room:SPEAKER_01"),
+            transcribe.Word("yes", 3.0, 3.5, 3, "call:SPEAKER_00"),
+            transcribe.Word("ok", 4.0, 4.5, 4, "room:SPEAKER_01"),
+        ]
+
+        transcribe.number_speakers(words, fallback="Remote", keep={"Me"})
+
+        self.assertEqual([word.speaker for word in words],
+                         ["Speaker 1", "Me", "Speaker 2", "Speaker 1", "Speaker 2"])
+
+    def test_the_transcript_says_what_kind_of_meeting_it_was(self):
+        describe = transcribe.describe_meeting
+        self.assertEqual(describe({"Me"}, {"Speaker 1", "Speaker 2"}),
+                         "Remote meeting. In the room: Me. On the call: Speaker 1, Speaker 2.")
+        self.assertEqual(describe({"Speaker 1", "Me"}, set()),
+                         "In-person meeting. In the room: Me, Speaker 1.")
+        self.assertEqual(describe({"Me", "Speaker 2"}, {"Speaker 1"}),
+                         "Hybrid meeting. In the room: Me, Speaker 2. On the call: Speaker 1.")
+        self.assertEqual(describe({"Me"}, {"Speaker 10", "Remote", "Speaker 2"}),
+                         "Remote meeting. In the room: Me. On the call: Remote, Speaker 2, Speaker 10.")
 
 
 class ArgumentTest(unittest.TestCase):

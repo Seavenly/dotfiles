@@ -60,3 +60,6 @@ mise.local.lock
 
 # Codex thread-local visualization artifacts
 .codex/visualizations/
+
+# Python bytecode
+__pycache__/

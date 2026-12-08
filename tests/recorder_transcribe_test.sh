@@ -10,4 +10,4 @@ if [[ ! -x "$venv/bin/python" ]]; then
 fi
 
 "$venv/bin/python" "$root/tests/recorder_transcribe_test.py"
-echo "ok - recorder transcription gates call echo and splits speaker turns"
+echo "ok - recorder transcription gates call echo, splits speaker turns and names voices"

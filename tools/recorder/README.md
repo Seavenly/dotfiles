@@ -44,10 +44,44 @@ System Settings > Privacy & Security > Microphone.
 - Before the mic track is transcribed, it is silenced wherever someone on the
   call is talking and the mic carries nothing louder than their echo. Your own
   voice, including when you talk over someone, is kept.
-- The system track is diarized with pyannote on MPS (CPU when MPS is
-  unavailable). Remote turns are labelled `Speaker 1`, `Speaker 2`, … in order
-  of first speech, and a sentence is split where the speaker changes.
+- Both tracks are diarized with pyannote on MPS (CPU when MPS is
+  unavailable). Speakers are labelled `Speaker 1`, `Speaker 2`, … in order of
+  first speech across both tracks, and a sentence is split where the speaker
+  changes.
 
-pyannote works out the number of remote speakers itself. When you know it, pass
-`--speakers N`, or a range with `--min-speakers N` and `--max-speakers N`, for
-example `rec transcribe --speakers 3`.
+pyannote works out the number of speakers on the call itself. When you know
+it, pass `--speakers N`, or a range with `--min-speakers N` and
+`--max-speakers N`, for example `rec transcribe --speakers 3`.
+
+### Remote, in-person and hybrid meetings
+
+Record every meeting the same way; the transcript works out which kind it
+was. People on the system track are on the call, and people on the mic are
+in the room. The transcript opens with a line such as `Hybrid meeting. In the
+room: Me, Speaker 2. On the call: Speaker 1.`
+
+You are told apart from others in the room by a voice print. The recorder
+learns it by itself from remote meetings, where the echo-gated mic hears only
+you, and refines it with each one. Until a print exists, an in-person
+transcript labels nobody `Me`. A voice heard for only a second or two may be
+too little to recognise.
+
+A mic word that the call's transcript also has at the same moment is echo
+that the gate let through, and is dropped. In a remote meeting, a mic voice
+heard mostly while the call is talking is you talking over someone, mixed
+with their echo.
+
+- `rec voice` shows the prints, and how many recordings taught each one.
+- `rec voice learn [path...]` learns your print now, by default from the ten
+  most recent recordings with call audio.
+- `rec voice forget Me [path]` drops one recording's sample, or the whole
+  print.
+
+Prints are personal data, and stay on this Mac. They live in
+`~/.local/share/dotfiles/recorder/voices.json` (`$REC_VOICES` overrides it),
+readable only by you. Each print belongs to the diarization model that made
+it, and a model change starts the prints over.
+
+In a hybrid meeting, a person in the room who speaks while someone on the
+call is talking may be cut by the echo gate when they are much quieter at
+the mic than you, and one who mostly talks over the call is taken for you.

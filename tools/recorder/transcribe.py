@@ -1,21 +1,29 @@
 #!/usr/bin/env python3
 """Transcribe meeting recordings with speaker diarization.
 
-Both tracks are transcribed with Parakeet on the Apple GPU (MLX). The system
-track is diarized with pyannote on the GPU (MPS) when it is available, and
-each word takes the speaker who held the floor while it was spoken, so a
-turn that changes speaker mid-sentence is split at the change.
+Both tracks are transcribed with Parakeet on the Apple GPU (MLX) and
+diarized with pyannote on the GPU (MPS) when it is available. Each word takes
+the speaker who held the floor while it was spoken, so a turn that changes
+speaker mid-sentence is split at the change.
 
 The microphone usually still carries a quiet copy of the call after echo
 cancellation, and Parakeet is sensitive enough to transcribe it. Before
 transcription, the microphone is silenced wherever someone remote is talking
-and the microphone is no louder than that echo, so only the user's own voice
-reaches the model.
+and the microphone is no louder than that echo, so only voices in the room
+reach the model.
+
+The kind of meeting is worked out from the recording, not asked for: people
+on the system track are on the call, and people on the microphone are in the
+room. The user is told apart from others in the room by a voice print (see
+voices.py), which learns itself from remote meetings, where the microphone
+hears only the user. A microphone word that the call's transcript also has at
+the same moment is echo the gate let through, and is dropped.
 """
 
 import argparse
 import bisect
 import os
+import re
 import sys
 import tempfile
 import warnings
@@ -23,6 +31,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+
+import voices
 
 ASR_MODEL = os.environ.get("REC_ASR_MODEL", "mlx-community/parakeet-tdt-0.6b-v2")
 DIARIZATION_MODEL = "pyannote/speaker-diarization-community-1"
@@ -49,6 +59,38 @@ ECHO_FALLBACK_DB = -45.0
 # Consecutive segments from one speaker join when the gap is shorter.
 MERGE_GAP_SECONDS = 2.0
 
+# Naming microphone speakers, by cosine similarity of speaker embeddings.
+# Measured on remote meetings the print did not learn from: the user's 3 s
+# of speech scores 0.63 or more 95% of the time (2 s: 0.50, a whole meeting:
+# 0.96-0.99), and other people's 3 s at most 0.61 in 277 tries (a whole
+# speaker: 0.53). A speaker this close to a print is that person.
+PRINT_MATCH = 0.6
+# A remote meeting teaches the print only from a speaker this close to it,
+# with at least LEARN_MIN_SECONDS of speech. Before any print exists, the
+# first one comes from a remote meeting whose microphone speaker holds at
+# least LEARN_DOMINANCE of the microphone's speech.
+LEARN_MATCH = 0.85
+LEARN_MIN_SECONDS = 30.0
+LEARN_DOMINANCE = 0.6
+# A microphone word that the call's transcript also has, starting within
+# this many seconds, is the call's echo. A microphone speaker with at least
+# ECHO_SHARE of their words echoed is echo through and through. Measured on
+# the same meetings: echo speakers 59-82%, the user under 25%. (The voice of
+# an echo speaker is no guide: the user talking over the call scores up to
+# 0.94 against the person talked over.)
+ECHO_WORD_SECONDS = 0.6
+ECHO_SHARE = 0.5
+# In a remote meeting, a microphone speaker heard at least this share of the
+# time while the call was talking is crosstalk: the user talking over the
+# call, mixed with its echo so that it matches no print. Measured: crosstalk
+# 29-60%, the user's own turns 3-15%, as anyone else's in the room would be.
+CROSSTALK_SHARE = 0.25
+# An unmatched microphone speaker with less speech than this is a stray of
+# the user's own voice, not someone else in the room.
+STRAY_SECONDS = 10.0
+
+ROOM, ECHO = "room", "echo"
+
 
 @dataclass
 class Word:
@@ -57,6 +99,29 @@ class Word:
     end: float
     sentence: int
     speaker: str | None = None
+
+
+@dataclass
+class Cluster:
+    """One diarized speaker: how long they spoke, and their voice embedding."""
+    seconds: float
+    embedding: np.ndarray | None
+    # The share of the speech heard while the call was talking.
+    during_call: float = 0.0
+    # The share of the words that echo the call.
+    echoed: float = 0.0
+
+
+@dataclass
+class Naming:
+    """Who each microphone speaker is: a print's name, ROOM or ECHO.
+
+    `learn` is the speaker whose voice should teach the user's print, and
+    `learn_skipped` says why there is none.
+    """
+    names: dict
+    learn: Cluster | None = None
+    learn_skipped: str = ""
 
 
 def get_hf_token():
@@ -70,6 +135,13 @@ def get_hf_token():
         return token_file.read_text().strip()
 
     return ""
+
+
+def require_hf_token():
+    token = get_hf_token()
+    if not token:
+        sys.exit("No HuggingFace token found. Run: rec auth  (or set HF_TOKEN)")
+    return token
 
 
 def load_track(path):
@@ -218,18 +290,133 @@ def assign_speakers(words, turns):
     return words
 
 
-def number_speakers(words, fallback):
-    """Rename diarization labels to Speaker 1..N in order of first speech."""
+def number_speakers(words, fallback, keep=()):
+    """Rename diarization labels to Speaker 1..N in order of first speech.
+
+    Pass words in time order. Labels in `keep`, such as names from voice
+    prints, stay as they are, and words without a speaker take `fallback`.
+    """
     names = {}
     for word in words:
         if word.speaker is None:
             word.speaker = fallback
+        elif word.speaker in keep:
+            continue
         elif word.speaker in names:
             word.speaker = names[word.speaker]
         else:
             names[word.speaker] = f"Speaker {len(names) + 1}"
             word.speaker = names[word.speaker]
     return words
+
+
+def measure_crosstalk(turns, clusters, system):
+    """Set each cluster's share of speech heard while the call was talking."""
+    active = frame_levels_db(system) > REMOTE_ACTIVE_DB
+    heard = {label: [0, 0] for label in clusters}
+    for start, end, label in turns:
+        first = int(start / GATE_FRAME_SECONDS)
+        last = min(int(end / GATE_FRAME_SECONDS), len(active))
+        if label in heard and last > first:
+            heard[label][0] += int(active[first:last].sum())
+            heard[label][1] += last - first
+    for label, (talking, total) in heard.items():
+        clusters[label].during_call = talking / total if total else 0.0
+
+
+def call_heard(system, seconds=30.0):
+    """Whether the system track carries a call: this much sound, at least."""
+    active = frame_levels_db(system) > REMOTE_ACTIVE_DB
+    return bool(active.sum() * GATE_FRAME_SECONDS >= seconds)
+
+
+def _spoken(text):
+    return re.sub(r"[^\w']", "", text.lower())
+
+
+def echoed_words(mic_words, call_words):
+    """For each microphone word, whether the call's transcript has it too.
+
+    A word heard on both tracks at the same moment came from the call.
+    """
+    starts = [word.start for word in call_words]
+    echoed = []
+    for word in mic_words:
+        first = bisect.bisect_left(starts, word.start - ECHO_WORD_SECONDS)
+        last = bisect.bisect_right(starts, word.start + ECHO_WORD_SECONDS)
+        text = _spoken(word.text)
+        echoed.append(bool(text) and any(
+            _spoken(call_words[index].text) == text for index in range(first, last)
+        ))
+    return echoed
+
+
+def measure_echo(mic_words, echoed, clusters):
+    """Set each cluster's share of words that echo the call."""
+    counts = {label: [0, 0] for label in clusters}
+    for word, is_echo in zip(mic_words, echoed):
+        if word.speaker in counts:
+            counts[word.speaker][0] += is_echo
+            counts[word.speaker][1] += 1
+    for label, (echoes, total) in counts.items():
+        clusters[label].echoed = echoes / total if total else 0.0
+
+
+def name_mic_speakers(mic, on_call, prints):
+    """Tell who each microphone speaker is.
+
+    `mic` maps diarization labels to Clusters; `on_call` says whether anyone
+    spoke on the call. `prints` maps names to voice prints. A speaker whose
+    words mostly echo the call is ECHO, one who matches a print takes its
+    name, and the rest are others in the ROOM. In a remote meeting, crosstalk
+    and short strays are the user, and so is the main speaker when no print
+    matches.
+    """
+    names, matched = {}, set()
+    heard = [label for label in mic if mic[label].echoed < ECHO_SHARE]
+    largest = max(heard, key=lambda label: mic[label].seconds, default=None)
+
+    for label, cluster in mic.items():
+        scores = {
+            name: voices.similarity(cluster.embedding, vector)
+            for name, vector in prints.items()
+        }
+        scores = {name: score for name, score in scores.items() if score is not None}
+        best = max(scores, key=scores.get, default=None)
+        if cluster.echoed >= ECHO_SHARE:
+            names[label] = ECHO
+        elif best is not None and scores[best] >= PRINT_MATCH:
+            names[label] = best
+            matched.add(best)
+        elif on_call and (cluster.during_call >= CROSSTALK_SHARE
+                          or cluster.seconds < STRAY_SECONDS):
+            names[label] = voices.ME
+        else:
+            names[label] = ROOM
+    if on_call and largest is not None and voices.ME not in matched \
+            and names[largest] == ROOM:
+        # In a call, the echo-gated microphone is mostly the user.
+        names[largest] = voices.ME
+
+    naming = Naming(names)
+    me_print = prints.get(voices.ME)
+    total = sum(mic[label].seconds for label in heard)
+    if not on_call:
+        naming.learn_skipped = "nobody spoke on the call, so the microphone may hear others"
+        return naming
+    if largest is None or names[largest] != voices.ME:
+        naming.learn_skipped = "the microphone's main speaker isn't Me"
+        return naming
+    cluster = mic[largest]
+    if cluster.seconds < LEARN_MIN_SECONDS:
+        naming.learn_skipped = f"Me spoke for only {cluster.seconds:.0f} s"
+    elif me_print is None and cluster.seconds < LEARN_DOMINANCE * total:
+        naming.learn_skipped = "with no print yet, the microphone heard more than one voice"
+    elif me_print is not None and (voices.similarity(cluster.embedding, me_print) or 0) < LEARN_MATCH:
+        naming.learn_skipped = "the microphone's main speaker isn't a close match for Me"
+    else:
+        naming.learn = cluster
+    return naming
 
 
 def segments_from_words(words, speaker=None):
@@ -279,8 +466,8 @@ def merge_segments(*tracks):
     return merged
 
 
-def diarize(audio, hf_token, speakers):
-    """Diarize 16 kHz mono audio into non-overlapping speaker turns."""
+def load_pipeline(hf_token):
+    """Load the diarization pipeline onto the GPU when there is one."""
     os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
     import torch
     from pyannote.audio import Pipeline
@@ -289,17 +476,36 @@ def diarize(audio, hf_token, speakers):
     print(f"  diarizing on {device.type}")
     pipeline = Pipeline.from_pretrained(DIARIZATION_MODEL, token=hf_token)
     pipeline.to(device)
+    return pipeline
+
+
+def diarize(pipeline, audio, speakers):
+    """Diarize 16 kHz mono audio.
+
+    Returns non-overlapping (start, end, label) turns and a Cluster for each
+    label, with its share of the turns and its voice embedding.
+    """
+    import torch
+
     output = pipeline(
         {"waveform": torch.from_numpy(audio[None, :]), "sample_rate": SAMPLE_RATE},
         **speakers,
     )
     # The exclusive view keeps one speaker at a time, which matches words.
-    return [
+    turns = [
         (segment.start, segment.end, label)
         for segment, _, label in output.exclusive_speaker_diarization.itertracks(
             yield_label=True
         )
     ]
+    embeddings = output.speaker_embeddings
+    clusters = {}
+    for index, label in enumerate(output.speaker_diarization.labels()):
+        embedding = embeddings[index] if embeddings is not None and index < len(embeddings) else None
+        clusters[label] = Cluster(0.0, voices.unit(embedding) if embedding is not None else None)
+    for start, end, label in turns:
+        clusters.setdefault(label, Cluster(0.0, None)).seconds += end - start
+    return turns, clusters
 
 
 def format_timestamp(seconds):
@@ -311,11 +517,42 @@ def format_timestamp(seconds):
     return f"{m:02d}:{s:02d}"
 
 
-def write_markdown(segments, output_path, rec_dir):
+def _speaker_order(name):
+    """Me first, then names, then Speaker 1, 2, … 10 in number order."""
+    number = name.removeprefix("Speaker ")
+    if number.isdigit():
+        return (2, int(number), "")
+    return (0 if name == voices.ME else 1, 0, name)
+
+
+def describe_meeting(mic_names, call_names):
+    """One line on the kind of meeting and who was where."""
+    in_room = sorted(mic_names, key=_speaker_order)
+    on_call = sorted(call_names, key=_speaker_order)
+    others = [name for name in in_room if name != voices.ME]
+    if on_call and others:
+        kind = "Hybrid meeting"
+    elif on_call:
+        kind = "Remote meeting"
+    else:
+        kind = "In-person meeting"
+    parts = [kind + "."]
+    if in_room:
+        parts.append(f"In the room: {', '.join(in_room)}.")
+    if on_call:
+        parts.append(f"On the call: {', '.join(on_call)}.")
+    return " ".join(parts)
+
+
+def write_markdown(segments, output_path, rec_dir, summary=None, notes=()):
     """Write merged transcript as markdown."""
     dirname = Path(rec_dir).name
     with open(output_path, "w") as f:
         f.write(f"# Meeting Transcript — {dirname}\n\n")
+        if summary:
+            f.write(f"{summary}\n\n")
+        for note in notes:
+            f.write(f"> {note}\n\n")
         current_speaker = None
         for seg in segments:
             if seg["speaker"] != current_speaker:
@@ -399,24 +636,72 @@ def main(argv=None):
         sys_words = transcribe_track(model, sys_path)
         print(f"  {len(sys_words)} words found")
 
-    if sys_words and hf_token:
-        print("Diarizing system audio (identifying speakers)...")
-        turns = diarize(sys_audio, hf_token, speaker_hints(args))
-        assign_speakers(sys_words, turns)
-    number_speakers(sys_words, fallback="Remote")
-
     if not mic_words and not sys_words:
         print("No speech detected in either track.")
         sys.exit(0)
 
-    print("Merging transcripts...")
-    merged = merge_segments(
-        segments_from_words(mic_words, speaker="Me"),
-        segments_from_words(sys_words),
-    )
+    notes = []
+    pipeline = load_pipeline(hf_token) if hf_token else None
+    if sys_words and pipeline is not None:
+        print("Diarizing system audio (identifying speakers on the call)...")
+        turns, _ = diarize(pipeline, sys_audio, speaker_hints(args))
+        assign_speakers(sys_words, turns)
+        for word in sys_words:
+            if word.speaker is not None:
+                word.speaker = f"call:{word.speaker}"
 
-    write_markdown(merged, output_path, rec_dir)
+    store = voices.VoiceStore.load(DIARIZATION_MODEL)
+    keep = {voices.ME, *store.voices}
+    if mic_words and pipeline is not None:
+        print("Diarizing mic track (identifying speakers in the room)...")
+        turns, mic = diarize(pipeline, mic_audio, {})
+        assign_speakers(mic_words, turns)
+        if sys_audio is not None:
+            measure_crosstalk(turns, mic, sys_audio)
+        echoed = echoed_words(mic_words, sys_words)
+        measure_echo(mic_words, echoed, mic)
+        naming = name_mic_speakers(mic, bool(sys_words), store.prints())
+        main_label = max(
+            (label for label, name in naming.names.items() if name != ECHO),
+            key=lambda label: mic[label].seconds,
+            default=None,
+        )
+        kept = []
+        for word, is_echo in zip(mic_words, echoed):
+            label = word.speaker if word.speaker in naming.names else main_label
+            name = naming.names.get(label, voices.ME)
+            if is_echo or name == ECHO:
+                continue
+            word.speaker = f"room:{label}" if name == ROOM else name
+            kept.append(word)
+        dropped = len(mic_words) - len(kept)
+        if dropped:
+            print(f"  dropped {dropped} mic words that were echo of the call")
+        mic_words = kept
+        if naming.learn is not None:
+            store.learn(voices.ME, Path(rec_dir).name, naming.learn.embedding, naming.learn.seconds)
+            store.save()
+            print(f"  learned {naming.learn.seconds / 60:.1f} min of your voice into {store.path}")
+        if voices.ME not in store.voices and voices.ME not in naming.names.values():
+            notes.append("Nobody is labelled Me: the recorder has no print of your voice yet. "
+                         "It learns one from any remote meeting, or run `rec voice learn`.")
+    else:
+        mic_words = [word for word, is_echo in zip(mic_words, echoed_words(mic_words, sys_words))
+                     if not is_echo]
+        for word in mic_words:
+            word.speaker = voices.ME
+
+    number_speakers(sorted(mic_words + sys_words, key=lambda word: word.start),
+                    fallback="Remote", keep=keep)
+    summary = describe_meeting({word.speaker for word in mic_words},
+                               {word.speaker for word in sys_words})
+
+    print("Merging transcripts...")
+    merged = merge_segments(segments_from_words(mic_words), segments_from_words(sys_words))
+
+    write_markdown(merged, output_path, rec_dir, summary, notes)
     print(f"\nTranscript saved: {output_path}")
+    print(f"  {summary}")
     print(f"  {len(merged)} segments, {len(set(s['speaker'] for s in merged))} speakers")
 
 

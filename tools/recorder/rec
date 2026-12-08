@@ -277,6 +277,11 @@ do_auth() {
     exec "$VENV/bin/hf" auth login
 }
 
+do_voice() {
+    check_venv
+    exec "$PYTHON" "$SCRIPT_DIR/voices.py" "$@"
+}
+
 # Main dispatch
 case "${1:-}" in
     auth)
@@ -289,6 +294,10 @@ case "${1:-}" in
     transcribe)
         shift
         do_transcribe "$@"
+        ;;
+    voice)
+        shift
+        do_voice "$@"
         ;;
     __post)
         do_post "${2:-}"
@@ -308,7 +317,7 @@ case "${1:-}" in
         fi
         ;;
     *)
-        echo "Usage: rec [auth [args...] | clean [path] | transcribe [path] [--speakers N | --min-speakers N --max-speakers N] | full]"
+        echo "Usage: rec [auth [args...] | clean [path] | transcribe [path] [--speakers N | --min-speakers N --max-speakers N] | voice [status | learn [path...] | forget NAME [path]] | full]"
         exit 1
         ;;
 esac
