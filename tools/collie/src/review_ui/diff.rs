@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     State, theme,
-    ui::{color, divider, font, label},
+    ui::{chrome_button, color, divider, font, label},
 };
 use collie::review::ContextTake;
 use collie::review_diff::{Diff, FileDiff, Kind, Line, SplitRow, Status, escaped_path};
@@ -1836,6 +1836,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
         && missing.is_none())
     .then(|| label("Linked changes"));
     let focused = r.hunk_focus.is_some().then(|| label("Focused hunk"));
+    let touch_file_picker = s.compact_layout && sticky_file && picker.is_none();
     let status = [picker, hunks, missing, linked, focused];
     let summary = (!continuous || sticky_file || status.iter().any(Option::is_some)).then(|| {
         row()
@@ -1844,7 +1845,9 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
             } else {
                 "diff-patch-summary"
             })
-            .h(if r.compact_patch {
+            .h(if touch_file_picker {
+                44.0
+            } else if r.compact_patch {
                 26.0
             } else if sticky_file {
                 29.0
@@ -1860,7 +1863,28 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
                 theme::FIELD
             }))
             .children((!continuous || sticky_file).then(|| {
-                FileAddress::current(r).bind_caption(path_caption(file).key("diff-current-path"))
+                let caption = path_caption(file);
+                let caption = if touch_file_picker {
+                    chrome_button("diff-current-path", "", false, |s, tx| {
+                        super::files::toggle(s, tx);
+                    })
+                    .label(format!(
+                        "Choose a file. Current file: {}",
+                        escaped_path(&file.path)
+                    ))
+                    .h(44.0)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .px(0.0)
+                    .gap(5.0)
+                    .justify_start()
+                    .items_center()
+                    .child(caption.a11y_hidden())
+                    .child(label("▾").a11y_hidden())
+                } else {
+                    caption.key("diff-current-path")
+                };
+                FileAddress::current(r).bind_caption(caption)
             }))
             .children(status.into_iter().flatten())
             .children(

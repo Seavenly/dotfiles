@@ -10532,6 +10532,26 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         rt.set_viewport((390.0, 800.0), 1.0);
         step(rt);
         tap(rt, "diff-options")?;
+        let (x, y) = rt.find("diff-current-path").context("Current file in the patch footer")?;
+        rt.touch(8, rune::TouchPhase::Started, x, y, 0.0);
+        rt.touch(8, rune::TouchPhase::Ended, x, y, 0.1);
+        step(rt);
+        ensure!(
+            crate::review_ui::files::open(&rt.state),
+            "Tapping the current file in compact Review should open the file picker"
+        );
+        for key in ["diff-file-query", "diff-file-pick/0", "diff-file-pick/1"] {
+            let (bounds, _) = rt.presented(key).with_context(|| format!("Touch target {key}"))?;
+            ensure!(bounds[3] >= 44.0, "Touch target {key} is only {bounds:?}");
+        }
+        screenshot(rt, &dir.join("review-phone-file-picker.png"))?;
+        tap(rt, "diff-file-picker-close")?;
+        tap(rt, "diff-current-path")?;
+        tap(rt, "diff-file-pick/1")?;
+        ensure!(rt.state.review.file == 1 && !crate::review_ui::files::open(&rt.state));
+        tap(rt, "diff-current-path")?;
+        tap(rt, "diff-file-pick/0")?;
+        ensure!(rt.state.review.file == 0);
         wait(rt, |s| s.review_agent_route().is_some())?;
         let composer_draft = "A separate unsent draft";
         let route = rt

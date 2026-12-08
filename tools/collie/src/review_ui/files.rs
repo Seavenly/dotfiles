@@ -417,7 +417,7 @@ fn input(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn file_result(s: &State, file: usize, choice: Choice, active: bool) -> El {
+fn file_result(s: &State, file: usize, choice: Choice, active: bool, height: f32) -> El {
     let Detail::Diff(diff) = &s.review.detail else {
         return el();
     };
@@ -431,7 +431,7 @@ fn file_result(s: &State, file: usize, choice: Choice, active: bool) -> El {
         .filter(|&old| old != patch.path)
         .map(|old| format!("{} → {path}", escaped_path(old)));
     let full_path = full_path.as_deref().unwrap_or(path.as_ref());
-    option_row(full_path, active, choice, file)
+    option_row(full_path, active, choice, file, height)
         .child(
             label(patch.status.letter())
                 .font(font(11.0, 600.0).mono())
@@ -449,7 +449,7 @@ fn file_result(s: &State, file: usize, choice: Choice, active: bool) -> El {
         .children(super::diff::line_counts(patch))
 }
 
-fn option_row(title: &str, active: bool, choice: Choice, position: usize) -> El {
+fn option_row(title: &str, active: bool, choice: Choice, position: usize, height: f32) -> El {
     row()
         .role("option")
         .focusable(true)
@@ -458,7 +458,7 @@ fn option_row(title: &str, active: bool, choice: Choice, position: usize) -> El 
         .press_on_return()
         .label(title)
         .w_full()
-        .h(32.0)
+        .h(height)
         .px(8.0)
         .gap(8.0)
         .items_center()
@@ -479,9 +479,9 @@ fn option_row(title: &str, active: bool, choice: Choice, position: usize) -> El 
         }))
 }
 
-fn result(s: &State, selection: usize, choice: Choice, active: bool) -> El {
+fn result(s: &State, selection: usize, choice: Choice, active: bool, height: f32) -> El {
     if choice.scope != Scope::Hunks {
-        return file_result(s, selection, choice, active);
+        return file_result(s, selection, choice, active, height);
     }
     let Some(line) = s.review.file().and_then(|file| file.lines.get(selection)) else {
         return el();
@@ -493,7 +493,7 @@ fn result(s: &State, selection: usize, choice: Choice, active: bool) -> El {
         .unwrap_or((header, ""));
     let range = range.trim();
     let context = context.trim();
-    option_row(header, active, choice, selection)
+    option_row(header, active, choice, selection, height)
         .child(label(range).color(color(theme::PROSE)).truncate())
         .children((!context.is_empty()).then(|| {
             text(context)
@@ -560,6 +560,9 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El>
     } else {
         title
     };
+    let touch = s.compact_layout;
+    let button_height: f32 = if touch || width < 520.0 { 44.0 } else { 28.0 };
+    let result_height = if touch { 44.0 } else { 32.0 };
     let results = if let Some(paths) = missing_files {
         col()
             .w_full()
@@ -586,15 +589,18 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El>
             .growth(GrowthSpec::default())
             .virtual_rows(
                 count,
-                32.0,
+                result_height,
                 move |_: &State, index| key(scope, keys[index]).into(),
-                move |s: &State, index| result(s, options[index], choice, index == active),
+                move |s: &State, index| {
+                    result(s, options[index], choice, index == active, result_height)
+                },
             )
             .virtual_rows_version((
                 choice.revision,
                 choice.file,
                 scope,
                 picker.query.text.clone(),
+                touch,
             ))
     };
     let search = missing_files.is_none().then(|| {
@@ -606,6 +612,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El>
             .placeholder(prompt, color(theme::MUTED))
             .w_full()
             .min_w(0.0)
+            .h(if touch { 44.0 } else { 34.0 })
             .on_edit(|s: &mut State| {
                 &mut s
                     .review
@@ -632,10 +639,9 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El>
         }
     });
     let height = missing_files.map_or_else(
-        || 126.0 + 35.0 * count.clamp(1, 8) as f32,
+        || 126.0 + (result_height + 3.0) * count.clamp(1, 8) as f32,
         |paths| 92.0 + 20.0 * paths.len().min(8) as f32,
     );
-    let button_height = if width < 520.0 { 44.0 } else { 28.0 };
     Some(
         form_overlay("diff-file-picker-layer", bounds)
             .py(10.0)
