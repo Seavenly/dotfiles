@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.118 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.119 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`888afd3efa23b597923d715843dd62e1ddf4e6b9614a13673c5d099919854814`.
+`e1dccdbff339140670c368c9525451d2dc56ee0a21cbba6578fe15aea1b53759`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -373,6 +373,13 @@ Back returning focus to the trigger.
 Version 0.2.118 keeps the Review queue's touch targets at full size in the
 unfolded, two-pane layout. The renderer fixture opens the scope menu with a
 touch event and checks the compact control size with a mouse again.
+
+Version 0.2.119 records the reading position in published reports, including
+before opening a linked patch and when the Activity stops. Collie restores
+the exact offset when the report revision and display width match. The
+Browser fixture exercises the saved offset through an interrupted load,
+revision changes, and reflow. The 105 shared Rust tests passed, including
+preference compatibility with existing report bookmarks.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
