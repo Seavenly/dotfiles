@@ -451,6 +451,48 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     screenshot(rt, &dir.join("report-patch-linked-files.png"))?;
     let before = rt.window_viewport();
+    rt.set_viewport((740.0, 800.0), 1.0);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [300.0, 0.0, 20.0, 800.0],
+        rune::DisplayFeatureOrientation::Vertical,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    rt.set_keyboard_inset(620.0);
+    for _ in 0..4 {
+        step(rt);
+    }
+    let within_pane = |rt: &Runtime<State>| -> Result<()> {
+        let ([x, y, width, height], _) = rt
+            .presented("diff-file-picker-dialog")
+            .context("Review picker on the folded display")?;
+        ensure!(
+            x >= 320.0 && x + width <= 740.5 && y >= 0.0 && y + height <= 180.5,
+            "Review picker crosses the hinge or keyboard: [{x}, {y}, {width}, {height}]"
+        );
+        crate::proof::visible_controls(rt, &["diff-file-query", "diff-file-picker-close"])
+    };
+    within_pane(rt)?;
+    ensure!(
+        rt.state.review.file().is_some_and(|file| file.path == "src/removed.txt"),
+        "Showing the keyboard must preserve the picker’s source file"
+    );
+    rt.ime(rune::Ime::Commit("removed".into()));
+    step(rt);
+    ensure!(highlight(rt)?.as_deref() == Some(selected.as_str()));
+    crate::proof::visible_controls(rt, &[selected.as_str()])?;
+    screenshot(rt, &dir.join("report-patch-files-fold-keyboard.png"))?;
+    let (x, y) = rt.find("diff-pick-hunks").context("Hunks scope")?;
+    rt.touch(121, rune::TouchPhase::Started, x, y, 0.0);
+    rt.touch(121, rune::TouchPhase::Ended, x, y, 0.05);
+    step(rt);
+    within_pane(rt)?;
+    ensure!(crate::proof::focused(rt, "diff-file-query"));
+    crate::proof::visible_controls(rt, &["diff-hunk-pick/0"])?;
+    screenshot(rt, &dir.join("report-patch-hunks-fold-keyboard.png"))?;
+    crate::proof::return_on(rt, "diff-pick-report")?;
+    ensure!(highlight(rt)?.as_deref() == Some(selected.as_str()));
+    rt.set_display_features([]);
+    rt.set_keyboard_inset(0.0);
     crate::proof::laptop_scale(rt, true);
     rt.set_viewport((510.0, 430.0), 1.0);
     for _ in 0..4 {

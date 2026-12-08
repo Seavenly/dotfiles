@@ -1384,8 +1384,8 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
                     s.review.patch_scroll_height = height;
                     if !s.review.has_continuous_files() {
                         tx.live_only();
-                    } else if previous == 0.0 {
-                        // A jump near the end may have been clamped before the tail was sized.
+                    } else if previous == 0.0 || s.review.file_picker.is_some() {
+                        // A short viewport can clamp the current file while the picker has focus.
                         let top = s.review.top_patch_line();
                         s.review.keep_patch_position(top, tx);
                     }
@@ -1469,6 +1469,7 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
                     if r.patch_revision != revision
                         || r.gaps.revision() != gaps_revision
                         || r.patch_scroll_height == 0.0
+                        || r.file_picker.is_some()
                         || r.split() != split
                     {
                         return false;

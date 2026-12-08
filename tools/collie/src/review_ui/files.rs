@@ -8,7 +8,7 @@ use crate::{
     State,
     command_ui::match_words,
     theme,
-    ui::{browse_tabs, chrome_button, color, divider, font, form_field, label},
+    ui::{browse_tabs, chrome_button, color, divider, font, form_field, form_overlay, label},
 };
 
 const INPUT: &str = "diff-file-query";
@@ -155,7 +155,7 @@ fn show(s: &mut State, tx: &mut Tx, scope: Scope, return_to_patch: bool) {
     }
 }
 
-fn scope_tab(scope: Scope, active: Scope) -> El {
+fn scope_tab(scope: Scope, active: Scope, button_height: f32) -> El {
     let name = match scope {
         Scope::Files => "Files",
         Scope::Report => "Linked",
@@ -170,6 +170,8 @@ fn scope_tab(scope: Scope, active: Scope) -> El {
             show(s, tx, scope, false);
         }
     })
+    .h(button_height)
+    .preserve_focus_on_press(true)
     .role("tab")
     .focus_selected(scope == active)
     .press_on_return()
@@ -504,7 +506,7 @@ fn result(s: &State, selection: usize, choice: Choice, active: bool) -> El {
         }))
 }
 
-pub(crate) fn view(s: &State) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El> {
     let ReviewState {
         file_picker: Some(picker),
         detail: Detail::Diff(diff),
@@ -633,12 +635,10 @@ pub(crate) fn view(s: &State) -> Option<El> {
         || 126.0 + 35.0 * count.clamp(1, 8) as f32,
         |paths| 92.0 + 20.0 * paths.len().min(8) as f32,
     );
+    let button_height = if width < 520.0 { 44.0 } else { 28.0 };
     Some(
-        el().key("diff-file-picker-layer")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.55))
+        form_overlay("diff-file-picker-layer", bounds)
             .py(10.0)
-            .center()
             .child(
                 col()
                     .key("diff-file-picker-dialog")
@@ -655,7 +655,7 @@ pub(crate) fn view(s: &State) -> Option<El> {
                     .border(1.0, color(theme::BORDER))
                     .child(
                         row()
-                            .h(42.0)
+                            .h(42.0_f32.max(button_height))
                             .px(12.0)
                             .gap(8.0)
                             .items_center()
@@ -667,8 +667,12 @@ pub(crate) fn view(s: &State) -> Option<El> {
                                     .truncate()
                                     .grow(1.0),
                             )
-                            .children(picker_scopes(s, scope))
-                            .child(chrome_button(CLOSE, "Close", false, close).press_on_return()),
+                            .children(picker_scopes(s, scope, button_height))
+                            .child(
+                                chrome_button(CLOSE, "Close", false, close)
+                                    .h(button_height)
+                                    .min_w(44.0),
+                            ),
                     )
                     .children(search.map(|search| col().w_full().px(10.0).pb(8.0).child(search)))
                     .child(divider())
@@ -737,7 +741,7 @@ pub(crate) fn view(s: &State) -> Option<El> {
     )
 }
 
-fn picker_scopes(s: &State, scope: Scope) -> Option<El> {
+fn picker_scopes(s: &State, scope: Scope, button_height: f32) -> Option<El> {
     let show_hunks =
         scope == Scope::Hunks || s.review.file().is_some_and(|file| !file.hunks.is_empty());
     let show_report = s.review.report_files.is_some();
@@ -758,7 +762,11 @@ fn picker_scopes(s: &State, scope: Scope) -> Option<El> {
             .focus_group()
             .on_key(move |_: &mut State, event, tx| browse_tabs(&keys, event, tx, None))
             .gap(4.0)
-            .children(scopes.into_iter().map(|item| scope_tab(item, scope)))
+            .children(
+                scopes
+                    .into_iter()
+                    .map(|item| scope_tab(item, scope, button_height)),
+            )
     })
 }
 
