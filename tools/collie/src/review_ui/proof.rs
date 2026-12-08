@@ -4780,6 +4780,7 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
             "Closing diff search moved away from the matched line"
         );
         prove_queue_width(rt)?;
+        ensure!(marked(&rt.state), "Resizing the queue changed the highlighted Git line");
         prove_companion_height(rt)?;
         ensure!(
             marked(&rt.state),

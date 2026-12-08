@@ -1376,6 +1376,12 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
             .grow(1.0)
             .w_full()
             .min_h(0.0)
+            .on_mount(|s: &mut State, tx| {
+                // A different workspace layout can mount a new scroll viewport.
+                // Place it before its first rows can take ownership of the current file.
+                s.review.keep_patch_position(s.review.top_patch_line(), tx);
+                tx.live_only();
+            })
             .on_layout_tx(|s: &mut State, [_, _, _, height], tx| {
                 let previous = s.review.patch_scroll_height;
                 if height <= 0.0 || (previous - height).abs() < 1.0 {
