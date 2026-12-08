@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.113 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.114 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`695bb4923e117b045e63bae106b11c262dc05529635b609f41e51eb079435c41`.
+`07443bc81f31fa3aa82f533b7df6771878effa05013d0afda991b545808783a9`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -346,6 +346,11 @@ workspace or returning from a bookmarked patch. The portable tests verify
 the saved anchor and reject internal Review links as reading positions.
 The Android Browser fixture requests a subpage with an encoded heading
 before WebView is ready and verifies that Retry keeps that exact destination.
+
+Version 0.2.114 keeps unfinished Review editor text when Android Back
+returns to the patch. The compact fixture checks the highlighted line and
+reopens its question with the text intact. Cancel still discards the
+unfinished text.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
