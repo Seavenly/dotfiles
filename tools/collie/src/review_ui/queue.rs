@@ -10,7 +10,9 @@ use crate::{
 };
 use collie::review::{Action, AgentReview, FeedSource, Lane, Pull, pull_reference};
 use entry::{Entry, QueueSelection, RowTone};
-use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, memo, row, text};
+use rune::{
+    Align, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Side, TextEdit, Tx, col, el, memo, row, text,
+};
 use std::{
     cell::{OnceCell, RefCell},
     cmp::Reverse,
@@ -1458,7 +1460,7 @@ fn dismiss_picker(s: &mut State, tx: &mut Tx) {
     }
 }
 
-pub(crate) fn picker(s: &State) -> Option<El> {
+pub(crate) fn picker(s: &State, content_height: f32) -> Option<El> {
     let review = &s.review;
     let picker = review.picker.as_ref()?;
     if !review.open
@@ -1474,7 +1476,24 @@ pub(crate) fn picker(s: &State) -> Option<El> {
         Picker::Scope { .. } => ("review-scope-options", "Review scope"),
         Picker::Sort => ("review-sort-options", "Sort Team pull requests"),
     };
-    let menu = anchored_menu(key, heading, picker.button())
+    let touch = s.compact_layout;
+    let menu = anchored_menu(key, heading, picker.button());
+    let menu = if touch {
+        let (side, align) = if content_height <= crate::ui::SHORT_WORKSPACE_HEIGHT {
+            (Side::Left, Align::Start)
+        } else {
+            (Side::Bottom, Align::End)
+        };
+        menu.anchored_fit(picker.button(), side, align, 4.0)
+            .anchored_in("review-queue")
+            .min_h(0.0)
+            .scroll(ScrollSpec { stick_bottom: false })
+            .scroll_edge_fade(8.0)
+    } else {
+        menu
+    };
+    let row_height = if touch { 44.0 } else { 28.0 };
+    let menu = menu
         .modal_tx(true, dismiss_picker)
         .w(150.0);
     Some(match picker {
@@ -1490,6 +1509,7 @@ pub(crate) fn picker(s: &State) -> Option<El> {
                 }
                 close_picker(s, tx);
             })
+            .h(row_height)
             .focus_selected(selected)
         })),
         Picker::Sort => menu.children(Sort::ALL.map(|sort| {
@@ -1499,6 +1519,7 @@ pub(crate) fn picker(s: &State) -> Option<El> {
                 tx.scroll_to_y("review-list", 0.0);
                 close_picker(s, tx);
             })
+            .h(row_height)
             .focus_selected(selected)
         })),
     })

@@ -992,7 +992,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::command_ui::inspector::panel_options(s))
         .children(crate::command_ui::split::layers::popover(s))
         .children(crate::review_ui::patch_toolbar::popover(s, cx, content_bounds))
-        .children(crate::review_ui::queue_picker(s))
+        .children(crate::review_ui::queue_picker(s, height))
         .children(crate::review_ui::detail_tools::menu(s))
         .children(crate::today_ui::brief_actions_menu(s))
         .children(crate::command_ui::leader::hint(s, width))
@@ -1059,7 +1059,7 @@ fn content_insets(
 
 const WORKSPACE_TAB_HEIGHT: f32 = 30.0;
 const HEADER_HEIGHT: f32 = 40.0;
-const SHORT_WORKSPACE_HEIGHT: f32 = 260.0;
+pub(super) const SHORT_WORKSPACE_HEIGHT: f32 = 260.0;
 
 // Keep browsing separate from activation so a neighboring tab can retain keyboard
 // focus while the current workspace or Rex terminal stays open.

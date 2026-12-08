@@ -2127,6 +2127,19 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "{key} needs a full touch target, got {bounds:?}"
         );
     }
+    tap(rt, "review-scope")?;
+    for key in [
+        "review-filter/all",
+        "review-filter/team",
+        "review-filter/mine",
+        "review-filter/agents",
+        "review-filter/saved",
+    ] {
+        let (bounds, _) = rt.presented(key).context("Compact Review scope option")?;
+        ensure!(bounds[3] >= 44.0, "{key} needs a full touch target, got {bounds:?}");
+    }
+    system_back(rt);
+    ensure!(rt.find("review-scope-options").is_none() && focused(rt, "review-scope"));
     let (x, y) = rt.find("review-search-toggle").context("Touch Review search")?;
     rt.touch(49, rune::TouchPhase::Started, x, y, 1.4);
     rt.touch(49, rune::TouchPhase::Ended, x, y, 1.45);
@@ -2156,6 +2169,32 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && focused(rt, "review-search-toggle"),
         "The first Back should clear the filter and close its input"
     );
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [0.0, 180.0, 680.0, 16.0],
+        rune::DisplayFeatureOrientation::Horizontal,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    step(rt);
+    tap(rt, "review-scope")?;
+    capture(rt, &dir.join("review-scope-above-hinge.png"))?;
+    let (bounds, _) = rt.presented("review-scope-options").context("Folded Review scope menu")?;
+    ensure!(
+        bounds[1] + bounds[3] <= 180.5,
+        "Scope menu crosses the hinge: {bounds:?}"
+    );
+    visible_controls(rt, &["review-filter/all", "review-filter/team"])?;
+    for _ in 0..4 {
+        rt.key(Key::Down.into());
+        step(rt);
+    }
+    ensure!(
+        focused(rt, "review-filter/saved"),
+        "The last scope must be reachable on a short display"
+    );
+    visible_controls(rt, &["review-filter/saved"])?;
+    system_back(rt);
+    ensure!(rt.find("review-scope-options").is_none() && focused(rt, "review-scope"));
+    rt.set_display_features([]);
     system_back(rt);
     let review_back = !rt.state.review.open && rt.find("mobile-sessions").is_some();
     rt.set_viewport((390.0, 800.0), 1.0);
