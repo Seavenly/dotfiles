@@ -1834,6 +1834,29 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     capture(rt, &dir.join("command-unfolded.png"))?;
     ensure!(rt.find("mobile-sessions").is_none());
     ensure!(rt.find("command-workspace").is_some());
+    rt.set_touch_controls(true);
+    rt.update(|s, _| s.last_hq_read = Some(0));
+    capture(rt, &dir.join("command-unfolded-touch.png"))?;
+    let actions = [
+        "workspace-command",
+        "show-today",
+        "show-review",
+        "show-epic",
+        "connection-details",
+        "show-finder",
+        "show-shortcuts",
+        "show-notifications",
+    ];
+    visible_controls(rt, &actions)?;
+    for key in actions {
+        let (bounds, _) = rt.presented(key).context("Unfolded workspace header control")?;
+        ensure!(
+            bounds[2] >= 44.0 && bounds[3] >= 44.0,
+            "{key} needs a full touch target in the unfolded header: {bounds:?}"
+        );
+    }
+    rt.set_touch_controls(false);
+    rt.update(|s, _| s.last_hq_read = None);
     rt.set_display_features([rune::DisplayFeature::hinge(
         [410.0, 0.0, 20.0, 720.0],
         rune::DisplayFeatureOrientation::Vertical,

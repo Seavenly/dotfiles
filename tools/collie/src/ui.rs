@@ -1302,9 +1302,16 @@ fn app(
     let narrow_header = width < 600.0;
     let online = matches!(s.snapshot.connection, Connection::Online(_));
     let padding = if compact_header { 10.0 } else { 12.0 };
+    let header_action = |button: El| {
+        if touch_controls {
+            button.min_w(44.0).min_h(44.0)
+        } else {
+            button
+        }
+    };
     let mut header = row()
         .key("app-header")
-        .h(HEADER_HEIGHT)
+        .h(if touch_controls { 48.0 } else { HEADER_HEIGHT })
         .w_full()
         .px(padding)
         .gap(if compact_header { 3.0 } else { 4.0 })
@@ -1342,7 +1349,7 @@ fn app(
     }
     let header = header
         .child(el().w(if compact_header { 8.0 } else { 16.0 }))
-        .child(workspace_tabs(s, compact_header, false))
+        .child(workspace_tabs(s, compact_header, touch_controls))
         .child(
             row()
                 .key(crate::command_ui::navigation::HEADER_STATUS_SLOT)
@@ -1357,16 +1364,16 @@ fn app(
                     confirmation,
                 )),
         )
-        .child(crate::connection_ui::status_button(
+        .child(header_action(crate::connection_ui::status_button(
             s,
             compact_header,
             narrow_header,
-        ))
-        .child(
+        )))
+        .child(header_action(
             crate::command_ui::finder_button().preserve_focus_on_press(cfg!(target_os = "android")),
-        )
-        .child(crate::command_ui::shortcuts::toolbar_button())
-        .children(crate::notifications::toolbar(s, false));
+        ))
+        .child(header_action(crate::command_ui::shortcuts::toolbar_button()))
+        .children(crate::notifications::toolbar(s, touch_controls));
     let header = if touch_layout {
         compact_header_view(s, landscape_header)
     } else {
