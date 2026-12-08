@@ -64,6 +64,8 @@ Wait for Rex's catalog before showing an empty workspace. In a terminal-only pro
 
 In Today, show the latest inbox update with one control for opening the dated history. On short windows the default split leaves more room for triage and keeps Brief readable. A saved split takes priority, and selecting an item leaves the divider in place.
 
+When a compact window is too short for both panes, give Brief and Triage separate tabs and keep the current reading pane visible. Use the split where both panes fit, including a wide enough landscape window.
+
 Name the inbox separately from today's triage list. While the list is active, show how many additional items are in the inbox. After the list is complete, use one message and keep the remaining inbox count in that message.
 
 Page Up and Page Down follow keyboard focus between Brief and Triage. Arrow keys continue to move between Brief rows and references, or between inbox items in Triage.

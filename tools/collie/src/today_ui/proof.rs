@@ -2740,27 +2740,38 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
     );
     screenshot(rt, &dir.join("today-restored-keyboard-focus.png"))?;
     let source_button = format!("triage/{item}/source");
-    scroll_tap(rt, &source_button)?;
-    wait(rt, |s| {
-        s.today
-            .source
-            .as_ref()
-            .and_then(|source| source.result.as_ref())
-            .is_some_and(|result| {
-                result
-                    .as_ref()
-                    .is_ok_and(|note| note.markdown.contains("Trace the scheduler evidence"))
-            })
-    })
-    .context("Reading the selected inbox source in Today")?;
-    screenshot(rt, &dir.join("today-source.png"))?;
-    return_on(rt, "today-source-back")?;
-    ensure!(
-        rt.state.today.source.is_none()
-            && rt.state.today.selected.as_deref() == Some(item)
-            && focused(rt, &source_button),
-        "Return on Back to triage should restore the exact source control"
-    );
+    let viewport = rt.window_viewport();
+    for (size, screenshot_name) in [
+        (viewport, "today-source.png"),
+        ((390.0, 342.0), "today-short-source.png"),
+    ] {
+        rt.set_viewport(size, 1.0);
+        step(rt);
+        scroll_tap(rt, &source_button)?;
+        wait(rt, |s| {
+            s.today
+                .source
+                .as_ref()
+                .and_then(|source| source.result.as_ref())
+                .is_some_and(|result| {
+                    result
+                        .as_ref()
+                        .is_ok_and(|note| note.markdown.contains("Trace the scheduler evidence"))
+                })
+        })
+        .context("Reading the selected inbox source in Today")?;
+        screenshot(rt, &dir.join(screenshot_name))?;
+        return_on(rt, "today-source-back")?;
+        ensure!(
+            rt.state.today.source.is_none()
+                && rt.state.today.selected.as_deref() == Some(item)
+                && focused(rt, &source_button),
+            "Back to triage should restore the exact source control at {size:?}"
+        );
+    }
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
+    println!("PASS Today returns from the inbox source to its exact triage item on a short phone layout");
     rt.key(Key::Down.into());
     step(rt);
     ensure!(

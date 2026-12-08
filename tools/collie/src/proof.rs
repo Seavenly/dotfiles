@@ -1586,6 +1586,24 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     });
     capture(rt, &dir.join("today-phone.png"))?;
     ensure!(rt.find("today-rail").is_some());
+    rt.update(|_, tx| tx.focus("today-triage", true));
+    step(rt);
+    rt.set_keyboard_inset(458.0);
+    step(rt);
+    let ([_, y, _, height], _) = rt.presented("today-triage").context("Short Today Triage")?;
+    ensure!(
+        y + height <= 342.5,
+        "Triage extends to {} behind the onscreen keyboard",
+        y + height
+    );
+    ensure!(focused(rt, "today-triage") && rt.find("today-brief").is_none());
+    visible_controls(rt, &["compact-today-brief", "compact-today-triage", "compact-today-terminal"])?;
+    capture(rt, &dir.join("today-phone-keyboard.png"))?;
+    tap(rt, "compact-today-brief")?;
+    ensure!(rt.find("today-brief").is_some() && rt.find("today-triage").is_none());
+    rt.set_keyboard_inset(0.0);
+    step(rt);
+    ensure!(rt.find("today-brief").is_some() && rt.find("today-triage").is_some());
     rt.set_viewport((680.0, 360.0), 1.0);
     capture(rt, &dir.join("today-phone-landscape.png"))?;
     let ([brief_x, brief_y, brief_w, brief_h], _) =

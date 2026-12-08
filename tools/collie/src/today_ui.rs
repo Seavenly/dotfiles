@@ -29,12 +29,41 @@ const TRIAGE_MIN_HEIGHT: u16 = 160;
 const TRIAGE_DEFAULT_ROOM: u16 = 332;
 const LANDSCAPE_PANE_MIN_WIDTH: f32 = 260.0;
 const LANDSCAPE_MAX_HEIGHT: f32 = 430.0;
+// Below this height there is too little room for both reading panes and the compact headers.
+const COMPACT_SPLIT_MIN_HEIGHT: f32 = 430.0;
 const SKIM: &str = "today-skim";
 
 #[derive(PartialEq, Eq)]
 enum TriageRow<'a> {
     Item(&'a str),
     Skim,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ReadingPane {
+    #[default]
+    Brief,
+    Triage,
+}
+
+impl ReadingPane {
+    fn focus_key(self, today: &Today) -> &'static str {
+        match self {
+            Self::Brief if today.source.is_some() => "today-source-back",
+            Self::Brief => "today-brief",
+            Self::Triage => "today-triage",
+        }
+    }
+
+    fn track_focus(self, pane: El) -> El {
+        pane.on_focus_within_change(move |s: &mut State, focused, tx| {
+            if focused && s.today.reading_pane != self {
+                s.today.reading_pane = self;
+            } else {
+                tx.live_only();
+            }
+        })
+    }
 }
 
 #[derive(Default)]
@@ -51,6 +80,7 @@ pub(super) struct Today {
     decision_error: Option<String>,
     rail: PaneSize,
     triage_size: PaneSize,
+    reading_pane: ReadingPane,
     request: u64,
     selected: Option<String>,
     updates_open: Option<String>,
@@ -192,6 +222,7 @@ impl State {
             self.hide_review(tx);
         }
         self.today.open = true;
+        self.today.reading_pane = ReadingPane::Brief;
         self.today.read(self.today.day.clone());
         tx.focus("today-brief", false);
     }
@@ -205,6 +236,7 @@ impl State {
         let Some(origin) = origin else {
             return;
         };
+        self.compact_today_terminal = false;
         if !self.today.snapshot.as_ref().is_some_and(|snapshot| {
             snapshot.day == origin.shown_day && snapshot.scope == origin.scope
         }) {
@@ -220,6 +252,7 @@ impl State {
                 .into_iter()
                 .any(|row| row.id == item && row.refs.get(index) == Some(&origin.reference))
         {
+            self.today.reading_pane = ReadingPane::Triage;
             let key = if can_open(self, &origin.reference) {
                 origin.focus
             } else {
@@ -231,28 +264,21 @@ impl State {
     }
 
     pub(crate) fn today_primary_focus(&self) -> &'static str {
-        if self.today.source.is_some() {
-            "today-source-back"
-        } else {
-            "today-brief"
-        }
+        let pane = if self.compact_layout { self.today.reading_pane } else { ReadingPane::Brief };
+        pane.focus_key(&self.today)
     }
 
     pub(crate) fn focus_today_pane(&mut self, tx: &mut Tx) {
         self.compact_today_terminal = false;
-        let in_triage = tx.focused().is_some_and(triage_focus);
-        tx.focus_when_shown(
-            if in_triage {
-                self.today_primary_focus()
-            } else {
-                "today-triage"
-            },
-            false,
-        );
+        let in_triage = tx.focused().is_some_and(|key| key == "compact-today-triage" || triage_focus(key));
+        self.today.reading_pane = if in_triage { ReadingPane::Brief } else { ReadingPane::Triage };
+        tx.focus_when_shown(self.today.reading_pane.focus_key(&self.today), false);
     }
 
     pub(crate) fn cycle_today_focus(&mut self, tx: &mut Tx) {
-        if self.snapshot.frame.is_some() && tx.focused().is_some_and(brief_focus) {
+        if self.snapshot.frame.is_some()
+            && tx.focused().is_some_and(|key| key == "compact-today-brief" || brief_focus(key))
+        {
             self.compact_today_terminal = true;
             tx.focus_when_shown("terminal", false);
         } else {
@@ -262,7 +288,8 @@ impl State {
 
     pub(super) fn back_in_today(&mut self, tx: &mut Tx) -> bool {
         if self.compact_layout && self.compact_today_terminal {
-            self.focus_today_pane(tx);
+            self.compact_today_terminal = false;
+            tx.focus_when_shown(self.today.reading_pane.focus_key(&self.today), false);
             return true;
         }
         if self.today.source.is_some() {
@@ -790,6 +817,7 @@ impl Today {
                     return_to,
                     result: None,
                 });
+                self.reading_pane = ReadingPane::Brief;
                 self.error = None;
                 tx.focus_when_shown("today-source-back", tx.by_keys());
             }
@@ -799,6 +827,7 @@ impl Today {
 
     fn close_source(&mut self, tx: &mut Tx) {
         let origin = self.source.take();
+        self.reading_pane = ReadingPane::Triage;
         let key = origin
             .filter(|source| self.selected.as_ref() == Some(&source.item))
             .map(|source| source.return_to)
@@ -1463,18 +1492,19 @@ pub(super) fn view(s: &State, terminal: El, touch_layout: bool, (width, height):
     let sideways = touch_layout
         && width >= 2.0 * LANDSCAPE_PANE_MIN_WIDTH + gap
         && height <= LANDSCAPE_MAX_HEIGHT;
+    let single_reading = touch_layout && !sideways && height < COMPACT_SPLIT_MIN_HEIGHT;
     let rail_width = if touch_layout { width } else { rail_width(s) };
     let pane_width = if sideways {
         (rail_width - gap) * 0.5
     } else {
         rail_width
     };
-    let brief = crate::ui::workspace_pane(
+    let brief = ReadingPane::Brief.track_focus(crate::ui::workspace_pane(
         brief_panel::view(s, pane_width)
             .fill(color(theme::PANEL))
             .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
-    );
-    let triage = crate::ui::workspace_pane(
+    ));
+    let triage = ReadingPane::Triage.track_focus(crate::ui::workspace_pane(
         col()
             .key("today-triage-pane")
             .min_w(0.0)
@@ -1483,12 +1513,18 @@ pub(super) fn view(s: &State, terminal: El, touch_layout: bool, (width, height):
             .padding(1.0)
             .fill(color(theme::PANEL))
             .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
-    );
+    ));
     let rail = if sideways {
         row()
             .gap(gap)
             .child(brief.w(0.0).grow(1.0).h_full())
             .child(triage.w(0.0).grow(1.0).h_full())
+    } else if single_reading {
+        let pane = match s.today.reading_pane {
+            ReadingPane::Brief => brief,
+            ReadingPane::Triage => triage,
+        };
+        col().child(pane.w_full().grow(1.0).min_h(0.0))
     } else {
         col()
             .child(brief.min_h(f32::from(BRIEF_MIN_HEIGHT)))
@@ -1501,19 +1537,19 @@ pub(super) fn view(s: &State, terminal: El, touch_layout: bool, (width, height):
     .min_h(0.0);
     if touch_layout {
         let showing_terminal = s.compact_today_terminal;
+        let showing_brief = !showing_terminal
+            && (!single_reading || s.today.reading_pane == ReadingPane::Brief);
+        let keys: &[&str] = if single_reading {
+            &["compact-today-brief", "compact-today-triage", "compact-today-terminal"]
+        } else {
+            &["compact-today-brief", "compact-today-terminal"]
+        };
         let controls = row()
             .key("compact-today-tabs")
             .role("tablist")
             .label("Today panes")
             .focus_group()
-            .on_key(|_: &mut State, event, tx| {
-                crate::ui::browse_tabs(
-                    &["compact-today-brief", "compact-today-terminal"],
-                    event,
-                    tx,
-                    None,
-                )
-            })
+            .on_key(move |_: &mut State, event, tx| crate::ui::browse_tabs(keys, event, tx, None))
             .w_full()
             .gap(4.0)
             .px(6.0)
@@ -1521,16 +1557,28 @@ pub(super) fn view(s: &State, terminal: El, touch_layout: bool, (width, height):
                 crate::ui::chrome_button(
                     "compact-today-brief",
                     "Brief",
-                    !showing_terminal,
+                    showing_brief,
                     |s, _| {
                         s.compact_today_terminal = false;
+                        s.today.reading_pane = ReadingPane::Brief;
                     },
                 )
                 .h(44.0)
                 .role("tab")
-                .focus_selected(!showing_terminal)
+                .focus_selected(showing_brief)
                 .press_on_return(),
             )
+            .children(single_reading.then(|| {
+                let selected = !showing_terminal && s.today.reading_pane == ReadingPane::Triage;
+                chrome_button("compact-today-triage", "Triage", selected, |s, _| {
+                    s.compact_today_terminal = false;
+                    s.today.reading_pane = ReadingPane::Triage;
+                })
+                .h(44.0)
+                .role("tab")
+                .focus_selected(selected)
+                .press_on_return()
+            }))
             .child(
                 crate::ui::chrome_button(
                     "compact-today-terminal",
