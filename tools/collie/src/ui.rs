@@ -1387,42 +1387,53 @@ fn app(
     };
     if touch_layout {
         let drawer = s.compact_drawer.map(|drawer| {
-            let width = (width - 44.0_f32.min(width * 0.2)).min(320.0);
+            let close_size = 44.0;
+            let inset = if workspace_inset >= 1.0 { 2.0 * workspace_inset } else { 0.0 };
+            let width = (width - inset - close_size).clamp(0.0, 320.0);
+            let edges = |near, far| match drawer {
+                Drawer::Sessions => (near, far),
+                Drawer::Details => (far, near),
+            };
             let panel = match drawer {
                 Drawer::Sessions => sidebar(width),
                 Drawer::Details => {
                     workspace_pane(crate::command_ui::inspector::view(s, &model, online, width))
                 }
             };
+            let (left, right) = edges(Some(0.0), None);
             let panel = col()
                 .key("compact-drawer")
+                .pin(left, Some(0.0), right, Some(0.0))
                 .w(width)
-                .h_full()
                 .fill(color(theme::PANEL))
-                .child(
-                    button("close-compact-drawer", "Close", move |s, tx| {
-                        drawer.toggle(s, tx)
-                    })
-                    .h(44.0)
-                    .w_full(),
-                )
-                .child(col().w_full().grow(1.0).min_h(0.0).child(panel));
+                .child(panel.w_full().grow(1.0).min_h(0.0));
+            let (left, right) = edges(Some(width), Some(0.0));
             let scrim = el()
                 .key("compact-drawer-scrim")
-                .role("button")
-                .label("Close panel")
-                .grow(1.0)
-                .h_full()
+                .pin(left, Some(0.0), right, Some(0.0))
+                .a11y_hidden()
                 .fill(Color::BLACK.alpha(0.48))
                 .on_press_tx(move |s: &mut State, tx| drawer.toggle(s, tx));
-            let overlay =
-                row()
-                    .key("compact-drawer-overlay")
-                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
-            match drawer {
-                Drawer::Sessions => overlay.child(panel).child(scrim),
-                Drawer::Details => overlay.child(scrim).child(panel),
-            }
+            let (left, right) = edges(Some(width), None);
+            let caption = match drawer {
+                Drawer::Sessions => "Close Sessions",
+                Drawer::Details => "Close Details",
+            };
+            let close = chrome_button("close-compact-drawer", "×", false, move |s, tx| {
+                drawer.toggle(s, tx)
+            })
+            .pin(left, Some(0.0), right, None)
+            .size(close_size, close_size)
+            .fill(color(theme::CHROME))
+            .radius(6.0)
+            .label(caption)
+            .help(caption);
+            col()
+                .key("compact-drawer-overlay")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .child(scrim)
+                .child(close)
+                .child(panel)
         });
         let center = if drawer.is_some() {
             center.inert()

@@ -1336,6 +1336,20 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "mobile-sessions")?;
     capture(rt, &dir.join("command-phone-sessions.png"))?;
     ensure!(rt.find("compact-drawer").is_some());
+    let ([close_x, _, close_w, close_h], _) = rt
+        .presented("close-compact-drawer")
+        .context("Close Sessions control")?;
+    let ([drawer_x, _, drawer_w, _], _) = rt
+        .presented("compact-drawer")
+        .context("Sessions drawer")?;
+    ensure!(
+        close_x + 0.5 >= drawer_x + drawer_w && close_w >= 44.0 && close_h >= 44.0,
+        "Close Sessions should have a full touch target beside the drawer"
+    );
+    ensure!(
+        accessibility_node(&rt.accessibility_json(), "close-compact-drawer")
+            .is_some_and(|control| control["role"] == "button" && control["name"] == "Close Sessions")
+    );
     let ([_, _, width, _], _) = rt.presented("command-sidebar").context("Sessions drawer")?;
     ensure!(
         width >= 300.0,
@@ -1385,7 +1399,8 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.find("sidebar-options-menu").is_none(),
         "The Sessions drawer should open without the former docked sidebar's menu"
     );
-    tap(rt, "close-compact-drawer")?;
+    return_on(rt, "close-compact-drawer")?;
+    ensure!(rt.state.compact_drawer.is_none() && focused(rt, "mobile-sessions"));
     rt.update(|s, _| s.last_hq_read = Some(0));
     step(rt);
     tap(rt, "mobile-details")?;
@@ -1394,6 +1409,18 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(
         width >= 300.0,
         "The details content was narrowed inside its drawer"
+    );
+    let ([close_x, _, close_w, close_h], _) = rt
+        .presented("close-compact-drawer")
+        .context("Close Details control")?;
+    let ([drawer_x, _, _, _], _) = rt.presented("compact-drawer").context("Details drawer")?;
+    ensure!(
+        close_x + close_w <= drawer_x + 0.5 && close_w >= 44.0 && close_h >= 44.0,
+        "Close Details should mirror the Sessions control"
+    );
+    ensure!(
+        accessibility_node(&rt.accessibility_json(), "close-compact-drawer")
+            .is_some_and(|control| control["role"] == "button" && control["name"] == "Close Details")
     );
     ensure!(
         !rt.state.command.inspector(),
@@ -1441,7 +1468,15 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.find("inspector-panel-options").is_none() && rt.find("inspector-git").is_some(),
         "Reopening Details should show the selected panel without reopening its picker"
     );
-    tap(rt, "close-compact-drawer")?;
+    rt.set_viewport((320.0, 800.0), 1.0);
+    capture(rt, &dir.join("command-narrow-details.png"))?;
+    visible_controls(rt, &["close-compact-drawer", "inspector-panel-picker"])?;
+    let (x, y) = rt.find("close-compact-drawer").context("Close Details on a narrow phone")?;
+    rt.touch(48, rune::TouchPhase::Started, x, y, 0.0);
+    rt.touch(48, rune::TouchPhase::Ended, x, y, 0.05);
+    step(rt);
+    ensure!(rt.state.compact_drawer.is_none());
+    rt.set_viewport((390.0, 800.0), 1.0);
     rt.update(|s, _| s.last_hq_read = None);
     step(rt);
     ensure!(rt.find("compact-drawer").is_none());
