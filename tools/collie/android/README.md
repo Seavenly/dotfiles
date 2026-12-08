@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.124 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.125 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`95b1d20bb61d7adb74745812801f9fb741999032fd385495f276adfe21ec0a30`.
+`e43064c89591ae58534186132917a0b27d3522b75d181c0667c4c21954634250`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -409,6 +409,11 @@ rows full touch targets. Today keeps the same row identities as data loads
 and refreshes. Android Back clears a visible Epic filter while retaining the
 Index and selected story, and the unfolded Epic search field keeps its touch
 height. The Today and Epic fixtures passed.
+
+Version 0.2.125 gives workspace tabs and common header controls full touch
+targets in unfolded Command. Terminal tabs and the new-terminal action
+also keep their touch size in Command and Today. The responsive renderer
+and the Today return fixture passed.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
