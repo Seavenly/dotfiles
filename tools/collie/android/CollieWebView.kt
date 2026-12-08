@@ -285,6 +285,7 @@ internal class CollieWebView(
                 heldSelection = null
                 painted = false
                 status = "loading"
+                updateVisibility()
                 eventPage()
             }
 
@@ -532,21 +533,20 @@ internal class CollieWebView(
     }
 
     private fun updateVisibility() {
-        web?.visibility = if (shown && !covered && layout[2] > 0 && layout[3] > 0) View.VISIBLE else View.GONE
+        val visible = shown && !covered && status != "failed" && status != "missing" &&
+            layout[2] > 0 && layout[3] > 0
+        web?.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
     private fun reload() {
-        val current = web
-        if (current != null) {
-            current.reload()
-        } else {
-            val document = localDocument
-            if (document != null) {
-                openLocal(document)
-            } else {
-                anchor?.let { open(it.toString(), scope?.report != null) }
-            }
+        val document = localDocument
+        if (document != null) {
+            openLocal(document)
+            return
         }
+        val current = web
+        if (current != null) current.reload()
+        else anchor?.let { open(it.toString(), scope?.report != null) }
     }
 
     private fun discardWebView() {
@@ -613,6 +613,9 @@ internal class CollieWebView(
     private fun error(message: String) {
         closeDraftPort()
         status = message
+        val hadFocus = web?.hasFocus() == true
+        updateVisibility()
+        if (hadFocus) focusRune()
         eventPage()
     }
 
