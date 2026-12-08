@@ -10,6 +10,7 @@ fn main() {
         println!("cargo:rustc-cfg=collie_webview");
     }
     if target.as_deref() != Ok("macos") {
+        println!("cargo:rerun-if-changed=build.rs");
         return;
     }
     println!("cargo:rerun-if-changed=native/report_paths.h");
