@@ -35,7 +35,12 @@ pub(crate) enum WorkspaceResume {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reading: Option<ReportReadingPosition>,
     },
-    Today { day: Option<String>, terminal: bool },
+    Today {
+        day: Option<String>,
+        terminal: bool,
+        #[serde(default)]
+        pane: crate::today_ui::ReadingPane,
+    },
     Review {
         pane: crate::review_ui::CompactPane,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,6 +67,7 @@ impl WorkspaceResume {
             Layout::Today => Some(Self::Today {
                 day: s.today.day.clone(),
                 terminal: s.compact_today_terminal,
+                pane: s.today.reading_pane,
             }),
             Layout::Review => Some(Self::Review {
                 pane: s.compact_review_pane,
@@ -81,13 +87,13 @@ impl WorkspaceResume {
                     s, &target, &link, section.as_deref(), reading.as_ref(), tx,
                 );
             }
-            Self::Today { day, terminal } if s.today.worker.is_some() => {
+            Self::Today { day, terminal, pane } if s.today.worker.is_some() => {
                 s.today.set_day(day);
                 s.show_today(tx);
                 s.compact_today_terminal = terminal;
-                if terminal {
-                    tx.focus_when_shown("terminal", false);
-                }
+                s.today.reading_pane = pane;
+                let focus = if terminal { "terminal" } else { pane.focus_key(&s.today) };
+                tx.focus_when_shown(focus, false);
             }
             Self::Review { pane, git } if s.review.worker.is_some() => {
                 if let Some(patch) = git {

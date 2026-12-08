@@ -1150,12 +1150,17 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             if phase == "save":
                 saved = json.loads(prefs.read_text())
                 today = saved["connections"]["today-fixture"]
-                assert today["workspace"] == {"kind": "today", "day": "2026-01-28", "terminal": True}, today
+                assert today["workspace"] == {
+                    "kind": "today", "day": "2026-01-28", "terminal": True, "pane": "triage",
+                }, today
                 assert today["last_epic"] == "legacy-epic" and today["last_target"] == claude, today
                 review = saved["connections"]["review-fixture"]
                 assert review["last_target"] == codex and review["pinned_terminal"] == claude, review
                 assert today["pinned_terminal"] == codex, today
                 saved["connections"]["upgrade-fixture"] = {"last_epic": "upgrade-epic"}
+                saved["connections"]["legacy-today-fixture"] = {
+                    "workspace": {"kind": "today", "day": None, "terminal": False},
+                }
                 saved["last_target"] = codex
                 saved["pinned_terminal"] = codex
                 prefs.write_text(json.dumps(saved))

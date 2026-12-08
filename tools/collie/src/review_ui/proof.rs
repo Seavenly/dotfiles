@@ -6422,7 +6422,10 @@ fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> R
         step(rt);
         tap(rt, "show-today")?;
         rt.update(|s, _| s.today.read(Some(DAY.to_owned())));
+        rt.set_viewport((390.0, 400.0), 1.0);
         step(rt);
+        tap(rt, "compact-today-triage")?;
+        ensure!(rt.find("today-triage").is_some() && rt.find("today-brief").is_none());
         tap(rt, "compact-today-terminal")?;
         step(rt);
         ensure!(rt.state.today.open && rt.state.compact_today_terminal);
@@ -6430,6 +6433,8 @@ fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> R
             connect(rt, "review-fixture", false).is_none(),
             "A new Rex endpoint inherited the other endpoint's last terminal"
         );
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
         ensure!(
             rt.find("pinned-terminal").is_none(),
             "A new Rex connection showed another connection's pinned terminal"
@@ -6462,6 +6467,15 @@ fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> R
         ensure!(
             !rt.state.today.open && !rt.state.review.open && rt.state.command.last_epic().is_none()
         );
+        ensure!(connect(rt, "legacy-today-fixture", false).is_none());
+        rt.set_viewport((390.0, 400.0), 1.0);
+        wait(rt, |s| s.today.open && !s.compact_today_terminal)?;
+        ensure!(
+            rt.find("today-brief").is_some() && rt.find("today-triage").is_none(),
+            "A saved Today workspace without a reading pane should open Brief"
+        );
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
         ensure!(connect(rt, "today-fixture", false).as_ref() == Some(&claude));
         wait_terminal(rt, &claude)?;
         ensure!(rt.state.compact_drafts.get(&claude).is_some_and(|draft| draft.text == "Unsent Claude note"));
@@ -6477,6 +6491,22 @@ fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> R
             rt.state.command.last_epic()
         );
         screenshot(rt, &dir.join("restored-phone-today-terminal.png"))?;
+        rt.set_viewport((390.0, 400.0), 1.0);
+        step(rt);
+        crate::system_back::dispatching(true);
+        rt.key(Key::Escape.into());
+        step(rt);
+        crate::system_back::dispatching(false);
+        ensure!(
+            rt.state.today.open
+                && !rt.state.compact_today_terminal
+                && rt.state.today.day.as_deref() == Some(DAY)
+                && rt.find("today-triage").is_some()
+                && rt.find("today-brief").is_none(),
+            "Backing out of Today's restored terminal should return to its last Triage pane"
+        );
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
         tap(rt, "today-command")?;
         wait_pin(rt, &codex)?;
         screenshot(rt, &dir.join("restored-phone-pinned-terminal.png"))?;

@@ -39,15 +39,16 @@ enum TriageRow<'a> {
     Skim,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum ReadingPane {
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ReadingPane {
     #[default]
     Brief,
     Triage,
 }
 
 impl ReadingPane {
-    fn focus_key(self, today: &Today) -> &'static str {
+    pub(super) fn focus_key(self, today: &Today) -> &'static str {
         match self {
             Self::Brief if today.source.is_some() => "today-source-back",
             Self::Brief => "today-brief",
@@ -80,7 +81,7 @@ pub(super) struct Today {
     decision_error: Option<String>,
     rail: PaneSize,
     triage_size: PaneSize,
-    reading_pane: ReadingPane,
+    pub(super) reading_pane: ReadingPane,
     request: u64,
     selected: Option<String>,
     updates_open: Option<String>,
