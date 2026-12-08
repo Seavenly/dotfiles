@@ -44,12 +44,12 @@ same public key. Open the connection status button and choose **Server
 settings** to edit the saved connection. Collie checks the new Rex and HQ
 settings before replacing the saved connection. **Back** discards the edits.
 
-An HQ-published report can open in Collie's Browser from a terminal link or
-with **Open last terminal link** in the command palette. Review links in a
-report open the focused patch. From a report in Review, **Ctrl+P** opens the
-patch's file picker. **Find in patch** in the palette searches that patch.
-Select report
-text and choose **Comment in Collie** to draft a question for the linked agent.
+Tap an HTTP, HTTPS, or HQ-published report link in a terminal to open
+Collie's Browser. The command palette offers **Open last terminal link**
+for the focused terminal. Review links in a report open the focused patch.
+From a report in Review, **Ctrl+P** opens the patch's file picker.
+**Find in patch** in the palette searches that patch. Select report text
+and choose **Comment in Collie** to draft a question for the linked agent.
 Tap the magnifying glass, then **Commands**, to open the command palette.
 With a hardware keyboard, **Ctrl+Shift+Space** opens the command palette,
 **Ctrl+F** finds text in the report, and **Ctrl+R** reloads it. To check the

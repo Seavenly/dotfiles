@@ -50,6 +50,12 @@ pub(crate) fn copy(s: &mut State, tx: &mut Tx) {
     }
 }
 
+#[cfg(collie_webview)]
+pub(super) fn previews_on_phone(link: &WebLink) -> bool {
+    // A server terminal's absolute file path doesn't identify a phone document.
+    !link.is_file()
+}
+
 pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     let Some(visit) = tx.focused().and_then(|focus| Visit::capture(s, focus)) else {
         return;
@@ -57,7 +63,7 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     #[cfg(collie_webview)]
     {
         let preview = if cfg!(target_os = "android") {
-            visit.link.report_id().is_some()
+            previews_on_phone(&visit.link)
         } else {
             visit.link.is_local()
         };

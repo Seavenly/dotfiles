@@ -105,7 +105,7 @@ pub(super) fn bind(s: &State, terminal: RoutedTerminal, cells: CellSize, grid: E
 }
 
 #[cfg(collie_webview)]
-pub(super) fn open_touch_report(
+pub(super) fn open_touch_link(
     s: &mut State,
     terminal: &RoutedTerminal,
     cells: CellSize,
@@ -127,7 +127,7 @@ pub(super) fn open_touch_report(
                 (point.x / cells.width) as u16,
                 (point.y / cells.height) as usize + first_row,
             )
-            .filter(|link| link.report_id().is_some())
+            .filter(|link| super::links::previews_on_phone(link))
             .map(std::borrow::Cow::into_owned)
     }) else {
         return false;

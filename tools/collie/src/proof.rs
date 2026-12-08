@@ -5165,6 +5165,15 @@ fn prove_terminal_report_link(
                 rt.find("local-html-surface").is_none(),
                 "Ordinary clicks must preserve web-link text selection"
             );
+            rt.touch(41, rune::TouchPhase::Started, x, y, 1.0);
+            rt.touch(41, rune::TouchPhase::Ended, x, y, 1.05);
+            step(rt);
+            ensure!(
+                rt.find("local-html-surface").is_some(),
+                "Tapping a web link should open the shared Browser"
+            );
+            rt.key(Key::Escape.into());
+            step(rt);
             rt.secondary_down(x, y);
             rt.secondary_up(x, y);
             step(rt);

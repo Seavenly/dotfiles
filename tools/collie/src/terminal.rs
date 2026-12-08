@@ -240,7 +240,7 @@ pub fn view(s: &State) -> El {
             .on_press_tx(move |s, tx| {
                 #[cfg(collie_webview)]
                 if !selection::touch_active(s, &press_target)
-                    && link_hover::open_touch_report(s, &press_target, cells, 0, tx)
+                    && link_hover::open_touch_link(s, &press_target, cells, 0, tx)
                 {
                     return;
                 }
@@ -925,7 +925,7 @@ fn preview_window(
                 let press_target = routes::RoutedTerminal::Review(visit.clone());
                 content = content.on_press_tx(move |s, tx| {
                     if selection::touch_active(s, &press_target)
-                        || !link_hover::open_touch_report(s, &press_target, cells, first_row, tx)
+                        || !link_hover::open_touch_link(s, &press_target, cells, first_row, tx)
                     {
                         tx.live_only();
                     }
