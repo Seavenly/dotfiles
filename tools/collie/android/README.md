@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.108 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.109 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`2aa8e1027765d467dd88fc97627e732ce0551ec014ee677395aa8f4236a0fc22`.
+`7f3697799d5297c6e03ef5b3b58958ce60bc59d3c125317cf72eca54c55f7688`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -309,6 +309,12 @@ Version 0.2.108 gives foreground WebView startup 30 seconds before offering
 Retry. The Browser fixture holds the provider callback, stops and restarts
 the Activity, and verifies that Retry reopens the exact report subpage and
 fragment as soon as the pending provider is ready.
+
+Version 0.2.109 restores a working-copy Review patch as part of the saved
+Android workspace. The two-process Rune fixture holds the restore while the
+Rex connection is recovering, then checks the same terminal, file, and
+highlight after a new line moves the saved code. The existing phone workspace
+fixture still restores the PR patch, Today, and per-connection composer drafts.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
