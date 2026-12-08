@@ -105,14 +105,21 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     wait(rt, |s| {
         s.active_terminal_agent(&claude.target)
             .is_some_and(|agent| agent.phase == AgentPhase::Done)
-            && crate::ui::terminal_for(s, &claude.target)
-                .is_some_and(|block| block.activity() == "done")
             && ask(s).is_none()
             && approval(s).as_deref() == Some(&approval_id)
     })
     .context("The Claude reply must be unread while Codex still needs approval")?;
     screenshot(rt, &dir.join("claude-reply-before-codex-approval.png"))?;
     let entries = rt.elements();
+    let claude_signal = format!("task-attention/{}", claude.target.block);
+    ensure!(
+        entries.iter().any(|node| {
+            node.key.as_deref() == Some(&claude_signal)
+                && node.text.as_deref() == Some("New reply")
+                && node.visible[3] > 0.0
+        }),
+        "The Claude terminal should visibly show its own unread reply"
+    );
     let top = |caption: &str| {
         entries
             .iter()
