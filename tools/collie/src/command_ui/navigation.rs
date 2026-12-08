@@ -16,12 +16,14 @@ mod history;
 pub(crate) use history::{History, Layout, observe};
 pub(super) use history::{previous_space, previous_view};
 
-/// An Android WebView offset is valid for the same document revision and layout width.
+/// A reading point belongs to one document revision. The pixel offset is exact at its original width.
 #[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct ReportReadingPosition {
     pub(crate) revision: String,
     pub(crate) offset: u32,
     pub(crate) width: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) point: Option<crate::reports::Point>,
 }
 
 #[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]

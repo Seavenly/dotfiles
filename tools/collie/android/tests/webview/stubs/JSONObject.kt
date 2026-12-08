@@ -8,9 +8,19 @@ class JSONObject {
     fun put(key: String, value: Boolean): JSONObject = put(key, value as Any)
     fun optString(key: String): String = entries[key] as? String ?: ""
     fun optInt(key: String, fallback: Int): Int = entries[key] as? Int ?: fallback
+    fun optJSONObject(key: String): JSONObject? = entries[key] as? JSONObject
     override fun toString(): String = entries.toString()
 
     companion object {
         @JvmStatic fun quote(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    }
+}
+
+class JSONTokener(private val value: String) {
+    fun nextValue(): Any? = when (value) {
+        "true" -> true
+        "false" -> false
+        "null" -> null
+        else -> error("Unexpected browser result in fixture: $value")
     }
 }

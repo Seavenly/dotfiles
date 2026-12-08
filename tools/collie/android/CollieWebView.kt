@@ -65,7 +65,9 @@ internal class CollieWebView(
     private var reportRetried = false
     private val reportRetry = Runnable(::retryReportLoad)
     private var readingToRestore: Reading? = null
-    private val announceReading = Runnable(::publishReadingPosition)
+    private var restoringReading: Reading? = null
+    private var sampledReading: Reading? = null
+    private val announceReading = Runnable(::sampleReadingPoint)
     private var findText = ""
     private var menuSelection: String? = null
     private var focusSelection: String? = null
@@ -80,8 +82,15 @@ internal class CollieWebView(
         data class Example(val html: String) : LocalDocument
     }
 
-    private data class Reading(val address: String, val revision: String, val offset: Int, val width: Int) {
-        fun payload(): JSONObject = JSONObject().put("offset", offset).put("width", width).put("revision", revision)
+    private data class Reading(
+        val address: String,
+        val revision: String,
+        val offset: Int,
+        val width: Int,
+        val point: JSONObject? = null,
+    ) {
+        fun payload(): JSONObject = JSONObject().put("offset", offset).put("width", width)
+            .put("revision", revision).put("point", point)
     }
 
     private data class Scope(val origin: Uri, val report: String?) {
@@ -555,11 +564,11 @@ internal class CollieWebView(
             !target.allows(Uri.parse(address)) || reportScript.isEmpty()
         ) return false
         val epoch = generation
-        val options = JSONObject(args.toString()).put("action", action).put("address", address)
+        val options = args.put("action", action).put("address", address)
         val draftChannel = if (action == "mark") draftChannelScript else ""
         val script = """
             (function(args) {
-                const {action, address, direction, heading, marks, paint, span, quote, x, y} = args;
+                const {action, address, direction, heading, marks, paint, span, quote, readingPoint, x, y} = args;
                 $draftChannel
                 $reportScript
             })($options);
@@ -620,7 +629,7 @@ internal class CollieWebView(
             val offset = it.optInt("offset", -1)
             val width = it.optInt("width", 0)
             if (revision.isNotEmpty() && offset >= 0 && width > 0) {
-                Reading(address, revision, offset, width)
+                Reading(address, revision, offset, width, it.optJSONObject("point"))
             } else null
         }
         if (readingToRestore != null && currentPageAddress() == address) {
@@ -639,16 +648,53 @@ internal class CollieWebView(
 
     private fun restoreReading(view: WebView, address: String) {
         val reading = readingToRestore?.takeIf { it.address == address && status == "ready" } ?: return
+        if (restoringReading === reading) return
+        val document = address.substringBefore('#')
+        if (scope?.publishedReport == true && revisions[document] == reading.revision) {
+            if (view.width == reading.width) {
+                view.scrollTo(view.scrollX, reading.offset)
+                sampledReading = currentReading(document)?.copy(point = reading.point)
+            } else if (reading.point != null) {
+                restoringReading = reading
+                val accepted = evaluate("reveal-reading-point", JSONObject().put("readingPoint", reading.point)) { result ->
+                    if (restoringReading === reading) restoringReading = null
+                    if (readingToRestore === reading) {
+                        readingToRestore = null
+                        if (result == true) {
+                            sampledReading = currentReading(document)?.copy(point = reading.point)
+                        }
+                        eventPage(address)
+                    }
+                }
+                if (accepted) return
+                restoringReading = null
+            }
+        }
         readingToRestore = null
-        if (scope?.publishedReport == true && view.width == reading.width &&
-            revisions[address.substringBefore('#')] == reading.revision
-        ) view.scrollTo(view.scrollX, reading.offset)
+    }
+
+    private fun sampleReadingPoint() {
+        val document = committedDocument ?: return
+        if (readingToRestore != null) return
+        val reading = currentReading(document)
+        if (reading == null || sampledReading?.copy(point = null) == reading) {
+            publishReadingPosition()
+            return
+        }
+        val accepted = evaluate("reading-point") { point ->
+            // A result for an earlier scroll must never overwrite a newer position.
+            if (readingToRestore == null && currentReading(document) == reading) {
+                sampledReading = reading.copy(point = point as? JSONObject)
+                publishReadingPosition()
+            }
+        }
+        if (!accepted) publishReadingPosition()
     }
 
     private fun publishReadingPosition() {
         handler.removeCallbacks(announceReading)
         val document = committedDocument ?: return
-        if (!shown || status != "ready" || scope?.publishedReport != true) return
+        if (!shown || status != "ready" || scope?.publishedReport != true || readingToRestore != null) return
         event("reading", JSONObject().put("document", document).put("epoch", generation)
             .put("reading", readingPosition(document)))
     }
@@ -769,6 +815,8 @@ internal class CollieWebView(
 
     private fun discardWebView() {
         handler.removeCallbacks(announceReading)
+        restoringReading = null
+        sampledReading = null
         startup.cancel()
         cancelReportRetry()
         cancelStartupTimeout()
@@ -843,6 +891,8 @@ internal class CollieWebView(
     }
 
     private fun loading(address: Uri? = null, restart: Boolean = true) {
+        restoringReading = null
+        sampledReading = null
         if (address != null) {
             loadAddress = address
             if (readingToRestore?.address != address.toString()) readingToRestore = null
@@ -962,19 +1012,24 @@ internal class CollieWebView(
         eventPage()
     }
 
-    private fun readingPosition(document: String): JSONObject? {
+    private fun currentReading(document: String): Reading? {
         val view = web ?: return null
         val revision = revisions[document] ?: return null
         return if (scope?.publishedReport == true && status == "ready" &&
             committedDocument == document && view.width > 0 && view.scrollY > 0
-        ) Reading(document, revision, view.scrollY, view.width).payload() else null
+        ) Reading(document, revision, view.scrollY, view.width) else null
+    }
+
+    private fun readingPosition(document: String): JSONObject? {
+        val current = currentReading(document) ?: return null
+        return (sampledReading?.takeIf { it.copy(point = null) == current } ?: current).payload()
     }
 
     private fun eventPage(address: String? = currentPageAddress()) {
         val document = address?.substringBefore('#')
         // The Rust workspace saves the requested position even while this load is interrupted.
-        val reading = document?.let(::readingPosition) ?: readingToRestore
-            ?.takeIf { status != "ready" && it.address == address }?.payload()
+        val reading = readingToRestore?.takeIf { it.address == address }?.payload()
+            ?: document?.let(::readingPosition)
         event("page", JSONObject().put("status", status).put("url", address)
             .put("title", web?.title).put("epoch", generation)
             .put("revision", document?.let(revisions::get)).put("reading", reading)

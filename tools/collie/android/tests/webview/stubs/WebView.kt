@@ -12,6 +12,7 @@ open class WebView(@Suppress("UNUSED_PARAMETER") activity: Activity) {
     var visibility: Int = 0
     var reloads = 0
     var lastScript: String? = null
+    private var scriptCallback: ValueCallback<String>? = null
     var scrollX = 0
     var scrollY = 0
     var width = 0
@@ -24,7 +25,13 @@ open class WebView(@Suppress("UNUSED_PARAMETER") activity: Activity) {
     fun reload() { reloads++ }
     fun stopLoading() {}
     fun loadUrl(address: String) { url = address; reloads++ }
-    fun evaluateJavascript(script: String, @Suppress("UNUSED_PARAMETER") callback: ValueCallback<String>?) {
+    fun evaluateJavascript(script: String, callback: ValueCallback<String>?) {
         lastScript = script
+        scriptCallback = callback
+    }
+    fun completeScript(value: String) {
+        val callback = scriptCallback
+        scriptCallback = null
+        callback?.onReceiveValue(value)
     }
 }

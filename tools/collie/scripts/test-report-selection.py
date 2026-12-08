@@ -21,7 +21,8 @@ def main(chromium, browser_flags):
 <p id="third">Keep this result.</p>
 <output id="result">WAITING</output>
 <script>
-const run = new Function("action", "span", "quote", "address", "marks", "paint", "heading", `SCRIPT_BODY`);
+const run = new Function("action", "span", "quote", "address", "marks", "paint", "heading",
+                         "readingPoint", `SCRIPT_BODY`);
 const first = document.getElementById("first");
 const second = document.getElementById("second");
 const third = document.getElementById("third");
@@ -185,6 +186,42 @@ try {
     check(document.activeElement.id === "folded-heading",
           "focus the requested heading after opening the section");
     check(last.getAttribute("tabindex") === "0", "preserve an existing tab stop after blur");
+    const reading = document.createElement("details");
+    reading.open = true;
+    reading.innerHTML = '<summary>Reading position</summary>';
+    for (let index = 0; index < 8; index++) {
+        const paragraph = document.createElement("p");
+        paragraph.textContent = `Finding ${index + 1} explains its changes. `.repeat(18);
+        reading.append(paragraph);
+    }
+    document.body.append(reading);
+    const readingTarget = reading.querySelectorAll("p")[5];
+    const fixed = document.createElement("p");
+    fixed.style = "position:fixed;top:0;left:0;right:0;margin:0;background:white";
+    fixed.textContent = "Persistent page navigation";
+    document.body.append(fixed);
+    const tail = document.createElement("div");
+    tail.style.height = "100vh";
+    document.body.append(tail);
+    readingTarget.scrollIntoView({behavior: "instant"});
+    const savedReading = run("reading-point", null, null, document.URL);
+    check(savedReading?.path?.reduce((node, index) => node.childNodes[index], document.body)
+          === readingTarget.firstChild, "remember the visible report text instead of fixed chrome");
+    const nativeScroll = window.scrollY;
+    reading.style.width = "260px";
+    reading.open = false;
+    window.scrollTo(0, 0);
+    check(!run("reveal-reading-point", null, null, document.URL + "#elsewhere",
+               null, null, null, savedReading), "ignore a stale reading restore");
+    check(!reading.open && window.scrollY === 0, "keep the page still on a stale reading restore");
+    const focusedBeforeReadingRestore = document.activeElement;
+    check(run("reveal-reading-point", null, null, document.URL, null, null, null, savedReading),
+          "restore the visible text after layout reflow");
+    check(reading.open && readingTarget.getBoundingClientRect().top <= 48
+          && readingTarget.getBoundingClientRect().bottom > 0 && window.scrollY !== nativeScroll,
+          "reopen the disclosure and restore the same paragraph at a new offset");
+    check(document.activeElement === focusedBeforeReadingRestore,
+          "restoring reading must leave keyboard focus alone");
     // The first click can arrive before the host transfers its port. The next click
     // arrives long after the old tap-delay window would have done its one read.
     new Function(`DRAFT_CHANNEL`)();
@@ -235,7 +272,7 @@ try {
         if result.returncode or '<output id="result">PASS</output>' not in result.stdout:
             rendered = next((line for line in result.stdout.splitlines() if "<output" in line), "")
             raise SystemExit(rendered or result.stderr)
-    print("PASS report ranges, heading jumps, and draft messages preserve their exact targets")
+    print("PASS report ranges, heading jumps, reflowed reading positions, and draft messages")
 
 
 if __name__ == "__main__":

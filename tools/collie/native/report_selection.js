@@ -43,6 +43,53 @@ if (action === "capture") {
     return JSON.stringify({ text, span, rect });
 }
 
+if (action === "reading-point") {
+    if (document.URL !== address || window.scrollY <= 0 || !document.caretRangeFromPoint) {
+        return null;
+    }
+    // Sample readable text near the top, skipping space between sections and
+    // persistent navigation that moves with the reader.
+    for (let y = 20; y <= Math.min(100, window.innerHeight - 1); y += 20) {
+        for (const fraction of [0.1, 0.5, 0.9]) {
+            const range = document.caretRangeFromPoint(window.innerWidth * fraction, y);
+            const node = range?.startContainer;
+            if (node?.nodeType !== Node.TEXT_NODE || !node.textContent.trim()) continue;
+            const box = range.getBoundingClientRect();
+            if (box.height <= 0 || y < box.top - 2 || y > box.bottom + 2) continue;
+            let pinned = false;
+            for (let element = node.parentElement; element; element = element.parentElement) {
+                const {position} = getComputedStyle(element);
+                if (position === "fixed" || position === "sticky") {
+                    pinned = true;
+                    break;
+                }
+            }
+            if (!pinned) {
+                const saved = point(node, range.startOffset);
+                if (saved) return saved;
+            }
+        }
+    }
+    return null;
+}
+
+if (action === "reveal-reading-point") {
+    if (document.URL !== address) return false;
+    const node = resolve(readingPoint);
+    if (node?.nodeType !== Node.TEXT_NODE || !node.textContent.trim()) return false;
+    const range = document.createRange();
+    range.setStart(node, readingPoint.offset);
+    range.collapse(true);
+    const restore = expandDetails(closedDetails([node]));
+    const box = range.getBoundingClientRect();
+    if (box.height <= 0 || !Number.isFinite(box.top) || closedDetails([node]).length) {
+        restore();
+        return false;
+    }
+    window.scrollBy({top: box.top - 20, behavior: "instant"});
+    return true;
+}
+
 if (action === "outline" || action === "section") {
     if (document.URL !== address) return null;
     const nodes = document.querySelectorAll("h1,h2,h3,h4,h5,h6");

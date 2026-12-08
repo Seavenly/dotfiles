@@ -335,7 +335,26 @@ private fun verifyPublishedReadingPosition() {
     WebView::class.java.getMethod("setWidth", java.lang.Integer.TYPE).invoke(page, 580)
     visit.invoke(browser, "notes.html", reading)
     check(offset.invoke(page) == 0) { "The saved offset was applied after the report reflowed" }
-    println("PASS a published report captures its reading position on stop and restores it only at the matching revision and width")
+    val readingPoint = JSONObject().put("path", listOf(1, 0)).put("offset", 12)
+    reading.put("point", readingPoint)
+    field("reportScript").set(browser, "return true;")
+    val getScript = WebView::class.java.getMethod("getLastScript")
+    revisions[address] = "changed-after-bookmark"
+    visit.invoke(browser, "notes.html", reading)
+    check(getScript.invoke(page) == null) { "A changed report received the saved reading point" }
+    revisions[address] = "fixture-revision"
+    events.clear()
+    visit.invoke(browser, "notes.html", reading)
+    check((getScript.invoke(page) as? String)?.contains("reveal-reading-point") == true) {
+        "The reflowed report did not try to restore its saved reading point"
+    }
+    check(events.any(::hasReading)) { "The pending reflow restore replaced the saved point too early" }
+    scroll.invoke(page, 740)
+    WebView::class.java.getMethod("completeScript", String::class.java).invoke(page, "true")
+    check(events.any { it.contains("reading={offset=740, width=580") }) {
+        "The reflowed report did not publish its updated offset"
+    }
+    println("PASS published reading position handles stopping, retries, revisions, and reflow")
 }
 
 private fun verifyPendingRenderer() {

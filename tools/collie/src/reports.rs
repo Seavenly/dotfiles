@@ -221,7 +221,7 @@ pub(crate) struct DraftMark<'a> {
 }
 
 #[derive(Clone, Debug, serde::Deserialize, Eq, PartialEq, serde::Serialize)]
-struct Point {
+pub(crate) struct Point {
     path: Vec<u32>,
     offset: u32,
 }
