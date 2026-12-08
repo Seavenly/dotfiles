@@ -14465,18 +14465,36 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         };
         header(rt, "Claude fixture", "Claude fixture")?;
         crate::proof::visible_controls(rt, &[super::agent::QUESTIONS_TOGGLE])?;
+        screenshot(rt, &dir.join("review-compact-agent-bar-125.png"))?;
         ensure!(
             rt.elements().iter().any(|node| {
-                node.key.as_deref() == Some("review-detail-title") && node.visible[2] > 116.0
+                node.key.as_deref() == Some("review-detail-title")
+                    && node.text.as_deref()
+                        == rt
+                            .state
+                            .review
+                            .selected_pull()
+                            .map(|pull| pull.title.as_str())
+                    && node.visible[2] > 116.0
+            }) && rt.elements().iter().any(|node| {
+                node.key.as_deref() == Some("review-detail-pr-reference")
+                    && node.text.as_deref() == Some("#1")
+                    && node.label.as_deref() == Some(pr)
             }),
-            "The compact layout should leave room for a recognizable pull request title"
+            "The compact Agent pane should keep the selected pull request title and reference visible"
         );
-        screenshot(rt, &dir.join("review-compact-agent-bar-125.png"))?;
         let reading = (rt.state.review.file, rt.state.review.highlight);
         crate::proof::return_on(rt, super::agent::QUESTIONS_TOGGLE)?;
         screenshot(rt, &dir.join("review-compact-questions-125.png"))?;
-        header(rt, "Claude fixture", "Claude")?;
-        crate::proof::visible_controls(rt, &[super::agent::QUESTIONS_TOGGLE])?;
+        header(rt, "Claude fixture", "Claude fixture")?;
+        crate::proof::visible_controls(
+            rt,
+            &[
+                super::agent::QUESTIONS_TOGGLE,
+                "review-detail-title",
+                "review-detail-pr-reference",
+            ],
+        )?;
         crate::proof::return_on(rt, "review-switch-agent")?;
         screenshot(rt, &dir.join("review-compact-agent-picker-125.png"))?;
         ensure!(focused(rt, &codex_key));
@@ -14494,7 +14512,22 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 && rt.find("review-agent-questions").is_none(),
             "Switching the compact companion should keep the patch and only show that agent's questions"
         );
+        rt.set_viewport((390.0, 780.0), 1.0);
+        step(rt);
+        crate::proof::visible_controls(
+            rt,
+            &[
+                "compact-review-detail",
+                "compact-review-agent",
+                "review-detail-title",
+                "review-detail-pr-reference",
+            ],
+        )?;
+        screenshot(rt, &dir.join("review-phone-agent-pr-context-125.png"))?;
         println!("PASS the compact review names the exact companion before and after switching");
+        println!(
+            "PASS the Agent pane keeps the selected pull request beside the pane tabs at phone widths"
+        );
         return Ok(());
     }
     if !matches!(rt.state.review.detail, Detail::Tuicr(_)) {

@@ -100,6 +100,8 @@ When the window is too narrow for the queue's usual minimum, leave most of its w
 
 The command palette exposes the same Review queue and agent visibility controls as the workspace header. If a pane closes with keyboard focus inside it, move focus to its visibility control and keep the patch position.
 
+In single-pane Review, keep the selected review’s title and pull request number beside the pane tabs while Agent is active. Keep the agent’s own name and actions in its terminal header.
+
 Drafts puts scope and filtering in the header. The footer keeps the exact source, Edit, and conversation close to the selected draft. More groups actions for that draft separately from actions for the review or profile. Copy all includes drafts outside the filter. Confirm bulk deletion against the counted set of visible drafts and focus Keep first. Leave Undo visible after the deletion. When the user needs room for a new draft, keep Delete selected and Back to draft directly available.
 
 In Review discussions, keep the author and source link on the same line when space allows. State how many threads are loaded when only some are available so expanding the list has a clear scope.

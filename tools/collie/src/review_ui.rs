@@ -1103,6 +1103,47 @@ impl ReviewState {
         self.feed.pulls.iter().find(|pull| pull.key == key)
     }
 
+    fn local_checkout(&self) -> Option<(&str, &DiffScope)> {
+        let Some(Selection::Local { root, scope, .. }) = self.selection.as_ref() else {
+            return None;
+        };
+        let checkout = std::path::Path::new(root)
+            .file_name()
+            .and_then(|part| part.to_str())
+            .unwrap_or(root);
+        Some((checkout, scope))
+    }
+
+    fn source_title(&self) -> Cow<'_, str> {
+        if let Some(title) = self
+            .selected_pull()
+            .map(|pull| pull.title.as_str())
+            .or_else(|| {
+                self.overview
+                    .as_ref()?
+                    .as_ref()
+                    .ok()
+                    .map(|pr| pr.title.as_str())
+            })
+            .or_else(|| self.worktree().map(|review| review.title.as_str()))
+        {
+            return Cow::Borrowed(title);
+        }
+        if let Some((checkout, scope)) = self.local_checkout() {
+            if let Some(title) = scope.comparison_title() {
+                return title.into();
+            }
+            return match scope {
+                DiffScope::Tracked { path, .. }
+                | DiffScope::CommittedFile { path, .. }
+                | DiffScope::Untracked(path)
+                | DiffScope::Conflict { path, .. } => escaped_path(path),
+                _ => escaped_path(checkout),
+            };
+        }
+        Cow::Borrowed(self.selection_key().unwrap_or("Saved review unavailable"))
+    }
+
     pub(super) fn has_new_feedback(&self, key: &str) -> bool {
         self.feed.pulls.iter().any(|pull| {
             pull.key == key
@@ -3484,40 +3525,14 @@ fn detail(s: &State, touch_layout: bool) -> El {
     let has_companion = !s.review_companions().is_empty();
     let linked = !touch_layout && r.show_agent && has_companion;
     let worktree = r.worktree();
-    let local = match r.selection.as_ref() {
-        Some(Selection::Local { root, scope, .. }) => Some((
-            std::path::Path::new(root)
-                .file_name()
-                .and_then(|part| part.to_str())
-                .unwrap_or(root),
-            scope,
-        )),
-        _ => None,
-    };
+    let local = r.local_checkout();
     let patch_loaded = matches!(r.detail, Detail::Diff(_));
     let report_patch = patch_loaded && r.report_origin.is_some();
     let compact_patch = r.compact_patch && patch_loaded;
     let pull = r.selected_pull();
     let info = r.overview.as_ref().and_then(|result| result.as_ref().ok());
-    let local_title = local.map(|(checkout, scope)| {
-        if let Some(title) = scope.comparison_title() {
-            return title.into();
-        }
-        match scope {
-            DiffScope::Tracked { path, .. }
-            | DiffScope::CommittedFile { path, .. }
-            | DiffScope::Untracked(path)
-            | DiffScope::Conflict { path, .. } => escaped_path(path),
-            _ => escaped_path(checkout),
-        }
-    });
-    let title = pull
-        .map(|pull| pull.title.as_str())
-        .or_else(|| info.map(|pr| pr.title.as_str()))
-        .or_else(|| worktree.map(|review| review.title.as_str()))
-        .or(local_title.as_deref())
-        .or(key)
-        .unwrap_or("Saved review unavailable");
+    let source_title = r.source_title();
+    let title = source_title.as_ref();
     let button_height = if compact_patch { 24.0 } else { 28.0 };
     let local_actions = local.filter(|_| !report_patch).map(|(_, active)| {
         let mut actions = row().min_w(0.0).flex_wrap().items_center().gap(4.0);
@@ -3937,6 +3952,48 @@ pub(crate) enum CompactPane {
     Agent,
 }
 
+fn compact_agent_context(s: &State) -> Option<El> {
+    let review = &s.review;
+    review.selection.as_ref()?;
+    #[cfg(collie_webview)]
+    let title = if review.report_only() {
+        Cow::Borrowed(s.html.review_report_title()?)
+    } else {
+        review.source_title()
+    };
+    #[cfg(not(collie_webview))]
+    let title = review.source_title();
+    let reference = review.selection_key().filter(|key| *key != title.as_ref());
+    Some(
+        row()
+            .key("compact-review-context")
+            .grow(1.0)
+            .min_w(0.0)
+            .items_center()
+            .gap(6.0)
+            .px(6.0)
+            .child(
+                text(title.as_ref())
+                    .key("review-detail-title")
+                    .font(font(12.0, 600.0))
+                    .color(color(theme::MUTED))
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate()
+                    .help_when_truncated(title.as_ref()),
+            )
+            .children(reference.map(|key| {
+                let caption = key.rfind('#').map_or(key, |start| &key[start..]);
+                text(caption)
+                    .key("review-detail-pr-reference")
+                    .label(key)
+                    .help(key)
+                    .font(font(11.0, 500.0).mono())
+                    .color(color(theme::MUTED))
+            })),
+    )
+}
+
 pub fn view(s: &State, width: f32, touch_layout: bool) -> El {
     let mut layout = row()
         .key("review")
@@ -4000,7 +4057,12 @@ pub fn view(s: &State, width: f32, touch_layout: bool) -> El {
             .children(
                 selected.then(|| tab("compact-review-detail", detail_caption, CompactPane::Detail)),
             )
-            .children(has_agent.then(|| tab("compact-review-agent", "Agent", CompactPane::Agent)));
+            .children(has_agent.then(|| tab("compact-review-agent", "Agent", CompactPane::Agent)))
+            .children(
+                (active == CompactPane::Agent)
+                    .then(|| compact_agent_context(s))
+                    .flatten(),
+            );
         let pane = match active {
             CompactPane::Queue => queue::view(s, width),
             CompactPane::Detail => detail(s, true),

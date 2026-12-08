@@ -168,6 +168,13 @@ impl View {
         self.task_binding()
     }
 
+    pub(crate) fn review_report_title(&self) -> Option<&str> {
+        match &self.mode {
+            Mode::Task(report) if self.in_review() => Some(&report.title),
+            _ => None,
+        }
+    }
+
     /// Whether `binding`'s report shows in Command, where a comment opens over it.
     pub(crate) fn shows_in_command(&self, binding: &Binding) -> bool {
         self.placement == Placement::Command && self.task_binding() == Some(binding)
