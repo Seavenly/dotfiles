@@ -1524,6 +1524,24 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         ],
     )
     .context("The Details drawer should offer Git, pull requests, and Archive")?;
+    for key in [
+        "inspector-panel-picker",
+        "attention-all",
+        "attention-current",
+        "inspector-option/inspector-git",
+        "inspector-option/inspector-pulls",
+        "inspector-option/inspector-archive",
+        "workspace-command",
+        "show-today",
+        "show-review",
+        "show-epic",
+    ] {
+        let (bounds, _) = rt.presented(key).with_context(|| format!("Phone touch target {key}"))?;
+        ensure!(
+            bounds[2] >= 44.0 && bounds[3] >= 44.0,
+            "Phone control {key} should have a full touch target, got {bounds:?}"
+        );
+    }
     capture(rt, &dir.join("command-phone-details-panels.png"))?;
     let (x, y) = rt.find("inspector-option/inspector-git").context("Git picker entry")?;
     rt.touch(47, rune::TouchPhase::Started, x, y, 0.0);

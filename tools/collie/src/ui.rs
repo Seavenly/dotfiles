@@ -1137,7 +1137,8 @@ pub(super) fn compact_pane_layout(tabs: El, content: El, short_landscape: bool) 
     workspace.w_full().min_h(0.0)
 }
 
-fn workspace_tabs(s: &State, compact: bool) -> El {
+fn workspace_tabs(s: &State, compact: bool, touch: bool) -> El {
+    let height = if touch { 44.0 } else { WORKSPACE_TAB_HEIGHT };
     let tab = |key: &str, title: &str, current: bool, action: fn(&mut State, &mut Tx)| {
         let today = key == "show-today";
         let counts = s.attention.today_counts.as_ref().filter(|_| today);
@@ -1155,7 +1156,8 @@ fn workspace_tabs(s: &State, compact: bool) -> El {
             .focus_selected(current)
             .press_on_return()
             .on_press_tx(crate::journal::press("workspace-tab", action))
-            .h(WORKSPACE_TAB_HEIGHT)
+            .h(height)
+            .min_w(if touch { 44.0 } else { 0.0 })
             .radius(4.0)
             .fill(if current {
                 color(theme::PANEL)
@@ -1233,7 +1235,7 @@ fn workspace_tabs(s: &State, compact: bool) -> El {
         .label("Workspaces")
         .focus_group()
         .on_key(move |_: &mut State, event, tx| browse_tabs(&keys[..count], event, tx, None))
-        .h(WORKSPACE_TAB_HEIGHT)
+        .h(height)
         .gap(3.0)
         .child(tab(
             command_key,
@@ -1325,7 +1327,7 @@ fn app(
     }
     let header = header
         .child(el().w(if compact_header { 8.0 } else { 16.0 }))
-        .child(workspace_tabs(s, compact_header))
+        .child(workspace_tabs(s, compact_header, false))
         .child(
             row()
                 .key(crate::command_ui::navigation::HEADER_STATUS_SLOT)
@@ -1652,7 +1654,7 @@ fn compact_header_view(s: &State, single_row: bool) -> El {
             "Details",
         ));
     }
-    let tabs = workspace_tabs(s, true).h(38.0);
+    let tabs = workspace_tabs(s, true, true);
     let header = if single_row {
         row()
             .h(44.0)

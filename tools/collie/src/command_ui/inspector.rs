@@ -1,5 +1,5 @@
 use collie::backend::{Block, Target};
-use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
+use rune::{Align, El, Key, KeyEvent, ScrollSpec, Side, Tx, col, el, row, text};
 use serde::{Deserialize, Serialize};
 
 use super::{Catalog, CommandView, Tab, pane_sizes::Pane, rename};
@@ -13,7 +13,7 @@ mod standing;
 use crate::{
     State, theme,
     ui::{
-        anchored_menu, chrome_button, color, divider, font, label, menu_item, status_color,
+        Drawer, anchored_menu, chrome_button, color, divider, font, label, menu_item, status_color,
         with_availability,
     },
 };
@@ -169,9 +169,18 @@ pub(crate) fn panel_options(s: &State) -> Option<El> {
         return None;
     }
     let selected = active(s);
+    let touch = s.compact_drawer == Some(Drawer::Details);
+    let menu = anchored_menu("inspector-panel-options", "Inspector panels", PICKER);
+    let menu = if touch {
+        menu.anchored_fit(PICKER, Side::Bottom, Align::End, 4.0)
+            .anchored_in("agent-inspector")
+            .min_h(0.0)
+            .scroll(ScrollSpec { stick_bottom: false })
+    } else {
+        menu
+    };
     Some(
-        anchored_menu("inspector-panel-options", "Inspector panels", PICKER)
-            .modal_tx(true, |s, tx| {
+        menu.modal_tx(true, |s, tx| {
                 if let Some(trigger) = take_focus_trigger(s) {
                     tx.focus_when_shown(trigger, tx.by_keys());
                 }
@@ -197,6 +206,7 @@ pub(crate) fn panel_options(s: &State) -> Option<El> {
                                 tx.focus_when_shown(key, tx.by_keys());
                             },
                         )
+                        .h(if touch { 44.0 } else { 28.0 })
                     }),
             ),
     )
@@ -644,8 +654,9 @@ pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32) -
     let hq = s.hq_expected();
     let picking = hq && s.command.inspector.picker_open;
     let activity_header = hq && active == Panel::Activity;
+    let touch = s.compact_drawer == Some(Drawer::Details);
     let mut header = row()
-        .h(31.0)
+        .h(if touch { 44.0 } else { 31.0 })
         .px(7.0)
         .gap(4.0)
         .items_center()
@@ -669,7 +680,7 @@ pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32) -
             },
         )
         .min_w(0.0)
-        .h(24.0)
+        .h(if touch { 44.0 } else { 24.0 })
         .px(4.0)
         .help("Use Left and Right to switch inspector panels.")
         .on_key(move |s, event, tx| active.key(s, event, tx));
@@ -693,7 +704,7 @@ pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32) -
         if activity_header {
             choices = choices
                 .key("attention-heading")
-                .child(attention::scope_buttons(s, width < 274.0));
+                .child(attention::scope_buttons(s, width < 274.0, touch));
         }
         header = header.child(choices).child(
             chrome_button(PICKER, "⋯", picking, |s, tx| {
@@ -706,7 +717,8 @@ pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32) -
             .label("Choose inspector panel")
             .help("Choose inspector panel")
             .expanded(picking)
-            .w(23.0)
+            .w(if touch { 44.0 } else { 23.0 })
+            .h(if touch { 44.0 } else { 28.0 })
             .px(4.0),
         );
     } else {

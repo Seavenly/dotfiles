@@ -925,7 +925,7 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
         })
 }
 
-pub(super) fn scope_buttons(s: &State, compact: bool) -> El {
+pub(super) fn scope_buttons(s: &State, compact: bool, touch: bool) -> El {
     let this_task = s.command.preferences.attention_this_task;
     let mut buttons = row().gap(4.0).items_center();
     for (current, key, title) in [
@@ -943,7 +943,8 @@ pub(super) fn scope_buttons(s: &State, compact: bool) -> El {
                 .on_key(|s, event, tx| move_focus(s, event, tx, None))
                 .label(if current { "This task" } else { "All tasks" })
                 .checked(active)
-                .h(24.0)
+                .h(if touch { 44.0 } else { 24.0 })
+                .min_w(if touch { 44.0 } else { 0.0 })
                 .px(6.0)
                 .disabled(current && s.snapshot.selected.is_none()),
         );
