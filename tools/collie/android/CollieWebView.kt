@@ -5,6 +5,7 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
+import android.os.Handler
 import android.view.ActionMode
 import android.view.KeyEvent
 import android.view.Menu
@@ -52,6 +53,9 @@ internal class CollieWebView(
     private var layout = intArrayOf(0, 0, 0, 0)
     private var status = "empty"
     private var readyDocument: String? = null
+    private val handler = Handler(activity.mainLooper)
+    private var loadAddress: Uri? = null
+    private var loadTimeout: Runnable? = null
     private var findText = ""
     private var menuSelection: String? = null
     private var focusSelection: String? = null
@@ -99,9 +103,9 @@ internal class CollieWebView(
                 reviewPrefix = command.optBoolean("prefix")
             }
             "reload" -> reload()
-            "back" -> web?.goBack()
+            "back" -> goBack()
             "focus" -> web?.requestFocus()
-            "overview" -> anchor?.let { web?.loadUrl(it.toString()) }
+            "overview" -> anchor?.let(::loadPage)
             "visit" -> visit(command.getString("path"))
             "find" -> find(command.optString("query"), command.optBoolean("backwards"))
             "cancelFind" -> { findText = ""; web?.clearMatches(); event("find", "idle") }
@@ -124,12 +128,19 @@ internal class CollieWebView(
         shown = true
         anchor = url
         scope = Scope(url, prefix)
-        loading()
-        val view = createWebView()
-        // HQ's report response applies a default-deny CSP. Enabling the engine
-        // here allows trusted evaluateJavascript calls for outline and comments.
-        view.settings.javaScriptEnabled = report
-        view.loadUrl(value)
+        loadPage(url)
+    }
+
+    private fun loadPage(address: Uri) {
+        val current = scope ?: return
+        if (!current.allows(address)) return
+        val sameDocument = status == "ready" && readyDocument == address.toString().substringBefore('#')
+        if (!sameDocument) loading(address)
+        val view = web ?: createWebView().also {
+            // HQ blocks authored scripts. The engine lets Collie run trusted report actions.
+            it.settings.javaScriptEnabled = current.report?.startsWith("/reports/") == true
+        }
+        view.loadUrl(address.toString())
         updateVisibility()
     }
 
@@ -278,7 +289,8 @@ internal class CollieWebView(
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 if (view !== web) return
                 closeDraftPort()
-                if (scope?.allows(Uri.parse(url)) != true) {
+                val address = Uri.parse(url)
+                if (scope?.allows(address) != true) {
                     view.stopLoading()
                     error("failed")
                     return
@@ -287,11 +299,12 @@ internal class CollieWebView(
                 readyDocument = null
                 clearSelection()
                 painted = false
-                loading()
+                loading(address, restart = false)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
                 if (view === web && status == "loading" && scope?.allows(Uri.parse(url)) == true) {
+                    cancelLoadTimeout()
                     readyDocument = url.substringBefore('#')
                     status = "ready"
                     eventPage()
@@ -308,14 +321,7 @@ internal class CollieWebView(
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 if (view === web) {
-                    discardWebView()
-                    generation++
-                    readyDocument = null
-                    clearSelection()
-                    painted = false
-                    findText = ""
-                    revisions.clear()
-                    focusRune()
+                    resetRenderer()
                     error("failed")
                 }
                 return true
@@ -513,7 +519,16 @@ internal class CollieWebView(
         val start = anchor ?: return
         val target = runCatching { Uri.parse(java.net.URI(start.toString()).resolve(path).toString()) }.getOrNull()
             ?: return
-        if (scope?.allows(target) == true) web?.loadUrl(target.toString())
+        loadPage(target)
+    }
+
+    private fun goBack() {
+        val view = web ?: return
+        val history = view.copyBackForwardList()
+        if (history.currentIndex <= 0) return
+        val previous = history.getItemAtIndex(history.currentIndex - 1)?.url ?: return
+        if (previous.substringBefore('#') != readyDocument) loading(Uri.parse(previous))
+        view.goBack()
     }
 
     private fun find(query: String, backwards: Boolean) {
@@ -568,9 +583,9 @@ internal class CollieWebView(
     }
 
     private fun updateVisibility() {
-        val visible = shown && !covered && status != "failed" && status != "missing" &&
-            layout[2] > 0 && layout[3] > 0
-        if (!shown || status == "failed" || status == "missing") clearSelection()
+        val unavailable = status == "failed" || status == "missing" || status == "timeout"
+        val visible = shown && !covered && !unavailable && layout[2] > 0 && layout[3] > 0
+        if (!shown || unavailable) clearSelection()
         web?.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
@@ -581,16 +596,31 @@ internal class CollieWebView(
             return
         }
         val current = web
-        val location = current?.url
-        if (current != null && location != null && scope?.allows(Uri.parse(location)) == true) {
-            loading()
+        val location = current?.url?.let(Uri::parse)
+        val pending = loadAddress.takeUnless { status == "ready" }
+        val address = pending ?: location ?: loadAddress ?: anchor ?: return
+        if (current != null && status != "loading" && location == address && scope?.allows(address) == true) {
+            loading(address)
             current.reload()
         } else {
-            anchor?.let { open(it.toString(), scope?.report != null) }
+            if (current != null) resetRenderer()
+            loadPage(address)
         }
     }
 
+    private fun resetRenderer() {
+        discardWebView()
+        generation++
+        readyDocument = null
+        clearSelection()
+        painted = false
+        findText = ""
+        revisions.clear()
+        focusRune()
+    }
+
     private fun discardWebView() {
+        cancelLoadTimeout()
         closeDraftPort()
         val current = web
         web = null
@@ -610,6 +640,7 @@ internal class CollieWebView(
         covered = false
         status = "empty"
         readyDocument = null
+        loadAddress = null
         clearSelection()
         findText = ""
         painted = false
@@ -651,13 +682,29 @@ internal class CollieWebView(
         return true
     }
 
-    private fun loading() {
+    private fun loading(address: Uri? = null, restart: Boolean = true) {
+        if (address != null) loadAddress = address
+        if (restart) cancelLoadTimeout()
+        if (loadTimeout == null) {
+            val timeout = Runnable {
+                resetRenderer()
+                error("timeout")
+            }
+            loadTimeout = timeout
+            handler.postDelayed(timeout, PAGE_LOAD_TIMEOUT_MS)
+        }
         status = "loading"
         updateVisibility()
         eventPage()
     }
 
+    private fun cancelLoadTimeout() {
+        loadTimeout?.let(handler::removeCallbacks)
+        loadTimeout = null
+    }
+
     private fun error(message: String) {
+        cancelLoadTimeout()
         closeDraftPort()
         status = message
         val hadFocus = web?.hasFocus() == true
@@ -667,7 +714,7 @@ internal class CollieWebView(
     }
 
     private fun eventPage() {
-        val address = web?.url
+        val address = web?.url ?: loadAddress?.toString()
         event("page", JSONObject().put("status", status).put("url", address)
             .put("title", web?.title).put("epoch", generation)
             .put("revision", address?.substringBefore('#')?.let(revisions::get))
@@ -684,6 +731,7 @@ internal class CollieWebView(
         private val REPORT_PATH = Regex("^(/reports/[0-9a-f]{48}/).+")
         private val LOCAL_DOCUMENT = Uri.parse("https://collie.invalid/local-document")
         private const val MAX_LOCAL_HTML = 4 * 1024 * 1024
+        private const val PAGE_LOAD_TIMEOUT_MS = 30_000L
         private const val COMMENT_SELECTION = 34198
         private const val REPORT_CONTENT_POLICY =
             "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +

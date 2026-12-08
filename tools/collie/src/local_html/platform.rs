@@ -6,6 +6,8 @@ pub(super) enum Status {
     Ready,
     Failed,
     Missing,
+    #[cfg(target_os = "android")]
+    TimedOut,
 }
 
 pub(super) enum Shortcut {

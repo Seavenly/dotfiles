@@ -200,6 +200,7 @@ pub(super) fn status() -> Status {
         "ready" => Status::Ready,
         "failed" => Status::Failed,
         "missing" => Status::Missing,
+        "timeout" => Status::TimedOut,
         _ => Status::Empty,
     })
 }

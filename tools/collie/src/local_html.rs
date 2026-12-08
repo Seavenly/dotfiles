@@ -1582,6 +1582,8 @@ pub(super) fn view(s: &State) -> El {
             Status::Loading | Status::Empty => None,
             Status::Missing => Some("The HTML document is unavailable."),
             Status::Failed => Some("Couldn’t load this HTML document."),
+            #[cfg(target_os = "android")]
+            Status::TimedOut => Some("This page took too long to load."),
             Status::Ready => None,
         },
     };
