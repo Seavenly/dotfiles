@@ -9,6 +9,7 @@ private fun readyStartup() = WebViewStartup { complete -> complete(true) }
 
 fun main() {
     verifyPendingRenderer()
+    verifyStartupTimeout()
     val type = CollieWebView::class.java
     val scopeType = type.declaredClasses.first { it.simpleName == "Scope" }
     val newScope = scopeType.getDeclaredConstructor(Uri::class.java, String::class.java).apply { isAccessible = true }
@@ -260,6 +261,7 @@ private fun verifyPendingRenderer() {
     attempts[1](true)
     check(view.url == base + "appendix.html") { "Provider startup opened a stale report" }
     check(field("loadTimeout").get(surface) != null) { "The page watchdog did not start with navigation" }
+    surface.setActivityStarted(false)
 
     var canceledResult: ((Boolean) -> Unit)? = null
     val canceled = CollieWebView(activity, {}, { _, _, _ -> }, {}, true, WebViewStartup { canceledResult = it })
@@ -270,6 +272,37 @@ private fun verifyPendingRenderer() {
         "A provider callback reopened the cleared Browser"
     }
     println("PASS Browser startup defers the renderer, keeps the latest report, and respects retry and clear")
+}
+
+private fun verifyStartupTimeout() {
+    val activity = Activity()
+    val attempts = mutableListOf<(Boolean) -> Unit>()
+    val events = mutableListOf<String>()
+    val surface = CollieWebView(activity, events::add, { _, _, _ -> }, {}, true, WebViewStartup { attempts.add(it) })
+    val type = surface.javaClass
+    fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
+    val open = type.getDeclaredMethod("open", String::class.java, java.lang.Boolean.TYPE)
+        .apply { isAccessible = true }
+    val reload = type.getDeclaredMethod("reload", java.lang.Boolean.TYPE).apply { isAccessible = true }
+    val address = "http://127.0.0.1:9011/reports/${"a".repeat(48)}/notes.html#appendix"
+    val advance = android.os.Handler::class.java.getMethod("advanceBy", java.lang.Long.TYPE)
+    open.invoke(surface, address, true)
+    surface.setActivityStarted(false)
+    advance.invoke(null, 60_000L)
+    check(events.last().contains("status=loading")) { "Startup timed out while the Activity was stopped" }
+    surface.setActivityStarted(true)
+    advance.invoke(null, 30_000L)
+    check(events.last().contains("status=timeout")) { "A stalled WebView provider left the report on Loading page" }
+    check(events.last().contains("url=$address")) { "The timeout lost the exact report location" }
+
+    reload.invoke(surface, false)
+    check(attempts.size == 1) { "Retry started a second WebView provider while the first was still starting" }
+    val view = WebView::class.java.getConstructor(Activity::class.java).newInstance(activity)
+    field("web").set(surface, view)
+    attempts.single()(true)
+    check(view.url == address) { "Retry loaded a different report location" }
+    surface.setActivityStarted(false)
+    println("PASS a stalled WebView startup times out in the foreground and retries the exact report")
 }
 
 private fun verifyCoverAcrossPageReplacement() {

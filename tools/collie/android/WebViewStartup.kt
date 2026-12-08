@@ -5,6 +5,7 @@ internal class WebViewStartup(private val start: ((Boolean) -> Unit) -> Unit) {
     private var ready = false
     private var starting: Any? = null
     private var pending: ((Boolean) -> Unit)? = null
+    val isWaiting: Boolean get() = pending != null
 
     fun request(load: (Boolean) -> Unit) {
         if (ready) {

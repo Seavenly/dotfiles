@@ -60,6 +60,7 @@ internal class CollieWebView(
     private val handler = Handler(activity.mainLooper)
     private var loadAddress: Uri? = null
     private var loadTimeout: Runnable? = null
+    private var startupTimeout: Runnable? = null
     private var retryReportOnStart = false
     private var findText = ""
     private var menuSelection: String? = null
@@ -97,8 +98,10 @@ internal class CollieWebView(
             val retry = retryReportOnStart
             retryReportOnStart = false
             web?.onResume()
+            armStartupTimeout()
             if (retry) reload(reuseView = true) else armLoadTimeout()
         } else {
+            cancelStartupTimeout()
             cancelLoadTimeout()
             web?.onPause()
         }
@@ -190,6 +193,7 @@ internal class CollieWebView(
 
     private fun render(load: (WebView) -> Unit) {
         startup.request { ready ->
+            cancelStartupTimeout()
             if (!ready) {
                 error("failed")
                 return@request
@@ -202,6 +206,7 @@ internal class CollieWebView(
             armLoadTimeout()
             updateVisibility()
         }
+        armStartupTimeout()
     }
 
     private fun readLocal(uri: Uri): String? {
@@ -705,6 +710,7 @@ internal class CollieWebView(
 
     private fun discardWebView() {
         startup.cancel()
+        cancelStartupTimeout()
         cancelLoadTimeout()
         closeDraftPort()
         val current = web
@@ -798,6 +804,18 @@ internal class CollieWebView(
         handler.postDelayed(timeout, PAGE_LOAD_TIMEOUT_MS)
     }
 
+    private fun armStartupTimeout() {
+        if (!activityStarted || !startup.isWaiting || startupTimeout != null) return
+        val timeout = Runnable { error("timeout") }
+        startupTimeout = timeout
+        handler.postDelayed(timeout, WEBVIEW_STARTUP_TIMEOUT_MS)
+    }
+
+    private fun cancelStartupTimeout() {
+        startupTimeout?.let(handler::removeCallbacks)
+        startupTimeout = null
+    }
+
     private fun cancelLoadTimeout() {
         loadTimeout?.let(handler::removeCallbacks)
         loadTimeout = null
@@ -836,6 +854,7 @@ internal class CollieWebView(
 
     private fun error(message: String, retryOnStart: Boolean = false) {
         startup.cancel()
+        cancelStartupTimeout()
         cancelLoadTimeout()
         closeDraftPort()
         retryReportOnStart = retryOnStart
@@ -871,6 +890,7 @@ internal class CollieWebView(
         private val REPORT_PATH = Regex("^(/reports/[0-9a-f]{48}/).+")
         private val LOCAL_DOCUMENT = Uri.parse("https://collie.invalid/local-document")
         private const val MAX_LOCAL_HTML = 4 * 1024 * 1024
+        private const val WEBVIEW_STARTUP_TIMEOUT_MS = 30_000L
         private const val PAGE_LOAD_TIMEOUT_MS = 30_000L
         private const val REPORT_CONNECTION_INTERRUPTED = 503
         private const val COMMENT_SELECTION = 34198
