@@ -1,10 +1,10 @@
 use collie::hq::PrCondition;
-use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 
 use crate::{
     State, WaitMode, WaitWrite, theme,
     ui::{
-        chrome_button, color, divider, font, form_field, label, primary_button, terminal_for,
+        chrome_button, color, divider, font, form_field, form_overlay, label, primary_button, terminal_for,
         with_availability,
     },
 };
@@ -312,7 +312,7 @@ fn pull(s: &State) -> El {
         .child(label(ending).wrap())
 }
 
-pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
+pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
     let target = s.wait_target.as_ref()?;
     let terminal = terminal_for(s, target);
     let space = s
@@ -388,6 +388,9 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     });
     let can_write = s.wait_pending.is_none() && s.hq_worker.is_some() && terminal.is_some();
     let writing = s.wait_pending.as_ref().map(|pending| pending.write);
+    let compact = width < 440.0;
+    let secondary_height = if compact { 44.0 } else { 28.0 };
+    let primary_height = if compact { 44.0 } else { 30.0 };
     let actions = row()
         .w_full()
         .h(56.0)
@@ -406,7 +409,8 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                     false,
                     State::clear_edited_wait,
                 )
-                .press_on_return(),
+                .press_on_return()
+                .h(secondary_height),
                 can_write,
             )
         }))
@@ -414,6 +418,7 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         .child(
             chrome_button("wait-cancel", "Cancel", false, cancel)
                 .press_on_return()
+                .h(secondary_height)
                 .disabled(s.wait_pending.is_some()),
         )
         .child(with_availability(
@@ -428,14 +433,12 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 },
                 State::save_wait,
             )
+            .h(primary_height)
             .help("Return saves"),
             can_write,
         ));
     Some(
-        el().key("wait-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.54))
-            .center()
+        form_overlay("wait-overlay", bounds)
             .child(
                 col()
                     .key("wait-dialog")

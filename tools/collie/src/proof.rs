@@ -16060,6 +16060,24 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     screenshot(rt, &dir.join("terminal-actions-restart.png"))?;
     tap(rt, "park-task")?;
+    let viewport = rt.window_viewport();
+    rt.set_viewport((390.0, 800.0), 1.0);
+    rt.set_keyboard_inset(500.0);
+    step(rt);
+    let ([x, y, width, height], _) = rt.presented("wait-dialog").context("Phone Park dialog")?;
+    ensure!(
+        x >= 0.0 && y >= 0.0 && x + width <= 390.5 && y + height <= 300.5,
+        "Park must fit above the keyboard, got [{x}, {y}, {width}, {height}]"
+    );
+    visible_controls(rt, &["wait-note", "wait-cancel", "wait-save"])?;
+    ensure!(focused(rt, "wait-note"));
+    rt.ime(rune::Ime::Commit("確認を待つ".into()));
+    step(rt);
+    ensure!(rt.state.wait_note.text == "確認を待つ");
+    screenshot(rt, &dir.join("park-phone-keyboard.png"))?;
+    rt.set_keyboard_inset(0.0);
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
     return_on(rt, "wait-mode-pr")?;
     ensure!(
         rt.state.wait_mode == crate::WaitMode::Pull
@@ -16117,7 +16135,29 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && rt.state.wait_pending.is_none()
     );
     screenshot(rt, &dir.join("park-pr.png"))?;
-    return_on(rt, "wait-pr")?;
+    rt.set_viewport((740.0, 800.0), 1.0);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [300.0, 0.0, 20.0, 800.0],
+        rune::DisplayFeatureOrientation::Vertical,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    rt.set_keyboard_inset(500.0);
+    step(rt);
+    rt.update(|_, tx| {
+        tx.focus_when_shown("wait-pr", true);
+        tx.scroll_into_view_in("wait-fields", "wait-pr");
+    });
+    step(rt);
+    let ([x, y, width, height], _) = rt.presented("wait-dialog").context("Folded Park dialog")?;
+    ensure!(
+        x >= 320.0 && y >= 0.0 && x + width <= 740.5 && y + height <= 300.5,
+        "Park must stay in one display area above the keyboard, got [{x}, {y}, {width}, {height}]"
+    );
+    visible_controls(rt, &["wait-pr", "wait-save", "wait-cancel"])?;
+    screenshot(rt, &dir.join("park-fold-keyboard.png"))?;
+    let (x, y) = rt.find("wait-save").context("Touch Park above the keyboard")?;
+    rt.touch(67, rune::TouchPhase::Started, x, y, 0.0);
+    rt.touch(67, rune::TouchPhase::Ended, x, y, 0.05);
     wait(rt, |s| {
         s.wait_pending.is_none()
             && s.attention
@@ -16125,6 +16165,11 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 .iter()
                 .any(|w| w.target == claude && !w.ready)
     })?;
+    println!("PASS Park fits above the phone keyboard, accepts IME input, and submits from one side of a hinge");
+    rt.set_keyboard_inset(0.0);
+    rt.set_display_features([]);
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
     wait(rt, |s| s.attention.notifications.len() == 2)?;
     let wait_id = rt
         .state
