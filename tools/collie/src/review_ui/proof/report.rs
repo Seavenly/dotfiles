@@ -449,6 +449,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.find("report-missing-related").is_some(),
         "Report file lists should account for missing requested files"
     );
+    ensure!(rt.find("diff-file-picker-heading").is_some());
     screenshot(rt, &dir.join("report-patch-linked-files.png"))?;
     let before = rt.window_viewport();
     rt.set_viewport((740.0, 800.0), 1.0);
@@ -469,11 +470,33 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             x >= 320.0 && x + width <= 740.5 && y >= 0.0 && y + height <= 180.5,
             "Review picker crosses the hinge or keyboard: [{x}, {y}, {width}, {height}]"
         );
-        crate::proof::visible_controls(rt, &["diff-file-query", "diff-file-picker-close"])
+        ensure!(
+            rt.find("diff-file-picker-heading").is_none(),
+            "The compact header should use the scope tabs without a second title"
+        );
+        let controls = [
+            "diff-pick-report",
+            "diff-pick-files",
+            "diff-pick-hunks",
+            "diff-file-picker-close",
+        ];
+        crate::proof::visible_controls(rt, &["diff-file-query"])?;
+        crate::proof::visible_controls(rt, &controls)?;
+        for key in controls {
+            let ([_, _, width, height], _) = rt.presented(key).with_context(|| key.to_owned())?;
+            ensure!(
+                width >= 44.0 && height >= 44.0,
+                "{key} touch target is too small"
+            );
+        }
+        Ok(())
     };
     within_pane(rt)?;
     ensure!(
-        rt.state.review.file().is_some_and(|file| file.path == "src/removed.txt"),
+        rt.state
+            .review
+            .file()
+            .is_some_and(|file| file.path == "src/removed.txt"),
         "Showing the keyboard must preserve the picker’s source file"
     );
     rt.ime(rune::Ime::Commit("removed".into()));

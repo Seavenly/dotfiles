@@ -171,6 +171,7 @@ fn scope_tab(scope: Scope, active: Scope, button_height: f32) -> El {
         }
     })
     .h(button_height)
+    .min_w(button_height)
     .preserve_focus_on_press(true)
     .role("tab")
     .focus_selected(scope == active)
@@ -564,6 +565,8 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, viewport_height]: [f32; 4])
     let short = touch && viewport_height <= 200.0;
     let button_height: f32 = if touch || width < 520.0 { 44.0 } else { 28.0 };
     let result_height = if touch { 44.0 } else { 32.0 };
+    let scopes = picker_scopes(s, scope, button_height);
+    let title_in_header = missing_files.is_some() || scopes.is_none() || !touch;
     let results = if let Some(paths) = missing_files {
         col()
             .w_full()
@@ -666,15 +669,17 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, viewport_height]: [f32; 4])
                             .px(12.0)
                             .gap(8.0)
                             .items_center()
-                            .child(
+                            .children(title_in_header.then(|| {
                                 text(title)
+                                    .key("diff-file-picker-heading")
                                     .font(font(15.0, 650.0))
                                     .color(color(theme::TEXT))
                                     .min_w(0.0)
                                     .truncate()
-                                    .grow(1.0),
-                            )
-                            .children(picker_scopes(s, scope, button_height))
+                                    .grow(1.0)
+                            }))
+                            .children(scopes)
+                            .children((!title_in_header).then(|| el().grow(1.0)))
                             .child(
                                 chrome_button(CLOSE, "Close", false, close)
                                     .h(button_height)
