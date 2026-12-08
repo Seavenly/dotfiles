@@ -38,7 +38,9 @@ internal class CollieWebView(
     private val emit: (String) -> Unit,
     private val emitCover: (Int, Int, ByteArray) -> Unit,
     private val focusRune: () -> Unit,
+    initiallyStarted: Boolean,
 ) {
+    private var activityStarted = initiallyStarted
     private var web: WebView? = null
     private var anchor: Uri? = null
     private var localDocument: LocalDocument? = null
@@ -80,6 +82,18 @@ internal class CollieWebView(
             val path = url.path ?: return false
             return path.startsWith(prefix) &&
                 url.pathSegments.none { it == "." || it == ".." || it.contains('\\') }
+        }
+    }
+
+    fun setActivityStarted(started: Boolean) {
+        if (activityStarted == started) return
+        activityStarted = started
+        if (started) {
+            web?.onResume()
+            armLoadTimeout()
+        } else {
+            cancelLoadTimeout()
+            web?.onPause()
         }
     }
 
@@ -345,6 +359,7 @@ internal class CollieWebView(
         }
         val content = activity.findViewById<FrameLayout>(android.R.id.content)
         content.addView(view, frame())
+        if (!activityStarted) view.onPause()
         return view
     }
 
@@ -702,18 +717,23 @@ internal class CollieWebView(
     private fun loading(address: Uri? = null, restart: Boolean = true) {
         if (address != null) loadAddress = address
         if (restart) cancelLoadTimeout()
-        if (loadTimeout == null) {
-            val timeout = Runnable {
-                resetRenderer()
-                error("timeout")
-            }
-            loadTimeout = timeout
-            handler.postDelayed(timeout, PAGE_LOAD_TIMEOUT_MS)
-        }
         status = "loading"
+        armLoadTimeout()
         clearFind()
         updateVisibility()
         eventPage()
+    }
+
+    private fun armLoadTimeout() {
+        // A load can complete while stopped. Only an unfinished page gets a new
+        // timeout when the Activity becomes visible again.
+        if (!activityStarted || status != "loading" || loadTimeout != null) return
+        val timeout = Runnable {
+            resetRenderer()
+            error("timeout")
+        }
+        loadTimeout = timeout
+        handler.postDelayed(timeout, PAGE_LOAD_TIMEOUT_MS)
     }
 
     private fun cancelLoadTimeout() {

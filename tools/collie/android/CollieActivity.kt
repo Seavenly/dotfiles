@@ -17,6 +17,7 @@ import kotlin.math.roundToInt
 
 class CollieActivity : RuneActivity() {
     private var web: CollieWebView? = null
+    private var activityStarted = false
     private lateinit var alerts: CollieAlerts
     private var systemBackCallback: Any? = null
 
@@ -89,6 +90,12 @@ class CollieActivity : RuneActivity() {
         return true
     }
 
+    override fun onStart() {
+        super.onStart()
+        activityStarted = true
+        web?.setActivityStarted(true)
+    }
+
     override fun onResume() {
         super.onResume()
         alerts.resume()
@@ -97,6 +104,12 @@ class CollieActivity : RuneActivity() {
     override fun onPause() {
         alerts.pause()
         super.onPause()
+    }
+
+    override fun onStop() {
+        activityStarted = false
+        web?.setActivityStarted(false)
+        super.onStop()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
@@ -116,6 +129,7 @@ class CollieActivity : RuneActivity() {
             } else {
                 val surface = web ?: CollieWebView(
                     this, ::onCollieWebEvent, ::onCollieWebCover, { runeView.requestFocus() },
+                    activityStarted,
                 )
                     .also { web = it }
                 surface.dispatch(raw)
