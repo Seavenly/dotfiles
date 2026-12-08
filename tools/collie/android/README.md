@@ -322,6 +322,11 @@ continue typing. The compact fixture types through the IME, reopens the
 question in a fresh process, and checks that Cancel discards the unfinished
 text and that Save creates one local note.
 
+The API 36 emulator installed the signed x86_64 build, and the disposable
+OpenSSH fixture authenticated with its test key. Android reported that its
+system process was unresponsive before the runner could observe the Review
+patch. The installed force-stop and draft-recovery sequence remains pending.
+
 Version 0.2.111 saves the source workspace and report subpage with a
 report-linked PR or working-copy patch. Back and the patch's Report action
 return to that subpage, including after a new WebView is needed. The portable
