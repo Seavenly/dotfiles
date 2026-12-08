@@ -61,7 +61,9 @@ internal class CollieWebView(
     private var loadAddress: Uri? = null
     private var loadTimeout: Runnable? = null
     private var startupTimeout: Runnable? = null
-    private var retryReportOnStart = false
+    private var reportRetryPending = false
+    private var reportRetried = false
+    private val reportRetry = Runnable(::retryReportLoad)
     private var findText = ""
     private var menuSelection: String? = null
     private var focusSelection: String? = null
@@ -95,12 +97,11 @@ internal class CollieWebView(
         if (activityStarted == started) return
         activityStarted = started
         if (started) {
-            val retry = retryReportOnStart
-            retryReportOnStart = false
             web?.onResume()
             armStartupTimeout()
-            if (retry) reload(reuseView = true) else armLoadTimeout()
+            if (reportRetryPending) retryReportLoad() else armLoadTimeout()
         } else {
+            handler.removeCallbacks(reportRetry)
             cancelStartupTimeout()
             cancelLoadTimeout()
             web?.onPause()
@@ -341,7 +342,7 @@ internal class CollieWebView(
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                if (view !== web || !matchesReportLoad(url)) return
+                if (view !== web || reportRetryPending || !matchesReportLoad(url)) return
                 closeDraftPort()
                 val address = Uri.parse(url)
                 if (scope?.allows(address) != true) {
@@ -678,7 +679,7 @@ internal class CollieWebView(
         web?.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
-    private fun reload(reuseView: Boolean = false) {
+    private fun reload() {
         val document = localDocument
         if (document != null) {
             openLocal(document)
@@ -692,7 +693,7 @@ internal class CollieWebView(
             loading(address)
             current.reload()
         } else {
-            if (current != null && !reuseView) resetRenderer()
+            if (current != null) resetRenderer()
             loadPage(address)
         }
     }
@@ -710,6 +711,7 @@ internal class CollieWebView(
 
     private fun discardWebView() {
         startup.cancel()
+        cancelReportRetry()
         cancelStartupTimeout()
         cancelLoadTimeout()
         closeDraftPort()
@@ -732,7 +734,7 @@ internal class CollieWebView(
         status = "empty"
         committedDocument = null
         loadAddress = null
-        retryReportOnStart = false
+        reportRetried = false
         clearSelection()
         clearFind()
         painted = false
@@ -782,8 +784,11 @@ internal class CollieWebView(
 
     private fun loading(address: Uri? = null, restart: Boolean = true) {
         if (address != null) loadAddress = address
-        if (restart) cancelLoadTimeout()
-        retryReportOnStart = false
+        if (restart) {
+            cancelLoadTimeout()
+            cancelReportRetry()
+            reportRetried = false
+        }
         committedDocument = null
         status = "loading"
         armLoadTimeout()
@@ -795,7 +800,9 @@ internal class CollieWebView(
     private fun armLoadTimeout() {
         // A load can complete while stopped. Only an unfinished page gets a new
         // timeout when the Activity becomes visible again.
-        if (!activityStarted || web == null || status != "loading" || committedDocument != null || loadTimeout != null) return
+        if (!activityStarted || web == null || status != "loading" || committedDocument != null ||
+            loadTimeout != null || reportRetryPending
+        ) return
         val timeout = Runnable {
             resetRenderer()
             error("timeout")
@@ -824,10 +831,33 @@ internal class CollieWebView(
     private fun failLoad(address: Uri, message: String, interrupted: Boolean) {
         val current = scope
         if (current?.publishedReport == true &&
-            (status != "loading" || !matchesReportLoad(address.toString()))
+            (status != "loading" || reportRetryPending || !matchesReportLoad(address.toString()))
         ) return
-        val retry = interrupted && !activityStarted && current?.publishedReport == true
-        error(message, retry)
+        if (interrupted && current?.publishedReport == true && !reportRetried) {
+            reportRetryPending = true
+            cancelLoadTimeout()
+            web?.stopLoading()
+            if (activityStarted) handler.postDelayed(reportRetry, REPORT_RETRY_DELAY_MS)
+        } else {
+            error(message)
+        }
+    }
+
+    private fun retryReportLoad() {
+        if (!activityStarted || !reportRetryPending) return
+        val address = loadAddress ?: return
+        cancelReportRetry()
+        reportRetried = true
+        loading(address, restart = false)
+        val location = address.toString()
+        render { view ->
+            if (view.url == location) view.reload() else view.loadUrl(location)
+        }
+    }
+
+    private fun cancelReportRetry() {
+        handler.removeCallbacks(reportRetry)
+        reportRetryPending = false
     }
 
     private fun matchesReportLoad(url: String): Boolean =
@@ -838,7 +868,7 @@ internal class CollieWebView(
         (status == "loading" || status == "ready") && committedDocument == url.substringBefore('#')
 
     private fun acceptPage(view: WebView, url: String, finished: Boolean) {
-        if (view !== web || status != "loading" ||
+        if (view !== web || status != "loading" || reportRetryPending ||
             !matchesReportLoad(url) || scope?.allows(Uri.parse(url)) != true
         ) return
         val document = url.substringBefore('#')
@@ -852,12 +882,12 @@ internal class CollieWebView(
         eventPage(address)
     }
 
-    private fun error(message: String, retryOnStart: Boolean = false) {
+    private fun error(message: String) {
         startup.cancel()
+        cancelReportRetry()
         cancelStartupTimeout()
         cancelLoadTimeout()
         closeDraftPort()
-        retryReportOnStart = retryOnStart
         status = message
         clearFind()
         val hadFocus = web?.hasFocus() == true
@@ -892,6 +922,7 @@ internal class CollieWebView(
         private const val MAX_LOCAL_HTML = 4 * 1024 * 1024
         private const val WEBVIEW_STARTUP_TIMEOUT_MS = 30_000L
         private const val PAGE_LOAD_TIMEOUT_MS = 30_000L
+        private const val REPORT_RETRY_DELAY_MS = 1_200L
         private const val REPORT_CONNECTION_INTERRUPTED = 503
         private const val COMMENT_SELECTION = 34198
         private const val REPORT_CONTENT_POLICY =

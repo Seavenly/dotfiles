@@ -18,6 +18,7 @@ open class WebView(@Suppress("UNUSED_PARAMETER") activity: Activity) {
     var focused = false
     fun hasFocus() = focused
     fun reload() { reloads++ }
+    fun stopLoading() {}
     fun loadUrl(address: String) { url = address; reloads++ }
     fun evaluateJavascript(script: String, @Suppress("UNUSED_PARAMETER") callback: ValueCallback<String>?) {
         lastScript = script

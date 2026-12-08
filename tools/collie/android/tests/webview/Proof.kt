@@ -17,31 +17,60 @@ fun main() {
     val failLoad = type.getDeclaredMethod("failLoad", Uri::class.java, String::class.java, java.lang.Boolean.TYPE)
         .apply { isAccessible = true }
     val setStarted = type.getMethod("setActivityStarted", java.lang.Boolean.TYPE)
+    val advanceClock = android.os.Handler::class.java.getMethod("advanceBy", java.lang.Long.TYPE)
     val report = "/reports/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"
     val address = Uri.parse("http://127.0.0.1:9011/${report.trimStart('/')}notes.html#section")
     val fetched = Uri.parse(address.toString().substringBefore('#'))
     val original = Uri.parse("http://127.0.0.1:9011/${report.trimStart('/')}index.html")
 
-    fun run(started: Boolean, reported: Boolean, errorAddress: Uri, transient: Boolean, message: String = "failed", previous: Uri = address): Pair<Int, String> {
+    fun run(
+        started: Boolean,
+        reported: Boolean,
+        errorAddress: Uri,
+        transient: Boolean,
+        message: String = "failed",
+        previous: Uri = address,
+        twice: Boolean = false,
+        pauseBeforeRetry: Boolean = false,
+    ): Pair<Int, String> {
         val activity = Activity()
         val panel = CollieWebView(activity, {}, { _, _, _ -> }, {}, started, readyStartup())
         fun put(name: String, value: Any?) {
             type.getDeclaredField(name).apply { isAccessible = true }.set(panel, value)
         }
         val page = WebView::class.java.getConstructor(Activity::class.java).newInstance(activity)
+        val reloads = WebView::class.java.getMethod("getReloads")
         WebView::class.java.getMethod("setUrl", String::class.java).invoke(page, previous.toString())
         put("web", page)
         put("anchor", original)
         put("scope", newScope.newInstance(original, report.takeIf { reported }))
         load.invoke(panel, address, true)
         failLoad.invoke(panel, errorAddress, message, transient)
-        if (started) setStarted.invoke(panel, false)
+        val statusField = type.getDeclaredField("status").apply { isAccessible = true }
+        if (started) {
+            check(reloads.invoke(page) == 0) { "A foreground interruption retried without giving HQ time to recover" }
+            if (reported && transient && errorAddress == fetched) {
+                val accept = type.getDeclaredMethod("acceptPage", WebView::class.java, String::class.java, java.lang.Boolean.TYPE)
+                    .apply { isAccessible = true }
+                accept.invoke(panel, page, fetched.toString(), true)
+                check(statusField.get(panel) == "loading") { "The interruption page became a ready report" }
+            }
+            if (pauseBeforeRetry) setStarted.invoke(panel, false)
+            advanceClock.invoke(null, 1_500L)
+            if (pauseBeforeRetry) {
+                check(reloads.invoke(page) == 0) { "The pending report retried while the Activity was stopped" }
+            }
+            if (twice) {
+                failLoad.invoke(panel, errorAddress, message, transient)
+                advanceClock.invoke(null, 1_500L)
+            }
+        }
         setStarted.invoke(panel, true)
-        setStarted.invoke(panel, true)
-        val count = WebView::class.java.getMethod("getReloads").invoke(page) as Int
-        val status = type.getDeclaredField("status").apply { isAccessible = true }.get(panel) as String
+        val count = reloads.invoke(page) as Int
+        val status = statusField.get(panel) as String
         check(type.getDeclaredField("web").apply { isAccessible = true }.get(panel) === page)
         check(page.url == (if (count == 1) address else previous).toString()) { "Resuming changed the report page or its fragment" }
+        setStarted.invoke(panel, false)
         return count to status
     }
 
@@ -170,7 +199,10 @@ fun main() {
 
     check(run(false, true, fetched, true) == 1 to "loading") { "An interrupted background report did not retry on return" }
     check(run(false, true, fetched, true, previous = original) == 1 to "loading")
-    check(run(true, true, fetched, true) == 0 to "failed")
+    check(run(true, true, fetched, true) == 1 to "loading") { "An interrupted foreground report did not retry" }
+    check(run(true, true, fetched, true, twice = true) == 1 to "failed")
+    check(run(true, true, fetched, true, pauseBeforeRetry = true) == 1 to "loading")
+    check(run(true, false, fetched, true) == 0 to "failed")
     check(run(false, false, fetched, true) == 0 to "failed")
     check(run(false, true, original, true) == 0 to "loading")
     check(run(false, true, fetched, false, "missing") == 0 to "missing")
@@ -239,7 +271,7 @@ private fun verifyPendingRenderer() {
     fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
     val open = type.getDeclaredMethod("open", String::class.java, java.lang.Boolean.TYPE)
         .apply { isAccessible = true }
-    val reload = type.getDeclaredMethod("reload", java.lang.Boolean.TYPE).apply { isAccessible = true }
+    val reload = type.getDeclaredMethod("reload").apply { isAccessible = true }
     val base = "http://127.0.0.1:9011/reports/${"a".repeat(48)}/"
     check(runCatching { open.invoke(surface, base + "index.html", true) }.isSuccess) {
         "Opening a report tried to construct a WebView before the provider finished starting"
@@ -252,7 +284,7 @@ private fun verifyPendingRenderer() {
     // A provider failure reaches only the replacement. Retry can start the provider again.
     attempts.single()(false)
     check(field("status").get(surface) == "failed")
-    reload.invoke(surface, false)
+    reload.invoke(surface)
     check(attempts.size == 2)
     val view = WebView::class.java.getConstructor(Activity::class.java).newInstance(activity)
     field("web").set(surface, view)
@@ -283,7 +315,7 @@ private fun verifyStartupTimeout() {
     fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
     val open = type.getDeclaredMethod("open", String::class.java, java.lang.Boolean.TYPE)
         .apply { isAccessible = true }
-    val reload = type.getDeclaredMethod("reload", java.lang.Boolean.TYPE).apply { isAccessible = true }
+    val reload = type.getDeclaredMethod("reload").apply { isAccessible = true }
     val address = "http://127.0.0.1:9011/reports/${"a".repeat(48)}/notes.html#appendix"
     val advance = android.os.Handler::class.java.getMethod("advanceBy", java.lang.Long.TYPE)
     open.invoke(surface, address, true)
@@ -295,7 +327,7 @@ private fun verifyStartupTimeout() {
     check(events.last().contains("status=timeout")) { "A stalled WebView provider left the report on Loading page" }
     check(events.last().contains("url=$address")) { "The timeout lost the exact report location" }
 
-    reload.invoke(surface, false)
+    reload.invoke(surface)
     check(attempts.size == 1) { "Retry started a second WebView provider while the first was still starting" }
     val view = WebView::class.java.getConstructor(Activity::class.java).newInstance(activity)
     field("web").set(surface, view)
