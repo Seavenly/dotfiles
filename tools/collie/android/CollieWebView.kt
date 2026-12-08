@@ -53,7 +53,9 @@ internal class CollieWebView(
     private var status = "empty"
     private var readyDocument: String? = null
     private var findText = ""
-    private var heldSelection: String? = null
+    private var menuSelection: String? = null
+    private var focusSelection: String? = null
+    private var selectionFocus = 0L
     private var reportScript = ""
     private var draftChannelScript = ""
     private var draftPort: WebMessagePort? = null
@@ -202,9 +204,9 @@ internal class CollieWebView(
                     override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
                         if (item.itemId != COMMENT_SELECTION) return callback.onActionItemClicked(mode, item)
                         if (evaluate("capture") { captured ->
-                            heldSelection = captured as? String
+                            menuSelection = captured as? String
                             mode.finish()
-                            if (heldSelection != null) event("shortcut", "comment")
+                            if (menuSelection != null) event("shortcut", "comment")
                         }) return true
                         return false
                     }
@@ -283,7 +285,7 @@ internal class CollieWebView(
                 }
                 generation++
                 readyDocument = null
-                heldSelection = null
+                clearSelection()
                 painted = false
                 loading()
             }
@@ -309,7 +311,7 @@ internal class CollieWebView(
                     discardWebView()
                     generation++
                     readyDocument = null
-                    heldSelection = null
+                    clearSelection()
                     painted = false
                     findText = ""
                     revisions.clear()
@@ -323,7 +325,11 @@ internal class CollieWebView(
             if (countingDone && findText.isNotEmpty()) event("find", if (matches > 0) "found" else "missing")
         }
         view.onFocusChangeListener = View.OnFocusChangeListener { _, focused ->
-            if (!focused) evaluate("capture") { if (it is String) heldSelection = it }
+            focusSelection = null
+            val revision = ++selectionFocus
+            if (!focused && shown && !covered) evaluate("capture") { value ->
+                if (revision == selectionFocus) focusSelection = value as? String
+            }
         }
         val content = activity.findViewById<FrameLayout>(android.R.id.content)
         content.addView(view, frame())
@@ -396,8 +402,11 @@ internal class CollieWebView(
     private fun reportCommand(command: JSONObject) {
         if (command.has("source")) reportScript = command.getString("source")
         val action = command.getString("action")
+        if (action == "capture") {
+            captureSelection()
+            return
+        }
         val callback: (Any?) -> Unit = when (action) {
-            "capture" -> { value -> event("selection", value ?: heldSelection ?: JSONObject.NULL) }
             "outline" -> { value -> event("outline", value ?: JSONObject.NULL) }
             "mark" -> { value -> if (value == true && painted) openDraftPort() }
             else -> { _ -> }
@@ -410,6 +419,33 @@ internal class CollieWebView(
         if (!evaluate(action, args, callback)) {
             callback(null)
         }
+    }
+
+    private fun captureSelection() {
+        val selectedInMenu = menuSelection
+        if (selectedInMenu != null) {
+            // Finishing Android's selection mode can remove the live range before Rust requests it.
+            clearSelection()
+            event("selection", selectedInMenu)
+            return
+        }
+        val revision = selectionFocus
+        val receive: (Any?) -> Unit = { value ->
+            // evaluateJavascript reports an empty range as JSONObject.NULL.
+            val selected = value as? String ?: focusSelection.takeIf { revision == selectionFocus }
+            if (revision == selectionFocus) {
+                focusSelection = null
+                selectionFocus++
+            }
+            event("selection", selected ?: JSONObject.NULL)
+        }
+        if (!evaluate("capture", receive = receive)) receive(null)
+    }
+
+    private fun clearSelection() {
+        menuSelection = null
+        focusSelection = null
+        selectionFocus++
     }
 
     private fun evaluate(action: String, args: JSONObject = JSONObject(), receive: (Any?) -> Unit): Boolean {
@@ -534,6 +570,7 @@ internal class CollieWebView(
     private fun updateVisibility() {
         val visible = shown && !covered && status != "failed" && status != "missing" &&
             layout[2] > 0 && layout[3] > 0
+        if (!shown || status == "failed" || status == "missing") clearSelection()
         web?.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
@@ -573,7 +610,7 @@ internal class CollieWebView(
         covered = false
         status = "empty"
         readyDocument = null
-        heldSelection = null
+        clearSelection()
         findText = ""
         painted = false
         revisions.clear()
