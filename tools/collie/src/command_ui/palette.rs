@@ -1159,7 +1159,7 @@ fn result(
     command: Command,
     selected: bool,
     binding: Option<String>,
-    destination: Option<&str>,
+    destination: Option<(&str, f32)>,
     current_appearance: bool,
 ) -> El {
     let row = row()
@@ -1189,6 +1189,7 @@ fn result(
         .on_press_tx(move |s, tx| choose(s, command.id, tx))
         .child(
             text(command.title)
+                .key(format!("palette-title/{}", command.id))
                 .font(font(13.0, 550.0))
                 .color(color(theme::TEXT))
                 .grow(1.0)
@@ -1201,13 +1202,13 @@ fn result(
         }))
         .children(
             destination
-                .or(current_appearance.then_some("Current"))
-                .map(|address| {
+                .or(current_appearance.then_some(("Current", 290.0)))
+                .map(|(address, max_width)| {
                     text(address)
                         .font(font(11.0, 500.0).mono())
                         .color(color(theme::secondary_text(selected)))
                         .min_w(0.0)
-                        .max_w(290.0)
+                        .max_w(max_width)
                         .truncate()
                         .help_when_truncated(address)
                 }),
@@ -1227,6 +1228,9 @@ fn result(
 
 pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     let palette = s.command.palette.as_ref()?;
+    let dialog_width = (width - 24.0).clamp(260.0, 540.0);
+    // A long link can give up space to the action that opens or copies it.
+    let destination_width = (dialog_width - 210.0).min(290.0);
     let options = matches(s, palette);
     let active = palette.index(&options);
     let mut query = text_input(&palette.query, font(15.0, 500.0))
@@ -1272,7 +1276,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 .terminal_link
                 .as_ref()
                 .filter(|_| matches!(command.id, OPEN_TERMINAL_LINK | COPY_TERMINAL_LINK))
-                .map(crate::terminal::links::Visit::address);
+                .map(|link| (link.address(), destination_width));
             result(
                 command,
                 active == Some(index),
@@ -1290,7 +1294,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                     .role("dialog")
                     .label("Command palette")
                     .modal_tx(true, close)
-                    .w((width - 24.0).clamp(260.0, 540.0))
+                    .w(dialog_width)
                     .radius(8.0)
                     .border(1.0, color(theme::BORDER))
                     .fill(color(theme::CHROME))

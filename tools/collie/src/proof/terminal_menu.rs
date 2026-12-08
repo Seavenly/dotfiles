@@ -313,7 +313,18 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resul
     ensure!(rt.find("finder-input").is_none() && super::focused(rt, "palette-query"));
     clipboard.set_text("before touch link copy");
     rt.paste("Copy last terminal link");
+    rt.set_viewport((320.0, 800.0), 1.0);
     step(rt);
+    let title = rt
+        .elements()
+        .into_iter()
+        .find(|item| item.key.as_deref() == Some("palette-title/copy-last-terminal-link"))
+        .context("Compact palette link title")?;
+    ensure!(
+        title.visible[2] >= 150.0,
+        "The terminal URL should leave room for the command title"
+    );
+    screenshot(rt, &dir.join("compact-palette-link.png"))?;
     let (x, y) = rt
         .find("palette-command/copy-last-terminal-link")
         .context("Finder should preserve the focused terminal for palette commands")?;
