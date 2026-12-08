@@ -207,6 +207,14 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Opt
         return None;
     }
     let (state, tone) = status(s);
+    let touch = cfg!(target_os = "android") || s.compact_layout;
+    let short = touch && height <= 240.0;
+    let label_width = if touch {
+        (width * 0.26).clamp(70.0, 115.0)
+    } else {
+        115.0
+    };
+    let action_min_height = if touch { 44.0 } else { 0.0 };
     let mut facts = col().w_full().gap(11.0).padding(15.0);
     for (name, value) in fields(s) {
         facts = facts.child(
@@ -214,7 +222,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Opt
                 .w_full()
                 .gap(10.0)
                 .items_start()
-                .child(label(name).w(115.0).truncate())
+                .child(label(name).w(label_width).truncate())
                 .child(
                     text(value)
                         .font(font(12.0, 450.0))
@@ -242,32 +250,45 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Opt
     );
     let actions = row()
         .w_full()
-        .padding(12.0)
+        .px(if touch { 8.0 } else { 12.0 })
+        .py(if short { 6.0 } else { 12.0 })
         .gap(7.0)
+        .justify_between()
         .child(
             chrome_button(
                 "connection-copy",
                 if s.connection_details.copied {
                     "Copied"
+                } else if touch && width < 310.0 {
+                    "Copy"
                 } else {
                     "Copy details"
                 },
                 false,
                 copy,
             )
-            .press_on_return(),
+            .min_h(action_min_height)
+            .press_on_return()
+            .label(if s.connection_details.copied {
+                "Connection details copied"
+            } else {
+                "Copy details"
+            }),
         )
-        .child(el().grow(1.0))
+        .children((!touch).then(|| el().grow(1.0)))
         .children((!s.demo).then(|| {
-            if matches!(s.snapshot.connection, Connection::Offline(_)) {
+            let reconnect = if matches!(s.snapshot.connection, Connection::Offline(_)) {
                 primary_button("connection-reconnect", "Reconnect", reconnect)
             } else {
                 chrome_button("connection-reconnect", "Reconnect", false, reconnect)
                     .press_on_return()
-            }
+            };
+            reconnect.min_h(action_min_height)
         }))
         .child(
-            chrome_button("connection-close", "Close", false, |s, _| close(s)).press_on_return(),
+            chrome_button("connection-close", "Close", false, |s, _| close(s))
+                .min_h(action_min_height)
+                .press_on_return(),
         );
     Some(
         form_overlay("connection-overlay", bounds)
@@ -286,13 +307,14 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Opt
                     .child(
                         row()
                             .w_full()
-                            .padding(15.0)
+                            .padding(if short { 10.0 } else { 15.0 })
                             .gap(8.0)
                             .items_center()
                             .child(
                                 text("Rex connection")
                                     .font(font(17.0, 650.0))
-                                    .color(color(theme::TEXT)),
+                                    .color(color(theme::TEXT))
+                                    .truncate(),
                             )
                             .child(el().grow(1.0))
                             .child(dot(tone))

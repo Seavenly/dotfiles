@@ -1977,6 +1977,20 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     within_active_pane(rt, "connection-dialog", 300.0)?;
     visible_controls(rt, &["connection-copy", "connection-close"])?;
     capture(rt, &dir.join("connection-fold-keyboard.png"))?;
+    rt.set_keyboard_inset(620.0);
+    step(rt);
+    within_active_pane(rt, "connection-dialog", 180.0)?;
+    let connection_controls = ["connection-copy", "connection-close"];
+    visible_controls(rt, &connection_controls)?;
+    for key in connection_controls {
+        let (bounds, _) = rt.presented(key).context("Connection dialog control")?;
+        ensure!(bounds[3] >= 44.0, "{key} needs a full touch height, got {bounds:?}");
+    }
+    tap(rt, "connection-copy")?;
+    let tree = rt.accessibility_json();
+    let copy = accessibility_node(&tree, "connection-copy").context("Copy details control")?;
+    ensure!(copy["name"] == "Connection details copied");
+    capture(rt, &dir.join("connection-above-short-keyboard.png"))?;
     tap(rt, "connection-close")?;
     rt.set_keyboard_inset(0.0);
     rt.set_display_features([]);
