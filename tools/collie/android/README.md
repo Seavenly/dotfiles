@@ -279,6 +279,11 @@ report document. The Browser adapter fixture verified that its links work
 while resources finish loading, that pausing and resuming does not restart
 the timer, and that document commands become available after the page finishes.
 A failed main document still shows its error.
+With a minimal test launcher, the installed build requested the published
+HTML over the disposable SSH connection and HQ returned HTTP 200. The
+emulator's ANR trace caught Chromium starting its first WebView on Collie's
+UI thread during a Rune frame. The live report, patch tap, and Back checks
+remain pending.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
