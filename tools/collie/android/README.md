@@ -61,6 +61,8 @@ Review restores an open report alongside its saved patch when the same
 companion agent still owns it.
 For a pull request opened from a report, reopening Review restores the linked
 files and hunks if HQ still associates that report's task with the pull request.
+For a local diff opened from a report, **Resume patch** in **Details > Git**
+restores its filters when the checkout, Git scope, and report's Rex task match.
 Android Keystore protects the saved server profile and SSH identity.
 On upgrade, Collie protects the existing credentials in place and keeps the
 same public key. Open the connection status button and choose **Server

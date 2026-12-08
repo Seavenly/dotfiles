@@ -26,11 +26,9 @@ impl Bookmark {
     }
 
     #[cfg(any(collie_webview, test))]
-    pub(super) fn group(self, key: &str, detail: &Detail) -> Option<ReportFiles> {
-        use crate::reports::{Patch, PatchLink};
-
-        let link = PatchLink::parse(&self.fragment)?;
-        if !matches!(&link.patch, Patch::Pull(pr) if pr == key) {
+    pub(super) fn group(self, patch: &crate::reports::Patch, detail: &Detail) -> Option<ReportFiles> {
+        let link = crate::reports::PatchLink::parse(&self.fragment)?;
+        if &link.patch != patch {
             return None;
         }
         let mut group = ReportFiles::from_link(
@@ -53,6 +51,8 @@ impl Bookmark {
 #[cfg(test)]
 mod tests {
     use super::{Bookmark, Detail, Diff};
+    use crate::reports::Patch;
+    use collie::worktree::{DiffScope, ReportPatch};
     use std::sync::Arc;
 
     #[test]
@@ -71,16 +71,45 @@ mod tests {
             "fragment":"collie-review?pr=org/repo%2342&file=reviewed&line=20&also=companion",
             "show_all":false
         }"#).unwrap();
-        assert!(saved.clone().group("org/repo#43", &detail).is_none());
+        let pull = Patch::Pull("org/repo#42".into());
+        assert!(saved.clone().group(&Patch::Pull("org/repo#43".into()), &detail).is_none());
         let expanded = Bookmark { show_all: true, ..saved.clone() };
-        assert!(expanded.group("org/repo#42", &detail).unwrap().show_all);
-        let group = saved.group("org/repo#42", &detail).unwrap();
+        assert!(expanded.group(&pull, &detail).unwrap().show_all);
+        let group = saved.group(&pull, &detail).unwrap();
         assert_eq!(group.indices, [1, 2]);
         assert_eq!(group.file(1).unwrap().hunks.len(), 1);
         let Detail::Diff(diff) = &detail else { unreachable!() };
         assert_eq!(diff.files[1].lines[group.file(1).unwrap().first_line.unwrap()].new, Some(20));
         assert!(group.file(2).is_none());
         assert!(!group.show_all);
+    }
+
+    #[test]
+    fn saved_worktree_scope_requires_the_same_checkout_and_git_scope() {
+        let saved: Bookmark = serde_json::from_str(r#"{
+            "target":{"session":"session","block":"block"},
+            "id":"test-report",
+            "fragment":"collie-review?root=%2Fcheckout&scope=staged&file=reviewed&line=20&also=companion",
+            "show_all":false
+        }"#).unwrap();
+        let scope = DiffScope::ReportFiles {
+            paths: vec!["reviewed".into(), "companion".into()],
+            patch: ReportPatch::Staged,
+        };
+        let other_checkout = Patch::Worktree { root: "/other".into(), scope: scope.clone() };
+        let other_scope = Patch::Worktree {
+            root: "/checkout".into(),
+            scope: DiffScope::ReportFiles {
+                paths: vec!["reviewed".into(), "companion".into()],
+                patch: ReportPatch::Unstaged,
+            },
+        };
+        let expected = Patch::Worktree { root: "/checkout".into(), scope };
+        assert!(saved.clone().group(&other_checkout, &Detail::Overview).is_none());
+        assert!(saved.clone().group(&other_scope, &Detail::Overview).is_none());
+        let restored = saved.group(&expected, &Detail::Overview).unwrap();
+        assert_eq!(restored.paths, ["reviewed", "companion"]);
+        assert!(!restored.show_all);
     }
 }
 

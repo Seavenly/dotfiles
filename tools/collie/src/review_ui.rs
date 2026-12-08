@@ -1765,7 +1765,7 @@ impl State {
             && crate::command_ui::pulls::task_has_review(self, &saved.target, key)
         {
             let binding = crate::reports::Binding { target: saved.target.clone(), id: saved.id.clone() };
-            if let Some(group) = saved.group(key, &self.review.detail) {
+            if let Some(group) = saved.group(&crate::reports::Patch::Pull(key.to_owned()), &self.review.detail) {
                 self.review.report_origin = Some(binding);
                 self.review.report_files = Some(group);
                 self.review.report_selection_request = self.selection_request;
@@ -1972,7 +1972,40 @@ impl State {
         {
             return;
         }
-        self.reopen_git_patch(&bookmark.patch, target, Some(&bookmark.position), tx);
+        self.reopen_git_patch(&bookmark.patch, target.clone(), Some(&bookmark.position), tx);
+        #[cfg(collie_webview)]
+        if let Some(saved) = bookmark.report_scope.as_ref() {
+            self.restore_git_report_scope(bookmark, saved, &target, tx);
+        }
+    }
+
+    #[cfg(collie_webview)]
+    fn restore_git_report_scope(
+        &mut self,
+        bookmark: &GitBookmark,
+        saved: &report_scope::Bookmark,
+        target: &Target,
+        tx: &mut Tx,
+    ) {
+        self.clear_review_report();
+        if &saved.target != target || crate::reports::live_report_target(self, &saved.id) != Some(target) {
+            return;
+        }
+        let patch = crate::reports::Patch::Worktree {
+            root: bookmark.patch.root.clone(),
+            scope: bookmark.patch.scope.clone(),
+        };
+        if let Some(group) = saved.clone().group(&patch, &self.review.detail) {
+            self.review.report_origin = Some(crate::reports::Binding {
+                target: target.clone(),
+                id: saved.id.clone(),
+            });
+            self.review.report_files = Some(group);
+            self.review.report_selection_request = self.selection_request;
+            if matches!(self.review.detail, Detail::Diff(_)) {
+                bookmark.position.clone().restore(&mut self.review, tx);
+            }
+        }
     }
 
     fn reopen_git_patch(
@@ -2099,9 +2132,6 @@ impl State {
                     link.hunks,
                     &self.review.detail,
                 ));
-                if let Some(group) = &mut self.review.report_files {
-                    group.fragment = Some(fragment.to_owned());
-                }
                 self.focus_diff(anchor, tx);
             }
             crate::reports::Patch::Worktree { root, scope } => {
@@ -2121,6 +2151,9 @@ impl State {
                     &self.review.detail,
                 ));
             }
+        }
+        if let Some(group) = &mut self.review.report_files {
+            group.fragment = Some(fragment.to_owned());
         }
         #[cfg(collie_webview)]
         {

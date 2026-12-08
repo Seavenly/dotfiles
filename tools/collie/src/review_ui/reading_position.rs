@@ -160,6 +160,8 @@ pub(crate) struct GitBookmark {
     #[serde(flatten)]
     pub(super) patch: GitPatch,
     pub(super) position: Position,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) report_scope: Option<super::report_scope::Bookmark>,
 }
 
 impl GitBookmark {
@@ -167,6 +169,7 @@ impl GitBookmark {
         Some(Self {
             patch: GitPatch::capture(review)?,
             position: Position::capture(review)?,
+            report_scope: super::report_scope::Bookmark::capture(review),
         })
     }
 
