@@ -10748,7 +10748,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         rt.paste("Go to file");
         step(rt);
         tap(rt, "palette-command/review-go-file")?;
-        wait(rt, |s| crate::review_ui::files::open(s))?;
+        wait(rt, crate::review_ui::files::open)?;
         ensure!(
             rt.state.compact_review_pane == super::CompactPane::Detail
                 && rt.find("diff-file-query").is_some(),
