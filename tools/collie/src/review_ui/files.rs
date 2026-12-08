@@ -506,7 +506,7 @@ fn result(s: &State, selection: usize, choice: Choice, active: bool, height: f32
         }))
 }
 
-pub(crate) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, width, viewport_height]: [f32; 4]) -> Option<El> {
     let ReviewState {
         file_picker: Some(picker),
         detail: Detail::Diff(diff),
@@ -561,6 +561,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El>
         title
     };
     let touch = s.compact_layout;
+    let short = touch && viewport_height <= 200.0;
     let button_height: f32 = if touch || width < 520.0 { 44.0 } else { 28.0 };
     let result_height = if touch { 44.0 } else { 32.0 };
     let results = if let Some(paths) = missing_files {
@@ -584,7 +585,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El>
         col()
             .w_full()
             .px(8.0)
-            .py(4.0)
+            .py(if short { 2.0 } else { 4.0 })
             .gap(3.0)
             .growth(GrowthSpec::default())
             .virtual_rows(
@@ -644,7 +645,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El>
     );
     Some(
         form_overlay("diff-file-picker-layer", bounds)
-            .py(10.0)
+            .py(if short { 4.0 } else { 10.0 })
             .child(
                 col()
                     .key("diff-file-picker-dialog")
@@ -680,7 +681,13 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El>
                                     .min_w(44.0),
                             ),
                     )
-                    .children(search.map(|search| col().w_full().px(10.0).pb(8.0).child(search)))
+                    .children(search.map(|search| {
+                        col()
+                            .w_full()
+                            .px(10.0)
+                            .pb(if short { 2.0 } else { 8.0 })
+                            .child(search)
+                    }))
                     .child(divider())
                     .child(
                         col()
