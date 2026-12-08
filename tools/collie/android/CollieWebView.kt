@@ -122,6 +122,7 @@ internal class CollieWebView(
         shown = true
         anchor = url
         scope = Scope(url, prefix)
+        loading()
         val view = createWebView()
         // HQ's report response applies a default-deny CSP. Enabling the engine
         // here allows trusted evaluateJavascript calls for outline and comments.
@@ -134,8 +135,7 @@ internal class CollieWebView(
         clear()
         localDocument = document
         shown = true
-        status = "loading"
-        eventPage()
+        loading()
         val epoch = generation
         kotlin.concurrent.thread(isDaemon = true, name = "collie-html-file") {
             val html = when (document) {
@@ -274,6 +274,7 @@ internal class CollieWebView(
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                if (view !== web) return
                 closeDraftPort()
                 if (scope?.allows(Uri.parse(url)) != true) {
                     view.stopLoading()
@@ -284,13 +285,11 @@ internal class CollieWebView(
                 readyDocument = null
                 heldSelection = null
                 painted = false
-                status = "loading"
-                updateVisibility()
-                eventPage()
+                loading()
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                if (status == "loading" && scope?.allows(Uri.parse(url)) == true) {
+                if (view === web && status == "loading" && scope?.allows(Uri.parse(url)) == true) {
                     readyDocument = url.substringBefore('#')
                     status = "ready"
                     eventPage()
@@ -298,11 +297,11 @@ internal class CollieWebView(
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, cause: WebResourceError) {
-                if (request.isForMainFrame) error("failed")
+                if (view === web && request.isForMainFrame) error("failed")
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, error: WebResourceResponse) {
-                if (request.isForMainFrame) error(if (error.statusCode == 404) "missing" else "failed")
+                if (view === web && request.isForMainFrame) error(if (error.statusCode == 404) "missing" else "failed")
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -545,8 +544,13 @@ internal class CollieWebView(
             return
         }
         val current = web
-        if (current != null) current.reload()
-        else anchor?.let { open(it.toString(), scope?.report != null) }
+        val location = current?.url
+        if (current != null && location != null && scope?.allows(Uri.parse(location)) == true) {
+            loading()
+            current.reload()
+        } else {
+            anchor?.let { open(it.toString(), scope?.report != null) }
+        }
     }
 
     private fun discardWebView() {
@@ -608,6 +612,12 @@ internal class CollieWebView(
             event("shortcut", shortcut)
         }
         return true
+    }
+
+    private fun loading() {
+        status = "loading"
+        updateVisibility()
+        eventPage()
     }
 
     private fun error(message: String) {

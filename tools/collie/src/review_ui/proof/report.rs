@@ -2318,6 +2318,10 @@ fn prove_report_focus(
         step(rt);
         ensure!(shown && rt.state.html.in_review() && !crate::local_html::page_ready(&rt.state));
         ensure!(
+            rt.find("browser-loading").is_some(),
+            "A pending report should show its loading status above the Browser surface"
+        );
+        ensure!(
             !page_focus.exists(),
             "WebKit must wait for the page to load"
         );
@@ -2332,6 +2336,7 @@ fn prove_report_focus(
         }
         std::fs::remove_file(&loading)?;
         wait(rt, crate::local_html::page_ready)?;
+        ensure!(rt.find("browser-loading").is_none());
         if agent_takes_focus {
             step(rt);
             let mut stays_with_agent = false;

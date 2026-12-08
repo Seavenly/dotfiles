@@ -1425,12 +1425,13 @@ pub(super) fn view(s: &State) -> El {
         }) => Some("This report isn’t available for the current task."),
         _ => match view.status {
             Status::Empty if matches!(view.mode, Mode::Local) => Some("Choose a local HTML file."),
-            Status::Loading | Status::Empty => Some("Loading HTML…"),
+            Status::Loading | Status::Empty => None,
             Status::Missing => Some("The HTML document is unavailable."),
             Status::Failed => Some("Couldn’t load this HTML document."),
             Status::Ready => None,
         },
     };
+    let loading = issue.is_none() && matches!(view.status, Status::Loading | Status::Empty);
     let title = col()
         .min_w(108.0)
         .grow(1.0)
@@ -1443,7 +1444,11 @@ pub(super) fn view(s: &State) -> El {
                 .truncate()
                 .help_when_truncated(&heading),
         )
-        .children(updated.map(label));
+        .children(if loading {
+            Some(label("Loading page…").key("browser-loading").role("status"))
+        } else {
+            updated.map(label)
+        });
     let mut controls = row().min_w(0.0).flex_wrap().gap(5.0).items_center();
     if matches!(view.mode, Mode::Local) {
         controls = controls
