@@ -75,8 +75,9 @@ Collie's Browser. The command palette offers **Open last terminal link**
 for the focused terminal. Use **Copy link address** for file paths on Rex.
 Publish an HTML overview through HQ to read it on the phone. A copied
 `collie://report/…` link can open the published report from another Android app.
-Review links in a report open the focused patch. Use Android Back or tap
-**Report** in the patch header to return to the page in its original workspace.
+Review links in a report open the focused patch. Tap the current filename
+at the bottom of a compact patch to jump to another changed file. Use Android
+Back or tap **Report** to return from a report-linked patch to the report.
 From a report in Review, **Ctrl+P** opens the patch's file picker.
 **Find in patch** in the palette searches that patch. Select report text
 and choose **Comment in Collie** to draft a question for the linked agent.
@@ -115,9 +116,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.92 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.93 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`977fe177b6f9bcca72b51d8154e04871f060c35a763f95816457638a4fc79c28`.
+`9ed1cfe89c35381136126cb4980619f35d502bf8b1c070f2e3b1d5b1723724ed`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -173,6 +174,13 @@ HTML with Collie stopped and also timed out. Android logged several
 system-process timeouts during that run. Rendering, report-to-diff
 navigation, comments, and keyboard handoff during unfolding still
 need a physical-device check.
+
+The 0.2.93 renderer checks exercised the larger Sessions targets, direct
+file picking from the compact patch footer, and the Patch Options filter
+above the landscape keyboard. The terminal fixture confirmed that the Nav
+keys sent the exact PTY input while leaving the composer draft focused.
+The signed ARM64 build passed package, certificate, native-symbol, and
+alignment checks. Physical-device acceptance is pending.
 
 ### Checks on the foldable
 
