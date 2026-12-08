@@ -316,9 +316,12 @@ private fun verifyStartupTimeout() {
     val open = type.getDeclaredMethod("open", String::class.java, java.lang.Boolean.TYPE)
         .apply { isAccessible = true }
     val reload = type.getDeclaredMethod("reload").apply { isAccessible = true }
-    val address = "http://127.0.0.1:9011/reports/${"a".repeat(48)}/notes.html#appendix"
+    val visit = type.getDeclaredMethod("visit", String::class.java).apply { isAccessible = true }
+    val base = "http://127.0.0.1:9011/reports/${"a".repeat(48)}/"
+    val address = base + "notes.html#parser-%C3%A9"
     val advance = android.os.Handler::class.java.getMethod("advanceBy", java.lang.Long.TYPE)
-    open.invoke(surface, address, true)
+    open.invoke(surface, base + "index.html", true)
+    visit.invoke(surface, "notes.html#parser-%C3%A9")
     surface.setActivityStarted(false)
     advance.invoke(null, 60_000L)
     check(events.last().contains("status=loading")) { "Startup timed out while the Activity was stopped" }

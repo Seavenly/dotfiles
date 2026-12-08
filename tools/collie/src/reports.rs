@@ -17,6 +17,8 @@ use crate::State;
 pub(crate) struct Bookmark {
     pub(crate) target: Target,
     pub(crate) address: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) section: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -24,6 +26,8 @@ pub(super) struct PatchReturn {
     pub(super) workspace: PatchWorkspace,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) page: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) section: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -32,6 +36,27 @@ pub(super) enum PatchWorkspace {
     Command,
     Today,
     Review,
+}
+
+#[cfg(any(collie_webview, test))]
+pub(super) fn report_section(fragment: &str) -> Option<&str> {
+    let bytes = fragment.as_bytes();
+    if bytes.is_empty()
+        || bytes.len() > 1024
+        || !bytes.iter().enumerate().all(|(index, &byte)| match byte {
+            b'%' => bytes
+                .get(index + 1..index + 3)
+                .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit)),
+            _ => byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/?".contains(&byte),
+        })
+    {
+        return None;
+    }
+    let decoded = percent_decode_str(fragment).decode_utf8().ok()?;
+    (!decoded.starts_with("collie-review?")
+        && !decoded.starts_with("rune-review?")
+        && !decoded.chars().any(char::is_control))
+    .then_some(fragment)
 }
 
 pub(super) fn published<'a>(s: &'a State, target: &Target) -> Option<&'a Report> {
@@ -614,8 +639,24 @@ pub(super) fn open_patch_link(
 
 #[cfg(test)]
 mod tests {
-    use super::{Patch, PatchLink};
+    use super::{Patch, PatchLink, report_section};
     use collie::worktree::DiffScope;
+
+    #[test]
+    fn only_ordinary_report_heading_fragments_can_resume() {
+        assert_eq!(report_section("parser-%C3%A9"), Some("parser-%C3%A9"));
+        for rejected in [
+            "",
+            "heading%0D",
+            "heading%XZ",
+            "first#second",
+            "collie-review?file=example.rs",
+            "rune-review?file=example.rs",
+            "%63ollie-review%3Ffile=example.rs",
+        ] {
+            assert_eq!(report_section(rejected), None, "{rejected}");
+        }
+    }
 
     #[test]
     fn a_patch_link_preserves_encoded_paths_and_line_side() {

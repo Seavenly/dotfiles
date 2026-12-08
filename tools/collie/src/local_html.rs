@@ -592,10 +592,18 @@ fn report_page<'a>(binding: &Binding, url: &'a str) -> Option<&'a str> {
         .filter(|page| !page.is_empty())
 }
 
-pub(super) fn command_bookmark(s: &State) -> Option<(Target, String)> {
+fn bookmarked_section(url: Option<&str>) -> Option<&str> {
+    if cfg!(target_os = "android") {
+        url.and_then(|url| url.split_once('#'))
+            .and_then(|(_, fragment)| reports::report_section(fragment))
+    } else {
+        None
+    }
+}
+
+pub(super) fn command_bookmark(s: &State) -> Option<reports::Bookmark> {
     let bookmark = report_bookmark(s, Placement::Command)?;
-    (s.snapshot.selected.as_ref() == Some(&bookmark.target))
-        .then_some((bookmark.target, bookmark.address))
+    (s.snapshot.selected.as_ref() == Some(&bookmark.target)).then_some(bookmark)
 }
 
 pub(super) fn review_bookmark(s: &State) -> Option<reports::Bookmark> {
@@ -620,7 +628,10 @@ fn report_bookmark(s: &State, placement: Placement) -> Option<reports::Bookmark>
     let url = native::page_url();
     let page = url.as_deref().and_then(|url| report_page(binding, url));
     let link = ReportLink::for_document(&binding.id, page)?;
-    Some(reports::Bookmark { target: binding.target.clone(), address: link.address() })
+    let section = page.filter(|page| ReportLink::new(&binding.id, Some(page)).is_some())
+        .and_then(|_| bookmarked_section(url.as_deref()))
+        .map(str::to_owned);
+    Some(reports::Bookmark { target: binding.target.clone(), address: link.address(), section })
 }
 
 pub(super) fn waiting_for_command_bookmark(s: &State, target: &Target) -> bool {
@@ -633,7 +644,9 @@ pub(super) fn waiting_for_command_bookmark(s: &State, target: &Target) -> bool {
             || !s.attention_loaded)
 }
 
-pub(super) fn restore_command_bookmark(s: &mut State, target: &Target, address: &str, tx: &mut Tx) -> bool {
+pub(super) fn restore_command_bookmark(
+    s: &mut State, target: &Target, address: &str, section: Option<&str>, tx: &mut Tx,
+) -> bool {
     let Some(link) = ReportLink::parse(address) else {
         return false;
     };
@@ -644,9 +657,7 @@ pub(super) fn restore_command_bookmark(s: &mut State, target: &Target, address: 
     }
     let binding = Binding { target: target.clone(), id: link.id.to_owned() };
     show_bound_report(s, binding.clone(), Placement::Command);
-    if let Some(path) = link.page {
-        visit_linked_report_page(s, &binding, path);
-    }
+    revisit_report_location(s, &binding, link.page, section);
     focus_returned_report(s, tx);
     true
 }
@@ -968,9 +979,11 @@ pub(super) fn back_to_patch_source(s: &mut State, tx: &mut Tx) -> bool {
         None
     };
     let landing_page = landing_url.as_deref().and_then(|url| report_page(&binding, url));
-    let page = ReportLink::new(&binding.id, return_to.page.as_deref())
-        .and_then(|link| link.page)
-        .filter(|page| landing_page != Some(*page));
+    let page = return_to.page.as_deref();
+    let section = return_to.section.as_deref().and_then(reports::report_section);
+    let needs_navigation = page.is_some_and(|page| landing_page != Some(page))
+        || (cfg!(target_os = "android")
+            && section.is_some_and(|section| bookmarked_section(landing_url.as_deref()) != Some(section)));
     let opened = match return_to.workspace {
         PatchWorkspace::Review => s.toggle_review_report(tx),
         PatchWorkspace::Command | PatchWorkspace::Today => {
@@ -1000,16 +1013,30 @@ pub(super) fn back_to_patch_source(s: &mut State, tx: &mut Tx) -> bool {
         }
     };
     if opened
-        && let Some(page) = page
+        && needs_navigation
         && let Some(current) = s.html.task_binding().filter(|current| current.id == binding.id).cloned()
     {
-        visit_linked_report_page(s, &current, page);
+        revisit_report_location(s, &current, page, section);
     }
     opened
 }
 
 pub(crate) fn visit_linked_report_page(s: &mut State, binding: &Binding, path: &str) -> bool {
     s.html.task_binding() == Some(binding) && binding.current(s) && visit_report_page(s, path)
+}
+
+pub(super) fn revisit_report_location(
+    s: &mut State, binding: &Binding, page: Option<&str>, section: Option<&str>,
+) {
+    let Some(link) = ReportLink::new(&binding.id, page) else {
+        return;
+    };
+    if cfg!(target_os = "android") && let Some(section) = section.and_then(reports::report_section) {
+        let path = link.page.unwrap_or("index.html");
+        visit_linked_report_page(s, binding, &format!("{path}#{section}"));
+    } else if let Some(path) = link.page {
+        visit_linked_report_page(s, binding, path);
+    }
 }
 
 /// The report that drafts act on: the one in Review, or the one beside its terminal.
@@ -1490,16 +1517,20 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         } else {
             PatchWorkspace::Command
         };
-        let page = native::page_url()
+        let url = native::page_url();
+        let page = url
             .as_deref()
             .and_then(|url| report_page(&binding, url))
             .and_then(|page| ReportLink::new(&binding.id, Some(page)))
             .and_then(|link| link.page)
             .map(str::to_owned);
+        let section = page.as_ref()
+            .and_then(|_| bookmarked_section(url.as_deref()))
+            .map(str::to_owned);
         if let Err(error) = reports::open_patch_link(s, &binding, &link, tx) {
             s.html.link_error = Some(error);
         } else if s.retains_parked_report(&binding) {
-            s.html.set_patch_return(Some(PatchReturn { workspace, page }));
+            s.html.set_patch_return(Some(PatchReturn { workspace, page, section }));
         }
         return true;
     }

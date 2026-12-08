@@ -19,7 +19,12 @@ pub(super) use history::{previous_space, previous_view};
 #[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum WorkspaceResume {
-    CommandReport { target: Target, link: String },
+    CommandReport {
+        target: Target,
+        link: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        section: Option<String>,
+    },
     Today { day: Option<String>, terminal: bool },
     Review {
         pane: crate::review_ui::CompactPane,
@@ -34,8 +39,12 @@ impl WorkspaceResume {
         match Layout::shown(s) {
             Layout::Command => {
                 #[cfg(collie_webview)]
-                if let Some((target, link)) = crate::local_html::command_bookmark(s) {
-                    return Some(Self::CommandReport { target, link });
+                if let Some(bookmark) = crate::local_html::command_bookmark(s) {
+                    return Some(Self::CommandReport {
+                        target: bookmark.target,
+                        link: bookmark.address,
+                        section: bookmark.section,
+                    });
                 }
                 None
             }
@@ -56,8 +65,10 @@ impl WorkspaceResume {
     fn open(self, s: &mut State, tx: &mut Tx) -> bool {
         match self {
             #[cfg(collie_webview)]
-            Self::CommandReport { target, link } => {
-                return crate::local_html::restore_command_bookmark(s, &target, &link, tx);
+            Self::CommandReport { target, link, section } => {
+                return crate::local_html::restore_command_bookmark(
+                    s, &target, &link, section.as_deref(), tx,
+                );
             }
             Self::Today { day, terminal } if s.today.worker.is_some() => {
                 s.today.set_day(day);

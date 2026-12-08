@@ -69,7 +69,11 @@ mod tests {
             "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "fragment": "collie-review?pr=org/repo%2342&file=reviewed&line=20",
             "show_all": false,
-            "return_to": {"workspace": "command", "page": "appendix/route%20notes.html"}
+            "return_to": {
+                "workspace": "command",
+                "page": "appendix/route%20notes.html",
+                "section": "parser-%C3%A9"
+            }
         });
         let saved: Bookmark = serde_json::from_value(record.clone()).unwrap();
         assert_eq!(serde_json::to_value(saved).unwrap(), record);

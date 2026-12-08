@@ -1738,9 +1738,7 @@ impl State {
         {
             return false;
         }
-        if let Some(page) = link.page {
-            crate::local_html::visit_linked_report_page(self, &binding, page);
-        }
+        crate::local_html::revisit_report_location(self, &binding, link.page, bookmark.section.as_deref());
         true
     }
 
