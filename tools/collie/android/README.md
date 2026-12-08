@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.115 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.116 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`7ea9832a4f59e89b4887db8b69ab0403b83d0d2a5903f57849520cb1ca172545`.
+`4b9a3b9a344d081bcb88590d9621e905643b9b72977b74d466725c1b2f7f8ab9`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -356,6 +356,13 @@ Version 0.2.115 dismisses the visible Patch options one level at a time with
 Android Back. The compact workspace fixture checks that Back returns Compare
 to the top of the menu even when the patch has focus, then closes the menu
 with the selected line still in view.
+
+Version 0.2.116 gives the compact Review queue scope, search, and refresh
+controls full touch targets. In short landscape the filter shares a row with
+those controls, leaving room for results. The responsive fixture enters text
+through the IME, checks focus and the results area above a 180-point keyboard
+inset, and exercises Android Back after the keyboard hides. The compact Rex
+and HQ fixture also passed.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
