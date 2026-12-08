@@ -55,7 +55,7 @@ internal class CollieWebView(
     private var paintToken = 0L
     private var layout = intArrayOf(0, 0, 0, 0)
     private var status = "empty"
-    private var readyDocument: String? = null
+    private var committedDocument: String? = null
     private val handler = Handler(activity.mainLooper)
     private var loadAddress: Uri? = null
     private var loadTimeout: Runnable? = null
@@ -334,22 +334,18 @@ internal class CollieWebView(
                     return
                 }
                 generation++
-                readyDocument = null
                 clearSelection()
                 painted = false
                 // A callback can omit the requested fragment on a new document.
                 loading(address.takeUnless { scope?.publishedReport == true }, restart = false)
             }
 
+            override fun onPageCommitVisible(view: WebView, url: String) {
+                if (scope?.publishedReport == true) acceptPage(view, url, finished = false)
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
-                if (view === web && status == "loading" && matchesReportLoad(url) &&
-                    scope?.allows(Uri.parse(url)) == true
-                ) {
-                    cancelLoadTimeout()
-                    readyDocument = url.substringBefore('#')
-                    status = "ready"
-                    eventPage(url)
-                }
+                acceptPage(view, url, finished = true)
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, cause: WebResourceError) {
@@ -407,8 +403,8 @@ internal class CollieWebView(
 
     private fun reviewFragment(view: WebView, url: Uri): String? {
         val currentScope = scope ?: return null
-        val currentDocument = readyDocument ?: return null
-        if (view !== web || status != "ready" ||
+        val currentDocument = committedDocument ?: return null
+        if (view !== web || !showsDocument(currentDocument) ||
             currentScope.report?.startsWith("/reports/") != true ||
             !currentScope.allows(Uri.parse(currentDocument)) || !currentScope.allows(url)
         ) return null
@@ -547,7 +543,7 @@ internal class CollieWebView(
 
     private fun openDraftPort() {
         val page = web ?: return
-        val document = readyDocument ?: return
+        val document = committedDocument ?: return
         val target = scope ?: return
         if (draftPort != null || !target.allows(Uri.parse(document))) return
         val epoch = generation
@@ -561,7 +557,7 @@ internal class CollieWebView(
             ports[0].setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
                 override fun onMessage(port: WebMessagePort, message: WebMessage) {
                     if (ports[0] !== draftPort || page !== web || epoch != generation ||
-                        document != readyDocument || status != "ready" || !shown || covered || !painted
+                        document != committedDocument || status != "ready" || !shown || covered || !painted
                     ) return
                     val data = message.data?.takeIf { it.length <= 4096 } ?: return
                     val mark = runCatching { JSONObject(data) }.getOrNull() ?: return
@@ -593,7 +589,7 @@ internal class CollieWebView(
         val history = view.copyBackForwardList()
         if (history.currentIndex <= 0) return
         val previous = history.getItemAtIndex(history.currentIndex - 1)?.url ?: return
-        if (previous.substringBefore('#') != readyDocument) loading(Uri.parse(previous))
+        if (!showsDocument(previous)) loading(Uri.parse(previous))
         view.goBack()
     }
 
@@ -688,7 +684,7 @@ internal class CollieWebView(
     private fun resetRenderer() {
         discardWebView()
         generation++
-        readyDocument = null
+        committedDocument = null
         clearSelection()
         painted = false
         clearFind()
@@ -716,7 +712,7 @@ internal class CollieWebView(
         shown = false
         // Rune owns the overlay, so a replacement page stays covered until Rune closes it.
         status = "empty"
-        readyDocument = null
+        committedDocument = null
         loadAddress = null
         retryReportOnStart = false
         clearSelection()
@@ -770,6 +766,7 @@ internal class CollieWebView(
         if (address != null) loadAddress = address
         if (restart) cancelLoadTimeout()
         retryReportOnStart = false
+        committedDocument = null
         status = "loading"
         armLoadTimeout()
         clearFind()
@@ -780,7 +777,7 @@ internal class CollieWebView(
     private fun armLoadTimeout() {
         // A load can complete while stopped. Only an unfinished page gets a new
         // timeout when the Activity becomes visible again.
-        if (!activityStarted || status != "loading" || loadTimeout != null) return
+        if (!activityStarted || status != "loading" || committedDocument != null || loadTimeout != null) return
         val timeout = Runnable {
             resetRenderer()
             error("timeout")
@@ -808,7 +805,22 @@ internal class CollieWebView(
             loadAddress?.toString()?.substringBefore('#') == url.substringBefore('#')
 
     private fun showsDocument(url: String): Boolean =
-        status == "ready" && readyDocument == url.substringBefore('#')
+        (status == "loading" || status == "ready") && committedDocument == url.substringBefore('#')
+
+    private fun acceptPage(view: WebView, url: String, finished: Boolean) {
+        if (view !== web || status != "loading" ||
+            !matchesReportLoad(url) || scope?.allows(Uri.parse(url)) != true
+        ) return
+        val document = url.substringBefore('#')
+        val address = view.url?.takeIf { showsDocument(url) && it.substringBefore('#') == document }
+            ?: loadAddress?.toString()?.takeIf { scope?.publishedReport == true && '#' !in url }
+            ?: url
+        cancelLoadTimeout()
+        committedDocument = document
+        // The readable report and its links can stay while assets load. DOM commands still wait for completion.
+        if (finished) status = "ready"
+        eventPage(address)
+    }
 
     private fun error(message: String, retryOnStart: Boolean = false) {
         cancelLoadTimeout()

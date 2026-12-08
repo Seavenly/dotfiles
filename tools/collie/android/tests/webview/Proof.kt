@@ -94,6 +94,8 @@ fun main() {
     val reportHandler = handlerType.getDeclaredConstructor(type).apply { isAccessible = true }.newInstance(restored)
     val pageStarted = handlerType.getMethod("onPageStarted", WebView::class.java, String::class.java, android.graphics.Bitmap::class.java)
         .apply { isAccessible = true }
+    val pageCommitted = handlerType.getMethod("onPageCommitVisible", WebView::class.java, String::class.java)
+        .apply { isAccessible = true }
     val pageFinished = handlerType.getMethod("onPageFinished", WebView::class.java, String::class.java)
         .apply { isAccessible = true }
     load.invoke(restored, original, true)
@@ -104,15 +106,27 @@ fun main() {
     check(field("status").get(restored) == "loading") { "The overview completed the subpage's load early" }
     httpError.invoke(reportHandler, reportPage, request(original), gone)
     check(field("status").get(restored) == "loading") { "An old overview error hid the restored subpage" }
+    pageCommitted.invoke(reportHandler, reportPage, original.toString())
+    check(field("status").get(restored) == "loading") { "An old overview made the restored subpage ready" }
     pageStarted.invoke(reportHandler, reportPage, fetched.toString(), null)
     check((field("loadAddress").get(restored) as Uri).toString() == address.toString()) { "The callback removed the requested fragment" }
+    pageCommitted.invoke(reportHandler, reportPage, fetched.toString())
+    check(field("loadTimeout").get(restored) == null) { "The watchdog can still destroy the committed report" }
+    check(field("status").get(restored) == "loading") { "Report DOM actions started before the page finished" }
+    check(messages.last().contains("url=$address")) { "The commit lost the requested report fragment" }
+    setStarted.invoke(restored, false)
+    setStarted.invoke(restored, true)
+    check(field("loadTimeout").get(restored) == null) { "Resuming restarted the watchdog on a committed page" }
+    val fragment = "collie-review?file=src%2Fa%20small%20b.txt&line=3"
+    val patch = Uri.parse("$fetched#$fragment")
+    field("shown").set(restored, true)
+    check(navigate.invoke(reportHandler, reportPage, request(patch)) == true)
+    check(messages.last().endsWith("data=$fragment}")) { "The visible report link waited for its remaining assets" }
     pageFinished.invoke(reportHandler, reportPage, address.toString())
     check(field("status").get(restored) == "ready")
     check(messages.last().contains("url=$address")) { "The bridge published the previous page's URL: ${messages.last()}" }
     httpError.invoke(reportHandler, reportPage, request(original), gone)
     check(field("status").get(restored) == "ready") { "A stale error changed a ready report" }
-    val fragment = "collie-review?file=src%2Fa%20small%20b.txt&line=3"
-    val patch = Uri.parse("$fetched#$fragment")
     val visitHistory = handlerType.getMethod("doUpdateVisitedHistory", WebView::class.java, String::class.java, java.lang.Boolean.TYPE)
         .apply { isAccessible = true }
     val script = reportPage.javaClass.getMethod("getLastScript")
@@ -142,9 +156,13 @@ fun main() {
     val link = Uri.parse(address.toString().substringBefore("notes.html") + "details.html")
     check(navigate.invoke(reportHandler, reportPage, request(link)) == false)
     check((field("loadAddress").get(restored) as Uri).toString() == link.toString()) { "A normal report link did not start a new load" }
+    pageCommitted.invoke(reportHandler, reportPage, link.toString())
+    check(field("loadTimeout").get(restored) == null)
     httpError.invoke(reportHandler, reportPage, request(link), gone)
     check(field("status").get(restored) == "missing") { "The current page's error was ignored" }
-    println("PASS report callbacks belong to the requested page through a startup race and subsequent navigation")
+    pageCommitted.invoke(reportHandler, reportPage, link.toString())
+    check(field("status").get(restored) == "missing") { "The missing report's error document became ready" }
+    println("PASS committed reports keep working links before assets finish and preserve their exact page and errors")
 
     check(run(false, true, fetched, true) == 1 to "loading") { "An interrupted background report did not retry on return" }
     check(run(false, true, fetched, true, previous = original) == 1 to "loading")
