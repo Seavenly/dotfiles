@@ -10489,6 +10489,49 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         screenshot(rt, &dir.join("review-phone-diff.png"))?;
         ensure!(rt.find("diff-options").is_some());
         ensure!(rt.find("review-list").is_none());
+        tap(rt, "diff-options")?;
+        let (options, _) = rt
+            .presented("diff-option-controls")
+            .context("Patch options on the phone")?;
+        let (detail, _) = rt.presented("review-detail").context("Review detail")?;
+        screenshot(rt, &dir.join("review-phone-patch-options.png"))?;
+        ensure!(
+            options[2] >= 300.0
+                && options[0] >= detail[0]
+                && options[0] + options[2] <= detail[0] + detail[2],
+            "Use the phone's patch pane for options. Options {options:?}; detail {detail:?}"
+        );
+        for key in ["diff-options", "patch-options-filter", "diff-file-picker"] {
+            let (bounds, _) = rt.presented(key).with_context(|| format!("Touch target {key}"))?;
+            ensure!(bounds[3] >= 44.0, "Touch target {key} is only {bounds:?}");
+        }
+        tap(rt, "patch-options-filter")?;
+        rt.set_viewport((680.0, 390.0), 1.0);
+        rt.set_keyboard_inset(130.0);
+        step(rt);
+        rt.ime(rune::Ime::Commit("Wrap lines".into()));
+        step(rt);
+        screenshot(rt, &dir.join("review-landscape-patch-options-keyboard.png"))?;
+        crate::proof::visible_controls(rt, &["patch-options-query", "patch-options-result/diff-wrap"])?;
+        let (options, _) = rt
+            .presented("diff-option-controls")
+            .context("Patch options above the keyboard")?;
+        let (detail, _) = rt.presented("review-detail").context("Landscape Review detail")?;
+        ensure!(
+            options[0] >= detail[0] && options[1] + options[3] <= 260.5,
+            "Patch options overlap the pane switcher or keyboard: {options:?}, detail {detail:?}"
+        );
+        let wrapped = rt.state.review.display.wrap_lines;
+        rt.key(Key::Enter.into());
+        step(rt);
+        ensure!(rt.state.review.display.wrap_lines != wrapped);
+        rt.key(Key::Enter.into());
+        step(rt);
+        ensure!(rt.state.review.display.wrap_lines == wrapped);
+        rt.set_keyboard_inset(0.0);
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        tap(rt, "diff-options")?;
         wait(rt, |s| s.review_agent_route().is_some())?;
         let composer_draft = "A separate unsent draft";
         let route = rt

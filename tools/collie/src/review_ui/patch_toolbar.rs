@@ -154,7 +154,13 @@ pub(crate) fn find_in_patch(s: &mut State, tx: &mut Tx) {
 pub(super) fn view(s: &State) -> El {
     let r = &s.review;
     let options = r.patch_options_open;
-    let height = if r.compact_patch { 24.0 } else { 28.0 };
+    let height = if s.compact_layout {
+        TOUCH_ROW_HEIGHT
+    } else if r.compact_patch {
+        24.0
+    } else {
+        28.0
+    };
     let caption = if r.compact_patch {
         "Options"
     } else {
@@ -790,6 +796,7 @@ fn menu(s: &State) -> Menu {
     }
 }
 
+const TOUCH_ROW_HEIGHT: f32 = 44.0;
 const MENU: &str = "diff-option-controls";
 const BACK: &str = "patch-options-back";
 
@@ -804,14 +811,14 @@ fn leave_group(s: &mut State, tx: &mut Tx) {
     }
 }
 
-fn group_trigger(group: Group) -> El {
+fn group_trigger(group: Group, row_height: f32) -> El {
     menu_item(group.key(), group.title(), false, move |s, tx| {
         s.review.patch_options_group = Some(group);
         tx.scroll_to_y(MENU, 0.0);
         tx.focus_when_shown(BACK, tx.by_keys());
     })
     .press_on_return()
-    .h(24.0)
+    .h(row_height)
     .px(7.0)
     .gap(5.0)
     .child(
@@ -822,7 +829,7 @@ fn group_trigger(group: Group) -> El {
     )
 }
 
-fn menu_body(menu: &Menu, group: Option<Group>) -> El {
+fn menu_body(menu: &Menu, group: Option<Group>, row_height: f32) -> El {
     let header = row()
         .w_full()
         .items_center()
@@ -832,32 +839,45 @@ fn menu_body(menu: &Menu, group: Option<Group>) -> El {
                 .label(format!("Back from {}", group.title()))
                 .shortcut_hint("Escape")
                 .press_on_return()
-                .h(24.0)
+                .h(row_height)
         }))
         .child(rune::el().grow(1.0))
-        .child(filter::trigger());
+        .child(filter::trigger(row_height));
     if let Some(group) = group {
         return col()
             .w_full()
             .gap(5.0)
             .child(header)
             .child(divider())
-            .children(menu.primary_actions(group).map(Control::view))
-            .children(menu.sections(group)[1].map(Section::view));
+            .children(
+                menu.primary_actions(group)
+                    .map(|control| control.view(row_height)),
+            )
+            .children(menu.sections(group)[1].map(|section| section.view(row_height)));
     }
     col()
         .w_full()
         .gap(4.0)
         .child(header)
-        .children(menu.navigation.controls.iter().take(2).map(Control::view))
+        .children(
+            menu.navigation
+                .controls
+                .iter()
+                .take(2)
+                .map(|control| control.view(row_height)),
+        )
         .child(divider())
         .children(
             Group::ALL
                 .into_iter()
                 .filter(|&group| menu.group_actions(group).next().is_some())
-                .map(group_trigger),
+                .map(|group| group_trigger(group, row_height)),
         )
-        .children(menu.refresh.as_ref().map(Control::view))
+        .children(
+            menu.refresh
+                .as_ref()
+                .map(|control| control.view(row_height)),
+        )
 }
 
 pub(crate) fn popover(s: &State) -> Option<El> {
@@ -871,22 +891,18 @@ pub(crate) fn popover(s: &State) -> Option<El> {
     {
         return None;
     }
-    let preferred: f32 = 312.0;
-    let width = r.queue_size.viewport().map_or(preferred, |viewport| {
-        let queue = if r.queue_visible() {
-            sizing::width(s) + f32::from(crate::pane_resize::DIVIDER_THICKNESS)
-        } else {
-            0.0
-        };
-        preferred.min((f32::from(viewport) - queue - 12.0).max(0.0))
-    });
-    let height = r.companion_size.viewport().map_or(285.0, |viewport| {
-        (f32::from(viewport) - 12.0).clamp(150.0, 285.0)
-    });
+    let (row_height, height) = if s.compact_layout {
+        (TOUCH_ROW_HEIGHT, 440.0)
+    } else {
+        let height = r.companion_size.viewport().map_or(285.0, |viewport| {
+            (f32::from(viewport) - 12.0).clamp(150.0, 285.0)
+        });
+        (24.0, height)
+    };
     let menu = menu(s);
     let body = r.patch_options_filter.as_ref().map_or_else(
-        || menu_body(&menu, r.patch_options_group),
-        |search| filter::view(search, &menu, height),
+        || menu_body(&menu, r.patch_options_group, row_height),
+        |search| filter::view(search, &menu, height, row_height),
     );
     Some(
         col()
@@ -898,9 +914,10 @@ pub(crate) fn popover(s: &State) -> Option<El> {
             })
             .focus_group()
             .label("Patch options")
-            .anchored(OPTIONS, Side::Bottom, Align::End, 5.0)
+            .anchored_fit(OPTIONS, Side::Bottom, Align::End, 5.0)
+            .anchored_in("review-detail")
             .focus_return(options_origin(r))
-            .w(width)
+            .w(312.0)
             .max_h(height)
             .min_w(0.0)
             .padding(8.0)
