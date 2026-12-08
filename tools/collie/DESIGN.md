@@ -48,6 +48,11 @@ wide windows. Keep the input composer above the on-screen keyboard and the
 underlying terminal out of the focus order while a drawer is open. A separating
 hinge keeps the active workspace in one contiguous display area.
 
+Use at least 44 logical points for compact workspace tabs, drawer controls,
+patch and file-picker actions, and terminal keys. Keep the quiet colors and
+type of the desktop controls. Fit menus to their pane and let the choices
+scroll when the keyboard takes space.
+
 Put the close control beside the drawer on the dimmed area. Give it a full touch target and an accessible name so the drawer can start with its own content.
 
 Android Back closes an open menu or filter first. It then closes the drawer and restores its launcher, or returns from the Review queue to Command.

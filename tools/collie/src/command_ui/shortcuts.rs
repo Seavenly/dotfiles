@@ -806,11 +806,13 @@ fn open_theme(s: &mut State, tx: &mut Tx) {
     let current = s.command.interface_theme();
     if let Some(dialog) = &mut s.command.shortcuts {
         dialog.theme_open = true;
-        tx.focus_when_shown(theme_option(current), tx.by_keys());
+        let option = theme_option(current);
+        tx.focus_when_shown(&option, tx.by_keys());
+        tx.scroll_into_view_in(THEME_MENU, option);
     }
 }
 
-fn theme_control(s: &State, open: bool) -> El {
+fn theme_control(s: &State, open: bool, touch: bool) -> El {
     let current = s.command.interface_theme();
     chrome_button(
         THEME,
@@ -826,11 +828,19 @@ fn theme_control(s: &State, open: bool) -> El {
     .controls(THEME_MENU)
     .expanded(open)
     .press_on_return()
+    .h(if touch { 44.0 } else { 28.0 })
 }
 
-fn theme_menu(current: theme::Theme) -> El {
-    anchored_menu(THEME_MENU, "Interface theme", THEME)
-        .anchored_in("shortcuts-dialog")
+fn theme_menu(current: theme::Theme, touch: bool) -> El {
+    let menu = anchored_menu(THEME_MENU, "Interface theme", THEME);
+    let menu = if touch {
+        menu.anchored_fit(THEME, rune::Side::Bottom, rune::Align::End, 4.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec { stick_bottom: false })
+    } else {
+        menu
+    };
+    menu.anchored_in("shortcuts-dialog")
         .modal_tx(true, close_theme)
         .w(196.0)
         .children(theme::Theme::ALL.map(|theme| {
@@ -845,6 +855,7 @@ fn theme_menu(current: theme::Theme) -> El {
                 },
             )
             .role("menuitemradio")
+            .h(if touch { 44.0 } else { 28.0 })
             .checked(selected)
             .focus_selected(selected)
             .press_on_return()
@@ -859,7 +870,7 @@ fn theme_menu(current: theme::Theme) -> El {
         }))
 }
 
-fn settings(s: &State, dialog: &Dialog) -> El {
+fn settings(s: &State, dialog: &Dialog, touch: bool) -> El {
     let switches = row()
         .gap(6.0)
         .items_center()
@@ -888,7 +899,7 @@ fn settings(s: &State, dialog: &Dialog) -> El {
                 .items_center()
                 .flex_wrap()
                 .child(super::ui_scale::controls(s))
-                .child(theme_control(s, dialog.theme_open)),
+                .child(theme_control(s, dialog.theme_open, touch)),
         )
         .child(switches)
         .key("shortcut-settings-controls")
@@ -900,8 +911,9 @@ fn settings(s: &State, dialog: &Dialog) -> El {
         .py(6.0)
 }
 
-pub(crate) fn view(s: &State, bounds @ [_, _, _, height]: [f32; 4]) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
     let dialog = s.command.shortcuts.as_ref()?;
+    let touch = cfg!(target_os = "android") || (s.compact_layout && (width < 430.0 || height <= 340.0));
     let query = normalized(&dialog.query.text);
     let chord = dialog.query.text.contains('+')
         || query
@@ -1015,7 +1027,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, _, height]: [f32; 4]) -> Option<El
                         .settings_open
                         .then(|| [
                             divider(),
-                            settings(s, dialog).shrink().min_h(0.0).scroll(ScrollSpec::default()),
+                            settings(s, dialog, touch).shrink().min_h(0.0).scroll(ScrollSpec::default()),
                         ])
                         .into_iter()
                         .flatten(),
@@ -1038,7 +1050,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, _, height]: [f32; 4]) -> Option<El
                 .children(
                     dialog
                         .theme_open
-                        .then(|| theme_menu(s.command.interface_theme())),
+                        .then(|| theme_menu(s.command.interface_theme(), touch)),
                 ),
         ),
     )

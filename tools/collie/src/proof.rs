@@ -1874,6 +1874,27 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     within_active_pane(rt, "shortcuts-dialog", 300.0)?;
     visible_controls(rt, &["shortcut-filter", "close-shortcuts", "shortcut-settings"])?;
     capture(rt, &dir.join("shortcuts-fold-keyboard.png"))?;
+    let saved_theme = rt.state.command.interface_theme();
+    return_on(rt, "shortcut-theme")?;
+    within_active_pane(rt, "shortcut-theme-menu", 300.0)?;
+    let (bounds, _) = rt.presented("shortcut-theme/moon").context("Current theme choice")?;
+    ensure!(bounds[3] >= 44.0, "Theme choices need full touch targets, got {bounds:?}");
+    rt.update(|_, tx| tx.scroll_to_bottom("shortcut-theme-menu"));
+    step(rt);
+    visible_controls(rt, &["shortcut-theme/kanagawa"])?;
+    capture(rt, &dir.join("shortcuts-fold-theme-menu.png"))?;
+    tap(rt, "shortcut-theme/kanagawa")?;
+    ensure!(
+        rt.state.command.interface_theme() == crate::theme::Theme::Kanagawa
+            && rt.find("shortcut-theme-menu").is_none()
+            && focused(rt, "shortcut-theme"),
+        "Selecting a theme in a short window should return focus to its control"
+    );
+    return_on(rt, "shortcut-theme")?;
+    let saved_theme_key = format!("shortcut-theme/{}", saved_theme.key());
+    rt.update(|_, tx| tx.scroll_into_view_in("shortcut-theme-menu", &saved_theme_key));
+    step(rt);
+    tap(rt, &saved_theme_key)?;
     tap(rt, "close-shortcuts")?;
     rt.update(|s, _| s.last_hq_read = Some(0));
     step(rt);
