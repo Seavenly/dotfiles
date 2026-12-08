@@ -1568,6 +1568,39 @@ fn terminal_drafts(
     }
 }
 
+pub(crate) fn terminal_composer_field(
+    key: &str,
+    placeholder: &str,
+    draft: &rune::TextEdit,
+    edit: impl for<'a> Fn(&'a mut State) -> &'a mut rune::TextEdit + 'static,
+    submit: impl Fn(&mut State, &mut Tx) + 'static,
+) -> El {
+    text_input(draft, font(15.0, 450.0))
+        .key(key)
+        .label(placeholder)
+        .placeholder(placeholder, color(theme::MUTED))
+        .single_line()
+        .grow(1.0)
+        .min_w(0.0)
+        .h(42.0)
+        .px(10.0)
+        .radius(6.0)
+        .fill(color(theme::FIELD))
+        .color(color(theme::TEXT))
+        .on_edit(edit)
+        .on_submit(submit)
+}
+
+pub(crate) fn terminal_composer_row(key: &str) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .h(50.0)
+        .gap(6.0)
+        .px(6.0)
+        .items_center()
+}
+
 pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
     use crate::{command_ui::navigation, terminal};
 
@@ -1638,32 +1671,19 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
             .min_w(0.0)
             .truncate()
     } else {
-        text_input(draft, font(15.0, 450.0))
-            .key("compact-terminal-input")
-            .label("Terminal input")
-            .placeholder("Terminal input", color(theme::MUTED))
-            .single_line()
-            .grow(1.0)
-            .min_w(0.0)
-            .h(42.0)
-            .px(10.0)
-            .radius(6.0)
-            .fill(color(theme::FIELD))
-            .color(color(theme::TEXT))
-            .on_edit(move |s: &mut State| {
+        terminal_composer_field(
+            "compact-terminal-input",
+            "Terminal input",
+            draft,
+            move |s| {
                 terminal_drafts(s, review)
                     .entry(input_target.clone())
                     .or_default()
-            })
-            .on_submit(submit.clone())
+            },
+            submit.clone(),
+        )
     };
-    let input = row()
-        .key("compact-composer")
-        .w_full()
-        .h(50.0)
-        .gap(6.0)
-        .px(6.0)
-        .items_center()
+    let input = terminal_composer_row("compact-composer")
         .child(entry)
         .child(
             button("compact-terminal-keys", "Keys", |s, _| {

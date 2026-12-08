@@ -28,6 +28,7 @@ mod scrollbar;
 pub(crate) mod search;
 pub(crate) mod selection;
 use grid_rows::RowCache;
+pub(crate) use routes::ReviewVisit;
 use routes::Surface;
 pub(crate) use selection::{CopyRequest, DragVisit, poll_copy};
 use selection::{command_drag as selection_drag, copy_command as copy_selection};
@@ -1082,12 +1083,26 @@ pub fn review_agent(s: &State, frame: &TerminalFrame) -> El {
         .children(search::preview_bar(s, ReviewTerminal::Agent))
 }
 
-pub(crate) fn tuicr_touch_key(s: &mut State, target: &Target, key: Key, tx: &mut Tx) {
-    if s.review_tuicr_visit_ref()
-        .is_some_and(|(current, _)| current == target)
-    {
+pub(crate) fn tuicr_touch_visit(s: &State, target: &Target) -> Option<ReviewVisit> {
+    let (active, _) = s.review_tuicr_visit_ref()?;
+    if active != target {
+        return None;
+    }
+    ReviewVisit::capture(s, ReviewTerminal::Tuicr)
+}
+
+pub(crate) fn tuicr_touch_current(s: &State, visit: &ReviewVisit) -> bool {
+    visit.current(s) && routes::visible_target(s, Surface::Review(ReviewTerminal::Tuicr)).is_some()
+}
+
+pub(crate) fn tuicr_touch_key(s: &mut State, visit: &ReviewVisit, key: Key, tx: &mut Tx) {
+    if tuicr_touch_current(s, visit) {
         forward_review_key(s, &key.into(), tx, ReviewTerminal::Tuicr);
     }
+}
+
+pub(crate) fn paste_tuicr_text(s: &mut State, visit: &ReviewVisit, text: &str) -> bool {
+    !text.is_empty() && tuicr_touch_current(s, visit) && visit.input(s, paste_event(text).into())
 }
 
 fn forward_review_key(

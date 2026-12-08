@@ -50,6 +50,8 @@ hinge keeps the active workspace in one contiguous display area.
 
 Cycle panes from the surface that owns the focused control. Terminal Find and its match buttons belong to the terminal being searched, including the linked agent and independent tuicr panes. A pane shortcut closes an open terminal Actions menu. Keep the Find query available after focus moves.
 
+On touch layouts, keep tuicr’s navigation keys visible while its composer is open. Paste inserts the draft into the current tuicr editor or prompt. Keep Return directly available as a separate key.
+
 Follow the program's VT cursor settings. Blink only the focused live cursor in the active window. Keep the caret's IME position available during the hidden phase and leave passive terminal previews steady.
 
 In a compact Command inspector, keep the branch visible while Git Find uses the toolbar's space for matches. Arrow keys browse visible files even when the field is empty. Return opens the selected change, and Back restores the search and selected file. Show an expanded approval's actions below the request and keep adjacent requests still under hover and focus.

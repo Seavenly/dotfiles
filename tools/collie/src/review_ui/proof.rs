@@ -4702,6 +4702,9 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     if mode == "patch-scroll" {
         return prove_patch_scroll(rt, dir);
     }
+    if mode == "tuicr-touch" {
+        return prove_tuicr_touch(rt, dir);
+    }
     if mode == "clipboard-image" {
         return prove_review_clipboard_image(rt, dir);
     }
@@ -6237,6 +6240,76 @@ fn prove_patch_scroll(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(
         questions_shown(&rt.state) != shown,
         "A fresh press should still toggle the question panel"
+    );
+    Ok(())
+}
+
+fn prove_tuicr_touch(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    tap(rt, "show-review")?;
+    wait(rt, |s| !s.review.feed().pulls.is_empty())?;
+    select_scope(rt, "review-filter/team")?;
+    tap(rt, TEAM)?;
+    tap_review_tool(rt, "review-tuicr")?;
+    wait(rt, |s| {
+        preview_contains(&s.snapshot.review.tuicr, "TUICR_TOUCH_READY")
+    })?;
+    let command = rt.state.snapshot.selected.clone();
+    let target = rt.state.review_tuicr_target().context("Ready tuicr")?;
+    let trace = Path::new(&std::env::var("REVIEW_FIXTURE")?).join("tuicr-touch-bytes-1");
+    let bytes = || std::fs::read(&trace).unwrap_or_default();
+
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    tap(rt, "compact-review-detail")?;
+    let touch = |rt: &mut Runtime<State>, key: &str, time: f64| -> Result<()> {
+        let (x, y) = rt
+            .find(key)
+            .with_context(|| format!("Touch control {key}"))?;
+        rt.touch(91, rune::TouchPhase::Started, x, y, time);
+        rt.touch(91, rune::TouchPhase::Ended, x, y, time + 0.02);
+        step(rt);
+        Ok(())
+    };
+    touch(rt, "tuicr-key/up", 0.0)?;
+    let up = b"\x1b[A";
+    wait(rt, |_| bytes() == up).context("Touch Up should go to tuicr")?;
+    touch(rt, "review-tuicr-compose", 0.1)?;
+    touch(rt, "review-tuicr-draft", 0.2)?;
+    rt.set_keyboard_inset(240.0);
+    step(rt);
+    rt.ime(rune::Ime::Commit("レビュー ".into()));
+    step(rt);
+    ensure!(
+        bytes() == up,
+        "Composing should leave text on the phone until Paste"
+    );
+    tap(rt, "compact-review-agent")?;
+    tap(rt, "compact-review-detail")?;
+    touch(rt, "review-tuicr-draft", 0.3)?;
+    rt.ime(rune::Ime::Preedit("続き".into(), None, Vec::new()));
+    step(rt);
+    crate::proof::visible_controls(
+        rt,
+        &[
+            "review-tuicr-draft",
+            "review-tuicr-paste",
+            "tuicr-key/enter",
+        ],
+    )?;
+    screenshot(rt, &dir.join("review-phone-tuicr-compose.png"))?;
+    touch(rt, "review-tuicr-paste", 0.4)?;
+    let mut expected = up.to_vec();
+    expected.extend_from_slice("レビュー 続き".as_bytes());
+    wait(rt, |_| bytes() == expected).context("Paste should send composed text with no Return")?;
+    touch(rt, "tuicr-key/enter", 0.5)?;
+    expected.push(b'\r');
+    wait(rt, |_| bytes() == expected).context("Only the dedicated Enter key should submit")?;
+    ensure!(
+        rt.state.snapshot.selected == command && rt.state.review_tuicr_target() == Some(target),
+        "Touch input must keep the Command and tuicr routes separate"
+    );
+    println!(
+        "PASS phone tuicr keeps its own draft, pastes composed text, and sends Return separately"
     );
     Ok(())
 }

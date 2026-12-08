@@ -5,12 +5,15 @@ use collie::{
     review::TuicrSource,
     worker::{Command, Connection, TerminalInput},
 };
-use rune::{El, Key, Tx, col, row};
+use rune::{El, Key, TextEdit, Tx, col, row};
 
 use super::{Detail, TUICR_INPUT, preview_card, terminal_content};
 use crate::{
     State, terminal, theme,
-    ui::{chrome_button, color, label, terminal_for},
+    ui::{
+        button, chrome_button, color, label, terminal_composer_field, terminal_composer_row,
+        terminal_for,
+    },
 };
 
 impl State {
@@ -203,19 +206,35 @@ pub(super) fn pane(s: &State, target: &Target) -> El {
     let terminal = terminal_content(preview.tuicr.as_ref(), target, |frame| {
         terminal::tuicr(s, frame)
     });
-    let touch_keys = terminal::selection::touch_bar(s, Some(terminal::ReviewTerminal::Tuicr))
-        .or_else(|| (s.compact_layout || cfg!(target_os = "android")).then(|| touch_keys(target)));
+    let touch_controls = terminal::selection::touch_bar(s, Some(terminal::ReviewTerminal::Tuicr))
+        .or_else(|| {
+            if !s.compact_layout && !cfg!(target_os = "android") {
+                return None;
+            }
+            let visit = terminal::tuicr_touch_visit(s, target)?;
+            let composing = s.review.tuicr_composer.as_ref() == Some(target);
+            Some(
+                col()
+                    .key(format!(
+                        "review-tuicr-touch/{}/{}",
+                        target.session, target.block
+                    ))
+                    .w_full()
+                    .child(touch_keys(target, &visit, composing))
+                    .children(composing.then(|| touch_composer(s, target, visit))),
+            )
+        });
     preview_card(
         "review-tuicr-preview",
         super::subhead("tuicr").color(color(theme::TEXT)),
         Some(theme::DONE),
         bar,
-        content.child(terminal).children(touch_keys),
+        content.child(terminal).children(touch_controls),
         false,
     )
 }
 
-fn touch_keys(target: &Target) -> El {
+fn touch_keys(target: &Target, visit: &terminal::ReviewVisit, composing: bool) -> El {
     let keys = [
         ("escape", "Esc", "Escape", Key::Escape),
         ("tab", "Tab", "Tab", Key::Tab),
@@ -232,14 +251,84 @@ fn touch_keys(target: &Target) -> El {
         .items_center()
         .gap(3.0)
         .children(keys.into_iter().map(|(id, caption, label, key)| {
-            let target = target.clone();
+            let visit = visit.clone();
             chrome_button(&format!("tuicr-key/{id}"), caption, false, move |s, tx| {
-                terminal::tuicr_touch_key(s, &target, key.clone(), tx);
+                terminal::tuicr_touch_key(s, &visit, key.clone(), tx);
             })
             .label(label)
+            .preserve_focus_on_press(true)
             .px(3.0)
             .h(44.0)
             .min_w(0.0)
             .grow(1.0)
         }))
+        .child({
+            let target = target.clone();
+            let visit = visit.clone();
+            chrome_button("review-tuicr-compose", "Aa", composing, move |s, tx| {
+                if !terminal::tuicr_touch_current(s, &visit) {
+                    return;
+                }
+                let open = s.review.tuicr_composer.as_ref() != Some(&target);
+                s.review.tuicr_composer = open.then(|| target.clone());
+                tx.focus_when_shown(
+                    if open {
+                        "review-tuicr-draft"
+                    } else {
+                        "review-tuicr-compose"
+                    },
+                    false,
+                );
+            })
+            .label("Compose text for tuicr")
+            .expanded(composing)
+            .px(3.0)
+            .h(44.0)
+            .min_w(0.0)
+            .grow(1.0)
+        })
+}
+
+fn touch_composer(s: &State, target: &Target, visit: terminal::ReviewVisit) -> El {
+    let empty = TextEdit::default();
+    let draft = s.compact_review_drafts.get(target).unwrap_or(&empty);
+    let owner = target.clone();
+    let input_target = target.clone();
+    let paste = move |s: &mut State, tx: &mut Tx| {
+        if s.review.tuicr_composer.as_ref() != Some(&owner) || s.review_overlay_open(tx) {
+            return;
+        }
+        let Some(text) = s
+            .compact_review_drafts
+            .get(&owner)
+            .map(|draft| draft.text.clone())
+        else {
+            return;
+        };
+        if terminal::paste_tuicr_text(s, &visit, &text) {
+            if let Some(draft) = s.compact_review_drafts.get_mut(&owner) {
+                draft.clear();
+            }
+            tx.focus_when_shown("review-tuicr-draft", false);
+        }
+    };
+    terminal_composer_row("review-tuicr-composer")
+        .child(terminal_composer_field(
+            "review-tuicr-draft",
+            "Text to paste",
+            draft,
+            move |s| {
+                s.compact_review_drafts
+                    .entry(input_target.clone())
+                    .or_default()
+            },
+            paste.clone(),
+        ))
+        .child(
+            button("review-tuicr-paste", "Paste", paste)
+                .press_on_return()
+                .preserve_focus_on_press(!draft.is_composing())
+                .disabled(draft.text.is_empty() && !draft.is_composing())
+                .h(44.0),
+        )
 }

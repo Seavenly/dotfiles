@@ -257,6 +257,14 @@ elif (len(sys.argv) == 4 and sys.argv[1] == "pr" and sys.argv[3] == "--no-update
         print("\\x1b[?25h\\x1b[5 q", end="", flush=True)
     if number == "1":
         print("\\x1b]8;;https://example.test/collie-review\\x07Review fixture link\\x1b]8;;\\x07", flush=True)
+    if (root / "tuicr-touch-input").exists():
+        import tty
+        tty.setraw(sys.stdin.fileno())
+        print("TUICR_TOUCH_READY\\r", flush=True)
+        with (root / f"tuicr-touch-bytes-{number}").open("wb", buffering=0) as received:
+            while data := os.read(sys.stdin.fileno(), 1024):
+                received.write(data)
+        sys.exit(0)
     if os.environ.get("COLLIE_TEST_REVIEW_ROUTE_PRESSURE") == "resize-tuicr":
         import tty
         tty.setraw(sys.stdin.fileno())
@@ -1126,6 +1134,12 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
                        env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="patch-scroll"))
+        return
+    if os.environ.get("COLLIE_TEST_REVIEW_TUICR_TOUCH"):
+        (root / "tuicr-touch-input").touch()
+        proof_env.pop("COLLIE_REVIEW_PROOF")
+        subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="tuicr-touch"))
         return
     if os.environ.get("COLLIE_TEST_REVIEW_SEARCH_COVERAGE"):
         (root / "limit-direct-search").touch()

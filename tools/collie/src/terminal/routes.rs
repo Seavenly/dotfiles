@@ -181,7 +181,7 @@ enum ReviewTarget {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct ReviewVisit {
+pub(crate) struct ReviewVisit {
     epoch: u64,
     target: ReviewTarget,
     focus: String,
