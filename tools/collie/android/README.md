@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.119 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.120 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`e1dccdbff339140670c368c9525451d2dc56ee0a21cbba6578fe15aea1b53759`.
+`ac999468d90dcd451a4be65b4270b6585dbf4b4c823bcfffe1106d1d7cf5723a`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -380,6 +380,11 @@ the exact offset when the report revision and display width match. The
 Browser fixture exercises the saved offset through an interrupted load,
 revision changes, and reflow. The 105 shared Rust tests passed, including
 preference compatibility with existing report bookmarks.
+
+Version 0.2.120 keeps Patch options and its Compare actions touch sized in
+the unfolded layout. The working-copy fixture opens Compare before unfolding,
+checks that the active menu and selected line survive the resize, and confirms
+the separate row of comparison actions remains available with a mouse on desktop.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
