@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.104 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.105 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`9aa317ca1181d0c33613c8667e48e8d907ab4928ffae754e8b95d7f0dd614e40`.
+`41cea8ab439780110293eb1c3b4a9357e83919a017ae9588f6372a1a9e0b5f76`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -263,6 +263,12 @@ to Android's posted notification after Android destroyed the Activity on the
 API 34 emulator. Collie stayed in Recents during the check. The app opened the
 report workspace from its deep link, but an Android launcher timeout covered
 the report during the native WebView interaction check.
+
+Version 0.2.105 consumes internal Review fragments without forwarding them
+while a Rune overlay is open. The Android Browser fixture verifies that an
+uncovered page forwards the exact encoded file and line and that a covered
+page clears the fragment without opening a patch. The shared report-to-diff
+fixture also passed its focused file, hunk, and agent checks.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
