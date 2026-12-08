@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.121 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.122 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`23db66f580854abec11710d3092fd0c7d79d3267d0854201f67394ab93ac2267`.
+`1ed040e4bfef15e3788dced5991930b80095db7b4805dd55499f6ad883907ca5`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -391,6 +391,12 @@ uses full touch targets for its results. Android Back closes an open patch
 search and keeps the highlighted line even if focus moved to the diff or
 was cleared. The working-copy, compact Review, and draft recovery fixtures
 passed.
+
+Version 0.2.122 gives the linked-agent picker and companion header actions
+full touch targets. Android Back dismisses the picker and keeps the active
+composer and draft in place. The linked-agent fixture verifies separate
+Claude and Codex drafts, a readable terminal above the landscape keyboard,
+and return to the exact companion in Command.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
