@@ -1016,7 +1016,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::command_ui::finder_view(s, content_bounds))
         .children(crate::command_ui::palette::view(s, content_bounds))
         .children(crate::command_ui::launch::view(s, content_bounds, touch_controls))
-        .children(crate::command_ui::repositories::view(s, content_bounds))
+        .children(crate::command_ui::repositories::view(s, content_bounds, touch_controls))
         .children(crate::review_ui::files::view(s, content_bounds, touch_controls))
         .children(crate::review_ui::drafts::view(s, content_bounds))
         .children(crate::command_ui::rename::view(s, content_bounds))
@@ -1299,6 +1299,10 @@ fn app(
 ) -> El {
     let landscape_header = touch_layout && width >= 540.0 && height <= 430.0;
     let short_landscape = landscape_header && height <= SHORT_WORKSPACE_HEIGHT;
+    let short_dialog = touch_layout && height < 220.0
+        && crate::command_ui::workspace_dialog_open(s);
+    let terminal_touch_entry = (cfg!(target_os = "android") || touch_layout) && !short_dialog;
+    let short_terminal = short_landscape || short_dialog;
     let compact_header = width
         < if cfg!(target_os = "macos") {
             1060.0
@@ -1426,9 +1430,9 @@ fn app(
                         session,
                         &model,
                         None,
-                        cfg!(target_os = "android") || touch_layout,
+                        terminal_touch_entry,
                         touch_controls,
-                        short_landscape,
+                        short_terminal,
                     ),
                     touch_layout,
                     touch_controls,
@@ -1479,9 +1483,9 @@ fn app(
         selected.map(|(session, _)| session),
         &model,
         cached.as_ref(),
-        cfg!(target_os = "android") || touch_layout,
+        terminal_touch_entry,
         touch_controls,
-        short_landscape,
+        short_terminal,
     );
     let sidebar = |width| {
         let view = if let Some(cached) = &cached {

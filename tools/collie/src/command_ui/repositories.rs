@@ -10,9 +10,7 @@ use collie::{
     repos,
     worker::{Command, Connection, ShellPlace},
 };
-use rune::{
-    El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input,
-};
+use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use super::{Catalog, CommandView, finder, inspector};
@@ -25,6 +23,7 @@ const INPUT: &str = "repo-picker-input";
 const RESULTS: &str = "repo-picker-results";
 const ROW_HEIGHT: f32 = 39.0;
 const ROW_GAP: f32 = 3.0;
+const TOUCH_TARGET: f32 = 44.0;
 
 #[derive(Default)]
 pub(super) struct Repositories {
@@ -551,7 +550,7 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
-fn candidate_row(s: &State, item: &Candidate, active: bool) -> El {
+fn candidate_row(s: &State, item: &Candidate, active: bool, touch: bool, row_height: f32) -> El {
     let pinned = s
         .command
         .preferences
@@ -572,7 +571,8 @@ fn candidate_row(s: &State, item: &Candidate, active: bool) -> El {
         item.name()
     ))
     .checked(pinned)
-    .h(25.0)
+    .h(if touch { TOUCH_TARGET } else { 25.0 })
+    .min_w(if touch { TOUCH_TARGET } else { 0.0 })
     .px(7.0);
     let detail = if item.target.is_some() {
         "Open space"
@@ -587,7 +587,7 @@ fn candidate_row(s: &State, item: &Candidate, active: bool) -> El {
         .role("button")
         .label(format!("{} · {}", item.name(), detail))
         .w_full()
-        .h(ROW_HEIGHT)
+        .h(row_height)
         .px(9.0)
         .gap(12.0)
         .items_center()
@@ -625,13 +625,15 @@ fn candidate_row(s: &State, item: &Candidate, active: bool) -> El {
         }))
 }
 
-pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<El> {
     let repos = &s.command.repositories;
     let dialog = repos.dialog.as_ref()?;
     let results: Rc<[Candidate]> = candidates(s, &dialog.query.text).into();
     let active = active(dialog, &results);
     let active_key = results.get(active).map(Candidate::key);
     let count = results.len();
+    let row_height = if touch { TOUCH_TARGET } else { ROW_HEIGHT };
+    let inset = if touch && height < 200.0 { 6.0 } else { 12.0 };
     let rows = if count == 0 {
         row()
             .h(46.0)
@@ -653,39 +655,36 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
             .growth(GrowthSpec::default())
             .virtual_rows(
                 count,
-                ROW_HEIGHT,
+                row_height,
                 move |_: &State, index| keys[index].key().into(),
-                move |s: &State, index| candidate_row(s, &results[index], index == active),
+                move |s: &State, index| {
+                    candidate_row(s, &results[index], index == active, touch, row_height)
+                },
             )
             .virtual_overscan(1.0, 0.6)
     };
     let list = col().w_full().px(8.0).py(6.0).child(rows);
+    let opening = repos.pending.as_ref().is_some_and(
+        |pending| matches!(pending.from, OpenFrom::Picker(id) if id == repos.generation),
+    );
+    let status = if opening {
+        Some("Opening workspace…")
+    } else {
+        (!touch).then_some("↑ ↓ Move     Return Go     Esc Close")
+    };
     let mut controls = row()
-        .h(43.0)
+        .h(if touch { 47.0 } else { 43.0 })
         .px(12.0)
         .gap(8.0)
         .items_center()
-        .child(
-            label(
-                if repos.pending.as_ref().is_some_and(
-                    |pending| matches!(pending.from, OpenFrom::Picker(id) if id == repos.generation),
-                ) {
-                    "Opening workspace…"
-                } else {
-                    "↑ ↓ Move     Return Go     Esc Close"
-                },
-            )
-            .min_w(0.0)
-            .grow(1.0)
-            .truncate(),
-        );
+        .child(status.map_or_else(el, |message| label(message).truncate()).min_w(0.0).grow(1.0));
     if repos.worker.is_some() {
         controls = controls.child(
             chrome_button("repo-picker-refresh", "Rescan", false, |s, _| {
                 s.command.repositories.request(true)
             })
             .press_on_return()
-            .h(27.0),
+            .h(if touch { TOUCH_TARGET } else { 27.0 }),
         );
     }
     let mut query = text_input(&dialog.query, font(15.0, 500.0))
@@ -694,6 +693,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
         .label("Go to a repo")
         .controls(RESULTS)
         .single_line()
+        .align_y(rune::Align::Center)
         .grow(1.0)
         .min_w(0.0)
         .color(color(theme::TEXT))
@@ -714,13 +714,16 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
             tx.scroll_to_instant(RESULTS, 0.0, 0.0);
         })
         .on_input_key(input_key);
+    if touch {
+        query = query.h(TOUCH_TARGET);
+    }
     if let Some(active_key) = active_key {
         query = query.active_descendant(active_key);
     }
     let mut modal = col()
         .key("repo-picker")
-        .w((width - 24.0).clamp(0.0, 610.0))
-        .max_h((height - 24.0).max(0.0))
+        .w((width - 2.0 * inset).clamp(0.0, 610.0))
+        .max_h((height - 2.0 * inset).max(0.0))
         .role("dialog")
         .label(if dialog.for_launch {
             "Choose the task repository"
@@ -740,7 +743,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                 .child(query)
                 .child(
                     chrome_button("repo-picker-close", "Close", false, close)
-                        .h(if width < 720.0 { 44.0 } else { 28.0 })
+                        .h(if touch { TOUCH_TARGET } else { 28.0 })
                         .press_on_return(),
                 ),
         )
@@ -754,7 +757,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                 .h(if count == 0 {
                     58.0
                 } else {
-                    12.0 + count.min(8) as f32 * (ROW_HEIGHT + ROW_GAP)
+                    12.0 + count.min(8) as f32 * (row_height + ROW_GAP)
                 })
                 .min_h(0.0)
                 .shrink()

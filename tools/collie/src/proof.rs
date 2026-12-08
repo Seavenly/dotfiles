@@ -6312,8 +6312,32 @@ fn prove_repository_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
     visible_controls(rt, &["repo-picker-input", "repo-picker-close", "repo-picker-refresh"])?;
     rt.ime(rune::Ime::Commit("000".into()));
     step(rt);
-    visible_controls(rt, &[&format!("repo-picker-result/{}", fixture.first_match)])?;
+    let match_key = format!("repo-picker-result/{}", fixture.first_match);
+    let pin_key = format!("repo-picker-pin/{}", fixture.first_match);
+    let controls = [
+        "repo-picker-input",
+        "repo-picker-close",
+        "repo-picker-refresh",
+        match_key.as_str(),
+        pin_key.as_str(),
+    ];
+    visible_controls(rt, &controls)?;
+    for key in controls {
+        let (bounds, _) = rt.presented(key).context("Folded repository picker control")?;
+        ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0,
+            "{key} needs a full touch target in the picker: {bounds:?}");
+    }
     screenshot(rt, &dir.join("repo-picker-fold-keyboard.png"))?;
+    rt.set_keyboard_inset(440.0);
+    capture(rt, &dir.join("repo-picker-hinge-short-keyboard.png"))?;
+    visible_controls(rt, &controls)?;
+    ensure!(focused(rt, "repo-picker-input"), "Shrinking the picker must preserve IME focus");
+    let ([x, y, w, h], _) = rt.presented("repo-picker").context("Short folded picker")?;
+    ensure!(x >= 0.0 && y >= 180.0 && x + w <= 520.5 && y + h <= 360.5,
+        "A short repository picker crosses the hinge or keyboard: [{x}, {y}, {w}, {h}]");
+    let (bounds, _) = rt.presented("terminal-viewport").context("Terminal behind the short picker")?;
+    ensure!(bounds[3] >= 2.0 * crate::terminal::CELL_H,
+        "Opening the repository picker above the keyboard squeezed the terminal: {bounds:?}");
     rt.set_keyboard_inset(0.0);
     rt.set_display_features([]);
     rt.key(Key::Command('a').into());
