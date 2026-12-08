@@ -4,12 +4,12 @@ use collie::hq::{
     Agent,
     task_cleanup::{ArchiveEntry, HiddenArchive, Pending},
 };
-use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, ScrollSpec, Tx, col, row, text};
 
 use crate::{
     State, theme,
     ui::{
-        chrome_button, color, divider, font, label, primary_button, relative_age, unix_time,
+        chrome_button, color, divider, font, form_overlay, label, primary_button, relative_age, unix_time,
         with_availability,
     },
 };
@@ -143,7 +143,7 @@ fn caption(count: usize) -> String {
     }
 }
 
-pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
+pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
     let dialog = s.archive_retention.as_ref()?;
     let busy = dialog.pending.is_some();
     let hidden = dialog.hidden;
@@ -256,10 +256,7 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
             )
         }));
     Some(
-        el().key("archive-retention-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.55))
-            .center()
+        form_overlay("archive-retention-overlay", bounds)
             .child(
                 col()
                     .key("archive-retention-dialog")
@@ -275,6 +272,7 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                     .child(heading)
                     .children(hidden.is_none().then(|| {
                         col()
+                            .key("archive-retention-list")
                             .w_full()
                             .min_h(0.0)
                             .shrink()

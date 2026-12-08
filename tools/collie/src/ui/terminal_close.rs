@@ -1,11 +1,11 @@
-use rune::{Color, El, ScrollSpec, col, el, row, text};
+use rune::{El, ScrollSpec, col, el, row, text};
 
 use crate::{
     State, command_ui, theme,
-    ui::{chrome_button, color, danger_button, divider, font, label, with_availability},
+    ui::{chrome_button, color, danger_button, divider, font, form_overlay, label, with_availability},
 };
 
-pub(super) fn dialog(s: &State, height: f32) -> Option<El> {
+pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
     let confirm = s.confirm_close.as_ref()?;
     let target = confirm.target.clone();
     let tracked = s.active_terminal_agent(&target);
@@ -116,19 +116,14 @@ pub(super) fn dialog(s: &State, height: f32) -> Option<El> {
             })
         }));
     Some(
-        el().key("terminal-close-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.52))
-            .padding(12.0)
-            .center()
+        form_overlay("terminal-close-overlay", bounds)
             .child(
                 col()
                     .key("terminal-close-dialog")
                     .role("dialog")
                     .label(title)
                     .modal_tx(true, State::cancel_terminal_close)
-                    .w_full()
-                    .max_w(495.0)
+                    .w((width - 24.0).clamp(0.0, 495.0))
                     .max_h((height - 24.0).clamp(0.0, 408.0))
                     .min_h(0.0)
                     .radius(9.0)

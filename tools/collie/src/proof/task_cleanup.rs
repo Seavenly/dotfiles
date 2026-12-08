@@ -106,6 +106,14 @@ struct Fixture {
 fn controls_fit_window(rt: &Runtime<State>, keys: &[&str]) -> Result<()> {
     let (width, height) = rt.window_viewport();
     let (width, height) = (width / rt.zoom(), height / rt.zoom());
+    controls_fit_rect(rt, keys, [0.0, 0.0, width, height])
+}
+
+fn controls_fit_rect(
+    rt: &Runtime<State>,
+    keys: &[&str],
+    [left, top, right, bottom]: [f32; 4],
+) -> Result<()> {
     let elements = rt.elements();
     for key in keys {
         let rect = elements
@@ -114,14 +122,28 @@ fn controls_fit_window(rt: &Runtime<State>, keys: &[&str]) -> Result<()> {
             .with_context(|| format!("Missing compact control {key}"))?
             .rect;
         ensure!(
-            rect[0] >= 0.0
-                && rect[1] >= 0.0
-                && rect[0] + rect[2] <= width
-                && rect[1] + rect[3] <= height,
-            "{key} is clipped: {rect:?} outside {width}×{height}"
+            rect[0] >= left
+                && rect[1] >= top
+                && rect[0] + rect[2] <= right
+                && rect[1] + rect[3] <= bottom,
+            "{key} is clipped: {rect:?} outside [{left}, {top}, {right}, {bottom}]"
         );
     }
     visible_controls(rt, keys)
+}
+
+fn fold_in_landscape(rt: &mut Runtime<State>) -> [f32; 4] {
+    let zoom = rt.zoom();
+    rt.set_viewport((680.0 * zoom, 300.0 * zoom), 1.0);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [280.0, 0.0, 20.0, 300.0],
+        rune::DisplayFeatureOrientation::Vertical,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    for _ in 0..4 {
+        step(rt);
+    }
+    [300.0, 0.0, 680.0, 300.0]
 }
 
 pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {
@@ -192,6 +214,26 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(rt.find("cleanup-dialog").is_none());
+
+    tap_terminal_action(rt, "close-terminal")?;
+    let full = rt.window_viewport();
+    let pane = fold_in_landscape(rt);
+    controls_fit_rect(
+        rt,
+        &["terminal-close-dialog", "cancel-close", "confirm-close"],
+        pane,
+    )?;
+    ensure!(focused(rt, "cancel-close"));
+    screenshot(rt, &dir.join("terminal-close-fold-landscape.png"))?;
+    return_on(rt, "open-task-cleanup")?;
+    wait(rt, crate::task_cleanup_ui::review_ready)?;
+    controls_fit_rect(rt, &["cleanup-dialog", "cleanup-cancel", "cleanup-confirm"], pane)?;
+    screenshot(rt, &dir.join("cleanup-fold-landscape.png"))?;
+    tap(rt, "cleanup-cancel")?;
+    ensure!(ui::terminal_for(&rt.state, &target).is_some());
+    rt.set_display_features([]);
+    rt.set_viewport(full, 1.0);
+    step(rt);
 
     let open = |rt: &mut Runtime<State>| -> Result<()> {
         tap_terminal_action(rt, "close-terminal")?;
@@ -407,6 +449,14 @@ pub(super) fn retention(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> R
     );
     screenshot(rt, &dir.join("archive-older-preview.png"))?;
     let full = rt.window_viewport();
+    let pane = fold_in_landscape(rt);
+    controls_fit_rect(
+        rt,
+        &[controls[1], "archive-retention-close", "archive-retention-confirm"],
+        pane,
+    )?;
+    screenshot(rt, &dir.join("archive-older-fold-landscape.png"))?;
+    rt.set_display_features([]);
     rt.set_viewport((510.0, 430.0), 1.0);
     for _ in 0..4 {
         step(rt);

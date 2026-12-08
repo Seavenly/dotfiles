@@ -12,12 +12,12 @@ use collie::{
     },
     worker::{Connection, ShellPlace},
 };
-use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 
 use crate::{
     State, theme,
     ui::{
-        chrome_button, color, danger_button, divider, font, label, primary_button,
+        chrome_button, color, danger_button, divider, font, form_overlay, label, primary_button,
         with_availability,
     },
 };
@@ -832,7 +832,7 @@ fn step_row(dialog: &Dialog, step: &Step, index: usize, online: bool) -> El {
     element
 }
 
-pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
+pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
     let dialog = s.task_cleanup.as_ref()?;
     let history = matches!(dialog.phase, Phase::History(_));
     let archived = dialog.address.archived_at.is_some();
@@ -978,10 +978,7 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
             )
         }));
     Some(
-        el().key("cleanup-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.55))
-            .center()
+        form_overlay("cleanup-overlay", bounds)
             .child(
                 col()
                     .key("cleanup-dialog")
