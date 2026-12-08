@@ -152,11 +152,15 @@ into Keystore-protected storage, and persisted a terminal selection in
 the connection’s own record. Android posted a ready-wait notification
 while Collie was in the background. A cold alert intent handled that
 exact HQ event and retained the protected credentials and Rex selection.
+The emulator rendered Command in compact and wide layouts. One Android
+accessibility client received the wide tree on resize and the compact
+Sessions control when the window returned to its original width.
 
 A published report intent opened Collie’s report pane. An Android
 system dialog interrupted verification before the WebView displayed
 the page. Rendering, report-to-diff navigation, and comments still
-need a device check.
+need a device check, along with keyboard handoff after a drawer closes
+during unfolding.
 
 ### Checks on the foldable
 
