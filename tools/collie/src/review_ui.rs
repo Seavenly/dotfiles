@@ -4319,6 +4319,8 @@ pub fn view(s: &State, width: f32, touch_layout: bool, short_landscape: bool) ->
             CompactPane::Queue => queue::view(
                 s,
                 if short_landscape { width - crate::ui::COMPACT_PANE_NAV_WIDTH } else { width },
+                true,
+                short_landscape,
             ),
             CompactPane::Detail => detail(s, true),
             CompactPane::Agent => col()
@@ -4332,7 +4334,7 @@ pub fn view(s: &State, width: f32, touch_layout: bool, short_landscape: bool) ->
     }
     if s.review.queue_visible() {
         layout = layout
-            .child(crate::ui::workspace_pane(queue::view(s, sizing::width(s))))
+            .child(crate::ui::workspace_pane(queue::view(s, sizing::width(s), false, false)))
             .child(sizing::handle());
     }
     layout.child(crate::ui::workspace_pane(detail(s, false)))

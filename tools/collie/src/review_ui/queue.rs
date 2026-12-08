@@ -1115,9 +1115,9 @@ fn search_button_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     move_focus(s, event, tx, false)
 }
 
-fn search_input(r: &ReviewState) -> El {
+fn search_input(r: &ReviewState, touch: bool) -> El {
     form_field(&r.query)
-        .h(30.0)
+        .h(if touch { 44.0 } else { 30.0 })
         .w_full()
         .min_w(0.0)
         .key(SEARCH)
@@ -1143,53 +1143,69 @@ fn search_input(r: &ReviewState) -> El {
         })
 }
 
-pub(super) fn view(s: &State, queue_width: f32) -> El {
+pub(super) fn view(s: &State, queue_width: f32, touch: bool, short_landscape: bool) -> El {
     let r = &s.review;
     let compact = queue_width < entry::COMPACT_WIDTH;
+    let action_size = if touch { 44.0 } else { 25.0 };
     let (_, scope) = r.filter.option();
     let scope_open = matches!(r.picker, Some(Picker::Scope { .. }));
+    let filtering = filter_visible(r);
+    let inline_filter = short_landscape && filtering;
+    let controls = row()
+        .items_center()
+        .gap(4.0)
+        .child(
+            text("Queue")
+                .key("review-queue-heading")
+                .label("Review queue")
+                .font(font(15.0, 650.0))
+                .color(crate::ui::heading_color(s, crate::journal::Panel::Queue)),
+        )
+        .children((!inline_filter).then(|| el().grow(1.0)))
+        .child(
+            chrome_button(SCOPE_BUTTON, scope, scope_open, open_scope)
+                .label(format!("Review scope. {scope}"))
+                .expanded(scope_open)
+                .press_on_return()
+                .shortcut_hint("f from a review row")
+                .h(action_size)
+                .min_w(if touch { action_size } else { 0.0 })
+                .px(4.0)
+                .gap(3.0)
+                .child(text("▾").font(font(10.0, 500.0)).color(color(theme::MUTED))),
+        )
+        .child(
+            chrome_button(SEARCH_BUTTON, "", filtering, show_filter)
+                .size(action_size, action_size)
+                .px(4.0)
+                .label("Filter reviews or open a GitHub pull request")
+                .help("Filter reviews or paste a pull request link")
+                .expanded(filtering)
+                .shortcut_hint("/")
+                .press_on_return()
+                .on_key(search_button_key)
+                .child(search_icon()),
+        )
+        .child(refresh_control(
+            r,
+            compact,
+            queue_width < NARROW_WIDTH,
+            touch,
+        ));
+    let header_fields = if inline_filter {
+        row().items_center()
+    } else {
+        col()
+    };
     let mut header = col()
+        .key("review-queue-header")
         .px(if compact { 10.0 } else { 12.0 })
         .py(8.0)
         .gap(6.0)
-        .child(
-            row()
-                .items_center()
-                .gap(4.0)
-                .child(
-                    text("Queue")
-                        .key("review-queue-heading")
-                        .label("Review queue")
-                        .font(font(15.0, 650.0))
-                        .color(crate::ui::heading_color(s, crate::journal::Panel::Queue)),
-                )
-                .child(el().grow(1.0))
-                .child(
-                    chrome_button(SCOPE_BUTTON, scope, scope_open, open_scope)
-                        .label(format!("Review scope. {scope}"))
-                        .expanded(scope_open)
-                        .press_on_return()
-                        .shortcut_hint("f from a review row")
-                        .h(25.0)
-                        .px(4.0)
-                        .gap(3.0)
-                        .child(text("▾").font(font(10.0, 500.0)).color(color(theme::MUTED))),
-                )
-                .child(
-                    chrome_button(SEARCH_BUTTON, "", filter_visible(r), show_filter)
-                        .size(25.0, 25.0)
-                        .px(4.0)
-                        .label("Filter reviews or open a GitHub pull request")
-                        .help("Filter reviews or paste a pull request link")
-                        .expanded(filter_visible(r))
-                        .shortcut_hint("/")
-                        .press_on_return()
-                        .on_key(search_button_key)
-                        .child(search_icon()),
-                )
-                .child(refresh_control(r, compact, queue_width < NARROW_WIDTH)),
-        )
-        .children(filter_visible(r).then(|| search_input(r)))
+        .child(header_fields.gap(6.0).child(controls).children(filtering.then(|| {
+            let field = search_input(r, touch);
+            if inline_filter { field.w(0.0).grow(1.0) } else { field }
+        })))
         .children(pull_reference(&r.query.text).map(|key| {
             row().w_full().child(chip(
                 "review-open-reference",
@@ -1240,7 +1256,7 @@ pub(super) fn view(s: &State, queue_width: f32) -> El {
         .padding(1.0)
         .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS))
         .child(header)
-        .child(divider())
+        .child(divider().key("review-queue-divider"))
         .child(
             col()
                 .key("review-list")
@@ -1254,7 +1270,7 @@ pub(super) fn view(s: &State, queue_width: f32) -> El {
                 .scroll_margin(10.0)
                 .child(contents.child(feed_list(s, queue_width))),
         )
-        .children(footer(s))
+        .children(footer(s, short_landscape))
 }
 
 fn open_reference(s: &mut State, tx: &mut Tx) -> bool {
@@ -1560,9 +1576,10 @@ fn queue_freshness(r: &ReviewState, status: &str, tone: theme::Role) -> El {
     }
 }
 
-fn refresh_control(r: &ReviewState, compact: bool, narrow: bool) -> El {
+fn refresh_control(r: &ReviewState, compact: bool, narrow: bool, touch: bool) -> El {
     let status = feed_status(r);
     let icon_only = narrow || (compact && status.is_none());
+    let min_width = if touch { 44.0 } else { 25.0 };
     let mut control = row()
         .key("review-refresh")
         .role("button")
@@ -1571,19 +1588,23 @@ fn refresh_control(r: &ReviewState, compact: bool, narrow: bool) -> El {
         .focusable(true)
         .press_on_return()
         .focus_ring(1.0, 0.0, color(theme::LINK))
-        .w(if icon_only { 25.0 } else { 110.0 })
-        .min_w(25.0)
+        .w(if icon_only { min_width } else { 110.0 })
+        .min_w(min_width)
         .shrink()
-        .h(24.0)
+        .h(if touch { 44.0 } else { 24.0 })
         .px(6.0)
         .gap(6.0)
         .items_center()
-        .justify_end()
         .radius(4.0)
         .hover(color(theme::BORDER))
         .on_press_tx(crate::journal::press("review-refresh", |s, _| {
             refresh(s);
         }));
+    control = if touch && icon_only {
+        control.justify_center()
+    } else {
+        control.justify_end()
+    };
     if icon_only {
         if let Some((status, tone)) = &status {
             let label = format!("Refresh review queue. {status}");
@@ -1662,8 +1683,8 @@ fn contextual_hints(s: &State) -> Option<El> {
     crate::ui::key_hints(s, "review-key-hints", &commands, escape)
 }
 
-fn footer(s: &State) -> Option<El> {
-    let hints = contextual_hints(s);
+fn footer(s: &State, short_landscape: bool) -> Option<El> {
+    let hints = (!short_landscape).then(|| contextual_hints(s)).flatten();
     let github = !matches!(s.review.filter, Filter::Saved | Filter::Agents);
     let omitted = if github {
         s.review.feed.omitted_pulls
@@ -1685,6 +1706,7 @@ fn footer(s: &State) -> Option<El> {
     }
     Some(
         col()
+            .key("review-queue-footer")
             .px(12.0)
             .py(7.0)
             .gap(4.0)

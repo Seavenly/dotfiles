@@ -2116,10 +2116,39 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     });
     capture(rt, &dir.join("review-phone.png"))?;
     ensure!(rt.find("review-queue-heading").is_some() && rt.find("review-detail").is_none());
-    tap(rt, "review-search-toggle")?;
+    rt.set_viewport((320.0, 680.0), 1.0);
+    step(rt);
+    let queue_actions = ["review-scope", "review-search-toggle", "review-refresh"];
+    visible_controls(rt, &queue_actions)?;
+    for key in queue_actions {
+        let (bounds, _) = rt.presented(key).context("Compact Review queue action")?;
+        ensure!(
+            bounds[2] >= 44.0 && bounds[3] >= 44.0,
+            "{key} needs a full touch target, got {bounds:?}"
+        );
+    }
+    let (x, y) = rt.find("review-search-toggle").context("Touch Review search")?;
+    rt.touch(49, rune::TouchPhase::Started, x, y, 1.4);
+    rt.touch(49, rune::TouchPhase::Ended, x, y, 1.45);
+    step(rt);
     ensure!(focused(rt, "review-search"));
     rt.ime(rune::Ime::Commit("example".into()));
     step(rt);
+    rt.set_viewport((680.0, 360.0), 1.0);
+    rt.set_keyboard_inset(180.0);
+    capture(rt, &dir.join("review-queue-short-keyboard.png"))?;
+    visible_controls(rt, &["review-search"])?;
+    let (bounds, _) = rt.presented("review-search").context("Live Review filter")?;
+    ensure!(
+        bounds[3] >= 44.0 && bounds[1] + bounds[3] <= 180.5 && focused(rt, "review-search"),
+        "The active Review filter must stay usable above the keyboard: {bounds:?}"
+    );
+    let (bounds, _) = rt.presented("review-list").context("Compact Review results")?;
+    ensure!(
+        bounds[3] >= 54.0 && bounds[1] + bounds[3] <= 180.5,
+        "Leave room for a full Review result above the keyboard: {bounds:?}"
+    );
+    rt.set_keyboard_inset(0.0);
     system_back(rt);
     ensure!(
         rt.state.review.open
@@ -2129,6 +2158,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     system_back(rt);
     let review_back = !rt.state.review.open && rt.find("mobile-sessions").is_some();
+    rt.set_viewport((390.0, 800.0), 1.0);
     ensure!(
         sessions_back && details_back && review_back,
         "Android Back should dismiss Sessions ({sessions_back}) and Details ({details_back}) and leave the Review queue ({review_back})"
