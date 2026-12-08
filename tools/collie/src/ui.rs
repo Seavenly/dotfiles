@@ -942,6 +942,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .on_key_preview(|s: &mut State, event, tx| {
             crate::review_ui::patch_toolbar::android_back(s, event, tx)
                 || crate::review_ui::agent_picker_back(s, event, tx)
+                || crate::review_ui::questions_back(s, event, tx)
                 || crate::command_ui::leader::preview(s, event, tx)
         })
         .on_layout_tx(crate::command_ui::pane_sizes::layout)
@@ -2001,7 +2002,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
                     .scroll_edge_fade(8.0)
                     .child(keys),
             )
-            .child(input.w(244.0).h(INLINE_HEIGHT)),
+            .child(input.w(0.0).grow(1.0).min_w(244.0).h(INLINE_HEIGHT)),
         keys => col().children(keys).child(input),
     };
     deck

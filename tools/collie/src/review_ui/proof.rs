@@ -14302,6 +14302,46 @@ fn prove_question_pane(rt: &mut Runtime<State>, dir: &Path, question: &str) -> R
     rt.update(|s, tx| s.update_attention(attention, tx));
     step(rt);
     crate::proof::return_on(rt, super::agent::QUESTIONS_TOGGLE)?;
+    crate::proof::laptop_scale(rt, false);
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    tap(rt, "compact-review-agent")?;
+    if rt.find("review-agent-questions").is_none() {
+        tap(rt, super::agent::QUESTIONS_TOGGLE)?;
+    }
+    ensure!(rt.find("review-agent-questions").is_some(), "The phone agent must show the seeded questions");
+    tap(rt, &details)?;
+    ensure!(rt.state.review.expanded_question.as_deref() == Some(question));
+    rt.update(|_, tx| tx.focus_when_shown("compact-terminal-input", false));
+    step(rt);
+    ensure!(
+        crate::proof::focused(rt, "compact-terminal-input"),
+        "The composer must be focused before Android Back"
+    );
+    let system_back = |rt: &mut Runtime<State>| {
+        crate::system_back::dispatching(true);
+        rt.key(Key::Escape.into());
+        step(rt);
+        crate::system_back::dispatching(false);
+    };
+    system_back(rt);
+    ensure!(
+        rt.state.review.expanded_question.is_none()
+            && rt.find("review-agent-questions").is_some()
+            && crate::proof::focused(rt, "compact-terminal-input"),
+        "Android Back should collapse question details and keep composer focus. Expanded {:?}, questions visible {}, composer focused {}",
+        rt.state.review.expanded_question,
+        rt.find("review-agent-questions").is_some(),
+        crate::proof::focused(rt, "compact-terminal-input")
+    );
+    system_back(rt);
+    ensure!(
+        rt.find("review-agent-questions").is_none()
+            && crate::proof::focused(rt, "compact-terminal-input")
+            && rt.state.review_agent_route() == Some(&route)
+            && (rt.state.review.file, rt.state.review.highlight) == reading,
+        "Android Back should dismiss the questions without leaving the linked agent or patch"
+    );
     println!(
         "PASS Review questions keep keyboard paging, focus cycling and disappearance in the exact patch and linked agent"
     );
@@ -15207,6 +15247,12 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         ensure!(
             height >= 2.0 * crate::terminal::CELL_H,
             "The linked terminal has only {height} points for output in landscape"
+        );
+        let ([_, _, width, _], _) = rt.presented("compact-terminal-input")
+            .context("Landscape linked agent composer")?;
+        ensure!(
+            width >= 150.0,
+            "The linked agent composer has only {width} points for the draft with Keys open"
         );
         ensure!(focused(rt, "compact-terminal-input") && draft(&rt.state, &claude.target).as_deref() == Some(claude_draft));
         rt.set_viewport((840.0, 360.0), 1.0);

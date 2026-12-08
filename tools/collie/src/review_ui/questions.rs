@@ -153,11 +153,21 @@ fn question_pane_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool
         tx.live_only();
         return true;
     }
+    dismiss(s, tx)
+}
+
+pub(super) fn dismiss(s: &mut State, tx: &mut Tx) -> bool {
+    if !s.review.questions_visible() || for_companion(s).next().is_none() {
+        return false;
+    }
+    let keep_composer_focus = tx.focus_within("compact-composer");
     if let Some(id) = s.review.expanded_question.take()
         && has_details(s, &id)
     {
-        tx.focus_when_shown(format!("review-question-details/{id}"), true);
-    } else if s.toggle_review_questions(tx) {
+        if !keep_composer_focus {
+            tx.focus_when_shown(format!("review-question-details/{id}"), true);
+        }
+    } else if s.toggle_review_questions(tx) && !keep_composer_focus {
         if matches!(s.review.detail, Detail::Diff(_)) {
             tx.focus_when_shown(agent::QUESTIONS_TOGGLE, true);
         } else {
@@ -165,6 +175,18 @@ fn question_pane_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool
         }
     }
     true
+}
+
+pub(crate) fn android_back(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    crate::system_back::is_back(event)
+        && s.review.open
+        && s.review.show_agent
+        && s.compact_layout
+        && s.compact_review_pane == super::CompactPane::Agent
+        && !crate::command_ui::workspace_overlay_open(s)
+        && !super::drafts::open(s)
+        && !super::files::open(s)
+        && dismiss(s, tx)
 }
 
 pub(super) fn view(s: &State) -> Option<El> {

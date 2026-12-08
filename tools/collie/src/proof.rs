@@ -1769,6 +1769,13 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         terminal_height >= 2.0 * crate::terminal::CELL_H,
         "Landscape terminal has only {terminal_height} points for output above the keyboard and Keys panel"
     );
+    let ([_, _, composer_width, _], _) = rt
+        .presented("compact-terminal-input")
+        .context("Landscape Command composer with Keys open")?;
+    ensure!(
+        composer_width >= 150.0,
+        "The Command composer has only {composer_width} points for the draft with Keys open"
+    );
     tap(rt, "compact-terminal-control-keys")?;
     let ([x, y, width, height], _) = rt
         .presented("compact-keys-scroll")

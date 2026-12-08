@@ -15,6 +15,7 @@ mod diff;
 pub(crate) mod drafts;
 pub(crate) use diff::focus_find;
 pub(crate) use agent::picker_back as agent_picker_back;
+pub(crate) use questions::android_back as questions_back;
 pub(crate) mod files;
 mod focus;
 mod labels;
@@ -1823,6 +1824,9 @@ impl State {
             && self.compact_review_pane == CompactPane::Agent
             && self.review.selection.is_some()
         {
+            if questions::dismiss(self, tx) {
+                return true;
+            }
             self.compact_review_pane = CompactPane::Detail;
             let focus = if matches!(self.review.detail, Detail::Diff(_)) {
                 self.review.patch_keyboard_target()
