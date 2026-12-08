@@ -272,14 +272,22 @@ internal class CollieWebView(
         CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (view !== web || !request.isForMainFrame) return true
                 val url = request.url
-                if (request.isForMainFrame && request.hasGesture()) {
+                val current = scope ?: return true
+                if (!current.allows(url)) {
+                    if (current.report == null && status == "loading" && request.isRedirect) {
+                        error("failed")
+                    }
+                    return true
+                }
+                if (request.hasGesture()) {
                     reviewFragment(view, url)?.let { fragment ->
                         event("link", fragment)
                         return true
                     }
                 }
-                return !request.isForMainFrame || scope?.allows(url) != true
+                return false
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
@@ -345,7 +353,10 @@ internal class CollieWebView(
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, error: WebResourceResponse) {
                 if (view === web && request.isForMainFrame) {
-                    val message = if (error.statusCode == 404) "missing" else "failed"
+                    val message = when (error.statusCode) {
+                        404, 410 -> "missing"
+                        else -> "failed"
+                    }
                     failLoad(request.url, message, error.statusCode == REPORT_CONNECTION_INTERRUPTED)
                 }
             }
@@ -407,24 +418,26 @@ internal class CollieWebView(
             if (code != 200) {
                 connection.disconnect()
                 val statusCode = when (code) {
-                    404 -> 404
+                    404, 410 -> code
                     502, 503, 504 -> REPORT_CONNECTION_INTERRUPTED
                     else -> 502
                 }
                 return response(statusCode, "Report unavailable")
             }
-            val type = connection.contentType.orEmpty().substringBefore(';').trim()
-            if (type.isBlank()) {
+            val type = connection.contentType.orEmpty().substringBefore(';').trim().lowercase()
+            if (type.isBlank() || (request.isForMainFrame && type != "text/html")) {
                 connection.disconnect()
                 return response(502, "Report unavailable")
-            }
-            if (request.isForMainFrame) {
-                connection.getHeaderField("ETag")?.let { revisions[address.substringBefore('#')] = it }
             }
             val input = object : FilterInputStream(connection.inputStream) {
                 override fun close() {
                     try { super.close() } finally { connection.disconnect() }
                 }
+            }
+            if (request.isForMainFrame) {
+                val page = address.substringBefore('#')
+                val revision = connection.getHeaderField("ETag")
+                if (revision == null) revisions.remove(page) else revisions[page] = revision
             }
             // The page can run host-supplied evaluateJavascript calls, while
             // the response policy prevents authored scripts or subframes.
