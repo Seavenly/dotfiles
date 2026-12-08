@@ -1,0 +1,221 @@
+package dev.collie.prototype
+
+import android.app.Activity
+import android.net.Uri
+import android.view.KeyEvent
+import android.webkit.WebView
+
+fun main() {
+    val type = CollieWebView::class.java
+    val scopeType = type.declaredClasses.first { it.simpleName == "Scope" }
+    val newScope = scopeType.getDeclaredConstructor(Uri::class.java, String::class.java).apply { isAccessible = true }
+    val load = type.getDeclaredMethod("loading", Uri::class.java, java.lang.Boolean.TYPE).apply { isAccessible = true }
+    val failLoad = type.getDeclaredMethod("failLoad", Uri::class.java, String::class.java, java.lang.Boolean.TYPE)
+        .apply { isAccessible = true }
+    val setStarted = type.getMethod("setActivityStarted", java.lang.Boolean.TYPE)
+    val report = "/reports/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"
+    val address = Uri.parse("http://127.0.0.1:9011/${report.trimStart('/')}notes.html#section")
+    val fetched = Uri.parse(address.toString().substringBefore('#'))
+    val original = Uri.parse("http://127.0.0.1:9011/${report.trimStart('/')}index.html")
+
+    fun run(started: Boolean, reported: Boolean, errorAddress: Uri, transient: Boolean, message: String = "failed", previous: Uri = address): Pair<Int, String> {
+        val activity = Activity()
+        val panel = CollieWebView(activity, {}, { _, _, _ -> }, {}, started)
+        fun put(name: String, value: Any?) {
+            type.getDeclaredField(name).apply { isAccessible = true }.set(panel, value)
+        }
+        val page = WebView::class.java.getConstructor(Activity::class.java).newInstance(activity)
+        WebView::class.java.getMethod("setUrl", String::class.java).invoke(page, previous.toString())
+        put("web", page)
+        put("anchor", original)
+        put("scope", newScope.newInstance(original, report.takeIf { reported }))
+        load.invoke(panel, address, true)
+        failLoad.invoke(panel, errorAddress, message, transient)
+        if (started) setStarted.invoke(panel, false)
+        setStarted.invoke(panel, true)
+        setStarted.invoke(panel, true)
+        val count = WebView::class.java.getMethod("getReloads").invoke(page) as Int
+        val status = type.getDeclaredField("status").apply { isAccessible = true }.get(panel) as String
+        check(type.getDeclaredField("web").apply { isAccessible = true }.get(panel) === page)
+        check(page.url == (if (count == 1) address else previous).toString()) { "Resuming changed the report page or its fragment" }
+        return count to status
+    }
+
+    val requestType = android.webkit.WebResourceRequest::class.java
+    fun request(url: Uri, main: Boolean = true, redirect: Boolean = false): android.webkit.WebResourceRequest =
+        java.lang.reflect.Proxy.newProxyInstance(requestType.classLoader, arrayOf(requestType)) { _, method, _ ->
+            when (method.name) {
+                "getUrl" -> url
+                "isForMainFrame" -> main
+                "isRedirect" -> redirect
+                "hasGesture" -> !redirect
+                else -> error("Unexpected request call: ${method.name}")
+            }
+        } as android.webkit.WebResourceRequest
+
+    val life = Activity()
+    val browser = CollieWebView(life, {}, { _, _, _ -> }, {}, true)
+    val browserPage = WebView::class.java.getConstructor(Activity::class.java).newInstance(life)
+    val browserAddress = Uri.parse("http://site.example/index.html")
+    fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
+    field("web").set(browser, browserPage)
+    field("anchor").set(browser, browserAddress)
+    field("scope").set(browser, newScope.newInstance(browserAddress, null))
+    load.invoke(browser, browserAddress, true)
+    val handlerType = Class.forName(type.name + "\$createWebView\$2")
+    val handler = handlerType.getDeclaredConstructor(type).apply { isAccessible = true }.newInstance(browser)
+    val navigate = handlerType.getMethod("shouldOverrideUrlLoading", WebView::class.java, requestType)
+        .apply { isAccessible = true }
+    fun blocked(url: String, redirect: Boolean = false, main: Boolean = true): Boolean =
+        navigate.invoke(handler, browserPage, request(Uri.parse(url), main, redirect)) as Boolean
+    check(!blocked("http://site.example/other.html", redirect = true))
+    check(blocked("http://other.example/subframe.html", redirect = true, main = false))
+    check(field("status").get(browser) == "loading")
+    check(blocked("http://other.example/index.html", redirect = true))
+    check(field("status").get(browser) == "failed") { "A blocked Browser redirect left the page spinning" }
+    field("status").set(browser, "ready")
+    check(blocked("http://other.example/index.html"))
+    check(field("status").get(browser) == "ready") { "A disallowed link cleared the current page" }
+    val httpError = handlerType.getMethod("onReceivedHttpError", WebView::class.java, requestType, android.webkit.WebResourceResponse::class.java)
+        .apply { isAccessible = true }
+    val gone = android.webkit.WebResourceResponse("text/html", "UTF-8", 410, "Gone", emptyMap(), java.io.ByteArrayInputStream(byteArrayOf()))
+    httpError.invoke(handler, browserPage, request(browserAddress), gone)
+    check(field("status").get(browser) == "missing")
+    println("PASS same-origin redirects continue, blocked redirects fail promptly, and ready pages survive blocked links")
+
+
+    val messages = mutableListOf<String>()
+    val restored = CollieWebView(life, { messages.add(it) }, { _, _, _ -> }, {}, true)
+    val reportPage = WebView::class.java.getConstructor(Activity::class.java).newInstance(life)
+    reportPage.javaClass.getMethod("setUrl", String::class.java).invoke(reportPage, original.toString())
+    field("web").set(restored, reportPage)
+    field("anchor").set(restored, original)
+    field("scope").set(restored, newScope.newInstance(original, report))
+    val reportHandler = handlerType.getDeclaredConstructor(type).apply { isAccessible = true }.newInstance(restored)
+    val pageStarted = handlerType.getMethod("onPageStarted", WebView::class.java, String::class.java, android.graphics.Bitmap::class.java)
+        .apply { isAccessible = true }
+    val pageFinished = handlerType.getMethod("onPageFinished", WebView::class.java, String::class.java)
+        .apply { isAccessible = true }
+    load.invoke(restored, original, true)
+    load.invoke(restored, address, true)
+    pageStarted.invoke(reportHandler, reportPage, original.toString(), null)
+    check((field("loadAddress").get(restored) as Uri).toString() == address.toString()) { "The overview stole the restored page's load" }
+    pageFinished.invoke(reportHandler, reportPage, original.toString())
+    check(field("status").get(restored) == "loading") { "The overview completed the subpage's load early" }
+    httpError.invoke(reportHandler, reportPage, request(original), gone)
+    check(field("status").get(restored) == "loading") { "An old overview error hid the restored subpage" }
+    pageStarted.invoke(reportHandler, reportPage, fetched.toString(), null)
+    check((field("loadAddress").get(restored) as Uri).toString() == address.toString()) { "The callback removed the requested fragment" }
+    pageFinished.invoke(reportHandler, reportPage, address.toString())
+    check(field("status").get(restored) == "ready")
+    check(messages.last().contains("url=$address")) { "The bridge published the previous page's URL: ${messages.last()}" }
+    httpError.invoke(reportHandler, reportPage, request(original), gone)
+    check(field("status").get(restored) == "ready") { "A stale error changed a ready report" }
+    val link = Uri.parse(address.toString().substringBefore("notes.html") + "details.html")
+    check(navigate.invoke(reportHandler, reportPage, request(link)) == false)
+    check((field("loadAddress").get(restored) as Uri).toString() == link.toString()) { "A normal report link did not start a new load" }
+    httpError.invoke(reportHandler, reportPage, request(link), gone)
+    check(field("status").get(restored) == "missing") { "The current page's error was ignored" }
+    println("PASS report callbacks belong to the requested page through a startup race and subsequent navigation")
+
+    check(run(false, true, fetched, true) == 1 to "loading") { "An interrupted background report did not retry on return" }
+    check(run(false, true, fetched, true, previous = original) == 1 to "loading")
+    check(run(true, true, fetched, true) == 0 to "failed")
+    check(run(false, false, fetched, true) == 0 to "failed")
+    check(run(false, true, original, true) == 0 to "loading")
+    check(run(false, true, fetched, false, "missing") == 0 to "missing")
+
+    val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+    var documentType = "Text/HTML; charset=utf-8"
+    var revision: String? = "rev-1"
+    server.createContext("/") { request ->
+        val status = request.requestURI.path.substringAfterLast('/').toIntOrNull()
+        if (status != null) {
+            request.sendResponseHeaders(status, -1)
+        } else {
+            request.responseHeaders.set("Content-Type", documentType)
+            revision?.let { request.responseHeaders.set("ETag", it) }
+            val body = "<main>Collie report</main>".toByteArray()
+            request.sendResponseHeaders(200, body.size.toLong())
+            request.responseBody.write(body)
+        }
+        request.close()
+    }
+    server.start()
+    val endpoint = "http://127.0.0.1:${server.address.port}$report"
+    val panel = CollieWebView(Activity(), {}, { _, _, _ -> }, {}, false)
+    val fetch = type.getDeclaredMethod("fetchReport", requestType).apply { isAccessible = true }
+    fun statusAt(which: String, main: Boolean = true): Int {
+        val request = java.lang.reflect.Proxy.newProxyInstance(requestType.classLoader, arrayOf(requestType)) { _, method, _ ->
+            when (method.name) {
+                "getUrl" -> Uri.parse(endpoint + which)
+                "isForMainFrame" -> main
+                else -> error("Unexpected request call: ${method.name}")
+            }
+        }
+        val response = fetch.invoke(panel, request) as android.webkit.WebResourceResponse
+        response.data.use { it.readBytes() }
+        return response.statusCode
+    }
+    try {
+        check(statusAt("404") == 404)
+        check(statusAt("401") == 502)
+        check(statusAt("502") == 503)
+        check(statusAt("504") == 503)
+        check(statusAt("410") == 410) { "A retired report was not identified as gone" }
+        check(statusAt("index.html") == 200) { "A valid HTML document was rejected" }
+        val revisions = type.getDeclaredField("revisions").apply { isAccessible = true }.get(panel) as Map<*, *>
+        check(revisions[endpoint + "index.html"] == "rev-1")
+        revision = null
+        check(statusAt("index.html") == 200)
+        check(revisions[endpoint + "index.html"] == null) { "The new page reused a stale revision" }
+        documentType = "text/css"
+        check(statusAt("notes.html") != 200) { "A stylesheet was loaded as a report page" }
+        check(statusAt("repo.css", main = false) == 200) { "The report lost its stylesheet" }
+    } finally {
+        server.stop(0)
+    }
+    check(statusAt("404") == 503) { "A refused loopback connection must be treated as a report interruption" }
+    println("PASS transport failures trigger one scoped retry, with history and permanent-error handling preserved")
+    verifyWorkspaceKeys()
+}
+
+private fun verifyWorkspaceKeys() {
+    val activity = Activity()
+    val events = mutableListOf<String>()
+    var focusHandoffs = 0
+    val keyboard = CollieWebView(activity, { events.add(it) }, { _, _, _ -> }, { focusHandoffs++ }, true)
+    val page = WebView::class.java.getConstructor(Activity::class.java).newInstance(activity)
+    page.javaClass.getMethod("setFocused", java.lang.Boolean.TYPE).invoke(page, true)
+    fun put(key: String, value: Any) {
+        keyboard.javaClass.getDeclaredField(key).apply { isAccessible = true }.set(keyboard, value)
+    }
+    put("web", page)
+    put("shown", true)
+    put("status", "ready")
+    val makeKey = KeyEvent::class.java.getConstructor(Integer.TYPE, Integer.TYPE, Integer.TYPE, Integer.TYPE)
+    val chord = KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
+    fun key(code: Int, mods: Int = chord, repeat: Int = 0, action: Int = KeyEvent.ACTION_DOWN) =
+        keyboard.key(makeKey.newInstance(action, code, mods, repeat))
+
+    for ((code, expected) in listOf(
+        KeyEvent.KEYCODE_B to "command",
+        KeyEvent.KEYCODE_Y to "today",
+        KeyEvent.KEYCODE_R to "review",
+        KeyEvent.KEYCODE_E to "epic",
+        KeyEvent.KEYCODE_K to "finder",
+    )) {
+        val previous = events.size
+        check(key(code)) { "The focused Browser dropped the ${expected} shortcut" }
+        check(events.size == previous + 1 && events.last().endsWith("data=${expected}}")) { events }
+    }
+    check(focusHandoffs == 1)
+    val count = events.size
+    check(key(KeyEvent.KEYCODE_E, repeat = 3))
+    check(!key(KeyEvent.KEYCODE_E, action = KeyEvent.ACTION_UP))
+    check(!key(KeyEvent.KEYCODE_E, mods = KeyEvent.META_CTRL_ON))
+    put("covered", true)
+    check(!key(KeyEvent.KEYCODE_E))
+    check(events.size == count)
+    println("PASS focused Browser uses shared workspace keys and yields to an open overlay")
+}
