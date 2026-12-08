@@ -11,10 +11,13 @@ pub(super) struct Bookmark {
     pub(super) id: String,
     pub(super) fragment: String,
     pub(super) show_all: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) return_to: Option<crate::reports::PatchReturn>,
 }
 
 impl Bookmark {
-    pub(super) fn capture(review: &super::ReviewState) -> Option<Self> {
+    pub(super) fn capture(s: &crate::State) -> Option<Self> {
+        let review = &s.review;
         let binding = review.report_origin.as_ref()?;
         let group = review.report_files.as_ref()?;
         Some(Self {
@@ -22,6 +25,10 @@ impl Bookmark {
             id: binding.id.clone(),
             fragment: group.fragment.clone()?,
             show_all: group.show_all,
+            #[cfg(collie_webview)]
+            return_to: s.html.patch_return().cloned(),
+            #[cfg(not(collie_webview))]
+            return_to: None,
         })
     }
 
@@ -54,6 +61,19 @@ mod tests {
     use crate::reports::Patch;
     use collie::worktree::{DiffScope, ReportPatch};
     use std::sync::Arc;
+
+    #[test]
+    fn saved_report_patch_keeps_its_source_workspace_and_subpage() {
+        let record = serde_json::json!({
+            "target": {"session": "session", "block": "block"},
+            "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "fragment": "collie-review?pr=org/repo%2342&file=reviewed&line=20",
+            "show_all": false,
+            "return_to": {"workspace": "command", "page": "appendix/route%20notes.html"}
+        });
+        let saved: Bookmark = serde_json::from_value(record.clone()).unwrap();
+        assert_eq!(serde_json::to_value(saved).unwrap(), record);
+    }
 
     #[test]
     fn saved_report_scope_resolves_paths_and_hunks_on_the_same_pull() {

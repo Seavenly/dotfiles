@@ -1772,7 +1772,9 @@ impl State {
             && crate::command_ui::pulls::task_has_review(self, &saved.target, key)
         {
             let binding = crate::reports::Binding { target: saved.target.clone(), id: saved.id.clone() };
+            let return_to = saved.return_to.clone();
             if let Some(group) = saved.group(&crate::reports::Patch::Pull(key.to_owned()), &self.review.detail) {
+                self.html.set_patch_return(return_to);
                 self.review.report_origin = Some(binding);
                 self.review.report_files = Some(group);
                 self.review.report_selection_request = self.selection_request;
@@ -2029,6 +2031,7 @@ impl State {
             scope: bookmark.patch.scope.clone(),
         };
         if let Some(group) = saved.clone().group(&patch, &self.review.detail) {
+            self.html.set_patch_return(saved.return_to.clone());
             self.review.report_origin = Some(crate::reports::Binding {
                 target: target.clone(),
                 id: saved.id.clone(),
@@ -2566,9 +2569,9 @@ impl State {
         if self.review.report_resume.is_some() || self.review.report_scope_resume.is_some() {
             return;
         }
-        if let Some(bookmark) = GitBookmark::capture(&self.review) {
+        if let Some(bookmark) = GitBookmark::capture(self) {
             crate::command_ui::CommandView::save_git_patch(self, bookmark);
-        } else if let Some(bookmark) = Bookmark::capture(&self.review)
+        } else if let Some(bookmark) = Bookmark::capture(self)
             && (bookmark.native
                 || self.review.message.is_none()
                 || self

@@ -29,7 +29,8 @@ pub(crate) struct Bookmark {
 }
 
 impl Bookmark {
-    pub(super) fn capture(review: &ReviewState) -> Option<Self> {
+    pub(super) fn capture(s: &crate::State) -> Option<Self> {
+        let review = &s.review;
         let native = matches!(review.detail, Detail::Diff(_));
         if let Some(entry) = review.worktree()
             && let Some(range) = &entry.pinned_range
@@ -54,7 +55,7 @@ impl Bookmark {
             position: Position::capture(review),
             pinned: None,
             report: None,
-            report_scope: native.then(|| super::report_scope::Bookmark::capture(review)).flatten(),
+            report_scope: native.then(|| super::report_scope::Bookmark::capture(s)).flatten(),
             companions: Companions::capture(review),
         })
     }
@@ -165,11 +166,12 @@ pub(crate) struct GitBookmark {
 }
 
 impl GitBookmark {
-    pub(super) fn capture(review: &ReviewState) -> Option<Self> {
+    pub(super) fn capture(s: &crate::State) -> Option<Self> {
+        let review = &s.review;
         Some(Self {
             patch: GitPatch::capture(review)?,
             position: Position::capture(review)?,
-            report_scope: super::report_scope::Bookmark::capture(review),
+            report_scope: super::report_scope::Bookmark::capture(s),
         })
     }
 

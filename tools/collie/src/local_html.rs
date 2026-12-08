@@ -15,7 +15,7 @@ use std::path::Path;
 
 use crate::{
     State,
-    reports::{self, Binding, PatchLinkError, Source},
+    reports::{self, Binding, PatchLinkError, PatchReturn, PatchWorkspace, Source},
     theme,
     ui::{chrome_button, color, font, label, primary_button, with_availability},
 };
@@ -40,7 +40,7 @@ pub(super) struct View {
     mode: Mode,
     placement: Placement,
     parked_report: Option<Report>,
-    linked_patch_source: Option<PatchSource>,
+    linked_patch_source: Option<PatchReturn>,
     status: Status,
     link_error: Option<PatchLinkError>,
     find: Option<find::Find>,
@@ -105,13 +105,6 @@ enum CommentDestination {
 enum Placement {
     #[default]
     Command,
-    Review,
-}
-
-#[derive(Clone, Copy)]
-enum PatchSource {
-    Command,
-    Today,
     Review,
 }
 
@@ -277,6 +270,14 @@ impl View {
 
     pub(super) fn clear_linked_patch_source(&mut self) {
         self.linked_patch_source = None;
+    }
+
+    pub(super) fn patch_return(&self) -> Option<&PatchReturn> {
+        self.linked_patch_source.as_ref()
+    }
+
+    pub(super) fn set_patch_return(&mut self, return_to: Option<PatchReturn>) {
+        self.linked_patch_source = return_to;
     }
 
     pub(super) fn show_local(&mut self) {
@@ -942,7 +943,7 @@ pub(super) fn show_review_binding(s: &mut State, binding: &Binding) -> bool {
 }
 
 pub(super) fn back_to_patch_source(s: &mut State, tx: &mut Tx) -> bool {
-    let Some(placement) = s.html.linked_patch_source.take() else {
+    let Some(return_to) = s.html.patch_return().cloned() else {
         return false;
     };
     let Some(binding) = s
@@ -953,24 +954,58 @@ pub(super) fn back_to_patch_source(s: &mut State, tx: &mut Tx) -> bool {
     else {
         return false;
     };
-    match placement {
-        PatchSource::Review => s.toggle_review_report(tx),
-        PatchSource::Command | PatchSource::Today => {
-            let source = Source::current(s, &binding.target, &binding.id);
-            if !binding.current(s) && !parked_matches(s, &binding, &source, Placement::Command) {
+    let source = Source::current(s, &binding.target, &binding.id);
+    let placement = if return_to.workspace == PatchWorkspace::Review {
+        Placement::Review
+    } else {
+        Placement::Command
+    };
+    let landing_url = if parked_matches(s, &binding, &source, placement) {
+        native::page_url()
+    } else if let Source::Published { url, .. } = &source {
+        Some(url.clone())
+    } else {
+        None
+    };
+    let landing_page = landing_url.as_deref().and_then(|url| report_page(&binding, url));
+    let page = ReportLink::new(&binding.id, return_to.page.as_deref())
+        .and_then(|link| link.page)
+        .filter(|page| landing_page != Some(*page));
+    let opened = match return_to.workspace {
+        PatchWorkspace::Review => s.toggle_review_report(tx),
+        PatchWorkspace::Command | PatchWorkspace::Today => {
+            if s.snapshot.selected.as_ref() != Some(&binding.target)
+                && (reports::live_report_target(s, &binding.id) != Some(&binding.target)
+                    || !s.preview_terminal(&binding.target, tx))
+            {
                 return false;
             }
-            if matches!(placement, PatchSource::Today) {
+            if !binding.current(s) && !parked_matches(s, &binding, &source, Placement::Command) {
+                crate::command_ui::navigation::set_feedback(
+                    s,
+                    "Reconnect HQ to return to this report.".into(),
+                    tx,
+                );
+                return true;
+            }
+            if return_to.workspace == PatchWorkspace::Today {
                 s.show_today(tx);
                 s.compact_today_terminal = true;
             } else {
                 s.show_command(tx);
             }
-            show_bound_report(s, binding, Placement::Command);
+            show_bound_report(s, binding.clone(), Placement::Command);
             focus_returned_report(s, tx);
             true
         }
+    };
+    if opened
+        && let Some(page) = page
+        && let Some(current) = s.html.task_binding().filter(|current| current.id == binding.id).cloned()
+    {
+        visit_linked_report_page(s, &current, page);
     }
+    opened
 }
 
 pub(crate) fn visit_linked_report_page(s: &mut State, binding: &Binding, path: &str) -> bool {
@@ -1448,17 +1483,23 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         && let Mode::Task(report) = &s.html.mode
     {
         let binding = report.binding.clone();
-        let placement = if s.html.in_review() {
-            PatchSource::Review
+        let workspace = if s.html.in_review() {
+            PatchWorkspace::Review
         } else if s.today.open {
-            PatchSource::Today
+            PatchWorkspace::Today
         } else {
-            PatchSource::Command
+            PatchWorkspace::Command
         };
+        let page = native::page_url()
+            .as_deref()
+            .and_then(|url| report_page(&binding, url))
+            .and_then(|page| ReportLink::new(&binding.id, Some(page)))
+            .and_then(|link| link.page)
+            .map(str::to_owned);
         if let Err(error) = reports::open_patch_link(s, &binding, &link, tx) {
             s.html.link_error = Some(error);
         } else if s.retains_parked_report(&binding) {
-            s.html.linked_patch_source = Some(placement);
+            s.html.set_patch_return(Some(PatchReturn { workspace, page }));
         }
         return true;
     }

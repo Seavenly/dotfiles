@@ -2819,6 +2819,15 @@ fn prove_report_browser_chain(
         "The patch's Report button should return to the same loaded Command appendix"
     );
     println!("PASS the phone patch button returns to the exact source report page in Command");
+    open_patch(rt)?;
+    rt.update(|s, _| s.html.discard_parked_report());
+    system_back(rt);
+    wait(rt, |s| {
+        s.html.shows_in_command(report)
+            && crate::local_html::page_ready(s)
+            && crate::local_html::current_review_report_page(s).as_deref() == Some(appendix)
+    })
+    .context("Back should recover the source appendix even after the parked renderer is discarded")?;
     rt.set_viewport(command_size, 1.0);
     rt.update(|s, _| assert!(crate::local_html::visit_linked_report_page(s, report, "index.html")));
     wait(rt, crate::local_html::page_ready)?;

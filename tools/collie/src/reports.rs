@@ -19,6 +19,21 @@ pub(crate) struct Bookmark {
     pub(crate) address: String,
 }
 
+#[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub(super) struct PatchReturn {
+    pub(super) workspace: PatchWorkspace,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) page: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum PatchWorkspace {
+    Command,
+    Today,
+    Review,
+}
+
 pub(super) fn published<'a>(s: &'a State, target: &Target) -> Option<&'a Report> {
     s.attention
         .reports
