@@ -1344,10 +1344,25 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                 }), "Widening the window dropped the open Compare actions");
                 rt.set_viewport((390.0, 800.0), 1.0);
                 step(rt);
-                rt.key(Key::Escape.into());
+                let system_back = |rt: &mut Runtime<State>| {
+                    crate::system_back::dispatching(true);
+                    rt.key(Key::Escape.into());
+                    step(rt);
+                    crate::system_back::dispatching(false);
+                };
+                rt.update(|_, tx| tx.focus(super::diff::SCROLL, false));
                 step(rt);
-                rt.key(Key::Escape.into());
+                ensure!(crate::proof::focused(rt, super::diff::SCROLL), "Expected focus outside the open menu");
+                system_back(rt);
+                ensure!(
+                    rt.state.compact_review_pane == super::CompactPane::Detail
+                        && rt.find("patch-options-compare").is_some()
+                        && rt.find("patch-options-back").is_none(),
+                    "Android Back left the patch instead of closing the open Compare submenu"
+                );
+                rt.update(|_, tx| tx.blur());
                 step(rt);
+                system_back(rt);
                 ensure!(rt.find("diff-option-controls").is_none() && highlighted(&rt.state, 51));
                 tap_patch_option(rt, "local-diff-unstaged")?;
                 wait(rt, |s| {

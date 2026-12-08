@@ -108,6 +108,26 @@ fn dismiss_options(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
+fn options_active(s: &State) -> bool {
+    s.review.open
+        && s.review.patch_options_open
+        && matches!(s.review.detail, Detail::Diff(_))
+        && !s.show_notifications
+        && !s.epic.open
+        && !s.today.open
+}
+
+pub(crate) fn android_back(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    crate::system_back::is_back(event)
+        && options_active(s)
+        && (!s.compact_layout || s.compact_review_pane == super::CompactPane::Detail)
+        && s.compact_drawer.is_none()
+        && !crate::command_ui::workspace_overlay_open(s)
+        && !super::drafts::open(s)
+        && !files::open(s)
+        && dismiss_options(s, event, tx)
+}
+
 pub(crate) fn navigation_available(s: &State) -> bool {
     s.review.open && matches!(s.review.detail, Detail::Diff(_))
 }
@@ -887,13 +907,7 @@ pub(crate) fn popover(
     [_, top, _, viewport_height]: [f32; 4],
 ) -> Option<El> {
     let r = &s.review;
-    if !r.open
-        || !r.patch_options_open
-        || !matches!(r.detail, Detail::Diff(_))
-        || s.show_notifications
-        || s.epic.open
-        || s.today.open
-    {
+    if !options_active(s) {
         return None;
     }
     let (row_height, height) = if s.compact_layout {

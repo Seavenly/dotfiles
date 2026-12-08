@@ -929,8 +929,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let size = (width, height);
     let content_bounds = [left, top, width, height];
     let view = app(s, size, compact, workspace_inset, cx.titlebar_inset(), confirmation)
-        // Ctrl-A starts the prefix from any focus, before the focused element sees it.
-        .on_key_preview(crate::command_ui::leader::preview)
+        // Workspace controls can take these keys before the focused surface.
+        .on_key_preview(|s: &mut State, event, tx| {
+            crate::review_ui::patch_toolbar::android_back(s, event, tx)
+                || crate::command_ui::leader::preview(s, event, tx)
+        })
         .on_layout_tx(crate::command_ui::pane_sizes::layout)
         .child(
             el().key(if compact {
