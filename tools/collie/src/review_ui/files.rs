@@ -507,7 +507,11 @@ fn result(s: &State, selection: usize, choice: Choice, active: bool, height: f32
         }))
 }
 
-pub(crate) fn view(s: &State, bounds @ [_, _, width, viewport_height]: [f32; 4]) -> Option<El> {
+pub(crate) fn view(
+    s: &State,
+    bounds @ [_, _, width, viewport_height]: [f32; 4],
+    touch: bool,
+) -> Option<El> {
     let ReviewState {
         file_picker: Some(picker),
         detail: Detail::Diff(diff),
@@ -561,12 +565,11 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, viewport_height]: [f32; 4])
     } else {
         title
     };
-    let touch = s.compact_layout;
-    let short = touch && viewport_height <= 200.0;
+    let short = s.compact_layout && viewport_height <= 200.0;
     let button_height: f32 = if touch || width < 520.0 { 44.0 } else { 28.0 };
     let result_height = if touch { 44.0 } else { 32.0 };
     let scopes = picker_scopes(s, scope, button_height);
-    let title_in_header = missing_files.is_some() || scopes.is_none() || !touch;
+    let title_in_header = missing_files.is_some() || scopes.is_none() || !s.compact_layout;
     let results = if let Some(paths) = missing_files {
         col()
             .w_full()
@@ -679,7 +682,9 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, viewport_height]: [f32; 4])
                                     .grow(1.0)
                             }))
                             .children(scopes)
-                            .children((!title_in_header).then(|| el().grow(1.0)))
+                            .children((!title_in_header).then(|| {
+                                el().key("diff-file-picker-scope-gap").grow(1.0)
+                            }))
                             .child(
                                 chrome_button(CLOSE, "Close", false, close)
                                     .h(button_height)
@@ -775,6 +780,7 @@ fn picker_scopes(s: &State, scope: Scope, button_height: f32) -> Option<El> {
     (scopes.len() > 1).then(|| {
         let keys: Vec<_> = scopes.iter().copied().map(Scope::tab_key).collect();
         row()
+            .key("diff-file-picker-scopes")
             .role("tablist")
             .label("Change scope")
             .focus_group()

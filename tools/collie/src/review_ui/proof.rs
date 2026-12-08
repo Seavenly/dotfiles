@@ -1393,6 +1393,27 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                     )
                 })?;
                 println!("PASS compact Git comparison keeps scope changes reachable through Patch options");
+                tap_patch_option(rt, "diff-file-picker")?;
+                rt.ime(rune::Ime::Commit("unstaged".into()));
+                step(rt);
+                rt.set_touch_controls(true);
+                rt.set_viewport((1060.0, 760.0), 1.0);
+                screenshot(rt, &dir.join("unfolded-working-copy-file-picker.png"))?;
+                let actions = ["diff-file-query", "diff-file-picker-close"];
+                crate::proof::visible_controls(rt, &actions)?;
+                for key in actions {
+                    let (bounds, _) = rt.presented(key).context("Unfolded file picker control")?;
+                    ensure!(bounds[3] >= 44.0, "{key} needs a full touch target: {bounds:?}");
+                }
+                let elements = rt.elements();
+                let result = elements.iter().find(|item| {
+                    item.key.as_deref().is_some_and(|key| key.starts_with("diff-file-pick/"))
+                        && item.visible[3] > 0.0
+                }).context("Unfolded file picker search result")?;
+                ensure!(result.rect[3] >= 44.0 && result.visible[3] >= result.rect[3] - 1.0);
+                ensure!(crate::proof::focused(rt, "diff-file-query"));
+                system_back(rt);
+                ensure!(rt.find("diff-file-picker-dialog").is_none() && rt.state.review.is_local_diff());
             }
         }
         if draft {
