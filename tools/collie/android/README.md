@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.126 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.127 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`d9fe44dc70f44291caa713c7dff64102d8d93542ab6b4410a3cfabd7f44f3d16`.
+`0df3bebb77f5944bac52b80e08083588411ddc91b93af0622093522693c78306`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -419,6 +419,11 @@ Version 0.2.126 remembers the last Today reading pane with the workspace
 bookmark. Back returns from the restored terminal to that pane. The
 two-process Rex/HQ fixture verified Triage, the selected date, and the
 terminal draft. Profiles saved before this change open Today in Brief.
+
+Version 0.2.127 keeps full touch targets for spaces, live and archived
+agents, and sidebar options in the unfolded Sessions list. The shared
+renderer verified the docked layout, touch menu interaction, Android Back,
+and the denser list with desktop mouse input.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
