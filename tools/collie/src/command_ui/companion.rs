@@ -105,7 +105,7 @@ fn activate(s: &mut State, target: &Target, tx: &mut Tx) {
     s.open_terminal(target, tx);
 }
 
-fn scroll(s: &mut State, event: WheelEvent, tx: &mut Tx) -> bool {
+fn scroll(s: &mut State, target: &Target, event: WheelEvent, tx: &mut Tx) -> bool {
     if event.mods.alt || event.dx.abs() > event.dy.abs() || !event.dy.is_finite() || event.dy == 0.0
     {
         return false;
@@ -118,11 +118,10 @@ fn scroll(s: &mut State, event: WheelEvent, tx: &mut Tx) -> bool {
     else {
         return false;
     };
-    if frame.wheel != WheelBehavior::History || visible(s) != Some(&frame.target) {
+    if frame.wheel != WheelBehavior::History || &frame.target != target || visible(s) != Some(target) {
         return false;
     }
-    let target = frame.target.clone();
-    if !terminal::passive_wheel_matches(s, event, PassiveTerminal::Companion, &target) {
+    if !terminal::passive_wheel_matches(s, event, PassiveTerminal::Companion, target) {
         tx.live_only();
         return true;
     }
@@ -136,23 +135,20 @@ fn scroll(s: &mut State, event: WheelEvent, tx: &mut Tx) -> bool {
     }
     *wheel -= lines as f32 * cell_h;
     let steady = s.notice.is_empty();
-    if terminal::passive_scroll(s, PassiveTerminal::Companion, target, lines) && steady {
+    if terminal::passive_scroll(s, PassiveTerminal::Companion, target.clone(), lines) && steady {
         tx.live_only();
     }
     true
 }
 
 fn output(s: &State, frame: &TerminalFrame) -> El {
-    terminal::companion(
-        s,
-        frame,
-        terminal::preview_rows(s, s.command.companion.height),
-    )
-    .on_wheel(scroll)
-    .on_layout_tx(|s: &mut State, [_, _, _, height], tx| {
-        let row_height = terminal::cell_height(s);
-        terminal::measure_preview(&mut s.command.companion.height, height, row_height, tx);
-    })
+    let rows = terminal::preview_rows(s, s.command.companion.height);
+    let preview = terminal::companion(s, frame, rows);
+    terminal::passive_preview_gestures(s, preview, frame, PassiveTerminal::Companion, scroll)
+        .on_layout_tx(|s: &mut State, [_, _, _, height], tx| {
+            let row_height = terminal::cell_height(s);
+            terminal::measure_preview(&mut s.command.companion.height, height, row_height, tx);
+        })
 }
 
 fn pane(s: &State, target: &Target) -> El {

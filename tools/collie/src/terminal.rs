@@ -638,6 +638,31 @@ fn touch_delta(event: &mut rune::Drag) -> Option<WheelEvent> {
         .then(|| WheelEvent::new(0.0, delta).at(event.x, event.y).touch(true))
 }
 
+pub(crate) fn passive_preview_gestures(
+    s: &State,
+    preview: El,
+    frame: &TerminalFrame,
+    surface: PassiveTerminal,
+    scroll: fn(&mut State, &Target, WheelEvent, &mut Tx) -> bool,
+) -> El {
+    let wheel_target = frame.target.clone();
+    let preview = preview.on_wheel(move |s, event, tx| scroll(s, &wheel_target, event, tx));
+    if frame.wheel != WheelBehavior::History {
+        return preview;
+    }
+    let visit = PassiveVisit::capture(s, surface, frame.target.clone());
+    preview.touch_drag_axis(false).on_drag(move |s, drag, tx| {
+        if drag.touch()
+            && visit.current(s)
+            && let Some(delta) = touch_delta(drag)
+            && scroll(s, &visit.target, delta, tx)
+        {
+            return;
+        }
+        tx.live_only();
+    })
+}
+
 fn wheel(s: &mut State, event: WheelEvent, tx: &mut Tx, cells: CellSize) -> bool {
     let Some(target) = input_target(s) else {
         return false;

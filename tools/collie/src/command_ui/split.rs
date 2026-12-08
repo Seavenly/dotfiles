@@ -548,13 +548,12 @@ fn pane(
                     .map_or(0.0, |surface| surface.height);
                 let rows = terminal::preview_rows(s, height);
                 let open = target.clone();
-                let wheel = target.clone();
-                terminal::pane_preview(s, frame, rows, &format!("split-output/{block}"))
+                let preview = terminal::pane_preview(s, frame, rows, &format!("split-output/{block}"));
+                terminal::passive_preview_gestures(s, preview, frame, PassiveTerminal::Split, scroll)
                     .on_press_tx(crate::journal::press(
                         "split-pane",
                         move |s: &mut State, tx| s.open_terminal(&open, tx),
                     ))
-                    .on_wheel(move |s, event, tx| scroll(s, &wheel, event, tx))
                     .on_layout_tx(move |s: &mut State, [_, _, _, height], tx| {
                         let row_height = terminal::cell_height(s);
                         let surface = s.command.split.surfaces.entry(target.clone()).or_default();

@@ -6,7 +6,8 @@ can show multiple panes. Hardware keyboards use the shared Collie shortcuts.
 On a narrow screen, swipe inward near the top of the Command terminal to
 open Sessions from the left or Details from the right. Android’s Back gesture
 is available along the rest of the edge. Swipe vertically in the terminal
-to read its scrollback. Android Back returns through the current workspace.
+to read its scrollback. A vertical swipe also scrolls the read-only output in a
+pinned or split preview. Android Back returns through the current workspace.
 Escape from a hardware keyboard or the **Keys** menu goes to the terminal during
 normal typing. To copy output, hold the terminal and choose **Select text**.
 Drag across the text, then tap **Copy**. **Cancel**, Escape, or Android Back

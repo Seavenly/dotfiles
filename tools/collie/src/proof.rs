@@ -12120,6 +12120,40 @@ fn prove_passive_momentum(
     println!(
         "PASS {capture} Back to live only moves the preview and leaves the original terminal accepting input"
     );
+    let viewport = rt.window_viewport();
+    rt.set_viewport((390.0, 800.0), 1.0);
+    for _ in 0..4 {
+        step(rt);
+    }
+    let ([x, y, width, height], _) = rt.presented(surface).context("Phone passive preview")?;
+    let (x, y) = (x + width / 2.0, y + height / 4.0);
+    rt.touch(137, rune::TouchPhase::Started, x, y, 0.0);
+    for frame in 1..=10 {
+        rt.touch(
+            137,
+            rune::TouchPhase::Moved,
+            x,
+            y + height * 0.05 * frame as f32,
+            f64::from(frame) / 60.0,
+        );
+        step(rt);
+    }
+    rt.touch(137, rune::TouchPhase::Ended, x, y + height / 2.0, 0.2);
+    wait(rt, |s| reading(s) == Some(true))
+        .with_context(|| format!("A single-finger swipe did not scroll the {capture} preview"))?;
+    ensure!(
+        rt.state.snapshot.selected.as_ref() == Some(active)
+            && focused(rt, "terminal")
+            && rt.state.snapshot.frame.as_ref().is_some_and(|frame| !frame.reading_history),
+        "Touching the {capture} preview moved focus or scrolled the active shell"
+    );
+    visible_controls(rt, &[return_live])?;
+    screenshot(rt, &dir.join(format!("{capture}-phone-touch-history.png")))?;
+    tap(rt, return_live)?;
+    wait(rt, |s| reading(s) == Some(false))?;
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
+    println!("PASS touch scrolls the {capture} preview while keeping the active shell");
     Ok(())
 }
 
