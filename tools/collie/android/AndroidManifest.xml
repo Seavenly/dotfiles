@@ -16,6 +16,7 @@
         android:label="Collie"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
         android:usesCleartextTraffic="true">
+        <uses-library android:name="androidx.window.extensions" android:required="false" />
         <service
             android:name=".CollieAlertService"
             android:exported="false"
