@@ -71,8 +71,9 @@ settings before replacing the saved connection. **Back** discards the edits.
 
 Tap an HTTP, HTTPS, or HQ-published report link in a terminal to open
 Collie's Browser. The command palette offers **Open last terminal link**
-for the focused terminal. A copied `collie://report/…` link can also open
-the published report from another Android app.
+for the focused terminal. Use **Copy link address** for file paths on Rex.
+Publish an HTML overview through HQ to read it on the phone. A copied
+`collie://report/…` link can open the published report from another Android app.
 Review links in a report open the focused patch. Use Android Back or tap
 **Report** in the patch header to return to the page in its original workspace.
 From a report in Review, **Ctrl+P** opens the patch's file picker.

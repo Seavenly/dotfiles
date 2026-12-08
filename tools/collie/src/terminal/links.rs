@@ -7,6 +7,13 @@ use super::{
 };
 use crate::{State, command_ui::navigation};
 
+pub(super) const LOCAL_FILE_LINKS: bool = !cfg!(target_os = "android");
+const REMOTE_FILE: &str = "This file path is on Rex. Copy the link address to use it there.";
+
+pub(super) fn can_open_on_client(link: &WebLink) -> bool {
+    LOCAL_FILE_LINKS || !link.is_file()
+}
+
 pub(crate) struct Visit {
     terminal: RoutedTerminal,
     link: WebLink,
@@ -35,7 +42,8 @@ impl Visit {
     }
 
     pub(crate) fn can_open(&self, s: &State) -> bool {
-        self.link.opens_outside() || context_menu::can_preview(s, &self.terminal)
+        can_open_on_client(&self.link)
+            && (self.link.opens_outside() || context_menu::can_preview(s, &self.terminal))
     }
 
     pub(crate) fn address(&self) -> &str {
@@ -60,6 +68,10 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     let Some(visit) = tx.focused().and_then(|focus| Visit::capture(s, focus)) else {
         return;
     };
+    if !can_open_on_client(&visit.link) {
+        navigation::set_feedback(s, REMOTE_FILE.into(), tx);
+        return;
+    }
     #[cfg(collie_webview)]
     {
         let preview = if cfg!(target_os = "android") {
@@ -82,6 +94,9 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
 /// Open a link outside Collie: a web page in the system browser, and a file, which the
 /// browser opener refuses, in its default app, so a page that needs scripts can run them.
 pub(crate) fn open_outside(link: &WebLink, tx: &mut Tx) -> Result<(), String> {
+    if !can_open_on_client(link) {
+        return Err(REMOTE_FILE.into());
+    }
     match link.file_path() {
         Some(path) => tx.open_path(path).map_err(|error| error.to_string()),
         None => tx.open_url(&link.url).map_err(|error| error.to_string()),

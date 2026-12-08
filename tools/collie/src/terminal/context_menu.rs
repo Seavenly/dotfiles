@@ -89,26 +89,33 @@ fn items(
         menu = menu.item(PopupItem::new("live", "Back to live"));
     }
     if let Some(link) = web_link {
-        menu = menu.separator();
-        if preview {
-            menu = menu.item(PopupItem::new("open-collie-link", "Open in Collie"));
-        }
-        if link.is_file() {
-            menu = menu
-                .item(PopupItem::new(
-                    "open-link",
-                    format!("Open {} in its default app", link.authority),
-                ))
-                .item(PopupItem::new("reveal-link", REVEAL));
-        } else if link.opens_outside() {
-            menu = menu.item(PopupItem::new(
-                "open-link",
-                format!("Open {} in browser", link.authority),
-            ));
-        }
-        menu = menu.item(PopupItem::new("copy-link", "Copy link address"));
+        menu = link_items(menu, link, preview, super::links::LOCAL_FILE_LINKS);
     }
     menu
+}
+
+fn link_items(mut menu: PopupMenu, link: &WebLink, preview: bool, local_files: bool) -> PopupMenu {
+    menu = menu.separator();
+    if link.is_file() && !local_files {
+        return menu.item(PopupItem::new("copy-link", "Copy link address"));
+    }
+    if preview {
+        menu = menu.item(PopupItem::new("open-collie-link", "Open in Collie"));
+    }
+    if link.is_file() {
+        menu = menu
+            .item(PopupItem::new(
+                "open-link",
+                format!("Open {} in its default app", link.authority),
+            ))
+            .item(PopupItem::new("reveal-link", REVEAL));
+    } else if link.opens_outside() {
+        menu = menu.item(PopupItem::new(
+            "open-link",
+            format!("Open {} in browser", link.authority),
+        ));
+    }
+    menu.item(PopupItem::new("copy-link", "Copy link address"))
 }
 
 const REVEAL: &str = if cfg!(target_os = "macos") {
@@ -122,10 +129,12 @@ fn link_action(action: Option<&str>, link: Option<WebLink>, tx: &mut Tx) -> Resu
         (Some("open-link"), Some(link)) if link.opens_outside() => {
             super::links::open_outside(&link, tx)
         }
-        (Some("reveal-link"), Some(link)) => match link.file_path() {
-            Some(path) => tx.reveal_path(path).map_err(|error| error.to_string()),
-            None => Ok(()),
-        },
+        (Some("reveal-link"), Some(link)) if super::links::can_open_on_client(&link) => {
+            match link.file_path() {
+                Some(path) => tx.reveal_path(path).map_err(|error| error.to_string()),
+                None => Ok(()),
+            }
+        }
         (Some("copy-link"), Some(link)) => {
             tx.copy(link.url);
             Ok(())
@@ -141,7 +150,7 @@ pub(super) fn open_in_collie(
     link: &WebLink,
     tx: &mut Tx,
 ) {
-    if !terminal.current(s) || !can_preview(s, terminal) {
+    if !terminal.current(s) || !can_preview(s, terminal) || !super::links::can_open_on_client(link) {
         return;
     }
     let target = terminal.target().clone();
@@ -242,4 +251,40 @@ pub(super) fn review(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_menu_observes_where_file_links_can_open() {
+        let file = WebLink::file(std::path::Path::new("/tmp/review.html")).unwrap();
+        let phone = link_items(PopupMenu::new(), &file, true, false);
+        assert!(phone.find("copy-link").is_some());
+        for id in ["open-collie-link", "open-link", "reveal-link"] {
+            assert!(phone.find(id).is_none(), "Phone offers {id} for a Rex file");
+        }
+
+        let desktop = link_items(PopupMenu::new(), &file, true, true);
+        for id in ["open-collie-link", "open-link", "reveal-link"] {
+            assert!(desktop.find(id).is_some(), "Desktop lost {id} for a local file");
+        }
+
+        let report = WebLink {
+            url: format!("collie://report/{}", "a".repeat(48)),
+            authority: "Task report".into(),
+        };
+        let phone = link_items(PopupMenu::new(), &report, true, false);
+        assert!(phone.find("open-collie-link").is_some());
+        assert!(phone.find("open-link").is_none());
+
+        let page = WebLink {
+            url: "https://example.org/review".into(),
+            authority: "example.org".into(),
+        };
+        let phone = link_items(PopupMenu::new(), &page, true, false);
+        assert!(phone.find("open-collie-link").is_some());
+        assert!(phone.find("open-link").is_some());
+    }
 }
