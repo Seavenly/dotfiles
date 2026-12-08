@@ -1992,6 +1992,46 @@ fn prove_selection_report_link(
             "The copy shortcut should link the highlighted hunk or line without a text selection"
         );
     }
+    rt.set_viewport((390.0, 720.0), 1.0);
+    step(rt);
+    rt.update(|s, tx| s.review.reveal(tx));
+    step(rt);
+    let held_code = review_ui::diff::code_text_key(&rt.state.review, first, from, false);
+    let ([x, y, _, height], _) = rt.presented(&held_code).context("Touchable patch text")?;
+    let hold = |rt: &mut Runtime<State>, id, time| {
+        rt.touch(id, rune::TouchPhase::Started, x + 20.0, y + height / 2.0, time);
+        rt.frame(0.65);
+        rt.touch(id, rune::TouchPhase::Ended, x + 20.0, y + height / 2.0, time + 0.65);
+        step(rt);
+    };
+    hold(rt, 51, 10.0);
+    rt.resolve_popup(Some("select-code-text"))
+        .context("Holding patch code should offer text selection")?;
+    step(rt);
+    ensure!(rt.selected_text().as_deref() == Some("42"), "The held line should select its code");
+    screenshot(rt, &dir.join("review-touch-code-selection.png"))?;
+    let handles = rt.touch_selection_snapshot().context("Native selection handles")?;
+    let end = handles.end.context("The trailing selection handle")?;
+    ensure!(handles.start.visible && end.visible);
+    let y = (end.top + end.bottom) / 2.0;
+    ensure!(rt.touch_handle_grab(rune::TouchSelectionHandle::End, end.x, y));
+    ensure!(rt.touch_handle_drag((handles.start.x + end.x) / 2.0, y));
+    rt.touch_handle_release();
+    step(rt);
+    ensure!(rt.selected_text().as_deref() == Some("4"), "The trailing handle should narrow the excerpt");
+    hold(rt, 52, 11.0);
+    rt.resolve_popup(Some("comment-selection"))
+        .context("Holding selected patch code should offer a comment on that excerpt")?;
+    step(rt);
+    ensure!(
+        rt.find("review-draft-input").is_some()
+            && rt.elements().iter().any(|node| node.text.as_deref() == Some("4")),
+        "The comment should retain the selected excerpt"
+    );
+    screenshot(rt, &dir.join("review-touch-code-comment.png"))?;
+    tap(rt, "review-draft-cancel")?;
+    rt.update(|_, tx| tx.clear_text_selection());
+    println!("PASS touch selects patch text, adjusts its range, and opens a comment with the exact excerpt");
     let profile = rt.state.profile.replace("laptop-review-proof".into());
     rt.set_viewport((1040.0, 640.0), 1.0);
     crate::proof::laptop_scale(rt, true);

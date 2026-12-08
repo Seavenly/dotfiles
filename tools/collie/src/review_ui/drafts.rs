@@ -30,7 +30,7 @@ pub(crate) use excerpt::Excerpt;
 #[cfg(collie_webview)]
 pub(crate) use excerpt::report_selection;
 pub(super) use excerpt::{
-    code_at, code_selection, context_line, open_excerpt, selected_patch_hunks,
+    code_line, code_selection, context_line, open_excerpt, selected_patch_hunks,
 };
 use list_view::listed_notes;
 pub(super) use quote::CodeQuote;

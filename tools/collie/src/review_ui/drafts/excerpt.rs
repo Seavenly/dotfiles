@@ -321,8 +321,8 @@ pub(in crate::review_ui) fn selected_patch_hunks<'a>(
     (!chosen.is_empty()).then(|| chosen.into_iter().map(|(_, line)| line).collect())
 }
 
-pub(in crate::review_ui) fn code_at<'a>(s: &'a State, key: &str) -> Option<&'a str> {
-    citation(s, key).map(|(_, _, line)| line.source_text())
+pub(in crate::review_ui) fn code_line<'a>(s: &'a State, key: &str) -> Option<&'a Line> {
+    CodeKey::parse(key)?.line(&s.review).map(|(_, line, _)| line)
 }
 
 pub(in crate::review_ui) fn context_line(s: &State, key: &str) -> Option<Anchor> {

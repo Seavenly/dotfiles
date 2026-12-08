@@ -208,7 +208,7 @@ fn code_cell(
 fn code_menu(element: El, key: String, gap: Option<(usize, usize)>) -> El {
     element
         .key(&key)
-        .on_secondary_press(move |s: &mut State, press, tx| {
+        .on_secondary_press_local(move |s: &mut State, press, tx| {
             let report_link = tx
                 .text_selection()
                 .and_then(|selection| clipboard::selection_report_href(s, selection));
@@ -218,6 +218,7 @@ fn code_menu(element: El, key: String, gap: Option<(usize, usize)>) -> El {
                     selection.text().to_owned(),
                 ))
             });
+            let mut touch_selection = None;
             let (mut menu, anchor, copied) = if let Some((anchor, copied)) = selection {
                 (
                     PopupMenu::new()
@@ -227,14 +228,20 @@ fn code_menu(element: El, key: String, gap: Option<(usize, usize)>) -> El {
                     copied,
                 )
             } else {
-                let Some(line) = drafts::code_at(s, &key).map(str::to_owned) else {
+                let Some(line) = drafts::code_line(s, &key) else {
                     return;
                 };
-                (
-                    PopupMenu::new().item(PopupItem::new("copy-line", "Copy line text")),
-                    None,
-                    line,
-                )
+                let mut menu = PopupMenu::new();
+                if press.touch() {
+                    let text = &line.text[..line.text.floor_char_boundary(LINE_RENDER_LIMIT)];
+                    let start = text.len() - text.trim_start().len();
+                    let end = text.trim_end().len();
+                    if start < end {
+                        touch_selection = Some((key.clone(), start..end));
+                        menu = menu.item(PopupItem::new("select-code-text", "Select text"));
+                    }
+                }
+                (menu.item(PopupItem::new("copy-line", "Copy line text")), None, line.source_text().to_owned())
             };
             if report_link.is_some() {
                 menu = menu.item(PopupItem::new(
@@ -250,7 +257,17 @@ fn code_menu(element: El, key: String, gap: Option<(usize, usize)>) -> El {
             }
             let revision = s.review.patch_revision;
             let visit = s.review.selection_revision;
-            tx.popup_menu(menu, press, move |s: &mut State, item, tx| match item {
+            tx.popup_menu(menu, press.window(), move |s: &mut State, item, tx| match item {
+                Some("select-code-text")
+                    if s.review.open
+                        && s.review.patch_revision == revision
+                        && s.review.selection_revision == visit
+                        && !s.review.pending =>
+                {
+                    if let Some((key, range)) = touch_selection {
+                        tx.select_text(key, range);
+                    }
+                }
                 Some("comment-selection") if s.review.patch_revision == revision => {
                     if let Some(anchor) = anchor {
                         drafts::open_excerpt(s, anchor, tx);
@@ -835,7 +852,7 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &De
                 "✎",
                 false,
                 move |s, tx| {
-                    if drafts::code_at(s, &key).is_some() {
+                    if drafts::code_line(s, &key).is_some() {
                         drafts::edit(s, anchor.clone(), false, tx);
                     }
                 },
