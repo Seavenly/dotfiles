@@ -113,9 +113,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.90 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.91 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`63fb7587f33633877bf772e096a4b98c223bf1d17aeafa224176bb6187d6172b`.
+`4b534f97ce5891b739dfe39b9ec898c03c9a0c56c3ebe65246d249fc599a122b`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -139,6 +139,12 @@ SSH connection that stops answering new channel requests. Two concurrent HQ
 requests both recover through one replacement connection. A disposable
 OpenSSH, Rex, and HQ fixture also passed the Settings connection checks for
 the host fingerprint, Rex socket, HQ token, and a successful connection.
+
+Version 0.2.91 passed 98 Rust unit tests, the desktop Review, Today, and
+Epic fixtures, and the shared responsive renderer checks. The Review
+diff-context fixture verified that repository setup guidance appears after
+HQ confirms an empty repository list, while the loading view keeps the
+queue clear.
 
 ### Checks on the foldable
 
