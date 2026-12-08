@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.105 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.106 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`41cea8ab439780110293eb1c3b4a9357e83919a017ae9588f6372a1a9e0b5f76`.
+`3f2f0fbff9f69f557c2a4771f7c79755974ffe6485f0c445a9aefe214660783c`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -273,6 +273,12 @@ On the API 34 emulator, the Android package installed and the system accepted
 the report intent. Disposable HQ passed its direct HTML check. Android's
 launcher stalled before Collie requested the page, so the native page, patch
 tap, and return checks remain pending.
+
+Version 0.2.106 stops the initial load timer when WebView commits the expected
+report document. The Browser adapter fixture verified that its links work
+while resources finish loading, that pausing and resuming does not restart
+the timer, and that document commands become available after the page finishes.
+A failed main document still shows its error.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
