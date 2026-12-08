@@ -1362,7 +1362,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             return true;
         }
         Some(Shortcut::Palette) if workspace_shortcuts => {
-            return crate::command_ui::palette::toggle(s, tx);
+            return !covered(s) && crate::command_ui::palette::open_from_browser(s, tx);
         }
         Some(Shortcut::Reload) => {
             reload(s, tx);

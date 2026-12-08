@@ -9,7 +9,7 @@ use rune::{
     text_input,
 };
 
-use super::{Group, finder, leader, navigation, pane_sizes, rename, repositories, split};
+use super::{Group, finder, leader, navigation::{self, SearchOrigin}, pane_sizes, rename, repositories, split};
 use crate::{
     State, theme,
     ui::{color, divider, font, label, search_overlay, terminal_for, theme_swatches},
@@ -35,7 +35,7 @@ const CHORD: Chord = Chord::new(ChordKey::Char(if cfg!(target_os = "macos") {
 pub(super) struct Palette {
     query: TextEdit,
     active: Option<&'static str>,
-    origin: Option<(String, bool)>,
+    origin: SearchOrigin,
     visit: Visit,
 }
 
@@ -930,7 +930,9 @@ fn close(s: &mut State, tx: &mut Tx) {
     if let Some(palette) = s.command.palette.take() {
         #[cfg(collie_webview)]
         crate::local_html::sync_cover(s);
-        if let Some((key, ring)) = palette.origin {
+        #[cfg(collie_webview)]
+        palette.origin.restore_browser(s, tx);
+        if let SearchOrigin::Rune(Some((key, ring))) = palette.origin {
             tx.return_focus(key, ring);
         }
         tx.instant();
@@ -966,15 +968,20 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) -> bool {
         .take_active_menu_trigger()
         .or_else(|| tx.focused())
         .map(|key| (key.to_owned(), tx.focus_visible()));
-    open(s, tx, origin)
+    open(s, tx, SearchOrigin::Rune(origin))
 }
 
-pub(super) fn open(s: &mut State, tx: &mut Tx, origin: Option<(String, bool)>) -> bool {
+#[cfg(collie_webview)]
+pub(crate) fn open_from_browser(s: &mut State, tx: &mut Tx) -> bool {
+    open(s, tx, SearchOrigin::Browser)
+}
+
+pub(super) fn open(s: &mut State, tx: &mut Tx, origin: SearchOrigin) -> bool {
     if blocked(s) {
         return false;
     }
     s.command.palette_activation = None;
-    let visit = Visit::capture(s, origin.as_ref().map(|(key, _)| key.as_str()));
+    let visit = Visit::capture(s, origin.key());
     s.command.palette = Some(Palette {
         query: TextEdit::new(""),
         active: None,
@@ -998,7 +1005,7 @@ fn choose(s: &mut State, id: &'static str, tx: &mut Tx) {
     {
         // Which commands are reached through the palette, by pointer or Return.
         crate::journal::pressed(s, &format!("palette-{id}"), tx);
-        let origin = palette.origin.as_ref().map(|(key, _)| key.clone());
+        let origin = palette.origin.key().map(str::to_owned);
         s.command.palette_activation = Some(Activation {
             id,
             visit: Visit::capture(s, origin.as_deref()),
@@ -1282,7 +1289,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
     } else {
         let current_theme = Some(s.command.interface_theme());
         results = results.children(options.iter().enumerate().map(|(index, &command)| {
-            let origin = palette.origin.as_ref().map(|(key, _)| key.as_str());
+            let origin = palette.origin.key();
             let destination = palette
                 .visit
                 .terminal_link

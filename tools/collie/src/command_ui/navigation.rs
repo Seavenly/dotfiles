@@ -115,6 +115,30 @@ pub(crate) fn cancel_workspace_restore(s: &mut State) {
     s.command.restore_workspace = false;
 }
 
+#[derive(Clone)]
+pub(super) enum SearchOrigin {
+    Rune(Option<(String, bool)>),
+    #[cfg(collie_webview)]
+    Browser,
+}
+
+impl SearchOrigin {
+    pub(super) fn key(&self) -> Option<&str> {
+        match self {
+            Self::Rune(origin) => origin.as_ref().map(|(key, _)| key.as_str()),
+            #[cfg(collie_webview)]
+            Self::Browser => None,
+        }
+    }
+
+    #[cfg(collie_webview)]
+    pub(super) fn restore_browser(&self, s: &mut State, tx: &mut Tx) {
+        if matches!(self, Self::Browser) && s.html.open() {
+            crate::local_html::focus_returned_report(s, tx);
+        }
+    }
+}
+
 pub(crate) struct FocusOrigin {
     connection: u64,
     selection: u64,
@@ -695,21 +719,21 @@ fn layout_shortcut(s: &mut State, layout: Layout, tx: &mut Tx) -> bool {
     true
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", collie_webview))]
 pub(crate) enum WorkspaceShortcut {
     Show(Layout),
     Next,
     Finder,
 }
 
-#[cfg(target_os = "android")]
+#[cfg(all(target_os = "android", collie_webview))]
 impl WorkspaceShortcut {
     pub(crate) fn run(self, s: &mut State, tx: &mut Tx) -> bool {
         match self {
             Self::Show(layout) => layout_shortcut(s, layout, tx),
             Self::Next => cycle_workspace(s, tx),
             Self::Finder => {
-                super::finder::toggle(s, tx);
+                super::finder::open(s, tx, None, SearchOrigin::Browser);
                 true
             }
         }

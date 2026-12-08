@@ -6,7 +6,7 @@ use rune::{
     El, GrowthSpec, Key, KeyEvent, Latest, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input,
 };
 
-use super::{Catalog, Group, Tab};
+use super::{Catalog, Group, Tab, navigation::SearchOrigin};
 use crate::{
     State, theme,
     ui::{
@@ -142,7 +142,7 @@ pub(super) struct Finder {
     query: TextEdit,
     selected: Option<Choice>,
     menu_trigger: Option<&'static str>,
-    origin: Option<(String, bool)>,
+    origin: SearchOrigin,
     archive_search: ArchiveSearch,
 }
 
@@ -150,7 +150,7 @@ impl Finder {
     fn new(
         wake: Option<rune::Waker>,
         menu_trigger: Option<&'static str>,
-        origin: Option<(String, bool)>,
+        origin: SearchOrigin,
     ) -> Self {
         let job = Latest::default().debounce(Duration::from_millis(45));
         if let Some(wake) = wake {
@@ -231,14 +231,14 @@ pub(super) fn toggle(s: &mut State, tx: &mut Tx) {
         return;
     }
     let menu_trigger = s.take_active_menu_trigger();
-    crate::journal::open_overlay(
-        s,
-        crate::journal::Overlay::Finder,
-        menu_trigger.or_else(|| tx.focused()),
-    );
-    let origin = menu_trigger
+    let origin = SearchOrigin::Rune(menu_trigger
         .or_else(|| tx.focused())
-        .map(|key| (key.to_owned(), tx.focus_visible()));
+        .map(|key| (key.to_owned(), tx.focus_visible())));
+    open(s, tx, menu_trigger, origin);
+}
+
+pub(super) fn open(s: &mut State, tx: &mut Tx, menu_trigger: Option<&'static str>, origin: SearchOrigin) {
+    crate::journal::open_overlay(s, crate::journal::Overlay::Finder, origin.key());
     s.command.finder = Some(Finder::new(
         s.command.finder_waker.clone(),
         menu_trigger,
@@ -270,14 +270,17 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 fn cancel(s: &mut State, tx: &mut Tx) {
-    if let Some(finder) = s.command.finder.take()
-        && let Some(trigger) = finder.menu_trigger
-    {
-        tx.focus_when_shown(trigger, tx.by_keys());
-    }
+    let Some(finder) = s.command.finder.take() else {
+        return;
+    };
     crate::journal::close_overlay(s, crate::journal::Overlay::Finder, false);
     #[cfg(collie_webview)]
     crate::local_html::sync_cover(s);
+    if let Some(trigger) = finder.menu_trigger {
+        tx.focus_when_shown(trigger, tx.by_keys());
+    }
+    #[cfg(collie_webview)]
+    finder.origin.restore_browser(s, tx);
 }
 
 fn commands(s: &mut State, tx: &mut Tx) {
