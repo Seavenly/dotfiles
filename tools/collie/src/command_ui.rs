@@ -2023,8 +2023,8 @@ pub(crate) fn finder_button() -> El {
         .child(crate::ui::search_icon())
 }
 
-pub(crate) fn finder_view(s: &State, bounds: [f32; 4]) -> Option<El> {
-    finder::view(s, bounds)
+pub(crate) fn finder_view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
+    finder::view(s, bounds, touch)
 }
 
 pub(crate) fn showing_shell_workspace(s: &State) -> bool {

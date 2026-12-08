@@ -12,7 +12,7 @@ use rune::{
 use super::{Group, finder, leader, navigation::{self, SearchOrigin}, pane_sizes, rename, repositories, split};
 use crate::{
     State, theme,
-    ui::{color, divider, font, label, search_overlay, terminal_for, theme_swatches},
+    ui::{chrome_button, color, divider, font, label, search_overlay, terminal_for, theme_swatches},
 };
 
 const INPUT: &str = "palette-query";
@@ -1186,6 +1186,7 @@ fn result(
     binding: Option<String>,
     destination: Option<(&str, f32)>,
     current_appearance: bool,
+    height: f32,
 ) -> El {
     let row = row()
         .key(result_key(command.id))
@@ -1199,7 +1200,7 @@ fn result(
         .focus_selected(selected)
         .w_full()
         .min_w(0.0)
-        .h(ROW_HEIGHT)
+        .h(height)
         .px(9.0)
         .radius(5.0)
         .gap(10.0)
@@ -1251,21 +1252,24 @@ fn result(
     }
 }
 
-pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<El> {
     let palette = s.command.palette.as_ref()?;
     let dialog_width = (width - 24.0).clamp(0.0, 540.0);
     // A long link can give up space to the action that opens or copies it.
     let destination_width = (dialog_width - 210.0).clamp(0.0, 290.0);
     let options = matches(s, palette);
     let active = palette.index(&options);
+    let row_height = if touch { 44.0 } else { ROW_HEIGHT };
     let mut query = text_input(&palette.query, font(15.0, 500.0))
         .key(INPUT)
         .role("searchbox")
         .label("Search commands")
         .controls(RESULTS)
         .single_line()
-        .h(22.0)
-        .w_full()
+        .h(if touch { 44.0 } else { 22.0 })
+        .align_y(rune::Align::Center)
+        .grow(1.0)
+        .min_w(0.0)
         .color(color(theme::TEXT))
         .placeholder("Search commands…", color(theme::MUTED))
         .on_edit(|s: &mut State| &mut s.command.palette.as_mut().expect("palette is open").query)
@@ -1279,9 +1283,20 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
     if let Some(active) = active {
         query = query.active_descendant(result_key(options[active].id));
     }
-    let search = row().w_full().h(44.0).px(14.0).items_center().child(query);
+    let search = row()
+        .w_full()
+        .h(if touch { 50.0 } else { 44.0 })
+        .px(14.0)
+        .gap(8.0)
+        .items_center()
+        .child(query)
+        .children(touch.then(|| {
+            chrome_button("palette-close", "Close", false, close)
+                .h(44.0)
+                .preserve_focus_on_press(true)
+        }));
     let origin_changed = !palette.visit.matches_view(s);
-    let rows = ((height - if origin_changed { 224.0 } else { 188.0 }) / ROW_HEIGHT).clamp(3.0, 8.0)
+    let rows = ((height - if origin_changed { 224.0 } else { 188.0 }) / row_height).clamp(3.0, 8.0)
         as usize;
     let mut results = col().w_full().padding(6.0);
     if options.is_empty() {
@@ -1308,6 +1323,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                 shortcut(s, command.id, origin),
                 destination,
                 command.appearance() == current_theme,
+                row_height,
             )
         }));
     }
@@ -1345,7 +1361,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                             .label("Available commands")
                             .focus_group()
                             .w_full()
-                            .h((12.0 + ROW_HEIGHT * options.len().min(rows) as f32).max(48.0))
+                            .h((12.0 + row_height * options.len().min(rows) as f32).max(48.0))
                             .min_h(0.0)
                             .shrink()
                             .scroll(ScrollSpec {
@@ -1353,17 +1369,24 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                             })
                             .child(results)
                     }))
-                    .child(divider())
-                    .child(
-                        row()
-                            .h(32.0)
-                            .px(14.0)
-                            .items_center()
-                            .child(label(if options.is_empty() {
-                                "Esc Close"
-                            } else {
-                                "↑ ↓ Move     Return Run     Esc Close"
-                            })),
+                    .children(
+                        (!touch)
+                            .then(|| {
+                                [
+                                    divider(),
+                                    row()
+                                        .h(32.0)
+                                        .px(14.0)
+                                        .items_center()
+                                        .child(label(if options.is_empty() {
+                                            "Esc Close"
+                                        } else {
+                                            "↑ ↓ Move     Return Run     Esc Close"
+                                        })),
+                                ]
+                            })
+                            .into_iter()
+                            .flatten(),
                     ),
             ),
     )

@@ -578,7 +578,7 @@ impl ResultRow {
         }
     }
 
-    fn view(&self, active: bool, note_width: f32) -> El {
+    fn view(&self, active: bool, note_width: f32, height: f32) -> El {
         let choice = self.choice.clone();
         let secondary = theme::secondary_text(active);
         let mut accessible = format!("{} · {}", self.title, self.context);
@@ -592,7 +592,7 @@ impl ResultRow {
             .focusable(true)
             .focus_selected(active)
             .press_on_return()
-            .h(RESULT_HEIGHT)
+            .h(height)
             .w_full()
             .px(9.0)
             .gap(10.0)
@@ -643,13 +643,14 @@ enum VisibleRow {
     Archived(usize),
 }
 
-pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El> {
+pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4], touch: bool) -> Option<El> {
     let finder = s.command.finder.as_ref()?;
     let dialog_width = (width - 24.0).clamp(0.0, 610.0);
     let note_width = dialog_width / 3.0;
     let catalog = Catalog::new(s);
     let options = matches(s, &catalog, finder);
     let active = finder.active(&options);
+    let row_height = if touch { 44.0 } else { RESULT_HEIGHT };
     let verb = match options.get(active) {
         Some(Entry::Archived(..)) => "Resume",
         _ => "Open",
@@ -667,7 +668,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El>
         format!("{} matching", options.len())
     };
     let viewport_height =
-        |count: usize| 12.0 + count.min(VISIBLE_ROWS) as f32 * (RESULT_HEIGHT + RESULT_GAP);
+        |count: usize| 12.0 + count.min(VISIBLE_ROWS) as f32 * (row_height + RESULT_GAP);
     let result_height = if options.is_empty() {
         60.0
     } else {
@@ -705,6 +706,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El>
             finder.query.text.trim().to_lowercase(),
             finder.archive_search.hits.is_some(),
             open_positions,
+            touch,
         );
         let rows: Rc<[VisibleRow]> = options
             .iter()
@@ -726,7 +728,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El>
                 .growth(GrowthSpec::default())
                 .virtual_rows(
                     rows.len(),
-                    RESULT_HEIGHT,
+                    row_height,
                     move |_: &State, index| match &keys[index] {
                         VisibleRow::Open(row) => row.key.clone().into(),
                         VisibleRow::Archived(position) => {
@@ -734,12 +736,12 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El>
                         }
                     },
                     move |_: &State, index| match &rows[index] {
-                        VisibleRow::Open(row) => row.view(index == active, note_width),
+                        VisibleRow::Open(row) => row.view(index == active, note_width, row_height),
                         VisibleRow::Archived(position) => {
                             let entry = archive_entry(&mounted_archive, *position)
                                 .expect("An archive search row has a saved identity");
                             ResultRow::from_entry(&mounted_archive, entry, now)
-                                .view(index == active, note_width)
+                                .view(index == active, note_width, row_height)
                         }
                     },
                 )
@@ -756,7 +758,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El>
         .min_w(0.0)
         .color(color(theme::TEXT))
         .placeholder(
-            if s.compact_layout {
+            if touch {
                 "Search tasks…"
             } else {
                 "Task, space, folder, or wait note…"
@@ -776,12 +778,18 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El>
     if let Some(&active) = options.get(active) {
         query = query.active_descendant(active.key());
     }
-    let compact_controls = s.compact_layout || cfg!(target_os = "android");
-    let commands = compact_controls
-        .then(|| chrome_button("finder-commands", "Commands", false, commands).h(44.0));
+    if touch {
+        query = query.h(44.0).align_y(rune::Align::Center);
+    }
+    let commands = touch.then(|| {
+        chrome_button("finder-commands", "Commands", false, commands)
+            .h(44.0)
+            .preserve_focus_on_press(true)
+    });
     let close = chrome_button("finder-close", "Close", false, cancel)
         .press_on_return()
-        .h(if compact_controls { 44.0 } else { 28.0 });
+        .h(if touch { 44.0 } else { 28.0 })
+        .preserve_focus_on_press(touch);
     let dialog = col()
         .key("terminal-finder")
         .w(dialog_width)
@@ -832,7 +840,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El>
                         .min_w(0.0)
                         .truncate(),
                 )
-                .child(label(footer)),
+                .children((!touch).then(|| label(footer))),
         );
     Some(search_overlay("finder-overlay", bounds).child(dialog))
 }

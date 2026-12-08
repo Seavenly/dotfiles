@@ -1916,22 +1916,39 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.ime(rune::Ime::Commit("Claude".into()));
     step(rt);
     let choice = search_highlight(rt, "finder-input", "finder-results")?.context("Matching task")?;
-    visible_controls(rt, &["finder-input", &choice])?;
+    let finder_controls = ["finder-input", choice.as_str(), "finder-commands", "finder-close"];
+    visible_controls(rt, &finder_controls)?;
+    for key in finder_controls {
+        let (bounds, _) = rt.presented(key).context("Folded Finder control")?;
+        ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0,
+            "{key} needs a full touch target above the keyboard: {bounds:?}");
+    }
     capture(rt, &dir.join("finder-fold-keyboard.png"))?;
     tap(rt, "finder-commands")?;
     within_active_pane(rt, "command-palette", 180.0)?;
     ensure!(focused(rt, "palette-query"));
     rt.ime(rune::Ime::Commit("search archived".into()));
     step(rt);
-    visible_controls(rt, &["palette-query", "palette-command/find"])?;
+    let palette_controls = ["palette-query", "palette-command/find", "palette-close"];
+    visible_controls(rt, &palette_controls)?;
+    for key in palette_controls {
+        let (bounds, _) = rt.presented(key).context("Folded palette control")?;
+        ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0,
+            "{key} needs a full touch target above the keyboard: {bounds:?}");
+    }
     capture(rt, &dir.join("palette-fold-keyboard.png"))?;
     rt.key(Key::Enter.into());
     for _ in 0..3 {
         step(rt);
     }
     ensure!(focused(rt, "finder-input"), "Return should reopen Finder");
-    rt.key(Key::Escape.into());
+    tap(rt, "finder-commands")?;
+    let (x, y) = rt.find("palette-close").context("Close palette touch target")?;
+    rt.touch(52, rune::TouchPhase::Started, x, y, 1.37);
+    rt.touch(52, rune::TouchPhase::Ended, x, y, 1.42);
     step(rt);
+    ensure!(rt.find("command-palette").is_none() && rt.find("terminal-finder").is_none(),
+        "Closing the palette from Finder should return to the workspace");
     rt.set_keyboard_inset(500.0);
     rt.key(app_chord('/'));
     step(rt);
