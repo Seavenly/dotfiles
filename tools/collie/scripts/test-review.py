@@ -1122,6 +1122,11 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     if os.environ.get("COLLIE_TEST_LARGE_QUEUE") == "only":
         verify_large_queue(root, settings, binary, artifacts, proof_env)
         return
+    if os.environ.get("COLLIE_TEST_REVIEW_PATCH_SCROLL"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
+        subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="patch-scroll"))
+        return
     if os.environ.get("COLLIE_TEST_REVIEW_SEARCH_COVERAGE"):
         (root / "limit-direct-search").touch()
         proof_env.pop("COLLIE_REVIEW_PROOF")

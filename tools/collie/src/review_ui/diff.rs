@@ -1487,13 +1487,20 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
     )
 }
 
+fn first_patch_press(tx: &mut Tx) -> bool {
+    if tx.key_repeat() {
+        tx.live_only();
+        return false;
+    }
+    true
+}
+
 fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if find::repeat_key(s, event, tx) {
         return true;
     }
     if event.is_command('c') && event.mods.shift && !event.mods.alt {
-        if tx.key_repeat() {
-            tx.live_only();
+        if !first_patch_press(tx) {
             return true;
         }
         let link = match tx.text_selection() {
@@ -1512,9 +1519,7 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         && let Some(selection) = tx.text_selection()
         && let Some(anchor) = drafts::code_selection(s, selection)
     {
-        if tx.key_repeat() {
-            tx.live_only();
-        } else {
+        if first_patch_press(tx) {
             drafts::open_excerpt(s, anchor, tx);
         }
         return true;
@@ -1527,7 +1532,7 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         && matches!(&event.key, Key::Text(key) if key.eq_ignore_ascii_case("c"))
         && can_copy_linked_changes(&s.review)
     {
-        return tx.key_repeat() || copy_linked_changes(s, tx);
+        return !first_patch_press(tx) || copy_linked_changes(s, tx);
     }
 
     if matches!(&event.key, Key::Text(key) if key == "!" || key == "?")
@@ -1538,7 +1543,7 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     {
         let hunk = matches!(&event.key, Key::Text(key) if key == "!");
         if hunk || s.review.can_copy_line_context() {
-            if !tx.key_repeat() {
+            if first_patch_press(tx) {
                 if hunk {
                     copy_highlight_hunk(s, tx);
                 } else if let Some(anchor) =
@@ -1565,9 +1570,7 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Escape if s.review.thread_preview.is_some() => thread_marks::close(s, tx),
         Key::Escape if s.review.local_comments.open => local_comments::close(s, tx),
         Key::Escape if s.review.hunk_focus.is_some() => {
-            if tx.key_repeat() {
-                tx.live_only();
-            } else {
+            if first_patch_press(tx) {
                 s.review.toggle_hunk_focus(tx);
             }
         }
@@ -1591,14 +1594,12 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 }
             }
             "l" if s.review.linked_patch_expanded().is_some() => {
-                if !tx.key_repeat() {
+                if first_patch_press(tx) {
                     s.review.toggle_report_scope(tx);
                 }
             }
             "h" if s.review.can_toggle_hunk_focus() => {
-                if tx.key_repeat() {
-                    tx.live_only();
-                } else {
+                if first_patch_press(tx) {
                     s.review.toggle_hunk_focus(tx);
                 }
             }
@@ -1611,18 +1612,26 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 }
             }
             "q" => return s.toggle_review_questions(tx),
-            "s" if !tx.key_repeat() => super::patch_toolbar::cycle_layout(s, tx),
-            "w" if !tx.key_repeat() => super::patch_toolbar::toggle_wrap(s, tx),
-            "s" | "w" => (),
+            "s" => {
+                if first_patch_press(tx) {
+                    super::patch_toolbar::cycle_layout(s, tx);
+                }
+            }
+            "w" => {
+                if first_patch_press(tx) {
+                    super::patch_toolbar::toggle_wrap(s, tx);
+                }
+            }
             "o" => {
-                if tx.key_repeat() {
-                    tx.live_only();
-                } else {
+                if first_patch_press(tx) {
                     super::patch_toolbar::toggle_options(s, tx, true);
                 }
             }
             "x" if !tx.key_repeat() && focus_context_gap(s, tx) => {}
             "y" => {
+                if !first_patch_press(tx) {
+                    return true;
+                }
                 if let Some(cursor) = s.review.context_cursor()
                     && let Some(file) = s.review.file()
                 {
@@ -1632,13 +1641,13 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                     clipboard::copy_highlight(s, tx);
                 }
             }
-            "g" => return tx.key_repeat() || s.refresh_patch(),
-            "u" => return tx.key_repeat() || super::progress::next_unviewed(s, tx),
+            "g" => return !first_patch_press(tx) || s.refresh_patch(),
+            "u" => return !first_patch_press(tx) || super::progress::next_unviewed(s, tx),
             "v" => {
-                return tx.key_repeat() || super::progress::toggle(s, s.review.file);
+                return !first_patch_press(tx) || super::progress::toggle(s, s.review.file);
             }
             "e" if s.review.worktree_editor_target().is_some() => {
-                if !tx.key_repeat()
+                if first_patch_press(tx)
                     && !s.review.editor.opening()
                     && !clipboard::open_highlight_editor(s)
                     && s.review.message.is_none()
@@ -1650,7 +1659,7 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             "a" | "c"
                 if s.review.context_cursor().is_some() && s.review.draft_scope().is_some() =>
             {
-                if !tx.key_repeat()
+                if first_patch_press(tx)
                     && let Some(anchor) =
                         focused_context_key(&s.review).and_then(|key| drafts::context_line(s, &key))
                 {
@@ -1658,12 +1667,12 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 }
             }
             "a" if s.review.draft_scope().is_some() => {
-                if !tx.key_repeat() {
+                if first_patch_press(tx) {
                     ask_highlight(s, tx);
                 }
             }
             "d" if s.review.draft_scope().is_some() => {
-                if !tx.key_repeat() {
+                if first_patch_press(tx) {
                     drafts::list(s, tx);
                 }
             }
@@ -1671,7 +1680,7 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 if s.review.draft_scope().is_none() {
                     return false;
                 }
-                if !tx.key_repeat() {
+                if first_patch_press(tx) {
                     let address = FileAddress::current(&s.review);
                     if !s.review.highlight.is_some_and(|line| {
                         address.line(line, false).edit_draft(s, tx)

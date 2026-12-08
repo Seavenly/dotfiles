@@ -100,7 +100,9 @@ impl State {
         if for_companion(self).next().is_none() {
             return false;
         }
-        if !tx.key_repeat() {
+        if tx.key_repeat() {
+            tx.live_only();
+        } else {
             let visible = !(self.review.show_agent && self.review.questions_visible());
             self.review.set_questions_visible(visible);
             if self.review.report_files.is_none() {

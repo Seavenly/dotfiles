@@ -4699,6 +4699,9 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     if mode == "scrollbar" {
         return prove_review_scrollbar(rt, dir);
     }
+    if mode == "patch-scroll" {
+        return prove_patch_scroll(rt, dir);
+    }
     if mode == "clipboard-image" {
         return prove_review_clipboard_image(rt, dir);
     }
@@ -6119,6 +6122,121 @@ fn prove_review_clipboard_image(rt: &mut Runtime<State>, dir: &Path) -> Result<(
     );
     println!(
         "PASS Review pastes host image paths from clipboard and the phone terminal's PNG and JPEG picker"
+    );
+    Ok(())
+}
+
+fn prove_patch_scroll(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    tap(rt, "show-review")?;
+    wait(rt, |s| !s.review.feed().pulls.is_empty()).context("Populate the Review fixture")?;
+    select_scope(rt, "review-filter/team")?;
+    tap(rt, TEAM)?;
+    tap_review_tool(rt, "review-native")?;
+    wait(rt, |s| s.review.file().is_some()).context("Load the native Review patch")?;
+    let Detail::Diff(diff) = &rt.state.review.detail else {
+        anyhow::bail!("Expected the native patch");
+    };
+    let large = diff
+        .files
+        .iter()
+        .position(|file| file.path == "src/large.txt")
+        .context("Large fixture file")?;
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    tap(rt, "compact-review-detail")?;
+    rt.update(|s, tx| {
+        s.review.set_file(large, tx);
+        tx.focus(super::diff::SCROLL, false);
+    });
+    for _ in 0..24 {
+        step(rt);
+    }
+    wait(rt, |s| {
+        s.review.file == large && !s.review.visible_rows.is_empty()
+    })
+    .context("Align the large file in the phone patch viewport")?;
+    let ([left, top, width, height], _) = rt
+        .presented(super::diff::SCROLL)
+        .context("Patch viewport")?;
+    ensure!(height > 260.0);
+    let x = left + width / 2.0;
+    let y = top + height * 0.8;
+    let before = rt.state.review.visible_rows.start;
+    rt.check_live_only(false);
+    let stats = rt.stats;
+    rt.touch(88, rune::TouchPhase::Started, x, y, 0.0);
+    rt.frame(1.0 / 60.0);
+    for frame in 1..=18 {
+        rt.touch(
+            88,
+            rune::TouchPhase::Moved,
+            x,
+            y - 12.0 * frame as f32,
+            frame as f64 / 60.0,
+        );
+        rt.frame(1.0 / 60.0);
+    }
+    rt.touch(88, rune::TouchPhase::Ended, x, y - 216.0, 19.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    let rebuilds = rt.stats.rebuilds - stats.rebuilds;
+    let remounts = rt.stats.remounts - stats.remounts;
+    let after = rt.state.review.visible_rows.start;
+    println!(
+        "Patch drag advanced from row {before} to {after}, with {rebuilds} view rebuilds and {remounts} virtual remounts"
+    );
+    ensure!(
+        rt.state.review.file == large && after >= before + 4,
+        "Touch must move the visible patch rows"
+    );
+    ensure!(
+        rebuilds == 0,
+        "A steady touch scroll inside one file should reuse the view"
+    );
+    screenshot(rt, &dir.join("review-compact-scroll.png"))?;
+    rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+    for _ in 0..4 {
+        rt.frame(0.0);
+    }
+    ensure!(crate::proof::focused(rt, super::diff::SCROLL));
+    let before = rt.stats.rebuilds;
+    let wrap = rt.state.review.display.wrap_lines;
+    let questions = rt.state.review.questions_visible();
+    for key in ['w', 's', 'g', 'q'] {
+        for _ in 0..5 {
+            rt.repeat_key(Key::Text(key.to_string()).into());
+            rt.frame(0.0);
+        }
+    }
+    let repeated = rt.stats.rebuilds - before;
+    println!("Ignored patch shortcut repeats caused {repeated} view rebuilds");
+    ensure!(
+        repeated == 0
+            && rt.state.review.display.wrap_lines == wrap
+            && rt.state.review.questions_visible() == questions,
+        "Repeated patch commands must keep the current view and question panel"
+    );
+    rt.key(Key::Down.into());
+    step(rt);
+    let first_line = rt.state.review.highlight.context("First keyboard line")?;
+    rt.repeat_key(Key::Down.into());
+    step(rt);
+    ensure!(
+        rt.state.review.file == large && rt.state.review.highlight == Some(first_line + 1),
+        "Holding an arrow key should still move the line selection"
+    );
+    rt.key(Key::Text("w".into()).into());
+    step(rt);
+    ensure!(
+        rt.state.review.display.wrap_lines != wrap,
+        "A fresh press should still toggle wrapping"
+    );
+    let questions_shown = |s: &State| s.review.show_agent && s.review.questions_visible();
+    let shown = questions_shown(&rt.state);
+    rt.key(Key::Text("q".into()).into());
+    step(rt);
+    ensure!(
+        questions_shown(&rt.state) != shown,
+        "A fresh press should still toggle the question panel"
     );
     Ok(())
 }
