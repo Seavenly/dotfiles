@@ -564,6 +564,14 @@ pub(super) fn search_overlay(key: &str, height: f32) -> El {
         .items_center()
 }
 
+pub(super) fn form_overlay(key: &str, [left, top, width, height]: [f32; 4]) -> El {
+    el().key(key)
+        .pin(Some(left), Some(top), None, None)
+        .size(width, height)
+        .fill(Color::BLACK.alpha(0.54))
+        .center()
+}
+
 pub(super) fn menu_item(
     key: &str,
     title: &str,
@@ -906,6 +914,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let confirmation = crate::command_ui::navigation::header_confirmation(s, cx);
     let compact = width < 720.0;
     let size = (width, height);
+    let content_bounds = [left, top, width, height];
     let view = app(s, size, workspace_inset, cx.titlebar_inset(), confirmation)
         // Ctrl-A starts the prefix from any focus, before the focused element sees it.
         .on_key_preview(crate::command_ui::leader::preview)
@@ -973,11 +982,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::command_ui::leader::hint(s, width))
         .children(crate::command_ui::finder_view(s, width, height))
         .children(crate::command_ui::palette::view(s, width, height))
-        .children(crate::command_ui::launch::view(s, height))
+        .children(crate::command_ui::launch::view(s, content_bounds))
         .children(crate::command_ui::repositories::view(s, width, height))
         .children(crate::review_ui::files::view(s))
         .children(crate::review_ui::drafts::view(s, width, height))
-        .children(crate::command_ui::rename::view(s))
+        .children(crate::command_ui::rename::view(s, content_bounds))
         .children(crate::wait_editor_ui::view(s, width, height))
         .children(crate::command_ui::shortcuts::view(s, cx))
         .children(terminal_close::dialog(s, height))

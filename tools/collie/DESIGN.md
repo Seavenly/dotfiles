@@ -54,6 +54,8 @@ Right previews an agent from Sessions while keeping the row focused and its repl
 
 Cycle panes from the surface that owns the focused control. Terminal Find and its match buttons belong to the terminal being searched, including the linked agent and independent tuicr panes. A pane shortcut closes an open terminal Actions menu. Keep the Find query available after focus moves.
 
+Center the launcher and rename dialogs in the usable window above the on-screen keyboard. Let the form scroll while keeping the action row reachable.
+
 On touch layouts, keep tuicr’s navigation keys visible while its composer is open. Paste inserts the draft into the current tuicr editor or prompt. Keep Return directly available as a separate key.
 
 Follow the program's VT cursor settings. Blink only the focused live cursor in the active window. Keep the caret's IME position available during the hidden phase and leave passive terminal previews steady.

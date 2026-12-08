@@ -7688,8 +7688,27 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
         rt.paste("Pairing lab");
         "Pairing lab"
     };
-    rt.key(Key::Enter.into());
-    wait(rt, |s| tab_name(s).as_deref() == Some(name))?;
+    let viewport = rt.window_viewport();
+    rt.set_viewport((320.0, 680.0), 1.0);
+    rt.set_keyboard_inset(500.0);
+    step(rt);
+    visible_controls(rt, &["rename-value", "rename-default", "rename-cancel", "rename-save"])?;
+    let ([x, y, width, height], _) = rt.presented("rename-dialog").context("Phone rename dialog")?;
+    ensure!(
+        x >= 0.0 && y >= 0.0 && x + width <= 320.5 && y + height <= 180.5,
+        "Rename must be entirely above the keyboard, got [{x}, {y}, {width}, {height}]"
+    );
+    ensure!(focused(rt, "rename-value"), "Folding with the keyboard open should keep the rename field focused");
+    screenshot(rt, &dir.join("rex-rename-tab-phone-keyboard.png"))?;
+    let (x, y) = rt.find("rename-save").context("Touch Save above the keyboard")?;
+    rt.touch(81, rune::TouchPhase::Started, x, y, 0.0);
+    rt.touch(81, rune::TouchPhase::Ended, x, y, 0.05);
+    wait(rt, |s| {
+        !crate::command_ui::workspace_overlay_open(s) && tab_name(s).as_deref() == Some(name)
+    })?;
+    rt.set_keyboard_inset(0.0);
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
     ensure!(
         rt.elements().iter().any(|node| node.key.as_deref()
             == Some(&format!("terminal-window/{window}"))
@@ -12654,6 +12673,18 @@ pub(super) fn prove_long_launch_prompt(rt: &mut Runtime<State>, capture: &Path) 
     step(rt);
     ensure!(rt.state.launch.prompt.text.is_empty());
     laptop_scale(rt, false);
+    rt.set_viewport((390.0, 800.0), 1.0);
+    rt.set_keyboard_inset(500.0);
+    step(rt);
+    let ([_, y, _, height], _) = rt.presented("launch-dialog").context("Phone launcher bounds")?;
+    ensure!(
+        y >= 0.0 && y + height <= 300.5,
+        "The launcher must be entirely above the keyboard, got y {y}, height {height}"
+    );
+    visible_controls(rt, &["launch-cancel", "launch-start"])?;
+    prompt_caret_visible(rt)?;
+    screenshot(rt, &capture.with_file_name("launch-phone-keyboard.png"))?;
+    rt.set_keyboard_inset(0.0);
     rt.set_viewport(viewport, 1.0);
     step(rt);
     Ok(())

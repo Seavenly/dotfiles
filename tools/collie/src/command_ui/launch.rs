@@ -2,13 +2,13 @@ use collie::{
     hq::{Provider, ReviewDepth},
     worker::Connection,
 };
-use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, auto_grow, col, el, row, text, text_input};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, auto_grow, col, el, row, text, text_input};
 
 use super::repositories;
 use crate::{
     State, theme,
     ui::{
-        chrome_button, color, divider, font, form_field, label, primary_button, with_availability,
+        chrome_button, color, divider, font, form_field, form_overlay, label, primary_button, with_availability,
     },
 };
 
@@ -126,7 +126,7 @@ fn prompt_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     key(s, event, tx)
 }
 
-pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, width, window_height]: [f32; 4]) -> Option<El> {
     let draft = &s.launch;
     if !draft.open {
         return None;
@@ -452,10 +452,12 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
         } else {
             s.hq_worker.is_some()
         };
+        let compact = width < 440.0;
         actions = actions
             .child(
                 chrome_button("launch-cancel", "Cancel", false, State::cancel_launch)
-                    .press_on_return(),
+                    .press_on_return()
+                    .h(if compact { 44.0 } else { 28.0 }),
             )
             .child(with_availability(
                 primary_button(
@@ -468,7 +470,8 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                         "Start"
                     },
                     State::submit_launch,
-                ),
+                )
+                .h(if compact { 44.0 } else { 30.0 }),
                 ready,
             ));
     }
@@ -499,11 +502,8 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
         |review| format!("{heading} for {review}"),
     );
     Some(
-        el().key("launch-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.54))
+        form_overlay("launch-overlay", bounds)
             .padding(12.0)
-            .center()
             .child(
                 col()
                     .key("launch-dialog")
