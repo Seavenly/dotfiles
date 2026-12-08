@@ -91,7 +91,8 @@ into the linked agent's terminal. Press **Enter** in that terminal to send it.
 Tap **Find in page** in the Browser toolbar to search the open report or
 webpage. Use the arrow buttons to move between matches and **Close Find** to
 return to the page. To open the command palette, tap the main magnifying
-glass, then **Commands**.
+glass, then **Commands**. Choose **Interface settings** to change the theme,
+interface size, and shortcut preferences.
 With a hardware keyboard, **Ctrl+Shift+Space** opens the command palette,
 **Ctrl+F** finds text in the report, and **Ctrl+R** reloads it. While the page
 has focus, **Ctrl+Shift+K** opens Finder, **Ctrl+Shift+PageDown** cycles

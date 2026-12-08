@@ -201,6 +201,12 @@ fn toggle_current_pin(s: &mut State, tx: &mut Tx) {
 
 fn available(s: &State, visit: &Visit) -> Vec<Command> {
     let mut commands = workspace_commands(s, visit);
+    commands.push(command(
+        "interface-settings",
+        "Interface settings",
+        "appearance theme text size scale panel hints keyboard shortcuts",
+        super::shortcuts::open_settings,
+    ));
     use crate::theme::Theme;
     commands.extend(Theme::ALL.map(|theme| {
         let (id, terms) = match theme {

@@ -36,30 +36,41 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
             tx.focus(origin, ring);
         }
     } else {
-        let focused = || tx.focused().map(|key| (key.to_owned(), tx.focus_visible()));
-        let origin = if let Some(trigger) = s.take_active_menu_trigger() {
-            Some((trigger.to_owned(), tx.focus_visible()))
-        } else if tx.focused() == Some(TRIGGER) {
-            s.command.shortcut_origin.clone().or_else(focused)
-        } else {
-            focused()
-        };
-        crate::journal::open_overlay(
-            s,
-            crate::journal::Overlay::Shortcuts,
-            origin.as_ref().map(|(key, _)| key.as_str()),
-        );
-        s.command.shortcuts = Some(Dialog {
-            origin,
-            query: TextEdit::new(""),
-            displayed_query: String::new(),
-            settings_open: false,
-            theme_open: false,
-        });
-        tx.focus(INPUT, false);
-        tx.scroll_to_instant(RESULTS, 0.0, 0.0);
+        open_dialog(s, tx, false);
     }
     tx.instant();
+}
+
+pub(super) fn open_settings(s: &mut State, tx: &mut Tx) {
+    if s.command.shortcuts.is_none() {
+        open_dialog(s, tx, true);
+        tx.instant();
+    }
+}
+
+fn open_dialog(s: &mut State, tx: &mut Tx, settings_open: bool) {
+    let focused = || tx.focused().map(|key| (key.to_owned(), tx.focus_visible()));
+    let origin = if let Some(trigger) = s.take_active_menu_trigger() {
+        Some((trigger.to_owned(), tx.focus_visible()))
+    } else if tx.focused() == Some(TRIGGER) {
+        s.command.shortcut_origin.clone().or_else(focused)
+    } else {
+        focused()
+    };
+    crate::journal::open_overlay(
+        s,
+        crate::journal::Overlay::Shortcuts,
+        origin.as_ref().map(|(key, _)| key.as_str()),
+    );
+    s.command.shortcuts = Some(Dialog {
+        origin,
+        query: TextEdit::new(""),
+        displayed_query: String::new(),
+        settings_open,
+        theme_open: false,
+    });
+    tx.focus(if settings_open { SETTINGS } else { INPUT }, false);
+    tx.scroll_to_instant(RESULTS, 0.0, 0.0);
 }
 
 pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {

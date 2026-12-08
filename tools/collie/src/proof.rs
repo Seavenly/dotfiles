@@ -1896,6 +1896,19 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     tap(rt, &saved_theme_key)?;
     tap(rt, "close-shortcuts")?;
+    tap(rt, "show-finder")?;
+    tap(rt, "finder-commands")?;
+    rt.ime(rune::Ime::Commit("interface settings".into()));
+    step(rt);
+    tap(rt, "palette-command/interface-settings")?;
+    for _ in 0..3 {
+        step(rt);
+    }
+    within_active_pane(rt, "shortcuts-dialog", 300.0)?;
+    visible_controls(rt, &["shortcut-theme", "ui-scale-up"])?;
+    ensure!(focused(rt, "shortcut-settings"), "The settings command should focus its controls");
+    capture(rt, &dir.join("settings-from-touch-palette.png"))?;
+    tap(rt, "close-shortcuts")?;
     rt.update(|s, _| s.last_hq_read = Some(0));
     step(rt);
     tap(rt, "show-notifications")?;
