@@ -27,6 +27,7 @@ import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
@@ -58,6 +59,7 @@ internal class CollieWebView(
     private val handler = Handler(activity.mainLooper)
     private var loadAddress: Uri? = null
     private var loadTimeout: Runnable? = null
+    private var retryReportOnStart = false
     private var findText = ""
     private var menuSelection: String? = null
     private var focusSelection: String? = null
@@ -89,8 +91,10 @@ internal class CollieWebView(
         if (activityStarted == started) return
         activityStarted = started
         if (started) {
+            val retry = retryReportOnStart
+            retryReportOnStart = false
             web?.onResume()
-            armLoadTimeout()
+            if (retry) reload(reuseView = true) else armLoadTimeout()
         } else {
             cancelLoadTimeout()
             web?.onPause()
@@ -330,11 +334,20 @@ internal class CollieWebView(
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, cause: WebResourceError) {
-                if (view === web && request.isForMainFrame) error("failed")
+                if (view === web && request.isForMainFrame) {
+                    val interrupted = when (cause.errorCode) {
+                        ERROR_CONNECT, ERROR_HOST_LOOKUP, ERROR_IO, ERROR_TIMEOUT -> true
+                        else -> false
+                    }
+                    failLoad(request.url, "failed", interrupted)
+                }
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, error: WebResourceResponse) {
-                if (view === web && request.isForMainFrame) error(if (error.statusCode == 404) "missing" else "failed")
+                if (view === web && request.isForMainFrame) {
+                    val message = if (error.statusCode == 404) "missing" else "failed"
+                    failLoad(request.url, message, error.statusCode == REPORT_CONNECTION_INTERRUPTED)
+                }
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -393,7 +406,12 @@ internal class CollieWebView(
             val code = connection.responseCode
             if (code != 200) {
                 connection.disconnect()
-                return response(if (code == 404) 404 else 502, "Report unavailable")
+                val statusCode = when (code) {
+                    404 -> 404
+                    502, 503, 504 -> REPORT_CONNECTION_INTERRUPTED
+                    else -> 502
+                }
+                return response(statusCode, "Report unavailable")
             }
             val type = connection.contentType.orEmpty().substringBefore(';').trim()
             if (type.isBlank()) {
@@ -417,6 +435,9 @@ internal class CollieWebView(
                 "Cache-Control" to "no-store",
             )
             return WebResourceResponse(type, "UTF-8", 200, "OK", headers, input)
+        } catch (_: IOException) {
+            connection.disconnect()
+            return response(REPORT_CONNECTION_INTERRUPTED, "Report connection interrupted")
         } catch (_: Exception) {
             connection.disconnect()
             return response(502, "Report unavailable")
@@ -621,7 +642,7 @@ internal class CollieWebView(
         web?.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
-    private fun reload() {
+    private fun reload(reuseView: Boolean = false) {
         val document = localDocument
         if (document != null) {
             openLocal(document)
@@ -635,7 +656,7 @@ internal class CollieWebView(
             loading(address)
             current.reload()
         } else {
-            if (current != null) resetRenderer()
+            if (current != null && !reuseView) resetRenderer()
             loadPage(address)
         }
     }
@@ -673,6 +694,7 @@ internal class CollieWebView(
         status = "empty"
         readyDocument = null
         loadAddress = null
+        retryReportOnStart = false
         clearSelection()
         clearFind()
         painted = false
@@ -717,6 +739,7 @@ internal class CollieWebView(
     private fun loading(address: Uri? = null, restart: Boolean = true) {
         if (address != null) loadAddress = address
         if (restart) cancelLoadTimeout()
+        retryReportOnStart = false
         status = "loading"
         armLoadTimeout()
         clearFind()
@@ -741,9 +764,18 @@ internal class CollieWebView(
         loadTimeout = null
     }
 
-    private fun error(message: String) {
+    private fun failLoad(address: Uri, message: String, interrupted: Boolean) {
+        val current = scope
+        val retry = interrupted && !activityStarted && status == "loading" &&
+            current?.report?.startsWith("/reports/") == true && current.allows(address) &&
+            loadAddress?.toString()?.substringBefore('#') == address.toString().substringBefore('#')
+        error(message, retry)
+    }
+
+    private fun error(message: String, retryOnStart: Boolean = false) {
         cancelLoadTimeout()
         closeDraftPort()
+        retryReportOnStart = retryOnStart
         status = message
         clearFind()
         val hadFocus = web?.hasFocus() == true
@@ -771,6 +803,7 @@ internal class CollieWebView(
         private val LOCAL_DOCUMENT = Uri.parse("https://collie.invalid/local-document")
         private const val MAX_LOCAL_HTML = 4 * 1024 * 1024
         private const val PAGE_LOAD_TIMEOUT_MS = 30_000L
+        private const val REPORT_CONNECTION_INTERRUPTED = 503
         private const val COMMENT_SELECTION = 34198
         private const val REPORT_CONTENT_POLICY =
             "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
