@@ -614,15 +614,19 @@ pub(crate) fn passive_return_live(
     target: &Target,
 ) -> El {
     let visit = PassiveVisit::capture(s, surface, target.clone());
-    crate::ui::button(key, "Back to live", move |s, tx| {
+    let compact = s.compact_layout;
+    let title = if compact { "Live" } else { "Back to live" };
+    let action = crate::ui::button(key, title, move |s, tx| {
         if visit.current(s) && s.send(visit.clone().viewport(ViewportChange::Live)) {
             s.wheel_visit.0 = None;
             tx.focus_when_shown("terminal", tx.focus_visible());
         }
     })
     .press_on_return()
+    .label("Back to live")
     .focus_ring(1.0, -1.0, crate::ui::color(crate::theme::LINK))
-    .help("Show the latest output in this preview")
+    .help("Show the latest output in this preview");
+    if compact { action.min_w(44.0) } else { action }
 }
 
 fn wheel_has_delta(event: WheelEvent) -> bool {

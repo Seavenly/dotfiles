@@ -56,6 +56,8 @@ Right previews an agent from Sessions while keeping the row focused and its repl
 
 Cycle panes from the surface that owns the focused control. Terminal Find and its match buttons belong to the terminal being searched, including the linked agent and independent tuicr panes. A pane shortcut closes an open terminal Actions menu. Keep the Find query available after focus moves.
 
+Use Live and Activate in compact terminal preview headers to leave room for the terminal name. Keep Back to live and Make active as their accessible names.
+
 Center the launcher, Rename, and Park task dialogs in the usable window above the on-screen keyboard. Let the form scroll while keeping the action row reachable.
 
 Keep the repository picker and connection details centered in the usable display area. Scroll the repository results and connection facts so closing the dialog stays within reach.

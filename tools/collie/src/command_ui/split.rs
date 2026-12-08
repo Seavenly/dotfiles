@@ -482,9 +482,10 @@ fn pane(
             .truncate()
     });
     let key = format!("split-pane/{block}");
+    let heading_height = if s.compact_layout { 44.0 } else { 24.0 };
     let mut heading = row()
         .w_full()
-        .h(24.0)
+        .h(heading_height)
         .px(7.0)
         .gap(5.0)
         .items_center()
@@ -504,7 +505,8 @@ fn pane(
                 .grow(1.0)
                 .font(font(11.0, 600.0))
                 .color(color(theme::TEXT))
-                .truncate(),
+                .truncate()
+                .help_when_truncated(name),
         )
         .children(attention)
         .children(drag.filter(|_| is_active).map(drag::grip));
@@ -537,7 +539,7 @@ fn pane(
                         PassiveTerminal::Split,
                         &target,
                     )
-                    .h(20.0)
+                    .h(if s.compact_layout { heading_height } else { 20.0 })
                     .px(6.0)
                 });
                 let height = s
@@ -581,7 +583,7 @@ fn pane(
     } else {
         row()
             .w_full()
-            .h(24.0)
+            .h(heading_height)
             .pr(4.0)
             .items_center()
             .fill(color(theme::CHROME))

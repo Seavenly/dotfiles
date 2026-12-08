@@ -12148,6 +12148,27 @@ fn prove_passive_momentum(
         "Touching the {capture} preview moved focus or scrolled the active shell"
     );
     visible_controls(rt, &[return_live])?;
+    let (title, size) = if capture == "split" {
+        ("Logs shell", 11.0)
+    } else {
+        ("Pinned · Scratch", 12.0)
+    };
+    let needed = rune::text::measure(title, &[], ui::font(size, 650.0), None).0;
+    let room = rt
+        .elements()
+        .iter()
+        .find(|node| node.text.as_deref() == Some(title))
+        .map_or(0.0, |node| node.visible[2]);
+    ensure!(
+        room + 1.0 >= needed,
+        "The phone {capture} heading has {room} points for {title:?}, which needs {needed}"
+    );
+    let a11y = rt.accessibility_json();
+    let button = accessibility_node(&a11y, return_live)
+        .context("Return-to-live accessibility control")?;
+    ensure!(button["name"] == "Back to live");
+    let ([_, _, width, height], _) = rt.presented(return_live).context("Live button size")?;
+    ensure!(width >= 44.0 && height >= 44.0, "The Live touch target is too small");
     screenshot(rt, &dir.join(format!("{capture}-phone-touch-history.png")))?;
     tap(rt, return_live)?;
     wait(rt, |s| reading(s) == Some(false))?;

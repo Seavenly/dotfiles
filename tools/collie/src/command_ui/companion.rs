@@ -172,8 +172,10 @@ fn pane(s: &State, target: &Target) -> El {
             .as_ref()
             .is_ok_and(|frame| frame.reading_history)
     });
+    let compact = s.compact_layout;
+    let button_height = if compact { 44.0 } else { 27.0 };
     let title = row()
-        .h(36.0)
+        .h(if compact { 44.0 } else { 36.0 })
         .w_full()
         .px(8.0)
         .items_center()
@@ -195,23 +197,27 @@ fn pane(s: &State, target: &Target) -> El {
                 PassiveTerminal::Companion,
                 target,
             )
-            .h(27.0)
+            .h(button_height)
             .px(8.0)
         }))
         .child(
-            chrome_button("activate-companion", "Make active", false, move |s, tx| {
-                activate(s, &open, tx)
-            })
+            chrome_button(
+                "activate-companion",
+                if compact { "Activate" } else { "Make active" },
+                false,
+                move |s, tx| activate(s, &open, tx),
+            )
+            .label("Make active")
             .press_on_return()
             .focus_ring(1.0, -1.0, color(theme::LINK))
-            .h(27.0)
+            .h(button_height)
             .px(8.0),
         )
         .child(
             chrome_button("unpin-companion", "Unpin", false, unpin)
                 .press_on_return()
                 .focus_ring(1.0, -1.0, color(theme::LINK))
-                .h(27.0)
+                .h(button_height)
                 .px(8.0),
         );
     let body = match preview.map(|preview| &preview.output) {
