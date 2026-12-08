@@ -37,8 +37,8 @@ const FULL_SIDEBAR_MIN: f32 = 170.0;
 const NEW: &str = "sidebar-new";
 const OPTIONS: &str = "sidebar-options";
 
-pub(super) fn touch_target(s: &State, size: f32) -> f32 {
-    if s.compact_drawer == Some(crate::ui::Drawer::Sessions) {
+pub(super) fn touch_target(touch: bool, size: f32) -> f32 {
+    if touch {
         size.max(44.0)
     } else {
         size
@@ -81,12 +81,12 @@ pub(crate) fn focus_empty_workspace(s: &State, tx: &mut Tx) {
     tx.focus_when_shown(key, true);
 }
 
-pub(super) fn new_control(s: &State) -> El {
+pub(super) fn new_control(s: &State, touch: bool) -> El {
     let key = creation_key(s);
     if key != NEW {
         return chrome_button(key, "+ Space", false, |s, _| s.new_space())
             .press_on_return()
-            .h(touch_target(s, 28.0))
+            .h(touch_target(touch, 28.0))
             .help("Create a Rex space with a shell");
     }
     let open = s.command.sidebar_menu == Some(Menu::New);
@@ -97,12 +97,12 @@ pub(super) fn new_control(s: &State) -> El {
         }
     })
     .press_on_return()
-    .h(touch_target(s, 28.0))
+    .h(touch_target(touch, 28.0))
     .label("New space or agent")
     .expanded(open)
 }
 
-pub(super) fn options_button(s: &State) -> El {
+pub(super) fn options_button(s: &State, touch: bool) -> El {
     let open = s.command.sidebar_menu == Some(Menu::Options);
     chrome_button(OPTIONS, "⋯", open, |s, tx| {
         s.command.sidebar_menu = Some(Menu::Options);
@@ -116,7 +116,7 @@ pub(super) fn options_button(s: &State) -> El {
         }
     })
     .press_on_return()
-    .size(touch_target(s, 28.0), touch_target(s, 28.0))
+    .size(touch_target(touch, 28.0), touch_target(touch, 28.0))
     .px(4.0)
     .label("Sidebar options")
     .expanded(open)
@@ -136,7 +136,7 @@ pub(crate) fn reset_menu(s: &mut State) {
     s.command.sidebar_menu = None;
 }
 
-pub(crate) fn menu(s: &State) -> Option<El> {
+pub(crate) fn menu(s: &State, touch: bool) -> Option<El> {
     if !pane_sizes::Pane::Sidebar.visible(s)
         || compact_mode(s)
         || !super::showing_shell_workspace(s)
@@ -146,12 +146,12 @@ pub(crate) fn menu(s: &State) -> Option<El> {
     }
     let online = matches!(s.snapshot.connection, Connection::Online(_));
     match s.command.sidebar_menu? {
-        Menu::New => online.then(|| creation_menu(s)),
-        Menu::Options => Some(options_menu(s, online)),
+        Menu::New => online.then(|| creation_menu(s, touch)),
+        Menu::Options => Some(options_menu(s, online, touch)),
     }
 }
 
-fn creation_menu(s: &State) -> El {
+fn creation_menu(s: &State, touch: bool) -> El {
     anchored_menu("sidebar-new-menu", "New space or agent", NEW)
         .anchored(NEW, Side::Top, Align::Start, 4.0)
         .modal_tx(true, close_menu)
@@ -162,6 +162,7 @@ fn creation_menu(s: &State) -> El {
                 s.new_space();
             })
             .press_on_return()
+            .min_h(touch_target(touch, 0.0))
             .help("Create a Rex space with a shell"),
         )
         .child(with_availability(
@@ -170,6 +171,7 @@ fn creation_menu(s: &State) -> El {
                 s.begin_launch(tx);
             })
             .press_on_return()
+            .min_h(touch_target(touch, 0.0))
             .help(if s.hq_worker.is_some() {
                 "Start Claude or Codex"
             } else {
@@ -196,7 +198,7 @@ pub(super) fn toggle_grouping(s: &mut State, _: &mut Tx) {
     CommandView::change(s, move |prefs| prefs.by_space = by_space);
 }
 
-fn options_menu(s: &State, online: bool) -> El {
+fn options_menu(s: &State, online: bool, touch: bool) -> El {
     anchored_menu("sidebar-options-menu", "Sidebar options", OPTIONS)
         .modal_tx(true, close_menu)
         .w(200.0)
@@ -205,7 +207,8 @@ fn options_menu(s: &State, online: bool) -> El {
                 reset_menu(s);
                 repositories::from_sidebar(s, tx, OPTIONS);
             })
-            .press_on_return(),
+            .press_on_return()
+            .min_h(touch_target(touch, 0.0)),
             online,
         ))
         .children(can_group(s).then(|| {
@@ -214,6 +217,7 @@ fn options_menu(s: &State, online: bool) -> El {
                 toggle_grouping(s, tx);
             })
             .press_on_return()
+            .min_h(touch_target(touch, 0.0))
         }))
 }
 
@@ -238,12 +242,12 @@ pub(super) fn set_space_folded(s: &mut State, space: &str, folded: bool) {
     });
 }
 
-pub(super) fn with_archive(s: &State, live: El) -> El {
-    col().w_full().child(live).children(archive::view(s))
+pub(super) fn with_archive(s: &State, touch: bool, live: El) -> El {
+    col().w_full().child(live).children(archive::view(s, touch))
 }
 
-pub(super) fn wanted_archive_height(s: &State) -> f32 {
-    archive::wanted_height(s)
+pub(super) fn wanted_archive_height(s: &State, touch: bool) -> f32 {
+    archive::wanted_height(s, touch)
 }
 
 pub(super) fn show_agents(s: &State, group_rows: usize) -> bool {
@@ -287,7 +291,7 @@ fn toggle_spaces(s: &mut State, tx: &mut Tx) {
     }
 }
 
-pub(super) fn spaces_disclosure(s: &State, count: usize, compact: bool) -> El {
+pub(super) fn spaces_disclosure(s: &State, count: usize, compact: bool, touch: bool) -> El {
     let collapsed = s.command.preferences.spaces_collapsed;
     let caption = if collapsed {
         "Show Spaces"
@@ -304,7 +308,7 @@ pub(super) fn spaces_disclosure(s: &State, count: usize, compact: bool) -> El {
         .radius(4.0)
         .hover(color(theme::CHROME))
         .px(5.0)
-        .h(touch_target(s, 25.0))
+        .h(touch_target(touch, 25.0))
         .gap(if compact { 4.0 } else { 6.0 })
         .items_center()
         .on_press_tx(crate::journal::press("spaces-toggle", toggle_spaces))
@@ -340,12 +344,17 @@ pub(super) fn spaces_disclosure(s: &State, count: usize, compact: bool) -> El {
         }))
 }
 
-pub(super) fn compact(s: &State, catalog: &Catalog<'_>, sidebar_width: f32) -> Option<El> {
+pub(super) fn compact(
+    s: &State,
+    catalog: &Catalog<'_>,
+    sidebar_width: f32,
+    touch: bool,
+) -> Option<El> {
     if sidebar_width >= FULL_SIDEBAR_MIN {
         return None;
     }
-    let header_height = touch_target(s, 28.0);
-    let row_height = touch_target(s, COMPACT_ROW);
+    let header_height = touch_target(touch, 28.0);
+    let row_height = touch_target(touch, COMPACT_ROW);
     let spaces_collapsed = s.command.preferences.spaces_collapsed;
     let mut spaces = col().w_full().gap(2.0);
     for (space, tabs) in catalog.spaces.iter().filter(|_| !spaces_collapsed) {
@@ -423,6 +432,7 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>, sidebar_width: f32) -> O
                     toggle_settled,
                 )
                 .w_full()
+                .min_h(touch_target(touch, 0.0))
                 .label(caption)
                 .expanded(!section.folded)
                 .help(caption),
@@ -437,6 +447,7 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>, sidebar_width: f32) -> O
                     tab,
                     (count <= 9).then_some(count),
                     peers.of(s, tab),
+                    touch,
                 ));
             }
         }
@@ -463,6 +474,7 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>, sidebar_width: f32) -> O
             groups,
             count,
             0.0,
+            touch,
         ))
     } else {
         spaces_pane.grow(1.0)
@@ -484,6 +496,7 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>, sidebar_width: f32) -> O
                         s,
                         catalog.spaces.len(),
                         true,
+                        touch,
                     )))
                     .children((!spaces_collapsed).then(|| {
                         scroll(
@@ -524,7 +537,7 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>, sidebar_width: f32) -> O
             )
             .children((spaces_collapsed && !show_agents).then(|| rune::el().grow(1.0)))
             .child(
-                row().w_full().h(touch_target(s, 34.0)).center().child(
+                row().w_full().h(touch_target(touch, 34.0)).center().child(
                     chrome_button("expand-sidebar", "Expand", false, pane_sizes::reset_sidebar)
                         .press_on_return()
                         .h(header_height)
@@ -586,13 +599,14 @@ pub(super) fn spaces_height(
     groups: usize,
     agents: usize,
     archive_height: f32,
+    touch: bool,
 ) -> f32 {
     // Reserve space for both section headings and at least a few agent rows.
-    let header = touch_target(s, HEADER);
-    let space_row = touch_target(s, SPACE_ROW);
-    let shell_row = touch_target(s, SHELL_ROW);
-    let agent_row = touch_target(s, order::ROW_HEIGHT);
-    let footer = touch_target(s, FOOTER);
+    let header = touch_target(touch, HEADER);
+    let space_row = touch_target(touch, SPACE_ROW);
+    let shell_row = touch_target(touch, SHELL_ROW);
+    let agent_row = touch_target(touch, order::ROW_HEIGHT);
+    let footer = touch_target(touch, FOOTER);
     let available = (s.command.sidebar_height - footer - 2.0).max(260.0);
     let wanted_spaces = header
         + INSET * 2.0

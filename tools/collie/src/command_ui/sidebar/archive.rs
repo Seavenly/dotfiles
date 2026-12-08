@@ -1,6 +1,6 @@
 use std::{path::Path, sync::Arc};
 
-use super::pt;
+use super::{pt, touch_target};
 use collie::hq::Agent;
 use rune::{El, GrowthSpec, Tx, col, el, row, text};
 
@@ -21,14 +21,14 @@ pub(super) const ROW: &str = "sidebar-archive/";
 // rows, and the agent list's spacing.
 const HEIGHT: f32 = LINE_HEIGHT;
 
-pub(super) fn wanted_height(s: &State) -> f32 {
+pub(super) fn wanted_height(s: &State, touch: bool) -> f32 {
     let count = count(s);
     if count == 0 {
         return 0.0;
     }
-    let heading = GROUP_GAP + GROUP_ROW;
+    let heading = GROUP_GAP + touch_target(touch, GROUP_ROW);
     if s.command.preferences.sidebar_archive_open {
-        heading + ROW_GAP + count as f32 * HEIGHT + (count - 1) as f32 * ROW_GAP
+        heading + ROW_GAP + count as f32 * touch_target(touch, HEIGHT) + (count - 1) as f32 * ROW_GAP
     } else {
         heading
     }
@@ -55,7 +55,7 @@ pub(super) fn set_open(s: &mut State, open: bool, tx: &mut Tx) {
     }
 }
 
-fn item(s: &State, agent: &Agent, now: u64, show_folder: bool) -> El {
+fn item(s: &State, agent: &Agent, now: u64, show_folder: bool, touch: bool) -> El {
     let id = agent.id.clone();
     let archived_at = agent.archived_at;
     let age = archived_at.and_then(|closed| relative_age(closed, now));
@@ -87,7 +87,7 @@ fn item(s: &State, agent: &Agent, now: u64, show_folder: bool) -> El {
             },
         ))
         .w_full()
-        .h(HEIGHT)
+        .h(touch_target(touch, HEIGHT))
         .pl(4.0)
         .pr(9.0)
         .gap(5.0)
@@ -130,7 +130,7 @@ fn item(s: &State, agent: &Agent, now: u64, show_folder: bool) -> El {
     with_availability(control, agent.archive_ready() && s.hq_worker.is_some())
 }
 
-pub(super) fn view(s: &State) -> Option<El> {
+pub(super) fn view(s: &State, touch: bool) -> Option<El> {
     let count = count(s);
     if count == 0 {
         return None;
@@ -142,6 +142,7 @@ pub(super) fn view(s: &State) -> Option<El> {
         Group::Settled.tone(),
     )
     .key(TOGGLE)
+    .h(touch_target(touch, GROUP_ROW))
     .role("button")
     .label(format!("Archived, {count}"))
     .expanded(open)
@@ -164,10 +165,10 @@ pub(super) fn view(s: &State) -> Option<El> {
                 .growth(GrowthSpec::default())
                 .virtual_rows(
                     positions.len(),
-                    HEIGHT,
+                    touch_target(touch, HEIGHT),
                     move |s: &State, row| format!("{ROW}{}", s.archive.agents[keys[row]].id).into(),
                     move |s: &State, row| {
-                        item(s, &s.archive.agents[positions[row]], now, show_folder)
+                        item(s, &s.archive.agents[positions[row]], now, show_folder, touch)
                     },
                 ),
         );

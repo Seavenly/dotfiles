@@ -1606,13 +1606,19 @@ pub(in crate::command_ui) fn group_text(
         }))
 }
 
-pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32) -> El {
-    if let Some(rail) = sidebar::compact(s, catalog, width) {
+pub(crate) fn sidebar(
+    s: &State,
+    catalog: &Catalog<'_>,
+    online: bool,
+    width: f32,
+    touch: bool,
+) -> El {
+    if let Some(rail) = sidebar::compact(s, catalog, width, touch) {
         return rail;
     }
-    let header_height = sidebar::touch_target(s, sidebar::HEADER);
-    let space_height = sidebar::touch_target(s, sidebar::SPACE_ROW);
-    let fold_width = sidebar::touch_target(s, 22.0);
+    let header_height = sidebar::touch_target(touch, sidebar::HEADER);
+    let space_height = sidebar::touch_target(touch, sidebar::SPACE_ROW);
+    let fold_width = sidebar::touch_target(touch, 22.0);
     let mut spaces = col().w_full().gap(2.0);
     let mut space_rows = 0;
     let mut shell_rows = 0;
@@ -1704,7 +1710,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32
         if !folded {
             for tab in plain {
                 shell_rows += 1;
-                let element = task_row::view(s, tab.target, None, None, tab.title, false)
+                let element = task_row::view(s, tab.target, None, None, tab.title, false, touch)
                     .key(format!("block/{}", tab.anchor));
                 spaces = spaces.child(tab.sidebar_actions(element, s, space));
             }
@@ -1726,7 +1732,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32
             };
             group_text(title, Some(section.tabs.len()), section.tone)
                 .key(sidebar::SETTLED)
-                .h(sidebar::touch_target(s, sidebar::GROUP_ROW))
+                .h(sidebar::touch_target(touch, sidebar::GROUP_ROW))
                 .role("button")
                 .expanded(!section.folded)
                 .label(if section.folded {
@@ -1763,7 +1769,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32
         }
         agents = agents.child(heading);
         if !section.folded {
-            agents = task_rows(s, agents, section.tabs, &mut ordinal);
+            agents = task_rows(s, agents, section.tabs, &mut ordinal, touch);
         }
     }
 
@@ -1773,9 +1779,9 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32
         .pr(14.0)
         .fill(color(theme::CHROME))
         .items_center()
-        .child(sidebar::spaces_disclosure(s, catalog.spaces.len(), false))
+        .child(sidebar::spaces_disclosure(s, catalog.spaces.len(), false, touch))
         .child(el().grow(1.0))
-        .children((online || show_agents).then(|| sidebar::options_button(s)));
+        .children((online || show_agents).then(|| sidebar::options_button(s, touch)));
     let spaces_pane = col()
         .key("command-spaces-pane")
         .w_full()
@@ -1790,7 +1796,8 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32
             shell_rows,
             group_rows,
             ordinal,
-            sidebar::wanted_archive_height(s),
+            sidebar::wanted_archive_height(s, touch),
+            touch,
         ))
     } else {
         spaces_pane.grow(1.0)
@@ -1847,11 +1854,12 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32
             sidebar::AGENTS,
             sidebar::with_archive(
                 s,
+                touch,
                 sidebar::window_rows(
                     agents,
                     "command-agent-rows",
                     group_rows + ordinal,
-                    sidebar::touch_target(s, order::ROW_HEIGHT),
+                    sidebar::touch_target(touch, order::ROW_HEIGHT),
                 ),
             ),
         ));
@@ -1861,14 +1869,14 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32
     let actions = (!central_creation).then(|| {
         let actions = row()
             .key("command-sidebar-actions")
-            .h(sidebar::touch_target(s, sidebar::FOOTER))
+            .h(sidebar::touch_target(touch, sidebar::FOOTER))
             .px(10.0)
             .gap(6.0)
             .items_center();
         [
             divider().key("command-sidebar-actions-divider"),
             actions.child(if online {
-                sidebar::new_control(s)
+                sidebar::new_control(s, touch)
             } else {
                 label("Waiting for Rex")
             }),
@@ -1895,7 +1903,13 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32
         .children(actions.into_iter().flatten())
 }
 
-fn task_rows(s: &State, mut section: El, tabs: Vec<&Tab<'_>>, ordinal: &mut usize) -> El {
+fn task_rows(
+    s: &State,
+    mut section: El,
+    tabs: Vec<&Tab<'_>>,
+    ordinal: &mut usize,
+    touch: bool,
+) -> El {
     // The status view keeps timed waits in deadline order after manually ordered holds.
     let peers = order::Peers::new(s, &tabs);
     for tab in tabs {
@@ -1913,6 +1927,7 @@ fn task_rows(s: &State, mut section: El, tabs: Vec<&Tab<'_>>, ordinal: &mut usiz
             shortcut,
             tab.title(),
             inline_pulls.is_some(),
+            touch,
         );
         // The selected agent and the pull requests listed under it are one highlighted
         // block, so moving into one of its pull requests stays inside the task.

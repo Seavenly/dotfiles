@@ -530,6 +530,7 @@ pub(super) fn compact(
     tab: &Tab<'_>,
     shortcut: Option<usize>,
     peers: Option<Rc<[String]>>,
+    touch: bool,
 ) -> El {
     let target = tab.id();
     let current = tab.is_current(s);
@@ -552,7 +553,7 @@ pub(super) fn compact(
             move |s: &mut State, tx| sidebar::open_terminal(s, &target, tx),
         ))
         .w_full()
-        .h(sidebar::touch_target(s, sidebar::COMPACT_ROW))
+        .h(sidebar::touch_target(touch, sidebar::COMPACT_ROW))
         .px(6.0)
         .py(3.0)
         .gap(1.0)
@@ -634,6 +635,7 @@ pub(super) fn view(
     shortcut: Option<usize>,
     row_title: &str,
     inline_pulls: bool,
+    touch: bool,
 ) -> El {
     let target = tab.id();
     let target_id = target.block.clone();
@@ -866,7 +868,7 @@ pub(super) fn view(
         }))
         .w_full()
         .h(sidebar::touch_target(
-            s,
+            touch,
             if tab.group.is_some() {
                 height(tab)
             } else {

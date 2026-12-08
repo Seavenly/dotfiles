@@ -1855,8 +1855,37 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "{key} needs a full touch target in the unfolded header: {bounds:?}"
         );
     }
+    let session_controls = [
+        "space/session:demo",
+        "block/block:review",
+        "block/block:demo",
+        "collapse-spaces",
+        "sidebar-options",
+    ];
+    visible_controls(rt, &session_controls)?;
+    for key in session_controls {
+        let (bounds, _) = rt.presented(key).context("Unfolded Command session control")?;
+        ensure!(
+            bounds[2] >= 44.0 && bounds[3] >= 44.0,
+            "{key} needs a full touch target in the docked Sessions list: {bounds:?}"
+        );
+    }
+    let (x, y) = rt.find("sidebar-options").context("Docked sidebar options")?;
+    rt.touch(51, rune::TouchPhase::Started, x, y, 1.31);
+    rt.touch(51, rune::TouchPhase::Ended, x, y, 1.36);
+    step(rt);
+    visible_controls(rt, &["show-repos", "group-agents"])?;
+    for key in ["show-repos", "group-agents"] {
+        let (bounds, _) = rt.presented(key).context("Unfolded sidebar options menu item")?;
+        ensure!(bounds[3] >= 44.0, "{key} needs a full touch target: {bounds:?}");
+    }
+    system_back(rt);
+    ensure!(rt.find("sidebar-options-menu").is_none());
     rt.set_touch_controls(false);
     rt.update(|s, _| s.last_hq_read = None);
+    step(rt);
+    let (bounds, _) = rt.presented("space/session:demo").context("Desktop session row")?;
+    ensure!(bounds[3] < 44.0, "Mouse mode should keep the denser session list");
     rt.set_display_features([rune::DisplayFeature::hinge(
         [410.0, 0.0, 20.0, 720.0],
         rune::DisplayFeatureOrientation::Vertical,

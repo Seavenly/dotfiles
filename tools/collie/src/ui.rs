@@ -1005,7 +1005,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 }),
         )
         .children(crate::command_ui::terminal_tools::popover(s))
-        .children(crate::command_ui::sidebar::menu(s))
+        .children(crate::command_ui::sidebar::menu(s, touch_controls))
         .children(crate::command_ui::inspector::panel_options(s))
         .children(crate::command_ui::split::layers::popover(s))
         .children(crate::review_ui::patch_toolbar::popover(s, cx, content_bounds, touch_controls))
@@ -1485,9 +1485,9 @@ fn app(
     );
     let sidebar = |width| {
         let view = if let Some(cached) = &cached {
-            crate::command_ui::sidebar(s, cached, online, width).inert()
+            crate::command_ui::sidebar(s, cached, online, width, touch_controls).inert()
         } else {
-            crate::command_ui::sidebar(s, &model, online, width)
+            crate::command_ui::sidebar(s, &model, online, width, touch_controls)
         };
         workspace_pane(view)
     };
