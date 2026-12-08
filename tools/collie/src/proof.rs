@@ -1818,6 +1818,44 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             && triage_y + triage_h <= 360.5,
         "A short landscape Today should keep Brief and Triage side by side and fully in view"
     );
+    tap(rt, "compact-today-terminal")?;
+    tap(rt, "compact-terminal-input")?;
+    rt.ime(rune::Ime::Commit("Today landscape draft".into()));
+    rt.set_keyboard_inset(180.0);
+    step(rt);
+    tap(rt, "compact-terminal-keys")?;
+    capture(rt, &dir.join("today-landscape-terminal-keyboard.png"))?;
+    let ([_, _, _, height], _) =
+        rt.presented("terminal-viewport").context("Today terminal above the landscape keyboard")?;
+    ensure!(
+        height >= 2.0 * crate::terminal::CELL_H,
+        "Today leaves only {height} points for terminal output in landscape"
+    );
+    visible_controls(rt, &[
+        "compact-today-brief",
+        "compact-today-triage",
+        "compact-today-terminal",
+        "compact-terminal-input",
+        "compact-terminal-send",
+        "compact-special-key/c",
+    ])?;
+    ensure!(
+        focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == "Today landscape draft"
+    );
+    tap(rt, "compact-terminal-keys")?;
+    rt.update(|_, tx| tx.focus("compact-today-brief", true));
+    step(rt);
+    rt.key(Key::Down.into());
+    step(rt);
+    ensure!(focused(rt, "compact-today-triage"));
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(rt.find("today-triage").is_some() && rt.find("terminal").is_none());
+    capture(rt, &dir.join("today-landscape-triage-keyboard.png"))?;
+    tap(rt, "compact-today-terminal")?;
+    ensure!(active_composer_text(&rt.state) == "Today landscape draft");
+    rt.set_keyboard_inset(0.0);
+    rt.update(|s, _| s.compact_drafts.clear());
     rt.set_viewport((390.0, 800.0), 1.0);
     step(rt);
     tap(rt, "compact-today-terminal")?;

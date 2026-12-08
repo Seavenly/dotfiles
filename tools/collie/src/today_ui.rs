@@ -1475,7 +1475,13 @@ fn triage_divider() -> El {
         })
 }
 
-pub(super) fn view(s: &State, terminal: El, touch_layout: bool, (width, height): (f32, f32)) -> El {
+pub(super) fn view(
+    s: &State,
+    terminal: El,
+    touch_layout: bool,
+    short_landscape: bool,
+    (width, height): (f32, f32),
+) -> El {
     let workspace = row()
         .key("today-workspace")
         .w_full()
@@ -1490,10 +1496,17 @@ pub(super) fn view(s: &State, terminal: El, touch_layout: bool, (width, height):
         });
     let gap = f32::from(pane_resize::DIVIDER_THICKNESS);
     let sideways = touch_layout
+        && !short_landscape
         && width >= 2.0 * LANDSCAPE_PANE_MIN_WIDTH + gap
         && height <= LANDSCAPE_MAX_HEIGHT;
     let single_reading = touch_layout && !sideways && height < COMPACT_SPLIT_MIN_HEIGHT;
-    let rail_width = if touch_layout { width } else { rail_width(s) };
+    let rail_width = if short_landscape {
+        width - crate::ui::COMPACT_PANE_NAV_WIDTH
+    } else if touch_layout {
+        width
+    } else {
+        rail_width(s)
+    };
     let pane_width = if sideways {
         (rail_width - gap) * 0.5
     } else {
@@ -1539,20 +1552,15 @@ pub(super) fn view(s: &State, terminal: El, touch_layout: bool, (width, height):
         let showing_terminal = s.compact_today_terminal;
         let showing_brief = !showing_terminal
             && (!single_reading || s.today.reading_pane == ReadingPane::Brief);
-        let keys: &[&str] = if single_reading {
-            &["compact-today-brief", "compact-today-triage", "compact-today-terminal"]
-        } else {
-            &["compact-today-brief", "compact-today-terminal"]
-        };
-        let controls = row()
-            .key("compact-today-tabs")
-            .role("tablist")
-            .label("Today panes")
-            .focus_group()
-            .on_key(move |_: &mut State, event, tx| crate::ui::browse_tabs(keys, event, tx, None))
-            .w_full()
-            .gap(4.0)
-            .px(6.0)
+        let mut keys = vec!["compact-today-brief"];
+        keys.extend(single_reading.then_some("compact-today-triage"));
+        keys.push("compact-today-terminal");
+        let controls = crate::ui::compact_pane_tabs(
+            "compact-today-tabs",
+            "Today panes",
+            keys,
+            short_landscape,
+        )
             .child(
                 crate::ui::chrome_button(
                     "compact-today-brief",
@@ -1599,13 +1607,11 @@ pub(super) fn view(s: &State, terminal: El, touch_layout: bool, (width, height):
         } else {
             rail.w_full()
         };
-        return workspace.child(
-            col()
-                .w_full()
-                .min_h(0.0)
-                .child(controls)
-                .child(content.grow(1.0)),
-        );
+        return workspace.child(crate::ui::compact_pane_layout(
+            controls,
+            content.grow(1.0),
+            short_landscape,
+        ));
     }
     workspace.child(rail).child(resize_handle()).child(terminal)
 }

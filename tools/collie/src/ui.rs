@@ -1090,6 +1090,51 @@ pub(super) fn browse_tabs(
     true
 }
 
+pub(super) const COMPACT_PANE_NAV_WIDTH: f32 = 96.0;
+
+pub(super) fn compact_pane_tabs(
+    key: &'static str,
+    label: &str,
+    keys: Vec<&'static str>,
+    short_landscape: bool,
+) -> El {
+    let tabs = if short_landscape {
+        col()
+            .w(COMPACT_PANE_NAV_WIDTH)
+            .h_full()
+            .min_h(0.0)
+            .gap(1.0)
+            .orientation(rune::Orientation::Vertical)
+            .fill(color(theme::CHROME))
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+    } else {
+        row()
+            .w_full()
+            .gap(4.0)
+            .orientation(rune::Orientation::Horizontal)
+    };
+    tabs.key(key)
+        .role("tablist")
+        .label(label)
+        .focus_group()
+        .on_key(move |_: &mut State, event, tx| {
+            browse_tabs(&keys, event, tx, short_landscape.then_some(key))
+        })
+        .px(6.0)
+}
+
+pub(super) fn compact_pane_layout(tabs: El, content: El, short_landscape: bool) -> El {
+    let workspace = if short_landscape {
+        row()
+            .h_full()
+            .child(tabs)
+            .child(content.w(0.0).grow(1.0).min_w(0.0).h_full())
+    } else {
+        col().child(tabs).child(content)
+    };
+    workspace.w_full().min_h(0.0)
+}
+
 fn workspace_tabs(s: &State, compact: bool) -> El {
     let tab = |key: &str, title: &str, current: bool, action: fn(&mut State, &mut Tx)| {
         let today = key == "show-today";
@@ -1353,6 +1398,7 @@ fn app(
                         short_landscape,
                     ),
                     touch_layout,
+                    short_landscape,
                     (width, height),
                 ),
                 workspace_inset,

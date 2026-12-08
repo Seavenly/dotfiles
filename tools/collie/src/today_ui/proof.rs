@@ -938,6 +938,17 @@ fn prove_triage_height(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 .is_some_and(|key| key.starts_with("triage/"))),
         "The first action should stay reachable with the keyboard in landscape"
     );
+    let focus = rt.elements().into_iter().find(|node| node.focused)
+        .and_then(|node| node.key).context("Focused landscape triage action")?;
+    rt.set_keyboard_inset(180.0);
+    step(rt);
+    ensure!(
+        crate::proof::focused(rt, &focus) && rt.find("today-brief").is_none(),
+        "Shrinking Today for the keyboard should keep focus on the same triage action"
+    );
+    crate::proof::visible_controls(rt, &[&focus, "compact-today-triage", "compact-today-terminal"])?;
+    screenshot(rt, &dir.join("today-landscape-triage-above-keyboard.png"))?;
+    rt.set_keyboard_inset(0.0);
     rt.set_viewport((1360.0, 840.0), 1.0);
     wait(rt, |s| triage_height(s) == original + 134.0)?;
     rt.update(|_, tx| tx.focus("resize-today-triage", true));
