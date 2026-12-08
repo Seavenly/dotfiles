@@ -258,6 +258,11 @@ under an open Rune overlay. The Browser adapter fixture reproduced the issue
 and checks that the replacement becomes visible when the
 overlay closes. Rune drops queued Browser links and shortcuts when the overlay
 takes input.
+The installed x86_64 build also matched a newly generated HQ ready-wait alert
+to Android's posted notification after Android destroyed the Activity on the
+API 34 emulator. Collie stayed in Recents during the check. The app opened the
+report workspace from its deep link, but an Android launcher timeout covered
+the report during the native WebView interaction check.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
