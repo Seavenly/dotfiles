@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.127 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.128 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`0df3bebb77f5944bac52b80e08083588411ddc91b93af0622093522693c78306`.
+`6180a7ddd17b0bee38ce2999585278222ad98df3b83de332a2d6d6d47ac4b1f9`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -424,6 +424,14 @@ Version 0.2.127 keeps full touch targets for spaces, live and archived
 agents, and sidebar options in the unfolded Sessions list. The shared
 renderer verified the docked layout, touch menu interaction, Android Back,
 and the denser list with desktop mouse input.
+
+Version 0.2.128 remembers text near the top of a published report. When a
+saved report reopens at a different width, Collie returns to that text in
+the same revision, including inside an expandable section. The exact
+offset still applies at the original width. Headless Chromium and the JVM
+adapter fixtures passed. The task launcher also keeps its focused field
+and actions visible with the landscape keyboard open. The responsive
+renderer and 105 shared Rust tests passed.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
