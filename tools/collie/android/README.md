@@ -81,8 +81,11 @@ webpage. Use the arrow buttons to move between matches and **Close Find** to
 return to the page. To open the command palette, tap the main magnifying
 glass, then **Commands**.
 With a hardware keyboard, **Ctrl+Shift+Space** opens the command palette,
-**Ctrl+F** finds text in the report, and **Ctrl+R** reloads it. To check the
-Browser without HQ, choose **Open local HTML** in the command palette, then
+**Ctrl+F** finds text in the report, and **Ctrl+R** reloads it. While the page
+has focus, **Ctrl+Shift+K** opens Finder, **Ctrl+Shift+PageDown** cycles
+workspaces, and **Ctrl+Shift+B**, **Ctrl+Shift+Y**, and **Ctrl+Shift+R** lead
+to Command, Today, and Review respectively. To check the Browser without HQ,
+choose **Open local HTML** in the command palette, then
 **Open example**. You can also open or share a local HTML file to **Collie**
 from Android Files, even before configuring a Rex connection.
 Enable **Phone alerts** in the attention menu to receive system notifications

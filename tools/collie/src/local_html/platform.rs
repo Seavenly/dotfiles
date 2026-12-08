@@ -14,6 +14,8 @@ pub(super) enum Shortcut {
     Close,
     #[cfg(target_os = "android")]
     Escape,
+    #[cfg(target_os = "android")]
+    Workspace(crate::command_ui::navigation::WorkspaceShortcut),
     Back,
     Palette,
     Reload,

@@ -668,21 +668,52 @@ pub(super) fn cycle_workspace(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 pub(super) fn layout_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    let action = if event.is_command('b')
-        && (s.epic.open || s.review.open || s.today.open || s.show_notifications)
-    {
-        command
-    } else if event.is_command('y') && s.today.worker.is_some() {
-        today
-    } else if event.is_command('r') && s.review.worker.is_some() {
-        review
+    let layout = if event.is_command('b') {
+        Layout::Command
+    } else if event.is_command('y') {
+        Layout::Today
+    } else if event.is_command('r') {
+        Layout::Review
     } else {
         return false;
+    };
+    layout_shortcut(s, layout, tx)
+}
+
+fn layout_shortcut(s: &mut State, layout: Layout, tx: &mut Tx) -> bool {
+    let action = match layout {
+        Layout::Command if s.epic.open || s.review.open || s.today.open || s.show_notifications => {
+            command
+        }
+        Layout::Today if s.today.worker.is_some() => today,
+        Layout::Review if s.review.worker.is_some() => review,
+        _ => return false,
     };
     if !tx.key_repeat() {
         action(s, tx);
     }
     true
+}
+
+#[cfg(target_os = "android")]
+pub(crate) enum WorkspaceShortcut {
+    Show(Layout),
+    Next,
+    Finder,
+}
+
+#[cfg(target_os = "android")]
+impl WorkspaceShortcut {
+    pub(crate) fn run(self, s: &mut State, tx: &mut Tx) -> bool {
+        match self {
+            Self::Show(layout) => layout_shortcut(s, layout, tx),
+            Self::Next => cycle_workspace(s, tx),
+            Self::Finder => {
+                super::finder::toggle(s, tx);
+                true
+            }
+        }
+    }
 }
 
 pub(crate) fn command(s: &mut State, tx: &mut Tx) {

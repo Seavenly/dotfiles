@@ -1324,6 +1324,12 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             }
             return true;
         }
+        #[cfg(target_os = "android")]
+        Some(Shortcut::Workspace(shortcut)) => {
+            if workspace_shortcuts && !covered(s) && shortcut.run(s, tx) {
+                return true;
+            }
+        }
         Some(Shortcut::Back) => {
             go_back(s, tx);
             return true;

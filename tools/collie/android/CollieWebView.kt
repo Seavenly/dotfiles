@@ -716,7 +716,7 @@ internal class CollieWebView(
     }
 
     fun key(event: KeyEvent): Boolean {
-        if (web?.hasFocus() != true || event.action != KeyEvent.ACTION_DOWN) return false
+        if (!shown || covered || web?.hasFocus() != true || event.action != KeyEvent.ACTION_DOWN) return false
         val key = event.keyCode
         val ctrl = event.hasModifiers(KeyEvent.META_CTRL_ON)
         val ctrlShift = event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
@@ -740,10 +740,15 @@ internal class CollieWebView(
             ctrlShift && key == KeyEvent.KEYCODE_O && report && reviewKeys -> "outline"
             ctrlShift && key == KeyEvent.KEYCODE_DPAD_DOWN && painted -> "nextComment"
             ctrlShift && key == KeyEvent.KEYCODE_DPAD_UP && painted -> "previousComment"
+            ctrlShift && key == KeyEvent.KEYCODE_PAGE_DOWN -> "nextWorkspace"
+            ctrlShift && key == KeyEvent.KEYCODE_B -> "command"
+            ctrlShift && key == KeyEvent.KEYCODE_Y -> "today"
+            ctrlShift && key == KeyEvent.KEYCODE_R -> "review"
+            ctrlShift && key == KeyEvent.KEYCODE_K -> "finder"
             else -> return false
         }
         if (event.repeatCount == 0) {
-            if (shortcut in listOf("find", "palette", "drafts", "outline", "file", "shortcuts")) focusRune()
+            if (shortcut in listOf("find", "palette", "drafts", "outline", "file", "shortcuts", "finder")) focusRune()
             event("shortcut", shortcut)
         }
         return true

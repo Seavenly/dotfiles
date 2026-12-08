@@ -3,6 +3,7 @@
 
 pub(super) use super::platform::{FindStatus, MarkedDraft, Shortcut, Status};
 use super::{outline::Heading, platform::ReportSelection};
+use crate::command_ui::navigation::{Layout, WorkspaceShortcut};
 use jni::{
     JNIEnv,
     objects::{JByteArray, JObject, JString},
@@ -137,6 +138,11 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieWebEvent
                     Some("outline") => Some(Shortcut::ReportOutline),
                     Some("nextComment") => Some(Shortcut::NextComment),
                     Some("previousComment") => Some(Shortcut::PreviousComment),
+                    Some("nextWorkspace") => Some(Shortcut::Workspace(WorkspaceShortcut::Next)),
+                    Some("command") => Some(Shortcut::Workspace(WorkspaceShortcut::Show(Layout::Command))),
+                    Some("today") => Some(Shortcut::Workspace(WorkspaceShortcut::Show(Layout::Today))),
+                    Some("review") => Some(Shortcut::Workspace(WorkspaceShortcut::Show(Layout::Review))),
+                    Some("finder") => Some(Shortcut::Workspace(WorkspaceShortcut::Finder)),
                     _ => None,
                 }
             }
