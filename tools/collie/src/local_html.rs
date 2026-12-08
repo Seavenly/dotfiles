@@ -40,6 +40,7 @@ pub(super) struct View {
     mode: Mode,
     placement: Placement,
     parked_report: Option<Report>,
+    linked_patch_source: Option<PatchSource>,
     status: Status,
     link_error: Option<PatchLinkError>,
     find: Option<find::Find>,
@@ -104,6 +105,13 @@ enum CommentDestination {
 enum Placement {
     #[default]
     Command,
+    Review,
+}
+
+#[derive(Clone, Copy)]
+enum PatchSource {
+    Command,
+    Today,
     Review,
 }
 
@@ -254,6 +262,10 @@ impl View {
             self.outline_memory = None;
             native::clear();
         }
+    }
+
+    pub(super) fn clear_linked_patch_source(&mut self) {
+        self.linked_patch_source = None;
     }
 
     pub(super) fn show_local(&mut self) {
@@ -859,6 +871,38 @@ pub(super) fn show_review_binding(s: &mut State, binding: &Binding) -> bool {
     true
 }
 
+pub(super) fn back_to_patch_source(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(placement) = s.html.linked_patch_source.take() else {
+        return false;
+    };
+    let Some(binding) = s
+        .review
+        .report_origin()
+        .filter(|binding| s.retains_parked_report(binding))
+        .cloned()
+    else {
+        return false;
+    };
+    match placement {
+        PatchSource::Review => s.toggle_review_report(tx),
+        PatchSource::Command | PatchSource::Today => {
+            let source = Source::current(s, &binding.target, &binding.id);
+            if !binding.current(s) && !parked_matches(s, &binding, &source, Placement::Command) {
+                return false;
+            }
+            if matches!(placement, PatchSource::Today) {
+                s.show_today(tx);
+                s.compact_today_terminal = true;
+            } else {
+                s.show_command(tx);
+            }
+            show_bound_report(s, binding, Placement::Command);
+            focus_returned_report(s, tx);
+            true
+        }
+    }
+}
+
 pub(crate) fn visit_linked_report_page(s: &mut State, binding: &Binding, path: &str) -> bool {
     s.html.task_binding() == Some(binding) && binding.current(s) && visit_report_page(s, path)
 }
@@ -1019,6 +1063,7 @@ pub(crate) fn current_review_report_page(s: &State) -> Option<String> {
 }
 
 fn show_bound_report(s: &mut State, binding: Binding, placement: Placement) {
+    s.html.clear_linked_patch_source();
     let target = &binding.target;
     let source = Source::current(s, target, &binding.id);
     let title = s
@@ -1324,8 +1369,17 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         && let Mode::Task(report) = &s.html.mode
     {
         let binding = report.binding.clone();
+        let placement = if s.html.in_review() {
+            PatchSource::Review
+        } else if s.today.open {
+            PatchSource::Today
+        } else {
+            PatchSource::Command
+        };
         if let Err(error) = reports::open_patch_link(s, &binding, &link, tx) {
             s.html.link_error = Some(error);
+        } else if s.retains_parked_report(&binding) {
+            s.html.linked_patch_source = Some(placement);
         }
         return true;
     }

@@ -53,8 +53,9 @@ Tap an HTTP, HTTPS, or HQ-published report link in a terminal to open
 Collie's Browser. The command palette offers **Open last terminal link**
 for the focused terminal. A copied `collie://report/…` link can also open
 the published report from another Android app.
-Review links in a report open the focused patch. Tap **Report** in the patch
-header to return to the page and continue reading where you left off.
+Review links in a report open the focused patch. Use Android Back to return
+to the report in its original workspace, or tap **Report** in the patch
+header to read it alongside Review.
 From a report in Review, **Ctrl+P** opens the patch's file picker.
 **Find in patch** in the palette searches that patch. Select report text
 and choose **Comment in Collie** to draft a question for the linked agent.

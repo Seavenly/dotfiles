@@ -2653,6 +2653,27 @@ fn prove_report_browser_chain(
         .context("A Browser bridge link should open the exact native patch location")
     };
     open_patch(rt)?;
+    let system_back = |rt: &mut Runtime<State>| {
+        crate::system_back::dispatching(true);
+        rt.key(Key::Escape.into());
+        crate::system_back::dispatching(false);
+        step(rt);
+    };
+    system_back(rt);
+    ensure!(
+        !rt.state.review.open
+            && rt.state.html.shows_in_command(report)
+            && rt.state.snapshot.selected.as_ref() == Some(&report.target),
+        "Android Back should restore the Command report and its original terminal"
+    );
+    system_back(rt);
+    ensure!(
+        !rt.state.html.open() && rt.state.snapshot.selected.as_ref() == Some(&report.target),
+        "Another Back should close the Command report without changing the terminal"
+    );
+    rt.update(|s, _| crate::local_html::show_linked_report(s, &report.target, &report.id));
+    wait(rt, crate::local_html::page_ready)?;
+    open_patch(rt)?;
     #[cfg(target_os = "macos")]
     {
         let mut retained = false;
@@ -2698,6 +2719,13 @@ fn prove_report_browser_chain(
     step(rt);
     open_patch(rt)?;
     let agent = rt.state.review_agent_route().cloned();
+    system_back(rt);
+    ensure!(
+        rt.state.html.review_binding() == Some(report)
+            && rt.state.review_agent_route() == agent.as_ref(),
+        "Android Back should return to a source report opened in Review"
+    );
+    open_patch(rt)?;
     tap(rt, "review-return-to-report")?;
     ensure!(
         rt.state.html.review_binding() == Some(report)

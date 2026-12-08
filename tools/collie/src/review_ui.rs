@@ -1683,6 +1683,12 @@ impl State {
             tx.focus_when_shown(focus, false);
             return true;
         }
+        #[cfg(collie_webview)]
+        if (!self.compact_layout || self.compact_review_pane == CompactPane::Detail)
+            && crate::local_html::back_to_patch_source(self, tx)
+        {
+            return true;
+        }
         if self.review.today_origin.is_some() {
             self.back_to_today(tx);
             return true;
@@ -2157,6 +2163,7 @@ impl State {
             }
             self.review.report_patch_position = None;
             self.review.draft_report_id = None;
+            self.html.clear_linked_patch_source();
         }
         self.review.report_origin = None;
         self.review.report_files = None;
