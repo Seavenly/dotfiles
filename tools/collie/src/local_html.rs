@@ -1613,6 +1613,7 @@ fn toolbar_action(key: &str, label: &str, action: impl Fn(&mut State, &mut Tx) +
 pub(super) fn view(s: &State) -> El {
     let view = &s.html;
     let placement = view.placement;
+    let touch = cfg!(target_os = "android");
     let (heading, updated) = match &view.mode {
         Mode::Task(report) => {
             let modified = match &report.source {
@@ -1728,13 +1729,13 @@ pub(super) fn view(s: &State) -> El {
             can_reload(s),
         ));
     }
-    if cfg!(target_os = "android") && can_find(s) {
+    if touch && can_find(s) {
         controls = controls.child(
             chrome_button("browser-find", "", view.find.is_some(), find_in_page)
                 .label("Find in page")
                 .help("Find text in the current page")
                 .shortcut_hint(browser_chord("F"))
-                .size(40.0, 36.0)
+                .size(44.0, 44.0)
                 .child(crate::ui::search_icon().a11y_hidden()),
         );
     }
@@ -1794,7 +1795,7 @@ pub(super) fn view(s: &State) -> El {
                 .min_w(0.0)
                 .min_h(44.0)
                 .px(10.0)
-                .py(5.0)
+                .py(if touch { 2.0 } else { 5.0 })
                 .gap(7.0)
                 .items_center()
                 .flex_wrap()
@@ -1818,7 +1819,7 @@ pub(super) fn view(s: &State) -> El {
                     ),
                 ),
         )
-        .children(view.find.as_ref().map(find::bar))
+        .children(view.find.as_ref().map(|find| find::bar(find, touch)))
         .children(view.outline.as_ref().map(outline::view))
         .children(view.link_error.map(|error| {
             text(error.message())

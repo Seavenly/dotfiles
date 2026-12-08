@@ -103,9 +103,8 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(super) fn bar(find: &Find) -> El {
-    let touch = cfg!(target_os = "android");
-    let control_height = if touch { 40.0 } else { 25.0 };
+pub(super) fn bar(find: &Find, touch: bool) -> El {
+    let control_height = if touch { 44.0 } else { 25.0 };
     let result = match find.result {
         FindStatus::Idle | FindStatus::Found => None,
         FindStatus::Searching => Some("Searching…"),
@@ -115,12 +114,15 @@ pub(super) fn bar(find: &Find) -> El {
     let arrow = |key, title, name, backwards| {
         button(key, title, move |s, tx| {
             step(s, backwards);
-            tx.focus(INPUT, true);
+            if !touch || tx.by_keys() {
+                tx.focus(INPUT, true);
+            }
         })
         .press_on_return()
+        .preserve_focus_on_press(touch)
         .label(name)
         .h(control_height)
-        .min_w(if touch { 40.0 } else { 0.0 })
+        .min_w(if touch { control_height } else { 0.0 })
         .px(8.0)
     };
     let controls = row()
@@ -138,7 +140,7 @@ pub(super) fn bar(find: &Find) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .px(7.0)
-                .h(if touch { 40.0 } else { 26.0 })
+                .h(if touch { control_height } else { 26.0 })
                 .color(color(theme::TEXT))
                 .placeholder("Find in page…", color(theme::MUTED))
                 .on_edit(|s: &mut State| {
@@ -164,7 +166,7 @@ pub(super) fn bar(find: &Find) -> El {
             .label("Close Find")
             .shortcut_hint("Escape")
             .h(control_height)
-            .min_w(if touch { 40.0 } else { 0.0 })
+            .min_w(if touch { control_height } else { 0.0 })
             .px(8.0),
         );
     col()
