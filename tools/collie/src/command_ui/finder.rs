@@ -640,7 +640,7 @@ enum VisibleRow {
     Archived(usize),
 }
 
-pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
+pub(super) fn view(s: &State, bounds @ [_, _, width, _]: [f32; 4]) -> Option<El> {
     let finder = s.command.finder.as_ref()?;
     let dialog_width = (width - 24.0).clamp(0.0, 610.0);
     let note_width = dialog_width / 3.0;
@@ -782,6 +782,8 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     let dialog = col()
         .key("terminal-finder")
         .w(dialog_width)
+        .min_h(0.0)
+        .shrink()
         .role("dialog")
         .label("Find a task")
         .modal_tx(true, cancel)
@@ -807,6 +809,8 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 .label("Matching tasks")
                 .w_full()
                 .h(result_height)
+                .min_h(0.0)
+                .shrink()
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
@@ -827,7 +831,7 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 )
                 .child(label(footer)),
         );
-    Some(search_overlay("finder-overlay", height).child(dialog))
+    Some(search_overlay("finder-overlay", bounds).child(dialog))
 }
 
 #[cfg(test)]

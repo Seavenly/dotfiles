@@ -1,4 +1,4 @@
-use rune::{Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
 
 use super::navigation::{ALT, PRIMARY};
 use crate::{
@@ -900,7 +900,7 @@ fn settings(s: &State, dialog: &Dialog) -> El {
         .py(6.0)
 }
 
-pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, _, height]: [f32; 4]) -> Option<El> {
     let dialog = s.command.shortcuts.as_ref()?;
     let query = normalized(&dialog.query.text);
     let chord = dialog.query.text.contains('+')
@@ -917,7 +917,6 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
     .flatten()
     .collect();
     let matches: usize = sections.iter().map(|(_, count)| count).sum();
-    let height = cx.layout_with("root", |rect| rect[3]).unwrap_or(640.0);
     let settings_room = if dialog.settings_open { 84.0 } else { 0.0 };
     let max_results = (height - 184.0 - settings_room).clamp(72.0, 464.0);
     let results_height = (30 * matches + 36 * sections.len() + 24) as f32;
@@ -997,11 +996,13 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
         )
         .child(close);
     Some(
-        search_overlay("shortcuts-overlay", height).px(12.0).child(
+        search_overlay("shortcuts-overlay", bounds).px(12.0).child(
             col()
                 .key("shortcuts-dialog")
                 .w_full()
                 .max_w(568.0)
+                .min_h(0.0)
+                .shrink()
                 .role("dialog")
                 .label("Keyboard shortcuts")
                 .modal_tx(true, dismiss)
@@ -1012,7 +1013,10 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
                 .children(
                     dialog
                         .settings_open
-                        .then(|| [divider(), settings(s, dialog)])
+                        .then(|| [
+                            divider(),
+                            settings(s, dialog).shrink().min_h(0.0).scroll(ScrollSpec::default()),
+                        ])
                         .into_iter()
                         .flatten(),
                 )
@@ -1024,6 +1028,8 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
                         .key(RESULTS)
                         .w_full()
                         .h(results_height.clamp(72.0, max_results))
+                        .min_h(0.0)
+                        .shrink()
                         .scroll(ScrollSpec {
                             stick_bottom: false,
                         })

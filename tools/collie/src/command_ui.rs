@@ -1954,8 +1954,8 @@ pub(crate) fn finder_button() -> El {
         .child(crate::ui::search_icon())
 }
 
-pub(crate) fn finder_view(s: &State, width: f32, height: f32) -> Option<El> {
-    finder::view(s, width, height)
+pub(crate) fn finder_view(s: &State, bounds: [f32; 4]) -> Option<El> {
+    finder::view(s, bounds)
 }
 
 pub(crate) fn showing_shell_workspace(s: &State) -> bool {

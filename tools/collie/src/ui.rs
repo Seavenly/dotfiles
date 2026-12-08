@@ -555,12 +555,14 @@ pub(super) fn anchored_menu(key: &str, heading: &str, anchor: &str) -> El {
         .fill(color(theme::PANEL))
 }
 
-pub(super) fn search_overlay(key: &str, height: f32) -> El {
+pub(super) fn search_overlay(key: &str, [left, top, width, height]: [f32; 4]) -> El {
     col()
         .key(key)
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .pin(Some(left), Some(top), None, None)
+        .size(width, height)
         .fill(Color::BLACK.alpha(0.54))
         .pt((height * 0.1).clamp(16.0, 76.0))
+        .pb(8.0)
         .items_center()
 }
 
@@ -960,7 +962,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             }
         })
         .children(crate::notifications::toasts(s, width))
-        .children(crate::notifications::center(s, height))
+        .children(crate::notifications::center(s, content_bounds))
         .children(
             crate::command_ui::split::layers::restoring(s)
                 .or_else(|| crate::command_ui::navigation::notice(s))
@@ -980,15 +982,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::review_ui::detail_tools::menu(s))
         .children(crate::today_ui::brief_actions_menu(s))
         .children(crate::command_ui::leader::hint(s, width))
-        .children(crate::command_ui::finder_view(s, width, height))
-        .children(crate::command_ui::palette::view(s, width, height))
+        .children(crate::command_ui::finder_view(s, content_bounds))
+        .children(crate::command_ui::palette::view(s, content_bounds))
         .children(crate::command_ui::launch::view(s, content_bounds))
         .children(crate::command_ui::repositories::view(s, width, height))
         .children(crate::review_ui::files::view(s))
         .children(crate::review_ui::drafts::view(s, content_bounds))
         .children(crate::command_ui::rename::view(s, content_bounds))
         .children(crate::wait_editor_ui::view(s, content_bounds))
-        .children(crate::command_ui::shortcuts::view(s, cx))
+        .children(crate::command_ui::shortcuts::view(s, content_bounds))
         .children(terminal_close::dialog(s, height))
         .children(crate::connection_ui::dialog(s, height))
         .children(crate::task_cleanup_ui::view(s, width, height))

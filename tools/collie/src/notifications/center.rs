@@ -581,7 +581,7 @@ fn event_row(s: &State, event: &Notification, now: u64) -> El {
     }
 }
 
-pub(crate) fn view(s: &State, available: f32) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, _, available]: [f32; 4]) -> Option<El> {
     if !s.show_notifications {
         return None;
     }
@@ -711,7 +711,7 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
         );
     }
     Some(
-        search_overlay("notification-overlay", available)
+        search_overlay("notification-overlay", bounds)
             .px(18.0)
             .child(
                 col()
@@ -724,6 +724,7 @@ pub(crate) fn view(s: &State, available: f32) -> Option<El> {
                     .max_w(650.0)
                     .max_h((available * 0.80).min(620.0))
                     .min_h(0.0)
+                    .shrink()
                     .radius(10.0)
                     .border(1.0, color(theme::BORDER))
                     .fill(color(theme::CHROME))

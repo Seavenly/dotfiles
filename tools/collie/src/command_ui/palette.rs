@@ -1238,11 +1238,11 @@ fn result(
     }
 }
 
-pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
     let palette = s.command.palette.as_ref()?;
-    let dialog_width = (width - 24.0).clamp(260.0, 540.0);
+    let dialog_width = (width - 24.0).clamp(0.0, 540.0);
     // A long link can give up space to the action that opens or copies it.
-    let destination_width = (dialog_width - 210.0).min(290.0);
+    let destination_width = (dialog_width - 210.0).clamp(0.0, 290.0);
     let options = matches(s, palette);
     let active = palette.index(&options);
     let mut query = text_input(&palette.query, font(15.0, 500.0))
@@ -1299,7 +1299,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         }));
     }
     Some(
-        search_overlay("palette-overlay", height)
+        search_overlay("palette-overlay", bounds)
             .child(
                 col()
                     .key("command-palette")
@@ -1307,6 +1307,8 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                     .label("Command palette")
                     .modal_tx(true, close)
                     .w(dialog_width)
+                    .min_h(0.0)
+                    .shrink()
                     .radius(8.0)
                     .border(1.0, color(theme::BORDER))
                     .fill(color(theme::CHROME))
@@ -1331,6 +1333,8 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                             .focus_group()
                             .w_full()
                             .h((12.0 + ROW_HEIGHT * options.len().min(rows) as f32).max(48.0))
+                            .min_h(0.0)
+                            .shrink()
                             .scroll(ScrollSpec {
                                 stick_bottom: false,
                             })

@@ -1614,6 +1614,63 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     capture(rt, &dir.join("command-hinge.png"))?;
     let ([x, _, width, _], _) = rt.presented("command-workspace").context("Hinge layout")?;
     ensure!(x + width <= 410.5, "Compact workspace crosses the hinge");
+    rt.set_viewport((740.0, 800.0), 1.0);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [300.0, 0.0, 20.0, 800.0],
+        rune::DisplayFeatureOrientation::Vertical,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    rt.set_keyboard_inset(620.0);
+    step(rt);
+    let within_active_pane = |rt: &Runtime<State>, key, bottom: f32| -> Result<()> {
+        let ([x, y, width, height], _) = rt.presented(key).with_context(|| format!("Missing {key}"))?;
+        ensure!(
+            x >= 320.0 && y >= 0.0 && x + width <= 740.5 && y + height <= bottom + 0.5,
+            "{key} crosses the hinge or keyboard: [{x}, {y}, {width}, {height}]"
+        );
+        Ok(())
+    };
+    tap(rt, "show-finder")?;
+    within_active_pane(rt, "terminal-finder", 180.0)?;
+    ensure!(focused(rt, "finder-input"));
+    rt.ime(rune::Ime::Commit("Claude".into()));
+    step(rt);
+    let choice = search_highlight(rt, "finder-input", "finder-results")?.context("Matching task")?;
+    visible_controls(rt, &["finder-input", &choice])?;
+    capture(rt, &dir.join("finder-fold-keyboard.png"))?;
+    tap(rt, "finder-commands")?;
+    within_active_pane(rt, "command-palette", 180.0)?;
+    ensure!(focused(rt, "palette-query"));
+    rt.ime(rune::Ime::Commit("search archived".into()));
+    step(rt);
+    visible_controls(rt, &["palette-query", "palette-command/find"])?;
+    capture(rt, &dir.join("palette-fold-keyboard.png"))?;
+    rt.key(Key::Enter.into());
+    for _ in 0..3 {
+        step(rt);
+    }
+    ensure!(focused(rt, "finder-input"), "Return should reopen Finder");
+    rt.key(Key::Escape.into());
+    step(rt);
+    rt.set_keyboard_inset(500.0);
+    rt.key(app_chord('/'));
+    step(rt);
+    within_active_pane(rt, "shortcuts-dialog", 300.0)?;
+    ensure!(focused(rt, "shortcut-filter"));
+    tap(rt, "shortcut-settings")?;
+    within_active_pane(rt, "shortcuts-dialog", 300.0)?;
+    visible_controls(rt, &["shortcut-filter", "close-shortcuts", "shortcut-settings"])?;
+    capture(rt, &dir.join("shortcuts-fold-keyboard.png"))?;
+    tap(rt, "close-shortcuts")?;
+    rt.update(|s, _| s.last_hq_read = Some(0));
+    step(rt);
+    tap(rt, "show-notifications")?;
+    within_active_pane(rt, "notification-dialog", 300.0)?;
+    visible_controls(rt, &["close-notifications"])?;
+    capture(rt, &dir.join("notifications-fold-keyboard.png"))?;
+    tap(rt, "close-notifications")?;
+    rt.update(|s, _| s.last_hq_read = None);
+    rt.set_keyboard_inset(0.0);
     rt.set_display_features([]);
     rt.set_viewport((390.0, 800.0), 1.0);
     rt.update(|s, _| {
