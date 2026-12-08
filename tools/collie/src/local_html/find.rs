@@ -1,4 +1,4 @@
-use rune::{El, Key, KeyEvent, TextEdit, Tx, row, text_input};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, row, text_input};
 
 use super::native::{self, FindStatus};
 use crate::{
@@ -42,7 +42,11 @@ pub(super) fn dismiss(s: &mut State, tx: &mut Tx) -> bool {
     if !close(s) {
         return false;
     }
-    super::focus_returned_report(s, tx);
+    if cfg!(target_os = "android") && !tx.by_keys() && super::can_find(s) {
+        tx.focus_when_shown("browser-find", false);
+    } else {
+        super::focus_returned_report(s, tx);
+    }
     true
 }
 
@@ -100,6 +104,8 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub(super) fn bar(find: &Find) -> El {
+    let touch = cfg!(target_os = "android");
+    let control_height = if touch { 40.0 } else { 25.0 };
     let result = match find.result {
         FindStatus::Idle | FindStatus::Found => None,
         FindStatus::Searching => Some("Searching…"),
@@ -113,16 +119,16 @@ pub(super) fn bar(find: &Find) -> El {
         })
         .press_on_return()
         .label(name)
-        .h(25.0)
+        .h(control_height)
+        .min_w(if touch { 40.0 } else { 0.0 })
         .px(8.0)
     };
-    row()
+    let controls = row()
         .w_full()
-        .h(33.0)
+        .h(if touch { 48.0 } else { 33.0 })
         .items_center()
         .gap(6.0)
         .px(10.0)
-        .fill(color(theme::PANEL))
         .child(
             text_input(&find.query, font(12.0, 500.0))
                 .key(INPUT)
@@ -132,7 +138,7 @@ pub(super) fn bar(find: &Find) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .px(7.0)
-                .h(26.0)
+                .h(if touch { 40.0 } else { 26.0 })
                 .color(color(theme::TEXT))
                 .placeholder("Find in page…", color(theme::MUTED))
                 .on_edit(|s: &mut State| {
@@ -140,7 +146,11 @@ pub(super) fn bar(find: &Find) -> El {
                 })
                 .on_input_key(input_key),
         )
-        .children(result.map(label))
+        .children(
+            result
+                .filter(|_| !touch)
+                .map(|status| label(status).role("status")),
+        )
         .child(
             arrow("browser-find-previous", "↑", "Previous match", true)
                 .shortcut_hint("Shift-Enter"),
@@ -153,7 +163,17 @@ pub(super) fn bar(find: &Find) -> El {
             .press_on_return()
             .label("Close Find")
             .shortcut_hint("Escape")
-            .h(25.0)
+            .h(control_height)
+            .min_w(if touch { 40.0 } else { 0.0 })
             .px(8.0),
+        );
+    col()
+        .w_full()
+        .fill(color(theme::PANEL))
+        .child(controls)
+        .children(
+            result
+                .filter(|_| touch)
+                .map(|status| label(status).role("status").px(16.0).pb(6.0)),
         )
 }

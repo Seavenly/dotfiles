@@ -599,6 +599,14 @@ pub(super) fn page_ready(s: &State) -> bool {
     s.html.open() && s.html.status == Status::Ready
 }
 
+pub(super) fn can_find(s: &State) -> bool {
+    s.html.open() && matches!(s.html.status, Status::Loading | Status::Ready)
+}
+
+pub(super) fn find_in_page(s: &mut State, tx: &mut Tx) {
+    find::open(s, tx);
+}
+
 pub(super) fn focus_page(s: &mut State, tx: &mut Tx) {
     if page_ready(s) && native::focus_page() {
         s.html.focus_request = None;
@@ -1577,6 +1585,16 @@ pub(super) fn view(s: &State) -> El {
             reload_button.shortcut_hint(browser_chord("R")),
             can_reload(s),
         ));
+    }
+    if cfg!(target_os = "android") && can_find(s) {
+        controls = controls.child(
+            chrome_button("browser-find", "", view.find.is_some(), find_in_page)
+                .label("Find in page")
+                .help("Find text in the current page")
+                .shortcut_hint(browser_chord("F"))
+                .size(40.0, 36.0)
+                .child(crate::ui::search_icon().a11y_hidden()),
+        );
     }
     if view
         .task_binding()

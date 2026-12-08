@@ -284,6 +284,18 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
         ));
     }
     #[cfg(collie_webview)]
+    if !s.show_notifications
+        && ((shell && !s.today.open) || (s.review.open && s.html.in_review()))
+        && crate::local_html::can_find(s)
+    {
+        commands.push(command(
+            "browser-find-page",
+            "Find in page",
+            "search web browser text report",
+            crate::local_html::find_in_page,
+        ));
+    }
+    #[cfg(collie_webview)]
     if shell && !s.today.open {
         if s.html.open() {
             commands.push(command(
