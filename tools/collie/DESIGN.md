@@ -84,6 +84,8 @@ Name the two triage source destinations Source note and Inbox line followed by t
 
 ## Review, reports, and comments
 
+From a report-linked patch, the touch Report button and Android Back return to the same page in the workspace where it was open. Keep the loaded page and its reading position.
+
 Keep the exact pull request in the review launch header while instructions or validation scroll. Provider and review depth are mutually exclusive choices, and a separate agent is a setting applied by the main action. A rejected launch preserves the submitted draft, reveals the error, and restores the control that submitted it.
 
 Patch options opens on Go to file and keeps Find in patch directly available. Group occasional actions under More navigation, Copy, Review, and Display. Report-linked working-copy changes also have a Compare group. The groups reuse the same anchored menu, and Search finds actions across every group. Escape returns from a group to its trigger, then from the menu to the patch or toolbar button that opened it.

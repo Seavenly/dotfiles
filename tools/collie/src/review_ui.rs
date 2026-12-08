@@ -3640,7 +3640,9 @@ fn detail(s: &State, touch_layout: bool) -> El {
         buttons = buttons.child(
             chrome_button("review-return-to-report", "Report", false, move |s, tx| {
                 if s.retains_parked_report(&report) && !s.html.in_review() {
-                    s.toggle_review_report(tx);
+                    if !crate::local_html::back_to_patch_source(s, tx) {
+                        s.toggle_review_report(tx);
+                    }
                 } else {
                     tx.live_only();
                 }

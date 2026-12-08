@@ -2710,6 +2710,30 @@ fn prove_report_browser_chain(
     );
     rt.update(|s, _| crate::local_html::show_linked_report(s, &report.target, &report.id));
     wait(rt, crate::local_html::page_ready)?;
+    let command_size = rt.window_viewport();
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    let appendix = "appendix/route%20notes.html";
+    rt.update(|s, _| assert!(crate::local_html::visit_linked_report_page(s, report, appendix)));
+    wait(rt, |s| {
+        crate::local_html::page_ready(s)
+            && crate::local_html::current_review_report_page(s).as_deref() == Some(appendix)
+    })?;
+    let appendix_epoch = crate::local_html::page_epoch();
+    open_patch(rt)?;
+    tap(rt, "review-return-to-report")?;
+    ensure!(
+        !rt.state.review.open
+            && rt.state.html.shows_in_command(report)
+            && rt.state.snapshot.selected.as_ref() == Some(&report.target)
+            && crate::local_html::current_review_report_page(&rt.state).as_deref() == Some(appendix)
+            && crate::local_html::page_epoch() == appendix_epoch,
+        "The patch's Report button should return to the same loaded Command appendix"
+    );
+    println!("PASS the phone patch button returns to the exact source report page in Command");
+    rt.set_viewport(command_size, 1.0);
+    rt.update(|s, _| assert!(crate::local_html::visit_linked_report_page(s, report, "index.html")));
+    wait(rt, crate::local_html::page_ready)?;
     open_patch(rt)?;
     #[cfg(target_os = "macos")]
     {
