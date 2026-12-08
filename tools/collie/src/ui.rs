@@ -985,14 +985,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::command_ui::finder_view(s, content_bounds))
         .children(crate::command_ui::palette::view(s, content_bounds))
         .children(crate::command_ui::launch::view(s, content_bounds))
-        .children(crate::command_ui::repositories::view(s, width, height))
+        .children(crate::command_ui::repositories::view(s, content_bounds))
         .children(crate::review_ui::files::view(s))
         .children(crate::review_ui::drafts::view(s, content_bounds))
         .children(crate::command_ui::rename::view(s, content_bounds))
         .children(crate::wait_editor_ui::view(s, content_bounds))
         .children(crate::command_ui::shortcuts::view(s, content_bounds))
         .children(terminal_close::dialog(s, height))
-        .children(crate::connection_ui::dialog(s, height))
+        .children(crate::connection_ui::dialog(s, content_bounds))
         .children(crate::task_cleanup_ui::view(s, width, height))
         .children(crate::archive_retention_ui::view(s, width, height));
     #[cfg(collie_webview)]

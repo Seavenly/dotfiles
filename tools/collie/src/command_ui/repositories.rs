@@ -11,14 +11,14 @@ use collie::{
     worker::{Command, Connection, ShellPlace},
 };
 use rune::{
-    Color, El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input,
+    El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text, text_input,
 };
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use super::{Catalog, CommandView, finder, inspector};
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, font, label},
+    ui::{chrome_button, color, divider, font, form_overlay, label},
 };
 
 const INPUT: &str = "repo-picker-input";
@@ -625,7 +625,7 @@ fn candidate_row(s: &State, item: &Candidate, active: bool) -> El {
         }))
 }
 
-pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
     let repos = &s.command.repositories;
     let dialog = repos.dialog.as_ref()?;
     let results: Rc<[Candidate]> = candidates(s, &dialog.query.text).into();
@@ -665,16 +665,20 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         .px(12.0)
         .gap(8.0)
         .items_center()
-        .child(label(
-            if repos.pending.as_ref().is_some_and(
-                |pending| matches!(pending.from, OpenFrom::Picker(id) if id == repos.generation),
-            ) {
-                "Opening workspace…"
-            } else {
-                "↑ ↓ Move     Return Go     Esc Close"
-            },
-        ))
-        .child(el().grow(1.0));
+        .child(
+            label(
+                if repos.pending.as_ref().is_some_and(
+                    |pending| matches!(pending.from, OpenFrom::Picker(id) if id == repos.generation),
+                ) {
+                    "Opening workspace…"
+                } else {
+                    "↑ ↓ Move     Return Go     Esc Close"
+                },
+            )
+            .min_w(0.0)
+            .grow(1.0)
+            .truncate(),
+        );
     if repos.worker.is_some() {
         controls = controls.child(
             chrome_button("repo-picker-refresh", "Rescan", false, |s, _| {
@@ -734,7 +738,11 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 .gap(8.0)
                 .items_center()
                 .child(query)
-                .child(chrome_button("repo-picker-close", "Close", false, close).press_on_return()),
+                .child(
+                    chrome_button("repo-picker-close", "Close", false, close)
+                        .h(if width < 720.0 { 44.0 } else { 28.0 })
+                        .press_on_return(),
+                ),
         )
         .child(divider())
         .child(
@@ -766,10 +774,6 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         );
     }
     Some(
-        el().key("repo-picker-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.54))
-            .center()
-            .child(modal.child(divider()).child(controls)),
+        form_overlay("repo-picker-overlay", bounds).child(modal.child(divider()).child(controls)),
     )
 }

@@ -56,6 +56,8 @@ Cycle panes from the surface that owns the focused control. Terminal Find and it
 
 Center the launcher, Rename, and Park task dialogs in the usable window above the on-screen keyboard. Let the form scroll while keeping the action row reachable.
 
+Keep the repository picker and connection details centered in the usable display area. Scroll the repository results and connection facts so closing the dialog stays within reach.
+
 Keep Finder, the command palette, shortcuts, and notifications in the same display area as the active workspace. Search fields and close controls stay in view while the result lists give up space to the keyboard.
 
 On touch layouts, keep tuicr’s navigation keys visible while its composer is open. Paste inserts the draft into the current tuicr editor or prompt. Keep Return directly available as a separate key.

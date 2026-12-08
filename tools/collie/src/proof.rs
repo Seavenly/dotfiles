@@ -1670,6 +1670,11 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     capture(rt, &dir.join("notifications-fold-keyboard.png"))?;
     tap(rt, "close-notifications")?;
     rt.update(|s, _| s.last_hq_read = None);
+    tap(rt, "connection-details")?;
+    within_active_pane(rt, "connection-dialog", 300.0)?;
+    visible_controls(rt, &["connection-copy", "connection-close"])?;
+    capture(rt, &dir.join("connection-fold-keyboard.png"))?;
+    tap(rt, "connection-close")?;
     rt.set_keyboard_inset(0.0);
     rt.set_display_features([]);
     rt.set_viewport((390.0, 800.0), 1.0);
@@ -5742,6 +5747,30 @@ fn prove_repository_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
         &[&format!("repo-picker-result/{}", fixture.first_match)],
     )
     .context("Editing the filter after a deep scroll should reveal its first match")?;
+    rt.set_viewport((520.0, 800.0), 1.0);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [0.0, 160.0, 520.0, 20.0],
+        rune::DisplayFeatureOrientation::Horizontal,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    rt.set_keyboard_inset(400.0);
+    step(rt);
+    let ([x, y, width, height], _) = rt.presented("repo-picker").context("Folded repository picker")?;
+    ensure!(
+        x >= 0.0 && y >= 180.0 && x + width <= 520.5 && y + height <= 400.5,
+        "Repository picker crosses the hinge or keyboard: [{x}, {y}, {width}, {height}]"
+    );
+    ensure!(focused(rt, "repo-picker-input"));
+    visible_controls(rt, &["repo-picker-input", "repo-picker-close", "repo-picker-refresh"])?;
+    rt.ime(rune::Ime::Commit("000".into()));
+    step(rt);
+    visible_controls(rt, &[&format!("repo-picker-result/{}", fixture.first_match)])?;
+    screenshot(rt, &dir.join("repo-picker-fold-keyboard.png"))?;
+    rt.set_keyboard_inset(0.0);
+    rt.set_display_features([]);
+    rt.key(Key::Command('a').into());
+    rt.ime(rune::Ime::Commit("repo ".into()));
+    step(rt);
     laptop_scale(rt, true);
     rt.set_viewport((510.0, 430.0), 1.0);
     for _ in 0..4 {

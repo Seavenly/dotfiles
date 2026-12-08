@@ -1,10 +1,11 @@
 use collie::worker::{Command, Connection};
-use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, ScrollSpec, Tx, col, el, row, text};
 
 use crate::{
     State, theme,
     ui::{
-        chrome_button, color, divider, dot, font, label, primary_button, relative_age, unix_time,
+        chrome_button, color, divider, dot, font, form_overlay, label, primary_button, relative_age,
+        unix_time,
     },
 };
 
@@ -201,7 +202,7 @@ fn copy(s: &mut State, tx: &mut Tx) {
     tx.announce("Connection details copied", rune::LiveRegion::Polite);
 }
 
-pub(super) fn dialog(s: &State, height: f32) -> Option<El> {
+pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
     if !s.connection_details.open {
         return None;
     }
@@ -269,19 +270,14 @@ pub(super) fn dialog(s: &State, height: f32) -> Option<El> {
             chrome_button("connection-close", "Close", false, |s, _| close(s)).press_on_return(),
         );
     Some(
-        el().key("connection-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.52))
-            .padding(12.0)
-            .center()
+        form_overlay("connection-overlay", bounds)
             .child(
                 col()
                     .key("connection-dialog")
                     .role("dialog")
                     .label("Rex connection")
                     .modal(true, close)
-                    .w_full()
-                    .max_w(495.0)
+                    .w((width - 24.0).clamp(0.0, 495.0))
                     .max_h((height - 24.0).clamp(0.0, 500.0))
                     .min_h(0.0)
                     .radius(9.0)
