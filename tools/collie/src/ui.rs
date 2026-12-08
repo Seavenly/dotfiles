@@ -988,7 +988,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::command_ui::sidebar::menu(s))
         .children(crate::command_ui::inspector::panel_options(s))
         .children(crate::command_ui::split::layers::popover(s))
-        .children(crate::review_ui::patch_toolbar::popover(s))
+        .children(crate::review_ui::patch_toolbar::popover(s, cx, content_bounds))
         .children(crate::review_ui::queue_picker(s))
         .children(crate::review_ui::detail_tools::menu(s))
         .children(crate::today_ui::brief_actions_menu(s))

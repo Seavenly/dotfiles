@@ -880,7 +880,11 @@ fn menu_body(menu: &Menu, group: Option<Group>, row_height: f32) -> El {
         )
 }
 
-pub(crate) fn popover(s: &State) -> Option<El> {
+pub(crate) fn popover(
+    s: &State,
+    cx: &rune::Cx<State>,
+    [_, top, _, viewport_height]: [f32; 4],
+) -> Option<El> {
     let r = &s.review;
     if !r.open
         || !r.patch_options_open
@@ -899,13 +903,37 @@ pub(crate) fn popover(s: &State) -> Option<El> {
         });
         (24.0, height)
     };
+    // The keyboard can leave room for the search field and results only if the
+    // filter uses the full height of the active display area.
+    let filter_bounds = if s.compact_layout && r.patch_options_filter.is_some() {
+        cx.layout("review-detail")
+            .filter(|[_, _, _, height]| *height < 180.0)
+            .map(|[x, y, pane_width, _]| {
+                let width = (pane_width - 16.0).clamp(0.0, 312.0);
+                let bottom = top + viewport_height - 8.0;
+                let room_for_result = row_height * 2.0 + 24.0;
+                let y = (y + 8.0).min(bottom - room_for_result).max(top + 8.0);
+                [x + (pane_width - width) / 2.0, y, width, (bottom - y).clamp(0.0, height)]
+            })
+    } else {
+        None
+    };
+    let height = filter_bounds.map_or(height, |bounds| bounds[3]);
     let menu = menu(s);
     let body = r.patch_options_filter.as_ref().map_or_else(
         || menu_body(&menu, r.patch_options_group, row_height),
         |search| filter::view(search, &menu, height, row_height),
     );
-    Some(
+    let popover = if let Some([x, y, width, _]) = filter_bounds {
+        col().pin(Some(x), Some(y), None, None).w(width)
+    } else {
         col()
+            .anchored_fit(OPTIONS, Side::Bottom, Align::End, 5.0)
+            .anchored_in("review-detail")
+            .w(312.0)
+    };
+    Some(
+        popover
             .key(MENU)
             .role(if r.patch_options_filter.is_some() {
                 "dialog"
@@ -914,10 +942,7 @@ pub(crate) fn popover(s: &State) -> Option<El> {
             })
             .focus_group()
             .label("Patch options")
-            .anchored_fit(OPTIONS, Side::Bottom, Align::End, 5.0)
-            .anchored_in("review-detail")
             .focus_return(options_origin(r))
-            .w(312.0)
             .max_h(height)
             .min_w(0.0)
             .padding(8.0)

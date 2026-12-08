@@ -10507,7 +10507,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         }
         tap(rt, "patch-options-filter")?;
         rt.set_viewport((680.0, 390.0), 1.0);
-        rt.set_keyboard_inset(130.0);
+        rt.set_keyboard_inset(210.0);
         step(rt);
         rt.ime(rune::Ime::Commit("Wrap lines".into()));
         step(rt);
@@ -10518,7 +10518,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             .context("Patch options above the keyboard")?;
         let (detail, _) = rt.presented("review-detail").context("Landscape Review detail")?;
         ensure!(
-            options[0] >= detail[0] && options[1] + options[3] <= 260.5,
+            options[0] >= detail[0] && options[1] + options[3] <= 180.5,
             "Patch options overlap the pane switcher or keyboard: {options:?}, detail {detail:?}"
         );
         let wrapped = rt.state.review.display.wrap_lines;
