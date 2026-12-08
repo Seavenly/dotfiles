@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.109 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.110 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`7f3697799d5297c6e03ef5b3b58958ce60bc59d3c125317cf72eca54c55f7688`.
+`124a30574bec681c02f7fc60da8453ccd6befccff51214c18b267c7666b171d0`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -316,6 +316,12 @@ Rex connection is recovering, then checks the same terminal, file, and
 highlight after a new line moves the saved code. The existing phone workspace
 fixture still restores the PR patch, Today, and per-connection composer drafts.
 
+Version 0.2.110 keeps an unfinished Review editor's text locally with its
+connection and exact source anchor. Reopen the same comment or question to
+continue typing. The compact fixture types through the IME, reopens the
+question in a fresh process, and checks that Cancel discards the unfinished
+text and that Save creates one local note.
+
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
 without an emulator.
@@ -341,7 +347,9 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
    Repeat with the phone folded and unfolded. Open a drawer over the report
    and check that the report responds to touch after the drawer closes.
    Reopen the app after Android stops its process and check the report page,
-   selected line, and which terminal receives the draft.
+   selected line, and which terminal receives the draft. Reopen an unfinished
+   editor on the same report passage or patch line and check that it keeps
+   the typed text.
 4. Open Today and Epic, then enable Phone alerts and background Collie. Tap a
    ready-wait alert and verify that it opens its task. Briefly disconnect and
    reconnect NetBird and confirm that the same terminal becomes usable again.
