@@ -902,8 +902,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 s.compact_layout = compact;
                 if compact {
                     crate::epic_ui::take_menu_focus_trigger(s);
-                } else {
-                    s.compact_drawer = None;
+                } else if let Some(drawer) = s.compact_drawer.take()
+                    && !crate::command_ui::workspace_overlay_open(s)
+                    && tx.focused().is_none_or(|key| {
+                        matches!(key, "close-compact-drawer" | "workspace-command")
+                            || key == drawer.trigger()
+                    })
+                {
+                    // Rune can fall back to the Command tab when the drawer's Close button disappears.
+                    tx.focus("terminal", tx.focus_visible());
                 }
                 tx.instant();
             }),
@@ -1351,12 +1358,6 @@ fn app(
         workspace_pane(view)
     };
     if touch_layout {
-        let content = col()
-            .key("compact-command-content")
-            .grow(1.0)
-            .min_h(0.0)
-            .w_full()
-            .child(center);
         let drawer = s.compact_drawer.map(|drawer| {
             let width = (width - 44.0_f32.min(width * 0.2)).min(320.0);
             let panel = match drawer {
@@ -1395,17 +1396,17 @@ fn app(
                 Drawer::Details => overlay.child(scrim).child(panel),
             }
         });
-        let content = if drawer.is_some() {
-            content.inert()
+        let center = if drawer.is_some() {
+            center.inert()
         } else {
-            content
+            center
         };
         let workspace = col()
-            .key("compact-command-workspace")
+            .key("command-workspace")
             .grow(1.0)
             .w_full()
             .min_h(0.0)
-            .child(content)
+            .child(center)
             .children(drawer);
         let workspace = if drawer_swipes_available(s) {
             let workspace = workspace

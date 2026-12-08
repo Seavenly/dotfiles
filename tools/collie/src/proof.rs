@@ -1373,7 +1373,31 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.state.compact_drawer == Some(crate::ui::Drawer::Details),
         "A swipe across an open drawer should not replace it"
     );
-    tap(rt, "close-compact-drawer")?;
+    rt.update(|_, tx| tx.focus("close-compact-drawer", true));
+    step(rt);
+    ensure!(focused(rt, "close-compact-drawer"));
+    rt.set_viewport((840.0, 720.0), 1.0);
+    step(rt);
+    capture(rt, &dir.join("command-unfolded-from-drawer.png"))?;
+    ensure!(
+        rt.state.compact_drawer.is_none() && focused(rt, "terminal"),
+        "Unfolding with the drawer’s Close button focused should return focus to the terminal. Focus: {:?}",
+        rt.elements()
+            .iter()
+            .find(|node| node.focused)
+            .and_then(|node| node.key.as_deref())
+    );
+    ensure!(
+        accessibility_node(&rt.accessibility_json(), "mobile-details").is_none(),
+        "An unfolded Command layout retained its compact Details control in accessibility"
+    );
+    rt.set_viewport((390.0, 800.0), 1.0);
+    capture(rt, &dir.join("command-refolded-from-drawer.png"))?;
+    ensure!(
+        focused(rt, "terminal")
+            && accessibility_node(&rt.accessibility_json(), "mobile-details").is_some(),
+        "Refolding should keep terminal focus and restore the compact Details control"
+    );
     let original_font = rt.state.command.terminal_font_size();
     let original_grid = rt.state.terminal_size;
     let original_width = rt
@@ -1434,7 +1458,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 
     rt.set_viewport((680.0, 360.0), 1.0);
     capture(rt, &dir.join("command-landscape.png"))?;
-    ensure!(rt.find("compact-command-workspace").is_some());
+    ensure!(rt.find("mobile-sessions").is_some());
     tap(rt, "mobile-sessions")?;
     let ([_, y, _, height], _) = rt.presented("compact-drawer").context("Landscape drawer")?;
     ensure!(
@@ -1448,7 +1472,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(rt.find("command-workspace").is_some());
     rt.set_viewport((840.0, 720.0), 1.0);
     capture(rt, &dir.join("command-unfolded.png"))?;
-    ensure!(rt.find("compact-command-workspace").is_none());
+    ensure!(rt.find("mobile-sessions").is_none());
     ensure!(rt.find("command-workspace").is_some());
     rt.set_display_features([rune::DisplayFeature::hinge(
         [410.0, 0.0, 20.0, 720.0],
@@ -1456,9 +1480,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rune::DisplayFeatureState::Flat,
     )]);
     capture(rt, &dir.join("command-hinge.png"))?;
-    let ([x, _, width, _], _) = rt
-        .presented("compact-command-workspace")
-        .context("Hinge layout")?;
+    let ([x, _, width, _], _) = rt.presented("command-workspace").context("Hinge layout")?;
     ensure!(x + width <= 410.5, "Compact workspace crosses the hinge");
     rt.set_display_features([]);
     rt.set_viewport((390.0, 800.0), 1.0);
@@ -1529,7 +1551,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     crate::system_back::dispatching(false);
     ensure!(
-        !rt.state.review.open && rt.find("compact-command-workspace").is_some(),
+        !rt.state.review.open && rt.find("mobile-sessions").is_some(),
         "Android Back should return from the Review queue to Command"
     );
     rt.update(|s, _| {
