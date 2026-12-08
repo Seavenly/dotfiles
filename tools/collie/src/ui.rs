@@ -926,9 +926,18 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let confirmation = crate::command_ui::navigation::header_confirmation(s, cx);
     let compact = width < 720.0
         || (cx.keyboard_inset() > 0.0 && height <= SHORT_WORKSPACE_HEIGHT);
+    let touch_controls = compact || cx.touch_controls();
     let size = (width, height);
     let content_bounds = [left, top, width, height];
-    let view = app(s, size, compact, workspace_inset, cx.titlebar_inset(), confirmation)
+    let view = app(
+        s,
+        size,
+        compact,
+        touch_controls,
+        workspace_inset,
+        cx.titlebar_inset(),
+        confirmation,
+    )
         // Workspace controls can take these keys before the focused surface.
         .on_key_preview(|s: &mut State, event, tx| {
             crate::review_ui::patch_toolbar::android_back(s, event, tx)
@@ -992,7 +1001,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::command_ui::inspector::panel_options(s))
         .children(crate::command_ui::split::layers::popover(s))
         .children(crate::review_ui::patch_toolbar::popover(s, cx, content_bounds))
-        .children(crate::review_ui::queue_picker(s, height))
+        .children(crate::review_ui::queue_picker(s, height, touch_controls))
         .children(crate::review_ui::detail_tools::menu(s))
         .children(crate::today_ui::brief_actions_menu(s))
         .children(crate::command_ui::leader::hint(s, width))
@@ -1275,6 +1284,7 @@ fn app(
     s: &State,
     (width, height): (f32, f32),
     touch_layout: bool,
+    touch_controls: bool,
     workspace_inset: f32,
     titlebar: f32,
     confirmation: Option<&str>,
@@ -1425,7 +1435,7 @@ fn app(
             .fill(color(theme::CANVAS))
             .child(header)
             .child(inset_workspace(
-                crate::review_ui::view(s, width, touch_layout, short_landscape),
+                crate::review_ui::view(s, width, touch_layout, touch_controls, short_landscape),
                 workspace_inset,
             ));
     }

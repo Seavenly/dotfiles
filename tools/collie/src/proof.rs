@@ -2195,6 +2195,39 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     system_back(rt);
     ensure!(rt.find("review-scope-options").is_none() && focused(rt, "review-scope"));
     rt.set_display_features([]);
+    rt.set_viewport((880.0, 680.0), 1.0);
+    rt.set_touch_controls(true);
+    capture(rt, &dir.join("review-queue-unfolded-touch.png"))?;
+    ensure!(
+        rt.find("compact-review-tabs").is_none(),
+        "The unfolded queue should keep the wide layout"
+    );
+    visible_controls(rt, &queue_actions)?;
+    for key in queue_actions {
+        let (bounds, _) = rt.presented(key).context("Unfolded Review queue action")?;
+        ensure!(
+            bounds[2] >= 44.0 && bounds[3] >= 44.0,
+            "{key} should keep its touch target after unfolding: {bounds:?}"
+        );
+    }
+    let (x, y) = rt.find("review-scope").context("Touch unfolded Review scope")?;
+    rt.touch(50, rune::TouchPhase::Started, x, y, 1.5);
+    rt.touch(50, rune::TouchPhase::Ended, x, y, 1.55);
+    step(rt);
+    let (bounds, _) = rt.presented("review-filter/all").context("Unfolded Review scope option")?;
+    ensure!(
+        bounds[3] >= 44.0,
+        "The unfolded scope menu has a small touch target: {bounds:?}"
+    );
+    system_back(rt);
+    rt.set_touch_controls(false);
+    step(rt);
+    let (bounds, _) = rt.presented("review-scope").context("Desktop Review scope action")?;
+    ensure!(
+        bounds[3] == 25.0,
+        "The desktop action should keep its compact height: {bounds:?}"
+    );
+    rt.set_viewport((680.0, 360.0), 1.0);
     system_back(rt);
     let review_back = !rt.state.review.open && rt.find("mobile-sessions").is_some();
     rt.set_viewport((390.0, 800.0), 1.0);

@@ -4249,7 +4249,13 @@ fn compact_agent_context(s: &State) -> Option<El> {
     )
 }
 
-pub fn view(s: &State, width: f32, touch_layout: bool, short_landscape: bool) -> El {
+pub fn view(
+    s: &State,
+    width: f32,
+    touch_layout: bool,
+    touch_controls: bool,
+    short_landscape: bool,
+) -> El {
     let mut layout = row()
         .key("review")
         .grow(1.0)
@@ -4334,7 +4340,12 @@ pub fn view(s: &State, width: f32, touch_layout: bool, short_landscape: bool) ->
     }
     if s.review.queue_visible() {
         layout = layout
-            .child(crate::ui::workspace_pane(queue::view(s, sizing::width(s), false, false)))
+            .child(crate::ui::workspace_pane(queue::view(
+                s,
+                sizing::width(s),
+                touch_controls,
+                false,
+            )))
             .child(sizing::handle());
     }
     layout.child(crate::ui::workspace_pane(detail(s, false)))

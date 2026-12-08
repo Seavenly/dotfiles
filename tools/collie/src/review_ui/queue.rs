@@ -1460,7 +1460,7 @@ fn dismiss_picker(s: &mut State, tx: &mut Tx) {
     }
 }
 
-pub(crate) fn picker(s: &State, content_height: f32) -> Option<El> {
+pub(crate) fn picker(s: &State, content_height: f32, touch: bool) -> Option<El> {
     let review = &s.review;
     let picker = review.picker.as_ref()?;
     if !review.open
@@ -1476,7 +1476,6 @@ pub(crate) fn picker(s: &State, content_height: f32) -> Option<El> {
         Picker::Scope { .. } => ("review-scope-options", "Review scope"),
         Picker::Sort => ("review-sort-options", "Sort Team pull requests"),
     };
-    let touch = s.compact_layout;
     let menu = anchored_menu(key, heading, picker.button());
     let menu = if touch {
         let (side, align) = if content_height <= crate::ui::SHORT_WORKSPACE_HEIGHT {
@@ -1599,7 +1598,7 @@ fn queue_freshness(r: &ReviewState, status: &str, tone: theme::Role) -> El {
 
 fn refresh_control(r: &ReviewState, compact: bool, narrow: bool, touch: bool) -> El {
     let status = feed_status(r);
-    let icon_only = narrow || (compact && status.is_none());
+    let icon_only = narrow || (compact && (touch || status.is_none()));
     let min_width = if touch { 44.0 } else { 25.0 };
     let mut control = row()
         .key("review-refresh")
