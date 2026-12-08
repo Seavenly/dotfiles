@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.106 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.107 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`3f2f0fbff9f69f557c2a4771f7c79755974ffe6485f0c445a9aefe214660783c`.
+`3380737a5f1c45b87715515c64fc4de879dab8d65bad92c00b2c024a3e731974`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -284,6 +284,13 @@ HTML over the disposable SSH connection and HQ returned HTTP 200. The
 emulator's ANR trace caught Chromium starting its first WebView on Collie's
 UI thread during a Rune frame. The live report, patch tap, and Back checks
 remain pending.
+
+Version 0.2.107 uses AndroidX WebKit's asynchronous startup API before
+creating the first Browser renderer. The Browser fixture verifies that only
+the latest report request runs after startup, closing the Browser cancels
+pending navigation, and the page timer starts with navigation. It also
+checks the retry after a startup failure. The packaging script verifies the
+checksums of its pinned AndroidX archives.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
