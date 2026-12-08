@@ -591,6 +591,51 @@ fn report_page<'a>(binding: &Binding, url: &'a str) -> Option<&'a str> {
         .filter(|page| !page.is_empty())
 }
 
+pub(super) fn command_bookmark(s: &State) -> Option<(Target, String)> {
+    let Mode::Task(report) = &s.html.mode else {
+        return None;
+    };
+    let binding = &report.binding;
+    if s.html.placement != Placement::Command
+        || s.snapshot.selected.as_ref() != Some(&binding.target)
+        || !matches!(report.source, Source::Published { .. })
+    {
+        return None;
+    }
+    let url = native::page_url();
+    let page = url.as_deref().and_then(|url| report_page(binding, url));
+    let link = ReportLink::for_document(&binding.id, page)?;
+    Some((binding.target.clone(), link.address()))
+}
+
+pub(super) fn waiting_for_command_bookmark(s: &State, target: &Target) -> bool {
+    s.snapshot.selected.as_ref() == Some(target)
+        && s.hq_expected()
+        && (!matches!(s.snapshot.connection, Connection::Online(_))
+            || !s.snapshot.catalog_loaded
+            || s.snapshot.catalog_error.is_some()
+            || s.hq_error.is_some()
+            || !s.attention_loaded)
+}
+
+pub(super) fn restore_command_bookmark(s: &mut State, target: &Target, address: &str, tx: &mut Tx) -> bool {
+    let Some(link) = ReportLink::parse(address) else {
+        return false;
+    };
+    if s.snapshot.selected.as_ref() != Some(target)
+        || reports::live_report_target(s, link.id) != Some(target)
+    {
+        return false;
+    }
+    let binding = Binding { target: target.clone(), id: link.id.to_owned() };
+    show_bound_report(s, binding.clone(), Placement::Command);
+    if let Some(path) = link.page {
+        visit_linked_report_page(s, &binding, path);
+    }
+    focus_returned_report(s, tx);
+    true
+}
+
 pub(crate) fn displayed_report_page_revision(binding: &Binding, path: &str) -> Option<String> {
     let url = native::page_url()?;
     (report_page(binding, &url) == Some(path))

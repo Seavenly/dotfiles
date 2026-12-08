@@ -16,6 +16,7 @@ pub(super) use history::{previous_space, previous_view};
 #[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum WorkspaceResume {
+    CommandReport { target: Target, link: String },
     Today { day: Option<String>, terminal: bool },
     Review { pane: crate::review_ui::CompactPane },
     Epic { pane: crate::epic_ui::CompactPane },
@@ -24,7 +25,13 @@ pub(crate) enum WorkspaceResume {
 impl WorkspaceResume {
     fn capture(s: &State) -> Option<Self> {
         match Layout::shown(s) {
-            Layout::Command => None,
+            Layout::Command => {
+                #[cfg(collie_webview)]
+                if let Some((target, link)) = crate::local_html::command_bookmark(s) {
+                    return Some(Self::CommandReport { target, link });
+                }
+                None
+            }
             Layout::Today => Some(Self::Today {
                 day: s.today.day.clone(),
                 terminal: s.compact_today_terminal,
@@ -40,6 +47,10 @@ impl WorkspaceResume {
 
     fn open(self, s: &mut State, tx: &mut Tx) -> bool {
         match self {
+            #[cfg(collie_webview)]
+            Self::CommandReport { target, link } => {
+                return crate::local_html::restore_command_bookmark(s, &target, &link, tx);
+            }
             Self::Today { day, terminal } if s.today.worker.is_some() => {
                 s.today.set_day(day);
                 s.show_today(tx);
@@ -64,11 +75,21 @@ impl WorkspaceResume {
         }
         true
     }
+
+    fn waiting_for_report(&self, s: &State) -> bool {
+        #[cfg(collie_webview)]
+        if let Self::CommandReport { target, .. } = self {
+            return crate::local_html::waiting_for_command_bookmark(s, target);
+        }
+        let _ = s;
+        false
+    }
 }
 
 pub(crate) fn prepare_workspace_restore(s: &mut State, resume: bool) {
-    s.command.workspace_view = WorkspaceResume::capture(s);
-    s.command.restore_workspace = resume && s.command.navigation().workspace.is_some();
+    let saved = resume.then(|| s.command.navigation().workspace.clone()).flatten();
+    s.command.restore_workspace = saved.as_ref().map(|_| s.terminal_interaction_revision);
+    s.command.workspace_view = saved.or_else(|| WorkspaceResume::capture(s));
     s.command.review_checkpoint = None;
 }
 
@@ -76,18 +97,21 @@ pub(crate) fn sync_workspace(s: &mut State, tx: &mut Tx) -> bool {
     if s.command.connection_scope.is_none() {
         return false;
     }
+    let can_restore = s.command.restore_workspace == Some(s.terminal_interaction_revision)
+        && Layout::shown(s) == Layout::Command;
     #[cfg(collie_webview)]
-    if s.html.opening_report_or_document() {
-        s.command.restore_workspace = false;
-    }
-    if std::mem::take(&mut s.command.restore_workspace)
-        && Layout::shown(s) == Layout::Command
-        && !super::workspace_overlay_open(s)
+    let can_restore = can_restore && !s.html.opening_report_or_document();
+    s.command.restore_workspace = None;
+    if can_restore
         && let Some(saved) = s.command.navigation().workspace.clone()
     {
-        let opened = saved.open(s, tx);
-        s.command.workspace_view = WorkspaceResume::capture(s);
-        return opened;
+        if super::workspace_overlay_open(s) || saved.waiting_for_report(s) {
+            s.command.restore_workspace = Some(s.terminal_interaction_revision);
+            return false;
+        }
+        if saved.open(s, tx) {
+            return true;
+        }
     }
     let shown = WorkspaceResume::capture(s);
     if s.command.workspace_view != shown {
@@ -112,7 +136,7 @@ pub(crate) fn sync_workspace(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn cancel_workspace_restore(s: &mut State) {
-    s.command.restore_workspace = false;
+    s.command.restore_workspace = None;
 }
 
 #[derive(Clone)]

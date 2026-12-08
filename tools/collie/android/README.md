@@ -54,6 +54,9 @@ connection, including the selected day in Today and the available Review
 or Epic bookmarks. If you switch Rex endpoints and later return to one you used
 before, Collie restores that connection's own terminal, workspace, drafts, and
 pinned terminal. An older pin can migrate when it has one known Rex connection.
+If Command was showing a published task report, Collie reopens that report page
+after the same Rex terminal and Collie HQ reconnect. New input or an explicit
+report link takes precedence during startup.
 Android Keystore protects the saved server profile and SSH identity.
 On upgrade, Collie protects the existing credentials in place and keeps the
 same public key. Open the connection status button and choose **Server
