@@ -1319,15 +1319,15 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         let paste_gate = (provider == "CODEX")
             .then(|| std::env::var_os("COLLIE_REPORT_PASTE_GATE"))
             .flatten();
+        let mut shortcut = crate::proof::app_chord(' ');
+        shortcut.key = Key::Enter;
+        shortcut.mods.shift = true;
         if let Some(gate) = paste_gate {
             prove_rejected_paste(rt, dir, Path::new(&gate))?;
-        } else if cfg!(target_os = "macos") && provider == "CODEX" {
-            let mut shortcut: rune::KeyEvent = Key::Enter.into();
-            shortcut.mods.cmd = true;
-            shortcut.mods.shift = true;
+        } else if provider == "CODEX" {
             rt.key(shortcut.clone());
             step(rt);
-            rt.repeat_key(shortcut);
+            rt.repeat_key(shortcut.clone());
             step(rt);
         } else {
             tap(rt, "review-question-prepare")?;
@@ -1357,10 +1357,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         }
         let interaction = rt.state.terminal_interaction_revision;
         rt.repeat_key(Key::Enter.into());
-        let mut prepare_shortcut: rune::KeyEvent = Key::Enter.into();
-        prepare_shortcut.mods.cmd = true;
-        prepare_shortcut.mods.shift = true;
-        rt.repeat_key(prepare_shortcut);
+        rt.repeat_key(shortcut);
         step(rt);
         ensure!(
             rt.state.terminal_interaction_revision == interaction

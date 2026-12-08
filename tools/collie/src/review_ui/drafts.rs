@@ -44,6 +44,11 @@ const COPIED_SAVE_UNAVAILABLE: &str = "Copied with context. Draft storage is una
 const SAVE_BEFORE_CLOSE: &str = "Save or cancel this draft before closing Collie.";
 const INPUT: &str = "review-draft-input";
 const QUESTION_PREPARE: &str = "review-question-prepare";
+const PREPARE_SHORTCUT: &str = if cfg!(target_os = "macos") {
+    "Command-Shift-Enter"
+} else {
+    "Ctrl-Shift-Enter"
+};
 const LIST: &str = "review-draft-list";
 const FILTER: &str = "review-draft-filter";
 const SAVE_UNAVAILABLE: &str =
@@ -1161,11 +1166,14 @@ fn editor_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !tx.key_repeat() {
         let asking = matches!(&s.review.draft_panel, Some(Panel { page: Page::Editor(editor), .. })
             if editor.question.is_some());
-        let prepare = cfg!(target_os = "macos")
-            && event.mods.cmd
-            && event.mods.shift
-            && !event.mods.ctrl
-            && asking;
+        let mods = event.mods;
+        let prepare = asking
+            && mods.shift
+            && if cfg!(target_os = "macos") {
+                mods.cmd && !mods.ctrl
+            } else {
+                mods.ctrl && !mods.logo
+            };
         save_with(
             s,
             tx,
@@ -2230,17 +2238,13 @@ fn compact_editor(
         .child(draft_action("review-draft-cancel", "Cancel", close).shortcut_hint("Escape"))
         .child(save_action("Save", provider.is_some()))
         .children(provider.map(|provider| {
-            let button = primary_button(
+            primary_button(
                 QUESTION_PREPARE,
                 &format!("Paste to {provider}"),
                 |s, tx| save_with(s, tx, Save::PrepareQuestion),
             )
-            .help("Paste the comment into the agent's terminal, ready for Enter");
-            if cfg!(target_os = "macos") {
-                button.shortcut_hint("Command-Shift-Enter")
-            } else {
-                button
-            }
+            .help("Paste the comment into the agent's terminal, ready for Enter")
+            .shortcut_hint(PREPARE_SHORTCUT)
         }));
     ("Comment on selection", content, actions)
 }
@@ -2483,15 +2487,11 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                         .help("Copy the question and its source context")
                     }))
                     .children(recipient.is_some().then(|| {
-                        let button = primary_button(QUESTION_PREPARE, "Paste to agent", |s, tx| {
+                        primary_button(QUESTION_PREPARE, "Paste to agent", |s, tx| {
                             save_with(s, tx, Save::PrepareQuestion)
                         })
-                        .help("Paste the question into the linked terminal, ready for Enter");
-                        if cfg!(target_os = "macos") {
-                            button.shortcut_hint("Command-Shift-Enter")
-                        } else {
-                            button
-                        }
+                        .help("Paste the question into the linked terminal, ready for Enter")
+                        .shortcut_hint(PREPARE_SHORTCUT)
                     }));
                 (
                     if anchor.excerpt.is_some() {

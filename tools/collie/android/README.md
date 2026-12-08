@@ -61,6 +61,8 @@ header to read it alongside Review.
 From a report in Review, **Ctrl+P** opens the patch's file picker.
 **Find in patch** in the palette searches that patch. Select report text
 and choose **Comment in Collie** to draft a question for the linked agent.
+In a Report or Review comment editor, **Ctrl-Shift-Enter** pastes the draft
+into the linked agent's terminal. Press **Enter** in that terminal to send it.
 Tap **Find in page** in the Browser toolbar to search the open report or
 webpage. Use the arrow buttons to move between matches and **Close Find** to
 return to the page. To open the command palette, tap the main magnifying
