@@ -206,6 +206,10 @@ Version 0.2.97 passed the notification route and shared responsive checks.
 The compact layout shows a full notification and its dismiss action in a
 180-point area above the keyboard. The signed ARM64 APK passed package,
 certificate, native-symbol, and alignment checks.
+The x86_64 APK upgraded in place on the software emulator. The installed
+app connected to disposable Rex and HQ endpoints and rendered compact
+Command with Claude fixture output and its Report action. Android System UI
+timeouts interrupted the remaining touch and resize checks.
 
 Version 0.2.98 passed the connection dialog layout and copy action checks
 above the short keyboard. The shared Rust suite passed 99 tests, with one
