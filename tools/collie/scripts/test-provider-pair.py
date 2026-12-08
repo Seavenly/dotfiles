@@ -226,6 +226,7 @@ def run(binary, captures, root):
             fixture = {
                 "claude": {"target": claude_target, "prompt": CLAUDE["QUESTION"], "reply": CLAUDE["REPLY"]},
                 "codex": {"target": codex_target, "prompt": CODEX_APPROVAL, "reply": CODEX_REPLY},
+                "compact": os.environ.get("COLLIE_TEST_PROVIDER_PAIR_COMPACT") == "1",
             }
             restart = os.environ.get("COLLIE_TEST_PROVIDER_PAIR_RESTART") == "1"
             if restart:

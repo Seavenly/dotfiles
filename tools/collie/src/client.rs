@@ -437,7 +437,6 @@ impl State {
             return;
         };
         self.selection_request = request;
-        ui::Drawer::dismiss(self);
         self.selecting = Some(SelectionVisit {
             epoch,
             request,

@@ -207,6 +207,7 @@ pub(in crate::command_ui) fn previous_view(s: &mut State, tx: &mut Tx) {
         return;
     };
     s.set_notification_center_open(false);
+    crate::ui::Drawer::dismiss(s);
     match (layout, target) {
         (Layout::Command, Some(target)) => s.show_task(&target, tx),
         (layout, target) => {
