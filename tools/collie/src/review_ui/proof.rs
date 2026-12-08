@@ -6156,12 +6156,20 @@ fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> R
             s.snapshot.frame.as_ref().is_some_and(|frame| frame.target == *target)
         })
     };
+    let wait_pin = |rt: &mut Runtime<State>, target: &Target| {
+        wait(rt, |s| {
+            s.snapshot.companion.as_ref().is_some_and(|preview| {
+                preview.target == *target && preview.output.is_ok()
+            })
+        })
+    };
     const DAY: &str = "2026-01-28";
     rt.set_viewport((390.0, 800.0), 1.0);
     step(rt);
     if phase == "save" {
         ensure!(connect(rt, "today-fixture", true).as_ref() == Some(&claude));
         wait_terminal(rt, &claude)?;
+        wait_pin(rt, &codex)?;
         tap(rt, "compact-terminal-input")?;
         rt.ime(rune::Ime::Commit("Unsent Claude note".into()));
         step(rt);
@@ -6175,8 +6183,14 @@ fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> R
             connect(rt, "review-fixture", false).is_none(),
             "A new Rex endpoint inherited the other endpoint's last terminal"
         );
+        ensure!(
+            rt.find("pinned-terminal").is_none(),
+            "A new Rex connection showed another connection's pinned terminal"
+        );
+        crate::proof::tap_terminal_action(rt, "pin-terminal")?;
         rt.update(|s, tx| s.open_terminal(&codex, tx));
         wait_terminal(rt, &codex)?;
+        wait_pin(rt, &claude)?;
         ensure!(rt.state.compact_drafts.get(&codex).is_none_or(|draft| draft.text.is_empty()));
         tap(rt, "show-review")?;
         wait(rt, |s| !s.review.feed().pulls.is_empty())?;
@@ -6191,6 +6205,12 @@ fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> R
     } else {
         ensure!(connect(rt, "upgrade-fixture", true).as_ref() == Some(&codex));
         ensure!(rt.state.command.last_epic() == Some("upgrade-epic"));
+        rt.update(|s, tx| s.open_terminal(&claude, tx));
+        wait_terminal(rt, &claude)?;
+        ensure!(
+            rt.find("pinned-terminal").is_none(),
+            "An old pin shared by multiple connections should not be assigned to one"
+        );
         ensure!(connect(rt, "unrelated-fixture", false).is_none());
         ensure!(
             !rt.state.today.open && !rt.state.review.open && rt.state.command.last_epic().is_none()
@@ -6210,6 +6230,9 @@ fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> R
             rt.state.command.last_epic()
         );
         screenshot(rt, &dir.join("restored-phone-today-terminal.png"))?;
+        tap(rt, "today-command")?;
+        wait_pin(rt, &codex)?;
+        screenshot(rt, &dir.join("restored-phone-pinned-terminal.png"))?;
         ensure!(connect(rt, "review-fixture", false).as_ref() == Some(&codex));
         wait_terminal(rt, &codex)?;
         wait(rt, |s| {
@@ -6222,6 +6245,8 @@ fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> R
                 && rt.state.command.last_epic().is_none()
         );
         screenshot(rt, &dir.join("restored-phone-review-patch.png"))?;
+        tap(rt, "review-back")?;
+        wait_pin(rt, &claude)?;
         println!(
             "PASS a fresh process restores exact Rex terminals, composer drafts, Today, and Review by connection"
         );

@@ -185,7 +185,6 @@ pub(super) struct Preferences {
     pub pinned_tasks: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub terminal_drafts: BTreeMap<String, Vec<TerminalDraft>>,
-    pub pinned_terminal: Option<Target>,
     pub repo_sessions: BTreeMap<String, String>,
     pub pinned_repositories: Vec<String>,
     pub recent_repositories: Vec<String>,
@@ -248,7 +247,6 @@ impl Default for Preferences {
             task_order: Vec::new(),
             pinned_tasks: Vec::new(),
             terminal_drafts: BTreeMap::new(),
-            pinned_terminal: None,
             repo_sessions: BTreeMap::new(),
             pinned_repositories: Vec::new(),
             recent_repositories: Vec::new(),
@@ -291,6 +289,8 @@ impl Default for Preferences {
 pub(super) struct Navigation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_target: Option<Target>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_terminal: Option<Target>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace: Option<WorkspaceResume>,
     pub last_epic: Option<String>,
@@ -343,18 +343,29 @@ impl Preferences {
         if self.connections.is_empty() {
             let navigation = std::mem::take(&mut self.navigation);
             self.connections.insert(scope.to_owned(), navigation);
-        } else if let Some(target) = self.navigation.last_target.take() {
-            // Older Android versions scoped the workspace but kept the active Rex terminal here.
-            self.connections
-                .entry(scope.to_owned())
-                .or_default()
-                .last_target
-                .get_or_insert(target);
+            return;
+        }
+        // The last terminal belonged to the saved connection. Old pins survived
+        // switches, so only a single known endpoint can claim a legacy pin.
+        let target = self.navigation.last_target.take();
+        let pin = self.navigation.pinned_terminal.take()
+            .filter(|_| self.connections.len() == 1 && self.connections.contains_key(scope));
+        if target.is_none() && pin.is_none() {
+            return;
+        }
+        let navigation = self.connections.entry(scope.to_owned()).or_default();
+        if navigation.last_target.is_none() {
+            navigation.last_target = target;
+        }
+        if navigation.pinned_terminal.is_none() {
+            navigation.pinned_terminal = pin;
         }
     }
 
     pub(super) fn needs_navigation_migration(&self) -> bool {
-        self.connections.is_empty() || self.navigation.last_target.is_some()
+        self.connections.is_empty()
+            || self.navigation.last_target.is_some()
+            || self.navigation.pinned_terminal.is_some()
     }
 
     pub(super) fn set_terminal_draft(&mut self, scope: &str, draft: &TerminalDraft) {
@@ -477,6 +488,28 @@ mod tests {
     use super::*;
     use collie::worktree::DiffScope;
     use serde_json::json;
+
+    #[test]
+    fn legacy_pins_only_migrate_to_the_one_known_connection() {
+        let target = Target {
+            session: "session".into(),
+            block: "block".into(),
+        };
+        for (connections, expected) in [
+            (json!({"current": {}}), Some(&target)),
+            (json!({"current": {}, "previous": {}}), None),
+            (json!({"previous": {}}), None),
+        ] {
+            let mut settings: Preferences = serde_json::from_value(json!({
+                "connections": connections,
+                "pinned_terminal": target,
+            }))
+            .unwrap();
+            settings.migrate_navigation("current");
+            assert_eq!(settings.navigation(Some("current")).pinned_terminal.as_ref(), expected);
+            assert!(settings.navigation(None).pinned_terminal.is_none());
+        }
+    }
 
     #[test]
     fn old_and_unknown_theme_preferences_keep_the_rest_of_the_profile() {

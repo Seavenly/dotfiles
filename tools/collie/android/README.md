@@ -46,7 +46,8 @@ Collie saves its connection settings and last terminal in private Android
 storage. Reopening Collie also restores the last workspace for that Rex
 connection, including the selected day in Today and the available Review
 or Epic bookmarks. If you switch Rex endpoints and later return to one you used
-before, Collie restores that connection's own terminal, workspace, and drafts.
+before, Collie restores that connection's own terminal, workspace, drafts, and
+pinned terminal. An older pin can migrate when it has one known Rex connection.
 Android Keystore protects the saved server profile and SSH identity.
 On upgrade, Collie protects the existing credentials in place and keeps the
 same public key. Open the connection status button and choose **Server

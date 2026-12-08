@@ -1142,7 +1142,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         settings.mkdir(parents=True, exist_ok=True)
         prefs = settings / "command.json"
         claude, codex = first["claude"], first["codex"]
-        prefs.write_text(json.dumps({"last_epic": "legacy-epic", "last_target": claude}))
+        prefs.write_text(json.dumps({"last_epic": "legacy-epic", "last_target": claude, "pinned_terminal": codex}))
         for phase in ("save", "reopen"):
             subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=40,
                            env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF=f"workspace-resume:{phase}",
@@ -1152,9 +1152,12 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                 today = saved["connections"]["today-fixture"]
                 assert today["workspace"] == {"kind": "today", "day": "2026-01-28", "terminal": True}, today
                 assert today["last_epic"] == "legacy-epic" and today["last_target"] == claude, today
-                assert saved["connections"]["review-fixture"]["last_target"] == codex
+                review = saved["connections"]["review-fixture"]
+                assert review["last_target"] == codex and review["pinned_terminal"] == claude, review
+                assert today["pinned_terminal"] == codex, today
                 saved["connections"]["upgrade-fixture"] = {"last_epic": "upgrade-epic"}
                 saved["last_target"] = codex
+                saved["pinned_terminal"] = codex
                 prefs.write_text(json.dumps(saved))
         return
     if os.environ.get("COLLIE_TEST_REVIEW_TUICR_TOUCH"):

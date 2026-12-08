@@ -130,6 +130,7 @@ fn start(
     s.selecting = None;
     s.focused_input = None;
     s.terminal_resize = None;
+    crate::command_ui::companion::reset_reader(s);
     let selected = crate::command_ui::CommandView::restore_connection_state(s, scope, cold_start);
     s.snapshot = Snapshot {
         selected: selected.clone(),

@@ -29,13 +29,13 @@ pub(crate) fn toggle(s: &mut State, _: &mut Tx) {
     else {
         return;
     };
-    let pin = (s.command.preferences.pinned_terminal.as_ref() != Some(&target)).then_some(target);
-    CommandView::change(s, move |prefs| prefs.pinned_terminal = pin.clone());
+    let pin = (s.command.navigation().pinned_terminal.as_ref() != Some(&target)).then_some(target);
+    CommandView::change_navigation(s, move |navigation| navigation.pinned_terminal = pin.clone());
     super::terminal_tools::reset(s);
 }
 
 fn unpin(s: &mut State, tx: &mut Tx) {
-    CommandView::change(s, |prefs| prefs.pinned_terminal = None);
+    CommandView::change_navigation(s, |navigation| navigation.pinned_terminal = None);
     tx.focus("terminal", false);
 }
 
@@ -47,7 +47,7 @@ fn visible(s: &State) -> Option<&Target> {
     if s.html.open() {
         return None;
     }
-    let pinned = s.command.preferences.pinned_terminal.as_ref()?;
+    let pinned = s.command.navigation().pinned_terminal.as_ref()?;
     if s.snapshot.selected.as_ref() == Some(pinned) || terminal_for(s, pinned).is_none() {
         return None;
     }
@@ -73,9 +73,15 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
     false
 }
 
+#[cfg(all(target_os = "android", feature = "android-client"))]
+pub(crate) fn reset_reader(s: &mut State) {
+    s.command.companion.requested = None;
+    s.command.companion.wheel = 0.0;
+}
+
 pub(crate) fn pin_button(s: &State) -> El {
     let current = s.snapshot.selected.is_some()
-        && s.command.preferences.pinned_terminal == s.snapshot.selected;
+        && s.command.navigation().pinned_terminal == s.snapshot.selected;
     menu_item(
         "pin-terminal",
         if current {
@@ -89,11 +95,13 @@ pub(crate) fn pin_button(s: &State) -> El {
 }
 
 fn activate(s: &mut State, target: &Target, tx: &mut Tx) {
-    if terminal_for(s, target).is_none() {
+    if visible(s) != Some(target) {
         return;
     }
     let previous = s.snapshot.selected.clone();
-    CommandView::change(s, move |prefs| prefs.pinned_terminal = previous.clone());
+    CommandView::change_navigation(s, move |navigation| {
+        navigation.pinned_terminal = previous.clone();
+    });
     s.open_terminal(target, tx);
 }
 
