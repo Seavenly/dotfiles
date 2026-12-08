@@ -14,8 +14,9 @@ returns to terminal input.
 Pinch with two fingers to resize terminal text in Command, Today, or Review.
 Collie applies the new terminal dimensions when you lift your fingers.
 Tap the terminal to type directly into the active program. Use the composer
-to draft and send text together, and **Keys** for arrows, Tab, Escape, and
-Ctrl-C.
+to draft and send text together. **Keys** sends arrows, Tab, Shift+Tab,
+Shift+Enter, Escape, and Ctrl-C directly to the terminal while preserving
+the composer draft.
 Hold the terminal in Command or Review and choose **Attach image** to save a
 PNG or JPEG on Rex and paste its path into that terminal. Collie converts JPEGs
 to PNG before uploading.

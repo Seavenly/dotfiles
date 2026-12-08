@@ -11173,8 +11173,60 @@ fn prove_shift_enter(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         bytes(&rt.state)
     );
     screenshot(rt, &dir.join("terminal-shift-enter.png"))?;
+    rt.set_viewport((320.0, 680.0), 1.0);
+    step(rt);
+    tap(rt, "compact-terminal-input")?;
+    rt.update(|s, _| s.compact_composer = rune::TextEdit::new("Keep this draft"));
+    tap(rt, "compact-terminal-keys")?;
+    let shifted_controls = [
+        "compact-special-key/shift-enter",
+        "compact-special-key/shift-tab",
+    ];
+    visible_controls(
+        rt,
+        &[
+            "compact-special-key/escape",
+            "compact-special-key/tab",
+            shifted_controls[0],
+            shifted_controls[1],
+            "compact-special-key/up",
+            "compact-special-key/down",
+            "compact-special-key/left",
+            "compact-special-key/right",
+            "compact-special-key/c",
+        ],
+    )?;
+    for (index, key) in shifted_controls.iter().enumerate() {
+        let ([x, y, width, height], _) =
+            rt.presented(key).with_context(|| format!("Find {key}"))?;
+        let (x, y) = (x + width / 2.0, y + height / 2.0);
+        let time = index as f64 * 0.1;
+        rt.touch(index as u64, rune::TouchPhase::Started, x, y, time);
+        rt.touch(index as u64, rune::TouchPhase::Ended, x, y, time + 0.02);
+        step(rt);
+    }
+    let expected_touch = expected
+        .into_iter()
+        .chain(["1b", "5b", "39", "3b", "32", "75"])
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    wait(rt, |s| bytes(s).ends_with(&expected_touch))
+        .with_context(|| format!("Compact shifted keys sent only {:?}", bytes(&rt.state)))?;
+    ensure!(
+        rt.state.compact_composer.text == "Keep this draft",
+        "Terminal keys should keep the draft"
+    );
+    screenshot(rt, &dir.join("terminal-touch-shift-keys.png"))?;
+    rt.set_viewport((540.0, 680.0), 1.0);
+    step(rt);
+    visible_controls(rt, &shifted_controls)?;
+    ensure!(
+        rt.state.compact_composer.text == "Keep this draft",
+        "Changing compact viewport width should keep the draft"
+    );
+    screenshot(rt, &dir.join("terminal-touch-shift-keys-expanded.png"))?;
     println!(
-        "PASS Shift-Enter reaches a kitty-protocol program as its own key, and Enter as a return"
+        "PASS hardware and touch Shift+Enter, touch Shift+Tab, plain Enter, and compact draft preservation"
     );
     Ok(())
 }

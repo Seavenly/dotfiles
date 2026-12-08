@@ -8,7 +8,7 @@ use collie::{
     worker::{Command, Connection, Snapshot},
 };
 use rune::tok::TextStyle;
-use rune::{Align, Color, Cx, El, Key, KeyEvent, Side, Tx, col, el, row, text, text_input};
+use rune::{Align, Color, Cx, El, Key, KeyEvent, Mods, Side, Tx, col, el, row, text, text_input};
 
 pub(crate) mod brand;
 pub(crate) mod question_details;
@@ -1662,38 +1662,69 @@ pub(crate) fn compact_composer(s: &State, review: bool) -> El {
             .h(44.0),
         );
     let keys = s.compact_terminal_keys.then(|| {
-        [
-            ("Esc", "escape", Key::Escape),
-            ("Tab", "tab", Key::Tab),
-            ("↑", "up", Key::Up),
-            ("↓", "down", Key::Down),
-            ("←", "left", Key::Left),
-            ("→", "right", Key::Right),
-            ("Ctrl-C", "c", Key::Command('c')),
-        ]
-        .into_iter()
-        .fold(
-            row()
-                .key("compact-special-keys")
-                .w_full()
-                .h(46.0)
-                .gap(4.0)
-                .px(6.0),
-            |row, (label, id, key)| {
-                row.child(
-                    button(&format!("compact-special-key/{id}"), label, move |s, tx| {
-                        let mut event = KeyEvent::from(key.clone());
-                        event.mods.ctrl = id == "c";
-                        crate::terminal::compact_key(s, review, event, tx);
-                    })
-                    .preserve_focus_on_press(true)
-                    .press_on_return()
-                    .h(44.0)
-                    .px(6.0)
-                    .min_w(32.0),
-                )
-            },
-        )
+        let plain = Mods::default();
+        let shifted = Mods {
+            shift: true,
+            ..plain
+        };
+        let control = Mods {
+            ctrl: true,
+            ..plain
+        };
+        let key_button = |caption: &str, name: &str, id: &str, key: Key, mods| {
+            button(
+                &format!("compact-special-key/{id}"),
+                caption,
+                move |s, tx| {
+                    let mut event = KeyEvent::from(key.clone());
+                    event.mods = mods;
+                    crate::terminal::compact_key(s, review, event, tx);
+                },
+            )
+            .label(name)
+            .preserve_focus_on_press(true)
+            .press_on_return()
+            .h(44.0)
+            .px(6.0)
+            .min_w(32.0)
+        };
+        let arrows = row()
+            .gap(4.0)
+            .child(key_button("↑", "Up arrow", "up", Key::Up, plain))
+            .child(key_button("↓", "Down arrow", "down", Key::Down, plain))
+            .child(key_button("←", "Left arrow", "left", Key::Left, plain))
+            .child(key_button("→", "Right arrow", "right", Key::Right, plain));
+        row()
+            .key("compact-special-keys")
+            .w_full()
+            .min_h(46.0)
+            .flex_wrap()
+            .gap(4.0)
+            .px(6.0)
+            .child(key_button("Esc", "Escape", "escape", Key::Escape, plain))
+            .child(key_button("Tab", "Tab", "tab", Key::Tab, plain))
+            .child(key_button(
+                "⇧ Tab",
+                "Shift+Tab",
+                "shift-tab",
+                Key::Tab,
+                shifted,
+            ))
+            .child(key_button(
+                "⇧ ↵",
+                "Shift+Enter",
+                "shift-enter",
+                Key::Enter,
+                shifted,
+            ))
+            .child(key_button(
+                "Ctrl-C",
+                "Ctrl+C",
+                "c",
+                Key::Command('c'),
+                control,
+            ))
+            .child(arrows)
     });
     col()
         .key("compact-input-deck")
