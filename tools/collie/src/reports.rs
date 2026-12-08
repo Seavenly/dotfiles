@@ -427,7 +427,7 @@ impl HunkLink {
 }
 
 impl PatchLink {
-    fn parse(fragment: &str) -> Option<Self> {
+    pub(super) fn parse(fragment: &str) -> Option<Self> {
         if fragment.len() > PATCH_LINK_LIMIT {
             return None;
         }
@@ -593,7 +593,7 @@ pub(super) fn open_patch_link(
     {
         return Err(PatchLinkError::UnlinkedPull);
     }
-    s.open_report_review(binding.clone(), link, tx);
+    s.open_report_review(binding.clone(), link, fragment, tx);
     Ok(())
 }
 

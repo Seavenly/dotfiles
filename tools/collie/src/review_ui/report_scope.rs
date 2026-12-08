@@ -5,12 +5,92 @@ use collie::review_diff::{Diff, FileDiff};
 use super::{Anchor, Detail, LineText, linked_file};
 use crate::reports::HunkLink;
 
+#[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub(super) struct Bookmark {
+    pub(super) target: collie::backend::Target,
+    pub(super) id: String,
+    pub(super) fragment: String,
+    pub(super) show_all: bool,
+}
+
+impl Bookmark {
+    pub(super) fn capture(review: &super::ReviewState) -> Option<Self> {
+        let binding = review.report_origin.as_ref()?;
+        let group = review.report_files.as_ref()?;
+        Some(Self {
+            target: binding.target.clone(),
+            id: binding.id.clone(),
+            fragment: group.fragment.clone()?,
+            show_all: group.show_all,
+        })
+    }
+
+    #[cfg(any(collie_webview, test))]
+    pub(super) fn group(self, key: &str, detail: &Detail) -> Option<ReportFiles> {
+        use crate::reports::{Patch, PatchLink};
+
+        let link = PatchLink::parse(&self.fragment)?;
+        if !matches!(&link.patch, Patch::Pull(pr) if pr == key) {
+            return None;
+        }
+        let mut group = ReportFiles::from_link(
+            Anchor::Line {
+                file: link.file,
+                number: link.line,
+                old: link.old,
+                line_text: link.line_text.map(LineText::Report),
+            },
+            link.also,
+            link.hunks,
+            detail,
+        );
+        group.fragment = Some(self.fragment);
+        group.show_all = self.show_all;
+        Some(group)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Bookmark, Detail, Diff};
+    use std::sync::Arc;
+
+    #[test]
+    fn saved_report_scope_resolves_paths_and_hunks_on_the_same_pull() {
+        let detail = Detail::Diff(Arc::new(
+            Diff::parse(concat!(
+                "diff --git a/unrelated b/unrelated\n@@ -1 +1 @@\n-before\n+after\n",
+                "diff --git a/reviewed b/reviewed\n@@ -1 +1 @@\n-before\n+first\n",
+                "@@ -20 +20 @@\n-before\n+selected\n",
+                "diff --git a/companion b/companion\n@@ -1 +1 @@\n-before\n+after\n",
+            )).unwrap(),
+        ));
+        let saved: Bookmark = serde_json::from_str(r#"{
+            "target":{"session":"session","block":"block"},
+            "id":"test-report",
+            "fragment":"collie-review?pr=org/repo%2342&file=reviewed&line=20&also=companion",
+            "show_all":false
+        }"#).unwrap();
+        assert!(saved.clone().group("org/repo#43", &detail).is_none());
+        let expanded = Bookmark { show_all: true, ..saved.clone() };
+        assert!(expanded.group("org/repo#42", &detail).unwrap().show_all);
+        let group = saved.group("org/repo#42", &detail).unwrap();
+        assert_eq!(group.indices, [1, 2]);
+        assert_eq!(group.file(1).unwrap().hunks.len(), 1);
+        let Detail::Diff(diff) = &detail else { unreachable!() };
+        assert_eq!(diff.files[1].lines[group.file(1).unwrap().first_line.unwrap()].new, Some(20));
+        assert!(group.file(2).is_none());
+        assert!(!group.show_all);
+    }
+}
+
 pub(super) struct HunkFocus {
     pub(super) files: Rc<[usize]>,
     pub(super) hunk: Range<usize>,
 }
 
 pub(super) struct ReportFiles {
+    pub(super) fragment: Option<String>,
     pub(super) primary: Anchor,
     pub(super) paths: Vec<String>,
     pub(super) indices: Vec<usize>,
@@ -63,6 +143,7 @@ impl ReportFiles {
             whole_files.push(primary.file().to_owned());
         }
         let mut group = Self {
+            fragment: None,
             primary,
             paths,
             indices: Vec::new(),

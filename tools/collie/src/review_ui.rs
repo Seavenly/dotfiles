@@ -390,6 +390,8 @@ pub struct ReviewState {
     report_patch_position: Option<reading_position::ReportPatchPosition>,
     #[cfg(collie_webview)]
     report_resume: Option<(crate::reports::Bookmark, u64)>,
+    #[cfg(collie_webview)]
+    report_scope_resume: Option<(report_scope::Bookmark, u64)>,
     report_files: Option<ReportFiles>,
     hunk_focus: Option<HunkFocus>,
     epic_origin: bool,
@@ -522,6 +524,8 @@ impl Default for ReviewState {
             report_patch_position: None,
             #[cfg(collie_webview)]
             report_resume: None,
+            #[cfg(collie_webview)]
+            report_scope_resume: None,
             report_files: None,
             hunk_focus: None,
             epic_origin: false,
@@ -1665,8 +1669,20 @@ impl State {
         }
         self.select_review(selection);
         bookmark.companions.park(&mut self.review);
+        #[cfg(collie_webview)]
+        {
+            self.review.report_scope_resume = bookmark.report_scope
+                .filter(|_| bookmark.native)
+                .map(|scope| (scope, self.terminal_interaction_revision));
+        }
         if bookmark.native {
-            self.request_review();
+            #[cfg(collie_webview)]
+            let deferred = self.review.report_scope_resume.is_some();
+            #[cfg(not(collie_webview))]
+            let deferred = false;
+            if !deferred {
+                self.request_review();
+            }
         }
         self.sync_review_previews();
         #[cfg(collie_webview)]
@@ -1677,6 +1693,9 @@ impl State {
 
     #[cfg(collie_webview)]
     pub(super) fn poll_review_report_bookmark(&mut self, tx: &mut Tx) -> bool {
+        if self.review.report_scope_resume.is_some() {
+            return self.poll_review_report_scope();
+        }
         let Some((_, interaction)) = self.review.report_resume.as_ref() else {
             return false;
         };
@@ -1715,6 +1734,44 @@ impl State {
         if let Some(page) = link.page {
             crate::local_html::visit_linked_report_page(self, &binding, page);
         }
+        true
+    }
+
+    #[cfg(collie_webview)]
+    fn poll_review_report_scope(&mut self) -> bool {
+        let Some((_, interaction)) = self.review.report_scope_resume.as_ref() else {
+            return false;
+        };
+        if !self.review.open {
+            self.review.report_scope_resume = None;
+            return false;
+        }
+        let resume = self.terminal_interaction_revision == *interaction
+            && !self.html.opening_report_or_document();
+        if resume && (!self.attention_loaded
+            || self.hq_error.is_some()
+            || !self.snapshot.catalog_loaded
+            || self.snapshot.catalog_error.is_some()
+            || !matches!(self.snapshot.connection, Connection::Online(_)))
+        {
+            return false;
+        }
+        let Some((saved, _)) = self.review.report_scope_resume.take() else {
+            return false;
+        };
+        if resume
+            && let Some(key) = self.review.selection_key()
+            && crate::reports::live_report_target(self, &saved.id) == Some(&saved.target)
+            && crate::command_ui::pulls::task_has_review(self, &saved.target, key)
+        {
+            let binding = crate::reports::Binding { target: saved.target.clone(), id: saved.id.clone() };
+            if let Some(group) = saved.group(key, &self.review.detail) {
+                self.review.report_origin = Some(binding);
+                self.review.report_files = Some(group);
+                self.review.report_selection_request = self.selection_request;
+            }
+        }
+        self.request_review();
         true
     }
 
@@ -2020,6 +2077,7 @@ impl State {
         &mut self,
         binding: crate::reports::Binding,
         link: crate::reports::PatchLink,
+        fragment: &str,
         tx: &mut Tx,
     ) {
         tx.clear_text_selection();
@@ -2041,6 +2099,9 @@ impl State {
                     link.hunks,
                     &self.review.detail,
                 ));
+                if let Some(group) = &mut self.review.report_files {
+                    group.fragment = Some(fragment.to_owned());
+                }
                 self.focus_diff(anchor, tx);
             }
             crate::reports::Patch::Worktree { root, scope } => {
@@ -2233,6 +2294,7 @@ impl State {
             }
             self.review.report_patch_position = None;
             self.review.report_resume = None;
+            self.review.report_scope_resume = None;
             self.review.draft_report_id = None;
             self.html.clear_linked_patch_source();
         }
@@ -2435,7 +2497,7 @@ impl State {
             return;
         }
         #[cfg(collie_webview)]
-        if self.review.report_resume.is_some() {
+        if self.review.report_resume.is_some() || self.review.report_scope_resume.is_some() {
             return;
         }
         if let Some(bookmark) = GitBookmark::capture(&self.review) {
@@ -2587,6 +2649,10 @@ impl State {
     }
 
     fn request_review(&mut self) {
+        #[cfg(collie_webview)]
+        {
+            self.review.report_scope_resume = None;
+        }
         self.review.parked_tuicr = None;
         self.review.parked_tuicr_pin = None;
         let request = self.review.request.wrapping_add(1);

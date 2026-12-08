@@ -22,6 +22,8 @@ pub(crate) struct Bookmark {
     pub(super) pinned: Option<PinnedRange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) report: Option<crate::reports::Bookmark>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) report_scope: Option<super::report_scope::Bookmark>,
     #[serde(flatten)]
     pub(super) companions: Companions,
 }
@@ -38,6 +40,7 @@ impl Bookmark {
                 position: Position::capture(review),
                 pinned: Some(range.clone()),
                 report: None,
+                report_scope: None,
                 companions: if native {
                     Companions::default()
                 } else {
@@ -51,6 +54,7 @@ impl Bookmark {
             position: Position::capture(review),
             pinned: None,
             report: None,
+            report_scope: native.then(|| super::report_scope::Bookmark::capture(review)).flatten(),
             companions: Companions::capture(review),
         })
     }
