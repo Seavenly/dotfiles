@@ -145,7 +145,7 @@ pub(crate) fn font_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         (i16::from(current) + delta).clamp(i16::from(MIN_FONT_SIZE), i16::from(MAX_FONT_SIZE)) as u8
     };
     if requested != current && !tx.key_repeat() {
-        font_zoom::apply(s, requested, tx);
+        font_zoom::apply_from_keyboard(s, requested, tx);
     }
     true
 }
@@ -365,7 +365,7 @@ pub fn view(s: &State) -> El {
     } else if s.snapshot.selected.is_none() {
         surface = surface.children(empty_content(s));
     }
-    surface
+    surface.children(font_zoom::confirmation(s, Surface::Command))
 }
 
 pub(crate) const EMPTY_WORKSPACE_ACTION: &str = "terminal-empty-action";
@@ -992,6 +992,7 @@ fn preview_window(
                     })
                     .flatten(),
             )
+            .children(font_zoom::confirmation(s, Surface::Review(terminal)))
     } else {
         viewport.child(content)
     }

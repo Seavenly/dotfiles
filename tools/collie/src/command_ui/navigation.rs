@@ -268,6 +268,7 @@ enum FeedbackLocation {
     Header,
     Confirmation(String),
     Terminal,
+    TerminalFont(crate::terminal::font_zoom::Visit),
     ReviewHandoff,
     CommandHandoff,
 }
@@ -336,6 +337,23 @@ pub(crate) fn clear_epic_feedback(s: &mut State) {
 pub(crate) fn set_terminal_feedback(s: &mut State, message: &str, tx: &mut Tx) {
     publish_feedback(s, message.to_owned(), FeedbackLocation::Terminal, tx);
     tx.announce(message, rune::LiveRegion::Polite);
+}
+
+pub(crate) fn set_terminal_font_feedback(
+    s: &mut State,
+    message: String,
+    visit: crate::terminal::font_zoom::Visit,
+    tx: &mut Tx,
+) {
+    publish_feedback(s, message, FeedbackLocation::TerminalFont(visit), tx);
+}
+
+pub(crate) fn terminal_font_feedback(s: &State) -> Option<(&crate::terminal::font_zoom::Visit, &str)> {
+    let feedback = s.command.feedback.as_ref()?;
+    match &feedback.location {
+        FeedbackLocation::TerminalFont(visit) => Some((visit, &feedback.message)),
+        _ => None,
+    }
 }
 
 pub(crate) fn set_review_handoff(s: &mut State, route: ReviewAgentRoute, tx: &mut Tx) {

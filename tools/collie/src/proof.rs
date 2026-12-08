@@ -1590,7 +1590,31 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.state.command.terminal_font_size() > original_font && rt.state.compact_drawer.is_none(),
         "A two-finger spread on Command should enlarge terminal text without opening a drawer"
     );
+    let font_message = format!("Terminal text {} pt", rt.state.command.terminal_font_size());
+    let font_confirmation = |rt: &Runtime<State>| {
+        rt.elements()
+            .into_iter()
+            .find(|node| node.text.as_deref() == Some(font_message.as_str()) && node.visible[3] > 0.0)
+    };
+    ensure!(font_confirmation(rt).is_some(), "A pinch should confirm the new text size");
     screenshot(rt, &dir.join("command-phone-pinched-text.png"))?;
+    rt.update(|s, _| s.today.open = true);
+    step(rt);
+    ensure!(rt.find("today-rail").is_some(), "Today should open on its reading pane");
+    ensure!(
+        font_confirmation(rt).is_none(),
+        "Command's terminal text-size confirmation should disappear when Today hides that terminal"
+    );
+    screenshot(rt, &dir.join("today-phone-after-terminal-pinch.png"))?;
+    rt.update(|s, _| s.today.open = false);
+    step(rt);
+    let confirmation = font_confirmation(rt).context("Text-size confirmation in Command")?;
+    let ([left, top, width, height], _) = rt.presented("terminal").context("Command terminal")?;
+    let [x, y, w, h] = confirmation.rect;
+    ensure!(
+        x >= left && y >= top && x + w <= left + width && y + h <= top + height,
+        "The text-size confirmation should stay within the terminal"
+    );
     rt.update(|s, _| crate::command_ui::CommandView::save_terminal_font_size(s, original_font));
     let docked_panels = (
         rt.state.command.sidebar_visible(),

@@ -14777,7 +14777,28 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         let claude_draft = "Draft for the Claude review";
         enter(rt, claude_draft)?;
         ensure!(draft(&rt.state, &claude.target).as_deref() == Some(claude_draft));
+        let original_font = rt.state.command.terminal_font_size();
+        let route = rt.state.review_agent_route().context("Claude's review terminal")?;
+        let (x, y) = rt.find(&super::agent::input_key(route)).context("Pinch location")?;
+        for (phase, delta) in [
+            (rune::GesturePhase::Began, 0.0),
+            (rune::GesturePhase::Moved, 0.3),
+            (rune::GesturePhase::Ended, 0.0),
+        ] {
+            rt.magnify_event(rune::MagnifyEvent::new(delta).at(x, y).phase(phase));
+            step(rt);
+        }
+        ensure!(rt.state.command.terminal_font_size() > original_font);
+        crate::proof::visible_controls(rt, &["terminal-font-confirmation"])?;
+        screenshot(rt, &dir.join("review-compact-agent-font-confirmation.png"))?;
         switch(rt, &codex_key, &codex.target)?;
+        wait(rt, |s| preview_contains(&s.snapshot.review.agent, "CODEX_REVIEW_AGENT"))?;
+        ensure!(
+            rt.elements().iter().all(|node| node.key.as_deref() != Some("terminal-font-confirmation")),
+            "The Claude terminal's font confirmation carried over to Codex"
+        );
+        rt.update(|s, _| crate::command_ui::CommandView::save_terminal_font_size(s, original_font));
+        step(rt);
         let codex_draft = "Draft for the Codex review";
         enter(rt, codex_draft)?;
         ensure!(draft(&rt.state, &codex.target).as_deref() == Some(codex_draft));
