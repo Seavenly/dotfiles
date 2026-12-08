@@ -158,7 +158,7 @@ pub(super) fn poll_heading_focus(s: &mut State, tx: &mut Tx) -> bool {
     let command_inspector = !s.today.open
         && !s.review.open
         && !s.epic.open
-        && s.command.inspector()
+        && crate::command_ui::pane_sizes::Pane::Inspector.visible(s)
         && crate::command_ui::showing_shell_workspace(s);
     let next = if s.window_focused == Some(false)
         || s.show_notifications

@@ -31,6 +31,17 @@ impl Pane {
         )
     }
 
+    pub(crate) fn visible(self, s: &State) -> bool {
+        if s.compact_layout {
+            self.drawer(s).is_some_and(|drawer| s.compact_drawer == Some(drawer))
+        } else {
+            match self {
+                Self::Sidebar => s.command.sidebar_visible(),
+                Self::Inspector => s.command.inspector(),
+            }
+        }
+    }
+
     /// The narrowest and widest each panel can be dragged. The widest leaves room on a wide
     /// screen; the window still decides, since the terminal keeps its columns first.
     const fn limits(self) -> (u16, u16) {

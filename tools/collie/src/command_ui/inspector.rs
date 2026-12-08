@@ -2,7 +2,7 @@ use collie::backend::{Block, Target};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
 use serde::{Deserialize, Serialize};
 
-use super::{Catalog, CommandView, Tab, rename};
+use super::{Catalog, CommandView, Tab, pane_sizes::Pane, rename};
 
 mod archive;
 mod attention;
@@ -161,7 +161,7 @@ pub(crate) fn take_focus_trigger(s: &mut State) -> Option<&'static str> {
 
 pub(crate) fn panel_options(s: &State) -> Option<El> {
     if !s.command.inspector.picker_open
-        || !s.command.inspector()
+        || !Pane::Inspector.visible(s)
         || !s.hq_expected()
         || s.today.open
         || !super::showing_shell_workspace(s)
@@ -836,7 +836,7 @@ pub(super) fn active_tab(s: &State) -> &'static str {
 }
 
 pub(crate) fn browsing_archive(s: &State) -> bool {
-    s.command.inspector()
+    Pane::Inspector.visible(s)
         && active(s) == Panel::Archive
         && !s.today.open
         && super::showing_shell_workspace(s)
@@ -915,7 +915,7 @@ fn show_terminal_activity(s: &mut State, tx: &mut rune::Tx, target: &Target) -> 
 }
 
 pub(crate) fn terminal_requests(s: &State, target: &Target) -> Option<El> {
-    if s.today.open || s.command.inspector() {
+    if s.today.open || Pane::Inspector.visible(s) {
         return None;
     }
     let agent = s
@@ -971,12 +971,7 @@ pub(crate) fn show_git(s: &mut State, tx: &mut rune::Tx, target: &Target, focus:
 }
 
 pub(super) fn showing_git(s: &State) -> bool {
-    let visible = if s.compact_layout {
-        s.compact_drawer == Some(crate::ui::Drawer::Details)
-    } else {
-        s.command.inspector()
-    };
-    visible
+    Pane::Inspector.visible(s)
         && active(s) == Panel::Git
         && !s.epic.open
         && !s.today.open

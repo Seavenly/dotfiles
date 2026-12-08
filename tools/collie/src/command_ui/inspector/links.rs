@@ -89,7 +89,7 @@ pub(crate) fn editing(s: &State) -> bool {
     links.typing.is_some()
         && links.draft.as_ref().is_some_and(|draft| {
             links.open.as_deref() == Some(draft.agent.as_str())
-                && s.command.inspector()
+                && super::Pane::Inspector.visible(s)
                 && s.attention.agents.iter().any(|agent| {
                     agent.id == draft.agent && Some(&agent.target) == s.snapshot.selected.as_ref()
                 })

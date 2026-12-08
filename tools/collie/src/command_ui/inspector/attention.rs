@@ -400,7 +400,7 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx, id: &str) -> bool {
 pub(crate) fn has_visible_ages(s: &State) -> bool {
     let shows_next_wait =
         !s.command.preferences.attention_this_task && s.command.preferences.parked_waits_collapsed;
-    s.command.inspector()
+    super::Pane::Inspector.visible(s)
         && s.command.inspector.panel == super::Panel::Activity
         && crate::command_ui::showing_shell_workspace(s)
         && !s.today.open

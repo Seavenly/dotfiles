@@ -168,7 +168,7 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub(super) fn has_visible_ages(s: &State) -> bool {
-    s.command.inspector()
+    super::Pane::Inspector.visible(s)
         && s.command.inspector.panel == Panel::Archive
         && !s.review.open
         && !s.today.open

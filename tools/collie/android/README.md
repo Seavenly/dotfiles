@@ -64,6 +64,8 @@ and choose **Comment in Collie** to draft a question for the linked agent.
 In a patch, hold a line of code and choose **Select text**. Drag the selection
 handles to adjust the excerpt, then hold the highlighted code and choose
 **Comment on selection**.
+To open a terminal's working-copy diff, open **Details**, choose **Git** from
+the panel menu, then tap **Staged** or **Unstaged**.
 In a Report or Review comment editor, **Ctrl-Shift-Enter** pastes the draft
 into the linked agent's terminal. Press **Enter** in that terminal to send it.
 Tap **Find in page** in the Browser toolbar to search the open report or

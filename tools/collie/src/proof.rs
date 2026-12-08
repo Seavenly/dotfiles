@@ -1324,6 +1324,11 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .notifications
             .retain(|event| event.id != toast_id);
     });
+    rt.set_viewport((1360.0, 800.0), 1.0);
+    step(rt);
+    if rt.state.command.sidebar_visible() {
+        tap(rt, "toggle-sidebar")?;
+    }
     rt.set_viewport((390.0, 800.0), 1.0);
     capture(rt, &dir.join("command-phone.png"))?;
     ensure!(rt.find("compact-composer").is_some());
@@ -1336,9 +1341,24 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         width >= 300.0,
         "The sessions content was narrowed inside its drawer"
     );
+    ensure!(!rt.state.command.sidebar_visible());
+    tap(rt, "sidebar-options")?;
+    visible_controls(rt, &["sidebar-options-menu", "show-repos"])
+        .context("Sessions should offer its options when the desktop sidebar is hidden")?;
+    capture(rt, &dir.join("command-phone-sessions-options.png"))?;
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(rt.find("sidebar-options-menu").is_none() && rt.find("compact-drawer").is_some());
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(rt.find("compact-drawer").is_none());
+    rt.set_viewport((1360.0, 800.0), 1.0);
+    step(rt);
+    tap(rt, "toggle-sidebar")?;
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    rt.update(|s, _| s.last_hq_read = Some(0));
+    step(rt);
     tap(rt, "mobile-details")?;
     capture(rt, &dir.join("command-phone-details.png"))?;
     let ([_, _, width, _], _) = rt.presented("agent-inspector").context("Details drawer")?;
@@ -1346,7 +1366,33 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         width >= 300.0,
         "The details content was narrowed inside its drawer"
     );
+    ensure!(
+        !rt.state.command.inspector(),
+        "The Details drawer should open independently of the desktop inspector"
+    );
+    tap(rt, "inspector-panel-picker")?;
+    visible_controls(
+        rt,
+        &[
+            "inspector-option/inspector-pulls",
+            "inspector-option/inspector-archive",
+            "inspector-option/inspector-git",
+        ],
+    )
+    .context("The Details drawer should offer Git, pull requests, and Archive")?;
+    capture(rt, &dir.join("command-phone-details-panels.png"))?;
+    tap(rt, "inspector-option/inspector-git")?;
+    ensure!(rt.find("inspector-git").is_some());
+    tap(rt, "inspector-panel-picker")?;
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(
+        rt.find("inspector-panel-options").is_none() && rt.find("compact-drawer").is_some(),
+        "Escape should close the picker before closing Details"
+    );
     tap(rt, "close-compact-drawer")?;
+    rt.update(|s, _| s.last_hq_read = None);
+    step(rt);
     ensure!(rt.find("compact-drawer").is_none());
     rt.touch(1, rune::TouchPhase::Started, 8.0, 220.0, 0.0);
     rt.touch(1, rune::TouchPhase::Moved, 85.0, 222.0, 0.02);

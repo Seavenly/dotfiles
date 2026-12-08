@@ -59,7 +59,7 @@ pub(crate) fn editing(s: &State) -> bool {
         || s.review.open
         || s.epic.open
         || s.show_notifications
-        || !s.command.inspector()
+        || !crate::command_ui::pane_sizes::Pane::Inspector.visible(s)
         || s.hq_worker.is_none()
         || s.review.worker.is_none()
         || !matches!(s.snapshot.connection, Connection::Online(_))

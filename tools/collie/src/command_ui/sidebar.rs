@@ -127,7 +127,7 @@ pub(crate) fn reset_menu(s: &mut State) {
 }
 
 pub(crate) fn menu(s: &State) -> Option<El> {
-    if !s.command.sidebar_visible()
+    if !pane_sizes::Pane::Sidebar.visible(s)
         || compact_mode(s)
         || !super::showing_shell_workspace(s)
         || s.today.open
@@ -243,7 +243,7 @@ pub(super) fn show_agents(s: &State, group_rows: usize) -> bool {
 pub(super) fn showing_archive_ages(s: &State) -> bool {
     super::showing_shell_workspace(s)
         && !s.today.open
-        && s.command.sidebar_visible()
+        && pane_sizes::Pane::Sidebar.visible(s)
         && !compact_mode(s)
         && s.command.preferences.sidebar_archive_open
         && !s.archive.visible.is_empty()
