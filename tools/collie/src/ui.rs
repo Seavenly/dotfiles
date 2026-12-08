@@ -810,6 +810,7 @@ fn terminal_workspace(
     catalog: &crate::command_ui::Catalog<'_>,
     cached: Option<&crate::command_ui::Catalog<'_>>,
     touch_entry: bool,
+    touch_controls: bool,
     short_landscape: bool,
 ) -> El {
     let remembered = || {
@@ -821,8 +822,13 @@ fn terminal_workspace(
             .find(|space| space.session_id == target.session)
     };
     let tab_space = session.or_else(|| cached.and_then(|_| remembered()));
-    let (mut shell_tabs, mut inline_shell_actions) =
-        crate::command_ui::tabs::view(s, tab_space, cached.unwrap_or(catalog), !short_landscape);
+    let (mut shell_tabs, mut inline_shell_actions) = crate::command_ui::tabs::view(
+        s,
+        tab_space,
+        cached.unwrap_or(catalog),
+        !short_landscape,
+        touch_controls,
+    );
     if cached.is_some() {
         shell_tabs = shell_tabs.map(El::inert);
         inline_shell_actions = inline_shell_actions.map(El::inert);
@@ -1421,6 +1427,7 @@ fn app(
                         &model,
                         None,
                         cfg!(target_os = "android") || touch_layout,
+                        touch_controls,
                         short_landscape,
                     ),
                     touch_layout,
@@ -1473,6 +1480,7 @@ fn app(
         &model,
         cached.as_ref(),
         cfg!(target_os = "android") || touch_layout,
+        touch_controls,
         short_landscape,
     );
     let sidebar = |width| {

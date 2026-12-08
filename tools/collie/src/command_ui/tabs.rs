@@ -247,7 +247,7 @@ fn reveal_on_resize(s: &mut State, [_, _, width, _]: [f32; 4], tx: &mut Tx) {
     }
 }
 
-fn item(s: &State, tab: WindowTab<'_>, key: &str, index: usize, all_shells: bool) -> El {
+fn item(s: &State, tab: WindowTab<'_>, key: &str, index: usize, all_shells: bool, touch: bool) -> El {
     let current = tab.target.is_current(s);
     let zoomed = current && super::split::zoomed(s);
     let name = if zoomed {
@@ -287,7 +287,7 @@ fn item(s: &State, tab: WindowTab<'_>, key: &str, index: usize, all_shells: bool
             "terminal-tab",
             move |s: &mut State, tx| s.open_terminal(&target, tx),
         ))
-        .h(27.0)
+        .h(if touch { 44.0 } else { 27.0 })
         .min_w(76.0)
         .max_w(176.0)
         .px(8.0)
@@ -337,9 +337,10 @@ pub(crate) fn view(
     space: Option<&Session>,
     catalog: &Catalog<'_>,
     show_strip: bool,
+    touch: bool,
 ) -> (Option<El>, Option<El>) {
     let current = space.map(|space| space.session_id.as_str());
-    let tools = current.map(new_terminal);
+    let tools = current.map(|session| new_terminal(session, show_strip && touch));
     if !show_strip {
         return (None, tools);
     }
@@ -359,7 +360,7 @@ pub(crate) fn view(
         }
         previous = Some(session);
         items = items.child(drag::bind(
-            item(s, tab, &keys[index], index, all_shells),
+            item(s, tab, &keys[index], index, all_shells, touch),
             s,
             &geometry,
             index,
@@ -373,7 +374,7 @@ pub(crate) fn view(
     };
     let focus_scroll = scroll.clone();
     let mut strip = row()
-        .h(37.0)
+        .h(if touch { 48.0 } else { 37.0 })
         .w_full()
         .min_w(0.0)
         .fill(color(theme::CHROME))
@@ -406,15 +407,15 @@ pub(crate) fn view(
     )
 }
 
-fn new_terminal(session: &str) -> El {
+fn new_terminal(session: &str, touch: bool) -> El {
     let session = session.to_owned();
+    let size = if touch { 44.0 } else { 26.0 };
     row().px(5.0).h_full().items_center().child(
         chrome_button("new-terminal", "+", false, move |s, _| {
             s.new_terminal(&session)
         })
         .press_on_return()
-        .h(26.0)
-        .w(26.0)
+        .size(size, size)
         .center()
         .label("New terminal in this space")
         .help("New terminal in this space"),

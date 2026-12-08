@@ -1554,6 +1554,22 @@ fn prove_review_return(rt: &mut Runtime<State>, dir: &Path, date: &str) -> Resul
             "{key} needs a full touch target: {bounds:?}"
         );
     }
+    let elements = rt.elements();
+    let shell = elements
+        .iter()
+        .find(|item| {
+            item.key.as_deref().is_some_and(|key| {
+                key.starts_with("terminal-window/") || key.starts_with("terminal-tab/")
+            }) && item.visible[3] > 0.0
+        })
+        .context("Unfolded terminal tab")?;
+    ensure!(
+        shell.visible[3] >= 44.0,
+        "An unfolded terminal tab needs a full touch target: {:?}",
+        shell.visible
+    );
+    let (new_terminal, _) = rt.presented("new-terminal").context("Unfolded new-terminal control")?;
+    ensure!(new_terminal[2] >= 44.0 && new_terminal[3] >= 44.0);
     let item = rt.state.today.triage()
         .and_then(|triage| triage.items.first().or_else(|| triage.brief.first()))
         .context("Fixture Triage item")?;
