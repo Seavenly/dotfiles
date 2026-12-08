@@ -187,6 +187,11 @@ info = {
     "CFBundlePackageType": "APPL",
     "CFBundleShortVersionString": version,
     "CFBundleVersion": version,
+    "CFBundleURLTypes": [{
+        "CFBundleTypeRole": "Viewer",
+        "CFBundleURLName": "local.collie.report",
+        "CFBundleURLSchemes": ["collie", "rune-rex"],
+    }],
     "NSHighResolutionCapable": True,
     # The meeting recorder Collie starts records as Collie, and macOS gives an app
     # without this description silence instead of asking.

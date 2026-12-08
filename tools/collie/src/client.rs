@@ -2219,7 +2219,7 @@ fn client_app(init_state: impl FnOnce() -> State + 'static) -> rune::App<State> 
         min_size: Some(min_size),
         ..AppSpec::new("Collie", initial_size, init, ui::view)
     };
-    rune::App::new(spec)
+    let app = rune::App::new(spec)
         .on_ime(terminal::ime::event)
         .on_modifiers(terminal::link_hover::modifiers)
         .init(init_state)
@@ -2241,7 +2241,10 @@ fn client_app(init_state: impl FnOnce() -> State + 'static) -> rune::App<State> 
             s.save_review_bookmark();
             s.command.close_settings();
             journal::close(s);
-        })
+        });
+    #[cfg(collie_webview)]
+    let app = app.on_open_url(local_html::queue_report_link);
+    app
 }
 
 fn client_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {

@@ -821,7 +821,8 @@ the page. A task you returned to its terminal opens on the terminal.
 Use **Copy report link** in the command palette to copy a portable address for
 the page you are reading. Nested HTML pages use
 `collie://report/<report-id>/<encoded-relative-path>`.
-Open the address from the linked conversation to return to that page.
+Open the address from the linked conversation or from another app on
+macOS or Android to return to that page.
 Close **Alerts** or **Rex connection** to resume the same report page.
 The native WKWebView displays HTML, CSS, and images within the report's origin
 and path with JavaScript disabled. Use **Open local HTML** in the command

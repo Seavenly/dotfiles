@@ -1,6 +1,11 @@
 //! The shared workspace's browser and task report surface.
 
-use collie::{backend::Target, terminal_screen::WebLink, worker::ReviewQuestionDestination};
+use collie::{
+    backend::Target,
+    report_link::ReportLink,
+    terminal_screen::WebLink,
+    worker::{Connection, ReviewQuestionDestination},
+};
 #[cfg(target_os = "macos")]
 use rune::WindowHandle;
 use rune::{El, Key, KeyEvent, Tx, Waker, col, row, text};
@@ -49,6 +54,7 @@ pub(super) struct View {
     page_comments: usize,
     caption_epoch: Option<u64>,
     page_caption: Option<String>,
+    incoming_report: Option<String>,
     /// Terminals left while their report was open in Command, with the report page
     /// showing then, so returning to one shows its report again.
     left_reports: HashMap<Target, Option<String>>,
@@ -765,6 +771,71 @@ pub(super) fn show_linked_report(s: &mut State, target: &Target, id: &str) {
     );
 }
 
+pub(super) fn queue_report_link(s: &mut State, address: &str, tx: &mut Tx) {
+    if ReportLink::parse(address).is_some() {
+        s.html.incoming_report = Some(address.to_owned());
+        poll_report_link(s, tx);
+    } else {
+        tx.live_only();
+    }
+}
+
+fn poll_report_link(s: &mut State, tx: &mut Tx) -> bool {
+    if s.html.incoming_report.is_none()
+        || crate::command_ui::workspace_dialog_open(s)
+        || crate::review_ui::drafts::open(s)
+    {
+        return false;
+    }
+    #[cfg(target_os = "android")]
+    if s.android.editing {
+        return false;
+    }
+    if !matches!(s.snapshot.connection, Connection::Online(_))
+        || !s.snapshot.catalog_loaded
+        || s.snapshot.catalog_error.is_some()
+        || s.hq_error.is_some()
+        || (s.hq_expected() && !s.attention_loaded)
+    {
+        return false;
+    }
+    let address = s
+        .html
+        .incoming_report
+        .take()
+        .expect("Queued report address");
+    let link = ReportLink::parse(&address).expect("Validated report address");
+    let Some(target) = reports::live_report_target(s, link.id).cloned() else {
+        let message = if s.hq_expected() {
+            "This report is unavailable in the current connection."
+        } else {
+            "Connect Collie HQ to open report links."
+        };
+        crate::command_ui::navigation::set_feedback(s, message.into(), tx);
+        return true;
+    };
+    s.show_command(tx);
+    s.compact_drawer = None;
+    if !s.preview_terminal(&target, tx) {
+        crate::command_ui::navigation::set_feedback(
+            s,
+            "Could not select this report’s Rex terminal.".into(),
+            tx,
+        );
+        return true;
+    }
+    show_linked_report(s, &target, link.id);
+    if let Some(path) = link.page {
+        let binding = Binding {
+            target,
+            id: link.id.into(),
+        };
+        visit_linked_report_page(s, &binding, path);
+    }
+    tx.focus_when_shown("show-terminal", false);
+    true
+}
+
 pub(super) fn show_review_binding(s: &mut State, binding: &Binding) -> bool {
     if !binding.matches_review_owner(s) || !can_return(s, binding) {
         return false;
@@ -1137,6 +1208,9 @@ fn poll_cover(s: &mut State) -> bool {
 }
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    if poll_report_link(s, tx) {
+        return true;
+    }
     #[cfg(target_os = "android")]
     if !crate::command_ui::workspace_dialog_open(s)
         && !crate::review_ui::drafts::open(s)
