@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.123 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.124 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`8075cd3665876e21cbb235b45b02d3f9cefccf4f12750425cc68b67e8f4a7cfe`.
+`95b1d20bb61d7adb74745812801f9fb741999032fd385495f276adfe21ec0a30`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -403,6 +403,12 @@ Command and Review. Android Back collapses expanded question details before
 closing the questions pane and preserves focus in the linked composer. The
 responsive renderer and Rex/HQ fixtures verify the draft, linked terminal,
 and patch position through these interactions.
+
+Version 0.2.124 gives unfolded Today navigation, Brief actions, and Triage
+rows full touch targets. Today keeps the same row identities as data loads
+and refreshes. Android Back clears a visible Epic filter while retaining the
+Index and selected story, and the unfolded Epic search field keeps its touch
+height. The Today and Epic fixtures passed.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
