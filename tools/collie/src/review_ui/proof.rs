@@ -82,7 +82,7 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
     let elements = rt.elements();
     ensure!(
         elements.iter().any(|node| {
-            node.text.as_deref() == Some("Add repositories to review.json to see pull requests.")
+            node.text.as_deref() == Some("Add repositories to review.json on the Collie HQ host.")
         }) && !elements.iter().any(|node| {
             matches!(
                 node.text.as_deref(),

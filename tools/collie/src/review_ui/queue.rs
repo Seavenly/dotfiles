@@ -238,14 +238,13 @@ struct CachedPull {
 #[derive(Hash, PartialEq, Eq)]
 struct PlanVersion {
     feed: u64,
-    refreshing: bool,
     filter: Filter,
     sort: Sort,
     show_snoozed: bool,
     show_held_by_bot: bool,
     author: Option<String>,
     query: Search,
-    has_reference: bool,
+    empty_message: Option<&'static str>,
 }
 
 struct Plan {
@@ -307,16 +306,16 @@ impl Plan {
 }
 
 fn projection(r: &ReviewState) -> Rc<Plan> {
+    let query = Search::new(&r.query.text);
     let version = PlanVersion {
         feed: r.feed_version,
-        refreshing: r.feed.refreshing,
         filter: r.filter,
         sort: r.sort,
         show_snoozed: r.show_snoozed,
         show_held_by_bot: r.show_held_by_bot,
         author: r.author_filter.clone(),
-        query: Search::new(&r.query.text),
-        has_reference: pull_reference(&r.query.text).is_some(),
+        empty_message: empty_message(r, &query),
+        query,
     };
     let mut cached = r.queue_cache.0.borrow_mut();
     if let Some(plan) = cached.plan.as_ref()
@@ -341,7 +340,7 @@ fn projection(r: &ReviewState) -> Rc<Plan> {
     } else {
         None
     };
-    let rows = plan(r, &version.query, version.has_reference, pulls);
+    let rows = plan(r, &version, pulls);
     let plan = Rc::new(Plan::new(version, rows));
     cached.plan = Some(Rc::clone(&plan));
     plan
@@ -893,12 +892,8 @@ fn grouped_team_rows(
     }
 }
 
-fn plan(
-    r: &ReviewState,
-    search: &Search,
-    has_reference: bool,
-    pulls: Option<&PullCache>,
-) -> Vec<QueueRow> {
+fn plan(r: &ReviewState, version: &PlanVersion, pulls: Option<&PullCache>) -> Vec<QueueRow> {
+    let search = &version.query;
     let mut rows = Vec::new();
     let mut count = pulls.map_or(0, |cache| {
         pull_rows(r, search, cache, Lane::Team, &mut rows)
@@ -992,28 +987,44 @@ fn plan(
             }))
         }));
     }
-    let refreshing = match r.filter {
-        Filter::All => r.feed.refreshing,
-        Filter::Team | Filter::Mine => r.feed.refreshing_for(FeedSource::GitHub),
-        Filter::Agents => r.feed.refreshing_for(FeedSource::Agents),
-        Filter::Saved => r.feed.refreshing_for(FeedSource::Saved),
-    };
-    if count == 0 && !refreshing && !has_reference {
-        let message = if search.0.is_empty() && r.author_filter.is_none() {
-            match r.filter {
-                Filter::Agents => "No agent reviews yet.",
-                Filter::Saved => "No saved reviews yet.",
-                _ if r.feed.repositories.is_empty() => {
-                    "Add repositories to review.json to see pull requests."
-                }
-                _ => "No open pull requests in this scope.",
-            }
-        } else {
-            "No reviews match this view."
-        };
+    if count == 0 && let Some(message) = version.empty_message {
         rows.push(QueueRow::Message(message.into()));
     }
     rows
+}
+
+fn empty_message(r: &ReviewState, search: &Search) -> Option<&'static str> {
+    let source = match r.filter {
+        Filter::All | Filter::Team | Filter::Mine => FeedSource::GitHub,
+        Filter::Agents => FeedSource::Agents,
+        Filter::Saved => FeedSource::Saved,
+    };
+    let refreshing = if r.filter == Filter::All {
+        r.feed.refreshing
+    } else {
+        r.feed.refreshing_for(source)
+    };
+    if refreshing || pull_reference(&r.query.text).is_some() {
+        return None;
+    }
+    if r.feed_error.is_some() {
+        return Some("Couldn’t load reviews from Collie HQ.");
+    }
+    if !r.feed_received || r.feed.errors_for(source).next().is_some() {
+        return None;
+    }
+    Some(if !search.0.is_empty() || r.author_filter.is_some() {
+        "No reviews match this view."
+    } else {
+        match r.filter {
+            Filter::Agents => "No agent reviews yet.",
+            Filter::Saved => "No saved reviews yet.",
+            _ if r.feed.repositories.is_empty() => {
+                "Add repositories to review.json on the Collie HQ host."
+            }
+            _ => "No open pull requests in this scope.",
+        }
+    })
 }
 
 fn feed_list(s: &State, width: f32) -> El {
@@ -1687,6 +1698,39 @@ fn footer(s: &State) -> Option<El> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_empty_queue_waits_for_hq_before_suggesting_repository_setup() {
+        let mut review = ReviewState::default();
+        let message = |review: &ReviewState| {
+            projection(review).rows.iter().find_map(|row| match row {
+                QueueRow::Message(message) => Some(message.clone()),
+                _ => None,
+            })
+        };
+        assert_eq!(message(&review), None);
+
+        review.feed_error = Some("Connection refused".into());
+        assert_eq!(
+            message(&review).as_deref(),
+            Some("Couldn’t load reviews from Collie HQ.")
+        );
+
+        review.feed_error = None;
+        review.feed_received = true;
+        assert_eq!(
+            message(&review).as_deref(),
+            Some("Add repositories to review.json on the Collie HQ host.")
+        );
+
+        review.filter = Filter::Agents;
+        assert_eq!(message(&review).as_deref(), Some("No agent reviews yet."));
+
+        review.feed.refreshing = true;
+        assert_eq!(message(&review), None);
+        review.feed.refreshing = false;
+        assert_eq!(message(&review).as_deref(), Some("No agent reviews yet."));
+    }
 
     #[test]
     fn keyboard_and_rendering_share_the_queue_until_its_data_or_filter_changes() {

@@ -343,6 +343,7 @@ pub struct ReviewState {
     pub worker: Option<Worker>,
     pub open: bool,
     feed: Feed,
+    feed_received: bool,
     feed_interval: Option<Duration>,
     feed_version: u64,
     queue_cache: queue::QueueCache,
@@ -477,6 +478,7 @@ impl Default for ReviewState {
             worker: None,
             open: false,
             feed: Feed::default(),
+            feed_received: false,
             feed_interval: None,
             feed_version: 0,
             queue_cache: queue::QueueCache::default(),
@@ -3262,6 +3264,7 @@ impl State {
             self.review.feed_version = self.review.feed_version.wrapping_add(1);
         }
         self.review.feed = feed;
+        self.review.feed_received = true;
         if let Some(cursor) = cursor {
             cursor.restore(self, tx);
         }
