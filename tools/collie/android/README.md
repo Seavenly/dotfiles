@@ -291,6 +291,10 @@ the latest report request runs after startup, closing the Browser cancels
 pending navigation, and the page timer starts with navigation. It also
 checks the retry after a startup failure. The packaging script verifies the
 checksums of its pinned AndroidX archives.
+On the API 34 emulator with WebView 113, the signed x86_64 build opened the
+report intent and HQ logged a successful document response from the app.
+The emulator showed a black frame while the report was open, so visual
+rendering, following the patch link, and returning with Back remain pending.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
