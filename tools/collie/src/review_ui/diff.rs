@@ -1668,6 +1668,9 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     match &event.key {
         Key::Escape if s.review.thread_preview.is_some() => thread_marks::close(s, tx),
         Key::Escape if s.review.local_comments.open => local_comments::close(s, tx),
+        Key::Escape if crate::system_back::is_back(event) && s.close_visible_patch_search(tx) => {
+            return true;
+        }
         Key::Escape if s.review.hunk_focus.is_some() => {
             if first_patch_press(tx) {
                 s.review.toggle_hunk_focus(tx);
@@ -1798,7 +1801,7 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(super) fn view(s: &State, diff: &Diff) -> El {
+pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool) -> El {
     let r = &s.review;
     let Some(file) = r.file() else {
         if r.pending {
@@ -2071,7 +2074,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
     }
     let mut surface = col().grow(1.0).min_h(0.0).w_full();
     if r.finder.open {
-        surface = surface.child(find::search_panel(r)).child(divider());
+        surface = surface.child(find::search_panel(r, touch_controls)).child(divider());
     }
     surface
         .padding(1.0)

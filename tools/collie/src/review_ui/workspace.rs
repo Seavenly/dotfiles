@@ -7,7 +7,13 @@ use crate::{
     ui::{color, divider},
 };
 
-pub(super) fn view(s: &State, key: Option<&str>, local: bool, linked: bool) -> El {
+pub(super) fn view(
+    s: &State,
+    key: Option<&str>,
+    local: bool,
+    linked: bool,
+    touch_controls: bool,
+) -> El {
     let r = &s.review;
     let body = col().grow(1.0).min_h(0.0).min_w(0.0);
     #[cfg(collie_webview)]
@@ -21,7 +27,7 @@ pub(super) fn view(s: &State, key: Option<&str>, local: bool, linked: bool) -> E
     }
     match &r.detail {
         Detail::Overview => body.child(overview_panes(s, key, local, linked)),
-        Detail::Diff(diff) => patch_panes(s, body, diff::view(s, diff), linked),
+        Detail::Diff(diff) => patch_panes(s, body, diff::view(s, diff, touch_controls), linked),
         Detail::Tuicr(target) => {
             let review = tuicr::pane(s, target);
             if linked {

@@ -1414,6 +1414,43 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                 ensure!(crate::proof::focused(rt, "diff-file-query"));
                 system_back(rt);
                 ensure!(rt.find("diff-file-picker-dialog").is_none() && rt.state.review.is_local_diff());
+                rt.set_viewport((320.0, 680.0), 1.0);
+                step(rt);
+                tap_patch_option(rt, "diff-find")?;
+                rt.ime(rune::Ime::Commit("modified".into()));
+                rt.key(Key::Enter.into());
+                wait(rt, |s| highlighted(s, 51))?;
+                screenshot(rt, &dir.join("phone-working-copy-find.png"))?;
+                let search_controls = [
+                    super::diff::FIND,
+                    "diff-find-scope",
+                    "diff-find-previous",
+                    "diff-find-next",
+                ];
+                crate::proof::visible_controls(rt, &search_controls)?;
+                let targets = search_controls.map(|key| rt.presented(key).map(|(bounds, _)| bounds));
+                rt.update(|_, tx| tx.focus(super::diff::SCROLL, false));
+                step(rt);
+                ensure!(crate::proof::focused(rt, super::diff::SCROLL));
+                system_back(rt);
+                ensure!(
+                    rt.find(super::diff::FIND).is_none()
+                        && rt.state.compact_review_pane == super::CompactPane::Detail
+                        && highlighted(&rt.state, 51),
+                    "Android Back should close the patch search and keep the highlighted line when focus moved to the diff"
+                );
+                for (key, bounds) in search_controls.into_iter().zip(targets) {
+                    let bounds = bounds.with_context(|| format!("Missing patch search control {key}"))?;
+                    ensure!(
+                        bounds[2] >= 44.0 && bounds[3] >= 44.0,
+                        "{key} needs a full touch target: {bounds:?}"
+                    );
+                }
+                tap_patch_option(rt, "diff-find")?;
+                rt.update(|_, tx| tx.blur());
+                step(rt);
+                system_back(rt);
+                ensure!(rt.find(super::diff::FIND).is_none() && highlighted(&rt.state, 51));
             }
         }
         if draft {

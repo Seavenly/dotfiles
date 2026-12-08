@@ -1815,6 +1815,9 @@ impl State {
         {
             return true;
         }
+        if self.close_visible_patch_search(tx) {
+            return true;
+        }
         if self.compact_layout
             && self.compact_review_pane == CompactPane::Agent
             && self.review.selection.is_some()
@@ -1848,6 +1851,21 @@ impl State {
             return true;
         }
         false
+    }
+
+    fn close_visible_patch_search(&mut self, tx: &mut Tx) -> bool {
+        if !self.review.finder.open
+            || !matches!(self.review.detail, Detail::Diff(_))
+            || (self.compact_layout && self.compact_review_pane != CompactPane::Detail)
+        {
+            return false;
+        }
+        #[cfg(collie_webview)]
+        if self.html.in_review() {
+            return false;
+        }
+        self.review.close_find(tx, true);
+        true
     }
 
     pub(super) fn hide_review(&mut self, tx: &mut Tx) {
@@ -3749,6 +3767,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool) -> El {
             None,
             false,
             !touch_layout && r.show_agent && s.review_companion().is_some(),
+            touch_controls,
         );
     }
     let has_companion = !s.review_companions().is_empty();
@@ -4080,7 +4099,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool) -> El {
                 .wrap(),
         );
     }
-    let body = workspace::view(s, key, local.is_some(), linked);
+    let body = workspace::view(s, key, local.is_some(), linked, touch_controls);
     col()
         .key("review-detail")
         .grow(1.0)

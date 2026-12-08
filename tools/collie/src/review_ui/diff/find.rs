@@ -400,7 +400,7 @@ impl ReviewState {
     }
 }
 
-pub(super) fn search_panel(r: &ReviewState) -> El {
+pub(super) fn search_panel(r: &ReviewState, touch: bool) -> El {
     let focused = r.hunk_focus.is_some();
     let linked = r.scoped_report_files().is_some();
     let files = if linked {
@@ -423,6 +423,7 @@ pub(super) fn search_panel(r: &ReviewState) -> El {
         "Find in this file"
     };
     let status = r.finder.status(r);
+    let button_height = if touch { 44.0 } else { 28.0 };
     row()
         .w_full()
         .items_center()
@@ -433,6 +434,7 @@ pub(super) fn search_panel(r: &ReviewState) -> El {
         .child(
             form_field(&r.finder.edit)
                 .key(FIND)
+                .h(if touch { 44.0 } else { 34.0 })
                 .label(scope)
                 .placeholder(scope, color(theme::MUTED))
                 .grow(1.0)
@@ -467,25 +469,31 @@ pub(super) fn search_panel(r: &ReviewState) -> El {
                 }),
         )
         .children((!focused).then(|| {
-            let (current, other) = if r.finder.all_files {
-                (files, "This file")
+            let (current, other, short) = if r.finder.all_files {
+                (files, "This file", if linked { "Linked" } else { "All" })
             } else {
-                ("This file", files)
+                ("This file", files, "File")
             };
-            chrome_button("diff-find-scope", current, r.finder.all_files, |s, tx| {
+            let title = if touch { short } else { current };
+            let button = chrome_button("diff-find-scope", title, r.finder.all_files, |s, tx| {
                 s.review.switch_search_scope(tx)
             })
             .label(format!("Search scope. {current}"))
             .help(format!("Switch search scope to {other}"))
             .checked(r.finder.all_files)
-            .press_on_return()
+            .press_on_return();
+            if touch {
+                button.h(button_height).min_w(44.0).px(6.0)
+            } else {
+                button
+            }
         }))
         .child(
             label(&status)
                 .key("diff-find-status")
                 .role("status")
                 .font(font(11.5, 500.0))
-                .w(72.0)
+                .w(if touch { 64.0 } else { 72.0 })
                 .help(format!(
                     "{status} · Return searches or visits the next match"
                 ))
@@ -494,8 +502,8 @@ pub(super) fn search_panel(r: &ReviewState) -> El {
         .child(
             row()
                 .gap(3.0)
-                .child(match_button(true))
-                .child(match_button(false)),
+                .child(match_button(true, button_height))
+                .child(match_button(false, button_height)),
         )
 }
 
@@ -518,7 +526,7 @@ pub(super) fn repeat_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn match_button(previous: bool) -> El {
+fn match_button(previous: bool, size: f32) -> El {
     let (key, glyph, name, shortcut) = if previous {
         ("diff-find-previous", "↑", "Previous match", "Shift-Return")
     } else {
@@ -527,7 +535,7 @@ fn match_button(previous: bool) -> El {
     chrome_button(key, glyph, false, move |s, tx| {
         s.review.find_in_diff(previous, tx)
     })
-    .w(28.0)
+    .size(size, size)
     .px(0.0)
     .label(name)
     .help(name)
