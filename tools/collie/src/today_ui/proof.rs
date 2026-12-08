@@ -947,6 +947,10 @@ fn prove_triage_height(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Shrinking Today for the keyboard should keep focus on the same triage action"
     );
     crate::proof::visible_controls(rt, &[&focus, "compact-today-triage", "compact-today-terminal"])?;
+    let ([_, toast_top, _, toast_height], _) = rt.presented("today-decision-toast")
+        .context("Undo toast in landscape")?;
+    ensure!(toast_top + toast_height <= 180.5, "The Undo toast is behind the keyboard");
+    crate::proof::visible_controls(rt, &["today-toast-undo", "today-toast-dismiss"])?;
     screenshot(rt, &dir.join("today-landscape-triage-above-keyboard.png"))?;
     rt.set_keyboard_inset(0.0);
     rt.set_viewport((1360.0, 840.0), 1.0);

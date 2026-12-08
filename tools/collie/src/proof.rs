@@ -1324,11 +1324,61 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "toast-dismiss/compact-alert",
         ],
     )?;
+    rt.set_viewport((840.0, 680.0), 1.0);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [410.0, 0.0, 20.0, 680.0],
+        rune::DisplayFeatureOrientation::Vertical,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    rt.set_keyboard_inset(250.0);
+    capture(rt, &dir.join("command-fold-alert-keyboard.png"))?;
+    let ([x, y, width, height], _) = rt
+        .presented("notification-toasts")
+        .context("Folded notification stack")?;
+    let ([_, composer_y, _, _], _) = rt
+        .presented("compact-composer")
+        .context("Composer above the folded keyboard")?;
+    ensure!(
+        x >= 0.0 && x + width <= 410.5 && y >= 0.0 && y + height <= composer_y + 0.5,
+        "Notifications cross the hinge or cover the composer: stack [{x}, {y}, {width}, {height}], composer at {composer_y}"
+    );
+    visible_controls(rt, &["toast-open/compact-alert", "toast-dismiss/compact-alert"])?;
+    rt.set_display_features([]);
+    rt.set_viewport((680.0, 360.0), 1.0);
+    rt.set_keyboard_inset(180.0);
     rt.update(|s, _| {
-        s.toast_ids.retain(|id| id != toast_id);
+        let template = s.attention.notifications[0].clone();
+        for index in 1..=3 {
+            let id = format!("landscape-alert/{index}");
+            s.attention.notifications.push(collie::hq::Notification {
+                id: id.clone(),
+                ..template.clone()
+            });
+            s.toast_ids.push(id);
+        }
+    });
+    step(rt);
+    let ([_, y, _, height], _) = rt
+        .presented("notification-toasts")
+        .context("Landscape notification stack")?;
+    let ([_, _, _, header_height], _) = rt.presented("app-header").context("Landscape header")?;
+    let ([_, composer_y, _, _], _) = rt
+        .presented("compact-composer")
+        .context("Landscape composer")?;
+    ensure!(
+        y + 0.5 >= header_height && y + height <= composer_y + 0.5,
+        "A long notification stack should fit between navigation and the landscape composer"
+    );
+    rt.update(|_, tx| tx.scroll_to_bottom("notification-toasts"));
+    step(rt);
+    visible_controls(rt, &["toast-dismiss/landscape-alert/3"])?;
+    capture(rt, &dir.join("command-landscape-alert-stack.png"))?;
+    rt.set_keyboard_inset(0.0);
+    rt.update(|s, _| {
+        s.toast_ids.retain(|id| id != toast_id && !id.starts_with("landscape-alert/"));
         s.attention
             .notifications
-            .retain(|event| event.id != toast_id);
+            .retain(|event| event.id != toast_id && !event.id.starts_with("landscape-alert/"));
     });
     rt.set_viewport((1360.0, 800.0), 1.0);
     step(rt);

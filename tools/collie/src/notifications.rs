@@ -4,7 +4,7 @@ use crate::{
     ui::{chrome_button, color, dot, font, label},
 };
 use collie::hq::Notification;
-use rune::{Color, El, Key, LineCap, Path, Shape, Tx, canvas, col, el, row, text};
+use rune::{Color, Cx, El, Key, LineCap, Path, Shape, ScrollSpec, Tx, canvas, col, el, row, text};
 
 #[cfg(all(target_os = "android", collie_webview))]
 pub(crate) mod android;
@@ -243,7 +243,12 @@ fn toast(s: &State, event: &Notification) -> El {
         )
 }
 
-pub(super) fn toasts(s: &State, width: f32) -> Option<El> {
+pub(super) fn toasts(
+    s: &State,
+    cx: &Cx<State>,
+    (width, height): (f32, f32),
+    [_, right, bottom, _]: [f32; 4],
+) -> Option<El> {
     let today = crate::today_ui::undo_toast(s);
     if (s.toast_ids.is_empty()
         && !s.archive_undo.as_ref().is_some_and(ArchiveUndo::available)
@@ -259,11 +264,29 @@ pub(super) fn toasts(s: &State, width: f32) -> Option<El> {
         return None;
     }
     let margin = if width < 370.0 { 12.0 } else { 22.0 };
+    let vertical_margin = if height <= 260.0 { 8.0 } else { margin };
+    let header_height = cx.layout_with("app-header", |rect| rect[3]).unwrap_or(0.0);
+    let composer_height = if cx.keyboard_inset() > 0.0 {
+        composer_height(cx)
+    } else {
+        0.0
+    };
+    let stack_height = height - header_height - composer_height - 2.0 * vertical_margin;
+    if stack_height <= 0.0 {
+        return None;
+    }
     let mut stack = col()
         .key("notification-toasts")
         .w((width - 2.0 * margin).clamp(0.0, 326.0))
+        .max_h(stack_height)
         .gap(8.0)
-        .pin(None, None, Some(margin), Some(margin));
+        .pin(
+            None,
+            None,
+            Some(right + margin),
+            Some(bottom + composer_height + vertical_margin),
+        )
+        .scroll(ScrollSpec { stick_bottom: false });
     if !s.toast_ids.is_empty() {
         stack = stack.child(
             row().w_full().justify_end().child(
@@ -291,6 +314,19 @@ pub(super) fn toasts(s: &State, width: f32) -> Option<El> {
         stack = stack.child(toast(s, event));
     }
     Some(stack)
+}
+
+fn composer_height(cx: &Cx<State>) -> f32 {
+    if let Some([_, top, _, height]) = cx.layout_with("compact-composer", |rect| rect) {
+        // In portrait the key panel sits above the composer. In short landscape
+        // it sits beside it, so both rows can share the same bottom clearance.
+        let keys_top = cx
+            .layout_with("compact-special-keys", |rect| rect[1])
+            .unwrap_or(top);
+        return height + (top - keys_top).max(0.0);
+    }
+    cx.layout_with("review-tuicr-composer", |rect| rect[3])
+        .unwrap_or(0.0)
 }
 
 #[cfg(test)]

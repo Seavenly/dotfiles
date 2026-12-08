@@ -971,7 +971,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 tx.wake_after(Duration::ZERO);
             }
         })
-        .children(crate::notifications::toasts(s, width))
+        .children(crate::notifications::toasts(s, cx, size, insets))
         .children(crate::notifications::center(s, content_bounds))
         .children(
             crate::command_ui::split::layers::restoring(s)
