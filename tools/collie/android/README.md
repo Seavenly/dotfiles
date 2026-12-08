@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.128 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.129 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`6180a7ddd17b0bee38ce2999585278222ad98df3b83de332a2d6d6d47ac4b1f9`.
+`ee12bba245af65615b29cc1e977dd5a6e79a6c65f20fa5007365fe52053a8dcc`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -432,6 +432,13 @@ offset still applies at the original width. Headless Chromium and the JVM
 adapter fixtures passed. The task launcher also keeps its focused field
 and actions visible with the landscape keyboard open. The responsive
 renderer and 105 shared Rust tests passed.
+
+Version 0.2.129 shows Claude's unread reply as soon as HQ closes the matching
+question, even while Rex's catalog still shows the older status. The
+two-provider fixture passed through an HQ restart and kept Codex's separate
+approval pending. The repository picker provides full touch targets and
+keeps the search field focused above the keyboard. The 323-repository
+fixture passed with a hinge and a short viewport.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
