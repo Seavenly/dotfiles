@@ -10466,10 +10466,43 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             .context("Hold a line to ask its agent")?;
         step(rt);
         ensure!(rt.find("review-draft-input").is_some());
+        rt.set_keyboard_inset(500.0);
+        step(rt);
+        let ([x, y, width, height], _) = rt
+            .presented("review-draft-dialog")
+            .context("Phone comment editor")?;
+        ensure!(
+            x >= 0.0 && y >= 0.0 && x + width <= 390.5 && y + height <= 300.5,
+            "The comment editor must fit above the keyboard, got [{x}, {y}, {width}, {height}]"
+        );
+        crate::proof::visible_controls(rt, &[
+            "review-draft-input",
+            "review-draft-source",
+            "review-draft-recipient",
+            "review-question-prepare",
+        ])?;
         let question = "Can you explain this line?";
-        rt.paste(question);
+        rt.ime(rune::Ime::Commit(question.into()));
+        step(rt);
         screenshot(rt, &dir.join("review-phone-line-question.png"))?;
-        tap(rt, "review-question-prepare")?;
+        rt.set_viewport((740.0, 800.0), 1.0);
+        rt.set_display_features([rune::DisplayFeature::hinge(
+            [300.0, 0.0, 20.0, 800.0],
+            rune::DisplayFeatureOrientation::Vertical,
+            rune::DisplayFeatureState::Flat,
+        )]);
+        step(rt);
+        let ([x, y, width, height], _) = rt
+            .presented("review-draft-dialog")
+            .context("Folded comment editor")?;
+        ensure!(
+            x >= 320.0 && y >= 0.0 && x + width <= 740.5 && y + height <= 300.5,
+            "The comment editor must stay on one side of the hinge above the keyboard"
+        );
+        screenshot(rt, &dir.join("review-folded-line-question.png"))?;
+        let (x, y) = rt.find("review-question-prepare").context("Touch Paste to agent above the keyboard")?;
+        rt.touch(11, rune::TouchPhase::Started, x, y, 0.8);
+        rt.touch(11, rune::TouchPhase::Ended, x, y, 0.85);
         let prepared = wait(rt, |s| {
             crate::command_ui::navigation::review_handoff_pending(s)
         });
@@ -10477,6 +10510,10 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             screenshot(rt, &dir.join("review-phone-question-handoff-failed.png"))?;
             return Err(error).context("Wait for Rex to acknowledge the phone review paste");
         }
+        rt.set_display_features([]);
+        rt.set_keyboard_inset(0.0);
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
         ensure!(
             rt.state.compact_review_pane == super::CompactPane::Agent
                 && rt.state.review_agent_route() == Some(&route)

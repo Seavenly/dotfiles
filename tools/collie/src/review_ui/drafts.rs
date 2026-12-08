@@ -15,7 +15,7 @@ use crate::{
     State,
     command_ui::CommandView,
     theme,
-    ui::{chrome_button, color, divider, font, label, primary_button},
+    ui::{chrome_button, color, divider, font, form_overlay, label, primary_button},
 };
 
 use super::{Detail, agent, diff};
@@ -2132,34 +2132,37 @@ fn kind_picker(current: Kind) -> El {
 
 /// Where a comment over a report in Command sits: below the quoted text when there is room,
 /// otherwise above it. `left`, then `top` or `bottom`, the width and the height it may take.
-fn near_quote(
-    area: [f32; 4],
+#[derive(Debug, PartialEq)]
+struct QuotePosition {
+    left: f32,
+    top: Option<f32>,
+    bottom: Option<f32>,
     width: f32,
-    height: f32,
-) -> (f32, Option<f32>, Option<f32>, f32, f32) {
+    room: f32,
+}
+
+fn near_quote(
+    [x, y, quote_width, quote_height]: [f32; 4],
+    [window_left, window_top, width, height]: [f32; 4],
+) -> Option<QuotePosition> {
     const GAP: f32 = 10.0;
     const MARGIN: f32 = 12.0;
-    let dialog = (width - 2.0 * MARGIN).clamp(0.0, 520.0);
-    let left = area[0].clamp(MARGIN, (width - dialog - MARGIN).max(MARGIN));
-    let below = height - (area[1] + area[3]) - GAP - MARGIN;
-    let above = area[1] - GAP - MARGIN;
-    if below >= 240.0 || below >= above {
-        (
-            left,
-            Some(area[1] + area[3] + GAP),
-            None,
-            dialog,
-            below.max(0.0),
-        )
-    } else {
-        (
-            left,
-            None,
-            Some(height - area[1] + GAP),
-            dialog,
-            above.max(0.0),
-        )
+    const MIN_ROOM: f32 = 180.0;
+    let x = x - window_left;
+    let y = y - window_top;
+    if x >= width || x + quote_width <= 0.0 || y < 0.0 || y + quote_height > height {
+        return None;
     }
+    let dialog = (width - 2.0 * MARGIN).clamp(0.0, 520.0);
+    let left = x.clamp(MARGIN, (width - dialog - MARGIN).max(MARGIN));
+    let below = height - (y + quote_height) - GAP - MARGIN;
+    let above = y - GAP - MARGIN;
+    let (top, bottom, room) = if below >= 240.0 || below >= above {
+        (Some(y + quote_height + GAP), None, below)
+    } else {
+        (None, Some(height - y + GAP), above)
+    };
+    (room >= MIN_ROOM).then_some(QuotePosition { left, top, bottom, width: dialog, room })
 }
 
 fn in_place(s: &State, panel: &Panel) -> Option<Option<[f32; 4]>> {
@@ -2299,9 +2302,10 @@ fn draft_input(value: &TextEdit, preparing: bool, placeholder: &str, rows: (usiz
     .radius(5.0)
 }
 
-pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
     let panel = s.review.draft_panel.as_ref()?;
     let in_place = in_place(s, panel);
+    let quote_position = in_place.flatten().and_then(|area| near_quote(area, bounds));
     if !panel.library && in_place.is_none() && (!s.review.open || s.review.draft_scope().is_none())
     {
         return None;
@@ -2393,7 +2397,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 return None;
             }
             if in_place.is_some() {
-                compact_editor(s, editor, in_place == Some(None), preparing, height)
+                compact_editor(s, editor, quote_position.is_none(), preparing, height)
             } else {
                 let recipient = question
                     .as_ref()
@@ -2536,40 +2540,24 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
             })
             .child(content)
     };
-    let overlay = el()
-        .key("review-draft-overlay")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+    let overlay = form_overlay("review-draft-overlay", bounds)
+        .fill(Color::BLACK.alpha(if in_place.is_some() { 0.2 } else { 0.56 }));
     let dialog = col().key("review-draft-dialog");
     // Over a report, the page stays in view around the comment, which sits by its quote.
-    let (overlay, dialog) = match in_place {
-        Some(Some(area)) => {
-            let (left, top, bottom, width, room) = near_quote(area, width, height);
-            (
-                overlay.fill(Color::BLACK.alpha(0.2)),
-                dialog
-                    .pin(Some(left), top, None, bottom)
-                    .w(width)
-                    .max_h(room),
-            )
-        }
-        Some(None) => (
-            overlay.fill(Color::BLACK.alpha(0.2)).padding(12.0).center(),
+    let (overlay, dialog) = if let Some(position) = quote_position {
+        (
+            overlay,
             dialog
-                .w_full()
-                .max_w(if matches!(panel.page, Page::Editor(_)) {
-                    520.0
-                } else {
-                    600.0
-                })
-                .max_h((height - 24.0).max(0.0)),
-        ),
-        None => (
-            overlay
-                .fill(Color::BLACK.alpha(0.56))
-                .padding(12.0)
-                .center(),
-            dialog.w_full().max_w(600.0).max_h((height - 24.0).max(0.0)),
-        ),
+                .pin(Some(position.left), position.top, None, position.bottom)
+                .w(position.width)
+                .max_h(position.room),
+        )
+    } else {
+        let max_width = if compact { 520.0 } else { 600.0 };
+        (
+            overlay.padding(12.0),
+            dialog.w_full().max_w(max_width).max_h((height - 24.0).max(0.0)),
+        )
     };
     Some(
         overlay.child(
@@ -2634,7 +2622,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                         .w_full()
                         .px(10.0)
                         .pb(10.0)
-                        .child(actions.w_full().min_w(0.0))
+                        .child(actions.w_full().min_w(0.0).flex_wrap().justify_end())
                 } else {
                     col()
                         .w_full()
@@ -2648,17 +2636,32 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
 }
 #[cfg(test)]
 mod tests {
-    use super::{Kind, Note, Notes, near_quote, terminal_prompt};
+    use super::{Kind, Note, Notes, QuotePosition, near_quote, terminal_prompt};
 
     #[test]
     fn a_comment_opens_below_its_quote_or_above_it_near_the_bottom() {
-        let below = near_quote([300.0, 200.0, 240.0, 18.0], 1360.0, 840.0);
-        assert_eq!(below, (300.0, Some(228.0), None, 520.0, 600.0));
-        let above = near_quote([300.0, 700.0, 240.0, 18.0], 1360.0, 840.0);
-        assert_eq!(above, (300.0, None, Some(150.0), 520.0, 678.0));
+        let bounds = [0.0, 0.0, 1360.0, 840.0];
+        let below = near_quote([300.0, 200.0, 240.0, 18.0], bounds);
+        assert_eq!(below, Some(QuotePosition {
+            left: 300.0, top: Some(228.0), bottom: None, width: 520.0, room: 600.0,
+        }));
+        let above = near_quote([300.0, 700.0, 240.0, 18.0], bounds);
+        assert_eq!(above, Some(QuotePosition {
+            left: 300.0, top: None, bottom: Some(150.0), width: 520.0, room: 678.0,
+        }));
         // Near the right edge the comment stays in the window.
-        let edge = near_quote([1300.0, 200.0, 40.0, 18.0], 1360.0, 840.0);
-        assert_eq!(edge.0, 1360.0 - 520.0 - 12.0);
+        let edge = near_quote([1300.0, 200.0, 40.0, 18.0], bounds).unwrap();
+        assert_eq!(edge.left, 1360.0 - 520.0 - 12.0);
+    }
+
+    #[test]
+    fn a_comment_anchors_in_its_fold_region_or_centers_when_the_keyboard_covers_the_quote() {
+        let bounds = [320.0, 20.0, 420.0, 280.0];
+        let position = near_quote([350.0, 45.0, 140.0, 18.0], bounds).unwrap();
+        assert_eq!((position.left, position.top), (12.0, Some(53.0)));
+        assert!(near_quote([50.0, 45.0, 140.0, 18.0], bounds).is_none());
+        assert!(near_quote([350.0, 280.0, 140.0, 40.0], bounds).is_none());
+        assert!(near_quote([350.0, 146.0, 140.0, 18.0], bounds).is_none());
     }
 
     #[test]
