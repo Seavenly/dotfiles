@@ -231,6 +231,7 @@ pub(super) fn pane(s: &State, target: &Target) -> El {
         bar,
         content.child(terminal).children(touch_controls),
         false,
+        false,
     )
 }
 

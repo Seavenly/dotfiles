@@ -145,7 +145,32 @@ fn focus_choices(s: &State, tx: &mut Tx) {
     }
 }
 
-fn choices(candidates: &[Companion<'_>], current: Option<Companion<'_>>) -> El {
+fn dismiss_choices(s: &mut State, tx: &mut Tx) {
+    s.review.show_agent_picker = false;
+    if !tx.focus_within("compact-composer") {
+        s.focus_review_agent(tx);
+    }
+}
+
+pub(crate) fn picker_back(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if !crate::system_back::is_back(event)
+        || !s.review.open
+        || !s.review.show_agent
+        || !s.review.show_agent_picker
+        || (s.compact_layout && s.compact_review_pane != super::CompactPane::Agent)
+        || s.compact_drawer.is_some()
+        || crate::command_ui::workspace_overlay_open(s)
+        || super::drafts::open(s)
+        || super::files::open(s)
+        || s.review_companion().is_none()
+    {
+        return false;
+    }
+    dismiss_choices(s, tx);
+    true
+}
+
+fn choices(candidates: &[Companion<'_>], current: Option<Companion<'_>>, touch: bool) -> El {
     col()
         .key("review-agent-choices")
         .role("listbox")
@@ -162,8 +187,7 @@ fn choices(candidates: &[Companion<'_>], current: Option<Companion<'_>>) -> El {
         })
         .on_key(|s: &mut State, key, tx| {
             if key.key == Key::Escape && s.review.show_agent_picker {
-                s.review.show_agent_picker = false;
-                s.focus_review_agent(tx);
+                dismiss_choices(s, tx);
                 true
             } else {
                 false
@@ -181,7 +205,7 @@ fn choices(candidates: &[Companion<'_>], current: Option<Companion<'_>>) -> El {
             .focus_selected(active)
             .focus_ring(1.0, -1.0, color(theme::LINK))
             .w_full()
-            .h(26.0)
+            .h(if touch { 44.0 } else { 26.0 })
             .justify_start()
             .help(title)
         }))
@@ -191,6 +215,7 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
     let touch_entry = compact || cfg!(target_os = "android");
     let candidates = s.review_companions();
     if let Some(agent) = s.review_companion() {
+        let action_height = if touch_entry { 44.0 } else { 27.0 };
         let native_patch = matches!(s.review.detail, Detail::Diff(_));
         let compact = short_landscape || (s.review.compact_patch && native_patch);
         let narrow_header = matches!(
@@ -212,18 +237,18 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
         let title = if candidates.len() > 1 {
             let open = s.review.show_agent_picker;
             chrome_button("review-switch-agent", caption, open, |s, tx| {
-                s.review.show_agent_picker = !s.review.show_agent_picker;
                 if s.review.show_agent_picker {
-                    focus_choices(s, tx);
+                    dismiss_choices(s, tx);
                 } else {
-                    s.focus_review_agent(tx);
+                    s.review.show_agent_picker = true;
+                    focus_choices(s, tx);
                 }
             })
             .press_on_return()
             .expanded(open)
             .label(format!("Switch linked agent. Current agent is {title}"))
             .help(format!("{title} · Switch linked agent"))
-            .h(26.0)
+            .h(if touch_entry { action_height } else { 26.0 })
             .px(4.0)
             .gap(4.0)
             .justify_start()
@@ -244,7 +269,8 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
             .child(if short_landscape {
                 title.max_w(165.0)
             } else {
-                title.w(0.0).grow(1.0).min_w(0.0)
+                let min_width = if touch_entry && candidates.len() > 1 { 44.0 } else { 0.0 };
+                title.w(0.0).grow(1.0).min_w(min_width)
             })
             .children(short_landscape.then(|| super::compact_agent_context(s)).flatten());
         let target = agent.target().clone();
@@ -260,11 +286,11 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
             s.open_terminal(&target, tx);
         })
         .press_on_return()
-        .h(27.0)
+        .h(action_height)
         .label("Open linked agent in Command")
         .help("Open this agent in Command");
         let open = if compact_command {
-            open.w(25.0).px(0.0)
+            open.w(if touch_entry { 44.0 } else { 25.0 }).px(0.0)
         } else {
             open
         };
@@ -273,7 +299,7 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
             .items_center()
             .children(handoff)
             .children(if native_patch {
-                questions::toggle(s, narrow_header)
+                questions::toggle(s, narrow_header, touch_entry)
             } else {
                 None
             })
@@ -296,7 +322,7 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
             }))
             .children(
                 (candidates.len() > 1 && s.review.show_agent_picker)
-                    .then(|| choices(&candidates, Some(agent))),
+                    .then(|| choices(&candidates, Some(agent), touch_entry)),
             )
             .children(
                 s.snapshot
@@ -316,6 +342,7 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
             actions,
             content,
             compact,
+            touch_entry,
         )
         .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
             let size = HeaderWidth::for_width(width);
@@ -340,7 +367,7 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
             .padding(14.0)
             .gap(7.0)
             .child(subhead("Choose a linked agent"))
-            .child(choices(&candidates, None))
+            .child(choices(&candidates, None, touch_entry))
     }
 }
 

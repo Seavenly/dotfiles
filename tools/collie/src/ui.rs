@@ -941,6 +941,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         // Workspace controls can take these keys before the focused surface.
         .on_key_preview(|s: &mut State, event, tx| {
             crate::review_ui::patch_toolbar::android_back(s, event, tx)
+                || crate::review_ui::agent_picker_back(s, event, tx)
                 || crate::command_ui::leader::preview(s, event, tx)
         })
         .on_layout_tx(crate::command_ui::pane_sizes::layout)

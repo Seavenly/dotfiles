@@ -15156,6 +15156,38 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         let claude_draft = "Draft for the Claude review";
         enter(rt, claude_draft)?;
         ensure!(draft(&rt.state, &claude.target).as_deref() == Some(claude_draft));
+        tap(rt, "review-switch-agent")?;
+        screenshot(rt, &dir.join("review-phone-linked-agents.png"))?;
+        let controls = [
+            "review-switch-agent",
+            "review-open-agent",
+            claude_key.as_str(),
+            codex_key.as_str(),
+        ];
+        crate::proof::visible_controls(rt, &controls)?;
+        let outcomes = controls.map(|key| rt.presented(key).map(|(bounds, _)| bounds));
+        rt.update(|_, tx| tx.focus_when_shown("compact-terminal-input", false));
+        step(rt);
+        ensure!(focused(rt, "compact-terminal-input") && rt.find("review-agent-choices").is_some());
+        crate::system_back::dispatching(true);
+        rt.key(Key::Escape.into());
+        step(rt);
+        crate::system_back::dispatching(false);
+        ensure!(
+            rt.state.compact_review_pane == super::CompactPane::Agent
+                && rt.find("review-agent-choices").is_none()
+                && focused(rt, "compact-terminal-input")
+                && rt.state.review_agent_route().is_some_and(|route| route.target == claude.target)
+                && draft(&rt.state, &claude.target).as_deref() == Some(claude_draft),
+            "Android Back should dismiss the linked-agent picker and keep the active terminal and draft"
+        );
+        for (key, bounds) in controls.into_iter().zip(outcomes) {
+            let bounds = bounds.with_context(|| format!("Missing linked-agent action {key}"))?;
+            ensure!(
+                bounds[2] >= 44.0 && bounds[3] >= 44.0,
+                "{key} needs a full touch target: {bounds:?}"
+            );
+        }
         rt.set_viewport((680.0, 360.0), 1.0);
         rt.set_keyboard_inset(180.0);
         step(rt);

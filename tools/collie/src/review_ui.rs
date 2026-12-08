@@ -14,6 +14,7 @@ pub(crate) mod detail_tools;
 mod diff;
 pub(crate) mod drafts;
 pub(crate) use diff::focus_find;
+pub(crate) use agent::picker_back as agent_picker_back;
 pub(crate) mod files;
 mod focus;
 mod labels;
@@ -3686,11 +3687,13 @@ fn preview_card(
     actions: El,
     content: El,
     compact: bool,
+    touch: bool,
 ) -> El {
+    let height = if touch { 44.0 } else if compact { 30.0 } else { 37.0 };
     let bar = row()
         .w_full()
         .min_w(0.0)
-        .h(if compact { 30.0 } else { 37.0 })
+        .h(height)
         .px(if compact { 7.0 } else { 12.0 })
         .gap(if compact { 5.0 } else { 8.0 })
         .items_center()

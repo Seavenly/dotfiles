@@ -33,6 +33,7 @@ pub(crate) fn navigate(s: &mut crate::State, event: &KeyEvent, tx: &mut rune::Tx
         return false;
     }
     if crate::review_ui::patch_toolbar::android_back(s, event, tx)
+        || crate::review_ui::agent_picker_back(s, event, tx)
         || (s.review.open && s.back_in_review(tx))
     {
         return true;

@@ -64,7 +64,7 @@ pub(crate) fn sync_focus(s: &mut State, tx: &mut Tx) {
     tx.focus_when_shown(fallback, tx.focus_visible());
 }
 
-pub(super) fn toggle(s: &State, compact: bool) -> Option<El> {
+pub(super) fn toggle(s: &State, compact: bool, touch: bool) -> Option<El> {
     let count = for_companion(s).count();
     if count == 0 {
         return None;
@@ -87,7 +87,8 @@ pub(super) fn toggle(s: &State, compact: bool) -> Option<El> {
             s.toggle_review_questions(tx);
         })
         .press_on_return()
-        .h(27.0)
+        .h(if touch { 44.0 } else { 27.0 })
+        .min_w(if touch { 44.0 } else { 0.0 })
         .label(&description)
         .help(help)
         .shortcut_hint("q in diff")
