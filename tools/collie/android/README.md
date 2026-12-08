@@ -124,9 +124,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.99 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.100 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`51304ab0c76415f1fa38d759bd67ce0e18cf80d1d4093c722d43974eb9e61e76`.
+`e688e3440a9b9218fe52e2bfc0c7ee5b1c8286a56e744922b72eb45d6281e8d9`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -225,6 +225,11 @@ Version 0.2.99 passed the Rune Find controls check for touch targets, focus,
 and hardware-key behavior with a simulated WebView. The report-link and
 compact Review fixtures passed, including the complete file and hunk rows
 above the keyboard. The signed ARM64 package checks passed.
+
+Version 0.2.100 passed 101 shared Rust tests, including endpoint-scoped Review
+records and unconfirmed composer sends. Rex fixtures checked terminal input,
+draft persistence, and opening an alert after a simulated reconnect. The
+packaging script verified the Rune pin and signed the ARM64 upgrade.
 
 ### Checks on the foldable
 
