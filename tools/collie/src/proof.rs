@@ -15818,7 +15818,7 @@ fn prove_notification_routes(rt: &mut Runtime<State>, dir: &Path, events: &str) 
     rt.update(|s, tx| {
         use crate::command_ui::{CommandView, navigation};
         s.show_command(tx);
-        CommandView::restore_terminal_drafts(s, "native-alert-fixture".into());
+        CommandView::restore_connection_state(s, "native-alert-fixture".into(), false);
         navigation::prepare_workspace_restore(s, false);
         s.show_epic(tx);
         navigation::sync_workspace(s, tx);

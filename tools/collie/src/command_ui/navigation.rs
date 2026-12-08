@@ -66,15 +66,9 @@ impl WorkspaceResume {
     }
 }
 
-pub(crate) fn prepare_workspace_restore(s: &mut State, cold_start: bool) {
-    if cold_start
-        && !s.command.preferences.has_connection_navigation()
-        && let Some(scope) = s.command.connection_scope.clone()
-    {
-        super::CommandView::change(s, move |prefs| prefs.migrate_navigation(&scope));
-    }
+pub(crate) fn prepare_workspace_restore(s: &mut State, resume: bool) {
     s.command.workspace_view = WorkspaceResume::capture(s);
-    s.command.restore_workspace = cold_start && s.command.navigation().workspace.is_some();
+    s.command.restore_workspace = resume && s.command.navigation().workspace.is_some();
     s.command.review_checkpoint = None;
 }
 

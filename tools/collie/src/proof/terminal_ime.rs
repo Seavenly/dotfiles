@@ -59,13 +59,17 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
     if std::env::var_os("COLLIE_REOPEN_TERMINAL_DRAFTS").is_some() {
         rt.set_viewport((390.0, 800.0), 1.0);
         step(rt);
-        rt.update(|s, _| CommandView::restore_terminal_drafts(s, "other-rex-test".into()));
+        rt.update(|s, _| {
+    CommandView::restore_connection_state(s, "other-rex-test".into(), false);
+});
         select(rt, &first)?;
         ensure!(
             active_composer_text(&rt.state).is_empty(),
             "A different Rex server restored a draft"
         );
-        rt.update(|s, _| CommandView::restore_terminal_drafts(s, DRAFT_SCOPE.into()));
+        rt.update(|s, _| {
+    CommandView::restore_connection_state(s, DRAFT_SCOPE.into(), false);
+});
         ensure!(active_composer_text(&rt.state) == FIRST_DRAFT);
         select(rt, &second)?;
         ensure!(active_composer_text(&rt.state) == SECOND_DRAFT);
@@ -74,7 +78,9 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
         );
         return Ok(());
     }
-    rt.update(|s, _| CommandView::restore_terminal_drafts(s, DRAFT_SCOPE.into()));
+    rt.update(|s, _| {
+    CommandView::restore_connection_state(s, DRAFT_SCOPE.into(), false);
+});
     select(rt, &first)?;
     laptop_scale(rt, true);
     rt.set_viewport((1280.0, 800.0), 1.0);

@@ -1140,15 +1140,22 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         if sys.platform == "darwin":
             settings = Path(env["HOME"]) / "Library" / "Application Support" / "Collie"
         settings.mkdir(parents=True, exist_ok=True)
-        (settings / "command.json").write_text(json.dumps({"last_epic": "legacy-epic"}))
+        prefs = settings / "command.json"
+        claude, codex = first["claude"], first["codex"]
+        prefs.write_text(json.dumps({"last_epic": "legacy-epic", "last_target": claude}))
         for phase in ("save", "reopen"):
-            subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=25,
-                           env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF=f"workspace-resume:{phase}"))
+            subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=40,
+                           env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF=f"workspace-resume:{phase}",
+                                    COLLIE_PHONE_REX_TARGETS=json.dumps([claude, codex])))
             if phase == "save":
-                saved = json.loads((settings / "command.json").read_text())
+                saved = json.loads(prefs.read_text())
                 today = saved["connections"]["today-fixture"]
                 assert today["workspace"] == {"kind": "today", "day": "2026-01-28", "terminal": True}, today
-                assert today["last_epic"] == "legacy-epic", today
+                assert today["last_epic"] == "legacy-epic" and today["last_target"] == claude, today
+                assert saved["connections"]["review-fixture"]["last_target"] == codex
+                saved["connections"]["upgrade-fixture"] = {"last_epic": "upgrade-epic"}
+                saved["last_target"] = codex
+                prefs.write_text(json.dumps(saved))
         return
     if os.environ.get("COLLIE_TEST_REVIEW_TUICR_TOUCH"):
         (root / "tuicr-touch-input").touch()

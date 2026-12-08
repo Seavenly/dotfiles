@@ -228,14 +228,7 @@ impl CommandView {
     }
 
     pub(crate) fn last_target(&self) -> Option<Target> {
-        self.preferences.last_target.clone()
-    }
-
-    #[cfg(all(target_os = "android", feature = "android-client"))]
-    pub(crate) fn forget_connection_target(s: &mut State) {
-        s.command.last_tab.clear();
-        s.command.pane_history.clear();
-        Self::change(s, |prefs| prefs.last_target = None);
+        self.navigation().last_target.clone()
     }
 
     pub(crate) fn workspace_path(&self, session: &str) -> Option<&str> {
@@ -288,13 +281,13 @@ impl CommandView {
                 panes.insert(0, target.block.clone());
             }
         }
-        if s.command.preferences.last_target.as_ref() == Some(&target) {
+        if s.command.navigation().last_target.as_ref() == Some(&target) {
             return;
         }
         s.command
             .last_tab
             .insert(target.session.clone(), target.block.clone());
-        Self::change(s, move |prefs| prefs.last_target = Some(target.clone()));
+        Self::change_navigation(s, move |navigation| navigation.last_target = Some(target.clone()));
     }
 
     fn pane_history(&self, window: &str) -> &[String] {
@@ -426,7 +419,20 @@ impl CommandView {
         &self.preferences.review_drafts
     }
 
-    pub(crate) fn restore_terminal_drafts(s: &mut State, scope: String) {
+    pub(crate) fn restore_connection_state(
+        s: &mut State,
+        scope: String,
+        saved_profile: bool,
+    ) -> Option<Target> {
+        if saved_profile && s.command.preferences.needs_navigation_migration() {
+            let scope = scope.clone();
+            Self::change(s, move |prefs| prefs.migrate_navigation(&scope));
+        }
+        if s.command.connection_scope.as_deref() == Some(scope.as_str()) {
+            return s.command.last_target();
+        }
+        s.command.last_tab.clear();
+        s.command.pane_history.clear();
         s.compact_drafts.clear();
         s.compact_review_drafts.clear();
         if let Some(drafts) = s.command.preferences.terminal_drafts.get(&scope) {
@@ -443,6 +449,7 @@ impl CommandView {
             }
         }
         s.command.connection_scope = Some(scope);
+        s.command.last_target()
     }
 
     pub(crate) fn save_terminal_draft(s: &mut State, review: bool, target: &Target) {

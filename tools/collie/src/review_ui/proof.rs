@@ -6135,26 +6135,49 @@ fn prove_review_clipboard_image(rt: &mut Runtime<State>, dir: &Path) -> Result<(
 fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()> {
     use crate::command_ui::{CommandView, navigation::prepare_workspace_restore};
 
+    let connections: [Target; 2] =
+        serde_json::from_str(&std::env::var("COLLIE_PHONE_REX_TARGETS")?)?;
+    let [claude, codex] = connections;
     let connect = |rt: &mut Runtime<State>, scope: &str, cold_start| {
+        let mut remembered = None;
         rt.update(|s, tx| {
             s.show_command(tx);
-            CommandView::restore_terminal_drafts(s, scope.to_owned());
-            prepare_workspace_restore(s, cold_start);
+            remembered = CommandView::restore_connection_state(s, scope.to_owned(), cold_start);
+            prepare_workspace_restore(s, true);
+            if let Some(target) = &remembered {
+                s.open_terminal(target, tx);
+            }
         });
         step(rt);
+        remembered
+    };
+    let wait_terminal = |rt: &mut Runtime<State>, target: &Target| {
+        wait(rt, |s| {
+            s.snapshot.frame.as_ref().is_some_and(|frame| frame.target == *target)
+        })
     };
     const DAY: &str = "2026-01-28";
     rt.set_viewport((390.0, 800.0), 1.0);
     step(rt);
     if phase == "save" {
-        connect(rt, "today-fixture", true);
+        ensure!(connect(rt, "today-fixture", true).as_ref() == Some(&claude));
+        wait_terminal(rt, &claude)?;
+        tap(rt, "compact-terminal-input")?;
+        rt.ime(rune::Ime::Commit("Unsent Claude note".into()));
+        step(rt);
         tap(rt, "show-today")?;
         rt.update(|s, _| s.today.read(Some(DAY.to_owned())));
         step(rt);
         tap(rt, "compact-today-terminal")?;
         step(rt);
         ensure!(rt.state.today.open && rt.state.compact_today_terminal);
-        connect(rt, "review-fixture", false);
+        ensure!(
+            connect(rt, "review-fixture", false).is_none(),
+            "A new Rex endpoint inherited the other endpoint's last terminal"
+        );
+        rt.update(|s, tx| s.open_terminal(&codex, tx));
+        wait_terminal(rt, &codex)?;
+        ensure!(rt.state.compact_drafts.get(&codex).is_none_or(|draft| draft.text.is_empty()));
         tap(rt, "show-review")?;
         wait(rt, |s| !s.review.feed().pulls.is_empty())?;
         select_scope(rt, "review-filter/team")?;
@@ -6166,11 +6189,15 @@ fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> R
                 .is_some_and(|bookmark| bookmark.native)
         })?;
     } else {
-        connect(rt, "unrelated-fixture", true);
+        ensure!(connect(rt, "upgrade-fixture", true).as_ref() == Some(&codex));
+        ensure!(rt.state.command.last_epic() == Some("upgrade-epic"));
+        ensure!(connect(rt, "unrelated-fixture", false).is_none());
         ensure!(
             !rt.state.today.open && !rt.state.review.open && rt.state.command.last_epic().is_none()
         );
-        connect(rt, "today-fixture", true);
+        ensure!(connect(rt, "today-fixture", false).as_ref() == Some(&claude));
+        wait_terminal(rt, &claude)?;
+        ensure!(rt.state.compact_drafts.get(&claude).is_some_and(|draft| draft.text == "Unsent Claude note"));
         ensure!(
             rt.state.today.open
                 && rt.state.today.day.as_deref() == Some(DAY)
@@ -6183,7 +6210,8 @@ fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> R
             rt.state.command.last_epic()
         );
         screenshot(rt, &dir.join("restored-phone-today-terminal.png"))?;
-        connect(rt, "review-fixture", true);
+        ensure!(connect(rt, "review-fixture", false).as_ref() == Some(&codex));
+        wait_terminal(rt, &codex)?;
         wait(rt, |s| {
             s.review.open
                 && s.review.selection_key() == Some("sample/alpha#1")
@@ -6195,7 +6223,7 @@ fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> R
         );
         screenshot(rt, &dir.join("restored-phone-review-patch.png"))?;
         println!(
-            "PASS a fresh process restores Today and Review with settings isolated by Rex connection"
+            "PASS a fresh process restores exact Rex terminals, composer drafts, Today, and Review by connection"
         );
     }
     Ok(())
@@ -14694,7 +14722,7 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     })?;
     if std::env::var_os("COLLIE_TEST_REVIEW_COMPOSER_DRAFTS").is_some() {
         rt.update(|s, _| {
-            crate::command_ui::CommandView::restore_terminal_drafts(s, "phone-review-test".into());
+            crate::command_ui::CommandView::restore_connection_state(s, "phone-review-test".into(), false);
         });
         rt.set_viewport((390.0, 800.0), 1.0);
         step(rt);

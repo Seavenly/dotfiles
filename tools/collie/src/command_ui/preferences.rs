@@ -183,7 +183,6 @@ pub(super) struct Preferences {
     /// Agent tasks kept in Pinned at the top of Agents, by the ids `task_order` uses.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pinned_tasks: Vec<String>,
-    pub last_target: Option<Target>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub terminal_drafts: BTreeMap<String, Vec<TerminalDraft>>,
     pub pinned_terminal: Option<Target>,
@@ -248,7 +247,6 @@ impl Default for Preferences {
             folded_spaces: BTreeSet::new(),
             task_order: Vec::new(),
             pinned_tasks: Vec::new(),
-            last_target: None,
             terminal_drafts: BTreeMap::new(),
             pinned_terminal: None,
             repo_sessions: BTreeMap::new(),
@@ -291,6 +289,8 @@ impl Default for Preferences {
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(super) struct Navigation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_target: Option<Target>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace: Option<WorkspaceResume>,
     pub last_epic: Option<String>,
@@ -343,11 +343,18 @@ impl Preferences {
         if self.connections.is_empty() {
             let navigation = std::mem::take(&mut self.navigation);
             self.connections.insert(scope.to_owned(), navigation);
+        } else if let Some(target) = self.navigation.last_target.take() {
+            // Older Android versions scoped the workspace but kept the active Rex terminal here.
+            self.connections
+                .entry(scope.to_owned())
+                .or_default()
+                .last_target
+                .get_or_insert(target);
         }
     }
 
-    pub(super) fn has_connection_navigation(&self) -> bool {
-        !self.connections.is_empty()
+    pub(super) fn needs_navigation_migration(&self) -> bool {
+        self.connections.is_empty() || self.navigation.last_target.is_some()
     }
 
     pub(super) fn set_terminal_draft(&mut self, scope: &str, draft: &TerminalDraft) {

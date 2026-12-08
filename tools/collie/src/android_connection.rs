@@ -114,10 +114,7 @@ fn start(
     let scope = blake3::hash(&serde_json::to_vec(&profile.rex)?)
         .to_hex()
         .to_string();
-    let selected = if restore {
-        s.command.last_target()
-    } else {
-        crate::command_ui::CommandView::forget_connection_target(s);
+    if !restore {
         s.notification_activation = None;
         if s.android.profile.is_some() {
             s.reset_review_connection();
@@ -128,13 +125,12 @@ fn start(
             s.compact_epic_pane = crate::epic_ui::CompactPane::Index;
             s.html.reset_connection();
         }
-        None
-    };
+    }
     s.revision = 0;
     s.selecting = None;
     s.focused_input = None;
     s.terminal_resize = None;
-    crate::command_ui::CommandView::restore_terminal_drafts(s, scope);
+    let selected = crate::command_ui::CommandView::restore_connection_state(s, scope, cold_start);
     s.snapshot = Snapshot {
         selected: selected.clone(),
         ..Snapshot::default()
@@ -190,7 +186,7 @@ fn start(
     s.android.profile = Some(profile);
     s.android.editing = false;
     s.android.notice.clear();
-    crate::command_ui::navigation::prepare_workspace_restore(s, cold_start);
+    crate::command_ui::navigation::prepare_workspace_restore(s, cold_start || !restore);
     Ok(())
 }
 
