@@ -332,7 +332,12 @@ fn card(
         )
 }
 
-pub(super) fn view(s: &State, badges: Rc<HashMap<Target, AgentBadge>>, narrow: bool) -> El {
+pub(super) fn view(
+    s: &State,
+    badges: Rc<HashMap<Target, AgentBadge>>,
+    narrow: bool,
+    show_heading: bool,
+) -> El {
     let cards = col().w_full().gap(2.0).px(5.0).py(6.0);
     let entries = matches(&s.epic);
     let selected = highlighted(&s.epic.search, &entries);
@@ -343,7 +348,7 @@ pub(super) fn view(s: &State, badges: Rc<HashMap<Target, AgentBadge>>, narrow: b
         .label("Find an epic")
         .controls(SCROLL)
         .placeholder("Find an epic…", color(theme::MUTED))
-        .h(27.0)
+        .h(if s.compact_layout { 44.0 } else { 27.0 })
         .on_edit(|s: &mut State| &mut s.epic.search.text)
         .on_input_change(|s: &mut State, tx| {
             s.epic.search.cursor = None;
@@ -392,11 +397,13 @@ pub(super) fn view(s: &State, badges: Rc<HashMap<Target, AgentBadge>>, narrow: b
         .h_full()
         .min_h(0.0)
         .fill(color(theme::PANEL))
-        .child(pane_title(
-            s,
-            &format!("Epics · {}", s.epic.entries().len()),
-            crate::journal::Panel::Sidebar,
-        ))
+        .children(show_heading.then(|| {
+            pane_title(
+                s,
+                &format!("Epics · {}", s.epic.entries().len()),
+                crate::journal::Panel::Sidebar,
+            )
+        }))
         .child(col().px(8.0).py(6.0).child(query))
         .children(s.epic.index_error.as_deref().map(|error| {
             label("Run list delayed")

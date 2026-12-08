@@ -1373,7 +1373,7 @@ fn app(
             .fill(color(theme::CANVAS))
             .child(header)
             .child(inset_workspace(
-                crate::epic_ui::view(s, compact_header, touch_layout),
+                crate::epic_ui::view(s, compact_header, touch_layout, short_landscape),
                 workspace_inset,
             ))
             .children(crate::epic_ui::panels_menu(s));

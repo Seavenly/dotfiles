@@ -1310,7 +1310,7 @@ pub(crate) enum CompactPane {
     Story,
 }
 
-pub(super) fn view(s: &State, compact: bool, touch_layout: bool) -> El {
+pub(super) fn view(s: &State, compact: bool, touch_layout: bool, short_landscape: bool) -> El {
     let detail = s.epic.model().zip(selected_story(s));
     let story_width = if compact { 224 } else { 320 };
     let badges = Rc::new(Catalog::new(s).agent_badges(s));
@@ -1329,40 +1329,35 @@ pub(super) fn view(s: &State, compact: bool, touch_layout: bool) -> El {
             .focus_selected(active == pane)
             .press_on_return()
         };
-        let keys = [INDEX_TAB, GRAPH_TAB, STORY_TAB];
-        let tab_count = if detail.is_some() { 3 } else { 2 };
-        let control = row()
-            .key("compact-epic-tabs")
-            .role("tablist")
-            .label("Epic panes")
-            .focus_group()
-            .on_key(move |_: &mut State, event, tx| {
-                crate::ui::browse_tabs(&keys[..tab_count], event, tx, None)
-            })
-            .w_full()
-            .gap(4.0)
-            .px(6.0)
-            .child(tab(INDEX_TAB, "Epics", CompactPane::Index))
-            .child(tab(GRAPH_TAB, "Graph", CompactPane::Graph))
-            .children(
-                detail
-                    .is_some()
-                    .then(|| tab(STORY_TAB, "Story", CompactPane::Story)),
-            );
+        let mut keys = vec![INDEX_TAB, GRAPH_TAB];
+        keys.extend(detail.is_some().then_some(STORY_TAB));
+        let control = crate::ui::compact_pane_tabs(
+            "compact-epic-tabs",
+            "Epic panes",
+            keys,
+            short_landscape,
+        )
+        .child(tab(INDEX_TAB, "Epics", CompactPane::Index))
+        .child(tab(GRAPH_TAB, "Graph", CompactPane::Graph))
+        .children(
+            detail
+                .is_some()
+                .then(|| tab(STORY_TAB, "Story", CompactPane::Story)),
+        );
         let content = match (active, detail) {
-            (CompactPane::Index, _) => index::view(s, badges, false).w_full(),
+            (CompactPane::Index, _) => index::view(s, badges, false, !short_landscape).w_full(),
             (CompactPane::Story, Some((model, selected))) => {
                 story::view(s, model, selected, &badges).w_full()
             }
             _ => graph_pane(s, true),
         };
-        return col()
-            .key("epic-workspace")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .child(control)
-            .child(crate::ui::workspace_pane(content.min_h(0.0).grow(1.0)));
+        return crate::ui::compact_pane_layout(
+            control,
+            crate::ui::workspace_pane(content.min_h(0.0).grow(1.0)),
+            short_landscape,
+        )
+        .key("epic-workspace")
+        .grow(1.0);
     }
     let detail = detail.filter(|_| !s.command.epic_hide_story());
     let limits = index::limits(compact, if detail.is_some() { story_width + 5 } else { 0 });
@@ -1380,7 +1375,7 @@ pub(super) fn view(s: &State, compact: bool, touch_layout: bool) -> El {
         let width = index::width(s, limits);
         body = body
             .child(crate::ui::workspace_pane(
-                index::view(s, Rc::clone(&badges), width < 168.0)
+                index::view(s, Rc::clone(&badges), width < 168.0, true)
                     .w(width)
                     .padding(1.0)
                     .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),

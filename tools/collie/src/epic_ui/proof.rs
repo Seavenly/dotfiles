@@ -667,6 +667,38 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     println!("PASS phone Epic navigates the graph, run search, and Story by touch and keyboard");
     let active_story = rt.state.epic.selected.clone();
+    rt.key(Key::Escape.into());
+    step(rt);
+    rt.key(Key::Text("/".into()).into());
+    step(rt);
+    ensure!(crate::proof::focused(rt, super::index::INPUT));
+    rt.set_viewport((680.0, 360.0), 1.0);
+    rt.set_keyboard_inset(180.0);
+    step(rt);
+    rt.ime(rune::Ime::Commit(" ".into()));
+    step(rt);
+    screenshot(rt, &dir.join("epic-landscape-search-above-keyboard.png"))?;
+    let (tabs, _) = rt.presented("compact-epic-tabs").context("Landscape Epic panes")?;
+    let (input, _) = rt.presented(super::index::INPUT).context("Landscape Epic search")?;
+    ensure!(
+        tabs[0] + tabs[2] <= input[0] && input[1] <= tabs[1] + 24.0
+            && input[1] + input[3] <= 180.5
+            && crate::proof::focused(rt, super::index::INPUT),
+        "Epic pane tabs should keep space for the focused search above the keyboard. Tabs {tabs:?}, search {input:?}"
+    );
+    crate::proof::visible_controls(rt, &[super::index::INPUT, super::GRAPH_TAB])?;
+    let controls = rt.elements();
+    ensure!(
+        controls.iter().any(|node| {
+            node.key.as_deref() == Some(super::index::INPUT)
+                && node.text.as_deref() == Some("EPIC-1 ")
+        }) && controls.iter().any(|node| {
+                node.key.as_deref().is_some_and(|key| key.starts_with("epic-entry/"))
+                    && node.visible[3] >= node.rect[3] - 1.0 && node.rect[3] > 0.0
+            }),
+        "The typed query and a matching Epic should both be visible"
+    );
+    rt.set_keyboard_inset(0.0);
     for (tab, pane) in [
         (super::STORY_TAB, super::STORY_SCROLL),
         (super::INDEX_TAB, super::index::INPUT),
