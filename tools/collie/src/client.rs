@@ -33,6 +33,7 @@ use collie::{
 };
 use rune::{AppSpec, TextEdit, Tx, Waker};
 use std::{
+    collections::HashMap,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -142,8 +143,8 @@ pub struct State {
     terminal_ime: terminal::ime::Composition,
     clipboard_image: terminal::clipboard_image::Paste,
     compact_drawer: Option<ui::Drawer>,
-    compact_composer: TextEdit,
-    compact_review_composer: TextEdit,
+    compact_drafts: HashMap<Target, TextEdit>,
+    compact_review_drafts: HashMap<Target, TextEdit>,
     compact_terminal_keys: bool,
     compact_layout: bool,
     compact_review_pane: review_ui::CompactPane,
@@ -437,7 +438,6 @@ impl State {
         };
         self.selection_request = request;
         self.compact_drawer = None;
-        self.compact_composer = TextEdit::new("");
         self.selecting = Some(SelectionVisit {
             epoch,
             request,
@@ -1609,8 +1609,8 @@ fn init() -> State {
         terminal_ime: terminal::ime::Composition::default(),
         clipboard_image: terminal::clipboard_image::Paste::default(),
         compact_drawer: None,
-        compact_composer: TextEdit::new(""),
-        compact_review_composer: TextEdit::new(""),
+        compact_drafts: HashMap::new(),
+        compact_review_drafts: HashMap::new(),
         compact_terminal_keys: false,
         compact_layout: false,
         compact_review_pane: review_ui::CompactPane::Queue,
@@ -1848,12 +1848,6 @@ fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> boo
         s.terminal_drag = None;
     }
     s.preserve_pending_selection(&mut snapshot);
-    if s.snapshot.selected != snapshot.selected {
-        s.compact_composer = TextEdit::new("");
-    }
-    if s.snapshot.review.agent_route != snapshot.review.agent_route {
-        s.compact_review_composer = TextEdit::new("");
-    }
     let preserve_moved_focus = tx.focused() == Some("terminal")
         && s.snapshot.connection_epoch == snapshot.connection_epoch
         && command_ui::showing_shell_workspace(s)
@@ -1899,6 +1893,23 @@ fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> boo
             != terminal::review_caret_position(s.snapshot.review.agent.as_ref());
     let search_changed = terminal::search::result_changed(s, &snapshot);
     let catalog_changed = !std::sync::Arc::ptr_eq(&s.snapshot.sessions, &snapshot.sessions);
+    if catalog_changed
+        && snapshot.catalog_loaded
+        && snapshot.catalog_error.is_none()
+        && matches!(snapshot.connection, Connection::Online(_))
+    {
+        let live = |target: &Target, _: &mut TextEdit| {
+            snapshot.sessions.iter().any(|session| {
+                session.session_id == target.session
+                    && session
+                        .blocks
+                        .iter()
+                        .any(|block| block.block_id == target.block)
+            })
+        };
+        s.compact_drafts.retain(live);
+        s.compact_review_drafts.retain(live);
+    }
     let terminal_path = (catalog_changed
         && tx.focused() == Some("terminal")
         && s.snapshot.connection_epoch == snapshot.connection_epoch

@@ -792,9 +792,9 @@ fn terminal_workspace(
     }
     // The tab strip can appear after the selected terminal is already receiving input.
     let work = work_column(s, catalog, inline_shell_actions).key("terminal-work-column");
-    let touch_entry = touch_entry && s.snapshot.selected.is_some();
     #[cfg(collie_webview)]
     let touch_entry = touch_entry && !s.html.open();
+    let touch_target = s.snapshot.selected.as_ref().filter(|_| touch_entry);
     workspace_pane(
         col()
             .key("workspace-terminal-pane")
@@ -819,7 +819,7 @@ fn terminal_workspace(
                     } else {
                         crate::command_ui::companion::layout(s, work)
                     })
-                    .children(touch_entry.then(|| compact_composer(s, false))),
+                    .children(touch_target.map(|target| compact_composer(s, false, target))),
             ),
     )
 }
@@ -1557,15 +1557,18 @@ fn compact_drawer_button(s: &State, drawer: Drawer, key: &'static str, caption: 
     .h(44.0)
 }
 
-fn terminal_draft(s: &mut State, review: bool) -> &mut rune::TextEdit {
+fn terminal_drafts(
+    s: &mut State,
+    review: bool,
+) -> &mut std::collections::HashMap<Target, rune::TextEdit> {
     if review {
-        &mut s.compact_review_composer
+        &mut s.compact_review_drafts
     } else {
-        &mut s.compact_composer
+        &mut s.compact_drafts
     }
 }
 
-pub(crate) fn compact_composer(s: &State, review: bool) -> El {
+pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
     use crate::{command_ui::navigation, terminal};
 
     if let Some(bar) =
@@ -1574,11 +1577,15 @@ pub(crate) fn compact_composer(s: &State, review: bool) -> El {
         return bar;
     }
 
-    let draft = if review {
-        &s.compact_review_composer
+    let drafts = if review {
+        &s.compact_review_drafts
     } else {
-        &s.compact_composer
+        &s.compact_drafts
     };
+    let empty = rune::TextEdit::default();
+    let draft = drafts.get(target).unwrap_or(&empty);
+    let input_target = target.clone();
+    let submit_target = target.clone();
     let question_ready = move |s: &State| {
         if review {
             navigation::review_handoff_pending(s)
@@ -1587,6 +1594,14 @@ pub(crate) fn compact_composer(s: &State, review: bool) -> El {
         }
     };
     let submit = move |s: &mut State, tx: &mut Tx| {
+        let active = if review {
+            s.review_agent_route().map(|route| &route.target)
+        } else {
+            s.snapshot.selected.as_ref()
+        };
+        if active != Some(&submit_target) {
+            return;
+        }
         if question_ready(s) {
             if crate::terminal::compact_input(
                 s,
@@ -1602,9 +1617,14 @@ pub(crate) fn compact_composer(s: &State, review: bool) -> El {
             }
             return;
         }
-        let input = collie::worker::TerminalInput::Submit(terminal_draft(s, review).text.clone());
-        if crate::terminal::compact_input(s, review, tx, input) {
-            terminal_draft(s, review).clear();
+        let draft = terminal_drafts(s, review)
+            .get(&submit_target)
+            .map_or_else(String::new, |draft| draft.text.clone());
+        let input = collie::worker::TerminalInput::Submit(draft);
+        if crate::terminal::compact_input(s, review, tx, input)
+            && let Some(draft) = terminal_drafts(s, review).get_mut(&submit_target)
+        {
+            draft.clear();
         }
         if tx.focused() == Some("compact-terminal-send") {
             tx.focus_when_shown("compact-terminal-input", false);
@@ -1630,8 +1650,12 @@ pub(crate) fn compact_composer(s: &State, review: bool) -> El {
             .radius(6.0)
             .fill(color(theme::FIELD))
             .color(color(theme::TEXT))
-            .on_edit(move |s: &mut State| terminal_draft(s, review))
-            .on_submit(submit)
+            .on_edit(move |s: &mut State| {
+                terminal_drafts(s, review)
+                    .entry(input_target.clone())
+                    .or_default()
+            })
+            .on_submit(submit.clone())
     };
     let input = row()
         .key("compact-composer")
@@ -1727,7 +1751,12 @@ pub(crate) fn compact_composer(s: &State, review: bool) -> El {
             .child(arrows)
     });
     col()
-        .key("compact-input-deck")
+        .key(format!(
+            "compact-input-deck/{}/{}/{}",
+            if review { "review" } else { "command" },
+            target.session,
+            target.block
+        ))
         .w_full()
         .fill(color(theme::CHROME))
         .children(keys)

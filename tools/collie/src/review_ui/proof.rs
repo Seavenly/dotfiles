@@ -10174,12 +10174,15 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         ensure!(rt.find("review-list").is_none());
         wait(rt, |s| s.review_agent_route().is_some())?;
         let composer_draft = "A separate unsent draft";
-        rt.update(|s, _| s.compact_review_composer = rune::TextEdit::new(composer_draft));
         let route = rt
             .state
             .review_agent_route()
             .context("Linked agent")?
             .clone();
+        rt.update(|s, _| {
+            s.compact_review_drafts
+                .insert(route.target.clone(), rune::TextEdit::new(composer_draft));
+        });
         let line = rt
             .elements()
             .into_iter()
@@ -10233,7 +10236,11 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             .context("Send should submit the prepared question to the active agent")?;
         ensure!(
             !crate::command_ui::navigation::review_handoff_pending(&rt.state)
-                && rt.state.compact_review_composer.text == composer_draft
+                && rt
+                    .state
+                    .compact_review_drafts
+                    .get(&route.target)
+                    .is_some_and(|draft| draft.text == composer_draft)
                 && !preview_contains(&rt.state.snapshot.review.agent, composer_draft),
             "Send should dismiss the cue and preserve any separate composer draft"
         );
@@ -14385,6 +14392,50 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     wait(rt, |s| {
         preview_contains(&s.snapshot.review.agent, "CLAUDE_REVIEW_AGENT")
     })?;
+    if std::env::var_os("COLLIE_TEST_REVIEW_COMPOSER_DRAFTS").is_some() {
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        rt.update(|s, tx| {
+            s.focus_review_agent(tx);
+        });
+        step(rt);
+        let switch = |rt: &mut Runtime<State>, choice: &str, target: &Target| -> Result<()> {
+            tap(rt, "review-switch-agent")?;
+            tap(rt, choice)?;
+            wait(rt, |s| {
+                s.review_agent_route()
+                    .is_some_and(|route| &route.target == target)
+            })
+        };
+        let enter = |rt: &mut Runtime<State>, text: &str| -> Result<()> {
+            tap(rt, "compact-terminal-input")?;
+            rt.ime(rune::Ime::Commit(text.into()));
+            step(rt);
+            Ok(())
+        };
+        let draft = |s: &State, target: &Target| {
+            s.compact_review_drafts
+                .get(target)
+                .map(|edit| edit.text.clone())
+        };
+        let claude_draft = "Draft for the Claude review";
+        enter(rt, claude_draft)?;
+        ensure!(draft(&rt.state, &claude.target).as_deref() == Some(claude_draft));
+        switch(rt, &codex_key, &codex.target)?;
+        let codex_draft = "Draft for the Codex review";
+        enter(rt, codex_draft)?;
+        ensure!(draft(&rt.state, &codex.target).as_deref() == Some(codex_draft));
+        switch(rt, &claude_key, &claude.target)?;
+        ensure!(draft(&rt.state, &claude.target).as_deref() == Some(claude_draft));
+        ensure!(
+            !preview_contains(&rt.state.snapshot.review.agent, claude_draft)
+                && !preview_contains(&rt.state.snapshot.review.agent, codex_draft),
+            "Switching review agents must keep both drafts unsent"
+        );
+        screenshot(rt, &dir.join("review-compact-agent-draft-restored.png"))?;
+        println!("PASS each linked Review agent keeps its own unsent composer draft");
+        return Ok(());
+    }
     if std::env::var_os("COLLIE_TEST_REVIEW_COMPACT_AGENT_BAR").is_some() {
         tap_review_tool(rt, "review-native")?;
         wait(rt, |s| s.review.file().is_some())?;

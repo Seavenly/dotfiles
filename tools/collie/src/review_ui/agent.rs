@@ -298,7 +298,7 @@ pub(super) fn view(s: &State, compact: bool) -> El {
                     .map(|error| label(error).wrap().padding(7.0)),
             )
             .child(content)
-            .children(touch_entry.then(|| crate::ui::compact_composer(s, true)));
+            .children(touch_entry.then(|| crate::ui::compact_composer(s, true, agent.target())));
         return preview_card(
             "review-agent",
             title,

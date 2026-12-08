@@ -45,6 +45,14 @@ pub(super) fn focused(rt: &Runtime<State>, key: &str) -> bool {
         .any(|node| node.focused && node.key.as_deref() == Some(key))
 }
 
+fn active_composer_draft(s: &State) -> Option<&rune::TextEdit> {
+    s.compact_drafts.get(s.snapshot.selected.as_ref()?)
+}
+
+fn active_composer_text(s: &State) -> &str {
+    active_composer_draft(s).map_or("", |draft| draft.text.as_str())
+}
+
 pub(super) fn return_on(rt: &mut Runtime<State>, key: &str) -> Result<()> {
     rt.update(|_, tx| tx.focus_when_shown(key, true));
     step(rt);
@@ -11176,7 +11184,16 @@ fn prove_shift_enter(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_viewport((320.0, 680.0), 1.0);
     step(rt);
     tap(rt, "compact-terminal-input")?;
-    rt.update(|s, _| s.compact_composer = rune::TextEdit::new("Keep this draft"));
+    let owner = rt
+        .state
+        .snapshot
+        .selected
+        .clone()
+        .context("Terminal for composer")?;
+    rt.update(|s, _| {
+        s.compact_drafts
+            .insert(owner, rune::TextEdit::new("Keep this draft"));
+    });
     tap(rt, "compact-terminal-keys")?;
     let shifted_controls = [
         "compact-special-key/shift-enter",
@@ -11213,7 +11230,7 @@ fn prove_shift_enter(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     wait(rt, |s| bytes(s).ends_with(&expected_touch))
         .with_context(|| format!("Compact shifted keys sent only {:?}", bytes(&rt.state)))?;
     ensure!(
-        rt.state.compact_composer.text == "Keep this draft",
+        active_composer_text(&rt.state) == "Keep this draft",
         "Terminal keys should keep the draft"
     );
     screenshot(rt, &dir.join("terminal-touch-shift-keys.png"))?;
@@ -11221,7 +11238,7 @@ fn prove_shift_enter(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     visible_controls(rt, &shifted_controls)?;
     ensure!(
-        rt.state.compact_composer.text == "Keep this draft",
+        active_composer_text(&rt.state) == "Keep this draft",
         "Changing compact viewport width should keep the draft"
     );
     screenshot(rt, &dir.join("terminal-touch-shift-keys-expanded.png"))?;

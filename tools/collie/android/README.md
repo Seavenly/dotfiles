@@ -16,7 +16,8 @@ Collie applies the new terminal dimensions when you lift your fingers.
 Tap the terminal to type directly into the active program. Use the composer
 to draft and send text together. **Keys** sends arrows, Tab, Shift+Tab,
 Shift+Enter, Escape, and Ctrl-C directly to the terminal while preserving
-the composer draft.
+the composer draft. Unsent composer drafts stay with their terminal when you
+switch sessions.
 Hold the terminal in Command or Review and choose **Attach image** to save a
 PNG or JPEG on Rex and paste its path into that terminal. Collie converts JPEGs
 to PNG before uploading.

@@ -118,7 +118,8 @@ fn start(
     s.selecting = None;
     s.focused_input = None;
     s.terminal_resize = None;
-    s.compact_composer = TextEdit::new("");
+    s.compact_drafts.clear();
+    s.compact_review_drafts.clear();
     s.snapshot = Snapshot {
         selected: selected.clone(),
         ..Snapshot::default()

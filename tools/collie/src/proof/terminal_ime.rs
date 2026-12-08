@@ -5,7 +5,8 @@ use rune::{Ime, Key, Runtime};
 use serde::Deserialize;
 
 use super::{
-    focused, laptop_scale, screenshot, step, tap, visible_controls, wait, wait_through_reconnect,
+    active_composer_draft, active_composer_text, focused, laptop_scale, screenshot, step, tap,
+    visible_controls, wait, wait_through_reconnect,
 };
 use crate::State;
 
@@ -126,7 +127,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
     let draft = "作業メモ";
     rt.ime(Ime::Commit(draft.into()));
     step(rt);
-    ensure!(rt.state.compact_composer.text == draft);
+    ensure!(active_composer_text(&rt.state) == draft);
     touch(rt, "compact-terminal-keys")?;
     screenshot(rt, &directory.join("terminal-touch-keys-with-ime.png"))?;
     ensure!(
@@ -149,27 +150,60 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
         expected.extend_from_slice(bytes);
         wait(rt, |_| read(&second) == expected)
             .with_context(|| format!("Touch key {key} did not deliver the expected PTY bytes"))?;
-        ensure!(focused(rt, "compact-terminal-input") && rt.state.compact_composer.text == draft);
+        ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == draft);
     }
     touch(rt, "compact-terminal-send")?;
     expected.extend_from_slice(draft.as_bytes());
     expected.push(b'\r');
     wait(rt, |_| read(&second) == expected)
         .context("The composer should send once to the active PTY")?;
-    ensure!(focused(rt, "compact-terminal-input") && rt.state.compact_composer.text.is_empty());
+    ensure!(
+        focused(rt, "compact-terminal-input") && active_composer_text(&rt.state).is_empty(),
+        "Sending an ordinary draft should clear it and keep composer focus"
+    );
     let pending = "かきかけ";
     rt.ime(Ime::Preedit(pending.into(), None, Vec::new()));
     step(rt);
-    ensure!(rt.state.compact_composer.is_composing());
+    ensure!(active_composer_draft(&rt.state).is_some_and(rune::TextEdit::is_composing));
     touch(rt, "compact-terminal-send")?;
     expected.extend_from_slice(pending.as_bytes());
     expected.push(b'\r');
     wait(rt, |_| read(&second) == expected)
         .context("Send should finish the visible composition before submitting the line")?;
-    ensure!(focused(rt, "compact-terminal-input") && rt.state.compact_composer.text.is_empty());
+    ensure!(
+        focused(rt, "compact-terminal-input") && active_composer_text(&rt.state).is_empty(),
+        "Sending an active composition should clear it and restore composer focus"
+    );
+
+    let second_draft = "次の質問";
+    rt.ime(Ime::Commit(second_draft.into()));
+    let unfinished = "について";
+    rt.ime(Ime::Preedit(unfinished.into(), None, Vec::new()));
+    step(rt);
+    ensure!(active_composer_draft(&rt.state).is_some_and(rune::TextEdit::is_composing));
+    select(rt, &first)?;
+    ensure!(
+        active_composer_text(&rt.state).is_empty(),
+        "A different terminal must start with its own draft"
+    );
+    touch(rt, "compact-terminal-input")?;
+    let first_draft = "Keep this with the first terminal";
+    rt.ime(Ime::Commit(first_draft.into()));
+    step(rt);
+    select(rt, &second)?;
+    ensure!(
+        active_composer_text(&rt.state) == format!("{second_draft}{unfinished}"),
+        "Switching back should restore the second terminal's unsent draft and its finished composition"
+    );
+    select(rt, &first)?;
+    ensure!(
+        active_composer_text(&rt.state) == first_draft,
+        "Switching back should restore the first terminal's unsent draft"
+    );
+    ensure!(read(&second) == expected);
     ensure!(read(&first) == format!("{composed}z").as_bytes());
     println!(
-        "PASS composed UTF-8 and touch keys reach only the focused Rex visit, including from a hidden cursor"
+        "PASS composed UTF-8 and touch keys reach only the focused Rex visit, and unsent drafts stay with their terminals"
     );
     Ok(())
 }
