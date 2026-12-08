@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.102 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.103 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`f10d4ad7421f7ce4225e042963b40aac1a8bdee94c73c2082289ad5a6ef29801`.
+`e651c39060bd245ea25601373aeae73de2aa9c44c8727b033aad94b121a70ca0`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -237,11 +237,21 @@ signed package. The JVM alert fixture verified delivery eligibility after
 Activity teardown, suppression in the foreground, and dropping queued
 alerts from a previous connection. The Browser adapter fixture passed
 navigation callback, retry, and workspace shortcut checks.
+The API 34 emulator started the installed app's foreground service on a
+disposable HQ connection and kept it running when Android destroyed the
+Activity while the task stayed in Recents. A repeat ran into Android launcher
+and system-service timeouts before Activity destruction. The device checklist
+covers matching the posted notification to its specific wait.
 
 Version 0.2.102 uses the scope tabs as the patch picker header on compact
 windows. The shared report-to-diff fixture verified the complete search,
 scope tabs, result row, and close control in one hinge region above a short
 keyboard viewport. The tabs and close control retain 44-point touch targets.
+
+Version 0.2.103 gives the local Review draft editor full-size touch actions
+on compact windows. The shared report-to-diff fixture kept the focused field
+and all four Ask Agent actions reachable above the on-screen keyboard, then
+completed the terminal handoff.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
