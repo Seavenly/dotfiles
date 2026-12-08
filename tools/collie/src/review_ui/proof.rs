@@ -1316,6 +1316,47 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
             if !draft {
                 screenshot(rt, &dir.join("restored-phone-working-copy-patch.png"))?;
                 println!("PASS a fresh phone workspace restores its exact working-copy patch and moved line");
+                ensure!(
+                    rt.find("local-diff-staged").is_none()
+                        && rt.find("local-diff-unstaged").is_none()
+                        && rt.find("review-detail-patch-actions-row").is_none(),
+                    "The compact working-copy patch repeats its scope controls in the header"
+                );
+                let (options, _) = rt.presented("diff-options").context("Compact Patch options")?;
+                ensure!(options[3] >= 44.0, "Patch options needs a full touch target");
+                rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+                step(rt);
+                rt.key(Key::Text("o".into()).into());
+                step(rt);
+                tap(rt, "patch-options-compare")?;
+                crate::proof::visible_controls(rt, &["local-diff-staged", "local-diff-unstaged"])?;
+                let (unstaged, _) = rt.presented("local-diff-unstaged").context("Compare scope")?;
+                ensure!(unstaged[3] >= 44.0, "Compare scopes need full touch targets");
+                screenshot(rt, &dir.join("phone-working-copy-compare.png"))?;
+                rt.set_viewport((1060.0, 760.0), 1.0);
+                step(rt);
+                let elements = rt.elements();
+                let menu = elements.iter()
+                    .find(|node| node.key.as_deref() == Some("diff-option-controls"))
+                    .context("Compare menu after widening")?;
+                ensure!(elements.iter().any(|item| {
+                    item.key.as_deref() == Some("local-diff-unstaged") && item.path.starts_with(&menu.path)
+                }), "Widening the window dropped the open Compare actions");
+                rt.set_viewport((390.0, 800.0), 1.0);
+                step(rt);
+                rt.key(Key::Escape.into());
+                step(rt);
+                rt.key(Key::Escape.into());
+                step(rt);
+                ensure!(rt.find("diff-option-controls").is_none() && highlighted(&rt.state, 51));
+                tap_patch_option(rt, "local-diff-unstaged")?;
+                wait(rt, |s| {
+                    !s.review.pending && matches!(
+                        &s.review.selection,
+                        Some(super::Selection::Local { scope: collie::worktree::DiffScope::Unstaged, .. })
+                    )
+                })?;
+                println!("PASS compact Git comparison keeps scope changes reachable through Patch options");
             }
         }
         if draft {

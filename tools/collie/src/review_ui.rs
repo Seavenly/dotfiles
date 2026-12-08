@@ -3759,7 +3759,18 @@ fn detail(s: &State, touch_layout: bool) -> El {
     let source_title = r.source_title();
     let title = source_title.as_ref();
     let button_height = if compact_patch { 24.0 } else { 28.0 };
-    let local_actions = local.filter(|_| !report_patch).map(|(_, active)| {
+    let inline_local_actions = |scope: &DiffScope| {
+        !report_patch
+            && (!touch_layout || !patch_loaded || matches!(scope, DiffScope::Conflict { .. }))
+    };
+    let local_actions = local.filter(|(_, scope)| inline_local_actions(scope)).map(|(_, active)| {
+        let size_action = |control: El| {
+            if touch_layout {
+                control.h(44.0).min_w(44.0)
+            } else {
+                control.h(button_height)
+            }
+        };
         let mut actions = row().min_w(0.0).flex_wrap().items_center().gap(4.0);
         if let DiffScope::Conflict {
             path,
@@ -3773,13 +3784,12 @@ fn detail(s: &State, touch_layout: bool) -> El {
                     side,
                     missing_stages: missing_stages.clone(),
                 };
-                let control = chrome_button(
+                let control = size_action(chrome_button(
                     &format!("local-conflict/{}", side.query()),
                     side.label(),
                     side == *current,
                     move |s, tx| s.change_local_scope(scope.clone(), tx),
-                )
-                .h(button_height);
+                ));
                 actions = actions.child(if missing_stages.contains(&side) {
                     control.label(side.absent()).help(side.absent())
                 } else {
@@ -3790,19 +3800,17 @@ fn detail(s: &State, touch_layout: bool) -> El {
         {
             for (key, label, scope) in working_copy_scopes(r, active) {
                 actions = actions.child(
-                    chrome_button(key, label, active == &scope, move |s, tx| {
+                    size_action(chrome_button(key, label, active == &scope, move |s, tx| {
                         s.change_local_scope(scope.clone(), tx)
-                    })
-                    .h(button_height),
+                    })),
                 );
             }
         }
         if !patch_loaded {
             actions = actions.child(
-                chrome_button("local-diff-refresh", "Refresh", false, |s, _| {
+                size_action(chrome_button("local-diff-refresh", "Refresh", false, |s, _| {
                     s.reload_local_diff(s.review.local_context, false);
-                })
-                .h(button_height)
+                }))
                 .disabled(r.pending),
             );
         }
@@ -3963,7 +3971,7 @@ fn detail(s: &State, touch_layout: bool) -> El {
     }
     buttons = buttons.children(worktree_editor::view(s));
     let mut patch_tools = show_patch_tools.then(|| patch_toolbar::view(s));
-    if local.is_none() || report_patch {
+    if local_actions.is_none() {
         buttons = buttons.children(patch_tools.take());
     }
     let identity = if compact_patch {

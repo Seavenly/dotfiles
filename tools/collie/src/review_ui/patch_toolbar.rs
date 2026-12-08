@@ -644,7 +644,8 @@ fn working_copy(s: &State) -> Option<Section> {
     let Some(Selection::Local { scope, .. }) = r.selection.as_ref() else {
         return None;
     };
-    if r.report_origin.is_none()
+    let comparing = r.patch_options_open && r.patch_options_group == Some(Group::Compare);
+    if (r.report_origin.is_none() && !s.compact_layout && !comparing)
         || !matches!(
             scope,
             DiffScope::Tracked { .. }
