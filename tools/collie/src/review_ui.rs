@@ -3736,7 +3736,7 @@ fn working_copy_scopes(
     choices
 }
 
-fn detail(s: &State, touch_layout: bool) -> El {
+fn detail(s: &State, touch_layout: bool, touch_controls: bool) -> El {
     let r = &s.review;
     if r.selection.is_none() {
         return empty("Select a pull request or a saved review.");
@@ -3765,11 +3765,11 @@ fn detail(s: &State, touch_layout: bool) -> El {
     let button_height = if compact_patch { 24.0 } else { 28.0 };
     let inline_local_actions = |scope: &DiffScope| {
         !report_patch
-            && (!touch_layout || !patch_loaded || matches!(scope, DiffScope::Conflict { .. }))
+            && (!touch_controls || !patch_loaded || matches!(scope, DiffScope::Conflict { .. }))
     };
     let local_actions = local.filter(|(_, scope)| inline_local_actions(scope)).map(|(_, active)| {
         let size_action = |control: El| {
-            if touch_layout {
+            if touch_controls {
                 control.h(44.0).min_w(44.0)
             } else {
                 control.h(button_height)
@@ -3974,7 +3974,7 @@ fn detail(s: &State, touch_layout: bool) -> El {
         buttons = buttons.children(worktree_actions::button(r, entry));
     }
     buttons = buttons.children(worktree_editor::view(s));
-    let mut patch_tools = show_patch_tools.then(|| patch_toolbar::view(s));
+    let mut patch_tools = show_patch_tools.then(|| patch_toolbar::view(s, touch_controls));
     if local_actions.is_none() {
         buttons = buttons.children(patch_tools.take());
     }
@@ -4334,7 +4334,7 @@ pub fn view(
                 true,
                 short_landscape,
             ),
-            CompactPane::Detail => detail(s, true),
+            CompactPane::Detail => detail(s, true, touch_controls),
             CompactPane::Agent => col()
                 .w_full()
                 .grow(1.0)
@@ -4354,5 +4354,5 @@ pub fn view(
             )))
             .child(sizing::handle());
     }
-    layout.child(crate::ui::workspace_pane(detail(s, false)))
+    layout.child(crate::ui::workspace_pane(detail(s, false, touch_controls)))
 }

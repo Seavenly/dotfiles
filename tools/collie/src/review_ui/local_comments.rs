@@ -208,7 +208,7 @@ pub(super) fn open_highlight(s: &mut State, tx: &mut Tx) -> bool {
     false
 }
 
-pub(super) fn button(r: &ReviewState) -> Option<El> {
+pub(super) fn button(r: &ReviewState, touch_controls: bool) -> Option<El> {
     source(r)?;
     let count = notes(r).map_or(0, |notes| notes.comments.len());
     let title = if count == 0 {
@@ -226,7 +226,7 @@ pub(super) fn button(r: &ReviewState) -> Option<El> {
         })
         .press_on_return()
         .expanded(r.local_comments.open)
-        .h(25.0)
+        .h(if touch_controls { 44.0 } else { 25.0 })
         .help("Read comments saved in the recorded tuicr session"),
     )
 }

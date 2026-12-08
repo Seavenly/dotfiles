@@ -926,7 +926,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let confirmation = crate::command_ui::navigation::header_confirmation(s, cx);
     let compact = width < 720.0
         || (cx.keyboard_inset() > 0.0 && height <= SHORT_WORKSPACE_HEIGHT);
-    let touch_controls = compact || cx.touch_controls();
+    let touch_controls = compact || cfg!(target_os = "android") || cx.touch_controls();
     let size = (width, height);
     let content_bounds = [left, top, width, height];
     let view = app(
@@ -1000,7 +1000,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::command_ui::sidebar::menu(s))
         .children(crate::command_ui::inspector::panel_options(s))
         .children(crate::command_ui::split::layers::popover(s))
-        .children(crate::review_ui::patch_toolbar::popover(s, cx, content_bounds))
+        .children(crate::review_ui::patch_toolbar::popover(s, cx, content_bounds, touch_controls))
         .children(crate::review_ui::queue_picker(s, height, touch_controls))
         .children(crate::review_ui::detail_tools::menu(s))
         .children(crate::today_ui::brief_actions_menu(s))

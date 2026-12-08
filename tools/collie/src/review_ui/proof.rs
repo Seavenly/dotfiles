@@ -1333,8 +1333,9 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                 let (unstaged, _) = rt.presented("local-diff-unstaged").context("Compare scope")?;
                 ensure!(unstaged[3] >= 44.0, "Compare scopes need full touch targets");
                 screenshot(rt, &dir.join("phone-working-copy-compare.png"))?;
+                rt.set_touch_controls(true);
                 rt.set_viewport((1060.0, 760.0), 1.0);
-                step(rt);
+                screenshot(rt, &dir.join("unfolded-working-copy-compare.png"))?;
                 let elements = rt.elements();
                 let menu = elements.iter()
                     .find(|node| node.key.as_deref() == Some("diff-option-controls"))
@@ -1342,6 +1343,26 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                 ensure!(elements.iter().any(|item| {
                     item.key.as_deref() == Some("local-diff-unstaged") && item.path.starts_with(&menu.path)
                 }), "Widening the window dropped the open Compare actions");
+                let (options, _) = rt.presented("diff-options").context("Unfolded patch options")?;
+                ensure!(
+                    options[3] >= 44.0,
+                    "Patch options needs a full touch target after unfolding: {options:?}"
+                );
+                ensure!(elements.iter().any(|item| {
+                    item.key.as_deref() == Some("local-diff-unstaged")
+                        && item.path.starts_with(&menu.path) && item.rect[3] >= 44.0
+                }), "Unfolding shrank the open Compare menu's touch targets");
+                ensure!(
+                    rt.find("review-detail-patch-actions-row").is_none(),
+                    "The unfolded touch layout repeats the comparison controls outside the menu"
+                );
+                rt.set_touch_controls(false);
+                step(rt);
+                let (options, _) = rt.presented("diff-options").context("Desktop patch options")?;
+                ensure!(
+                    options[3] < 44.0 && rt.find("review-detail-patch-actions-row").is_some(),
+                    "Desktop should keep its inline actions and compact Patch options"
+                );
                 rt.set_viewport((390.0, 800.0), 1.0);
                 step(rt);
                 let system_back = |rt: &mut Runtime<State>| {

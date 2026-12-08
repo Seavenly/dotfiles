@@ -171,10 +171,10 @@ pub(crate) fn find_in_patch(s: &mut State, tx: &mut Tx) {
     }
 }
 
-pub(super) fn view(s: &State) -> El {
+pub(super) fn view(s: &State, touch_controls: bool) -> El {
     let r = &s.review;
     let options = r.patch_options_open;
-    let height = if s.compact_layout {
+    let height = if touch_controls {
         TOUCH_ROW_HEIGHT
     } else if r.compact_patch {
         24.0
@@ -212,7 +212,7 @@ pub(super) fn view(s: &State) -> El {
         .min_w(0.0)
         .items_center()
         .gap(4.0)
-        .children(local_comments::button(r))
+        .children(local_comments::button(r, touch_controls))
         .children(report_scope_button(r, height))
         .child(trigger)
 }
@@ -905,12 +905,13 @@ pub(crate) fn popover(
     s: &State,
     cx: &rune::Cx<State>,
     [_, top, _, viewport_height]: [f32; 4],
+    touch_controls: bool,
 ) -> Option<El> {
     let r = &s.review;
     if !options_active(s) {
         return None;
     }
-    let (row_height, height) = if s.compact_layout {
+    let (row_height, height) = if touch_controls {
         (TOUCH_ROW_HEIGHT, 440.0)
     } else {
         let height = r.companion_size.viewport().map_or(285.0, |viewport| {
