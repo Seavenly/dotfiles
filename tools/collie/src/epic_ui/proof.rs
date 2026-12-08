@@ -699,6 +699,24 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "The typed query and a matching Epic should both be visible"
     );
     rt.set_keyboard_inset(0.0);
+    rt.update(|_, tx| tx.focus(super::INDEX_TAB, false));
+    step(rt);
+    crate::system_back::dispatching(true);
+    rt.key(Key::Escape.into());
+    step(rt);
+    crate::system_back::dispatching(false);
+    ensure!(
+        rt.state.epic.open
+            && rt.state.compact_epic_pane == super::CompactPane::Index
+            && rt.elements().iter().any(|node| {
+                node.key.as_deref() == Some(super::index::INPUT)
+                    && node.text.as_deref().unwrap_or_default().is_empty()
+            })
+            && rt.state.epic.selected == active_story
+            && crate::proof::focused(rt, super::INDEX_TAB),
+        "Android Back should clear the visible Epic filter without leaving the Index when focus moved to its tab"
+    );
+    rt.set_touch_controls(true);
     for (tab, pane) in [
         (super::STORY_TAB, super::STORY_SCROLL),
         (super::INDEX_TAB, super::index::INPUT),
@@ -713,6 +731,10 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         ensure!(crate::proof::focused(rt, tab));
         rt.set_viewport((840.0, 720.0), 1.0);
         step(rt);
+        if tab == super::INDEX_TAB {
+            let (bounds, _) = rt.presented(super::index::INPUT).context("Unfolded Epic search")?;
+            ensure!(bounds[3] >= 44.0, "Epic search needs a full touch target after unfolding: {bounds:?}");
+        }
         ensure!(
             crate::proof::focused(rt, pane)
                 && rt.state.epic.selected == active_story
@@ -725,6 +747,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             screenshot(rt, &dir.join("epic-unfolded-story-focus.png"))?;
         }
     }
+    rt.set_touch_controls(false);
     println!("PASS Epic hands focused phone tabs to their docked panes when unfolding");
     rt.set_viewport((1360.0, 840.0), 1.0);
     step(rt);

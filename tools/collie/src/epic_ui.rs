@@ -266,6 +266,11 @@ impl State {
     }
 
     pub(super) fn back_in_epic(&mut self, tx: &mut Tx) {
+        if self.compact_layout && self.compact_epic_pane == CompactPane::Index
+            && index::clear_search(self, tx, true)
+        {
+            return;
+        }
         match (self.compact_layout, self.compact_epic_pane) {
             (true, CompactPane::Story) => self.focus_compact_epic_pane(CompactPane::Graph, tx),
             (true, CompactPane::Graph) => self.focus_compact_epic_pane(CompactPane::Index, tx),
@@ -1310,7 +1315,13 @@ pub(crate) enum CompactPane {
     Story,
 }
 
-pub(super) fn view(s: &State, compact: bool, touch_layout: bool, short_landscape: bool) -> El {
+pub(super) fn view(
+    s: &State,
+    compact: bool,
+    touch_layout: bool,
+    touch_controls: bool,
+    short_landscape: bool,
+) -> El {
     let detail = s.epic.model().zip(selected_story(s));
     let story_width = if compact { 224 } else { 320 };
     let badges = Rc::new(Catalog::new(s).agent_badges(s));
@@ -1345,7 +1356,9 @@ pub(super) fn view(s: &State, compact: bool, touch_layout: bool, short_landscape
                 .then(|| tab(STORY_TAB, "Story", CompactPane::Story)),
         );
         let content = match (active, detail) {
-            (CompactPane::Index, _) => index::view(s, badges, false, !short_landscape).w_full(),
+            (CompactPane::Index, _) => {
+                index::view(s, badges, false, !short_landscape, touch_controls).w_full()
+            }
             (CompactPane::Story, Some((model, selected))) => {
                 story::view(s, model, selected, &badges).w_full()
             }
@@ -1375,7 +1388,7 @@ pub(super) fn view(s: &State, compact: bool, touch_layout: bool, short_landscape
         let width = index::width(s, limits);
         body = body
             .child(crate::ui::workspace_pane(
-                index::view(s, Rc::clone(&badges), width < 168.0, true)
+                index::view(s, Rc::clone(&badges), width < 168.0, true, touch_controls)
                     .w(width)
                     .padding(1.0)
                     .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),

@@ -112,22 +112,26 @@ pub(super) fn focus_search(tx: &mut Tx) {
     tx.select_all_text(INPUT);
 }
 
+pub(super) fn clear_search(s: &mut State, tx: &mut Tx, only_if_filtered: bool) -> bool {
+    if only_if_filtered && s.epic.search.text.text.is_empty() {
+        return false;
+    }
+    s.epic.search = Search::default();
+    if let Some(key) = &s.epic.chosen {
+        tx.scroll_into_view_in(SCROLL, key_for(key));
+    }
+    true
+}
+
 fn search_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.mods != Default::default() {
         return false;
     }
     if event.key == Key::Escape {
-        let system_back = crate::system_back::is_back(event);
-        if system_back && s.epic.search.text.text.is_empty() {
-            return false;
+        if crate::system_back::is_back(event) {
+            return clear_search(s, tx, true);
         }
-        s.epic.search = Search::default();
-        if let Some(key) = &s.epic.chosen {
-            tx.scroll_into_view_in(SCROLL, key_for(key));
-        }
-        if system_back {
-            return true;
-        }
+        clear_search(s, tx, false);
         if s.compact_layout {
             s.focus_compact_epic_pane(CompactPane::Graph, tx);
         } else {
@@ -337,6 +341,7 @@ pub(super) fn view(
     badges: Rc<HashMap<Target, AgentBadge>>,
     narrow: bool,
     show_heading: bool,
+    touch: bool,
 ) -> El {
     let cards = col().w_full().gap(2.0).px(5.0).py(6.0);
     let entries = matches(&s.epic);
@@ -348,7 +353,7 @@ pub(super) fn view(
         .label("Find an epic")
         .controls(SCROLL)
         .placeholder("Find an epic…", color(theme::MUTED))
-        .h(if s.compact_layout { 44.0 } else { 27.0 })
+        .h(if touch { 44.0 } else { 27.0 })
         .on_edit(|s: &mut State| &mut s.epic.search.text)
         .on_input_change(|s: &mut State, tx| {
             s.epic.search.cursor = None;
