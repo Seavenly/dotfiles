@@ -182,6 +182,23 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
             .with_context(|| format!("Touch key {key} did not deliver the expected PTY bytes"))?;
         ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == draft);
     }
+    touch(rt, "compact-terminal-control-keys")?;
+    ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == draft);
+    for (key, byte) in [
+        ("a", 1), ("c", 3), ("d", 4), ("e", 5), ("l", 12), ("r", 18),
+        ("u", 21), ("w", 23), ("z", 26),
+    ] {
+        let control = format!("compact-special-key/{key}");
+        visible_controls(rt, &[&control])?;
+        touch(rt, &control)?;
+        expected.push(byte);
+        wait(rt, |_| read(&second) == expected)
+            .with_context(|| format!("Touch Ctrl+{key} did not reach the active PTY"))?;
+        ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == draft);
+    }
+    screenshot(rt, &directory.join("terminal-touch-control-keys-with-ime.png"))?;
+    touch(rt, "compact-terminal-control-keys")?;
+    visible_controls(rt, &["compact-special-key/tab"])?;
     touch(rt, "compact-terminal-send")?;
     expected.extend_from_slice(draft.as_bytes());
     expected.push(b'\r');

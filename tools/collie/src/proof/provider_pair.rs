@@ -323,8 +323,10 @@ fn answer(
         press(rt, "compact-terminal-input")?;
         rt.paste(draft);
         step(rt);
-        if !rt.state.compact_terminal_keys {
-            press(rt, "compact-terminal-keys")?;
+        match rt.state.compact_terminal_keys {
+            crate::ui::TerminalKeys::Closed => press(rt, "compact-terminal-keys")?,
+            crate::ui::TerminalKeys::Control => press(rt, "compact-terminal-control-keys")?,
+            crate::ui::TerminalKeys::Basic => {}
         }
         press(rt, "compact-special-key/enter")?;
     } else {

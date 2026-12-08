@@ -1652,6 +1652,13 @@ pub(crate) fn terminal_composer_row(key: &str) -> El {
         .items_center()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TerminalKeys {
+    Closed,
+    Basic,
+    Control,
+}
+
 pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
     use crate::{command_ui::navigation, terminal};
 
@@ -1732,11 +1739,14 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
         .child(entry)
         .child(
             button("compact-terminal-keys", "Keys", |s, _| {
-                s.compact_terminal_keys = !s.compact_terminal_keys;
+                s.compact_terminal_keys = match s.compact_terminal_keys {
+                    TerminalKeys::Closed => TerminalKeys::Basic,
+                    _ => TerminalKeys::Closed,
+                };
             })
             .preserve_focus_on_press(true)
             .press_on_return()
-            .expanded(s.compact_terminal_keys)
+            .expanded(s.compact_terminal_keys != TerminalKeys::Closed)
             .h(44.0),
         )
         .child(
@@ -1750,7 +1760,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
             .press_on_return()
             .h(44.0),
         );
-    let keys = s.compact_terminal_keys.then(|| {
+    let keys = (s.compact_terminal_keys != TerminalKeys::Closed).then(|| {
         let plain = Mods::default();
         let shifted = Mods {
             shift: true,
@@ -1777,19 +1787,53 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
             .px(6.0)
             .min_w(32.0)
         };
+        let control_open = s.compact_terminal_keys == TerminalKeys::Control;
+        let control_toggle = button(
+            "compact-terminal-control-keys",
+            if control_open { "Basic" } else { "Ctrl" },
+            move |s, _| {
+                s.compact_terminal_keys = if control_open {
+                    TerminalKeys::Basic
+                } else {
+                    TerminalKeys::Control
+                };
+            },
+        )
+        .label(if control_open {
+            "Show basic terminal keys"
+        } else {
+            "Show terminal Ctrl keys"
+        })
+        .preserve_focus_on_press(true)
+        .press_on_return()
+        .expanded(control_open)
+        .h(44.0)
+        .min_w(44.0);
+        let panel = row()
+            .key("compact-special-keys")
+            .w_full()
+            .min_h(46.0)
+            .flex_wrap()
+            .gap(4.0)
+            .px(6.0);
+        if control_open {
+            return panel.child(control_toggle).children(
+                ['a', 'c', 'd', 'e', 'l', 'r', 'u', 'w', 'z']
+                    .into_iter()
+                    .map(|key| {
+                        let caption = format!("Ctrl+{}", key.to_ascii_uppercase());
+                        key_button(&caption, &caption, &key.to_string(), Key::Command(key), control)
+                            .min_w(44.0)
+                    }),
+            );
+        }
         let arrows = row()
             .gap(4.0)
             .child(key_button("↑", "Up arrow", "up", Key::Up, plain))
             .child(key_button("↓", "Down arrow", "down", Key::Down, plain))
             .child(key_button("←", "Left arrow", "left", Key::Left, plain))
             .child(key_button("→", "Right arrow", "right", Key::Right, plain));
-        row()
-            .key("compact-special-keys")
-            .w_full()
-            .min_h(46.0)
-            .flex_wrap()
-            .gap(4.0)
-            .px(6.0)
+        panel
             .child(key_button("Esc", "Escape", "escape", Key::Escape, plain))
             .child(key_button("Tab", "Tab", "tab", Key::Tab, plain))
             .child(key_button(
@@ -1815,6 +1859,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
                 control,
             ))
             .child(arrows)
+            .child(control_toggle)
     });
     col()
         .key(format!(
