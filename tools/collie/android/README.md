@@ -146,6 +146,11 @@ diff-context fixture verified that repository setup guidance appears after
 HQ confirms an empty repository list, while the loading view keeps the
 queue clear.
 
+The x86_64 emulator installed 0.2.91, authenticated through disposable
+OpenSSH to Rex and HQ, migrated an existing SSH key and server profile
+into Keystore-protected storage, and persisted a terminal selection in
+the connection’s own record.
+
 ### Checks on the foldable
 
 1. Upgrade the existing app and reconnect over NetBird. Confirm the saved
