@@ -4042,7 +4042,7 @@ fn compact_agent_context(s: &State) -> Option<El> {
     )
 }
 
-pub fn view(s: &State, width: f32, touch_layout: bool) -> El {
+pub fn view(s: &State, width: f32, touch_layout: bool, short_landscape: bool) -> El {
     let mut layout = row()
         .key("review")
         .grow(1.0)
@@ -4118,7 +4118,7 @@ pub fn view(s: &State, width: f32, touch_layout: bool) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .child(agent::view(s, true).w_full())
+                .child(agent::view(s, true, short_landscape).w_full())
                 .children(questions::view(s).map(|view| view.w_full())),
         };
         return layout.child(col().w_full().min_h(0.0).child(controls).child(pane));

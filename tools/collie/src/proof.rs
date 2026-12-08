@@ -1653,6 +1653,54 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     tap(rt, "close-compact-drawer")?;
 
+    rt.update(|s, _| s.last_hq_read = Some(0));
+    step(rt);
+    tap(rt, "compact-terminal-input")?;
+    rt.ime(rune::Ime::Commit("Landscape draft".into()));
+    rt.set_keyboard_inset(180.0);
+    step(rt);
+    tap(rt, "compact-terminal-keys")?;
+    capture(rt, &dir.join("command-landscape-terminal-keys.png"))?;
+    visible_controls(rt, &[
+        "mobile-sessions",
+        "show-today",
+        "show-review",
+        "show-epic",
+        "mobile-details",
+        "compact-terminal-input",
+        "compact-terminal-send",
+        "compact-special-key/c",
+    ])?;
+    let ([_, _, _, terminal_height], _) =
+        rt.presented("terminal-viewport").context("Landscape terminal with the keyboard open")?;
+    ensure!(
+        terminal_height >= 2.0 * crate::terminal::CELL_H,
+        "Landscape terminal has only {terminal_height} points for output above the keyboard and Keys panel"
+    );
+    tap(rt, "compact-terminal-control-keys")?;
+    let ([x, y, width, height], _) = rt
+        .presented("compact-keys-scroll")
+        .context("Landscape shortcut strip")?;
+    let (start, y) = (x + width - 20.0, y + height / 2.0);
+    rt.touch(27, rune::TouchPhase::Started, start, y, 1.0);
+    rt.touch(27, rune::TouchPhase::Moved, start - 50.0, y, 1.1);
+    rt.touch(27, rune::TouchPhase::Moved, start - 215.0, y, 1.2);
+    rt.touch(27, rune::TouchPhase::Ended, start - 215.0, y, 1.3);
+    step(rt);
+    visible_controls(rt, &["compact-special-key/z", "compact-terminal-input"])?;
+    ensure!(
+        focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == "Landscape draft",
+        "Scrolling terminal keys in landscape should preserve composer focus and the draft"
+    );
+    screenshot(rt, &dir.join("command-landscape-terminal-ctrl.png"))?;
+    tap(rt, "compact-terminal-keys")?;
+    rt.set_keyboard_inset(0.0);
+    rt.update(|s, _| {
+        s.compact_drafts.clear();
+        s.last_hq_read = None;
+    });
+    step(rt);
+
     rt.set_viewport((840.0, 360.0), 1.0);
     capture(rt, &dir.join("command-landscape-wide.png"))?;
     ensure!(rt.find("command-workspace").is_some());

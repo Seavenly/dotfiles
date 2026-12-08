@@ -1,6 +1,6 @@
 //! Preview terminal type locally during a pinch. Refit Rex when the gesture ends.
 use super::routes::visible_target;
-use super::{CellSize, MAX_FONT_SIZE, MIN_FONT_SIZE, PADDING, PREVIEW_PADDING, Surface};
+use super::{CellSize, MAX_FONT_SIZE, MIN_FONT_SIZE, PREVIEW_PADDING, Surface};
 use crate::{
     State, command_ui, review_ui, theme,
     ui::{color, label},
@@ -176,8 +176,8 @@ fn apply(s: &mut State, requested: u8, visit: Option<Visit>, tx: &mut Tx) {
             });
         }
     } else {
-        if let Some((w, h)) = s.terminal_bounds {
-            s.terminal_size = cells.fit(w, h, PADDING);
+        if let Some((w, h)) = s.terminal_content_bounds {
+            s.terminal_size = cells.fit_content(w, h);
             s.fit_terminal(tx);
         }
         super::reveal_cursor(s, tx);

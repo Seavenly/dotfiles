@@ -67,10 +67,14 @@ impl CellSize {
     }
 
     fn fit(self, width: f32, height: f32, padding: f32) -> (u16, u16) {
-        let cols = ((width - 2.0 * padding) / self.width)
+        self.fit_content(width - 2.0 * padding, height - 2.0 * padding)
+    }
+
+    fn fit_content(self, width: f32, height: f32) -> (u16, u16) {
+        let cols = (width / self.width)
             .floor()
             .clamp(20.0, 500.0) as u16;
-        let rows = ((height - 2.0 * padding) / self.height)
+        let rows = (height / self.height)
             .floor()
             .clamp(4.0, 250.0) as u16;
         (cols, rows)
@@ -184,7 +188,8 @@ fn terminal_color(c: RgbColor) -> Color {
     }
 }
 
-pub fn view(s: &State) -> El {
+pub fn view(s: &State, short_landscape: bool) -> El {
+    let padding = if short_landscape { 6.0 } else { PADDING };
     let size = font_zoom::size(s, Surface::Command);
     let cells = CellSize::for_font(size);
     let mut surface = col()
@@ -197,17 +202,18 @@ pub fn view(s: &State) -> El {
             || color(crate::theme::PANEL),
             |frame| terminal_color(frame.background),
         ))
-        .padding(PADDING)
+        .padding(padding)
         .focusable(true)
         .role("terminal")
         .label("Rex terminal")
         .on_press_tx(focus)
         .on_secondary_press(|s, press, tx| context_menu::open(s, press, None, tx))
         .on_key(key)
-        .on_layout_tx(|s: &mut State, [_, _, w, h], tx| {
-            s.terminal_bounds = Some((w, h));
+        .on_layout_tx(move |s: &mut State, [_, _, w, h], tx| {
+            let content = (w - 2.0 * padding, h - 2.0 * padding);
+            s.terminal_content_bounds = Some(content);
             let cells = CellSize::for_font(s.command.terminal_font_size());
-            s.terminal_size = cells.fit(w, h, PADDING);
+            s.terminal_size = cells.fit_content(content.0, content.1);
             if !s.fit_terminal(tx) {
                 tx.live_only();
             }
@@ -328,7 +334,7 @@ pub fn view(s: &State) -> El {
                 frame
                     .cursor
                     .is_none()
-                    .then(|| ime::hidden_cursor(s, Surface::Command, size, cells, PADDING))
+                    .then(|| ime::hidden_cursor(s, Surface::Command, size, cells, padding))
                     .flatten(),
             )
             .children(frame.scrollback.map(|history| {
@@ -336,7 +342,7 @@ pub fn view(s: &State) -> El {
                 scrollbar::view(
                     routes::RoutedTerminal::Main(visit),
                     history,
-                    PADDING,
+                    padding,
                     terminal_color(frame.background),
                 )
             }));

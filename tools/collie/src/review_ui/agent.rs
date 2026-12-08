@@ -187,7 +187,7 @@ fn choices(candidates: &[Companion<'_>], current: Option<Companion<'_>>) -> El {
         }))
 }
 
-pub(super) fn view(s: &State, compact: bool) -> El {
+pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
     let touch_entry = compact || cfg!(target_os = "android");
     let candidates = s.review_companions();
     if let Some(agent) = s.review_companion() {
@@ -298,7 +298,9 @@ pub(super) fn view(s: &State, compact: bool) -> El {
                     .map(|error| label(error).wrap().padding(7.0)),
             )
             .child(content)
-            .children(touch_entry.then(|| crate::ui::compact_composer(s, true, agent.target())));
+            .children(touch_entry.then(|| {
+                crate::ui::compact_composer(s, true, agent.target(), short_landscape)
+            }));
         return preview_card(
             "review-agent",
             title,

@@ -242,6 +242,29 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
         "Sending an active composition should clear it and restore composer focus"
     );
 
+    let landscape_draft = "回転しても残るメモ";
+    rt.ime(Ime::Commit(landscape_draft.into()));
+    rt.set_viewport((680.0, 360.0), 1.0);
+    rt.set_keyboard_inset(180.0);
+    step(rt);
+    visible_controls(rt, &["compact-terminal-input", "compact-terminal-send", "new-terminal"])?;
+    ensure!(rt.find(&format!("terminal-tab/{}", second.block)).is_none());
+    ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == landscape_draft);
+    touch(rt, "compact-terminal-control-keys")?;
+    touch(rt, "compact-special-key/d")?;
+    expected.push(4);
+    wait(rt, |_| read(&second) == expected).context("Ctrl+D in the landscape shortcut strip")?;
+    screenshot(rt, &directory.join("terminal-landscape-live-composer.png"))?;
+    rt.set_viewport((320.0, 680.0), 1.0);
+    rt.set_keyboard_inset(250.0);
+    step(rt);
+    ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == landscape_draft);
+    touch(rt, "compact-terminal-send")?;
+    expected.extend_from_slice(landscape_draft.as_bytes());
+    expected.push(b'\r');
+    wait(rt, |_| read(&second) == expected)
+        .context("Rotating back and sending should reach the same live terminal")?;
+
     let second_draft = "次の質問";
     rt.ime(Ime::Commit(second_draft.into()));
     let unfinished = "について";

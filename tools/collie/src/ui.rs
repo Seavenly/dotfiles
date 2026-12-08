@@ -660,6 +660,7 @@ fn work_column(
     s: &State,
     catalog: &crate::command_ui::Catalog<'_>,
     inline_shell_actions: Option<El>,
+    short_landscape: bool,
 ) -> El {
     #[cfg(collie_webview)]
     if s.html.open() {
@@ -745,15 +746,16 @@ fn work_column(
                 ),
         );
     }
-    let terminal = crate::command_ui::split::layout(s, catalog, crate::terminal::view(s));
-    center.child(terminal).child(terminal_footer(s))
+    let terminal =
+        crate::command_ui::split::layout(s, catalog, crate::terminal::view(s, short_landscape));
+    center.child(terminal).children(terminal_footer(s, short_landscape))
 }
 
-fn terminal_footer(s: &State) -> El {
+fn terminal_footer(s: &State, short_landscape: bool) -> Option<El> {
     use crate::terminal::search;
 
     if let Some(bar) = search::bar(s) {
-        return bar;
+        return Some(bar);
     }
     let frame = s.snapshot.frame.as_ref();
     let reading_history = frame.is_some_and(|frame| frame.reading_history);
@@ -766,7 +768,11 @@ fn terminal_footer(s: &State) -> El {
     } else {
         None
     };
-    row()
+    let feedback = crate::command_ui::navigation::terminal_feedback(s);
+    if short_landscape && !reading_history && feedback.is_none() {
+        return None;
+    }
+    Some(row()
         .key("terminal-footer")
         .w_full()
         .h(search::COMMAND_BAR_HEIGHT)
@@ -783,7 +789,7 @@ fn terminal_footer(s: &State) -> El {
                 .h(26.0)
                 .center()
                 .clip_rounded(0.0)
-                .children(crate::command_ui::navigation::terminal_feedback(s)),
+                .children(feedback),
         )
         .children(reading_history.then(|| {
             chrome_button(
@@ -795,7 +801,7 @@ fn terminal_footer(s: &State) -> El {
             .press_on_return()
             .h(25.0)
             .px(8.0)
-        }))
+        })))
 }
 
 fn terminal_workspace(
@@ -804,6 +810,7 @@ fn terminal_workspace(
     catalog: &crate::command_ui::Catalog<'_>,
     cached: Option<&crate::command_ui::Catalog<'_>>,
     touch_entry: bool,
+    short_landscape: bool,
 ) -> El {
     let remembered = || {
         let target = s.snapshot.selected.as_ref()?;
@@ -815,13 +822,14 @@ fn terminal_workspace(
     };
     let tab_space = session.or_else(|| cached.and_then(|_| remembered()));
     let (mut shell_tabs, mut inline_shell_actions) =
-        crate::command_ui::tabs::view(s, tab_space, cached.unwrap_or(catalog));
+        crate::command_ui::tabs::view(s, tab_space, cached.unwrap_or(catalog), !short_landscape);
     if cached.is_some() {
         shell_tabs = shell_tabs.map(El::inert);
         inline_shell_actions = inline_shell_actions.map(El::inert);
     }
     // The tab strip can appear after the selected terminal is already receiving input.
-    let work = work_column(s, catalog, inline_shell_actions).key("terminal-work-column");
+    let work = work_column(s, catalog, inline_shell_actions, short_landscape)
+        .key("terminal-work-column");
     #[cfg(collie_webview)]
     let touch_entry = touch_entry && !s.html.open();
     let touch_target = s.snapshot.selected.as_ref().filter(|_| touch_entry);
@@ -849,7 +857,9 @@ fn terminal_workspace(
                     } else {
                         crate::command_ui::companion::layout(s, work)
                     })
-                    .children(touch_target.map(|target| compact_composer(s, false, target))),
+                    .children(touch_target.map(|target| {
+                        compact_composer(s, false, target, short_landscape)
+                    })),
             ),
     )
 }
@@ -1217,6 +1227,8 @@ fn app(
     confirmation: Option<&str>,
 ) -> El {
     let touch_layout = width < 720.0;
+    let landscape_header = touch_layout && width >= 540.0 && height <= 430.0;
+    let short_landscape = landscape_header && height <= 260.0;
     let compact_header = width
         < if cfg!(target_os = "macos") {
             1060.0
@@ -1292,7 +1304,7 @@ fn app(
         .child(crate::command_ui::shortcuts::toolbar_button())
         .children(crate::notifications::toolbar(s));
     let header = if touch_layout {
-        compact_header_view(s)
+        compact_header_view(s, landscape_header)
     } else {
         header
     };
@@ -1338,6 +1350,7 @@ fn app(
                         &model,
                         None,
                         cfg!(target_os = "android") || touch_layout,
+                        short_landscape,
                     ),
                     touch_layout,
                     (width, height),
@@ -1359,7 +1372,7 @@ fn app(
             .fill(color(theme::CANVAS))
             .child(header)
             .child(inset_workspace(
-                crate::review_ui::view(s, width, touch_layout),
+                crate::review_ui::view(s, width, touch_layout, short_landscape),
                 workspace_inset,
             ));
     }
@@ -1387,6 +1400,7 @@ fn app(
         &model,
         cached.as_ref(),
         cfg!(target_os = "android") || touch_layout,
+        short_landscape,
     );
     let sidebar = |width| {
         let view = if let Some(cached) = &cached {
@@ -1545,12 +1559,12 @@ fn app(
         .child(inset_workspace(workspace, workspace_inset))
 }
 
-fn compact_header_view(s: &State) -> El {
+fn compact_header_view(s: &State, single_row: bool) -> El {
     let command = !s.today.open && !s.review.open && !s.epic.open;
     let mut navigation = row()
         .key("compact-actions")
         .w_full()
-        .h(48.0)
+        .h(if single_row { 44.0 } else { 48.0 })
         .px(6.0)
         .gap(4.0)
         .items_center();
@@ -1590,12 +1604,18 @@ fn compact_header_view(s: &State) -> El {
             "Details",
         ));
     }
-    col()
-        .key("app-header")
-        .w_full()
-        .fill(color(theme::CHROME))
-        .child(navigation)
-        .child(workspace_tabs(s, true).h(38.0))
+    let tabs = workspace_tabs(s, true).h(38.0);
+    let header = if single_row {
+        row()
+            .h(44.0)
+            .pl(6.0)
+            .items_center()
+            .child(tabs)
+            .child(navigation.w(0.0).min_w(0.0).grow(1.0))
+    } else {
+        col().child(navigation).child(tabs)
+    };
+    header.key("app-header").w_full().fill(color(theme::CHROME))
 }
 
 fn compact_drawer_button(s: &State, drawer: Drawer, key: &'static str, caption: &str) -> El {
@@ -1659,7 +1679,7 @@ pub(crate) enum TerminalKeys {
     Control,
 }
 
-pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
+pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_keys: bool) -> El {
     use crate::{command_ui::navigation, terminal};
 
     if let Some(bar) =
@@ -1811,9 +1831,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
         .min_w(44.0);
         let panel = row()
             .key("compact-special-keys")
-            .w_full()
             .min_h(46.0)
-            .flex_wrap()
             .gap(4.0)
             .px(6.0)
             .key_layer(move |s: &mut State, event, tx| {
@@ -1836,6 +1854,11 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
                 s.compact_terminal_keys = TerminalKeys::Closed;
                 true
             });
+        let panel = if inline_keys {
+            panel.h(50.0).items_center()
+        } else {
+            panel.w_full().flex_wrap()
+        };
         if control_open {
             return panel.child(control_toggle).children(
                 ['a', 'c', 'd', 'e', 'l', 'r', 'u', 'w', 'z']
@@ -1853,6 +1876,11 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
             .child(key_button("↓", "Down arrow", "down", Key::Down, plain))
             .child(key_button("←", "Left arrow", "left", Key::Left, plain))
             .child(key_button("→", "Right arrow", "right", Key::Right, plain));
+        let (panel, control_toggle) = if inline_keys {
+            (panel.child(control_toggle), None)
+        } else {
+            (panel, Some(control_toggle))
+        };
         panel
             .child(key_button("Esc", "Escape", "escape", Key::Escape, plain))
             .child(key_button("Tab", "Tab", "tab", Key::Tab, plain))
@@ -1879,9 +1907,27 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
                 control,
             ))
             .child(arrows)
-            .child(control_toggle)
+            .children(control_toggle)
     });
-    col()
+    let deck = match keys {
+        Some(keys) if inline_keys => row()
+            .h(50.0)
+            .items_center()
+            .child(
+                row()
+                    .key("compact-keys-scroll")
+                    .h_full()
+                    .w(0.0)
+                    .min_w(0.0)
+                    .grow(1.0)
+                    .scroll_x()
+                    .scroll_edge_fade(8.0)
+                    .child(keys),
+            )
+            .child(input.w(244.0)),
+        keys => col().children(keys).child(input),
+    };
+    deck
         .key(format!(
             "compact-input-deck/{}/{}/{}",
             if review { "review" } else { "command" },
@@ -1890,8 +1936,6 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
         ))
         .w_full()
         .fill(color(theme::CHROME))
-        .children(keys)
-        .child(input)
 }
 
 pub fn demo() -> Snapshot {

@@ -336,11 +336,15 @@ pub(crate) fn view(
     s: &State,
     space: Option<&Session>,
     catalog: &Catalog<'_>,
+    show_strip: bool,
 ) -> (Option<El>, Option<El>) {
     let current = space.map(|space| space.session_id.as_str());
+    let tools = current.map(new_terminal);
+    if !show_strip {
+        return (None, tools);
+    }
     let all_shells = s.command.preferences.shell_tabs_all_spaces;
     let tabs = visible_tabs(s, catalog, current);
-    let tools = current.map(new_terminal);
     if tabs.is_empty() {
         return (None, tools);
     }
