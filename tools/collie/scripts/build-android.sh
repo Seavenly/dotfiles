@@ -51,6 +51,7 @@ if [[ ! -f "$ANDROID_JAR" || ! -x "$SDK_BUILD/aapt2" || ! -x "$SDK_BUILD/d8" ||
   echo "Android platform 35, build-tools 35.0.0, or the NDK compiler are missing." >&2
   exit 1
 fi
+scripts/bootstrap.sh --check-rune
 if [[ ! -d .deps/rune/crates/rune/android/src/main/java ]]; then
   echo "Run scripts/bootstrap.sh to install Collie's pinned Rune source." >&2
   exit 1
@@ -80,7 +81,8 @@ export "PKG_CONFIG_ALLOW_CROSS_${TARGET_ENV}=1"
 cargo +1.99.1 rustc --locked --profile "$PROFILE" --target "$TARGET" --no-default-features \
   --features android-client --lib --crate-type cdylib
 
-OUT="$CARGO_TARGET_DIR/android"
+DEFAULT_OUT="$CARGO_TARGET_DIR/android"
+OUT="${COLLIE_ANDROID_OUTPUT_DIR:-$DEFAULT_OUT}"
 mkdir -p "$OUT"
 STAGE="$(mktemp -d "$OUT/package.XXXXXX")"
 KEY_STAGE=
@@ -124,9 +126,11 @@ with ZipFile(stage / "unaligned.apk", "a") as apk:
         apk.write(dex, dex.name, ZIP_DEFLATED)
     apk.write(library, f"lib/{abi}/libcollie.so", ZIP_STORED)
 PY
+rm "$SO"
 "$SDK_BUILD/zipalign" -f -P 16 4 "$STAGE/unaligned.apk" "$STAGE/aligned.apk"
+rm "$STAGE/unaligned.apk"
 
-KEYSTORE="${COLLIE_ANDROID_KEYSTORE:-$OUT/debug.keystore}"
+KEYSTORE="${COLLIE_ANDROID_KEYSTORE:-$DEFAULT_OUT/debug.keystore}"
 if [[ ! -f "$KEYSTORE" ]]; then
   key_directory="$(dirname "$KEYSTORE")"
   mkdir -p "$key_directory"

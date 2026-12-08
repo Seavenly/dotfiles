@@ -1,16 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+revision=a32440d3cf787e90bb9eafcf6618ea1b67eadfac
+
+rune_revision() {
+  if [[ -e .deps/rune/.git ]]; then
+    git -C .deps/rune rev-parse HEAD
+  elif [[ -d .deps/rune && -f .deps/rune-revision ]]; then
+    cat .deps/rune-revision
+  fi
+}
+
+if [[ "${1:-}" == --check-rune ]]; then
+  if [[ "$(rune_revision)" != "$revision" ]]; then
+    echo "Rune source does not match the pinned revision. Run scripts/bootstrap.sh before building." >&2
+    exit 1
+  fi
+  exit 0
+fi
+
 command -v rustup >/dev/null || { echo "Install Rust via https://rustup.rs, then rerun this command." >&2; exit 1; }
 if [[ "$(uname -s)" == Darwin ]] && ! xcrun --find clang >/dev/null 2>&1; then
   echo "Install the Apple Command Line Tools with xcode-select --install, then rerun this command." >&2
   exit 1
 fi
-revision=a32440d3cf787e90bb9eafcf6618ea1b67eadfac
 if [[ -e .deps/rune/.git ]]; then
-  actual=$(git -C .deps/rune rev-parse HEAD)
+  actual=$(rune_revision)
   [[ "$actual" == "$revision" ]] || { echo "Rune checkout does not match pinned revision." >&2; exit 1; }
-elif [[ ! -d .deps/rune || ! -f .deps/rune-revision ]] || [[ "$(cat .deps/rune-revision)" != "$revision" ]]; then
+elif [[ "$(rune_revision)" != "$revision" ]]; then
   previous=$(cat .deps/rune-revision 2>/dev/null || true)
   if [[ -e .deps/rune || -L .deps/rune ]]; then
     [[ -d .deps/rune && ! -L .deps/rune && "$previous" =~ ^[0-9a-f]{40}$ ]] ||
