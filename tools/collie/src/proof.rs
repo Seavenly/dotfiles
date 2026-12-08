@@ -1907,8 +1907,32 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     within_active_pane(rt, "shortcuts-dialog", 300.0)?;
     visible_controls(rt, &["shortcut-theme", "ui-scale-up"])?;
     ensure!(focused(rt, "shortcut-settings"), "The settings command should focus its controls");
+    let size_settings = ["ui-scale-down", "ui-scale-reset", "ui-scale-up"];
+    visible_controls(rt, &size_settings)?;
+    for key in size_settings {
+        let (bounds, _) = rt.presented(key).context("Interface size control")?;
+        ensure!(
+            bounds[2] >= 44.0 && bounds[3] >= 44.0,
+            "{key} needs a full touch target, got {bounds:?}"
+        );
+    }
+    let scale = crate::command_ui::ui_scale::factor(&rt.state);
+    tap(rt, "ui-scale-up")?;
+    ensure!(crate::command_ui::ui_scale::factor(&rt.state) > scale);
+    tap(rt, "ui-scale-down")?;
+    ensure!(crate::command_ui::ui_scale::factor(&rt.state) == scale);
     capture(rt, &dir.join("settings-from-touch-palette.png"))?;
+    rt.set_keyboard_inset(620.0);
+    step(rt);
+    within_active_pane(rt, "shortcuts-dialog", 180.0)?;
+    visible_controls(rt, &["close-shortcuts", "shortcut-theme", "ui-scale-up"])?;
+    rt.update(|_, tx| tx.scroll_to_bottom("shortcut-settings-controls"));
+    step(rt);
+    visible_controls(rt, &["panel-key-hints"])?;
+    capture(rt, &dir.join("settings-above-short-keyboard.png"))?;
     tap(rt, "close-shortcuts")?;
+    rt.set_keyboard_inset(500.0);
+    step(rt);
     rt.update(|s, _| s.last_hq_read = Some(0));
     step(rt);
     tap(rt, "show-notifications")?;

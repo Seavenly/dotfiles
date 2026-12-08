@@ -882,11 +882,12 @@ fn theme_menu(current: theme::Theme, touch: bool) -> El {
 }
 
 fn settings(s: &State, dialog: &Dialog, touch: bool) -> El {
+    let control_height = if touch { 44.0 } else { 28.0 };
     let switches = row()
         .gap(6.0)
         .items_center()
         .flex_wrap()
-        .child(super::leader::setting(s))
+        .child(super::leader::setting(s).h(control_height))
         .child(
             chrome_button(
                 "panel-key-hints",
@@ -898,10 +899,11 @@ fn settings(s: &State, dialog: &Dialog, touch: bool) -> El {
                 },
             )
             .press_on_return()
+            .h(control_height)
             .checked(s.command.panel_hints())
             .help("Show shortcut hints at the bottom of workspace panes"),
         )
-        .children((!s.demo).then(|| crate::journal::setting(s)));
+        .children((!s.demo).then(|| crate::journal::setting(s).h(control_height)));
     col()
         .gap(4.0)
         .child(
@@ -909,7 +911,7 @@ fn settings(s: &State, dialog: &Dialog, touch: bool) -> El {
                 .gap(12.0)
                 .items_center()
                 .flex_wrap()
-                .child(super::ui_scale::controls(s))
+                .child(super::ui_scale::controls(s, touch))
                 .child(theme_control(s, dialog.theme_open, touch)),
         )
         .child(switches)
@@ -924,7 +926,14 @@ fn settings(s: &State, dialog: &Dialog, touch: bool) -> El {
 
 pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
     let dialog = s.command.shortcuts.as_ref()?;
-    let touch = cfg!(target_os = "android") || (s.compact_layout && (width < 430.0 || height <= 340.0));
+    let touch =
+        cfg!(target_os = "android") || (s.compact_layout && (width < 430.0 || height <= 340.0));
+    let settings_only = touch && dialog.settings_open && height <= 240.0;
+    let title = if settings_only {
+        "Interface settings"
+    } else {
+        "Keyboard shortcuts"
+    };
     let query = normalized(&dialog.query.text);
     let chord = dialog.query.text.contains('+')
         || query
@@ -940,7 +949,13 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
     .flatten()
     .collect();
     let matches: usize = sections.iter().map(|(_, count)| count).sum();
-    let settings_room = if dialog.settings_open { 84.0 } else { 0.0 };
+    let settings_room = if !dialog.settings_open {
+        0.0
+    } else if touch {
+        108.0
+    } else {
+        84.0
+    };
     let max_results = (height - 184.0 - settings_room).clamp(72.0, 464.0);
     let results_height = (30 * matches + 36 * sections.len() + 24) as f32;
     let contents = if sections.is_empty() {
@@ -997,25 +1012,42 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
             .press_on_return(),
         );
     }
-    let title = text("Keyboard shortcuts")
+    let heading_label = text(title)
         .font(font(15.0, 650.0))
         .color(color(theme::TEXT))
         .grow(1.0)
         .min_w(0.0)
         .truncate();
-    let close = chrome_button("close-shortcuts", "Close", false, toggle).press_on_return();
+    let header_control_height = if touch { 44.0 } else { 28.0 };
+    let close = chrome_button("close-shortcuts", "Close", false, toggle)
+        .h(header_control_height)
+        .press_on_return();
     let heading = row()
         .h(45.0)
         .px(13.0)
         .gap(6.0)
         .items_center()
-        .child(title)
+        .child(heading_label)
         .child(
-            chrome_button(SETTINGS, "Settings", dialog.settings_open, toggle_settings)
-                .label("Shortcut and interface settings")
-                .expanded(dialog.settings_open)
-                .controls("shortcut-settings-controls")
-                .press_on_return(),
+            chrome_button(
+                SETTINGS,
+                if settings_only {
+                    "Shortcuts"
+                } else {
+                    "Settings"
+                },
+                dialog.settings_open,
+                toggle_settings,
+            )
+            .h(header_control_height)
+            .label(if settings_only {
+                "Return to keyboard shortcuts"
+            } else {
+                "Shortcut and interface settings"
+            })
+            .expanded(dialog.settings_open)
+            .controls("shortcut-settings-controls")
+            .press_on_return(),
         )
         .child(close);
     Some(
@@ -1027,7 +1059,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                 .min_h(0.0)
                 .shrink()
                 .role("dialog")
-                .label("Keyboard shortcuts")
+                .label(title)
                 .modal_tx(true, dismiss)
                 .radius(8.0)
                 .border(1.0, color(theme::BORDER))
@@ -1036,27 +1068,39 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                 .children(
                     dialog
                         .settings_open
-                        .then(|| [
-                            divider(),
-                            settings(s, dialog, touch).shrink().min_h(0.0).scroll(ScrollSpec::default()),
-                        ])
+                        .then(|| {
+                            [
+                                divider(),
+                                settings(s, dialog, touch)
+                                    .shrink()
+                                    .min_h(0.0)
+                                    .scroll(ScrollSpec::default()),
+                            ]
+                        })
                         .into_iter()
                         .flatten(),
                 )
-                .child(divider())
-                .child(filter_row)
-                .child(divider())
-                .child(
-                    col()
-                        .key(RESULTS)
-                        .w_full()
-                        .h(results_height.clamp(72.0, max_results))
-                        .min_h(0.0)
-                        .shrink()
-                        .scroll(ScrollSpec {
-                            stick_bottom: false,
+                .children(
+                    (!settings_only)
+                        .then(|| {
+                            [
+                                divider(),
+                                filter_row,
+                                divider(),
+                                col()
+                                    .key(RESULTS)
+                                    .w_full()
+                                    .h(results_height.clamp(72.0, max_results))
+                                    .min_h(0.0)
+                                    .shrink()
+                                    .scroll(ScrollSpec {
+                                        stick_bottom: false,
+                                    })
+                                    .child(contents),
+                            ]
                         })
-                        .child(contents),
+                        .into_iter()
+                        .flatten(),
                 )
                 .children(
                     dialog

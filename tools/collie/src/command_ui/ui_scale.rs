@@ -61,10 +61,13 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(super) fn controls(s: &State) -> El {
+pub(super) fn controls(s: &State, touch: bool) -> El {
     let value = percent(s);
+    let control_height = if touch { 44.0 } else { 28.0 };
     let step = |key, glyph, caption, direction, at_limit| {
         let control = chrome_button(key, glyph, false, move |s, tx| adjust(s, direction, tx))
+            .h(control_height)
+            .min_w(if touch { control_height } else { 0.0 })
             .press_on_return()
             .label(caption);
         if at_limit {
@@ -92,6 +95,7 @@ pub(super) fn controls(s: &State) -> El {
                 adjust(s, 0, tx);
             })
             .press_on_return()
+            .h(control_height)
             .w(49.0)
             .label(format!("Reset interface size. Currently {value} percent"))
             .help("Reset the interface size to 100%"),

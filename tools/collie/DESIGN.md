@@ -32,6 +32,8 @@ When arrow keys browse results while a search field keeps focus, expose the high
 
 Shortcuts opens with search and the key reference. Settings groups size and theme above panel hints, the optional terminal prefix, and the local journal. The Theme menu shows the saved choice and previews the built-in palettes. Arrow keys browse, Return applies, and Escape closes one layer at a time. Choosing a theme or closing the menu returns focus to Theme and preserves the shortcut search.
 
+On touch layouts, give Settings controls 44-point targets. When the keyboard leaves a short viewport, show Interface settings on its own with a Shortcuts action in its header. Keep Close visible and let the settings scroll if they need more room.
+
 Use the same quiet ellipsis for terminal, sidebar and inspector menus. Preserve the name and help of each control for keyboard and pointer discovery.
 
 Center confirmation dialogs within the usable display area. Keep their decision controls in view while longer details scroll. The live and passive terminal rectangles stay fixed while the close dialog reads checkout details. Keep Cancel reachable as the dialog grows. For an in-place save, leave the content and focused control readable while a nearby status explains the wait.
