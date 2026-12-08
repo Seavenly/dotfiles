@@ -940,6 +940,13 @@ fn prove_triage_height(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     let focus = rt.elements().into_iter().find(|node| node.focused)
         .and_then(|node| node.key).context("Focused landscape triage action")?;
+    for key in [focus.as_str(), "today-previous", "today-brief-actions"] {
+        let (bounds, _) = rt.presented(key).with_context(|| format!("Today touch target {key}"))?;
+        ensure!(
+            bounds[2] >= 44.0 && bounds[3] >= 44.0,
+            "Today control {key} should have a full touch target, got {bounds:?}"
+        );
+    }
     rt.set_keyboard_inset(180.0);
     step(rt);
     ensure!(

@@ -210,6 +210,11 @@ pub(crate) fn actions_menu(s: &State) -> Option<El> {
 
 fn header(s: &State, displayed: Option<&Snapshot>, width: f32) -> El {
     let earlier = s.today.browsing_history();
+    let (button_height, button_min_width) = if s.compact_layout {
+        (44.0, 44.0)
+    } else {
+        (26.0, 0.0)
+    };
     let compact = width < if earlier { 600.0 } else { 500.0 };
     let mut identity = row()
         .grow(1.0)
@@ -287,7 +292,8 @@ fn header(s: &State, displayed: Option<&Snapshot>, width: f32) -> El {
             .press_on_return()
             .label("Earlier brief")
             .help("Earlier brief (P)")
-            .h(26.0),
+            .h(button_height)
+        .min_w(button_min_width),
         );
     }
     if s.today.adjacent(true).is_some() {
@@ -303,7 +309,8 @@ fn header(s: &State, displayed: Option<&Snapshot>, width: f32) -> El {
             .press_on_return()
             .label("Later brief")
             .help("Later brief (N)")
-            .h(26.0),
+            .h(button_height)
+        .min_w(button_min_width),
         );
     }
     if s.today.day.is_some() {
@@ -313,7 +320,8 @@ fn header(s: &State, displayed: Option<&Snapshot>, width: f32) -> El {
                 reset(tx);
             })
             .press_on_return()
-            .h(26.0),
+            .h(button_height)
+        .min_w(button_min_width),
         );
     }
     navigation = navigation.child(
@@ -331,7 +339,8 @@ fn header(s: &State, displayed: Option<&Snapshot>, width: f32) -> El {
         .label("Brief actions")
         .help("Refresh, copy, or edit the current brief")
         .expanded(s.today.brief_actions_open)
-        .h(26.0),
+        .h(button_height)
+        .min_w(button_min_width),
     );
     row()
         .w_full()

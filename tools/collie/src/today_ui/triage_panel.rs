@@ -57,6 +57,8 @@ fn item_metadata(item: &Item, inbox_context: bool) -> String {
 }
 
 fn triage_item(s: &State, item: &Item, compact: bool) -> El {
+    let touch = s.compact_layout;
+    let action_height = if touch { 44.0 } else { 28.0 };
     let saving = s
         .today
         .pending_decision
@@ -98,7 +100,7 @@ fn triage_item(s: &State, item: &Item, compact: bool) -> El {
         .gap(8.0)
         .px(8.0)
         .py(5.0)
-        .min_h(27.0)
+        .min_h(if touch { 44.0 } else { 27.0 })
         .radius(4.0)
         .hover(color(theme::CHROME))
         .focus_ring(1.0, -1.0, color(theme::LINK))
@@ -188,7 +190,7 @@ fn triage_item(s: &State, item: &Item, compact: bool) -> El {
                     s.today.open_source(id.clone(), SourceKind::InboxLine, tx);
                 },
             )
-            .h(22.0)
+            .h(if touch { 44.0 } else { 22.0 })
             .press_on_return()
             .help("Read this line in its original inbox context")
             .disabled(s.today.worker.is_none())
@@ -215,11 +217,11 @@ fn triage_item(s: &State, item: &Item, compact: bool) -> El {
             };
             let key = format!("{key}/{name}");
             let action = if matches!(decision, Decision::Done) {
-                primary_button(&key, title, click).h(28.0)
+                primary_button(&key, title, click)
             } else {
                 chrome_button(&key, title, false, click).press_on_return()
             };
-            actions = actions.child(action);
+            actions = actions.child(action.h(action_height));
         }
         if can_commit && item.id.starts_with('b') {
             let id = item.id.clone();
@@ -233,6 +235,7 @@ fn triage_item(s: &State, item: &Item, compact: bool) -> El {
                     },
                 )
                 .press_on_return()
+                .h(action_height)
                 .help("Add this brief item to the notes inbox and commit it (Shift-K)."),
             );
         }
@@ -248,6 +251,7 @@ fn triage_item(s: &State, item: &Item, compact: bool) -> El {
                     },
                 )
                 .press_on_return()
+                .h(action_height)
                 .help("Open the linked note in Today"),
             );
         }
@@ -273,6 +277,7 @@ fn triage_item(s: &State, item: &Item, compact: bool) -> El {
                     },
                 )
                 .press_on_return()
+                .h(action_height)
                 .disabled(s.hq_worker.is_none()),
             );
         }
@@ -746,7 +751,10 @@ pub(super) fn view(s: &State, width: f32) -> El {
             },
             crate::journal::Panel::Triage,
         ));
-    let mut content = col().w_full().gap(2.0).py(3.0);
+    let mut content = col()
+        .w_full()
+        .gap(2.0)
+        .py(if s.compact_layout { 1.0 } else { 3.0 });
     if let Some(triage) = s
         .today
         .snapshot
