@@ -295,6 +295,12 @@ On the API 34 emulator with WebView 113, the signed x86_64 build opened the
 report intent and HQ logged a successful document response from the app.
 The emulator showed a black frame while the report was open, so visual
 rendering, following the patch link, and returning with Back remain pending.
+On API 36 with WebView 133.0.6943.137, the same signed build rendered the
+compact report pane and its loading state. The VM's out-of-memory killer
+stopped the first run before the report content appeared. On a retry with
+more host memory available, Android recorded a native `SIGTRAP` in
+`libwebviewchromium.so` before the app requested the document from HQ. The
+installed report-to-Review tap and Back sequence remains unverified.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
@@ -315,10 +321,13 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
    rotate with a draft open. Check the selected terminal, draft, and touch
    targets near the hinge. Change the theme and interface size in Settings
    and confirm they carry across the workspaces.
-3. Open a published HQ report, select text to make a draft comment, and open a
-   link to a focused diff. Resize Review, return to the report, and reopen the
-   app after Android has stopped its process. Check the report page, patch
-   scope, selected line, and which terminal receives the draft.
+3. Open a published HQ report from a cold start, select text to make a draft
+   comment, and tap a link to a focused diff. Check that Review shows the
+   linked file and hunk, then use Android Back to return to the report.
+   Repeat with the phone folded and unfolded. Open a drawer over the report
+   and check that the report responds to touch after the drawer closes.
+   Reopen the app after Android stops its process and check the report page,
+   selected line, and which terminal receives the draft.
 4. Open Today and Epic, then enable Phone alerts and background Collie. Tap a
    ready-wait alert and verify that it opens its task. Briefly disconnect and
    reconnect NetBird and confirm that the same terminal becomes usable again.
