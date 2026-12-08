@@ -419,6 +419,36 @@ impl CommandView {
         &self.navigation().review_records.review_drafts
     }
 
+    pub(crate) fn review_editor_buffer(
+        &self,
+        anchor: &crate::review_ui::drafts::Anchor,
+    ) -> Option<&crate::review_ui::drafts::EditorBuffer> {
+        self.connection_scope.as_ref()?;
+        self.navigation()
+            .review_records
+            .review_editor_buffers
+            .iter()
+            .find(|buffer| &buffer.anchor == anchor)
+    }
+
+    pub(crate) fn write_review_editor_buffer(
+        s: &mut State,
+        anchor: crate::review_ui::drafts::Anchor,
+        buffer: Option<crate::review_ui::drafts::EditorBuffer>,
+    ) -> bool {
+        if s.command.connection_scope.is_none()
+            || s.command.review_editor_buffer(&anchor) == buffer.as_ref()
+        {
+            return true;
+        }
+        Self::change_review_records(s, preferences::EditKind::Draft, move |records| {
+            records.review_editor_buffers.retain(|old| old.anchor != anchor);
+            if let Some(buffer) = &buffer {
+                records.review_editor_buffers.push(buffer.clone());
+            }
+        })
+    }
+
     pub(crate) fn restore_connection_state(
         s: &mut State,
         scope: String,
@@ -496,8 +526,9 @@ impl CommandView {
         } else {
             preferences::EditKind::Draft
         };
-        Self::change_drafts(s, kind, move |notes| {
-            notes.set(&anchor, value.clone())
+        Self::change_review_records(s, kind, move |records| {
+            records.review_drafts.set(&anchor, value.clone());
+            records.review_editor_buffers.retain(|buffer| buffer.anchor != anchor);
         })
     }
 
@@ -509,9 +540,10 @@ impl CommandView {
             Option<crate::review_ui::drafts::Note>,
         )>,
     ) -> bool {
-        Self::change_drafts(s, preferences::EditKind::Draft, move |notes| {
+        Self::change_review_records(s, preferences::EditKind::Draft, move |records| {
             for (anchor, value) in &changes {
-                notes.set(anchor, value.clone());
+                records.review_drafts.set(anchor, value.clone());
+                records.review_editor_buffers.retain(|buffer| &buffer.anchor != anchor);
             }
         })
     }
@@ -524,8 +556,8 @@ impl CommandView {
         local_patch: Option<crate::review_ui::GitPatch>,
         source_context: Option<String>,
     ) -> bool {
-        Self::change_drafts(s, preferences::EditKind::Draft, move |notes| {
-            notes.relocate(
+        Self::change_review_records(s, preferences::EditKind::Draft, move |records| {
+            records.review_drafts.relocate(
                 &source,
                 &target,
                 fingerprint,
@@ -726,14 +758,14 @@ impl CommandView {
         }
     }
 
-    fn change_drafts(
+    fn change_review_records(
         s: &mut State,
         kind: preferences::EditKind,
-        update: impl Fn(&mut crate::review_ui::drafts::Notes) + Clone + Send + 'static,
+        update: impl Fn(&mut preferences::ReviewRecords) + Clone + Send + 'static,
     ) -> bool {
         let scope = s.command.connection_scope.clone();
         let update = move |prefs: &mut preferences::Preferences| {
-            update(&mut prefs.navigation_mut(scope.as_deref()).review_records.review_drafts);
+            update(&mut prefs.navigation_mut(scope.as_deref()).review_records);
         };
         if !s
             .command

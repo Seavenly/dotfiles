@@ -303,6 +303,8 @@ pub(super) struct ReviewRecords {
     pub viewed_review_files: crate::review_ui::progress::Viewed,
     #[serde(skip_serializing_if = "crate::review_ui::drafts::Notes::is_empty")]
     pub review_drafts: crate::review_ui::drafts::Notes,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub review_editor_buffers: Vec<crate::review_ui::drafts::EditorBuffer>,
 }
 
 pub(super) fn path(profile: Option<&str>) -> Option<PathBuf> {
@@ -416,6 +418,7 @@ impl ReviewRecords {
             && self.git_patches.is_empty()
             && self.viewed_review_files.is_empty()
             && self.review_drafts.is_empty()
+            && self.review_editor_buffers.is_empty()
     }
 
     pub(super) fn git_patch(

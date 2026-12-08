@@ -319,6 +319,14 @@ struct Editor {
     question: Option<Question>,
 }
 
+/// An interrupted editor's text, stored separately from a saved review note.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct EditorBuffer {
+    pub(crate) anchor: Anchor,
+    body: String,
+    kind: Kind,
+}
+
 impl Editor {
     fn has_edits(&self, notes: &Notes) -> bool {
         if let Some(saved) = notes.get(&self.anchor) {
@@ -1015,8 +1023,14 @@ fn open_editor(
     if !(matches_draft(s, &anchor) || (library_open(s) && note.is_some())) {
         return;
     }
-    let value = TextEdit::new(note.map_or("", |note| &note.body));
-    let kind = if question.is_some() {
+    let buffer = s.command.review_editor_buffer(&anchor);
+    let value = TextEdit::new(buffer.map_or_else(
+        || note.map_or("", |note| note.body.as_str()),
+        |buffer| buffer.body.as_str(),
+    ));
+    let kind = if let Some(buffer) = buffer {
+        buffer.kind
+    } else if question.is_some() {
         Kind::Question
     } else {
         note.map_or(Kind::default(), |note| note.kind)
@@ -1091,6 +1105,12 @@ fn close(s: &mut State, tx: &mut Tx) {
         return;
     }
     if list_view::back_from_actions(s, tx) {
+        return;
+    }
+    if let Some(Panel { page: Page::Editor(editor), .. }) = &s.review.draft_panel
+        && !CommandView::write_review_editor_buffer(s, editor.anchor.clone(), None)
+    {
+        set_editor_error(s, SAVE_UNAVAILABLE);
         return;
     }
     let Some(mut panel) = s.review.draft_panel.take() else {
@@ -1211,6 +1231,21 @@ fn set_editor_error(s: &mut State, error: &'static str) {
     }) = &mut s.review.draft_panel
     {
         editor.error = Some(error);
+    }
+}
+
+fn remember_editor_buffer(s: &mut State) {
+    let Some(Panel { page: Page::Editor(editor), .. }) = &s.review.draft_panel else {
+        return;
+    };
+    let anchor = editor.anchor.clone();
+    let buffer = editor.has_edits(s.command.review_drafts()).then(|| EditorBuffer {
+        anchor: anchor.clone(),
+        body: editor.value.text.clone(),
+        kind: editor.kind,
+    });
+    if !CommandView::write_review_editor_buffer(s, anchor, buffer) {
+        set_editor_error(s, SAVE_UNAVAILABLE);
     }
 }
 
@@ -2137,6 +2172,7 @@ fn kind_picker(current: Kind) -> El {
                 {
                     editor.kind = kind;
                 }
+                remember_editor_buffer(s);
             })
             .press_on_return()
         }))
@@ -2298,6 +2334,7 @@ fn draft_input(value: &TextEdit, preparing: bool, placeholder: &str, rows: (usiz
                 {
                     editor.error = None;
                 }
+                remember_editor_buffer(s);
             })
             .on_submit(|s: &mut State, _| {
                 if let Some(Panel {
@@ -2309,6 +2346,7 @@ fn draft_input(value: &TextEdit, preparing: bool, placeholder: &str, rows: (usiz
                     editor.value.insert("\n");
                     editor.error = None;
                 }
+                remember_editor_buffer(s);
             })
             .on_input_key(editor_key),
         rows.0,

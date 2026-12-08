@@ -628,9 +628,15 @@ else:
             assert not any("command-agents-scroll" in line and "is 0 pt tall" in line
                            for line in completed.stderr.splitlines()), "Command collapsed its Agents viewport"
 
-        if os.environ.get("COLLIE_TEST_GIT_WORKSPACE_RESUME"):
+        workspace_resume = os.environ.get("COLLIE_TEST_GIT_WORKSPACE_RESUME")
+        if workspace_resume:
             proof = [str(binary), "--proof", str(output / "workspace"), "--profile", "git-workspace"]
-            for mode in ("workspace-save", "workspace-reopen"):
+            modes = (
+                ("draft-workspace-save", "draft-workspace-reopen",
+                 "draft-workspace-discarded", "draft-workspace-saved")
+                if workspace_resume == "draft" else ("workspace-save", "workspace-reopen")
+            )
+            for mode in modes:
                 if mode == "workspace-reopen":
                     source = checkout / "unstaged.txt"
                     contents = source.read_bytes()

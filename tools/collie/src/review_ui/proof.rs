@@ -1260,17 +1260,19 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                 .as_ref()
                 .is_some_and(|range| Some(&range.head) == head.as_ref())
     };
-    if mode.starts_with("workspace-") {
+    if mode.starts_with("workspace-") || mode.starts_with("draft-workspace-") {
         use crate::command_ui::{CommandView, navigation};
 
-        if mode == "workspace-reopen" {
+        let saving = mode.ends_with("-save");
+        let draft = mode.starts_with("draft-");
+        if !saving {
             rt.set_viewport((390.0, 800.0), 1.0);
         }
         let mut saved_terminal = None;
         let mut deferred = false;
         rt.update(|s, tx| {
             saved_terminal = CommandView::restore_connection_state(s, "git-workspace".into(), false);
-            navigation::prepare_workspace_restore(s, mode == "workspace-reopen");
+            navigation::prepare_workspace_restore(s, !saving);
             if let Some(target) = &saved_terminal {
                 s.open_terminal(target, tx);
             }
@@ -1283,7 +1285,7 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                 s.snapshot.connection = connection;
             }
         });
-        if mode == "workspace-save" {
+        if saving {
             select(rt, &source)?;
             wait_key(rt, "git-change/unstaged.txt")?;
             tap(rt, "git-change/unstaged.txt")?;
@@ -1300,17 +1302,61 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
             });
         } else {
             ensure!(saved_terminal.as_ref() == Some(&source));
-            ensure!(deferred, "Workspace restore ran before the Rex catalog was usable");
+            if !draft {
+                ensure!(deferred, "Workspace restore ran before the Rex catalog was usable");
+            }
             wait(rt, |s| {
                 s.review.open
                     && s.compact_review_pane == super::CompactPane::Detail
                     && s.review.is_local_diff()
                     && matches!(&s.review.selection, Some(super::Selection::Local { target, .. }) if target == &source)
-                    && highlighted(s, 51)
+                    && highlighted(s, if draft { 50 } else { 51 })
             })
-            .context("A fresh compact workspace should reopen the exact working-copy patch and moved line")?;
-            screenshot(rt, &dir.join("restored-phone-working-copy-patch.png"))?;
-            println!("PASS a fresh phone workspace restores its exact working-copy patch and moved line");
+            .context("A fresh compact workspace should reopen the exact working-copy patch and highlighted line")?;
+            if !draft {
+                screenshot(rt, &dir.join("restored-phone-working-copy-patch.png"))?;
+                println!("PASS a fresh phone workspace restores its exact working-copy patch and moved line");
+            }
+        }
+        if draft {
+            const TEXT: &str = "Unfinished question about this working-copy line";
+            const SAVED: &str = "Explicitly saved question about this line";
+            let open_editor = |rt: &mut Runtime<State>| -> Result<()> {
+                rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+                step(rt);
+                rt.key(Key::Text("a".into()).into());
+                step(rt);
+                ensure!(rt.find("review-draft-input").is_some(), "The patch question should open");
+                Ok(())
+            };
+            let text_present = |rt: &Runtime<State>, expected: &str| {
+                rt.elements().iter().any(|element| element.text.as_deref() == Some(expected))
+            };
+            open_editor(rt)?;
+            if saving {
+                rt.ime(rune::Ime::Commit(TEXT.into()));
+                step(rt);
+                ensure!(text_present(rt, TEXT), "The typed question did not reach its editor");
+                ensure!(super::drafts::count(&rt.state) == 0, "Typing saved the question");
+                rt.update(|s, _| s.command.close_settings());
+            } else if mode == "draft-workspace-reopen" {
+                ensure!(text_present(rt, TEXT), "Reopening the same patch question lost its unfinished text");
+                ensure!(super::drafts::count(&rt.state) == 0, "Recovery promoted the text to a saved draft");
+                screenshot(rt, &dir.join("restored-phone-uncaptured-question.png"))?;
+                tap(rt, "review-draft-cancel")?;
+                rt.update(|s, _| s.command.close_settings());
+            } else if mode == "draft-workspace-discarded" {
+                ensure!(!text_present(rt, TEXT), "Cancel resurrected the discarded question");
+                rt.paste(SAVED);
+                step(rt);
+                tap(rt, "review-draft-save")?;
+                ensure!(super::drafts::count(&rt.state) == 1, "Explicit Save should create one note");
+                rt.update(|s, _| s.command.close_settings());
+            } else {
+                ensure!(text_present(rt, SAVED) && super::drafts::count(&rt.state) == 1);
+                ensure!(!text_present(rt, TEXT));
+                println!("PASS unfinished questions recover at the same line, Cancel discards edits, and Save creates one note");
+            }
         }
         return Ok(());
     }
