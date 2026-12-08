@@ -713,7 +713,7 @@ internal class CollieWebView(
         localDocument = null
         generation++
         shown = false
-        covered = false
+        // Rune owns the overlay, so a replacement page stays covered until Rune closes it.
         status = "empty"
         readyDocument = null
         loadAddress = null

@@ -177,7 +177,36 @@ fun main() {
     }
     check(statusAt("404") == 503) { "A refused loopback connection must be treated as a report interruption" }
     println("PASS transport failures trigger one scoped retry, with history and permanent-error handling preserved")
+    verifyCoverAcrossPageReplacement()
     verifyWorkspaceKeys()
+}
+
+private fun verifyCoverAcrossPageReplacement() {
+    val activity = Activity()
+    val surface = CollieWebView(activity, {}, { _, _, _ -> }, {}, true)
+    val type = surface.javaClass
+    fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
+    val cover = type.getDeclaredMethod("cover", java.lang.Boolean.TYPE).apply { isAccessible = true }
+    val visibility = type.getDeclaredMethod("updateVisibility").apply { isAccessible = true }
+    cover.invoke(surface, true)
+
+    // Both report and local document loading clear the old page before installing its replacement.
+    surface.clear()
+    val replacement = WebView::class.java.getConstructor(Activity::class.java).newInstance(activity)
+    field("web").set(surface, replacement)
+    field("shown").set(surface, true)
+    field("status").set(surface, "ready")
+    field("layout").set(surface, intArrayOf(0, 0, 390, 600))
+    val getVisibility = replacement.javaClass.getMethod("getVisibility")
+    visibility.invoke(surface)
+    check(getVisibility.invoke(replacement) == android.view.View.GONE) {
+        "Replacing the page exposed it under an open overlay"
+    }
+    cover.invoke(surface, false)
+    check(getVisibility.invoke(replacement) == android.view.View.VISIBLE) {
+        "Closing the overlay did not restore the replacement page"
+    }
+    println("PASS a replacement Browser page remains covered until Rune closes the overlay")
 }
 
 private fun verifyWorkspaceKeys() {

@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.103 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.104 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`e651c39060bd245ea25601373aeae73de2aa9c44c8727b033aad94b121a70ca0`.
+`9aa317ca1181d0c33613c8667e48e8d907ab4928ffae754e8b95d7f0dd614e40`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -252,6 +252,12 @@ Version 0.2.103 gives the local Review draft editor full-size touch actions
 on compact windows. The shared report-to-diff fixture kept the focused field
 and all four Ask Agent actions reachable above the on-screen keyboard, then
 completed the terminal handoff.
+
+Version 0.2.104 keeps the native Browser covered when its page is replaced
+under an open Rune overlay. The Browser adapter fixture reproduced the issue
+and checks that the replacement becomes visible when the
+overlay closes. Rune drops queued Browser links and shortcuts when the overlay
+takes input.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run

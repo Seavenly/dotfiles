@@ -120,9 +120,9 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieWebEvent
                 headings.retain(Heading::valid);
                 inbox.outline = Some(headings);
             }
-            Some("link") => inbox.link = data.as_str().map(str::to_owned),
+            Some("link") if !inbox.covered => inbox.link = data.as_str().map(str::to_owned),
             Some("picked") => inbox.document = data.as_str().map(str::to_owned),
-            Some("shortcut") => {
+            Some("shortcut") if !inbox.covered => {
                 inbox.shortcut = match data.as_str() {
                     Some("back") => Some(Shortcut::Back),
                     Some("close") => Some(Shortcut::Close),
@@ -270,7 +270,15 @@ pub(super) fn layout(bounds @ [x, y, width, height]: [f64; 4]) {
 }
 
 pub(super) fn set_covered(covered: bool) {
-    if inbox(|inbox| std::mem::replace(&mut inbox.covered, covered)) != covered {
+    let previous = inbox(|inbox| {
+        if covered {
+            // The Activity can already have sent an input event as the Rune overlay opens.
+            inbox.shortcut = None;
+            inbox.link = None;
+        }
+        std::mem::replace(&mut inbox.covered, covered)
+    });
+    if previous != covered {
         send(json!({ "op": "cover", "visible": covered }));
     }
 }
