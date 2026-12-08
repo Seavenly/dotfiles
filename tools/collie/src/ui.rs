@@ -1682,6 +1682,7 @@ pub(crate) enum TerminalKeys {
 pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_keys: bool) -> El {
     use crate::{command_ui::navigation, terminal};
 
+    const INLINE_HEIGHT: f32 = 48.0;
     if let Some(bar) =
         terminal::selection::touch_bar(s, review.then_some(terminal::ReviewTerminal::Agent))
     {
@@ -1855,7 +1856,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
                 true
             });
         let panel = if inline_keys {
-            panel.h(50.0).items_center()
+            panel.h(INLINE_HEIGHT).items_center()
         } else {
             panel.w_full().flex_wrap()
         };
@@ -1911,7 +1912,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
     });
     let deck = match keys {
         Some(keys) if inline_keys => row()
-            .h(50.0)
+            .h(INLINE_HEIGHT)
             .items_center()
             .child(
                 row()
@@ -1924,7 +1925,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
                     .scroll_edge_fade(8.0)
                     .child(keys),
             )
-            .child(input.w(244.0)),
+            .child(input.w(244.0).h(INLINE_HEIGHT)),
         keys => col().children(keys).child(input),
     };
     deck

@@ -192,7 +192,7 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
     let candidates = s.review_companions();
     if let Some(agent) = s.review_companion() {
         let native_patch = matches!(s.review.detail, Detail::Diff(_));
-        let compact = s.review.compact_patch && native_patch;
+        let compact = short_landscape || (s.review.compact_patch && native_patch);
         let narrow_header = matches!(
             s.review.agent_header_width,
             HeaderWidth::Compact | HeaderWidth::Tight
@@ -239,6 +239,14 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
                 .color(color(theme::TEXT))
                 .help_when_truncated(&title)
         };
+        let title = row()
+            .items_center()
+            .child(if short_landscape {
+                title.max_w(165.0)
+            } else {
+                title.w(0.0).grow(1.0).min_w(0.0)
+            })
+            .children(short_landscape.then(|| super::compact_agent_context(s)).flatten());
         let target = agent.target().clone();
         let handoff = crate::command_ui::navigation::review_handoff_hint(
             s,

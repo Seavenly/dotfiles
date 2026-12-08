@@ -4043,6 +4043,7 @@ fn compact_agent_context(s: &State) -> Option<El> {
 }
 
 pub fn view(s: &State, width: f32, touch_layout: bool, short_landscape: bool) -> El {
+    const PANE_NAV_WIDTH: f32 = 96.0;
     let mut layout = row()
         .key("review")
         .grow(1.0)
@@ -4092,14 +4093,32 @@ pub fn view(s: &State, width: f32, touch_layout: bool, short_landscape: bool) ->
         let mut keys = vec!["compact-review-queue"];
         keys.extend(selected.then_some("compact-review-detail"));
         keys.extend(has_agent.then_some("compact-review-agent"));
-        let controls = row()
+        let controls = if short_landscape {
+            col()
+                .w(PANE_NAV_WIDTH)
+                .h_full()
+                .min_h(0.0)
+                .gap(1.0)
+                .orientation(rune::Orientation::Vertical)
+                .fill(color(theme::CHROME))
+                .scroll(rune::ScrollSpec { stick_bottom: false })
+        } else {
+            row()
+                .w_full()
+                .gap(4.0)
+                .orientation(rune::Orientation::Horizontal)
+        };
+        let controls = controls
             .key("compact-review-tabs")
             .role("tablist")
             .label("Review panes")
             .focus_group()
-            .on_key(move |_: &mut State, event, tx| crate::ui::browse_tabs(&keys, event, tx, None))
-            .w_full()
-            .gap(4.0)
+            .on_key(move |_: &mut State, event, tx| crate::ui::browse_tabs(
+                &keys,
+                event,
+                tx,
+                short_landscape.then_some("compact-review-tabs"),
+            ))
             .px(6.0)
             .child(tab("compact-review-queue", "Queue", CompactPane::Queue))
             .children(
@@ -4107,12 +4126,15 @@ pub fn view(s: &State, width: f32, touch_layout: bool, short_landscape: bool) ->
             )
             .children(has_agent.then(|| tab("compact-review-agent", "Agent", CompactPane::Agent)))
             .children(
-                (active == CompactPane::Agent)
+                (active == CompactPane::Agent && !short_landscape)
                     .then(|| compact_agent_context(s))
                     .flatten(),
             );
         let pane = match active {
-            CompactPane::Queue => queue::view(s, width),
+            CompactPane::Queue => queue::view(
+                s,
+                if short_landscape { width - PANE_NAV_WIDTH } else { width },
+            ),
             CompactPane::Detail => detail(s, true),
             CompactPane::Agent => col()
                 .w_full()
@@ -4121,7 +4143,15 @@ pub fn view(s: &State, width: f32, touch_layout: bool, short_landscape: bool) ->
                 .child(agent::view(s, true, short_landscape).w_full())
                 .children(questions::view(s).map(|view| view.w_full())),
         };
-        return layout.child(col().w_full().min_h(0.0).child(controls).child(pane));
+        let workspace = if short_landscape {
+            row()
+                .h_full()
+                .child(controls)
+                .child(pane.w(0.0).grow(1.0).min_w(0.0).h_full())
+        } else {
+            col().child(controls).child(pane)
+        };
+        return layout.child(workspace.w_full().min_h(0.0));
     }
     if s.review.queue_visible() {
         layout = layout

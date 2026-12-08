@@ -14777,6 +14777,44 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         let claude_draft = "Draft for the Claude review";
         enter(rt, claude_draft)?;
         ensure!(draft(&rt.state, &claude.target).as_deref() == Some(claude_draft));
+        rt.set_viewport((680.0, 360.0), 1.0);
+        rt.set_keyboard_inset(180.0);
+        step(rt);
+        tap(rt, "compact-terminal-keys")?;
+        screenshot(rt, &dir.join("review-landscape-agent-keyboard.png"))?;
+        crate::proof::visible_controls(rt, &[
+            "compact-review-queue",
+            "compact-review-detail",
+            "compact-review-agent",
+            "compact-terminal-input",
+            "compact-terminal-send",
+            "compact-special-key/c",
+            "review-detail-title",
+        ])?;
+        let ([_, _, _, height], _) = rt.presented("review-agent-grid-viewport")
+            .context("Landscape linked agent terminal above the keyboard")?;
+        ensure!(
+            height >= 2.0 * crate::terminal::CELL_H,
+            "The linked terminal has only {height} points for output in landscape"
+        );
+        ensure!(focused(rt, "compact-terminal-input") && draft(&rt.state, &claude.target).as_deref() == Some(claude_draft));
+        tap(rt, "compact-terminal-keys")?;
+        tap(rt, "compact-review-queue")?;
+        crate::proof::visible_controls(rt, &["review-queue-heading"])?;
+        rt.update(|_, tx| tx.focus("compact-review-queue", true));
+        step(rt);
+        rt.key(Key::Down.into());
+        step(rt);
+        ensure!(focused(rt, "compact-review-detail"));
+        rt.key(Key::Enter.into());
+        step(rt);
+        ensure!(rt.find("review-detail").is_some());
+        tap(rt, "compact-review-agent")?;
+        wait(rt, |s| preview_contains(&s.snapshot.review.agent, "CLAUDE_REVIEW_AGENT"))?;
+        ensure!(draft(&rt.state, &claude.target).as_deref() == Some(claude_draft));
+        rt.set_keyboard_inset(0.0);
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
         let original_font = rt.state.command.terminal_font_size();
         let route = rt.state.review_agent_route().context("Claude's review terminal")?;
         let (x, y) = rt.find(&super::agent::input_key(route)).context("Pinch location")?;
