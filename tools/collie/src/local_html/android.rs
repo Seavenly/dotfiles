@@ -94,6 +94,7 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieWebEvent
                 if let Ok(page) = serde_json::from_value::<Page>(data) {
                     if page.epoch != inbox.page.epoch || page.status != "ready" {
                         inbox.mark = None;
+                        inbox.find = FindStatus::Idle;
                     }
                     inbox.page = page;
                 }
@@ -349,8 +350,15 @@ pub(super) fn go_back() {
 }
 
 pub(super) fn find(query: &str, backwards: bool) -> FindStatus {
+    inbox(|inbox| {
+        // Reserve the first search while the Activity schedules it on its UI thread.
+        if inbox.find == FindStatus::Idle {
+            inbox.find = FindStatus::Searching;
+        }
+    });
     if query.len() > 4096 || !send(json!({ "op": "find", "query": query, "backwards": backwards }))
     {
+        inbox(|inbox| inbox.find = FindStatus::Unavailable);
         FindStatus::Unavailable
     } else {
         FindStatus::Searching
@@ -360,5 +368,6 @@ pub(super) fn find_status() -> FindStatus {
     inbox(|inbox| inbox.find)
 }
 pub(super) fn cancel_find() {
+    inbox(|inbox| inbox.find = FindStatus::Idle);
     action("cancelFind");
 }

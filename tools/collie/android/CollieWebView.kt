@@ -94,7 +94,11 @@ internal class CollieWebView(
             "openFile" -> openLocal(LocalDocument.Picked(Uri.parse(command.getString("url"))))
             "openExample" -> openLocal(LocalDocument.Example(command.getString("html")))
             "show" -> { shown = true; updateVisibility() }
-            "hide" -> { shown = false; updateVisibility() }
+            "hide" -> {
+                shown = false
+                clearFind()
+                updateVisibility()
+            }
             "clear" -> clear()
             "layout" -> place(command)
             "cover" -> cover(command.optBoolean("visible"))
@@ -108,7 +112,7 @@ internal class CollieWebView(
             "overview" -> anchor?.let(::loadPage)
             "visit" -> visit(command.getString("path"))
             "find" -> find(command.optString("query"), command.optBoolean("backwards"))
-            "cancelFind" -> { findText = ""; web?.clearMatches(); event("find", "idle") }
+            "cancelFind" -> clearFind()
             "script" -> reportCommand(command)
         }
     }
@@ -328,7 +332,9 @@ internal class CollieWebView(
             }
         }
         view.setFindListener { _, matches, countingDone ->
-            if (countingDone && findText.isNotEmpty()) event("find", if (matches > 0) "found" else "missing")
+            if (view === web && status == "ready" && countingDone && findText.isNotEmpty()) {
+                event("find", if (matches > 0) "found" else "missing")
+            }
         }
         view.onFocusChangeListener = View.OnFocusChangeListener { _, focused ->
             focusSelection = null
@@ -532,14 +538,25 @@ internal class CollieWebView(
     }
 
     private fun find(query: String, backwards: Boolean) {
-        val page = web ?: return
-        if (findText == query && query.isNotEmpty()) {
+        if (query.isEmpty()) {
+            clearFind()
+            return
+        }
+        val page = web?.takeIf { status == "ready" } ?: return
+        if (findText == query) {
             page.findNext(!backwards)
         } else {
             findText = query
-            event("find", if (query.isEmpty()) "idle" else "searching")
-            if (query.isEmpty()) page.clearMatches() else page.findAllAsync(query)
+            event("find", "searching")
+            page.findAllAsync(query)
         }
+    }
+
+    private fun clearFind() {
+        if (findText.isEmpty()) return
+        findText = ""
+        web?.clearMatches()
+        event("find", "idle")
     }
 
     private fun place(command: JSONObject) {
@@ -614,7 +631,7 @@ internal class CollieWebView(
         readyDocument = null
         clearSelection()
         painted = false
-        findText = ""
+        clearFind()
         revisions.clear()
         focusRune()
     }
@@ -642,7 +659,7 @@ internal class CollieWebView(
         readyDocument = null
         loadAddress = null
         clearSelection()
-        findText = ""
+        clearFind()
         painted = false
         revisions.clear()
         eventPage()
@@ -694,6 +711,7 @@ internal class CollieWebView(
             handler.postDelayed(timeout, PAGE_LOAD_TIMEOUT_MS)
         }
         status = "loading"
+        clearFind()
         updateVisibility()
         eventPage()
     }
@@ -707,6 +725,7 @@ internal class CollieWebView(
         cancelLoadTimeout()
         closeDraftPort()
         status = message
+        clearFind()
         val hadFocus = web?.hasFocus() == true
         updateVisibility()
         if (hadFocus) focusRune()
