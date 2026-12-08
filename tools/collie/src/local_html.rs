@@ -592,20 +592,34 @@ fn report_page<'a>(binding: &Binding, url: &'a str) -> Option<&'a str> {
 }
 
 pub(super) fn command_bookmark(s: &State) -> Option<(Target, String)> {
+    let bookmark = report_bookmark(s, Placement::Command)?;
+    (s.snapshot.selected.as_ref() == Some(&bookmark.target))
+        .then_some((bookmark.target, bookmark.address))
+}
+
+pub(super) fn review_bookmark(s: &State) -> Option<reports::Bookmark> {
+    if s.compact_layout && s.compact_review_pane != crate::review_ui::CompactPane::Detail {
+        return None;
+    }
+    let report = s.html.review_binding()?;
+    if s.agent_report().as_ref() != Some(report) {
+        return None;
+    }
+    report_bookmark(s, Placement::Review)
+}
+
+fn report_bookmark(s: &State, placement: Placement) -> Option<reports::Bookmark> {
     let Mode::Task(report) = &s.html.mode else {
         return None;
     };
     let binding = &report.binding;
-    if s.html.placement != Placement::Command
-        || s.snapshot.selected.as_ref() != Some(&binding.target)
-        || !matches!(report.source, Source::Published { .. })
-    {
+    if s.html.placement != placement || !matches!(report.source, Source::Published { .. }) {
         return None;
     }
     let url = native::page_url();
     let page = url.as_deref().and_then(|url| report_page(binding, url));
     let link = ReportLink::for_document(&binding.id, page)?;
-    Some((binding.target.clone(), link.address()))
+    Some(reports::Bookmark { target: binding.target.clone(), address: link.address() })
 }
 
 pub(super) fn waiting_for_command_bookmark(s: &State, target: &Target) -> bool {
@@ -1340,6 +1354,9 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.html.status = Status::Loading;
         native::open_document(&document);
         tx.focus_when_shown("show-terminal", false);
+        return true;
+    }
+    if s.poll_review_report_bookmark(tx) {
         return true;
     }
     let cover = poll_cover(s);

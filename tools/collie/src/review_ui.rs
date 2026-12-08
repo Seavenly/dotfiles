@@ -388,6 +388,8 @@ pub struct ReviewState {
     report_selection_request: u64,
     #[cfg(collie_webview)]
     report_patch_position: Option<reading_position::ReportPatchPosition>,
+    #[cfg(collie_webview)]
+    report_resume: Option<(crate::reports::Bookmark, u64)>,
     report_files: Option<ReportFiles>,
     hunk_focus: Option<HunkFocus>,
     epic_origin: bool,
@@ -518,6 +520,8 @@ impl Default for ReviewState {
             report_selection_request: 0,
             #[cfg(collie_webview)]
             report_patch_position: None,
+            #[cfg(collie_webview)]
+            report_resume: None,
             report_files: None,
             hunk_focus: None,
             epic_origin: false,
@@ -1647,6 +1651,10 @@ impl State {
                 self.review.message =
                     Some("The recorded commits changed. Open tuicr for the current range.".into());
             }
+            #[cfg(collie_webview)]
+            if same_range {
+                self.review.report_resume = bookmark.report.map(|report| (report, self.terminal_interaction_revision));
+            }
             return;
         }
         let selection = Selection::Pull(bookmark.key);
@@ -1661,6 +1669,53 @@ impl State {
             self.request_review();
         }
         self.sync_review_previews();
+        #[cfg(collie_webview)]
+        {
+            self.review.report_resume = bookmark.report.map(|report| (report, self.terminal_interaction_revision));
+        }
+    }
+
+    #[cfg(collie_webview)]
+    pub(super) fn poll_review_report_bookmark(&mut self, tx: &mut Tx) -> bool {
+        let Some((_, interaction)) = self.review.report_resume.as_ref() else {
+            return false;
+        };
+        if !self.review.open
+            || self.html.opening_report_or_document()
+            || (self.compact_layout && self.compact_review_pane != CompactPane::Detail)
+            || self.terminal_interaction_revision != *interaction
+        {
+            self.review.report_resume = None;
+            return false;
+        }
+        if self.review.pending
+            || !self.attention_loaded
+            || self.hq_error.is_some()
+            || !self.snapshot.catalog_loaded
+            || self.snapshot.catalog_error.is_some()
+            || !matches!(self.snapshot.connection, Connection::Online(_))
+            || crate::command_ui::workspace_overlay_open(self)
+            || self.review_report_covered()
+        {
+            return false;
+        }
+        let (bookmark, _) = self.review.report_resume.take().expect("Checked pending report");
+        let Some(link) = collie::report_link::ReportLink::parse(&bookmark.address) else {
+            return false;
+        };
+        let Some(binding) = self.agent_report() else {
+            return false;
+        };
+        if binding.target != bookmark.target
+            || binding.id != link.id
+            || !self.show_report_in_review(binding.clone(), tx)
+        {
+            return false;
+        }
+        if let Some(page) = link.page {
+            crate::local_html::visit_linked_report_page(self, &binding, page);
+        }
+        true
     }
 
     fn enter_review(&mut self, tx: &mut Tx) {
@@ -2177,6 +2232,7 @@ impl State {
                 self.html.hide();
             }
             self.review.report_patch_position = None;
+            self.review.report_resume = None;
             self.review.draft_report_id = None;
             self.html.clear_linked_patch_source();
         }
@@ -2378,6 +2434,10 @@ impl State {
         if self.review.pending {
             return;
         }
+        #[cfg(collie_webview)]
+        if self.review.report_resume.is_some() {
+            return;
+        }
         if let Some(bookmark) = GitBookmark::capture(&self.review) {
             crate::command_ui::CommandView::save_git_patch(self, bookmark);
         } else if let Some(bookmark) = Bookmark::capture(&self.review)
@@ -2388,6 +2448,11 @@ impl State {
                     .last_review()
                     .is_none_or(|previous| !previous.native || previous.key != bookmark.key))
         {
+            #[cfg(collie_webview)]
+            let bookmark = Bookmark {
+                report: crate::local_html::review_bookmark(self),
+                ..bookmark
+            };
             crate::command_ui::CommandView::save_review(self, bookmark);
         }
     }

@@ -13,6 +13,12 @@ use rune::Tx;
 
 use crate::State;
 
+#[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub(crate) struct Bookmark {
+    pub(crate) target: Target,
+    pub(crate) address: String,
+}
+
 pub(super) fn published<'a>(s: &'a State, target: &Target) -> Option<&'a Report> {
     s.attention
         .reports
