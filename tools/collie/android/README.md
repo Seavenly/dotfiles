@@ -166,9 +166,12 @@ retry with a simulated WebView.
 A published report intent opened Collie’s report pane. An on-device
 probe on 0.2.92 fetched the expected report HTML over the live Android
 SSH forward. Android’s system UI interrupted the interactive check,
-and the native WebView timed out before exposing the document. Rendering,
-report-to-diff navigation, and comments still need a device check,
-along with keyboard handoff after a drawer closes during unfolding.
+and the native WebView timed out before exposing the document. On the
+same emulator, a standalone WebView app started a load from in-memory
+HTML with Collie stopped and also timed out. Android logged several
+system-process timeouts during that run. Rendering, report-to-diff
+navigation, comments, and keyboard handoff during unfolding still
+need a physical-device check.
 
 ### Checks on the foldable
 
