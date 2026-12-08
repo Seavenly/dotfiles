@@ -42,6 +42,8 @@ Use the available space in the app header for short confirmations. Keep the full
 
 Notifications keeps its heading and Close control in place when filtering or dismissing a row. A short list fits its content. Longer histories scroll. History includes dismissed items and Dismiss unread acts on the current unread list from All.
 
+On touch layouts, increase the bell, toast dismissal and notification controls to 44-point targets. In short panes, scroll the filters with the notifications so Close stays visible and each action can scroll fully into view.
+
 ## Command and terminals
 
 On compact windows, put the terminal first and open Sessions and Details as

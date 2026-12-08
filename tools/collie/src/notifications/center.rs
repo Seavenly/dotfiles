@@ -456,7 +456,7 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn event_row(s: &State, event: &Notification, now: u64) -> El {
+fn event_row(s: &State, event: &Notification, now: u64, control_height: f32) -> El {
     let mut actions = row().gap(3.0).items_center();
     for route in [Route::Agent, Route::Review, Route::Today] {
         if let Some(destination) = destination(s, event, route) {
@@ -466,7 +466,7 @@ fn event_row(s: &State, event: &Notification, now: u64) -> El {
             let button = chrome_button(&format!("{prefix}/{id}"), action, false, move |s, tx| {
                 follow(s, tx, &id, Some(route));
             })
-            .h(28.0);
+            .h(control_height);
             actions = actions.child(if available {
                 button
             } else {
@@ -486,7 +486,7 @@ fn event_row(s: &State, event: &Notification, now: u64) -> El {
                     dismiss(s, tx, &id);
                 },
             )
-            .h(28.0),
+            .h(control_height),
         );
     }
     let source = match event.source.as_str() {
@@ -585,6 +585,9 @@ pub(crate) fn view(s: &State, bounds @ [_, _, _, available]: [f32; 4]) -> Option
     if !s.show_notifications {
         return None;
     }
+    let touch = cfg!(target_os = "android") || s.compact_layout;
+    let short = touch && available <= 260.0;
+    let control_height = if touch { 44.0 } else { 28.0 };
     let unread = s
         .attention
         .notifications
@@ -598,6 +601,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, _, available]: [f32; 4]) -> Option
         .filter(|event| event.dismissed.is_none() && agent_request(event))
         .count();
     let scopes = row()
+        .key("notification-scopes")
         .w_full()
         .gap(6.0)
         .items_center()
@@ -609,6 +613,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, _, available]: [f32; 4]) -> Option
                 !s.notification_needs_you,
                 |s, tx| select_scope(s, tx, false),
             )
+            .h(control_height)
             .press_on_return()
             .checked(!s.notification_needs_you),
         )
@@ -619,6 +624,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, _, available]: [f32; 4]) -> Option
                 s.notification_needs_you,
                 |s, tx| select_scope(s, tx, true),
             )
+            .h(control_height)
             .press_on_return()
             .checked(s.notification_needs_you)
             .help("Show questions and approvals from agents. Press A to switch back to All."),
@@ -631,6 +637,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, _, available]: [f32; 4]) -> Option
                 s.show_dismissed,
                 toggle_history,
             )
+            .h(control_height)
             .press_on_return()
             .checked(s.show_dismissed)
             .label("Include dismissed notifications")
@@ -646,6 +653,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, _, available]: [f32; 4]) -> Option
                 false,
                 dismiss_all,
             )
+            .h(control_height)
             .press_on_return()
             .label("Dismiss all unread notifications")
             .help("Dismiss all unread notifications")
@@ -670,10 +678,11 @@ pub(crate) fn view(s: &State, bounds @ [_, _, _, available]: [f32; 4]) -> Option
             false,
             State::close_notifications,
         )
+        .h(control_height)
         .press_on_return(),
     );
     let now = crate::ui::unix_time();
-    let mut events = col().w_full().gap(5.0);
+    let mut events = col().key("notification-rows").w_full().gap(5.0);
     let indices: Vec<_> = s
         .attention
         .notifications
@@ -694,63 +703,77 @@ pub(crate) fn view(s: &State, bounds @ [_, _, _, available]: [f32; 4]) -> Option
         let rows: Rc<[_]> = indices.into();
         let keys = Rc::clone(&rows);
         events = events
-            .key("notification-rows")
             .growth(GrowthSpec::default())
             .virtual_rows(
                 rows.len(),
-                86.0,
+                86.0 + control_height - 28.0,
                 move |s: &State, index| row_key(&s.attention.notifications[keys[index]].id).into(),
-                move |s, index| event_row(s, &s.attention.notifications[rows[index]], now),
+                move |s, index| {
+                    event_row(
+                        s,
+                        &s.attention.notifications[rows[index]],
+                        now,
+                        control_height,
+                    )
+                },
             )
             .virtual_overscan(1.0, 0.5);
     } else {
         events = events.children(
             indices
                 .into_iter()
-                .map(|index| event_row(s, &s.attention.notifications[index], now)),
+                .map(|index| event_row(s, &s.attention.notifications[index], now, control_height)),
         );
     }
-    Some(
-        search_overlay("notification-overlay", bounds)
-            .px(18.0)
-            .child(
-                col()
-                    .key("notification-dialog")
-                    .role("dialog")
-                    .label("Notifications")
-                    .modal_tx(true, State::close_notifications)
-                    .on_key(key)
-                    .w_full()
-                    .max_w(650.0)
-                    .max_h((available * 0.80).min(620.0))
-                    .min_h(0.0)
-                    .shrink()
-                    .radius(10.0)
-                    .border(1.0, color(theme::BORDER))
-                    .fill(color(theme::CHROME))
-                    .padding(13.0)
-                    .gap(9.0)
-                    .child(controls)
-                    .child(scopes)
-                    .child(divider())
-                    .children(s.hq_error.as_ref().map(|error| {
-                        label(error)
-                            .color(color(theme::ERROR_TEXT))
-                            .wrap()
-                            .max_lines(2)
-                            .help_when_truncated(error)
-                    }))
-                    .child(
-                        col()
-                            .key(LIST)
-                            .w_full()
-                            .shrink()
-                            .min_h(0.0)
-                            .scroll(ScrollSpec {
-                                stick_bottom: false,
-                            })
-                            .child(events),
-                    ),
-            ),
-    )
+    let max_height = if short { available } else { available * 0.80 };
+    let mut dialog = col()
+        .key("notification-dialog")
+        .role("dialog")
+        .label("Notifications")
+        .modal_tx(true, State::close_notifications)
+        .on_key(key)
+        .w_full()
+        .max_w(650.0)
+        .max_h(max_height.min(620.0))
+        .min_h(0.0)
+        .shrink()
+        .radius(10.0)
+        .border(1.0, color(theme::BORDER))
+        .fill(color(theme::CHROME))
+        .padding(if short { 8.0 } else { 13.0 })
+        .gap(if short { 6.0 } else { 9.0 })
+        .child(controls);
+    let mut list = col()
+        .key(LIST)
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        });
+    let filters = |container: El| {
+        container
+            .child(scopes)
+            .child(divider().key("notification-divider"))
+            .children(s.hq_error.as_ref().map(|error| {
+                label(error)
+                    .key("notification-load-error")
+                    .color(color(theme::ERROR_TEXT))
+                    .wrap()
+                    .max_lines(2)
+                    .help_when_truncated(error)
+            }))
+    };
+    if short {
+        list = filters(list.gap(9.0));
+    } else {
+        dialog = filters(dialog);
+    }
+    let overlay = search_overlay("notification-overlay", bounds).px(18.0);
+    let overlay = if short {
+        overlay.pt(8.0).pb(6.0)
+    } else {
+        overlay
+    };
+    Some(overlay.child(dialog.child(list.child(events))))
 }

@@ -70,7 +70,7 @@ pub(crate) fn hide_toasts(s: &mut State) {
     crate::today_ui::dismiss_undo_toast(s);
 }
 
-pub(super) fn toolbar(s: &State) -> Option<El> {
+pub(super) fn toolbar(s: &State, compact: bool) -> Option<El> {
     if !s.hq_expected() {
         return None;
     }
@@ -113,7 +113,7 @@ pub(super) fn toolbar(s: &State) -> Option<El> {
             .focusable(true)
             .press_on_return()
             .focus_ring(1.0, 0.0, color(theme::LINK))
-            .size(52.0, 28.0)
+            .size(52.0, if compact { 44.0 } else { 28.0 })
             .center()
             .gap(4.0)
             .radius(4.0)
@@ -168,6 +168,11 @@ fn toast(s: &State, event: &Notification) -> El {
     let open = move |s: &mut State, tx: &mut Tx| open_toast(s, tx, &open_id);
     let action = center::toast_action(s, event);
     let needs_you = center::agent_request(event);
+    let dismiss_size = if cfg!(target_os = "android") || s.compact_layout {
+        44.0
+    } else {
+        24.0
+    };
     row()
         .key(format!("toast/{id}"))
         .w_full()
@@ -235,8 +240,7 @@ fn toast(s: &State, event: &Notification) -> El {
             })
             .press_on_return()
             .preserve_focus_on_press(true)
-            .w(24.0)
-            .h(24.0)
+            .size(dismiss_size, dismiss_size)
             .px(0.0)
             .label("Dismiss notification")
             .help("Dismiss notification"),
@@ -295,6 +299,11 @@ pub(super) fn toasts(
                     if tx.by_keys() {
                         tx.focus_when_shown("show-notifications", true);
                     }
+                })
+                .h(if cfg!(target_os = "android") || s.compact_layout {
+                    44.0
+                } else {
+                    28.0
                 })
                 .press_on_return()
                 .preserve_focus_on_press(true),

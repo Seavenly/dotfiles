@@ -1290,22 +1290,23 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     };
     rt.set_viewport((320.0, 680.0), 1.0);
     let toast_id = "compact-alert";
+    let alert = collie::hq::Notification {
+        id: toast_id.into(),
+        target: None,
+        agent: None,
+        agent_archived_at: None,
+        pr: None,
+        question: Some("compact-request".into()),
+        day: None,
+        title: "Question from the review agent".into(),
+        body: "Can we keep the existing deployment path?".into(),
+        level: "warning".into(),
+        source: "agent".into(),
+        at: 0,
+        dismissed: None,
+    };
     rt.update(|s, _| {
-        s.attention.notifications.push(collie::hq::Notification {
-            id: toast_id.into(),
-            target: None,
-            agent: None,
-            agent_archived_at: None,
-            pr: None,
-            question: Some("compact-request".into()),
-            day: None,
-            title: "Question from the review agent".into(),
-            body: "Can we keep the existing deployment path?".into(),
-            level: "warning".into(),
-            source: "agent".into(),
-            at: 0,
-            dismissed: None,
-        });
+        s.attention.notifications.push(alert.clone());
         s.toast_ids.push(toast_id.into());
     });
     capture(rt, &dir.join("command-phone-alert.png"))?;
@@ -1324,6 +1325,13 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "toast-dismiss/compact-alert",
         ],
     )?;
+    for key in ["hide-toasts", "toast-dismiss/compact-alert"] {
+        let (bounds, _) = rt.presented(key).context("Compact alert control")?;
+        ensure!(
+            bounds[2] >= 44.0 && bounds[3] >= 44.0,
+            "{key} needs a full touch target, got {bounds:?}"
+        );
+    }
     rt.set_viewport((840.0, 680.0), 1.0);
     rt.set_display_features([rune::DisplayFeature::hinge(
         [410.0, 0.0, 20.0, 680.0],
@@ -1933,14 +1941,38 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "close-shortcuts")?;
     rt.set_keyboard_inset(500.0);
     step(rt);
-    rt.update(|s, _| s.last_hq_read = Some(0));
+    rt.update(|s, _| {
+        s.last_hq_read = Some(0);
+        s.attention.notifications.push(alert);
+    });
     step(rt);
+    let (bounds, _) = rt.presented("show-notifications").context("Notification launcher")?;
+    ensure!(
+        bounds[2] >= 44.0 && bounds[3] >= 44.0,
+        "Notification launcher needs a full touch target, got {bounds:?}"
+    );
     tap(rt, "show-notifications")?;
     within_active_pane(rt, "notification-dialog", 300.0)?;
     visible_controls(rt, &["close-notifications"])?;
     capture(rt, &dir.join("notifications-fold-keyboard.png"))?;
+    rt.set_keyboard_inset(620.0);
+    step(rt);
+    within_active_pane(rt, "notification-dialog", 180.0)?;
+    visible_controls(rt, &["close-notifications"])?;
+    rt.update(|_, tx| tx.scroll_to_bottom("notification-list"));
+    step(rt);
+    let dismiss = "notification-dismiss/compact-alert";
+    visible_controls(rt, &["notification-row/compact-alert", dismiss])?;
+    let (bounds, _) = rt.presented(dismiss).context("Notification dismiss action")?;
+    ensure!(bounds[3] >= 44.0, "Dismiss needs a full touch height, got {bounds:?}");
+    capture(rt, &dir.join("notifications-above-short-keyboard.png"))?;
     tap(rt, "close-notifications")?;
-    rt.update(|s, _| s.last_hq_read = None);
+    rt.set_keyboard_inset(500.0);
+    step(rt);
+    rt.update(|s, _| {
+        s.last_hq_read = None;
+        s.attention.notifications.retain(|event| event.id != toast_id);
+    });
     tap(rt, "connection-details")?;
     within_active_pane(rt, "connection-dialog", 300.0)?;
     visible_controls(rt, &["connection-copy", "connection-close"])?;
