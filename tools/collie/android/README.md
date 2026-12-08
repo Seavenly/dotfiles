@@ -149,7 +149,14 @@ queue clear.
 The x86_64 emulator installed 0.2.91, authenticated through disposable
 OpenSSH to Rex and HQ, migrated an existing SSH key and server profile
 into Keystore-protected storage, and persisted a terminal selection in
-the connection’s own record.
+the connection’s own record. Android posted a ready-wait notification
+while Collie was in the background. A cold alert intent handled that
+exact HQ event and retained the protected credentials and Rex selection.
+
+A published report intent opened Collie’s report pane. An Android
+system dialog interrupted verification before the WebView displayed
+the page. Rendering, report-to-diff navigation, and comments still
+need a device check.
 
 ### Checks on the foldable
 
