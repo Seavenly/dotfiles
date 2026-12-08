@@ -13,6 +13,6 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 fixture=android/tests/webview
 kotlinc "$fixture"/stubs/*.kt -d "$stage/stubs.jar"
-kotlinc -cp "$platform" android/CollieWebView.kt "$fixture/Proof.kt" \
+kotlinc -cp "$platform" android/CollieWebView.kt android/WebViewStartup.kt "$fixture/Proof.kt" \
   -include-runtime -d "$stage/proof.jar"
 java -cp "$stage/stubs.jar:$stage/proof.jar:$platform" dev.collie.prototype.ProofKt

@@ -40,6 +40,7 @@ internal class CollieWebView(
     private val emitCover: (Int, Int, ByteArray) -> Unit,
     private val focusRune: () -> Unit,
     initiallyStarted: Boolean,
+    private val startup: WebViewStartup,
 ) {
     private var activityStarted = initiallyStarted
     private var web: WebView? = null
@@ -156,15 +157,9 @@ internal class CollieWebView(
     }
 
     private fun loadPage(address: Uri) {
-        val current = scope ?: return
-        if (!current.allows(address)) return
+        if (scope?.allows(address) != true) return
         if (!showsDocument(address.toString())) loading(address)
-        val view = web ?: createWebView().also {
-            // HQ blocks authored scripts. The engine lets Collie run trusted report actions.
-            it.settings.javaScriptEnabled = current.report?.startsWith("/reports/") == true
-        }
-        view.loadUrl(address.toString())
-        updateVisibility()
+        render { view -> view.loadUrl(address.toString()) }
     }
 
     private fun openLocal(document: LocalDocument) {
@@ -186,10 +181,26 @@ internal class CollieWebView(
                 }
                 anchor = LOCAL_DOCUMENT
                 scope = Scope(LOCAL_DOCUMENT, "/local-document")
-                val view = createWebView()
-                view.loadDataWithBaseURL(LOCAL_DOCUMENT.toString(), html, "text/html", "UTF-8", null)
-                updateVisibility()
+                render { view ->
+                    view.loadDataWithBaseURL(LOCAL_DOCUMENT.toString(), html, "text/html", "UTF-8", null)
+                }
             }
+        }
+    }
+
+    private fun render(load: (WebView) -> Unit) {
+        startup.request { ready ->
+            if (!ready) {
+                error("failed")
+                return@request
+            }
+            val view = web ?: createWebView().also {
+                // HQ blocks authored scripts. The engine lets Collie run trusted report actions.
+                it.settings.javaScriptEnabled = scope?.publishedReport == true
+            }
+            load(view)
+            armLoadTimeout()
+            updateVisibility()
         }
     }
 
@@ -693,6 +704,7 @@ internal class CollieWebView(
     }
 
     private fun discardWebView() {
+        startup.cancel()
         cancelLoadTimeout()
         closeDraftPort()
         val current = web
@@ -777,7 +789,7 @@ internal class CollieWebView(
     private fun armLoadTimeout() {
         // A load can complete while stopped. Only an unfinished page gets a new
         // timeout when the Activity becomes visible again.
-        if (!activityStarted || status != "loading" || committedDocument != null || loadTimeout != null) return
+        if (!activityStarted || web == null || status != "loading" || committedDocument != null || loadTimeout != null) return
         val timeout = Runnable {
             resetRenderer()
             error("timeout")
@@ -823,6 +835,7 @@ internal class CollieWebView(
     }
 
     private fun error(message: String, retryOnStart: Boolean = false) {
+        startup.cancel()
         cancelLoadTimeout()
         closeDraftPort()
         retryReportOnStart = retryOnStart

@@ -109,10 +109,11 @@ python3 .deps/rune/scripts/check_android_so.py --so "$SO" --clang "$CLANG" \
   --require-symbol Java_dev_collie_prototype_CollieAlertService_attachCollieAlertService \
   --require-symbol Java_dev_collie_prototype_CollieAlertService_detachCollieAlertService
 
-"$KOTLINC" -cp "$ANDROID_JAR" -jvm-target 11 -d "$STAGE/classes.jar" \
+python3 scripts/prepare-android-webkit.py "$CARGO_TARGET_DIR/android-webkit" "$STAGE/webkit"
+"$KOTLINC" -cp "$ANDROID_JAR:$STAGE/webkit/webkit.jar:$STAGE/webkit/core.jar" -jvm-target 11 -d "$STAGE/classes.jar" \
   .deps/rune/crates/rune/android/src/main/java/dev/rune/*.kt android/*.kt
 "$SDK_BUILD/d8" --lib "$ANDROID_JAR" --min-api 26 --output "$STAGE/dex" \
-  "$STAGE/classes.jar" "$KOTLIN_LIB/kotlin-stdlib.jar"
+  "$STAGE/classes.jar" "$KOTLIN_LIB/kotlin-stdlib.jar" "$STAGE/webkit/"*.jar
 
 cp assets/icon.png "$STAGE/res/mipmap-nodpi/collie.png"
 "$SDK_BUILD/aapt2" compile --dir "$STAGE/res" -o "$STAGE/resources.zip"
@@ -128,6 +129,7 @@ abi = sys.argv[3]
 with ZipFile(stage / "unaligned.apk", "a") as apk:
     for dex in sorted((stage / "dex").glob("classes*.dex")):
         apk.write(dex, dex.name, ZIP_DEFLATED)
+    apk.write(stage / "webkit" / "LICENSE.txt", "META-INF/Collie-AndroidX-LICENSE.txt", ZIP_DEFLATED)
     apk.write(library, f"lib/{abi}/libcollie.so", ZIP_STORED)
 PY
 rm "$SO"

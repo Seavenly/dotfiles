@@ -5,7 +5,10 @@ import android.net.Uri
 import android.view.KeyEvent
 import android.webkit.WebView
 
+private fun readyStartup() = WebViewStartup { complete -> complete(true) }
+
 fun main() {
+    verifyPendingRenderer()
     val type = CollieWebView::class.java
     val scopeType = type.declaredClasses.first { it.simpleName == "Scope" }
     val newScope = scopeType.getDeclaredConstructor(Uri::class.java, String::class.java).apply { isAccessible = true }
@@ -20,7 +23,7 @@ fun main() {
 
     fun run(started: Boolean, reported: Boolean, errorAddress: Uri, transient: Boolean, message: String = "failed", previous: Uri = address): Pair<Int, String> {
         val activity = Activity()
-        val panel = CollieWebView(activity, {}, { _, _, _ -> }, {}, started)
+        val panel = CollieWebView(activity, {}, { _, _, _ -> }, {}, started, readyStartup())
         fun put(name: String, value: Any?) {
             type.getDeclaredField(name).apply { isAccessible = true }.set(panel, value)
         }
@@ -54,7 +57,7 @@ fun main() {
         } as android.webkit.WebResourceRequest
 
     val life = Activity()
-    val browser = CollieWebView(life, {}, { _, _, _ -> }, {}, true)
+    val browser = CollieWebView(life, {}, { _, _, _ -> }, {}, true, readyStartup())
     val browserPage = WebView::class.java.getConstructor(Activity::class.java).newInstance(life)
     val browserAddress = Uri.parse("http://site.example/index.html")
     fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
@@ -85,7 +88,7 @@ fun main() {
 
 
     val messages = mutableListOf<String>()
-    val restored = CollieWebView(life, { messages.add(it) }, { _, _, _ -> }, {}, true)
+    val restored = CollieWebView(life, { messages.add(it) }, { _, _, _ -> }, {}, true, readyStartup())
     val reportPage = WebView::class.java.getConstructor(Activity::class.java).newInstance(life)
     reportPage.javaClass.getMethod("setUrl", String::class.java).invoke(reportPage, original.toString())
     field("web").set(restored, reportPage)
@@ -189,7 +192,7 @@ fun main() {
     }
     server.start()
     val endpoint = "http://127.0.0.1:${server.address.port}$report"
-    val panel = CollieWebView(Activity(), {}, { _, _, _ -> }, {}, false)
+    val panel = CollieWebView(Activity(), {}, { _, _, _ -> }, {}, false, readyStartup())
     val fetch = type.getDeclaredMethod("fetchReport", requestType).apply { isAccessible = true }
     fun statusAt(which: String, main: Boolean = true): Int {
         val request = java.lang.reflect.Proxy.newProxyInstance(requestType.classLoader, arrayOf(requestType)) { _, method, _ ->
@@ -227,9 +230,51 @@ fun main() {
     verifyWorkspaceKeys()
 }
 
+private fun verifyPendingRenderer() {
+    val activity = Activity()
+    val attempts = mutableListOf<(Boolean) -> Unit>()
+    val surface = CollieWebView(activity, {}, { _, _, _ -> }, {}, true, WebViewStartup { attempts.add(it) })
+    val type = surface.javaClass
+    fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
+    val open = type.getDeclaredMethod("open", String::class.java, java.lang.Boolean.TYPE)
+        .apply { isAccessible = true }
+    val reload = type.getDeclaredMethod("reload", java.lang.Boolean.TYPE).apply { isAccessible = true }
+    val base = "http://127.0.0.1:9011/reports/${"a".repeat(48)}/"
+    check(runCatching { open.invoke(surface, base + "index.html", true) }.isSuccess) {
+        "Opening a report tried to construct a WebView before the provider finished starting"
+    }
+    check(attempts.size == 1 && field("web").get(surface) == null)
+    check(field("loadTimeout").get(surface) == null) { "The report watchdog ran during provider startup" }
+    open.invoke(surface, base + "appendix.html", true)
+    check(attempts.size == 1) { "Replacing the report started a second provider" }
+
+    // A provider failure reaches only the replacement. Retry can start the provider again.
+    attempts.single()(false)
+    check(field("status").get(surface) == "failed")
+    reload.invoke(surface, false)
+    check(attempts.size == 2)
+    val view = WebView::class.java.getConstructor(Activity::class.java).newInstance(activity)
+    field("web").set(surface, view)
+    attempts[0](true)
+    check(view.url == null) { "A stale provider callback consumed the retry" }
+    attempts[1](true)
+    check(view.url == base + "appendix.html") { "Provider startup opened a stale report" }
+    check(field("loadTimeout").get(surface) != null) { "The page watchdog did not start with navigation" }
+
+    var canceledResult: ((Boolean) -> Unit)? = null
+    val canceled = CollieWebView(activity, {}, { _, _, _ -> }, {}, true, WebViewStartup { canceledResult = it })
+    open.invoke(canceled, base + "index.html", true)
+    canceled.clear()
+    checkNotNull(canceledResult)(true)
+    check(field("web").get(canceled) == null && field("status").get(canceled) == "empty") {
+        "A provider callback reopened the cleared Browser"
+    }
+    println("PASS Browser startup defers the renderer, keeps the latest report, and respects retry and clear")
+}
+
 private fun verifyCoverAcrossPageReplacement() {
     val activity = Activity()
-    val surface = CollieWebView(activity, {}, { _, _, _ -> }, {}, true)
+    val surface = CollieWebView(activity, {}, { _, _, _ -> }, {}, true, readyStartup())
     val type = surface.javaClass
     fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
     val cover = type.getDeclaredMethod("cover", java.lang.Boolean.TYPE).apply { isAccessible = true }
@@ -259,7 +304,7 @@ private fun verifyWorkspaceKeys() {
     val activity = Activity()
     val events = mutableListOf<String>()
     var focusHandoffs = 0
-    val keyboard = CollieWebView(activity, { events.add(it) }, { _, _, _ -> }, { focusHandoffs++ }, true)
+    val keyboard = CollieWebView(activity, { events.add(it) }, { _, _, _ -> }, { focusHandoffs++ }, true, readyStartup())
     val page = WebView::class.java.getConstructor(Activity::class.java).newInstance(activity)
     page.javaClass.getMethod("setFocused", java.lang.Boolean.TYPE).invoke(page, true)
     fun put(key: String, value: Any) {

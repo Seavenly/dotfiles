@@ -130,7 +130,7 @@ class CollieActivity : RuneActivity() {
             } else {
                 val surface = web ?: CollieWebView(
                     this, ::onCollieWebEvent, ::onCollieWebCover, { runeView.requestFocus() },
-                    activityStarted,
+                    activityStarted, androidWebViewStartup(this),
                 )
                     .also { web = it }
                 surface.dispatch(raw)
