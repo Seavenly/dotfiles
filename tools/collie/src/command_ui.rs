@@ -370,7 +370,7 @@ impl CommandView {
         }
     }
 
-    fn git_patch(
+    pub(crate) fn git_patch(
         &self,
         target: &Target,
         root: &str,

@@ -1,6 +1,9 @@
 use std::time::{Duration, Instant};
 
-use collie::{backend::Target, worker::ReviewAgentRoute};
+use collie::{
+    backend::Target,
+    worker::{Connection, ReviewAgentRoute},
+};
 use rune::{Align, Cx, El, Key, KeyEvent, Side, Tx, row, text};
 
 use super::{Catalog, Group, Tab, inspector, pane_sizes, sidebar};
@@ -18,7 +21,11 @@ pub(super) use history::{previous_space, previous_view};
 pub(crate) enum WorkspaceResume {
     CommandReport { target: Target, link: String },
     Today { day: Option<String>, terminal: bool },
-    Review { pane: crate::review_ui::CompactPane },
+    Review {
+        pane: crate::review_ui::CompactPane,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        git: Option<crate::review_ui::GitPatch>,
+    },
     Epic { pane: crate::epic_ui::CompactPane },
 }
 
@@ -38,6 +45,7 @@ impl WorkspaceResume {
             }),
             Layout::Review => Some(Self::Review {
                 pane: s.compact_review_pane,
+                git: crate::review_ui::GitPatch::capture(&s.review),
             }),
             Layout::Epic => Some(Self::Epic {
                 pane: s.compact_epic_pane,
@@ -59,8 +67,14 @@ impl WorkspaceResume {
                     tx.focus_when_shown("terminal", false);
                 }
             }
-            Self::Review { pane } if s.review.worker.is_some() => {
-                s.show_review(tx);
+            Self::Review { pane, git } if s.review.worker.is_some() => {
+                if let Some(patch) = git {
+                    if !s.restore_git_workspace(&patch, tx) {
+                        return false;
+                    }
+                } else {
+                    s.show_review(tx);
+                }
                 s.compact_review_pane = pane;
             }
             Self::Epic { pane } if s.epic.worker.is_some() => {
@@ -76,13 +90,19 @@ impl WorkspaceResume {
         true
     }
 
-    fn waiting_for_report(&self, s: &State) -> bool {
+    fn waiting_for_connection(&self, s: &State) -> bool {
         #[cfg(collie_webview)]
         if let Self::CommandReport { target, .. } = self {
             return crate::local_html::waiting_for_command_bookmark(s, target);
         }
-        let _ = s;
-        false
+        matches!(self, Self::Review { git: Some(_), .. })
+            && s.hq_expected()
+            && (!matches!(s.snapshot.connection, Connection::Online(_))
+                || !s.snapshot.catalog_loaded
+                || s.snapshot.catalog_error.is_some()
+                || s.review.worker.is_none()
+                || !s.attention_loaded
+                || s.hq_error.is_some())
     }
 }
 
@@ -105,7 +125,7 @@ pub(crate) fn sync_workspace(s: &mut State, tx: &mut Tx) -> bool {
     if can_restore
         && let Some(saved) = s.command.navigation().workspace.clone()
     {
-        if super::workspace_overlay_open(s) || saved.waiting_for_report(s) {
+        if super::workspace_overlay_open(s) || saved.waiting_for_connection(s) {
             s.command.restore_workspace = Some(s.terminal_interaction_revision);
             return false;
         }

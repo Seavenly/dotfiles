@@ -1260,6 +1260,60 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                 .as_ref()
                 .is_some_and(|range| Some(&range.head) == head.as_ref())
     };
+    if mode.starts_with("workspace-") {
+        use crate::command_ui::{CommandView, navigation};
+
+        if mode == "workspace-reopen" {
+            rt.set_viewport((390.0, 800.0), 1.0);
+        }
+        let mut saved_terminal = None;
+        let mut deferred = false;
+        rt.update(|s, tx| {
+            saved_terminal = CommandView::restore_connection_state(s, "git-workspace".into(), false);
+            navigation::prepare_workspace_restore(s, mode == "workspace-reopen");
+            if let Some(target) = &saved_terminal {
+                s.open_terminal(target, tx);
+            }
+            if mode == "workspace-reopen" {
+                let connection = std::mem::replace(
+                    &mut s.snapshot.connection,
+                    collie::worker::Connection::Connecting,
+                );
+                deferred = !navigation::sync_workspace(s, tx) && !s.review.open;
+                s.snapshot.connection = connection;
+            }
+        });
+        if mode == "workspace-save" {
+            select(rt, &source)?;
+            wait_key(rt, "git-change/unstaged.txt")?;
+            tap(rt, "git-change/unstaged.txt")?;
+            wait(rt, |s| s.review.file().is_some())?;
+            tap_patch_option(rt, "diff-find")?;
+            rt.paste("modified");
+            rt.key(Key::Enter.into());
+            wait(rt, |s| highlighted(s, 50))?;
+            rt.set_viewport((390.0, 800.0), 1.0);
+            step(rt);
+            rt.update(|s, tx| {
+                s.save_review_bookmark();
+                navigation::sync_workspace(s, tx);
+            });
+        } else {
+            ensure!(saved_terminal.as_ref() == Some(&source));
+            ensure!(deferred, "Workspace restore ran before the Rex catalog was usable");
+            wait(rt, |s| {
+                s.review.open
+                    && s.compact_review_pane == super::CompactPane::Detail
+                    && s.review.is_local_diff()
+                    && matches!(&s.review.selection, Some(super::Selection::Local { target, .. }) if target == &source)
+                    && highlighted(s, 51)
+            })
+            .context("A fresh compact workspace should reopen the exact working-copy patch and moved line")?;
+            screenshot(rt, &dir.join("restored-phone-working-copy-patch.png"))?;
+            println!("PASS a fresh phone workspace restores its exact working-copy patch and moved line");
+        }
+        return Ok(());
+    }
     if mode == "head-save" {
         select(rt, &source)?;
         wait_key(rt, "git-compare")?;

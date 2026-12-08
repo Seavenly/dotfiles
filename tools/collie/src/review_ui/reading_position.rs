@@ -120,7 +120,7 @@ pub(crate) struct GitPatch {
 }
 
 impl GitPatch {
-    pub(super) fn capture(review: &ReviewState) -> Option<Self> {
+    pub(crate) fn capture(review: &ReviewState) -> Option<Self> {
         let Selection::Local {
             target,
             root,

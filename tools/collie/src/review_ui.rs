@@ -1985,6 +1985,26 @@ impl State {
         {
             return;
         }
+        self.reopen_bookmarked_git_patch(bookmark, target, tx);
+    }
+
+    pub(crate) fn restore_git_workspace(&mut self, patch: &GitPatch, tx: &mut Tx) -> bool {
+        let Some(target) = patch.live_target(self).cloned() else {
+            return false;
+        };
+        let bookmark = self.command
+            .git_patch(&target, &patch.root, patch.owner.as_deref())
+            .filter(|saved| &saved.patch == patch)
+            .cloned();
+        if let Some(bookmark) = bookmark {
+            self.reopen_bookmarked_git_patch(&bookmark, target, tx);
+        } else {
+            self.reopen_git_patch(patch, target, None, tx);
+        }
+        true
+    }
+
+    fn reopen_bookmarked_git_patch(&mut self, bookmark: &GitBookmark, target: Target, tx: &mut Tx) {
         self.reopen_git_patch(&bookmark.patch, target.clone(), Some(&bookmark.position), tx);
         #[cfg(collie_webview)]
         if let Some(saved) = bookmark.report_scope.as_ref() {
