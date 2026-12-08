@@ -107,6 +107,49 @@ from Android Recents to stop the background connection.
 
 Meeting recording and transcription use the optional macOS recorder.
 
+## Verification for 0.2.89
+
+The signed ARM64 APK uses package ID `dev.collie.prototype` and the existing
+Android signing certificate. Its SHA-256 is
+`fb2b7f5598652e0ff0eef88144871101fa7c20f306383755d6d7ce6aadec8d4b`.
+The downloadable APK is available through Moshi Preview on port `18766`.
+
+Android and desktop use the same Rune views, application state, design system,
+and Rex and HQ workflows. The Android adapter handles SSH over NetBird, secure
+storage, Android lifecycle and system Back, WebView, and system notifications.
+
+| Area | Verification |
+| --- | --- |
+| Command and agents | Disposable Rex and provider fixtures drive Claude and Codex launch, task switching, separate input routes, and terminal recovery. They use local fixture programs. |
+| Today and Epic | Disposable HQ fixtures exercise triage, notes, day switching, linked terminals, Epic navigation, and opening the associated story and review. |
+| Review, reports, and Git | Shared unit and UI tests cover report ownership, scoped patches, saved file and hunk filters, local Git bookmarks, and restoring the exact highlighted line after resizing. Android adapter tests cover WebView callbacks, background retry, and hardware shortcut dispatch. |
+| Foldable layouts | The Rune renderer exercised compact portrait, landscape with the IME open, unfolded panes, drawers, and hinge insets. Earlier Android emulator runs also checked live resize of the accessibility tree. |
+| Connection and system alerts | Earlier Android emulator runs authenticated to disposable OpenSSH, fetched HQ report bytes, received a background ready-wait notification, and opened its exact task from a cold start. |
+
+The release passed 96 shared Rust unit tests and the full desktop Review
+fixture, including the restart checks. The Android emulator results above
+come from earlier builds.
+
+### Checks on the foldable
+
+1. Upgrade the existing app and reconnect over NetBird. Confirm the saved
+   endpoint and SSH public key are still present. Type in both a Claude and a
+   Codex terminal, then switch away and return to each.
+2. In Command, swipe open Sessions and Details, scroll terminal history, and
+   try both the phone keyboard and a hardware keyboard. Fold, unfold, and
+   rotate with a draft open. Check the selected terminal, draft, and touch
+   targets near the hinge. Change the theme and interface size in Settings
+   and confirm they carry across the workspaces.
+3. Open a published HQ report, select text to make a draft comment, and open a
+   link to a focused diff. Resize Review, return to the report, and reopen the
+   app after Android has stopped its process. Check the report page, patch
+   scope, selected line, and which terminal receives the draft.
+4. Open Today and Epic, then enable Phone alerts and background Collie. Tap a
+   ready-wait alert and verify that it opens its task. Briefly disconnect and
+   reconnect NetBird and confirm that the same terminal becomes usable again.
+
+Physical-device acceptance for this APK is pending.
+
 ## Build
 
 Use Rust 1.99.1, Zig 0.17, Android SDK platform 35, build-tools 35.0.0,
