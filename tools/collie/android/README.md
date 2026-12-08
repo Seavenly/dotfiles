@@ -299,7 +299,10 @@ On API 36 with WebView 133.0.6943.137, the same signed build rendered the
 compact report pane and its loading state. The VM's out-of-memory killer
 stopped the first run before the report content appeared. On a retry with
 more host memory available, Android recorded a native `SIGTRAP` in
-`libwebviewchromium.so` before the app requested the document from HQ. The
+`libwebviewchromium.so` before the app requested the document from HQ. A
+standalone Android Activity that created a stock WebView and loaded inline
+HTML reproduced the same signal at offset `0x249c840` in the same Chromium
+build. That check used no Collie, Rune, Rex, SSH, or network content. The
 installed report-to-Review tap and Back sequence remains unverified.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
