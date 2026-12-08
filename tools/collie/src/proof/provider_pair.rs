@@ -317,9 +317,16 @@ fn answer(
             .any(|node| node.focused && node.key.as_deref() == Some("terminal")),
         "The prompt action did not give keyboard focus to the selected terminal"
     );
+    let draft = "Unsent composer note";
     if rt.state.compact_layout {
         ensure!(rt.state.compact_drawer.is_none());
-        press(rt, "compact-terminal-send")?;
+        press(rt, "compact-terminal-input")?;
+        rt.paste(draft);
+        step(rt);
+        if !rt.state.compact_terminal_keys {
+            press(rt, "compact-terminal-keys")?;
+        }
+        press(rt, "compact-special-key/enter")?;
     } else {
         rt.key(Key::Enter.into());
     }
@@ -332,5 +339,13 @@ fn answer(
         };
         !pending(id) && still_pending.is_none_or(pending) && showing(s, &fixture.reply)
     })
-    .context("The provider did not complete the requested action on its own terminal")
+    .context("The provider did not complete the requested action on its own terminal")?;
+    if rt.state.compact_layout {
+        ensure!(
+            rt.state.compact_drafts.get(&fixture.target).is_some_and(|note| note.text == draft)
+                && !showing(&rt.state, draft),
+            "Touch Enter should keep the composer draft out of the provider prompt"
+        );
+    }
+    Ok(())
 }

@@ -11332,7 +11332,8 @@ fn prove_shift_enter(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .insert(owner, rune::TextEdit::new("Keep this draft"));
     });
     tap(rt, "compact-terminal-keys")?;
-    let shifted_controls = [
+    let touch_controls = [
+        "compact-special-key/enter",
         "compact-special-key/shift-enter",
         "compact-special-key/shift-tab",
     ];
@@ -11341,8 +11342,9 @@ fn prove_shift_enter(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         &[
             "compact-special-key/escape",
             "compact-special-key/tab",
-            shifted_controls[0],
-            shifted_controls[1],
+            touch_controls[0],
+            touch_controls[1],
+            touch_controls[2],
             "compact-special-key/up",
             "compact-special-key/down",
             "compact-special-key/left",
@@ -11350,7 +11352,7 @@ fn prove_shift_enter(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "compact-special-key/c",
         ],
     )?;
-    for (index, key) in shifted_controls.iter().enumerate() {
+    for (index, key) in touch_controls.iter().enumerate() {
         let ([x, y, width, height], _) =
             rt.presented(key).with_context(|| format!("Find {key}"))?;
         let (x, y) = (x + width / 2.0, y + height / 2.0);
@@ -11359,13 +11361,14 @@ fn prove_shift_enter(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.touch(index as u64, rune::TouchPhase::Ended, x, y, time + 0.02);
         step(rt);
     }
-    let expected_touch = expected
+    let expected_touch = ["0d"]
         .into_iter()
+        .chain(expected)
         .chain(["1b", "5b", "39", "3b", "32", "75"])
         .map(str::to_owned)
         .collect::<Vec<_>>();
     wait(rt, |s| bytes(s).ends_with(&expected_touch))
-        .with_context(|| format!("Compact shifted keys sent only {:?}", bytes(&rt.state)))?;
+        .with_context(|| format!("Compact terminal keys sent only {:?}", bytes(&rt.state)))?;
     ensure!(
         active_composer_text(&rt.state) == "Keep this draft",
         "Terminal keys should keep the draft"
@@ -11373,14 +11376,14 @@ fn prove_shift_enter(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     screenshot(rt, &dir.join("terminal-touch-shift-keys.png"))?;
     rt.set_viewport((540.0, 680.0), 1.0);
     step(rt);
-    visible_controls(rt, &shifted_controls)?;
+    visible_controls(rt, &touch_controls)?;
     ensure!(
         active_composer_text(&rt.state) == "Keep this draft",
         "Changing compact viewport width should keep the draft"
     );
     screenshot(rt, &dir.join("terminal-touch-shift-keys-expanded.png"))?;
     println!(
-        "PASS hardware and touch Shift+Enter, touch Shift+Tab, plain Enter, and compact draft preservation"
+        "PASS hardware and touch Enter and Shift+Enter, touch Shift+Tab, and compact draft preservation"
     );
     Ok(())
 }

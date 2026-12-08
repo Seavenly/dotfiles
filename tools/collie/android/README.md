@@ -15,7 +15,7 @@ Pinch with two fingers to resize terminal text in Command, Today, or Review.
 Collie applies the new terminal dimensions when you lift your fingers.
 Tap the terminal to type directly into the active program. Use the composer
 to draft and send text together. **Keys** sends arrows, Tab, Shift+Tab,
-Shift+Enter, Escape, and Ctrl-C directly to the terminal while preserving
+Enter, Shift+Enter, Escape, and Ctrl-C directly to the terminal while preserving
 the composer draft. Unsent composer text stays with its terminal when you
 switch sessions or reopen Collie. Text still being composed by your keyboard
 is saved when the keyboard commits it.

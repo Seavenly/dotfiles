@@ -1666,18 +1666,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
             return;
         }
         if question_ready(s) {
-            if crate::terminal::compact_input(
-                s,
-                review,
-                tx,
-                collie::worker::TerminalInput::Submit(String::new()),
-            ) {
-                if review {
-                    navigation::clear_review_handoff(s);
-                } else {
-                    navigation::clear_command_handoff(s);
-                }
-            }
+            terminal::compact_key(s, review, Key::Enter.into(), tx);
             return;
         }
         let draft = terminal_drafts(s, review)
@@ -1788,6 +1777,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
                 Key::Tab,
                 shifted,
             ))
+            .child(key_button("↵", "Enter", "enter", Key::Enter, plain))
             .child(key_button(
                 "⇧ ↵",
                 "Shift+Enter",

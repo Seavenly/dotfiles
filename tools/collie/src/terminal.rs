@@ -1429,8 +1429,16 @@ pub(crate) fn compact_input(
 }
 
 pub(crate) fn compact_key(s: &mut State, review: bool, event: KeyEvent, tx: &mut Tx) {
-    if let Some(input) = key_payload(&event, None, false) {
-        compact_input(s, review, tx, input.into());
+    if let Some(input) = key_payload(&event, None, false)
+        && compact_input(s, review, tx, input.into())
+        && event.key == Key::Enter
+        && event.mods == Default::default()
+    {
+        if review {
+            crate::command_ui::navigation::clear_review_handoff(s);
+        } else {
+            crate::command_ui::navigation::clear_command_handoff(s);
+        }
     }
 }
 
