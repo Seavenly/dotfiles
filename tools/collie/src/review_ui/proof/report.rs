@@ -2694,6 +2694,19 @@ fn prove_report_browser_chain(
         "Command-[ should swap the report into Review and preserve its Rex task"
     );
     let original = rt.window_viewport();
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    open_patch(rt)?;
+    let agent = rt.state.review_agent_route().cloned();
+    tap(rt, "review-return-to-report")?;
+    ensure!(
+        rt.state.html.review_binding() == Some(report)
+            && rt.state.review_agent_route() == agent.as_ref()
+            && rt.find("review-report-pane").is_some()
+            && rt.find("review-return-to-report").is_none(),
+        "The phone patch header should restore its linked report without changing the agent"
+    );
+    screenshot(rt, &dir.join("report-return-from-phone-patch.png"))?;
     for (width, height) in [(1460.0, 870.0), (1050.0, 650.0)] {
         rt.set_viewport((width, height), 1.0);
         step(rt);

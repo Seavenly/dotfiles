@@ -3606,6 +3606,27 @@ fn detail(s: &State, touch_layout: bool) -> El {
                 .then(|| detail_tools::trigger(s, button_height))
                 .flatten(),
         );
+    #[cfg(collie_webview)]
+    if (touch_layout || cfg!(target_os = "android"))
+        && !s.html.in_review()
+        && let Some(report) = r
+            .report_origin
+            .as_ref()
+            .filter(|report| s.retains_parked_report(report))
+            .cloned()
+    {
+        buttons = buttons.child(
+            chrome_button("review-return-to-report", "Report", false, move |s, tx| {
+                if s.retains_parked_report(&report) && !s.html.in_review() {
+                    s.toggle_review_report(tx);
+                } else {
+                    tx.live_only();
+                }
+            })
+            .label("Back to report")
+            .h(44.0),
+        );
+    }
     let mut meta = if let Some(pull) = pull {
         let author = if pull.author.is_empty() {
             "Unknown author".into()
