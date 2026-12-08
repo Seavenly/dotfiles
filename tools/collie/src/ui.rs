@@ -1815,7 +1815,27 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
             .min_h(46.0)
             .flex_wrap()
             .gap(4.0)
-            .px(6.0);
+            .px(6.0)
+            .key_layer(move |s: &mut State, event, tx| {
+                let terminal_pane = if review {
+                    "review-agent"
+                } else {
+                    "workspace-terminal-pane"
+                };
+                if !crate::system_back::is_back(event)
+                    || crate::command_ui::workspace_overlay_open(s)
+                    || crate::review_ui::drafts::open(s)
+                    || crate::review_ui::files::open(s)
+                    || (tx.focused().is_some() && !tx.focus_within(terminal_pane))
+                {
+                    return false;
+                }
+                if tx.focus_within("compact-special-keys") {
+                    tx.focus_when_shown("compact-terminal-keys", tx.focus_visible());
+                }
+                s.compact_terminal_keys = TerminalKeys::Closed;
+                true
+            });
         if control_open {
             return panel.child(control_toggle).children(
                 ['a', 'c', 'd', 'e', 'l', 'r', 'u', 'w', 'z']

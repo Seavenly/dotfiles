@@ -197,8 +197,28 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
         ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == draft);
     }
     screenshot(rt, &directory.join("terminal-touch-control-keys-with-ime.png"))?;
-    touch(rt, "compact-terminal-control-keys")?;
+    rt.set_keyboard_inset(0.0);
+    step(rt);
+    crate::system_back::dispatching(true);
+    rt.key(Key::Escape.into());
+    step(rt);
+    crate::system_back::dispatching(false);
+    ensure!(
+        rt.find("compact-special-keys").is_none(),
+        "Android Back should close the open Keys panel"
+    );
+    ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == draft);
+    ensure!(read(&second) == expected, "Android Back reached the terminal");
+    screenshot(rt, &directory.join("terminal-keys-dismissed-by-back.png"))?;
+    touch(rt, "compact-terminal-keys")?;
     visible_controls(rt, &["compact-special-key/tab"])?;
+    touch(rt, "terminal")?;
+    rt.key(Key::Escape.into());
+    expected.push(0x1b);
+    wait(rt, |_| read(&second) == expected)
+        .context("Physical Escape should reach the terminal with the Keys panel open")?;
+    visible_controls(rt, &["compact-special-key/tab"])?;
+    touch(rt, "compact-terminal-input")?;
     touch(rt, "compact-terminal-send")?;
     expected.extend_from_slice(draft.as_bytes());
     expected.push(b'\r');

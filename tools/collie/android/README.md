@@ -19,6 +19,7 @@ to draft and send text together. **Keys** sends arrows, Tab, Shift+Tab,
 Enter, Shift+Enter, Escape, and Ctrl-C directly to the terminal while preserving
 the composer draft. Use **Keys > Ctrl** for common shell chords, including
 Ctrl+D for end-of-input, Ctrl+L to redraw, and Ctrl+R to search history.
+With the keyboard hidden, Android Back dismisses the open Keys panel.
 Unsent composer text stays with its terminal when you
 switch sessions or reopen Collie. Text still being composed by your keyboard
 is saved when the keyboard commits it.
