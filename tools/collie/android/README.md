@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.101 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.102 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`6f332a793ab055adc6ccbb338ab408dca48fdaa250f73bfbe379a1760d468f7c`.
+`f10d4ad7421f7ce4225e042963b40aac1a8bdee94c73c2082289ad5a6ef29801`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -237,6 +237,11 @@ signed package. The JVM alert fixture verified delivery eligibility after
 Activity teardown, suppression in the foreground, and dropping queued
 alerts from a previous connection. The Browser adapter fixture passed
 navigation callback, retry, and workspace shortcut checks.
+
+Version 0.2.102 uses the scope tabs as the patch picker header on compact
+windows. The shared report-to-diff fixture verified the complete search,
+scope tabs, result row, and close control in one hinge region above a short
+keyboard viewport. The tabs and close control retain 44-point touch targets.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
