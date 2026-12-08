@@ -1005,7 +1005,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::review_ui::patch_toolbar::popover(s, cx, content_bounds, touch_controls))
         .children(crate::review_ui::queue_picker(s, height, touch_controls))
         .children(crate::review_ui::detail_tools::menu(s))
-        .children(crate::today_ui::brief_actions_menu(s))
+        .children(crate::today_ui::brief_actions_menu(s, touch_controls, height))
         .children(crate::command_ui::leader::hint(s, width))
         .children(crate::command_ui::finder_view(s, content_bounds))
         .children(crate::command_ui::palette::view(s, content_bounds))
@@ -1417,6 +1417,7 @@ fn app(
                         short_landscape,
                     ),
                     touch_layout,
+                    touch_controls,
                     short_landscape,
                     (width, height),
                 ),

@@ -1479,6 +1479,7 @@ pub(super) fn view(
     s: &State,
     terminal: El,
     touch_layout: bool,
+    touch_controls: bool,
     short_landscape: bool,
     (width, height): (f32, f32),
 ) -> El {
@@ -1513,7 +1514,7 @@ pub(super) fn view(
         rail_width
     };
     let brief = ReadingPane::Brief.track_focus(crate::ui::workspace_pane(
-        brief_panel::view(s, pane_width)
+        brief_panel::view(s, pane_width, touch_controls)
             .fill(color(theme::PANEL))
             .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
     ));
@@ -1522,7 +1523,7 @@ pub(super) fn view(
             .key("today-triage-pane")
             .min_w(0.0)
             .min_h(0.0)
-            .child(triage_panel::view(s, pane_width))
+            .child(triage_panel::view(s, pane_width, touch_controls))
             .padding(1.0)
             .fill(color(theme::PANEL))
             .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),

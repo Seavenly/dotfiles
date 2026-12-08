@@ -56,8 +56,7 @@ fn item_metadata(item: &Item, inbox_context: bool) -> String {
     metadata.join(" · ")
 }
 
-fn triage_item(s: &State, item: &Item, compact: bool) -> El {
-    let touch = s.compact_layout;
+fn triage_item(s: &State, item: &Item, compact: bool, touch: bool) -> El {
     let action_height = if touch { 44.0 } else { 28.0 };
     let saving = s
         .today
@@ -168,17 +167,28 @@ fn triage_item(s: &State, item: &Item, compact: bool) -> El {
     } else {
         head.items_center()
     };
-    let mut card = col().w_full().radius(4.0).child(head);
+    let mut card = col().key(format!("{key}/card")).w_full().radius(4.0).child(head);
     if expanded {
         card = card.fill(color(theme::CHROME)).child(
-            el().pin(Some(0.0), Some(6.0), None, None)
+            el().key(format!("{key}/selection-mark"))
+                .pin(Some(0.0), Some(6.0), None, None)
                 .size(2.0, 14.0)
                 .radius(1.0)
                 .fill(color(theme::ACCENT)),
         );
-        let mut details = col().w_full().gap(4.0).px(8.0).pb(6.0);
+        let mut details = col()
+            .key(format!("{key}/expanded-content"))
+            .w_full()
+            .gap(4.0)
+            .px(8.0)
+            .pb(6.0);
         if !item.text.is_empty() {
-            details = details.child(copy(&item.text).color(color(theme::MUTED)).max_lines(4));
+            details = details.child(
+                copy(&item.text)
+                    .key(format!("{key}/description"))
+                    .color(color(theme::MUTED))
+                    .max_lines(4),
+            );
         }
         let source_line = item.line.filter(|_| inbox_context).map(|line| {
             let id = item.id.clone();
@@ -195,7 +205,12 @@ fn triage_item(s: &State, item: &Item, compact: bool) -> El {
             .help("Read this line in its original inbox context")
             .disabled(s.today.worker.is_none())
         });
-        let mut actions = row().w_full().flex_wrap().items_center().gap(5.0);
+        let mut actions = row()
+            .key(format!("{key}/actions"))
+            .w_full()
+            .flex_wrap()
+            .items_center()
+            .gap(5.0);
         let can_commit = s
             .today
             .snapshot
@@ -284,6 +299,7 @@ fn triage_item(s: &State, item: &Item, compact: bool) -> El {
         let source = if !compact && (metadata.is_some() || source_line.is_some()) {
             Some(
                 row()
+                    .key(format!("{key}/metadata"))
                     .w_full()
                     .gap(8.0)
                     .items_center()
@@ -303,9 +319,9 @@ fn triage_item(s: &State, item: &Item, compact: bool) -> El {
         card = card.child(
             details
                 .child(actions)
-                .children(update_history(s, item, &key))
+                .children(update_history(s, item, &key).map(|history| history.key(format!("{key}/history"))))
                 .children(source)
-                .children(refs(s, &key, &item.refs)),
+                .children(refs(s, &key, &item.refs).map(|links| links.key(format!("{key}/references")))),
         );
     }
     card
@@ -735,7 +751,7 @@ fn recent_actions(history: &[today::HistoryEntry]) -> El {
     content
 }
 
-pub(super) fn view(s: &State, width: f32) -> El {
+pub(super) fn view(s: &State, width: f32, touch: bool) -> El {
     let compact = width <= 410.0;
     let mut header = row()
         .w_full()
@@ -766,11 +782,14 @@ pub(super) fn view(s: &State, width: f32) -> El {
             (count > 0 && triage.more > 0).then(|| format!("{} more in inbox", triage.more));
         header = header
             .children(
-                (count > 0).then(|| label(format!("{count} to look at")).font(font(11.5, 560.0))),
+                (count > 0).then(|| {
+                    label(format!("{count} to look at")).key("today-triage-count").font(font(11.5, 560.0))
+                }),
             )
             .child(el().grow(1.0))
             .children(summary.map(|caption| {
                 label(caption)
+                    .key("today-triage-summary")
                     .font(font(11.0, 500.0))
                     .min_w(0.0)
                     .shrink()
@@ -778,7 +797,7 @@ pub(super) fn view(s: &State, width: f32) -> El {
                     .help("Items outside today's triage list")
             }));
         if let Some(issue) = &triage.issue {
-            content = content.child(warning(issue));
+            content = content.child(warning(issue).key("today-triage-issue"));
         }
         if let Some(issue) = s
             .today
@@ -786,7 +805,7 @@ pub(super) fn view(s: &State, width: f32) -> El {
             .as_ref()
             .and_then(|snapshot| snapshot.inbox_write_issue.as_ref())
         {
-            content = content.child(warning(issue));
+            content = content.child(warning(issue).key("today-inbox-write-issue"));
         }
         if s.today.show_history && !triage.history.is_empty() {
             content = content.child(recent_actions(&triage.history));
@@ -802,36 +821,39 @@ pub(super) fn view(s: &State, width: f32) -> El {
                 1 => format!("{message} 1 item remains in the inbox."),
                 more => format!("{message} {more} items remain in the inbox."),
             };
-            content = content.child(copy(&message));
+            content = content.child(copy(&message).key("today-triage-empty"));
         }
         for item in &triage.items {
-            content = content.child(triage_item(s, item, compact));
+            content = content.child(triage_item(s, item, compact, touch));
         }
         if !triage.brief.is_empty() {
             content = content.child(
                 section_heading(format!("From the brief · {}", triage.brief.len()))
+                    .key("today-triage-brief-heading")
                     .px(8.0)
                     .pt(9.0)
                     .pb(4.0),
             );
             for item in &triage.brief {
-                content = content.child(triage_item(s, item, compact));
+                content = content.child(triage_item(s, item, compact, touch));
             }
         }
         if s.today.show_skim && triage.fyi > 0 {
-            content = content.child(section_heading("Skim").px(8.0).pt(9.0).pb(4.0));
+            content = content.child(
+                section_heading("Skim").key("today-triage-skim-heading").px(8.0).pt(9.0).pb(4.0),
+            );
             for item in &triage.skim {
-                content = content.child(triage_item(s, item, compact));
+                content = content.child(triage_item(s, item, compact, touch));
             }
             if triage.fyi > triage.skim.len() {
-                content = content.child(label(format!(
-                    "{} more in the notes inbox",
-                    triage.fyi - triage.skim.len()
-                )));
+                content = content.child(
+                    label(format!("{} more in the notes inbox", triage.fyi - triage.skim.len()))
+                        .key("today-triage-skim-remainder"),
+                );
             }
         }
     } else if s.today.pending {
-        content = content.child(label("Reading the inbox…"));
+        content = content.child(label("Reading the inbox…").key("today-triage-loading"));
     }
     surface()
         .key("today-triage")

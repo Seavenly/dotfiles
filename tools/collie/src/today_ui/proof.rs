@@ -1543,6 +1543,38 @@ fn prove_review_return(rt: &mut Runtime<State>, dir: &Path, date: &str) -> Resul
         .context("Initial Rex terminal")?;
     tap(rt, "show-today")?;
     wait(rt, |s| brief_ready(s, Format::Json))?;
+    let viewport = rt.window_viewport();
+    rt.set_touch_controls(true);
+    rt.set_viewport((880.0, 680.0), 1.0);
+    screenshot(rt, &dir.join("today-unfolded-touch.png"))?;
+    for key in ["today-previous", "today-brief-actions"] {
+        let (bounds, _) = rt.presented(key).context("Unfolded Brief action")?;
+        ensure!(
+            bounds[2] >= 44.0 && bounds[3] >= 44.0,
+            "{key} needs a full touch target: {bounds:?}"
+        );
+    }
+    let item = rt.state.today.triage()
+        .and_then(|triage| triage.items.first().or_else(|| triage.brief.first()))
+        .context("Fixture Triage item")?;
+    let (bounds, _) = rt.presented(&format!("triage/{}", item.id)).context("Unfolded Triage row")?;
+    ensure!(bounds[3] >= 44.0, "Triage needs a full touch target after unfolding: {bounds:?}");
+    let (x, y) = rt.find("today-brief-actions").context("Touch Brief actions")?;
+    rt.touch(62, rune::TouchPhase::Started, x, y, 0.0);
+    rt.touch(62, rune::TouchPhase::Ended, x, y, 0.05);
+    step(rt);
+    for key in ["today-refresh", "today-copy"] {
+        let (bounds, _) = rt.presented(key).context("Unfolded Brief menu action")?;
+        ensure!(bounds[3] >= 44.0, "{key} needs a full touch target: {bounds:?}");
+    }
+    crate::system_back::dispatching(true);
+    rt.key(Key::Escape.into());
+    step(rt);
+    crate::system_back::dispatching(false);
+    ensure!(rt.state.today.open && rt.find("today-brief-actions-menu").is_none());
+    rt.set_touch_controls(false);
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
     tap(rt, "today-previous")?;
     wait(rt, |s| brief_ready(s, Format::Markdown))?;
     tap(rt, "today-previous")?;
