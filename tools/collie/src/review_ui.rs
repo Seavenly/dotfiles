@@ -448,6 +448,7 @@ pub struct ReviewState {
     visible_patch: Option<patch_stream::Viewport>,
     pub(crate) display: PatchDisplay,
     finder: diff::Finder,
+    touch_code_selection: Option<(u64, u64)>,
     patch_options_open: bool,
     patch_options_from_patch: bool,
     patch_options_group: Option<patch_toolbar::Group>,
@@ -583,6 +584,7 @@ impl Default for ReviewState {
             visible_patch: None,
             display: PatchDisplay::default(),
             finder: diff::Finder::default(),
+            touch_code_selection: None,
             patch_options_open: false,
             patch_options_from_patch: false,
             patch_options_group: None,
@@ -1346,6 +1348,9 @@ impl ReviewState {
             if self.file != index {
                 self.clear_hunk_focus();
             }
+            if self.touch_code_selection.take().is_some() {
+                tx.clear_text_selection();
+            }
             self.file = index;
             self.file_epoch = self.file_epoch.wrapping_add(1);
             self.show_open_file_in_rail();
@@ -1799,6 +1804,11 @@ impl State {
     }
 
     pub(super) fn back_in_review(&mut self, tx: &mut Tx) -> bool {
+        if (!self.compact_layout || self.compact_review_pane == CompactPane::Detail)
+            && diff::dismiss_touch_code_selection(self, tx)
+        {
+            return true;
+        }
         if self.compact_layout
             && self.compact_review_pane == CompactPane::Agent
             && self.review.selection.is_some()
@@ -1856,6 +1866,7 @@ impl State {
         self.review.editor.reset();
         self.review.show_agent_picker = false;
         self.review.patch_options_open = false;
+        self.review.touch_code_selection = None;
         self.review.picker = None;
         self.review.tools_open = false;
         self.review.worktree_actions.dismiss();

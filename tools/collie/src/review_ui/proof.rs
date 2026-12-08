@@ -10803,6 +10803,75 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         rt.key(Key::Text("a".into()).into());
         step(rt);
         ensure!(rt.state.compact_review_pane == super::CompactPane::Agent);
+        tap(rt, "compact-review-detail")?;
+        rt.update(|s, tx| {
+            s.review.set_file(0, tx);
+            tx.scroll_to_instant(super::diff::SCROLL, 0.0, 0.0);
+        });
+        step(rt);
+        let code = rt.elements().into_iter().find(|node| {
+            node.key.as_deref().is_some_and(|key| key.starts_with("diff-code/"))
+                && node.text.as_deref().is_some_and(|text| text.contains("fn example()"))
+                && node.visible[3] >= node.rect[3] - 0.5
+        }).context("A code line to select in the compact patch")?;
+        let [x, y, width, height] = code.visible;
+        let (x, y) = (x + width.min(88.0) / 2.0, y + height / 2.0);
+        let select_code = |rt: &mut Runtime<State>, time| -> Result<()> {
+            rt.touch(80, rune::TouchPhase::Started, x, y, time);
+            rt.frame(0.6);
+            rt.touch(80, rune::TouchPhase::Ended, x, y, time + 0.7);
+            rt.resolve_popup(Some("select-code-text"))
+                .context("Select code text from its long-press menu")?;
+            for _ in 0..3 {
+                step(rt);
+            }
+            ensure!(
+                rt.selected_text().is_some_and(|quote| quote.contains("fn example()")),
+                "The long-press action did not select the code"
+            );
+            crate::proof::visible_controls(rt, &["review-selection-comment", "review-selection-cancel"])
+                .with_context(|| format!(
+                    "Selected code needs actions (compact={}, pending={}, selection={:?})",
+                    rt.state.compact_layout,
+                    rt.state.review.pending,
+                    rt.state.review.touch_code_selection,
+                ))?;
+            Ok(())
+        };
+        select_code(rt, 8.0)?;
+        screenshot(rt, &dir.join("review-phone-selected-code-actions.png"))?;
+        crate::system_back::dispatching(true);
+        rt.key(Key::Escape.into());
+        for _ in 0..3 {
+            step(rt);
+        }
+        crate::system_back::dispatching(false);
+        ensure!(
+            rt.state.compact_review_pane == super::CompactPane::Detail
+                && rt.find("review-selection-actions").is_none()
+                && rt.selected_text().is_none_or(|text| text.is_empty()),
+            "Android Back should leave the patch in view and clear the selection. Patch shown {}, actions shown {}, selection {:?}",
+            rt.find("review-detail").is_some(),
+            rt.find("review-selection-actions").is_some(),
+            rt.selected_text(),
+        );
+        select_code(rt, 9.0)?;
+        let quote = rt.selected_text().context("Selected lines")?;
+        let (x, y) = rt.find("review-selection-comment").context("Comment on selected code")?;
+        rt.touch(81, rune::TouchPhase::Started, x, y, 10.0);
+        rt.touch(81, rune::TouchPhase::Ended, x, y, 10.1);
+        step(rt);
+        let quote_visible = rt.elements().into_iter().any(|node| {
+            node.text.as_deref() == Some(quote.trim()) && node.visible[3] > 0.0
+        });
+        ensure!(
+            rt.find("review-draft-input").is_some()
+                && quote_visible
+                && rt.find("review-selection-actions").is_none(),
+            "A single tap on Comment should open a draft with the exact quote"
+        );
+        screenshot(rt, &dir.join("review-phone-selected-code-comment.png"))?;
+        tap(rt, "review-draft-cancel")?;
         println!(
             "PASS compact Review keeps its linked terminal through fold transitions and sends long-press questions after confirmation"
         );

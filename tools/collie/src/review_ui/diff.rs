@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, font, label},
+    ui::{chrome_button, color, divider, font, label, primary_button},
 };
 use collie::review::ContextTake;
 use collie::review_diff::{Diff, FileDiff, Kind, Line, SplitRow, Status, escaped_path};
@@ -1368,7 +1368,20 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
             .scroll_margin(8.0)
             .selection_group(true)
             .on_selection_change(|s: &mut State, change, tx| {
-                if !change.started() || !s.review.code_quote.reset() {
+                let quote_cleared = change.started() && s.review.code_quote.reset();
+                let actions_changed = if change.dragging() {
+                    false
+                } else {
+                    let selection = (touch_code_controls(s)
+                        && change
+                            .selection()
+                            .is_some_and(|selection| drafts::code_selection(s, selection).is_some()))
+                    .then_some((s.review.selection_revision, s.review.patch_revision));
+                    let changed = s.review.touch_code_selection != selection;
+                    s.review.touch_code_selection = selection;
+                    changed
+                };
+                if !quote_cleared && !actions_changed {
                     tx.live_only();
                 }
             })
@@ -1511,6 +1524,62 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
     )
 }
 
+fn touch_code_controls(s: &State) -> bool {
+    cfg!(target_os = "android") || s.compact_layout
+}
+
+fn has_touch_code_selection(s: &State) -> bool {
+    let r = &s.review;
+    touch_code_controls(s)
+        && r.open
+        && !r.pending
+        && r.touch_code_selection == Some((r.selection_revision, r.patch_revision))
+}
+
+pub(super) fn dismiss_touch_code_selection(s: &mut State, tx: &mut Tx) -> bool {
+    if !has_touch_code_selection(s) {
+        return false;
+    }
+    s.review.touch_code_selection = None;
+    tx.clear_text_selection();
+    tx.focus_when_shown(SCROLL, tx.by_keys());
+    true
+}
+
+fn touch_selection_actions(s: &State) -> Option<El> {
+    has_touch_code_selection(s).then(|| {
+        row()
+            .key("review-selection-actions")
+            .role("group")
+            .label("Selected code")
+            .w_full()
+            .h(44.0)
+            .px(8.0)
+            .gap(6.0)
+            .items_center()
+            .justify_end()
+            .fill(color(theme::PANEL))
+            .keeps_text_selection()
+            .child(
+                chrome_button("review-selection-cancel", "Cancel", false, |s, tx| {
+                    dismiss_touch_code_selection(s, tx);
+                })
+                .h(44.0),
+            )
+            .child(
+                primary_button("review-selection-comment", "Comment", |s, tx| {
+                    let anchor = tx
+                        .text_selection()
+                        .and_then(|selection| drafts::code_selection(s, selection));
+                    if dismiss_touch_code_selection(s, tx) && let Some(anchor) = anchor {
+                        drafts::open_excerpt(s, anchor, tx);
+                    }
+                })
+                .h(44.0),
+            )
+    })
+}
+
 fn first_patch_press(tx: &mut Tx) -> bool {
     if tx.key_repeat() {
         tx.live_only();
@@ -1521,6 +1590,12 @@ fn first_patch_press(tx: &mut Tx) -> bool {
 
 fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if find::repeat_key(s, event, tx) {
+        return true;
+    }
+    if event.key == Key::Escape
+        && event.mods == Default::default()
+        && dismiss_touch_code_selection(s, tx)
+    {
         return true;
     }
     if event.is_command('c') && event.mods.shift && !event.mods.alt {
@@ -1943,7 +2018,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
     } else {
         detail = detail.child(divider()).child(patch_stream_view(s, stream));
     }
-    if let Some(footer) = footer {
+    if let Some(footer) = touch_selection_actions(s).or(footer) {
         detail = detail.child(divider()).child(footer);
     }
     let detail = detail.children(refresh);

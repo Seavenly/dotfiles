@@ -82,8 +82,8 @@ From a report in Review, **Ctrl+P** opens the patch's file picker.
 **Find in patch** in the palette searches that patch. Select report text
 and choose **Comment in Collie** to draft a question for the linked agent.
 In a patch, hold a line of code and choose **Select text**. Drag the selection
-handles to adjust the excerpt, then hold the highlighted code and choose
-**Comment on selection**.
+handles to adjust the excerpt, then tap **Comment** below the patch. Android
+Back clears the selection and leaves the patch open.
 To open a terminal's working-copy diff, open **Details**, choose **Git** from
 the panel menu, then tap **Staged** or **Unstaged**.
 In a Report or Review comment editor, **Ctrl-Shift-Enter** pastes the draft
