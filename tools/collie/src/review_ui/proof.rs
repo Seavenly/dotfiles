@@ -14798,6 +14798,15 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "The linked terminal has only {height} points for output in landscape"
         );
         ensure!(focused(rt, "compact-terminal-input") && draft(&rt.state, &claude.target).as_deref() == Some(claude_draft));
+        rt.set_viewport((840.0, 360.0), 1.0);
+        step(rt);
+        crate::proof::visible_controls(rt, &["compact-review-agent", "compact-terminal-send"])?;
+        ensure!(
+            focused(rt, "compact-terminal-input")
+                && draft(&rt.state, &claude.target).as_deref() == Some(claude_draft)
+                && rt.state.review_agent_route().is_some_and(|route| route.target == claude.target)
+        );
+        screenshot(rt, &dir.join("review-unfolded-landscape-keyboard.png"))?;
         tap(rt, "compact-terminal-keys")?;
         tap(rt, "compact-review-queue")?;
         crate::proof::visible_controls(rt, &["review-queue-heading"])?;

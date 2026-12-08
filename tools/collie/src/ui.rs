@@ -924,10 +924,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         0.5
     };
     let confirmation = crate::command_ui::navigation::header_confirmation(s, cx);
-    let compact = width < 720.0;
+    let compact = width < 720.0
+        || (cx.keyboard_inset() > 0.0 && height <= SHORT_WORKSPACE_HEIGHT);
     let size = (width, height);
     let content_bounds = [left, top, width, height];
-    let view = app(s, size, workspace_inset, cx.titlebar_inset(), confirmation)
+    let view = app(s, size, compact, workspace_inset, cx.titlebar_inset(), confirmation)
         // Ctrl-A starts the prefix from any focus, before the focused element sees it.
         .on_key_preview(crate::command_ui::leader::preview)
         .on_layout_tx(crate::command_ui::pane_sizes::layout)
@@ -1055,6 +1056,7 @@ fn content_insets(
 
 const WORKSPACE_TAB_HEIGHT: f32 = 30.0;
 const HEADER_HEIGHT: f32 = 40.0;
+const SHORT_WORKSPACE_HEIGHT: f32 = 260.0;
 
 // Keep browsing separate from activation so a neighboring tab can retain keyboard
 // focus while the current workspace or Rex terminal stays open.
@@ -1267,13 +1269,13 @@ fn workspace_tabs(s: &State, compact: bool) -> El {
 fn app(
     s: &State,
     (width, height): (f32, f32),
+    touch_layout: bool,
     workspace_inset: f32,
     titlebar: f32,
     confirmation: Option<&str>,
 ) -> El {
-    let touch_layout = width < 720.0;
     let landscape_header = touch_layout && width >= 540.0 && height <= 430.0;
-    let short_landscape = landscape_header && height <= 260.0;
+    let short_landscape = landscape_header && height <= SHORT_WORKSPACE_HEIGHT;
     let compact_header = width
         < if cfg!(target_os = "macos") {
             1060.0

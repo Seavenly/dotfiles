@@ -251,6 +251,10 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
     ensure!(rt.find(&format!("terminal-tab/{}", second.block)).is_none());
     ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == landscape_draft);
     touch(rt, "compact-terminal-control-keys")?;
+    rt.set_viewport((840.0, 360.0), 1.0);
+    step(rt);
+    visible_controls(rt, &["mobile-sessions", "compact-terminal-send", "compact-special-key/d"])?;
+    ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == landscape_draft);
     touch(rt, "compact-special-key/d")?;
     expected.push(4);
     wait(rt, |_| read(&second) == expected).context("Ctrl+D in the landscape shortcut strip")?;

@@ -1743,7 +1743,34 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Scrolling terminal keys in landscape should preserve composer focus and the draft"
     );
     screenshot(rt, &dir.join("command-landscape-terminal-ctrl.png"))?;
+    rt.set_viewport((840.0, 360.0), 1.0);
+    capture(rt, &dir.join("command-unfolded-landscape-keyboard.png"))?;
+    visible_controls(rt, &[
+        "mobile-sessions",
+        "mobile-details",
+        "compact-terminal-input",
+        "compact-terminal-send",
+    ])?;
+    let ([_, _, _, height], _) = rt.presented("terminal-viewport")
+        .context("Unfolded terminal above the landscape keyboard")?;
+    ensure!(
+        height >= 2.0 * crate::terminal::CELL_H && focused(rt, "compact-terminal-input")
+            && active_composer_text(&rt.state) == "Landscape draft",
+        "Unfolding in landscape should leave terminal output visible and preserve the draft and focus"
+    );
     tap(rt, "compact-terminal-keys")?;
+    rt.set_keyboard_inset(0.0);
+    capture(rt, &dir.join("command-unfolded-landscape-restored.png"))?;
+    ensure!(
+        rt.find("command-workspace").is_some() && rt.find("mobile-sessions").is_none(),
+        "Dismissing the keyboard should restore the docked workspace when unfolded"
+    );
+    rt.set_keyboard_inset(180.0);
+    step(rt);
+    ensure!(
+        active_composer_text(&rt.state) == "Landscape draft",
+        "Bringing the keyboard back should restore the draft in the compact composer"
+    );
     rt.set_keyboard_inset(0.0);
     rt.update(|s, _| {
         s.compact_drafts.clear();
@@ -1753,7 +1780,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
 
     rt.set_viewport((840.0, 360.0), 1.0);
     capture(rt, &dir.join("command-landscape-wide.png"))?;
-    ensure!(rt.find("command-workspace").is_some());
+    ensure!(rt.find("command-workspace").is_some() && rt.find("mobile-sessions").is_none());
     rt.set_viewport((840.0, 720.0), 1.0);
     capture(rt, &dir.join("command-unfolded.png"))?;
     ensure!(rt.find("mobile-sessions").is_none());
@@ -1889,6 +1916,12 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "compact-terminal-send",
         "compact-special-key/c",
     ])?;
+    ensure!(
+        focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == "Today landscape draft"
+    );
+    rt.set_viewport((840.0, 360.0), 1.0);
+    capture(rt, &dir.join("today-unfolded-landscape-keyboard.png"))?;
+    visible_controls(rt, &["compact-today-terminal", "compact-terminal-send"])?;
     ensure!(
         focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == "Today landscape draft"
     );
