@@ -284,7 +284,8 @@ internal class CollieWebView(
                 }
                 if (request.hasGesture()) {
                     reviewFragment(view, url)?.let { fragment ->
-                        event("link", fragment)
+                        // Consume the internal link even if an overlay took input before this callback.
+                        if (shown && !covered) event("link", fragment)
                         return true
                     }
                 }
@@ -310,7 +311,7 @@ internal class CollieWebView(
                     "if (location.hash === $hash) history.replaceState(history.state, '', location.pathname + location.search)",
                     null,
                 )
-                event("link", fragment)
+                if (shown && !covered) event("link", fragment)
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -407,7 +408,7 @@ internal class CollieWebView(
     private fun reviewFragment(view: WebView, url: Uri): String? {
         val currentScope = scope ?: return null
         val currentDocument = readyDocument ?: return null
-        if (view !== web || !shown || covered || status != "ready" ||
+        if (view !== web || status != "ready" ||
             currentScope.report?.startsWith("/reports/") != true ||
             !currentScope.allows(Uri.parse(currentDocument)) || !currentScope.allows(url)
         ) return null

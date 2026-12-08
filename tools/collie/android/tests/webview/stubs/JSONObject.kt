@@ -6,4 +6,8 @@ class JSONObject {
     fun put(key: String, value: Long): JSONObject = put(key, value as Any)
     fun put(key: String, value: Boolean): JSONObject = put(key, value as Any)
     override fun toString(): String = entries.toString()
+
+    companion object {
+        @JvmStatic fun quote(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    }
 }

@@ -111,6 +111,34 @@ fun main() {
     check(messages.last().contains("url=$address")) { "The bridge published the previous page's URL: ${messages.last()}" }
     httpError.invoke(reportHandler, reportPage, request(original), gone)
     check(field("status").get(restored) == "ready") { "A stale error changed a ready report" }
+    val fragment = "collie-review?file=src%2Fa%20small%20b.txt&line=3"
+    val patch = Uri.parse("$fetched#$fragment")
+    val visitHistory = handlerType.getMethod("doUpdateVisitedHistory", WebView::class.java, String::class.java, java.lang.Boolean.TYPE)
+        .apply { isAccessible = true }
+    val script = reportPage.javaClass.getMethod("getLastScript")
+    field("shown").set(restored, true)
+    check(navigate.invoke(reportHandler, reportPage, request(patch)) == true)
+    check(messages.last().endsWith("data=$fragment}")) { "The bridge lost the encoded Review route" }
+    val beforeHistory = messages.size
+    visitHistory.invoke(reportHandler, reportPage, patch.toString(), false)
+    check(messages.size == beforeHistory + 1 && messages.last().endsWith("data=$fragment}")) {
+        "A same-document Review route was not dispatched"
+    }
+    check((script.invoke(reportPage) as? String)?.contains("history.replaceState") == true)
+
+    field("covered").set(restored, true)
+    val visibleEvents = messages.size
+    check(navigate.invoke(reportHandler, reportPage, request(patch)) == true) {
+        "A late Review link changed Browser history under an open overlay"
+    }
+    reportPage.javaClass.getMethod("setLastScript", String::class.java).invoke(reportPage, null)
+    visitHistory.invoke(reportHandler, reportPage, patch.toString(), false)
+    check(messages.size == visibleEvents) { "The covered report published an internal Review fragment" }
+    check((script.invoke(reportPage) as? String)?.contains("history.replaceState") == true) {
+        "An internal Review fragment survived the overlay in Browser history"
+    }
+    field("covered").set(restored, false)
+    println("PASS report Review links preserve encoded targets and remove internal fragments from covered pages")
     val link = Uri.parse(address.toString().substringBefore("notes.html") + "details.html")
     check(navigate.invoke(reportHandler, reportPage, request(link)) == false)
     check((field("loadAddress").get(restored) as Uri).toString() == link.toString()) { "A normal report link did not start a new load" }

@@ -2,11 +2,16 @@ package android.webkit
 
 import android.app.Activity
 
+fun interface ValueCallback<T> {
+    fun onReceiveValue(value: T)
+}
+
 open class WebView(@Suppress("UNUSED_PARAMETER") activity: Activity) {
     var url: String? = null
     val title: String? = null
     var visibility: Int = 0
     var reloads = 0
+    var lastScript: String? = null
     fun onPause() {}
     fun onResume() {}
     fun canGoBack() = false
@@ -14,4 +19,7 @@ open class WebView(@Suppress("UNUSED_PARAMETER") activity: Activity) {
     fun hasFocus() = focused
     fun reload() { reloads++ }
     fun loadUrl(address: String) { url = address; reloads++ }
+    fun evaluateJavascript(script: String, @Suppress("UNUSED_PARAMETER") callback: ValueCallback<String>?) {
+        lastScript = script
+    }
 }
