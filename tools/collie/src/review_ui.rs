@@ -1558,6 +1558,21 @@ impl ReviewState {
 }
 
 impl State {
+    #[cfg(target_os = "android")]
+    pub(super) fn reset_review_connection(&mut self) {
+        self.review = ReviewState {
+            syntax: std::mem::take(&mut self.review.syntax),
+            patch_revision: self.review.patch_revision.wrapping_add(1),
+            selection_revision: self.review.selection_revision.wrapping_add(1),
+            display: self.command.patch_display(),
+            sort: self.command.review_sort(),
+            show_queue: self.command.review_show_queue(),
+            show_agent: self.command.review_show_agent(),
+            show_questions: self.command.review_show_questions(),
+            ..ReviewState::default()
+        };
+    }
+
     pub(super) fn sync_review_feed(&mut self) -> bool {
         let desired = if self.show_notifications || self.epic.open || self.today.open {
             None
@@ -3975,7 +3990,8 @@ pub(super) fn has_visible_ages(s: &State) -> bool {
                 .any(|pull| pull.updated_at.is_some()))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum CompactPane {
     Queue,
     Detail,

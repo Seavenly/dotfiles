@@ -78,7 +78,10 @@ pub(crate) struct CommandView {
     // The receiving visit remains guarded after the visible cue expires.
     pending_handoff: Option<navigation::Handoff>,
     preferences: preferences::Preferences,
-    terminal_draft_scope: Option<String>,
+    connection_scope: Option<String>,
+    restore_workspace: bool,
+    workspace_view: Option<navigation::WorkspaceResume>,
+    review_checkpoint: Option<std::time::Instant>,
     path: Option<std::path::PathBuf>,
     settings: Option<preferences::Writer>,
     pub last_tab: HashMap<String, String>,
@@ -299,24 +302,24 @@ impl CommandView {
     }
 
     pub(crate) fn last_epic(&self) -> Option<&str> {
-        self.preferences.last_epic.as_deref()
+        self.navigation().last_epic.as_deref()
     }
 
     pub(crate) fn save_epic(s: &mut State, key: &str) {
         if s.command.last_epic() != Some(key) {
             let key = key.to_owned();
-            Self::change(s, move |prefs| prefs.last_epic = Some(key.clone()));
+            Self::change_navigation(s, move |prefs| prefs.last_epic = Some(key.clone()));
         }
     }
 
     pub(crate) fn last_epic_story(&self, epic: &str) -> Option<&str> {
-        self.preferences.epic_stories.get(epic).map(String::as_str)
+        self.navigation().epic_stories.get(epic).map(String::as_str)
     }
 
     pub(crate) fn save_epic_story(s: &mut State, epic: String, story: &str) {
         if s.command.last_epic_story(&epic) != Some(story) {
             let story = story.to_owned();
-            Self::change(s, move |prefs| {
+            Self::change_navigation(s, move |prefs| {
                 prefs.epic_stories.insert(epic.clone(), story.clone());
             });
         }
@@ -356,18 +359,18 @@ impl CommandView {
     }
 
     pub(crate) fn last_review(&self) -> Option<&crate::review_ui::Bookmark> {
-        self.preferences.last_review.as_ref()
+        self.navigation().last_review.as_ref()
     }
 
     pub(crate) fn review_positions(&self) -> &crate::review_ui::ReviewPositions {
-        &self.preferences.review_positions
+        &self.navigation().review_positions
     }
 
     pub(crate) fn save_review(s: &mut State, bookmark: crate::review_ui::Bookmark) {
         if s.command.last_review() != Some(&bookmark)
             || s.command.review_positions().needs_update(&bookmark)
         {
-            Self::change(s, move |prefs| {
+            Self::change_navigation(s, move |prefs| {
                 prefs.review_positions.remember(&bookmark);
                 prefs.last_review = Some(bookmark.clone());
             });
@@ -439,11 +442,11 @@ impl CommandView {
                 surface.insert(draft.target.clone(), rune::TextEdit::new(&draft.text));
             }
         }
-        s.command.terminal_draft_scope = Some(scope);
+        s.command.connection_scope = Some(scope);
     }
 
     pub(crate) fn save_terminal_draft(s: &mut State, review: bool, target: &Target) {
-        let Some(scope) = s.command.terminal_draft_scope.clone() else {
+        let Some(scope) = s.command.connection_scope.clone() else {
             return;
         };
         let drafts = if review {
@@ -689,6 +692,21 @@ impl CommandView {
 
     pub(crate) fn save_terminal_font_size(s: &mut State, size: u8) {
         Self::change(s, move |prefs| prefs.terminal_font_size = size);
+    }
+
+    fn navigation(&self) -> &preferences::Navigation {
+        self.preferences
+            .navigation(self.connection_scope.as_deref())
+    }
+
+    fn change_navigation(
+        s: &mut State,
+        update: impl Fn(&mut preferences::Navigation) + Send + 'static,
+    ) {
+        let scope = s.command.connection_scope.clone();
+        Self::change(s, move |prefs| {
+            update(prefs.navigation_mut(scope.as_deref()))
+        });
     }
 
     fn change(s: &mut State, update: impl Fn(&mut preferences::Preferences) + Send + 'static) {

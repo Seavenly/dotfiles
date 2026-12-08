@@ -17,7 +17,7 @@ use std::{
 use collie::{backend::Target, hq::Provider};
 use serde::{Deserialize, Serialize};
 
-use crate::review_ui::GitBookmark;
+use crate::{command_ui::navigation::WorkspaceResume, review_ui::GitBookmark};
 
 const GIT_PATCH_LIMIT: usize = 32;
 
@@ -190,16 +190,15 @@ pub(super) struct Preferences {
     pub repo_sessions: BTreeMap<String, String>,
     pub pinned_repositories: Vec<String>,
     pub recent_repositories: Vec<String>,
-    pub last_epic: Option<String>,
-    pub epic_stories: BTreeMap<String, String>,
+    #[serde(flatten)]
+    navigation: Navigation,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    connections: BTreeMap<String, Navigation>,
     pub epic_hide_done: bool,
     pub epic_hide_story: bool,
     pub epic_hide_index: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub epic_index_width: Option<u16>,
-    pub last_review: Option<crate::review_ui::Bookmark>,
-    #[serde(skip_serializing_if = "crate::review_ui::ReviewPositions::is_empty")]
-    pub review_positions: crate::review_ui::ReviewPositions,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_git_patch: Option<GitBookmark>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -255,14 +254,12 @@ impl Default for Preferences {
             repo_sessions: BTreeMap::new(),
             pinned_repositories: Vec::new(),
             recent_repositories: Vec::new(),
-            last_epic: None,
-            epic_stories: BTreeMap::new(),
+            navigation: Navigation::default(),
+            connections: BTreeMap::new(),
             epic_hide_done: false,
             epic_hide_story: false,
             epic_hide_index: false,
             epic_index_width: None,
-            last_review: None,
-            review_positions: crate::review_ui::ReviewPositions::default(),
             last_git_patch: None,
             git_patches: Vec::new(),
             patch_display: crate::review_ui::PatchDisplay::default(),
@@ -291,6 +288,18 @@ impl Default for Preferences {
     }
 }
 
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
+pub(super) struct Navigation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<WorkspaceResume>,
+    pub last_epic: Option<String>,
+    pub epic_stories: BTreeMap<String, String>,
+    pub last_review: Option<crate::review_ui::Bookmark>,
+    #[serde(skip_serializing_if = "crate::review_ui::ReviewPositions::is_empty")]
+    pub review_positions: crate::review_ui::ReviewPositions,
+}
+
 pub(super) fn path(profile: Option<&str>) -> Option<PathBuf> {
     let config = collie::legacy::config_root()?;
     let config = match profile {
@@ -314,6 +323,33 @@ impl TerminalDraft {
 }
 
 impl Preferences {
+    pub(super) fn navigation(&self, scope: Option<&str>) -> &Navigation {
+        static EMPTY: std::sync::LazyLock<Navigation> =
+            std::sync::LazyLock::new(Navigation::default);
+        match scope {
+            Some(scope) => self.connections.get(scope).unwrap_or(&EMPTY),
+            None => &self.navigation,
+        }
+    }
+
+    pub(super) fn navigation_mut(&mut self, scope: Option<&str>) -> &mut Navigation {
+        match scope {
+            Some(scope) => self.connections.entry(scope.to_owned()).or_default(),
+            None => &mut self.navigation,
+        }
+    }
+
+    pub(super) fn migrate_navigation(&mut self, scope: &str) {
+        if self.connections.is_empty() {
+            let navigation = std::mem::take(&mut self.navigation);
+            self.connections.insert(scope.to_owned(), navigation);
+        }
+    }
+
+    pub(super) fn has_connection_navigation(&self) -> bool {
+        !self.connections.is_empty()
+    }
+
     pub(super) fn set_terminal_draft(&mut self, scope: &str, draft: &TerminalDraft) {
         if !draft.text.is_empty() {
             let entries = self.terminal_drafts.entry(scope.to_owned()).or_default();

@@ -1135,6 +1135,21 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
                        env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="patch-scroll"))
         return
+    if os.environ.get("COLLIE_TEST_PHONE_WORKSPACE_RESUME"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
+        if sys.platform == "darwin":
+            settings = Path(env["HOME"]) / "Library" / "Application Support" / "Collie"
+        settings.mkdir(parents=True, exist_ok=True)
+        (settings / "command.json").write_text(json.dumps({"last_epic": "legacy-epic"}))
+        for phase in ("save", "reopen"):
+            subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=25,
+                           env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF=f"workspace-resume:{phase}"))
+            if phase == "save":
+                saved = json.loads((settings / "command.json").read_text())
+                today = saved["connections"]["today-fixture"]
+                assert today["workspace"] == {"kind": "today", "day": "2026-01-28", "terminal": True}, today
+                assert today["last_epic"] == "legacy-epic", today
+        return
     if os.environ.get("COLLIE_TEST_REVIEW_TUICR_TOUCH"):
         (root / "tuicr-touch-input").touch()
         proof_env.pop("COLLIE_REVIEW_PROOF")

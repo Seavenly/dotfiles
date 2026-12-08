@@ -13,6 +13,110 @@ mod history;
 pub(crate) use history::{History, Layout, observe};
 pub(super) use history::{previous_space, previous_view};
 
+#[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum WorkspaceResume {
+    Today { day: Option<String>, terminal: bool },
+    Review { pane: crate::review_ui::CompactPane },
+    Epic { pane: crate::epic_ui::CompactPane },
+}
+
+impl WorkspaceResume {
+    fn capture(s: &State) -> Option<Self> {
+        match Layout::shown(s) {
+            Layout::Command => None,
+            Layout::Today => Some(Self::Today {
+                day: s.today.day.clone(),
+                terminal: s.compact_today_terminal,
+            }),
+            Layout::Review => Some(Self::Review {
+                pane: s.compact_review_pane,
+            }),
+            Layout::Epic => Some(Self::Epic {
+                pane: s.compact_epic_pane,
+            }),
+        }
+    }
+
+    fn open(self, s: &mut State, tx: &mut Tx) -> bool {
+        match self {
+            Self::Today { day, terminal } if s.today.worker.is_some() => {
+                s.today.set_day(day);
+                s.show_today(tx);
+                s.compact_today_terminal = terminal;
+                if terminal {
+                    tx.focus_when_shown("terminal", false);
+                }
+            }
+            Self::Review { pane } if s.review.worker.is_some() => {
+                s.show_review(tx);
+                s.compact_review_pane = pane;
+            }
+            Self::Epic { pane } if s.epic.worker.is_some() => {
+                if let Some(key) = s.command.last_epic().map(str::to_owned) {
+                    s.show_epic_at(&key, tx);
+                } else {
+                    s.show_epic(tx);
+                }
+                s.compact_epic_pane = pane;
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+pub(crate) fn prepare_workspace_restore(s: &mut State, cold_start: bool) {
+    if cold_start
+        && !s.command.preferences.has_connection_navigation()
+        && let Some(scope) = s.command.connection_scope.clone()
+    {
+        super::CommandView::change(s, move |prefs| prefs.migrate_navigation(&scope));
+    }
+    s.command.workspace_view = WorkspaceResume::capture(s);
+    s.command.restore_workspace = cold_start && s.command.navigation().workspace.is_some();
+    s.command.review_checkpoint = None;
+}
+
+pub(crate) fn sync_workspace(s: &mut State, tx: &mut Tx) -> bool {
+    if s.command.connection_scope.is_none() {
+        return false;
+    }
+    #[cfg(collie_webview)]
+    if s.html.opening_report_or_document() {
+        s.command.restore_workspace = false;
+    }
+    if std::mem::take(&mut s.command.restore_workspace)
+        && Layout::shown(s) == Layout::Command
+        && !super::workspace_overlay_open(s)
+        && let Some(saved) = s.command.navigation().workspace.clone()
+    {
+        let opened = saved.open(s, tx);
+        s.command.workspace_view = WorkspaceResume::capture(s);
+        return opened;
+    }
+    let shown = WorkspaceResume::capture(s);
+    if s.command.workspace_view != shown {
+        s.command.workspace_view = shown.clone();
+        if s.command.navigation().workspace != shown {
+            super::CommandView::change_navigation(s, move |nav| nav.workspace.clone_from(&shown));
+        }
+    }
+    if s.review.open {
+        let now = Instant::now();
+        if s.command
+            .review_checkpoint
+            .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1))
+        {
+            s.command.review_checkpoint = Some(now);
+            s.save_review_bookmark();
+        }
+    } else {
+        s.command.review_checkpoint = None;
+    }
+    false
+}
+
 pub(crate) struct FocusOrigin {
     connection: u64,
     selection: u64,

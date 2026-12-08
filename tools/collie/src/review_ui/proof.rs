@@ -4376,6 +4376,9 @@ fn reopen_local_question(
 }
 
 pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
+    if let Some(phase) = mode.strip_prefix("workspace-resume:") {
+        return prove_workspace_resume(rt, dir, phase);
+    }
     wait(rt, |s| {
         s.hq_worker.is_some() && s.attention_loaded && s.snapshot.frame.is_some()
     })?;
@@ -6126,6 +6129,75 @@ fn prove_review_clipboard_image(rt: &mut Runtime<State>, dir: &Path) -> Result<(
     println!(
         "PASS Review pastes host image paths from clipboard and the phone terminal's PNG and JPEG picker"
     );
+    Ok(())
+}
+
+fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()> {
+    use crate::command_ui::{CommandView, navigation::prepare_workspace_restore};
+
+    let connect = |rt: &mut Runtime<State>, scope: &str, cold_start| {
+        rt.update(|s, tx| {
+            s.show_command(tx);
+            CommandView::restore_terminal_drafts(s, scope.to_owned());
+            prepare_workspace_restore(s, cold_start);
+        });
+        step(rt);
+    };
+    const DAY: &str = "2026-01-28";
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    if phase == "save" {
+        connect(rt, "today-fixture", true);
+        tap(rt, "show-today")?;
+        rt.update(|s, _| s.today.read(Some(DAY.to_owned())));
+        step(rt);
+        tap(rt, "compact-today-terminal")?;
+        step(rt);
+        ensure!(rt.state.today.open && rt.state.compact_today_terminal);
+        connect(rt, "review-fixture", false);
+        tap(rt, "show-review")?;
+        wait(rt, |s| !s.review.feed().pulls.is_empty())?;
+        select_scope(rt, "review-filter/team")?;
+        tap(rt, TEAM)?;
+        tap_review_tool(rt, "review-native")?;
+        wait(rt, |s| {
+            s.command
+                .last_review()
+                .is_some_and(|bookmark| bookmark.native)
+        })?;
+    } else {
+        connect(rt, "unrelated-fixture", true);
+        ensure!(
+            !rt.state.today.open && !rt.state.review.open && rt.state.command.last_epic().is_none()
+        );
+        connect(rt, "today-fixture", true);
+        ensure!(
+            rt.state.today.open
+                && rt.state.today.day.as_deref() == Some(DAY)
+                && rt.state.compact_today_terminal
+                && rt.state.command.last_epic() == Some("legacy-epic"),
+            "Today reopened with open={}, day={:?}, terminal={}, saved epic={:?}",
+            rt.state.today.open,
+            rt.state.today.day,
+            rt.state.compact_today_terminal,
+            rt.state.command.last_epic()
+        );
+        screenshot(rt, &dir.join("restored-phone-today-terminal.png"))?;
+        connect(rt, "review-fixture", true);
+        wait(rt, |s| {
+            s.review.open
+                && s.review.selection_key() == Some("sample/alpha#1")
+                && matches!(s.review.detail, Detail::Diff(_))
+        })?;
+        ensure!(
+            rt.state.compact_review_pane == super::CompactPane::Detail
+                && rt.state.command.last_epic().is_none()
+        );
+        screenshot(rt, &dir.join("restored-phone-review-patch.png"))?;
+        println!(
+            "PASS a fresh process restores Today and Review with settings isolated by Rex connection"
+        );
+    }
     Ok(())
 }
 

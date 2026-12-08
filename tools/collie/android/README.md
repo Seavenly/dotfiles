@@ -43,7 +43,9 @@ to PNG before uploading.
    and supplies Today, Review, Epic, and the linked report workflows.
 
 Collie saves its connection settings and last terminal in private Android
-storage. Android Keystore protects the saved server profile and SSH identity.
+storage. Reopening Collie also restores the last workspace for that Rex
+connection, including the selected day in Today and the available Review
+or Epic bookmarks. Android Keystore protects the saved server profile and SSH identity.
 On upgrade, Collie protects the existing credentials in place and keeps the
 same public key. Open the connection status button and choose **Server
 settings** to edit the saved connection. Collie checks the new Rex and HQ

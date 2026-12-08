@@ -2170,6 +2170,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         changed |= local_html::poll(s, tx);
     }
     changed |= review_ui::drafts::poll_preparation(s, tx);
+    changed |= command_ui::navigation::sync_workspace(s, tx);
     command_ui::navigation::observe(s);
     changed |= journal::poll(s, tx);
     changed |= terminal::ime::poll(s, tx);

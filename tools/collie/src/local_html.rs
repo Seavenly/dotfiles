@@ -140,6 +140,17 @@ fn load(source: &Source) {
 }
 
 impl View {
+    pub(super) fn opening_report_or_document(&self) -> bool {
+        self.open() || self.incoming_report.is_some()
+    }
+
+    #[cfg(target_os = "android")]
+    pub(super) fn reset_connection(&mut self) {
+        self.hide();
+        native::clear();
+        *self = Self::default();
+    }
+
     pub(super) fn configured() -> Self {
         let mode = if collie::legacy::var_os("COLLIE_REPORT_URL").is_some() {
             Mode::ConfiguredReport

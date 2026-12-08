@@ -1275,7 +1275,8 @@ fn graph_pane(s: &State, compact: bool) -> El {
     )
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum CompactPane {
     Index,
     Graph,

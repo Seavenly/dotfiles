@@ -102,6 +102,7 @@ fn start(
     restore: bool,
     checked_hq: Option<HqForward>,
 ) -> Result<()> {
+    let cold_start = restore && s.android.profile.is_none();
     let identity = s.android.identity.clone().context("SSH key unavailable")?;
     let wake = s
         .android
@@ -117,6 +118,15 @@ fn start(
         s.command.last_target()
     } else {
         crate::command_ui::CommandView::forget_connection_target(s);
+        if s.android.profile.is_some() {
+            s.reset_review_connection();
+            s.epic = Default::default();
+            s.today = Default::default();
+            s.compact_review_pane = crate::review_ui::CompactPane::Queue;
+            s.compact_today_terminal = false;
+            s.compact_epic_pane = crate::epic_ui::CompactPane::Index;
+            s.html.reset_connection();
+        }
         None
     };
     s.revision = 0;
@@ -179,6 +189,7 @@ fn start(
     s.android.profile = Some(profile);
     s.android.editing = false;
     s.android.notice.clear();
+    crate::command_ui::navigation::prepare_workspace_restore(s, cold_start);
     Ok(())
 }
 
