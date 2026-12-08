@@ -2487,6 +2487,8 @@ fn prove_catalog_relocated(rt: &mut Runtime<State>, dir: &Path, target: &str) ->
 
 fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
+    let compact = mode == "reconnect-catalog"
+        && std::env::var_os("COLLIE_TEST_CATALOG_TOUCH").is_some();
     let other: collie::backend::Target =
         serde_json::from_str(&std::env::var("COLLIE_CATALOG_OTHER_TARGET")?)?;
     wait(rt, |s| {
@@ -2513,6 +2515,16 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
     wait(rt, |s| {
         s.snapshot.selected.as_ref() == Some(&current) && s.snapshot.frame.is_some()
     })?;
+    let draft = "Unsent text during Rex reconnect";
+    if compact {
+        rt.set_viewport((390.0, 760.0), 1.0);
+        step(rt);
+        tap(rt, "compact-terminal-input")?;
+        rt.ime(rune::Ime::Commit(draft.into()));
+        step(rt);
+        ensure!(active_composer_text(&rt.state) == draft);
+        tap(rt, "mobile-sessions")?;
+    }
     let other_row = format!("block/{}", other.block);
     let original = rt
         .presented(&other_row)
@@ -2536,6 +2548,9 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
             && matches!(s.snapshot.connection, Connection::Online(_))
             && root.join("catalog-interrupted").is_file()
     })?;
+    if compact && rt.state.compact_drawer != Some(crate::ui::Drawer::Sessions) {
+        tap(rt, "mobile-sessions")?;
+    }
     screenshot(rt, &dir.join("rex-reconnecting-sidebar.png"))?;
     ensure!(
         !rt.state.snapshot.catalog_loaded
@@ -2559,6 +2574,11 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
     rt.pointer_down(x + width / 2.0, y + height / 2.0);
     rt.pointer_up(x + width / 2.0, y + height / 2.0);
     step(rt);
+    if compact {
+        ensure!(active_composer_text(&rt.state) == draft,
+            "The compact composer lost its draft while Rex was reconnecting");
+        tap(rt, "close-compact-drawer")?;
+    }
     let [x, y, width, height] = original_create;
     rt.pointer_down(x + width / 2.0, y + height / 2.0);
     rt.pointer_up(x + width / 2.0, y + height / 2.0);
@@ -2600,6 +2620,9 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
             .all(|space| space.blocks.len() == 1),
         "A click on the cached new shell control should leave both live spaces unchanged"
     );
+    if compact {
+        tap(rt, "mobile-sessions")?;
+    }
     tap(rt, &other_row)?;
     wait(rt, |s| {
         s.snapshot.selected.as_ref() == Some(&other)
@@ -2608,6 +2631,16 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
                 .as_ref()
                 .is_some_and(|frame| frame.target == other)
     })?;
+    if compact {
+        ensure!(!active_composer_text(&rt.state).contains(draft));
+        tap(rt, "mobile-sessions")?;
+        tap(rt, &format!("block/{}", current.block))?;
+        wait(rt, |s| s.snapshot.selected.as_ref() == Some(&current) && s.snapshot.interactive)?;
+        ensure!(active_composer_text(&rt.state) == draft,
+            "Returning after the reconnect should restore the exact terminal's draft");
+        screenshot(rt, &dir.join("rex-reconnected-composer.png"))?;
+        println!("PASS the compact Rex reconnect preserves the exact terminal draft and drawer routes");
+    }
     println!(
         "PASS Rex reconnect keeps known rows visible and enables selection when metadata returns"
     );
