@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.117 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.118 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`1dc487ea34e88c103af6cd4f445e5ca2b450c25c46040dabd75cc394e1d10e7e`.
+`888afd3efa23b597923d715843dd62e1ddf4e6b9614a13673c5d099919854814`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -369,6 +369,10 @@ touch targets. On short layouts the menu scrolls beside its trigger, staying
 inside the usable display. The responsive fixture verifies the scope menu
 above a horizontal hinge, keyboard access to the last option, and Android
 Back returning focus to the trigger.
+
+Version 0.2.118 keeps the Review queue's touch targets at full size in the
+unfolded, two-pane layout. The renderer fixture opens the scope menu with a
+touch event and checks the compact control size with a mouse again.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
