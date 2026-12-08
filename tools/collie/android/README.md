@@ -112,9 +112,10 @@ Enable **Phone alerts** in the attention menu to receive system notifications
 for agent requests and ready waits. Tap an alert to go to its task in
 Activity. Collie waits for Rex and HQ to reconnect and for open dialogs to
 close before following the alert. With system notifications allowed, Collie
-keeps its HQ connection available after you leave the app and shows an ongoing
-notification for that connection. Turn off **Phone alerts** or remove Collie
-from Android Recents to stop the background connection.
+keeps its HQ connection available after you leave the app, even if Android
+destroys the Activity while Collie stays in Recents. The service shows an
+ongoing notification for that connection. Turn off **Phone alerts** or remove
+Collie from Android Recents to stop the background connection.
 
 When the HQ SSH connection stops responding, Collie opens a replacement
 connection and retries establishing the forward before sending the request.
@@ -124,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.100 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.101 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`e688e3440a9b9218fe52e2bfc0c7ee5b1c8286a56e744922b72eb45d6281e8d9`.
+`6f332a793ab055adc6ccbb338ab408dca48fdaa250f73bfbe379a1760d468f7c`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -231,6 +232,21 @@ records and unconfirmed composer sends. Rex fixtures checked terminal input,
 draft persistence, and opening an alert after a simulated reconnect. The
 packaging script verified the Rune pin and signed the ARM64 upgrade.
 
+Version 0.2.101 verified the foreground-service JNI entry points in the
+signed package. The JVM alert fixture verified delivery eligibility after
+Activity teardown, suppression in the foreground, and dropping queued
+alerts from a previous connection. The Browser adapter fixture passed
+navigation callback, retry, and workspace shortcut checks.
+
+Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
+uses Android SDK platform 35 and simulates WebView. These fixtures can run
+without an emulator.
+
+```sh
+./scripts/test-android-alert-delivery.sh
+ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
+```
+
 ### Checks on the foldable
 
 1. Upgrade the existing app and reconnect over NetBird. Confirm the saved
@@ -248,6 +264,9 @@ packaging script verified the Rune pin and signed the ARM64 upgrade.
 4. Open Today and Epic, then enable Phone alerts and background Collie. Tap a
    ready-wait alert and verify that it opens its task. Briefly disconnect and
    reconnect NetBird and confirm that the same terminal becomes usable again.
+   To exercise Activity teardown, enable Android's **Don't keep activities**
+   developer option, leave Collie in Recents, and trigger a ready wait. Verify
+   that the alert arrives, then restore the developer option.
 
 Physical-device acceptance for this APK is pending.
 
