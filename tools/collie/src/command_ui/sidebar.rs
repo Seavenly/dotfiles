@@ -37,6 +37,14 @@ const FULL_SIDEBAR_MIN: f32 = 170.0;
 const NEW: &str = "sidebar-new";
 const OPTIONS: &str = "sidebar-options";
 
+pub(super) fn touch_target(s: &State, size: f32) -> f32 {
+    if s.compact_drawer == Some(crate::ui::Drawer::Sessions) {
+        size.max(44.0)
+    } else {
+        size
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Menu {
     New,
@@ -78,6 +86,7 @@ pub(super) fn new_control(s: &State) -> El {
     if key != NEW {
         return chrome_button(key, "+ Space", false, |s, _| s.new_space())
             .press_on_return()
+            .h(touch_target(s, 28.0))
             .help("Create a Rex space with a shell");
     }
     let open = s.command.sidebar_menu == Some(Menu::New);
@@ -88,6 +97,7 @@ pub(super) fn new_control(s: &State) -> El {
         }
     })
     .press_on_return()
+    .h(touch_target(s, 28.0))
     .label("New space or agent")
     .expanded(open)
 }
@@ -106,7 +116,7 @@ pub(super) fn options_button(s: &State) -> El {
         }
     })
     .press_on_return()
-    .w(28.0)
+    .size(touch_target(s, 28.0), touch_target(s, 28.0))
     .px(4.0)
     .label("Sidebar options")
     .expanded(open)
@@ -294,7 +304,7 @@ pub(super) fn spaces_disclosure(s: &State, count: usize, compact: bool) -> El {
         .radius(4.0)
         .hover(color(theme::CHROME))
         .px(5.0)
-        .h(25.0)
+        .h(touch_target(s, 25.0))
         .gap(if compact { 4.0 } else { 6.0 })
         .items_center()
         .on_press_tx(crate::journal::press("spaces-toggle", toggle_spaces))
@@ -334,6 +344,8 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>, sidebar_width: f32) -> O
     if sidebar_width >= FULL_SIDEBAR_MIN {
         return None;
     }
+    let header_height = touch_target(s, 28.0);
+    let row_height = touch_target(s, COMPACT_ROW);
     let spaces_collapsed = s.command.preferences.spaces_collapsed;
     let mut spaces = col().w_full().gap(2.0);
     for (space, tabs) in catalog.spaces.iter().filter(|_| !spaces_collapsed) {
@@ -347,7 +359,7 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>, sidebar_width: f32) -> O
         };
         let mut card = row()
             .key(format!("space/{}", space.session_id))
-            .h(COMPACT_ROW)
+            .h(row_height)
             .w_full()
             .gap(4.0)
             .radius(4.0)
@@ -430,7 +442,7 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>, sidebar_width: f32) -> O
         }
     }
     let rail_title = |title: &str| {
-        row().w_full().h(28.0).center().child(
+        row().w_full().h(header_height).center().child(
             text(title)
                 .font(font(pt(10.0), 500.0))
                 .color(color(theme::MUTED)),
@@ -439,13 +451,13 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>, sidebar_width: f32) -> O
     let spaces_pane = col()
         .key("command-spaces-pane")
         .w_full()
-        .min_h(28.0)
+        .min_h(header_height)
         .shrink();
     let spaces_pane = if spaces_collapsed {
-        spaces_pane.h(28.0)
+        spaces_pane.h(header_height)
     } else if show_agents {
         spaces_pane.h(spaces_height(
-            s.command.sidebar_height,
+            s,
             catalog.spaces.len(),
             0,
             groups,
@@ -468,7 +480,7 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>, sidebar_width: f32) -> O
             .on_key(key)
             .child(
                 spaces_pane
-                    .child(row().w_full().h(28.0).center().child(spaces_disclosure(
+                    .child(row().w_full().h(header_height).center().child(spaces_disclosure(
                         s,
                         catalog.spaces.len(),
                         true,
@@ -480,7 +492,7 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>, sidebar_width: f32) -> O
                                 spaces,
                                 "command-space-rows",
                                 catalog.spaces.len(),
-                                COMPACT_ROW,
+                                row_height,
                             ),
                         )
                     })),
@@ -502,7 +514,7 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>, sidebar_width: f32) -> O
                                         agents,
                                         "command-agent-rows",
                                         groups + count,
-                                        COMPACT_ROW,
+                                        row_height,
                                     ),
                                 )),
                         ]
@@ -512,9 +524,10 @@ pub(super) fn compact(s: &State, catalog: &Catalog<'_>, sidebar_width: f32) -> O
             )
             .children((spaces_collapsed && !show_agents).then(|| rune::el().grow(1.0)))
             .child(
-                row().w_full().h(34.0).center().child(
+                row().w_full().h(touch_target(s, 34.0)).center().child(
                     chrome_button("expand-sidebar", "Expand", false, pane_sizes::reset_sidebar)
                         .press_on_return()
+                        .h(header_height)
                         .label(if show_agents {
                             "Expand Spaces and Agents"
                         } else {
@@ -567,7 +580,7 @@ pub(super) fn layout(s: &mut State, [_, _, width, height]: [f32; 4], tx: &mut Tx
 }
 
 pub(super) fn spaces_height(
-    height: f32,
+    s: &State,
     spaces: usize,
     shells: usize,
     groups: usize,
@@ -575,22 +588,27 @@ pub(super) fn spaces_height(
     archive_height: f32,
 ) -> f32 {
     // Reserve space for both section headings and at least a few agent rows.
-    let available = (height - FOOTER - 2.0).max(260.0);
-    let wanted_spaces = HEADER
+    let header = touch_target(s, HEADER);
+    let space_row = touch_target(s, SPACE_ROW);
+    let shell_row = touch_target(s, SHELL_ROW);
+    let agent_row = touch_target(s, order::ROW_HEIGHT);
+    let footer = touch_target(s, FOOTER);
+    let available = (s.command.sidebar_height - footer - 2.0).max(260.0);
+    let wanted_spaces = header
         + INSET * 2.0
-        + spaces as f32 * (SPACE_ROW + 2.0)
-        + shells as f32 * (SHELL_ROW + 2.0);
-    let wanted_agents = HEADER
+        + spaces as f32 * (space_row + 2.0)
+        + shells as f32 * (shell_row + 2.0);
+    let wanted_agents = header
         + INSET * 2.0
         + groups.max(1) as f32 * (GROUP_ROW + order::ROW_GAP + order::GROUP_GAP)
-        + agents as f32 * (order::ROW_HEIGHT + order::ROW_GAP)
+        + agents as f32 * (agent_row + order::ROW_GAP)
         + archive_height;
     let keep_agents = wanted_agents
-        .min(HEADER + INSET * 2.0 + GROUP_ROW + 3.0 * (order::ROW_HEIGHT + order::ROW_GAP));
+        .min(header + INSET * 2.0 + GROUP_ROW + 3.0 * (agent_row + order::ROW_GAP));
     let cap = (available * 0.4)
         .max(available - wanted_agents)
         .min(available - keep_agents);
-    let minimum = wanted_spaces.min(HEADER + INSET * 2.0 + 2.0 * SPACE_ROW);
+    let minimum = wanted_spaces.min(header + INSET * 2.0 + 2.0 * space_row);
     wanted_spaces.min(cap).max(minimum)
 }
 

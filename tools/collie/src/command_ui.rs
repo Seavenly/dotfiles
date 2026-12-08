@@ -1573,6 +1573,9 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32
     if let Some(rail) = sidebar::compact(s, catalog, width) {
         return rail;
     }
+    let header_height = sidebar::touch_target(s, sidebar::HEADER);
+    let space_height = sidebar::touch_target(s, sidebar::SPACE_ROW);
+    let fold_width = sidebar::touch_target(s, 22.0);
     let mut spaces = col().w_full().gap(2.0);
     let mut space_rows = 0;
     let mut shell_rows = 0;
@@ -1590,7 +1593,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32
         let mut heading = row()
             .key(format!("space/{}", space.session_id))
             .help(&space.label)
-            .h(sidebar::SPACE_ROW)
+            .h(space_height)
             .w_full()
             .min_w(0.0)
             .gap(2.0)
@@ -1606,8 +1609,8 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32
                     .expanded(!folded)
                     .focusable(true)
                     .press_on_return()
-                    .w(22.0)
-                    .h(sidebar::SPACE_ROW)
+                    .w(fold_width)
+                    .h(space_height)
                     .center()
                     .child(label(if folded { "▸" } else { "▾" }))
                     .on_press_tx(crate::journal::press(
@@ -1686,6 +1689,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32
             };
             group_text(title, Some(section.tabs.len()), section.tone)
                 .key(sidebar::SETTLED)
+                .h(sidebar::touch_target(s, sidebar::GROUP_ROW))
                 .role("button")
                 .expanded(!section.folded)
                 .label(if section.folded {
@@ -1727,7 +1731,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32
     }
 
     let space_heading = row()
-        .h(sidebar::HEADER)
+        .h(header_height)
         .pl(9.0)
         .pr(14.0)
         .fill(color(theme::CHROME))
@@ -1738,13 +1742,13 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32
     let spaces_pane = col()
         .key("command-spaces-pane")
         .w_full()
-        .min_h(sidebar::HEADER)
+        .min_h(header_height)
         .shrink();
     let spaces_pane = if spaces_collapsed {
-        spaces_pane.h(sidebar::HEADER)
+        spaces_pane.h(header_height)
     } else if show_agents {
         spaces_pane.h(sidebar::spaces_height(
-            s.command.sidebar_height,
+            s,
             space_rows,
             shell_rows,
             group_rows,
@@ -1779,13 +1783,13 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32
                         spaces,
                         "command-space-rows",
                         space_rows + shell_rows,
-                        sidebar::SPACE_ROW,
+                        space_height,
                     )
                 },
             )
         }));
     let heading = row()
-        .h(sidebar::HEADER)
+        .h(header_height)
         .px(14.0)
         .gap(7.0)
         .fill(color(theme::CHROME))
@@ -1810,7 +1814,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32
                     agents,
                     "command-agent-rows",
                     group_rows + ordinal,
-                    order::ROW_HEIGHT,
+                    sidebar::touch_target(s, order::ROW_HEIGHT),
                 ),
             ),
         ));
@@ -1820,7 +1824,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool, width: f32
     let actions = (!central_creation).then(|| {
         let actions = row()
             .key("command-sidebar-actions")
-            .h(sidebar::FOOTER)
+            .h(sidebar::touch_target(s, sidebar::FOOTER))
             .px(10.0)
             .gap(6.0)
             .items_center();

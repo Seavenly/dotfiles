@@ -1412,6 +1412,22 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "The sessions content was narrowed inside its drawer"
     );
     ensure!(!rt.state.command.sidebar_visible());
+    let session_controls = [
+        "space/session:demo",
+        "block/block:review",
+        "block/block:demo",
+        "collapse-spaces",
+        "sidebar-options",
+        "new-session",
+    ];
+    visible_controls(rt, &session_controls)?;
+    for key in session_controls {
+        let (bounds, _) = rt.presented(key).with_context(|| format!("Sessions touch target {key}"))?;
+        ensure!(
+            bounds[2] >= 44.0 && bounds[3] >= 44.0,
+            "Sessions control {key} should have a full touch target, got {bounds:?}"
+        );
+    }
     tap(rt, "sidebar-options")?;
     visible_controls(rt, &["sidebar-options-menu", "show-repos"])
         .context("Sessions should offer its options when the desktop sidebar is hidden")?;

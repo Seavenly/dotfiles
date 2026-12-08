@@ -552,7 +552,7 @@ pub(super) fn compact(
             move |s: &mut State, tx| sidebar::open_terminal(s, &target, tx),
         ))
         .w_full()
-        .h(sidebar::COMPACT_ROW)
+        .h(sidebar::touch_target(s, sidebar::COMPACT_ROW))
         .px(6.0)
         .py(3.0)
         .gap(1.0)
@@ -865,11 +865,14 @@ pub(super) fn view(
             move |s: &mut State, tx| sidebar::open_terminal(s, &target, tx)
         }))
         .w_full()
-        .h(if tab.group.is_some() {
-            height(tab)
-        } else {
-            sidebar::SHELL_ROW
-        })
+        .h(sidebar::touch_target(
+            s,
+            if tab.group.is_some() {
+                height(tab)
+            } else {
+                sidebar::SHELL_ROW
+            },
+        ))
         .pl(if tab.group.is_none() { 28.0 } else { 4.0 })
         .pr(9.0)
         .gap(6.0)
