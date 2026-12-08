@@ -44,16 +44,15 @@ pub(crate) fn poll_activation(s: &mut State, tx: &mut Tx) -> bool {
     let configuring = false;
     let blocked = configuring
         || crate::command_ui::workspace_dialog_open(s)
-        || crate::review_ui::drafts::open(s);
+        || crate::review_ui::drafts::open(s)
+        || !s.attention_loaded
+        || s.hq_error.is_some()
+        || !matches!(s.snapshot.connection, crate::worker::Connection::Online(_));
     if blocked {
         s.notification_activation = Some((id, expires));
         return false;
     }
-    if s.attention_loaded
-        && s.hq_error.is_none()
-        && matches!(s.snapshot.connection, crate::worker::Connection::Online(_))
-        && center::open_activation(s, tx, &id)
-    {
+    if center::open_activation(s, tx, &id) {
         return true;
     }
     if std::time::Instant::now() >= expires {

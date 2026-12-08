@@ -152,6 +152,10 @@ fn start(
     s.last_hq_read = None;
     s.attention_loaded = false;
     s.attention = crate::hq::Attention::default();
+    s.archive = Default::default();
+    s.archive_loaded = None;
+    s.archive_error = None;
+    s.archive_undo = None;
     s.android.hq_forward = None;
     let alerts_enabled = s.command.desktop_alerts();
     let (alert_generation, observe) = crate::notifications::system::attention_feed(alerts_enabled);
@@ -187,6 +191,9 @@ fn start(
     s.android.profile = Some(profile);
     s.android.editing = false;
     s.android.notice.clear();
+    if s.html.open() {
+        crate::local_html::sync_cover(s);
+    }
     crate::command_ui::navigation::prepare_workspace_restore(s, cold_start || !restore);
     Ok(())
 }
@@ -329,7 +336,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             s.show_command(tx);
             s.hide_report();
         }
-        start(s, check.profile, restore, checked_hq)
+        start(s, check.profile, restore, checked_hq)?;
+        if s.html.open() {
+            crate::local_html::focus_returned_report(s, tx);
+        }
+        Ok(())
     })();
     if let Err(error) = result {
         s.android.notice = format!("{error:#}");
@@ -338,13 +349,16 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn edit(s: &mut State) {
+    s.android.editing = true;
     if s.html.showing_local() {
         s.hide_report();
     }
-    s.android.editing = true;
+    if s.html.open() {
+        crate::local_html::sync_cover(s);
+    }
 }
 
-pub(crate) fn cancel_edit(s: &mut State) -> bool {
+pub(crate) fn cancel_edit(s: &mut State, tx: &mut Tx) -> bool {
     let checking = s.android.pending.take().is_some();
     let Some(profile) = s.android.profile.clone() else {
         if checking {
@@ -355,6 +369,10 @@ pub(crate) fn cancel_edit(s: &mut State) -> bool {
     s.android.load_form(&profile);
     s.android.notice.clear();
     s.android.editing = false;
+    if s.html.open() {
+        crate::local_html::sync_cover(s);
+        crate::local_html::focus_returned_report(s, tx);
+    }
     true
 }
 
@@ -481,8 +499,8 @@ pub(crate) fn view(s: &State) -> El {
                     } else {
                         "Cancel check"
                     },
-                    |s, _| {
-                        cancel_edit(s);
+                    |s, tx| {
+                        cancel_edit(s, tx);
                     },
                 )
                 .h(44.0)

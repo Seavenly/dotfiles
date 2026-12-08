@@ -233,6 +233,10 @@ impl Note {
 pub(crate) struct Notes(Vec<Note>);
 
 impl Notes {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub(crate) fn set(&mut self, anchor: &Anchor, value: Option<Note>) {
         if let Some(index) = self.0.iter().position(|note| &note.anchor == anchor) {
             self.0.remove(index);

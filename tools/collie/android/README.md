@@ -26,6 +26,9 @@ the remaining keys.
 Unsent composer text stays with its terminal when you
 switch sessions or reopen Collie. Text still being composed by your keyboard
 is saved when the keyboard commits it.
+The composer clears a submitted draft after Rex acknowledges both paste and
+Enter. If delivery is uncertain, Collie keeps the text. Check the terminal
+before retrying.
 In Review’s tuicr pane, tap **Aa** to compose text. **Paste** inserts it in
 the terminal. Use the separate **Enter** key when tuicr calls for Return.
 Hold the terminal in Command or Review and choose **Attach image** to save a
@@ -55,6 +58,9 @@ connection, including the selected day in Today and the available Review
 or Epic bookmarks. If you switch Rex endpoints and later return to one you used
 before, Collie restores that connection's own terminal, workspace, drafts, and
 pinned terminal. An older pin can migrate when it has one known Rex connection.
+Review drafts, viewed files, and local Git bookmarks are also scoped to the
+Rex connection. On upgrade, legacy Review data moves automatically when it
+has one known owner. Ambiguous legacy records stay in the settings file.
 If Command was showing a published task report, Collie reopens that report page
 after the same Rex terminal and Collie HQ reconnect. New input or an explicit
 report link takes precedence during startup.
@@ -254,7 +260,9 @@ rustup target add --toolchain 1.99.1 aarch64-linux-android
 
 Set `ANDROID_HOME` to the SDK directory. The APK lands in
 `target/android/collie-android-arm64-v8a.apk`, or the corresponding directory
-under `CARGO_TARGET_DIR`. With Android Platform Tools installed, pass
+under `CARGO_TARGET_DIR`. If the Cargo cache is on a quota-limited filesystem,
+set `COLLIE_ANDROID_OUTPUT_DIR` to build the APK on another volume while reusing
+that cache and its signing identity. With Android Platform Tools installed, pass
 `--install` to install and start it on a phone attached to adb.
 Use `--release` to build an optimized APK with the same signing identity.
 

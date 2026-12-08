@@ -145,6 +145,7 @@ pub struct State {
     compact_drawer: Option<ui::Drawer>,
     compact_drafts: HashMap<Target, TextEdit>,
     compact_review_drafts: HashMap<Target, TextEdit>,
+    compact_submissions: Vec<terminal::composer::Submission>,
     compact_terminal_keys: ui::TerminalKeys,
     compact_layout: bool,
     compact_review_pane: review_ui::CompactPane,
@@ -1610,6 +1611,7 @@ fn init() -> State {
         compact_drawer: None,
         compact_drafts: HashMap::new(),
         compact_review_drafts: HashMap::new(),
+        compact_submissions: Vec::new(),
         compact_terminal_keys: ui::TerminalKeys::Closed,
         compact_layout: false,
         compact_review_pane: review_ui::CompactPane::Queue,
@@ -1999,6 +2001,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= s.retry_terminal_selection(tx);
     changed |= s.fit_terminal(tx);
     changed |= terminal::search::poll(s);
+    changed |= terminal::composer::poll(s, tx);
     changed |= poll_bundle_tunnel(s, tx);
     if let Some(update) = s.hq_worker.as_ref().and_then(hq::Worker::take_update) {
         match update {
@@ -2273,6 +2276,10 @@ fn client_app(init_state: impl FnOnce() -> State + 'static) -> rune::App<State> 
 }
 
 fn client_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    #[cfg(all(target_os = "android", feature = "android-client"))]
+    if !s.demo && s.android.editing {
+        return system_back::navigate(s, event, tx);
+    }
     if event.key == rune::Key::Escape
         && let Some((drawer, _)) = ui::Drawer::dismiss(s)
     {

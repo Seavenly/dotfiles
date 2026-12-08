@@ -290,7 +290,7 @@ pub enum SearchAction {
 #[derive(Debug)]
 pub enum TerminalInput {
     Event(Value),
-    Submit(String),
+    Submit(String, oneshot::Sender<bool>),
     Clipboard(oneshot::Receiver<serde_json::Value>),
     ScrollKeys {
         lines: isize,
@@ -707,7 +707,7 @@ async fn connected(
                                 InputRequirement::Selection(serial) => state.selection_ack == serial && state.terminal_error.is_none(),
                             } => {
                         let result = readers.preview.with_live_frames(
-                            &target, deliver_input(&mut backend, &target, input), |frame| {
+                            &target, deliver_input(&mut backend, &target, input, wake), |frame| {
                                 tried_preview_again = false;
                                 let change = set_command_frame(state, frame);
                                 publish(shared, state, wake, change);
@@ -760,7 +760,7 @@ async fn connected(
                     Command::ReviewAgentInput(visit, input)
                         if state.review.receives_agent_input(&visit) => {
                         let result = agent_preview.with_live_frames(
-                            &visit.target, deliver_input(&mut backend, &visit.target, input), |frame| {
+                            &visit.target, deliver_input(&mut backend, &visit.target, input, wake), |frame| {
                                 state.review.agent = Some(Ok(frame));
                                 publish(shared, state, wake, Change::Full);
                             },
@@ -874,7 +874,7 @@ async fn connected(
                         if tuicr_target.as_ref() == Some(&target)
                             && let Some(controller) = &mut tuicr_controller => {
                         let result = tuicr_preview.with_live_frames(
-                            &target, deliver_input(controller, &target, input), |frame| {
+                            &target, deliver_input(controller, &target, input, wake), |frame| {
                                 state.review.tuicr = Some(Ok(frame));
                                 publish(shared, state, wake, Change::Full);
                             },
@@ -1096,27 +1096,33 @@ async fn deliver_input(
     backend: &mut Backend,
     target: &Target,
     input: TerminalInput,
+    wake: &Wake,
 ) -> Result<bool> {
     match input {
         TerminalInput::Event(event) => backend.event(target, event).await.map(|_| true),
-        TerminalInput::Submit(text) => {
-            if !text.is_empty() {
+        TerminalInput::Submit(text, reply) => {
+            let result = async {
+                if !text.is_empty() {
+                    backend
+                        .event(target, json!({"type": "paste", "payload": {"text": text}}))
+                        .await?;
+                }
                 backend
-                    .event(target, json!({"type": "paste", "payload": {"text": text}}))
-                    .await?;
+                    .event(
+                        target,
+                        json!({
+                            "type": "key", "payload": {
+                                "key": "enter", "mods": "", "consumed_mods": "", "text": "\r",
+                                "unshifted_codepoint": 13, "composing": false, "action": "press"
+                            }
+                        }),
+                    )
+                    .await
+            }.await;
+            if reply.send(result.is_ok()).is_ok() {
+                wake();
             }
-            backend
-                .event(
-                    target,
-                    json!({
-                        "type": "key", "payload": {
-                            "key": "enter", "mods": "", "consumed_mods": "", "text": "\r",
-                            "unshifted_codepoint": 13, "composing": false, "action": "press"
-                        }
-                    }),
-                )
-                .await?;
-            Ok(true)
+            result.map(|_| true)
         }
         TerminalInput::Clipboard(reply) => {
             let Ok(Ok(event)) = tokio::time::timeout(Duration::from_secs(1), reply).await else {

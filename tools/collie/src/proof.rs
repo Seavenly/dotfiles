@@ -16244,6 +16244,16 @@ fn prove_notification_routes(rt: &mut Runtime<State>, dir: &Path, events: &str) 
     );
     rt.update(|s, tx| {
         s.launch.open = false;
+        let connection = std::mem::replace(&mut s.snapshot.connection, Connection::Connecting);
+        crate::notifications::poll_activation(s, tx);
+        s.snapshot.connection = connection;
+    });
+    ensure!(
+        rt.state.notification_activation.is_some() && !rt.state.show_notifications,
+        "An expired alert should keep its route while Rex reconnects"
+    );
+    rt.update(|s, tx| {
+        s.launch.open = false;
         crate::notifications::poll_activation(s, tx);
     });
     wait(rt, |s| {

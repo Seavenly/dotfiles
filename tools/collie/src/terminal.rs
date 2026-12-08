@@ -16,6 +16,7 @@ use std::{cell::RefCell, collections::HashMap};
 use tokio::sync::oneshot;
 
 pub(crate) mod clipboard_image;
+pub(crate) mod composer;
 mod context_menu;
 pub(crate) mod cursor;
 pub(crate) mod font_zoom;

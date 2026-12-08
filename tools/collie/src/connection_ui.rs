@@ -241,8 +241,8 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Opt
             "Server settings",
             false,
             |s, _| {
-                close(s);
                 crate::android_connection::edit(s);
+                close(s);
             },
         )
         .h(44.0)

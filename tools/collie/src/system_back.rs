@@ -15,16 +15,18 @@ pub(crate) fn is_back(event: &KeyEvent) -> bool {
 }
 
 pub(crate) fn navigate(s: &mut crate::State, event: &KeyEvent, tx: &mut rune::Tx) -> bool {
-    if !is_back(event)
-        || crate::command_ui::workspace_overlay_open(s)
+    if !is_back(event) {
+        return false;
+    }
+    #[cfg(all(target_os = "android", feature = "android-client"))]
+    if !s.demo && s.android.editing {
+        return crate::android_connection::cancel_edit(s, tx);
+    }
+    if crate::command_ui::workspace_overlay_open(s)
         || crate::review_ui::drafts::open(s)
         || crate::review_ui::files::open(s)
     {
         return false;
-    }
-    #[cfg(target_os = "android")]
-    if s.android.editing {
-        return crate::android_connection::cancel_edit(s);
     }
     if s.review.open && s.back_in_review(tx) {
         return true;

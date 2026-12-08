@@ -376,12 +376,12 @@ impl CommandView {
         root: &str,
         owner: Option<&str>,
     ) -> Option<&crate::review_ui::GitBookmark> {
-        self.preferences.git_patch(target, root, owner)
+        self.navigation().review_records.git_patch(target, root, owner)
     }
 
     pub(crate) fn save_git_patch(s: &mut State, bookmark: crate::review_ui::GitBookmark) {
-        if s.command.preferences.git_patches.first() != Some(&bookmark) {
-            Self::change(s, move |prefs| prefs.remember_git_patch(bookmark.clone()));
+        if s.command.navigation().review_records.git_patches.first() != Some(&bookmark) {
+            Self::change_navigation(s, move |nav| nav.review_records.remember_git_patch(bookmark.clone()));
         }
     }
 
@@ -406,17 +406,17 @@ impl CommandView {
         &self,
         key: &str,
     ) -> Option<&std::collections::BTreeSet<String>> {
-        self.preferences.viewed_review_files.files(key)
+        self.navigation().review_records.viewed_review_files.files(key)
     }
 
     pub(crate) fn mark_review_file(s: &mut State, key: String, file: String, viewed: bool) {
-        Self::change(s, move |prefs| {
-            prefs.viewed_review_files.set(&key, &file, viewed)
+        Self::change_navigation(s, move |nav| {
+            nav.review_records.viewed_review_files.set(&key, &file, viewed)
         });
     }
 
     pub(crate) fn review_drafts(&self) -> &crate::review_ui::drafts::Notes {
-        &self.preferences.review_drafts
+        &self.navigation().review_records.review_drafts
     }
 
     pub(crate) fn restore_connection_state(
@@ -424,7 +424,7 @@ impl CommandView {
         scope: String,
         saved_profile: bool,
     ) -> Option<Target> {
-        if saved_profile && s.command.preferences.needs_navigation_migration() {
+        if saved_profile && s.command.preferences.needs_navigation_migration(&scope) {
             let scope = scope.clone();
             Self::change(s, move |prefs| prefs.migrate_navigation(&scope));
         }
@@ -433,6 +433,7 @@ impl CommandView {
         }
         s.command.last_tab.clear();
         s.command.pane_history.clear();
+        s.compact_submissions.clear();
         s.compact_drafts.clear();
         s.compact_review_drafts.clear();
         if let Some(drafts) = s.command.preferences.terminal_drafts.get(&scope) {
@@ -495,8 +496,8 @@ impl CommandView {
         } else {
             preferences::EditKind::Draft
         };
-        Self::change_drafts(s, kind, move |prefs| {
-            prefs.review_drafts.set(&anchor, value.clone())
+        Self::change_drafts(s, kind, move |notes| {
+            notes.set(&anchor, value.clone())
         })
     }
 
@@ -508,9 +509,9 @@ impl CommandView {
             Option<crate::review_ui::drafts::Note>,
         )>,
     ) -> bool {
-        Self::change_drafts(s, preferences::EditKind::Draft, move |prefs| {
+        Self::change_drafts(s, preferences::EditKind::Draft, move |notes| {
             for (anchor, value) in &changes {
-                prefs.review_drafts.set(anchor, value.clone());
+                notes.set(anchor, value.clone());
             }
         })
     }
@@ -523,8 +524,8 @@ impl CommandView {
         local_patch: Option<crate::review_ui::GitPatch>,
         source_context: Option<String>,
     ) -> bool {
-        Self::change_drafts(s, preferences::EditKind::Draft, move |prefs| {
-            prefs.review_drafts.relocate(
+        Self::change_drafts(s, preferences::EditKind::Draft, move |notes| {
+            notes.relocate(
                 &source,
                 &target,
                 fingerprint,
@@ -728,8 +729,12 @@ impl CommandView {
     fn change_drafts(
         s: &mut State,
         kind: preferences::EditKind,
-        update: impl Fn(&mut preferences::Preferences) + Clone + Send + 'static,
+        update: impl Fn(&mut crate::review_ui::drafts::Notes) + Clone + Send + 'static,
     ) -> bool {
+        let scope = s.command.connection_scope.clone();
+        let update = move |prefs: &mut preferences::Preferences| {
+            update(&mut prefs.navigation_mut(scope.as_deref()).review_records.review_drafts);
+        };
         if !s
             .command
             .settings

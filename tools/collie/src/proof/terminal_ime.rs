@@ -239,7 +239,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
     touch(rt, "compact-terminal-send")?;
     expected.extend_from_slice(draft.as_bytes());
     expected.push(b'\r');
-    wait(rt, |_| read(&second) == expected)
+    wait(rt, |s| read(&second) == expected && active_composer_text(s).is_empty())
         .context("The composer should send once to the active PTY")?;
     ensure!(
         focused(rt, "compact-terminal-input") && active_composer_text(&rt.state).is_empty(),
@@ -252,7 +252,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
     touch(rt, "compact-terminal-send")?;
     expected.extend_from_slice(pending.as_bytes());
     expected.push(b'\r');
-    wait(rt, |_| read(&second) == expected)
+    wait(rt, |s| read(&second) == expected && active_composer_text(s).is_empty())
         .context("Send should finish the visible composition before submitting the line")?;
     ensure!(
         focused(rt, "compact-terminal-input") && active_composer_text(&rt.state).is_empty(),

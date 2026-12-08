@@ -1678,17 +1678,6 @@ fn compact_drawer_button(s: &State, drawer: Drawer, key: &'static str, caption: 
     .h(44.0)
 }
 
-fn terminal_drafts(
-    s: &mut State,
-    review: bool,
-) -> &mut std::collections::HashMap<Target, rune::TextEdit> {
-    if review {
-        &mut s.compact_review_drafts
-    } else {
-        &mut s.compact_drafts
-    }
-}
-
 pub(crate) fn terminal_composer_field(
     key: &str,
     placeholder: &str,
@@ -1770,21 +1759,13 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
             terminal::compact_key(s, review, Key::Enter.into(), tx);
             return;
         }
-        let draft = terminal_drafts(s, review)
-            .get(&submit_target)
-            .map_or_else(String::new, |draft| draft.text.clone());
-        let input = collie::worker::TerminalInput::Submit(draft);
-        if crate::terminal::compact_input(s, review, tx, input)
-            && let Some(draft) = terminal_drafts(s, review).get_mut(&submit_target)
-        {
-            draft.clear();
-            crate::command_ui::CommandView::save_terminal_draft(s, review, &submit_target);
-        }
+        terminal::composer::submit(s, review, &submit_target, tx);
         if tx.focused() == Some("compact-terminal-send") {
             tx.focus_when_shown("compact-terminal-input", false);
         }
     };
     let ready = question_ready(s);
+    let sending = !ready && terminal::composer::sending(s, review, target);
     let entry = if ready {
         label("Question ready in terminal")
             .key("compact-question-ready")
@@ -1797,7 +1778,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
             "Terminal input",
             draft,
             move |s| {
-                terminal_drafts(s, review)
+                terminal::composer::drafts_mut(s, review)
                     .entry(input_target.clone())
                     .or_default()
             },
@@ -1824,12 +1805,13 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
         .child(
             button(
                 "compact-terminal-send",
-                if ready { "Send question" } else { "Send" },
+                if ready { "Send question" } else if sending { "Sending…" } else { "Send" },
                 submit,
             )
             // Let Rune finish an active composition on focus loss before submitting.
             .preserve_focus_on_press(ready || !draft.is_composing())
             .press_on_return()
+            .disabled(sending)
             .h(44.0),
         );
     let keys = (s.compact_terminal_keys != TerminalKeys::Closed).then(|| {

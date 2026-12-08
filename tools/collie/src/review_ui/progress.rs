@@ -132,6 +132,10 @@ struct Pull {
 }
 
 impl Viewed {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub(crate) fn files(&self, key: &str) -> Option<&BTreeSet<String>> {
         self.0
             .iter()
