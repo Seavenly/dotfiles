@@ -326,6 +326,7 @@ fn answer(
         match rt.state.compact_terminal_keys {
             crate::ui::TerminalKeys::Closed => press(rt, "compact-terminal-keys")?,
             crate::ui::TerminalKeys::Control => press(rt, "compact-terminal-control-keys")?,
+            crate::ui::TerminalKeys::Navigation => press(rt, "compact-terminal-navigation-keys")?,
             crate::ui::TerminalKeys::Basic => {}
         }
         press(rt, "compact-special-key/enter")?;

@@ -1725,6 +1725,7 @@ pub(crate) enum TerminalKeys {
     Closed,
     Basic,
     Control,
+    Navigation,
 }
 
 pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_keys: bool) -> El {
@@ -1854,7 +1855,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
             .press_on_return()
             .h(44.0)
             .px(6.0)
-            .min_w(32.0)
+            .min_w(44.0)
         };
         let control_open = s.compact_terminal_keys == TerminalKeys::Control;
         let control_toggle = button(
@@ -1876,6 +1877,28 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
         .preserve_focus_on_press(true)
         .press_on_return()
         .expanded(control_open)
+        .h(44.0)
+        .min_w(44.0);
+        let navigation_open = s.compact_terminal_keys == TerminalKeys::Navigation;
+        let navigation_toggle = button(
+            "compact-terminal-navigation-keys",
+            if navigation_open { "Basic" } else { "Nav" },
+            move |s, _| {
+                s.compact_terminal_keys = if navigation_open {
+                    TerminalKeys::Basic
+                } else {
+                    TerminalKeys::Navigation
+                };
+            },
+        )
+        .label(if navigation_open {
+            "Show basic terminal keys"
+        } else {
+            "Show terminal navigation keys"
+        })
+        .preserve_focus_on_press(true)
+        .press_on_return()
+        .expanded(navigation_open)
         .h(44.0)
         .min_w(44.0);
         let panel = row()
@@ -1915,9 +1938,16 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
                     .map(|key| {
                         let caption = format!("Ctrl+{}", key.to_ascii_uppercase());
                         key_button(&caption, &caption, &key.to_string(), Key::Command(key), control)
-                            .min_w(44.0)
                     }),
             );
+        }
+        if navigation_open {
+            return panel
+                .child(navigation_toggle)
+                .child(key_button("Home", "Home", "home", Key::Home, plain))
+                .child(key_button("End", "End", "end", Key::End, plain))
+                .child(key_button("PgUp", "Page Up", "page-up", Key::PageUp, plain))
+                .child(key_button("PgDn", "Page Down", "page-down", Key::PageDown, plain));
         }
         let arrows = row()
             .gap(4.0)
@@ -1925,10 +1955,16 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
             .child(key_button("↓", "Down arrow", "down", Key::Down, plain))
             .child(key_button("←", "Left arrow", "left", Key::Left, plain))
             .child(key_button("→", "Right arrow", "right", Key::Right, plain));
-        let (panel, control_toggle) = if inline_keys {
-            (panel.child(control_toggle), None)
+        let interrupt = key_button("Ctrl-C", "Ctrl+C", "c", Key::Command('c'), control);
+        let (panel, trailing_interrupt, trailing_toggles) = if inline_keys {
+            (
+                panel.child(control_toggle).child(interrupt).child(navigation_toggle),
+                None,
+                None,
+            )
         } else {
-            (panel, Some(control_toggle))
+            let toggles = row().gap(4.0).child(control_toggle).child(navigation_toggle);
+            (panel, Some(interrupt), Some(toggles))
         };
         panel
             .child(key_button("Esc", "Escape", "escape", Key::Escape, plain))
@@ -1948,15 +1984,9 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
                 Key::Enter,
                 shifted,
             ))
-            .child(key_button(
-                "Ctrl-C",
-                "Ctrl+C",
-                "c",
-                Key::Command('c'),
-                control,
-            ))
+            .children(trailing_interrupt)
             .child(arrows)
-            .children(control_toggle)
+            .children(trailing_toggles)
     });
     let deck = match keys {
         Some(keys) if inline_keys => row()

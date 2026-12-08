@@ -243,7 +243,8 @@ with open(trace, "ab", buffering=0) as output:
                     windows.append({"window_label": title, "layout": {"block": {
                         "flavor": "com.superlogical.terminal.shell", "label": title,
                         "options": {"shell": "none", "command": ["/bin/sh", "-c",
-                            r'''stty raw -echo; printf 'IME_FIXTURE_READY\r\n\033[%s' "$2"; exec tee "$1"''',
+                            # Capture raw input so navigation keys leave the readiness marker in place.
+                            r'''stty raw -echo; printf 'IME_FIXTURE_READY\r\n\033[%s' "$2"; exec tee "$1" >/dev/null''',
                             "fixture", str(filename), cursor]},
                     }}})
                 session = rpc("session.create", {"label": "Composition fixture", "initial_windows": windows})

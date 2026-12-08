@@ -197,6 +197,23 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
         ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == draft);
     }
     screenshot(rt, &directory.join("terminal-touch-control-keys-with-ime.png"))?;
+    touch(rt, "compact-terminal-control-keys")?;
+    touch(rt, "compact-terminal-navigation-keys")?;
+    for (key, bytes) in [
+        ("home", &b"\x1b[H"[..]),
+        ("end", &b"\x1b[F"[..]),
+        ("page-up", &b"\x1b[5~"[..]),
+        ("page-down", &b"\x1b[6~"[..]),
+    ] {
+        let control = format!("compact-special-key/{key}");
+        visible_controls(rt, &[&control])?;
+        touch(rt, &control)?;
+        expected.extend_from_slice(bytes);
+        wait(rt, |_| read(&second) == expected)
+            .with_context(|| format!("Touch navigation key {key} did not reach the active PTY"))?;
+        ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == draft);
+    }
+    screenshot(rt, &directory.join("terminal-touch-navigation-keys-with-ime.png"))?;
     rt.set_keyboard_inset(0.0);
     step(rt);
     crate::system_back::dispatching(true);

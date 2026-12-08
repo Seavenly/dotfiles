@@ -19,6 +19,7 @@ to draft and send text together. **Keys** sends arrows, Tab, Shift+Tab,
 Enter, Shift+Enter, Escape, and Ctrl-C directly to the terminal while preserving
 the composer draft. Use **Keys > Ctrl** for common shell chords, including
 Ctrl+D for end-of-input, Ctrl+L to redraw, and Ctrl+R to search history.
+Use **Keys > Nav** for Home, End, Page Up, and Page Down.
 With the keyboard hidden, Android Back dismisses the open Keys panel.
 In short landscape windows, swipe sideways on the shortcut strip to reach
 the remaining keys.
