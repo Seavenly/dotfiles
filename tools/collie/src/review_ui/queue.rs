@@ -1094,7 +1094,10 @@ fn search_button_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 show_filter(s, tx);
                 return true;
             }
-            Key::Escape => return clear_filter(s, event, tx) || super::focus_next(s, tx),
+            Key::Escape => {
+                return clear_filter(s, event, tx)
+                    || (!crate::system_back::is_back(event) && super::focus_next(s, tx));
+            }
             _ => {}
         }
     }

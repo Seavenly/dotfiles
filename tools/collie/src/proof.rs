@@ -1282,6 +1282,12 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
 }
 
 fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let system_back = |rt: &mut Runtime<State>| {
+        crate::system_back::dispatching(true);
+        rt.key(Key::Escape.into());
+        step(rt);
+        crate::system_back::dispatching(false);
+    };
     rt.set_viewport((320.0, 680.0), 1.0);
     let toast_id = "compact-alert";
     rt.update(|s, _| {
@@ -1401,6 +1407,22 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     return_on(rt, "close-compact-drawer")?;
     ensure!(rt.state.compact_drawer.is_none() && focused(rt, "mobile-sessions"));
+    tap(rt, "mobile-sessions")?;
+    let row = rt
+        .elements()
+        .into_iter()
+        .filter(|node| node.visible[3] > 0.0)
+        .filter_map(|node| node.key)
+        .find(|key| key.starts_with("block/") || key.starts_with("space/"))
+        .context("A visible Sessions row")?;
+    rt.update(|_, tx| tx.focus_when_shown(&row, true));
+    step(rt);
+    ensure!(focused(rt, &row));
+    system_back(rt);
+    let sessions_back = rt.state.compact_drawer.is_none() && focused(rt, "mobile-sessions");
+    if rt.state.compact_drawer.is_some() {
+        tap(rt, "close-compact-drawer")?;
+    }
     rt.update(|s, _| s.last_hq_read = Some(0));
     step(rt);
     tap(rt, "mobile-details")?;
@@ -1449,6 +1471,14 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.find("inspector-panel-options").is_none() && rt.find("compact-drawer").is_some(),
         "Escape should close the picker before closing Details"
     );
+    rt.update(|_, tx| tx.focus_when_shown("inspector-panel-picker", true));
+    step(rt);
+    system_back(rt);
+    let details_back = rt.state.compact_drawer.is_none() && focused(rt, "mobile-details");
+    if rt.state.compact_drawer.is_some() {
+        tap(rt, "close-compact-drawer")?;
+    }
+    tap(rt, "mobile-details")?;
     let terminal = rt.state.snapshot.selected.clone();
     return_on(rt, "inspector-panel-picker")?;
     ensure!(focused(rt, "inspector-option/inspector-git"));
@@ -1720,10 +1750,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     tap(rt, "compact-today-terminal")?;
     ensure!(rt.find("compact-composer").is_some() && rt.find("today-rail").is_none());
-    crate::system_back::dispatching(true);
-    rt.key(Key::Escape.into());
-    step(rt);
-    crate::system_back::dispatching(false);
+    system_back(rt);
     ensure!(
         rt.state.today.open && rt.find("today-rail").is_some(),
         "Android Back should return from Today’s terminal to its rail"
@@ -1758,13 +1785,22 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     });
     capture(rt, &dir.join("review-phone.png"))?;
     ensure!(rt.find("review-queue-heading").is_some() && rt.find("review-detail").is_none());
-    crate::system_back::dispatching(true);
-    rt.key(Key::Escape.into());
+    tap(rt, "review-search-toggle")?;
+    ensure!(focused(rt, "review-search"));
+    rt.ime(rune::Ime::Commit("example".into()));
     step(rt);
-    crate::system_back::dispatching(false);
+    system_back(rt);
     ensure!(
-        !rt.state.review.open && rt.find("mobile-sessions").is_some(),
-        "Android Back should return from the Review queue to Command"
+        rt.state.review.open
+            && rt.find("review-search").is_none()
+            && focused(rt, "review-search-toggle"),
+        "The first Back should clear the filter and close its input"
+    );
+    system_back(rt);
+    let review_back = !rt.state.review.open && rt.find("mobile-sessions").is_some();
+    ensure!(
+        sessions_back && details_back && review_back,
+        "Android Back should dismiss Sessions ({sessions_back}) and Details ({details_back}) and leave the Review queue ({review_back})"
     );
     rt.update(|s, _| {
         s.review.open = false;
@@ -1811,10 +1847,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "compact-epic-graph")?;
     rt.update(|_, tx| tx.focus_when_shown("epic-graph", true));
     step(rt);
-    crate::system_back::dispatching(true);
-    rt.key(Key::Escape.into());
-    step(rt);
-    crate::system_back::dispatching(false);
+    system_back(rt);
     ensure!(
         rt.state.epic.open && rt.state.compact_epic_pane == crate::epic_ui::CompactPane::Index,
         "Android Back should return from the Epic graph to the Epic index"

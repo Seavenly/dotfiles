@@ -1074,6 +1074,12 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 open_terminal(s, &target, tx);
             }
         }
+        Key::Escape
+            if crate::system_back::is_back(event)
+                && s.compact_drawer == Some(crate::ui::Drawer::Sessions) =>
+        {
+            return false;
+        }
         Key::Escape => tx.focus("terminal", false),
         Key::Up => rows[(index + rows.len() - 1) % rows.len()].focus(tx),
         Key::Down => rows[(index + 1) % rows.len()].focus(tx),

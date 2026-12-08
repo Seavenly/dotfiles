@@ -797,6 +797,8 @@ pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32) -
 fn leave_archive_or_git(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.key != Key::Escape
         || event.mods != Default::default()
+        || (crate::system_back::is_back(event)
+            && s.compact_drawer == Some(crate::ui::Drawer::Details))
         || !matches!(active(s), Panel::Archive | Panel::Git)
     {
         return false;

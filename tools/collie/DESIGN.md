@@ -50,6 +50,8 @@ hinge keeps the active workspace in one contiguous display area.
 
 Put the close control beside the drawer on the dimmed area. Give it a full touch target and an accessible name so the drawer can start with its own content.
 
+Android Back closes an open menu or filter first. It then closes the drawer and restores its launcher, or returns from the Review queue to Command.
+
 Right previews an agent from Sessions while keeping the row focused and its reply unread. Return enters the terminal and closes the drawer.
 
 Cycle panes from the surface that owns the focused control. Terminal Find and its match buttons belong to the terminal being searched, including the linked agent and independent tuicr panes. A pane shortcut closes an open terminal Actions menu. Keep the Find query available after focus moves.
