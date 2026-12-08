@@ -7,7 +7,7 @@ use crate::{
     ui::{button, color, font, primary_button},
 };
 use anyhow::{Context, Result, ensure};
-use rune::{El, ScrollSpec, TextEdit, Tx, Waker, col, row, text, text_input};
+use rune::{Align, El, ScrollSpec, TextEdit, Tx, Waker, col, row, text, text_input};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 pub(crate) struct ConnectionView {
@@ -501,8 +501,11 @@ fn field(
         .h(44.0)
         .px(10.0)
         .single_line()
+        .align_y(Align::Center)
         .radius(6.0)
         .fill(color(theme::FIELD))
+        .border(1.0, color(theme::QUIET))
+        .focus_ring(1.0, -1.0, color(theme::LINK))
         .color(color(theme::TEXT))
         .on_edit(move |s: &mut State| get_mut(&mut s.android));
     let input = if key == "hq-token" {
