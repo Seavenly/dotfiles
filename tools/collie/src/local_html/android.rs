@@ -3,7 +3,7 @@
 
 pub(super) use super::platform::{FindStatus, MarkedDraft, Shortcut, Status};
 use super::{outline::Heading, platform::ReportSelection};
-use crate::command_ui::navigation::{Layout, WorkspaceShortcut};
+use crate::command_ui::navigation::{Layout, ReportReadingPosition, WorkspaceShortcut};
 use jni::{
     JNIEnv,
     objects::{JByteArray, JObject, JString},
@@ -22,9 +22,17 @@ struct Page {
     url: Option<String>,
     title: Option<String>,
     revision: Option<String>,
+    reading: Option<ReportReadingPosition>,
     epoch: u64,
     back: bool,
     subpage: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct ReadingUpdate {
+    document: String,
+    epoch: u64,
+    reading: Option<ReportReadingPosition>,
 }
 
 #[derive(Default)]
@@ -98,6 +106,17 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieWebEvent
                         inbox.find = FindStatus::Idle;
                     }
                     inbox.page = page;
+                }
+            }
+            Some("reading") => {
+                if let Ok(update) = serde_json::from_value::<ReadingUpdate>(data)
+                    && inbox.page.status == "ready"
+                    && inbox.page.epoch == update.epoch
+                    && inbox.page.url.as_deref().is_some_and(|url| {
+                        url.split('#').next() == Some(update.document.as_str())
+                    })
+                {
+                    inbox.page.reading = update.reading;
                 }
             }
             Some("selection") => {
@@ -227,6 +246,12 @@ pub(super) fn page_epoch() -> u64 {
 pub(super) fn page_revision() -> Option<String> {
     inbox(|inbox| inbox.page.revision.clone())
 }
+pub(super) fn reading_position(url: &str) -> Option<ReportReadingPosition> {
+    inbox(|inbox| {
+        let page = &inbox.page;
+        (page.url.as_deref() == Some(url)).then(|| page.reading.clone()).flatten()
+    })
+}
 pub(super) fn take_review_link() -> Option<String> {
     inbox(|inbox| inbox.link.take())
 }
@@ -350,6 +375,9 @@ pub(super) fn showing_subpage() -> bool {
 }
 pub(super) fn visit_report_page(path: &str) -> bool {
     send(json!({ "op": "visit", "path": path }))
+}
+pub(super) fn visit_report_reading(path: &str, reading: &ReportReadingPosition) -> bool {
+    send(json!({ "op": "visit", "path": path, "reading": reading }))
 }
 pub(super) fn show_overview() {
     action("overview");

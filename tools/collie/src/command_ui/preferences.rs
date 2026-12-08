@@ -524,6 +524,23 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn report_workspaces_read_old_bookmarks_and_persist_exact_reading_positions() {
+        let legacy = json!({
+            "kind": "command_report",
+            "target": target("block:report"),
+            "link": "collie://report/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/notes.html",
+            "section": "summary"
+        });
+        let old: WorkspaceResume = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(serde_json::to_value(old).unwrap(), legacy);
+
+        let mut current = legacy;
+        current["reading"] = json!({"revision": "fixture-revision", "offset": 984, "width": 420});
+        let saved: WorkspaceResume = serde_json::from_value(current.clone()).unwrap();
+        assert_eq!(serde_json::to_value(saved).unwrap(), current);
+    }
+
+    #[test]
     fn legacy_pins_only_migrate_to_the_one_known_connection() {
         let target = Target {
             session: "session".into(),

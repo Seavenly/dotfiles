@@ -4,12 +4,14 @@ import android.app.Activity
 import android.net.Uri
 import android.view.KeyEvent
 import android.webkit.WebView
+import org.json.JSONObject
 
 private fun readyStartup() = WebViewStartup { complete -> complete(true) }
 
 fun main() {
     verifyPendingRenderer()
     verifyStartupTimeout()
+    verifyPublishedReadingPosition()
     val type = CollieWebView::class.java
     val scopeType = type.declaredClasses.first { it.simpleName == "Scope" }
     val newScope = scopeType.getDeclaredConstructor(Uri::class.java, String::class.java).apply { isAccessible = true }
@@ -168,7 +170,10 @@ fun main() {
     check(messages.last().endsWith("data=$fragment}")) { "The bridge lost the encoded Review route" }
     val beforeHistory = messages.size
     visitHistory.invoke(reportHandler, reportPage, patch.toString(), false)
-    check(messages.size == beforeHistory + 1 && messages.last().endsWith("data=$fragment}")) {
+    val historyEvents = messages.drop(beforeHistory)
+    check(historyEvents.size == 2 && historyEvents[0].contains("event=reading") &&
+        historyEvents[1].endsWith("data=$fragment}")
+    ) {
         "A same-document Review route was not dispatched"
     }
     check((script.invoke(reportPage) as? String)?.contains("history.replaceState") == true)
@@ -263,6 +268,76 @@ fun main() {
     verifyWorkspaceKeys()
 }
 
+private fun verifyPublishedReadingPosition() {
+    val activity = Activity()
+    val events = mutableListOf<String>()
+    val browser = CollieWebView(activity, events::add, { _, _, _ -> }, {}, true, readyStartup())
+    val type = browser.javaClass
+    fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
+    val prefix = "/reports/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"
+    val address = "http://127.0.0.1:9011${prefix}notes.html"
+    val uri = Uri.parse(address)
+    val scope = type.declaredClasses.first { it.simpleName == "Scope" }
+        .getDeclaredConstructor(Uri::class.java, String::class.java).apply { isAccessible = true }
+    val page = WebView::class.java.getConstructor(Activity::class.java).newInstance(activity)
+    WebView::class.java.getMethod("setUrl", String::class.java).invoke(page, address)
+    WebView::class.java.getMethod("setScrollY", java.lang.Integer.TYPE).invoke(page, 984)
+    WebView::class.java.getMethod("setWidth", java.lang.Integer.TYPE).invoke(page, 420)
+    field("anchor").set(browser, uri)
+    field("scope").set(browser, scope.newInstance(uri, prefix))
+    field("web").set(browser, page)
+    field("status").set(browser, "ready")
+    field("shown").set(browser, true)
+    field("committedDocument").set(browser, address)
+    @Suppress("UNCHECKED_CAST")
+    val revisions = field("revisions").get(browser) as MutableMap<String, String>
+    revisions[address] = "fixture-revision"
+    browser.setActivityStarted(false)
+    fun hasReading(message: String) = message.contains(address) &&
+        message.contains("reading={offset=984, width=420")
+    check(events.any(::hasReading)) {
+        "Stopping the Activity lost the published report's reading position"
+    }
+    val visit = type.getDeclaredMethod("visit", String::class.java, JSONObject::class.java)
+        .apply { isAccessible = true }
+    val accept = type.getDeclaredMethod("acceptPage", WebView::class.java, String::class.java, java.lang.Boolean.TYPE)
+        .apply { isAccessible = true }
+    val reading = JSONObject().put("offset", 984).put("width", 420).put("revision", "fixture-revision")
+    val scroll = WebView::class.java.getMethod("setScrollY", java.lang.Integer.TYPE)
+    val offset = WebView::class.java.getMethod("getScrollY")
+    scroll.invoke(page, 0)
+    field("status").set(browser, "loading")
+    field("committedDocument").set(browser, null)
+    field("loadAddress").set(browser, uri)
+    browser.setActivityStarted(true)
+    events.clear()
+    visit.invoke(browser, "notes.html", reading)
+    check(events.any { it.contains("status=loading") && hasReading(it) }) {
+        "Starting the exact report again dropped its saved offset before loading completed"
+    }
+    check(offset.invoke(page) == 0) { "The saved offset was applied before the document loaded" }
+    val fail = type.getDeclaredMethod("failLoad", Uri::class.java, String::class.java, java.lang.Boolean.TYPE)
+        .apply { isAccessible = true }
+    fail.invoke(browser, uri, "failed", true)
+    browser.setActivityStarted(false)
+    events.clear()
+    browser.setActivityStarted(true)
+    check(events.any { it.contains("status=loading") && hasReading(it) }) {
+        "The report retry lost its pending reading position"
+    }
+    accept.invoke(browser, page, address, true)
+    check(offset.invoke(page) == 984) { "The matching report did not restore its saved offset" }
+    scroll.invoke(page, 0)
+    revisions[address] = "updated-revision"
+    visit.invoke(browser, "notes.html", reading)
+    check(offset.invoke(page) == 0) { "The saved offset was applied to a newer revision" }
+    revisions[address] = "fixture-revision"
+    WebView::class.java.getMethod("setWidth", java.lang.Integer.TYPE).invoke(page, 580)
+    visit.invoke(browser, "notes.html", reading)
+    check(offset.invoke(page) == 0) { "The saved offset was applied after the report reflowed" }
+    println("PASS a published report captures its reading position on stop and restores it only at the matching revision and width")
+}
+
 private fun verifyPendingRenderer() {
     val activity = Activity()
     val attempts = mutableListOf<(Boolean) -> Unit>()
@@ -316,12 +391,13 @@ private fun verifyStartupTimeout() {
     val open = type.getDeclaredMethod("open", String::class.java, java.lang.Boolean.TYPE)
         .apply { isAccessible = true }
     val reload = type.getDeclaredMethod("reload").apply { isAccessible = true }
-    val visit = type.getDeclaredMethod("visit", String::class.java).apply { isAccessible = true }
+    val visit = type.getDeclaredMethod("visit", String::class.java, JSONObject::class.java)
+        .apply { isAccessible = true }
     val base = "http://127.0.0.1:9011/reports/${"a".repeat(48)}/"
     val address = base + "notes.html#parser-%C3%A9"
     val advance = android.os.Handler::class.java.getMethod("advanceBy", java.lang.Long.TYPE)
     open.invoke(surface, base + "index.html", true)
-    visit.invoke(surface, "notes.html#parser-%C3%A9")
+    visit.invoke(surface, "notes.html#parser-%C3%A9", null)
     surface.setActivityStarted(false)
     advance.invoke(null, 60_000L)
     check(events.last().contains("status=loading")) { "Startup timed out while the Activity was stopped" }

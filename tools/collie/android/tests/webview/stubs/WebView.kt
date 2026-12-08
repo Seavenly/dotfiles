@@ -12,6 +12,10 @@ open class WebView(@Suppress("UNUSED_PARAMETER") activity: Activity) {
     var visibility: Int = 0
     var reloads = 0
     var lastScript: String? = null
+    var scrollX = 0
+    var scrollY = 0
+    var width = 0
+    fun scrollTo(x: Int, y: Int) { scrollX = x; scrollY = y }
     fun onPause() {}
     fun onResume() {}
     fun canGoBack() = false

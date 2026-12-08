@@ -19,6 +19,8 @@ pub(crate) struct Bookmark {
     pub(crate) address: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) section: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reading: Option<crate::command_ui::navigation::ReportReadingPosition>,
 }
 
 #[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -28,6 +30,8 @@ pub(super) struct PatchReturn {
     pub(super) page: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) section: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) reading: Option<crate::command_ui::navigation::ReportReadingPosition>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]

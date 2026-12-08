@@ -64,6 +64,8 @@ internal class CollieWebView(
     private var reportRetryPending = false
     private var reportRetried = false
     private val reportRetry = Runnable(::retryReportLoad)
+    private var readingToRestore: Reading? = null
+    private val announceReading = Runnable(::publishReadingPosition)
     private var findText = ""
     private var menuSelection: String? = null
     private var focusSelection: String? = null
@@ -76,6 +78,10 @@ internal class CollieWebView(
     private sealed interface LocalDocument {
         data class Picked(val uri: Uri) : LocalDocument
         data class Example(val html: String) : LocalDocument
+    }
+
+    private data class Reading(val address: String, val revision: String, val offset: Int, val width: Int) {
+        fun payload(): JSONObject = JSONObject().put("offset", offset).put("width", width).put("revision", revision)
     }
 
     private data class Scope(val origin: Uri, val report: String?) {
@@ -101,6 +107,7 @@ internal class CollieWebView(
             armStartupTimeout()
             if (reportRetryPending) retryReportLoad() else armLoadTimeout()
         } else {
+            publishReadingPosition()
             handler.removeCallbacks(reportRetry)
             cancelStartupTimeout()
             cancelLoadTimeout()
@@ -135,7 +142,7 @@ internal class CollieWebView(
             "back" -> goBack()
             "focus" -> web?.requestFocus()
             "overview" -> anchor?.let(::loadPage)
-            "visit" -> visit(command.getString("path"))
+            "visit" -> visit(command.getString("path"), command.optJSONObject("reading"))
             "find" -> find(command.optString("query"), command.optBoolean("backwards"))
             "cancelFind" -> clearFind()
             "script" -> reportCommand(command)
@@ -302,7 +309,7 @@ internal class CollieWebView(
                 if (request.hasGesture()) {
                     reviewFragment(view, url)?.let { fragment ->
                         // Consume the internal link even if an overlay took input before this callback.
-                        if (shown && !covered) event("link", fragment)
+                        openReviewLink(fragment)
                         return true
                     }
                 }
@@ -320,6 +327,7 @@ internal class CollieWebView(
                 if (view !== web || isReload || !showsDocument(url)) return
                 val fragment = reviewFragment(view, Uri.parse(url))
                 if (fragment == null) {
+                    restoreReading(view, url)
                     eventPage(url)
                     return
                 }
@@ -328,7 +336,7 @@ internal class CollieWebView(
                     "if (location.hash === $hash) history.replaceState(history.state, '', location.pathname + location.search)",
                     null,
                 )
-                if (shown && !covered) event("link", fragment)
+                openReviewLink(fragment)
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -396,6 +404,12 @@ internal class CollieWebView(
         view.setFindListener { _, matches, countingDone ->
             if (view === web && status == "ready" && countingDone && findText.isNotEmpty()) {
                 event("find", if (matches > 0) "found" else "missing")
+            }
+        }
+        view.setOnScrollChangeListener { _, _, _, _, _ ->
+            if (view === web && activityStarted && shown && status == "ready" && scope?.publishedReport == true) {
+                handler.removeCallbacks(announceReading)
+                handler.postDelayed(announceReading, READING_SETTLE_MS)
             }
         }
         view.onFocusChangeListener = View.OnFocusChangeListener { _, focused ->
@@ -594,11 +608,55 @@ internal class CollieWebView(
         runCatching { port?.close() }
     }
 
-    private fun visit(path: String) {
+    private fun visit(path: String, reading: JSONObject?) {
         val start = anchor ?: return
         val target = runCatching { Uri.parse(java.net.URI(start.toString()).resolve(path).toString()) }.getOrNull()
             ?: return
+        val current = scope ?: return
+        if (!current.allows(target)) return
+        val address = target.toString()
+        readingToRestore = reading?.takeIf { current.publishedReport }?.let {
+            val revision = it.optString("revision")
+            val offset = it.optInt("offset", -1)
+            val width = it.optInt("width", 0)
+            if (revision.isNotEmpty() && offset >= 0 && width > 0) {
+                Reading(address, revision, offset, width)
+            } else null
+        }
+        if (readingToRestore != null && currentPageAddress() == address) {
+            if (status == "ready") {
+                web?.let { restoreReading(it, address) }
+                eventPage(address)
+                return
+            }
+            if (status == "loading" && matchesReportLoad(address)) {
+                eventPage(address)
+                return
+            }
+        }
         loadPage(target)
+    }
+
+    private fun restoreReading(view: WebView, address: String) {
+        val reading = readingToRestore?.takeIf { it.address == address && status == "ready" } ?: return
+        readingToRestore = null
+        if (scope?.publishedReport == true && view.width == reading.width &&
+            revisions[address.substringBefore('#')] == reading.revision
+        ) view.scrollTo(view.scrollX, reading.offset)
+    }
+
+    private fun publishReadingPosition() {
+        handler.removeCallbacks(announceReading)
+        val document = committedDocument ?: return
+        if (!shown || status != "ready" || scope?.publishedReport != true) return
+        event("reading", JSONObject().put("document", document).put("epoch", generation)
+            .put("reading", readingPosition(document)))
+    }
+
+    private fun openReviewLink(fragment: String) {
+        if (!shown || covered) return
+        publishReadingPosition()
+        event("link", fragment)
     }
 
     private fun goBack() {
@@ -710,6 +768,7 @@ internal class CollieWebView(
     }
 
     private fun discardWebView() {
+        handler.removeCallbacks(announceReading)
         startup.cancel()
         cancelReportRetry()
         cancelStartupTimeout()
@@ -734,6 +793,7 @@ internal class CollieWebView(
         status = "empty"
         committedDocument = null
         loadAddress = null
+        readingToRestore = null
         reportRetried = false
         clearSelection()
         clearFind()
@@ -783,7 +843,10 @@ internal class CollieWebView(
     }
 
     private fun loading(address: Uri? = null, restart: Boolean = true) {
-        if (address != null) loadAddress = address
+        if (address != null) {
+            loadAddress = address
+            if (readingToRestore?.address != address.toString()) readingToRestore = null
+        }
         if (restart) {
             cancelLoadTimeout()
             cancelReportRetry()
@@ -878,7 +941,10 @@ internal class CollieWebView(
         cancelLoadTimeout()
         committedDocument = document
         // The readable report and its links can stay while assets load. DOM commands still wait for completion.
-        if (finished) status = "ready"
+        if (finished) {
+            status = "ready"
+            restoreReading(view, address)
+        }
         eventPage(address)
     }
 
@@ -896,10 +962,22 @@ internal class CollieWebView(
         eventPage()
     }
 
+    private fun readingPosition(document: String): JSONObject? {
+        val view = web ?: return null
+        val revision = revisions[document] ?: return null
+        return if (scope?.publishedReport == true && status == "ready" &&
+            committedDocument == document && view.width > 0 && view.scrollY > 0
+        ) Reading(document, revision, view.scrollY, view.width).payload() else null
+    }
+
     private fun eventPage(address: String? = currentPageAddress()) {
+        val document = address?.substringBefore('#')
+        // The Rust workspace saves the requested position even while this load is interrupted.
+        val reading = document?.let(::readingPosition) ?: readingToRestore
+            ?.takeIf { status != "ready" && it.address == address }?.payload()
         event("page", JSONObject().put("status", status).put("url", address)
             .put("title", web?.title).put("epoch", generation)
-            .put("revision", address?.substringBefore('#')?.let(revisions::get))
+            .put("revision", document?.let(revisions::get)).put("reading", reading)
             .put("back", web?.canGoBack() == true)
             .put("subpage", address != null && scope?.report?.startsWith("/reports/") == true &&
                 Uri.parse(address).path != anchor?.path))
@@ -923,6 +1001,7 @@ internal class CollieWebView(
         private const val WEBVIEW_STARTUP_TIMEOUT_MS = 30_000L
         private const val PAGE_LOAD_TIMEOUT_MS = 30_000L
         private const val REPORT_RETRY_DELAY_MS = 1_200L
+        private const val READING_SETTLE_MS = 250L
         private const val REPORT_CONNECTION_INTERRUPTED = 503
         private const val COMMENT_SELECTION = 34198
         private const val REPORT_CONTENT_POLICY =

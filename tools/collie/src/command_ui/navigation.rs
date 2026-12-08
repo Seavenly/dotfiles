@@ -16,6 +16,14 @@ mod history;
 pub(crate) use history::{History, Layout, observe};
 pub(super) use history::{previous_space, previous_view};
 
+/// An Android WebView offset is valid for the same document revision and layout width.
+#[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub(crate) struct ReportReadingPosition {
+    pub(crate) revision: String,
+    pub(crate) offset: u32,
+    pub(crate) width: u32,
+}
+
 #[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum WorkspaceResume {
@@ -24,6 +32,8 @@ pub(crate) enum WorkspaceResume {
         link: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         section: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reading: Option<ReportReadingPosition>,
     },
     Today { day: Option<String>, terminal: bool },
     Review {
@@ -44,6 +54,7 @@ impl WorkspaceResume {
                         target: bookmark.target,
                         link: bookmark.address,
                         section: bookmark.section,
+                        reading: bookmark.reading,
                     });
                 }
                 None
@@ -65,9 +76,9 @@ impl WorkspaceResume {
     fn open(self, s: &mut State, tx: &mut Tx) -> bool {
         match self {
             #[cfg(collie_webview)]
-            Self::CommandReport { target, link, section } => {
+            Self::CommandReport { target, link, section, reading } => {
                 return crate::local_html::restore_command_bookmark(
-                    s, &target, &link, section.as_deref(), tx,
+                    s, &target, &link, section.as_deref(), reading.as_ref(), tx,
                 );
             }
             Self::Today { day, terminal } if s.today.worker.is_some() => {

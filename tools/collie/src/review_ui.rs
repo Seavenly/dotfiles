@@ -1738,7 +1738,13 @@ impl State {
         {
             return false;
         }
-        crate::local_html::revisit_report_location(self, &binding, link.page, bookmark.section.as_deref());
+        crate::local_html::revisit_report_location(
+            self,
+            &binding,
+            link.page,
+            bookmark.section.as_deref(),
+            bookmark.reading.as_ref(),
+        );
         true
     }
 
