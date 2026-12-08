@@ -86,3 +86,11 @@ Set `COLLIE_ANDROID_KEYSTORE` to keep the debug signing identity separately
 from the build cache. Keep using that identity for upgrades. The package ID
 continues to be `dev.collie.prototype` so existing installs retain their local
 settings and SSH key.
+
+For visual checks on a headless emulator, capture the emulator's framebuffer
+directly if Android's `screencap` returns a black or stale frame. Use the serial
+listed by `adb devices` and an absolute output path.
+
+```sh
+adb -s emulator-5554 emu screenrecord screenshot /tmp/collie-emulator.png
+```
