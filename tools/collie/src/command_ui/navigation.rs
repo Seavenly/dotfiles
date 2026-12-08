@@ -722,6 +722,8 @@ pub(super) fn layout_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Layout::Today
     } else if event.is_command('r') {
         Layout::Review
+    } else if event.is_command('e') {
+        Layout::Epic
     } else {
         return false;
     };
@@ -735,6 +737,7 @@ fn layout_shortcut(s: &mut State, layout: Layout, tx: &mut Tx) -> bool {
         }
         Layout::Today if s.today.worker.is_some() => today,
         Layout::Review if s.review.worker.is_some() => review,
+        Layout::Epic if s.epic.worker.is_some() => epic,
         _ => return false,
     };
     if !tx.key_repeat() {
@@ -796,6 +799,15 @@ fn review(s: &mut State, tx: &mut Tx) {
         command(s, tx);
     } else {
         s.show_review(tx);
+    }
+}
+
+fn epic(s: &mut State, tx: &mut Tx) {
+    s.set_notification_center_open(false);
+    if s.epic.open {
+        s.hide_epic(tx);
+    } else {
+        s.show_epic(tx);
     }
 }
 

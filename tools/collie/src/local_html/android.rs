@@ -142,6 +142,7 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieWebEvent
                     Some("command") => Some(Shortcut::Workspace(WorkspaceShortcut::Show(Layout::Command))),
                     Some("today") => Some(Shortcut::Workspace(WorkspaceShortcut::Show(Layout::Today))),
                     Some("review") => Some(Shortcut::Workspace(WorkspaceShortcut::Show(Layout::Review))),
+                    Some("epic") => Some(Shortcut::Workspace(WorkspaceShortcut::Show(Layout::Epic))),
                     Some("finder") => Some(Shortcut::Workspace(WorkspaceShortcut::Finder)),
                     _ => None,
                 }

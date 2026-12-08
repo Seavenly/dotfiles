@@ -2246,17 +2246,6 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    if event.is_command('e') && s.epic.worker.is_some() {
-        if !tx.key_repeat() {
-            s.set_notification_center_open(false);
-            if s.epic.open {
-                s.hide_epic(tx);
-            } else {
-                s.show_epic(tx);
-            }
-        }
-        return true;
-    }
     if s.epic.open || s.review.open || s.show_notifications {
         return false;
     }

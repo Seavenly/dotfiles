@@ -754,6 +754,7 @@ internal class CollieWebView(
             ctrlShift && key == KeyEvent.KEYCODE_B -> "command"
             ctrlShift && key == KeyEvent.KEYCODE_Y -> "today"
             ctrlShift && key == KeyEvent.KEYCODE_R -> "review"
+            ctrlShift && key == KeyEvent.KEYCODE_E -> "epic"
             ctrlShift && key == KeyEvent.KEYCODE_K -> "finder"
             else -> return false
         }

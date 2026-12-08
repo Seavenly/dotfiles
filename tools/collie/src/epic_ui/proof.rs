@@ -1477,8 +1477,8 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .as_ref()
             .is_some_and(|frame| frame.contents().contains("EPIC_FOCUS_RESTORED"))
     })?;
-    tap(rt, "show-epic")?;
-    wait(rt, |s| selected_story(s).is_some())?;
+    rt.key(crate::proof::app_chord('e'));
+    wait(rt, |s| s.epic.open && selected_story(s).is_some())?;
     tap(rt, "epic-story/EPIC-5")?;
     let question = "be".repeat(16);
     let older = "ad".repeat(16);
