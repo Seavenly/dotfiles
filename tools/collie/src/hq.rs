@@ -544,6 +544,7 @@ impl WaitUntil {
     }
 }
 
+#[cfg_attr(target_os = "android", derive(Clone))]
 pub struct Worker {
     origin: String,
     commands: mpsc::SyncSender<Action>,

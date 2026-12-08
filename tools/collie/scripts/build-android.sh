@@ -103,7 +103,11 @@ python3 .deps/rune/scripts/check_android_so.py --so "$SO" --clang "$CLANG" \
   --require-symbol Java_dev_collie_prototype_CollieActivity_detachCollieHost \
   --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieWebEvent \
   --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieWebCover \
-  --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieAlertEvent
+  --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieAlertEvent \
+  --require-symbol Java_dev_collie_prototype_CollieActivity_prepareCollieAlertService \
+  --require-symbol Java_dev_collie_prototype_CollieActivity_cancelCollieAlertServiceStart \
+  --require-symbol Java_dev_collie_prototype_CollieAlertService_attachCollieAlertService \
+  --require-symbol Java_dev_collie_prototype_CollieAlertService_detachCollieAlertService
 
 "$KOTLINC" -cp "$ANDROID_JAR" -jvm-target 11 -d "$STAGE/classes.jar" \
   .deps/rune/crates/rune/android/src/main/java/dev/rune/*.kt android/*.kt

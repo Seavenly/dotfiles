@@ -40,8 +40,9 @@ class CollieActivity : RuneActivity() {
         alerts.activate(intent)
     }
 
-    fun dispatchCollieAlerts(raw: String) = runOnUiThread {
-        if (!isDestroyed) alerts.dispatch(raw)
+    fun dispatchCollieAlerts(raw: String) {
+        if (CollieNotificationDelivery.enqueue(applicationContext, raw)) return
+        runOnUiThread { if (!isDestroyed) alerts.dispatch(raw) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -208,6 +209,8 @@ class CollieActivity : RuneActivity() {
     private external fun onCollieWebEvent(event: String)
     private external fun onCollieWebCover(width: Int, height: Int, rgba: ByteArray)
     private external fun onCollieAlertEvent(event: String)
+    external fun prepareCollieAlertService(): Boolean
+    external fun cancelCollieAlertServiceStart()
 
     companion object {
         private const val HTML_FILE = 34197

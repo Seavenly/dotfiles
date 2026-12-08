@@ -8,11 +8,17 @@ import android.app.Service
 import android.content.Intent
 import android.os.IBinder
 
-/** Keeps the task's shared Collie connection eligible to run while its window is hidden. */
+/** Retains the shared Collie alert connection while Android keeps the task in Recents. */
 class CollieAlertService : Service() {
+    override fun onCreate() {
+        super.onCreate()
+        System.loadLibrary("collie")
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val attached = attachCollieAlertService()
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, "Background connection", NotificationManager.IMPORTANCE_LOW)
@@ -35,12 +41,38 @@ class CollieAlertService : Service() {
             .setShowWhen(false)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .build()
-        startForeground(NOTIFICATION_ID, notification)
+        try {
+            startForeground(NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+            if (attached) detachCollieAlertService()
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        if (attached) {
+            current = this
+        } else {
+            stopSelf(startId)
+        }
         return START_NOT_STICKY
     }
 
-    private companion object {
-        const val CHANNEL = "collie-background"
-        const val NOTIFICATION_ID = 3147
+    fun dispatchCollieBackgroundAlert(raw: String) {
+        CollieNotificationDelivery.enqueue(applicationContext, raw)
+    }
+
+    override fun onDestroy() {
+        if (current === this) current = null
+        detachCollieAlertService()
+        super.onDestroy()
+    }
+
+    private external fun attachCollieAlertService(): Boolean
+    private external fun detachCollieAlertService()
+
+    companion object {
+        private const val CHANNEL = "collie-background"
+        private const val NOTIFICATION_ID = 3147
+        private var current: CollieAlertService? = null
+        internal val running: Boolean get() = current != null
     }
 }

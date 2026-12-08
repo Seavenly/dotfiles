@@ -50,17 +50,21 @@ pub(crate) fn with_activity<T>(
 }
 
 pub(crate) fn dispatch(method: &str, data: &str) -> jni::errors::Result<bool> {
-    let result = with_activity(|env, activity| {
-        let input = JObject::from(env.new_string(data)?);
-        env.call_method(
-            activity,
-            method,
-            "(Ljava/lang/String;)V",
-            &[JValue::Object(&input)],
-        )?;
-        Ok(())
-    })?;
+    let result = with_activity(|env, activity| dispatch_to(env, activity, method, data))?;
     Ok(result.is_some())
+}
+
+pub(crate) fn dispatch_to(
+    env: &mut JNIEnv<'_>,
+    host: &JObject<'_>,
+    method: &str,
+    data: &str,
+) -> jni::errors::Result<()> {
+    env.with_local_frame(4, |env| {
+        let input = JObject::from(env.new_string(data)?);
+        env.call_method(host, method, "(Ljava/lang/String;)V", &[JValue::Object(&input)])?;
+        Ok(())
+    })
 }
 
 // Rune reports logical viewport bounds. The activity maps them to view pixels.

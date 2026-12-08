@@ -8,6 +8,8 @@ use rune::{Color, Cx, El, Key, LineCap, Path, Shape, ScrollSpec, Tx, canvas, col
 
 #[cfg(all(target_os = "android", collie_webview))]
 pub(crate) mod android;
+#[cfg(any(all(target_os = "android", collie_webview), test))]
+mod background_lease;
 mod archive;
 mod center;
 #[cfg(target_os = "macos")]

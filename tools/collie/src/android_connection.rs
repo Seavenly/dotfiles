@@ -3,18 +3,19 @@ use crate::{
     Snapshot, State, Worker,
     android_credentials::Credential,
     android_ssh::{HqForward, Identity, SshProfile, private_directory, verify_connection},
+    notifications::system::BackgroundConnection,
     theme,
     ui::{button, color, font, primary_button},
 };
 use anyhow::{Context, Result, ensure};
 use rune::{Align, El, ScrollSpec, TextEdit, Tx, Waker, col, row, text, text_input};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, mpsc::{self, Receiver, TryRecvError}};
 
 pub(crate) struct ConnectionView {
     pub editing: bool,
     profile: Option<ServerProfile>,
     pending: Option<ConnectionCheck>,
-    hq_forward: Option<HqForward>,
+    background_connection: Option<Arc<BackgroundConnection>>,
     identity: Option<Identity>,
     wake: Option<Waker>,
     host: TextEdit,
@@ -52,7 +53,7 @@ impl Default for ConnectionView {
             editing: true,
             profile: None,
             pending: None,
-            hq_forward: None,
+            background_connection: None,
             identity: None,
             wake: None,
             host: TextEdit::new(""),
@@ -114,6 +115,7 @@ fn start(
     let scope = blake3::hash(&serde_json::to_vec(&profile.rex)?)
         .to_hex()
         .to_string();
+    let alert_scope = blake3::hash(&serde_json::to_vec(&profile)?).to_hex().to_string();
     if !restore {
         s.notification_activation = None;
         if s.android.profile.is_some() {
@@ -156,7 +158,7 @@ fn start(
     s.archive_loaded = None;
     s.archive_error = None;
     s.archive_undo = None;
-    s.android.hq_forward = None;
+    s.android.background_connection = None;
     let alerts_enabled = s.command.desktop_alerts();
     let (alert_generation, observe) = crate::notifications::system::attention_feed(alerts_enabled);
     if let Some(hq) = &profile.hq {
@@ -173,7 +175,7 @@ fn start(
                 move || hq_wake(),
                 observe,
             )?;
-            s.android.hq_forward = Some(forward);
+            s.android.background_connection = Some(Arc::new(BackgroundConnection::new(worker.clone(), forward)));
             Ok(Some(worker))
         })();
         crate::setup_hq(s, connection, wake);
@@ -186,7 +188,8 @@ fn start(
     crate::notifications::system::configure(
         alert_generation,
         alerts_enabled,
-        s.hq_worker.is_some(),
+        &alert_scope,
+        s.android.background_connection.as_ref(),
     );
     s.android.profile = Some(profile);
     s.android.editing = false;
