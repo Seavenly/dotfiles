@@ -1015,7 +1015,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::command_ui::leader::hint(s, width))
         .children(crate::command_ui::finder_view(s, content_bounds))
         .children(crate::command_ui::palette::view(s, content_bounds))
-        .children(crate::command_ui::launch::view(s, content_bounds))
+        .children(crate::command_ui::launch::view(s, content_bounds, touch_controls))
         .children(crate::command_ui::repositories::view(s, content_bounds))
         .children(crate::review_ui::files::view(s, content_bounds, touch_controls))
         .children(crate::review_ui::drafts::view(s, content_bounds))

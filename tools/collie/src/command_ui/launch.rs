@@ -126,11 +126,16 @@ fn prompt_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     key(s, event, tx)
 }
 
-pub(crate) fn view(s: &State, bounds @ [_, _, width, window_height]: [f32; 4]) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, _, window_height]: [f32; 4], touch: bool) -> Option<El> {
     let draft = &s.launch;
     if !draft.open {
         return None;
     }
+    let choice_height = if touch { 44.0 } else { 28.0 };
+    let field_height = if touch { 44.0 } else { 34.0 };
+    let short = touch && window_height < 240.0;
+    let inset = if short { 6.0 } else { 12.0 };
+    let header_height = if short { 32.0 } else { HEADER_HEIGHT };
     let heading = if draft.split.is_some() {
         if draft.shell {
             "New terminal in split"
@@ -166,6 +171,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, window_height]: [f32; 4]) -
                     set_shell(s, false, tx);
                 }
             })
+            .h(choice_height)
             .role("radio")
             .checked(selected)
             .press_on_return()
@@ -177,6 +183,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, window_height]: [f32; 4]) -
             chrome_button("choose-shell", "Shell", draft.shell, |s, tx| {
                 set_shell(s, true, tx)
             })
+            .h(choice_height)
             .role("radio")
             .checked(draft.shell)
             .press_on_return()
@@ -223,6 +230,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, window_height]: [f32; 4]) -
                     }
                 },
             )
+            .h(choice_height)
             .press_on_return()
             .checked(draft.new_session)
             .disabled(draft.pending)
@@ -235,6 +243,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, window_height]: [f32; 4]) -
 
     let cwd = form_field(&draft.cwd)
         .key("launch-cwd")
+        .h(field_height)
         .grow(1.0)
         .min_w(0.0)
         .label("Working directory on Rex")
@@ -268,12 +277,14 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, window_height]: [f32; 4]) -
                     false,
                     repositories::for_launch,
                 )
+                .h(choice_height)
                 .press_on_return()
                 .disabled(draft.pending),
             ),
         );
     let name = form_field(&draft.title)
         .key("launch-name")
+        .h(field_height)
         .w_full()
         .label("Task name")
         .placeholder("Optional", color(theme::MUTED));
@@ -363,6 +374,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, window_height]: [f32; 4]) -
                         s.launch.review_depth = depth;
                     }
                 })
+                .h(choice_height)
                 .role("radio")
                 .checked(selected)
                 .press_on_return()
@@ -390,6 +402,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, window_height]: [f32; 4]) -
                                 }
                             },
                         )
+                        .h(choice_height)
                         .role("checkbox")
                         .checked(!draft.reuse_review)
                         .help("Start a fresh agent even when a review session already exists")
@@ -423,6 +436,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, window_height]: [f32; 4]) -
                             }
                         },
                     )
+                    .h(choice_height)
                     .press_on_return(),
                 ),
             );
@@ -452,12 +466,11 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, window_height]: [f32; 4]) -
         } else {
             s.hq_worker.is_some()
         };
-        let compact = width < 440.0;
         actions = actions
             .child(
                 chrome_button("launch-cancel", "Cancel", false, State::cancel_launch)
                     .press_on_return()
-                    .h(if compact { 44.0 } else { 28.0 }),
+                    .h(choice_height),
             )
             .child(with_availability(
                 primary_button(
@@ -471,13 +484,13 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, window_height]: [f32; 4]) -
                     },
                     State::submit_launch,
                 )
-                .h(if compact { 44.0 } else { 30.0 }),
+                .h(if touch { 44.0 } else { 30.0 }),
                 ready,
             ));
     }
 
     let title = row()
-        .h(HEADER_HEIGHT)
+        .h(header_height)
         .px(14.0)
         .gap(9.0)
         .items_center()
@@ -503,13 +516,13 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, window_height]: [f32; 4]) -
     );
     Some(
         form_overlay("launch-overlay", bounds)
-            .padding(12.0)
+            .padding(inset)
             .child(
                 col()
                     .key("launch-dialog")
                     .w_full()
                     .max_w(610.0)
-                    .max_h((window_height - 24.0).max(0.0))
+                    .max_h((window_height - 2.0 * inset).max(0.0))
                     .min_w(0.0)
                     .min_h(0.0)
                     .role("dialog")
@@ -526,10 +539,25 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, window_height]: [f32; 4]) -
                             .min_h(0.0)
                             .shrink()
                             .max_h(
-                                (window_height - HEADER_HEIGHT - ACTIONS_HEIGHT - 28.0).max(80.0),
+                                (window_height - header_height - ACTIONS_HEIGHT - 2.0 * inset - 4.0)
+                                    .max(if touch { 0.0 } else { 80.0 }),
                             )
                             .scroll(ScrollSpec {
                                 stick_bottom: false,
+                            })
+                            .on_layout_tx(move |_: &mut State, _, tx| {
+                                if touch {
+                                    let focus = match tx.focused() {
+                                        Some("launch-name") => Some("launch-name"),
+                                        Some("launch-cwd") => Some("launch-cwd"),
+                                        Some(PROMPT) => Some(PROMPT_REGION),
+                                        _ => None,
+                                    };
+                                    if let Some(focus) = focus {
+                                        tx.scroll_center_unless_visible_in_instant(FIELDS, focus);
+                                    }
+                                }
+                                tx.live_only();
                             }),
                     )
                     .child(divider())

@@ -2051,6 +2051,29 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(copy["name"] == "Connection details copied");
     capture(rt, &dir.join("connection-above-short-keyboard.png"))?;
     tap(rt, "connection-close")?;
+    rt.set_keyboard_inset(500.0);
+    rt.update(|s, tx| s.begin_launch(tx));
+    step(rt);
+    within_active_pane(rt, "launch-dialog", 300.0)?;
+    ensure!(focused(rt, "launch-name"), "Opening a task should focus its optional name");
+    rt.ime(rune::Ime::Commit("Resume rendering work".into()));
+    step(rt);
+    rt.update(|_, tx| tx.scroll_into_view_in("launch-fields", "choose-codex"));
+    step(rt);
+    let launch_choices = ["choose-claude", "choose-codex", "choose-shell"];
+    visible_controls(rt, &launch_choices)?;
+    for key in launch_choices {
+        let (bounds, _) = rt.presented(key).context("Compact launch choice")?;
+        ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0,
+            "{key} should be easy to select above the keyboard: {bounds:?}");
+    }
+    rt.set_keyboard_inset(620.0);
+    capture(rt, &dir.join("launch-above-short-keyboard.png"))?;
+    within_active_pane(rt, "launch-dialog", 180.0)?;
+    visible_controls(rt, &["launch-cancel", "launch-start", "launch-name"])?;
+    ensure!(focused(rt, "launch-name") && rt.state.launch.title.text == "Resume rendering work",
+        "The draft and field focus should survive the shorter keyboard layout");
+    tap(rt, "launch-cancel")?;
     rt.set_keyboard_inset(0.0);
     rt.set_display_features([]);
     rt.set_viewport((390.0, 800.0), 1.0);
