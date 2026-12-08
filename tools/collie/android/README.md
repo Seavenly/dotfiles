@@ -125,15 +125,15 @@ storage, Android lifecycle and system Back, WebView, and system notifications.
 
 | Area | Verification |
 | --- | --- |
-| Command and agents | Disposable Rex and provider fixtures drive Claude and Codex launch, task switching, separate input routes, and terminal recovery. They use local fixture programs. |
-| Today and Epic | Disposable HQ fixtures exercise triage, notes, day switching, linked terminals, Epic navigation, and opening the associated story and review. |
-| Review, reports, and Git | Shared unit and UI tests cover report ownership, scoped patches, saved file and hunk filters, local Git bookmarks, and restoring the exact highlighted line after resizing. Android adapter tests cover WebView callbacks, background retry, and hardware shortcut dispatch. |
-| Foldable layouts | The Rune renderer exercised compact portrait, landscape with the IME open, unfolded panes, drawers, and hinge insets. Earlier Android emulator runs also checked live resize of the accessibility tree. |
-| Connection and system alerts | Earlier Android emulator runs authenticated to disposable OpenSSH, fetched HQ report bytes, received a background ready-wait notification, and opened its exact task from a cold start. |
+| Command and agents | Shared desktop fixtures drive Claude and Codex launch, task switching, separate input routes, terminal recovery, and draft restore with local fixture programs. |
+| Today and Epic | Shared desktop fixtures exercise triage, notes, day switching, linked terminals, Epic navigation, and opening the associated story and review. |
+| Review, reports, and Git | Shared unit and UI tests cover report ownership, scoped patches, saved file and hunk filters, local Git bookmarks, and selection after resizing. The Android emulator fetched the published HTML. WebView callbacks, retry, and shortcut dispatch passed adapter tests with a simulated WebView. |
+| Foldable layouts | The Rune renderer exercised compact portrait, landscape with the IME open, unfolded panes, drawers, and hinge insets. The Android emulator rendered compact and wide Command and updated its live accessibility tree. |
+| Connection and settings | The disposable SSH fixture checks the host fingerprint, Rex socket, and HQ token. The Android emulator checked Keystore-protected storage and per-connection terminal restore after force-stop. |
+| System alerts | The Android emulator posted a background ready-wait notification and handled its exact HQ event from a cold alert intent. |
 
 Version 0.2.89 passed 96 shared Rust unit tests and the full desktop Review
-fixture, including the restart checks. The Android emulator results above
-come from earlier builds.
+fixture, including the restart checks.
 
 Version 0.2.90 passed 97 Rust unit tests. The reconnect test simulates an
 SSH connection that stops answering new channel requests. Two concurrent HQ
