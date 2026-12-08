@@ -33,6 +33,9 @@ use crate::{
 const FOCUS: &str = "epic-graph";
 const PANELS: &str = "epic-panels";
 const STORY_SCROLL: &str = "epic-story-scroll";
+const INDEX_TAB: &str = "compact-epic-index";
+const GRAPH_TAB: &str = "compact-epic-graph";
+const STORY_TAB: &str = "compact-epic-story";
 const REFRESH: Duration = Duration::from_secs(15);
 const COMMAND_REFRESH: Duration = Duration::from_secs(60);
 const FEEDBACK_TIME: Duration = Duration::from_secs(4);
@@ -101,6 +104,7 @@ pub(super) struct EpicView {
     recency: VecDeque<String>,
     graph_width: f32,
     graph_viewport: graph::Viewport,
+    focused_compact_tab: Option<CompactPane>,
     panels_open: bool,
     opening: Option<Opening>,
     request: u64,
@@ -173,6 +177,18 @@ impl State {
             }
             CompactPane::Story => tx.focus_when_shown(STORY_SCROLL, tx.by_keys()),
         }
+    }
+
+    pub(crate) fn restore_epic_tab_focus(&mut self, tx: &mut Tx) {
+        let Some(pane) = self.epic.focused_compact_tab.take().filter(|_| self.epic.open) else {
+            return;
+        };
+        let key = match pane {
+            CompactPane::Index if !self.command.epic_hide_index() => index::INPUT,
+            CompactPane::Story if !self.command.epic_hide_story() && selected_story(self).is_some() => STORY_SCROLL,
+            _ => FOCUS,
+        };
+        tx.focus_when_shown(key, tx.focus_visible());
     }
 
     fn open_epic(&mut self, key: Option<&str>, opening: Opening, tx: &mut Tx) {
@@ -281,6 +297,17 @@ impl State {
     }
 
     pub(super) fn poll_epic(&mut self, tx: &mut Tx) -> bool {
+        // Poll sees the mounted tab before Rune replaces it with the docked layout.
+        self.epic.focused_compact_tab = if self.epic.open && self.compact_layout {
+            match tx.focused() {
+                Some(INDEX_TAB) => Some(CompactPane::Index),
+                Some(GRAPH_TAB) => Some(CompactPane::Graph),
+                Some(STORY_TAB) => Some(CompactPane::Story),
+                _ => None,
+            }
+        } else {
+            None
+        };
         if self.epic.open && !self.compact_layout {
             if tx.focus_within("epic-graph-pane") {
                 self.compact_epic_pane = CompactPane::Graph;
@@ -1302,11 +1329,7 @@ pub(super) fn view(s: &State, compact: bool, touch_layout: bool) -> El {
             .focus_selected(active == pane)
             .press_on_return()
         };
-        let keys = [
-            "compact-epic-index",
-            "compact-epic-graph",
-            "compact-epic-story",
-        ];
+        let keys = [INDEX_TAB, GRAPH_TAB, STORY_TAB];
         let tab_count = if detail.is_some() { 3 } else { 2 };
         let control = row()
             .key("compact-epic-tabs")
@@ -1319,12 +1342,12 @@ pub(super) fn view(s: &State, compact: bool, touch_layout: bool) -> El {
             .w_full()
             .gap(4.0)
             .px(6.0)
-            .child(tab("compact-epic-index", "Epics", CompactPane::Index))
-            .child(tab("compact-epic-graph", "Graph", CompactPane::Graph))
+            .child(tab(INDEX_TAB, "Epics", CompactPane::Index))
+            .child(tab(GRAPH_TAB, "Graph", CompactPane::Graph))
             .children(
                 detail
                     .is_some()
-                    .then(|| tab("compact-epic-story", "Story", CompactPane::Story)),
+                    .then(|| tab(STORY_TAB, "Story", CompactPane::Story)),
             );
         let content = match (active, detail) {
             (CompactPane::Index, _) => index::view(s, badges, false).w_full(),

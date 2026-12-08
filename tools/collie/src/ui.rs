@@ -926,6 +926,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     let details_menu = Drawer::Details.close_menu(s);
                     sessions_menu || details_menu
                 } else {
+                    s.restore_epic_tab_focus(tx);
                     Drawer::dismiss(s).is_some_and(|(drawer, had_menu)| {
                         had_menu
                             || tx.focus_within("compact-drawer")

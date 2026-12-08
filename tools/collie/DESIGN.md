@@ -118,6 +118,8 @@ Park keeps validation next to its actions while the form scrolls. If HQ rejects 
 
 Epic uses its progress bar for completed stories and keeps actionable counts beside it. Card states and the dependency legend explain the graph. Keep a visible bottom inset below the progress line when a card title wraps. Story details put pull request evidence and any open question from the Epic driver before file shortcuts. When there are multiple requests, the shortcut names the oldest request it will open and shows the total. Holding a navigation key can continue moving. Toggles and destination opens act once per keypress.
 
+When the window widens and Epic's compact tabs disappear, move focus to the matching docked pane. Keep the selected story and Rex terminal. If the matching pane is hidden, focus the graph.
+
 ## Baseline and audit
 
 The baseline is `0583d38`. The board uses crops from actual Rune fixtures and the checked-in report example rendered in Chromium. The example is report content. Capturing the native WebKit surface and its comment placement requires macOS.

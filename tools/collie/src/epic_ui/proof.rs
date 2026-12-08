@@ -666,6 +666,34 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Phone pane navigation must preserve desktop pane preferences"
     );
     println!("PASS phone Epic navigates the graph, run search, and Story by touch and keyboard");
+    let active_story = rt.state.epic.selected.clone();
+    for (tab, pane) in [
+        (super::STORY_TAB, super::STORY_SCROLL),
+        (super::INDEX_TAB, super::index::INPUT),
+        (super::GRAPH_TAB, super::FOCUS),
+    ] {
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        rt.update(|_, tx| tx.focus(tab, true));
+        step(rt);
+        rt.key(Key::Enter.into());
+        step(rt);
+        ensure!(crate::proof::focused(rt, tab));
+        rt.set_viewport((840.0, 720.0), 1.0);
+        step(rt);
+        ensure!(
+            crate::proof::focused(rt, pane)
+                && rt.state.epic.selected == active_story
+                && rt.state.snapshot.selected == previous,
+            "Unfolding from {tab} should focus {pane} and preserve the story and Rex terminal. Focus: {:?}, story: {:?}",
+            rt.elements().into_iter().find(|node| node.focused).and_then(|node| node.key),
+            rt.state.epic.selected
+        );
+        if pane == super::STORY_SCROLL {
+            screenshot(rt, &dir.join("epic-unfolded-story-focus.png"))?;
+        }
+    }
+    println!("PASS Epic hands focused phone tabs to their docked panes when unfolding");
     rt.set_viewport((1360.0, 840.0), 1.0);
     step(rt);
     rt.update(|s, tx| {
@@ -673,6 +701,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         s.choose_story("EPIC-5", tx);
     });
     step(rt);
+    rt.frame(0.25);
     let attention_story = rt.find("epic-story/EPIC-5").expect("Attention story");
     let provider =
         std::path::PathBuf::from(std::env::var_os("EPIC_PROOF_MODE").expect("Provider fixture"));

@@ -15,7 +15,7 @@ use crate::{
     ui::{color, divider, font, form_field, label, relative_age, unix_time},
 };
 
-const INPUT: &str = "epic-index-search";
+pub(super) const INPUT: &str = "epic-index-search";
 const SCROLL: &str = "epic-index-list";
 
 pub(super) fn owns_focus(key: &str) -> bool {
