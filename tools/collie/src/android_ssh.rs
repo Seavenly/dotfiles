@@ -235,7 +235,7 @@ impl HqForward {
                     };
                     tokio::select! {
                         _ = stopped => {}
-                        _ = forward_hq(listener, &profile, &identity, port) => {}
+                        _ = forward_hq(listener, profile, identity, port) => {}
                     }
                 });
             })?;
@@ -258,12 +258,17 @@ impl Drop for HqForward {
 #[cfg(any(target_os = "android", test))]
 async fn forward_hq(
     listener: tokio::net::TcpListener,
-    profile: &SshProfile,
-    identity: &Identity,
+    profile: SshProfile,
+    identity: Identity,
     port: u16,
 ) {
     let mut channels = tokio::task::JoinSet::new();
-    let mut connection: Option<SshConnection> = None;
+    let tunnel = Arc::new(HqTunnel {
+        profile,
+        identity,
+        port,
+        connection: Default::default(),
+    });
     loop {
         tokio::select! {
             _ = channels.join_next(), if !channels.is_empty() => {}
@@ -271,17 +276,9 @@ async fn forward_hq(
                 let Ok((mut local, peer)) = next else {
                     break;
                 };
-                if connection.as_ref().is_none_or(|ssh| ssh.handle.is_closed()) {
-                    connection = authenticated(profile, identity).await.ok();
-                }
-                let Some(ssh) = connection.clone() else {
-                    continue;
-                };
+                let tunnel = Arc::clone(&tunnel);
                 channels.spawn(async move {
-                    let open = ssh.handle.channel_open_direct_tcpip(
-                        "127.0.0.1", u32::from(port), peer.ip().to_string(), u32::from(peer.port()),
-                    );
-                    if let Ok(Ok(channel)) = tokio::time::timeout(Duration::from_secs(5), open).await {
+                    if let Some(channel) = tunnel.open(peer).await {
                         let _ = tokio::io::copy_bidirectional(&mut local, &mut channel.into_stream()).await;
                     }
                 });
@@ -290,9 +287,186 @@ async fn forward_hq(
     }
 }
 
+#[cfg(any(target_os = "android", test))]
+struct HqTunnel {
+    profile: SshProfile,
+    identity: Identity,
+    port: u16,
+    connection: tokio::sync::Mutex<HqConnection>,
+}
+
+#[cfg(any(target_os = "android", test))]
+#[derive(Default)]
+struct HqConnection {
+    ssh: Option<SshConnection>,
+    retry_after: Option<tokio::time::Instant>,
+}
+
+#[cfg(any(target_os = "android", test))]
+impl HqTunnel {
+    async fn connection(&self) -> Option<SshConnection> {
+        let mut connection = self.connection.lock().await;
+        if let Some(ssh) = &connection.ssh
+            && !ssh.handle.is_closed()
+        {
+            return Some(ssh.clone());
+        }
+        if connection
+            .retry_after
+            .is_some_and(|deadline| tokio::time::Instant::now() < deadline)
+        {
+            return None;
+        }
+        connection.ssh = authenticated(&self.profile, &self.identity).await.ok();
+        connection.retry_after = connection
+            .ssh
+            .is_none()
+            .then(|| tokio::time::Instant::now() + Duration::from_secs(1));
+        connection.ssh.clone()
+    }
+
+    async fn open(&self, peer: std::net::SocketAddr) -> Option<russh::Channel<client::Msg>> {
+        // Only retry establishing the channel, before any request bytes are forwarded.
+        for _ in 0..2 {
+            let ssh = self.connection().await?;
+            let open = ssh.handle.channel_open_direct_tcpip(
+                "127.0.0.1",
+                u32::from(self.port),
+                peer.ip().to_string(),
+                u32::from(peer.port()),
+            );
+            match tokio::time::timeout(Duration::from_secs(5), open).await {
+                Ok(Ok(channel)) => return Some(channel),
+                Ok(Err(russh::Error::ChannelOpenFailure(_))) => return None,
+                _ => {
+                    let mut connection = self.connection.lock().await;
+                    if connection
+                        .ssh
+                        .as_ref()
+                        .is_some_and(|current| Arc::ptr_eq(&current.handle, &ssh.handle))
+                    {
+                        connection.ssh = None;
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
 #[cfg(all(test, not(target_os = "android")))]
 mod tests {
     use super::*;
+    use russh::server::{self, Server as _};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    struct HqServer {
+        connections: Arc<AtomicUsize>,
+        id: usize,
+        forwarded: usize,
+    }
+
+    impl server::Server for HqServer {
+        type Handler = Self;
+
+        fn new_client(&mut self, _: Option<std::net::SocketAddr>) -> Self {
+            Self {
+                id: self.connections.fetch_add(1, Ordering::Relaxed),
+                connections: Arc::clone(&self.connections),
+                forwarded: 0,
+            }
+        }
+    }
+
+    impl server::Handler for HqServer {
+        type Error = russh::Error;
+
+        async fn auth_publickey(
+            &mut self,
+            _: &str,
+            _: server::VerifiedPublicKey<'_>,
+        ) -> Result<server::Auth, Self::Error> {
+            Ok(server::Auth::Accept)
+        }
+
+        async fn channel_open_direct_tcpip(
+            &mut self,
+            channel: russh::Channel<server::Msg>,
+            _: &str,
+            _: u32,
+            _: &str,
+            _: u32,
+            reply: server::ChannelOpenHandle,
+            _: &mut server::Session,
+        ) -> Result<(), Self::Error> {
+            self.forwarded += 1;
+            if self.id == 0 && self.forwarded > 1 {
+                // Leave the connection open but stop answering after its first channel.
+                std::future::pending::<()>().await;
+            }
+            reply.accept().await;
+            tokio::spawn(async move {
+                let mut stream = channel.into_stream();
+                let mut message = [0; 4];
+                if stream.read_exact(&mut message).await.is_ok() {
+                    let _ = stream.write_all(&message).await;
+                    let _ = stream.shutdown().await;
+                }
+            });
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn hq_reopens_stalled_channels_on_one_replacement_connection() -> Result<()> {
+        let host_key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+        let fingerprint = host_key
+            .public_key()
+            .fingerprint(HashAlg::Sha256)
+            .to_string();
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+        let profile = SshProfile {
+            host: "127.0.0.1".into(),
+            port: listener.local_addr()?.port(),
+            user: "fixture".into(),
+            socket: "/unused.sock".into(),
+            fingerprint,
+        };
+        let connections = Arc::new(AtomicUsize::new(0));
+        let mut server = HqServer {
+            connections: Arc::clone(&connections),
+            id: 0,
+            forwarded: 0,
+        };
+        let config = Arc::new(server::Config {
+            keys: vec![host_key],
+            ..server::Config::default()
+        });
+        let task = tokio::spawn(async move { server.run_on_socket(config, &listener).await });
+        let forward = HqForward::start(profile, Identity::generate()?, 8765)?;
+        let origin = forward.origin.trim_start_matches("http://");
+        let exchange = |message: [u8; 4]| async move {
+            let mut stream = tokio::net::TcpStream::connect(origin).await?;
+            stream.write_all(&message).await?;
+            let mut response = [0; 4];
+            stream.read_exact(&mut response).await?;
+            assert_eq!(message, response);
+            Ok::<_, std::io::Error>(())
+        };
+        let timeout = Duration::from_secs(9);
+        tokio::time::timeout(timeout, exchange(*b"warm")).await??;
+        let (first, second) = tokio::time::timeout(timeout, async {
+            tokio::join!(exchange(*b"one!"), exchange(*b"two!"))
+        })
+        .await?;
+        first.context("first request after the connection stalled")?;
+        second.context("second request after the connection stalled")?;
+        assert_eq!(connections.load(Ordering::Relaxed), 2);
+        drop(forward);
+        task.abort();
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires the disposable OpenSSH, Rex and HQ fixture"]

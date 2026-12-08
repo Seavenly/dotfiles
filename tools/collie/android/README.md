@@ -105,14 +105,18 @@ keeps its HQ connection available after you leave the app and shows an ongoing
 notification for that connection. Turn off **Phone alerts** or remove Collie
 from Android Recents to stop the background connection.
 
+When the HQ SSH connection stops responding, Collie opens a replacement
+connection and retries establishing the forward before sending the request.
+Reports and alerts keep using the same local HQ address across reconnects.
+
 Meeting recording and transcription use the optional macOS recorder.
 
-## Verification for 0.2.89
+## Verification
 
-The signed ARM64 APK uses package ID `dev.collie.prototype` and the existing
-Android signing certificate. Its SHA-256 is
-`fb2b7f5598652e0ff0eef88144871101fa7c20f306383755d6d7ce6aadec8d4b`.
-The downloadable APK is available through Moshi Preview on port `18766`.
+The signed 0.2.90 ARM64 APK uses package ID `dev.collie.prototype` and the
+existing Android signing certificate. Its SHA-256 is
+`63fb7587f33633877bf772e096a4b98c223bf1d17aeafa224176bb6187d6172b`.
+Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
 and Rex and HQ workflows. The Android adapter handles SSH over NetBird, secure
@@ -126,9 +130,15 @@ storage, Android lifecycle and system Back, WebView, and system notifications.
 | Foldable layouts | The Rune renderer exercised compact portrait, landscape with the IME open, unfolded panes, drawers, and hinge insets. Earlier Android emulator runs also checked live resize of the accessibility tree. |
 | Connection and system alerts | Earlier Android emulator runs authenticated to disposable OpenSSH, fetched HQ report bytes, received a background ready-wait notification, and opened its exact task from a cold start. |
 
-The release passed 96 shared Rust unit tests and the full desktop Review
+Version 0.2.89 passed 96 shared Rust unit tests and the full desktop Review
 fixture, including the restart checks. The Android emulator results above
 come from earlier builds.
+
+Version 0.2.90 passed 97 Rust unit tests. The reconnect test simulates an
+SSH connection that stops answering new channel requests. Two concurrent HQ
+requests both recover through one replacement connection. A disposable
+OpenSSH, Rex, and HQ fixture also passed the Settings connection checks for
+the host fingerprint, Rex socket, HQ token, and a successful connection.
 
 ### Checks on the foldable
 
