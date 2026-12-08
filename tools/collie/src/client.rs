@@ -1898,7 +1898,7 @@ fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> boo
         && snapshot.catalog_error.is_none()
         && matches!(snapshot.connection, Connection::Online(_))
     {
-        let live = |target: &Target, _: &mut TextEdit| {
+        let live = |target: &Target| {
             snapshot.sessions.iter().any(|session| {
                 session.session_id == target.session
                     && session
@@ -1907,8 +1907,22 @@ fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> boo
                         .any(|block| block.block_id == target.block)
             })
         };
-        s.compact_drafts.retain(live);
-        s.compact_review_drafts.retain(live);
+        let mut removed = Vec::new();
+        for (review, drafts) in [
+            (false, &mut s.compact_drafts),
+            (true, &mut s.compact_review_drafts),
+        ] {
+            drafts.retain(|target, draft| {
+                let keep = live(target);
+                if !keep && !draft.text.is_empty() {
+                    removed.push((review, target.clone()));
+                }
+                keep
+            });
+        }
+        for (review, target) in removed {
+            command_ui::CommandView::save_terminal_draft(s, review, &target);
+        }
     }
     let terminal_path = (catalog_changed
         && tx.focused() == Some("terminal")

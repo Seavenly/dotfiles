@@ -1631,6 +1631,14 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
                        env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="agent-switch"))
+        if os.environ.get("COLLIE_TEST_REVIEW_COMPOSER_DRAFTS"):
+            if sys.platform == "darwin":
+                settings = Path(env["HOME"]) / "Library" / "Application Support" / "Collie"
+            saved = json.loads((settings / "command.json").read_text())
+            drafts = saved["terminal_drafts"]["phone-review-test"]
+            assert {(entry["review"], entry["text"]) for entry in drafts} == {
+                (True, "Draft for the Claude review"), (True, "Draft for the Codex review"),
+            }, drafts
         return
     if os.environ.get("COLLIE_TEST_REVIEW_AGENT_SIDE"):
         proof_env.pop("COLLIE_REVIEW_PROOF")

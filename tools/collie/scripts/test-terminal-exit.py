@@ -385,7 +385,37 @@ while key := os.read(0, 1):
                 assert json.loads((settings / "command.json").read_text())["inspector"] is False
                 print("PASS settings persist after a competing writer releases the lock")
                 return
-            result = subprocess.run([str(binary), "--proof", str(proof)], env=env, timeout=35)
+            proof_command = [str(binary), "--proof", str(proof)]
+            if mode == "ime":
+                proof_command[1:1] = ["--profile", "phone-ime-fixture"]
+                path = settings / "profiles" / "phone-ime-fixture" / "command.json"
+                ready = root / "terminal-drafts-ready"
+                with subprocess.Popen(proof_command, env=dict(env, COLLIE_TERMINAL_DRAFT_CRASH_READY=str(ready))) as ui:
+                    try:
+                        deadline = time.monotonic() + 15
+                        while not ready.is_file() and ui.poll() is None and time.monotonic() < deadline:
+                            time.sleep(.02)
+                        assert ready.is_file(), "Collie did not finish editing the drafts"
+                        while ui.poll() is None and time.monotonic() < deadline:
+                            if path.is_file():
+                                saved = json.loads(path.read_text())
+                                drafts = saved.get("terminal_drafts", {}).get("phone-rex-test", [])
+                                if {entry["text"] for entry in drafts} == {
+                                    "Keep this with the first terminal", "次の質問について"
+                                }:
+                                    break
+                            time.sleep(.02)
+                        else:
+                            raise AssertionError("Unsent drafts did not reach disk before process death")
+                        assert ui.poll() is None, "Collie exited before the fixture could stop it"
+                    finally:
+                        if ui.poll() is None:
+                            ui.kill()
+                        ui.wait(timeout=5)
+                subprocess.run(proof_command, env=dict(env, COLLIE_REOPEN_TERMINAL_DRAFTS="1"),
+                               timeout=15, check=True)
+                return
+            result = subprocess.run(proof_command, env=env, timeout=35)
             if result.returncode:
                 rpc("server.version", {})
                 print("The disposable Rex control API remains available after the UI failure.", flush=True)

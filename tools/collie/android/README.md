@@ -16,8 +16,9 @@ Collie applies the new terminal dimensions when you lift your fingers.
 Tap the terminal to type directly into the active program. Use the composer
 to draft and send text together. **Keys** sends arrows, Tab, Shift+Tab,
 Shift+Enter, Escape, and Ctrl-C directly to the terminal while preserving
-the composer draft. Unsent composer drafts stay with their terminal when you
-switch sessions.
+the composer draft. Unsent composer text stays with its terminal when you
+switch sessions or reopen Collie. Text still being composed by your keyboard
+is saved when the keyboard commits it.
 In Review’s tuicr pane, tap **Aa** to compose text. **Paste** inserts it in
 the terminal. Use the separate **Enter** key when tuicr calls for Return.
 Hold the terminal in Command or Review and choose **Attach image** to save a

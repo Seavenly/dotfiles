@@ -1618,6 +1618,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
     let empty = rune::TextEdit::default();
     let draft = drafts.get(target).unwrap_or(&empty);
     let input_target = target.clone();
+    let changed_target = target.clone();
     let submit_target = target.clone();
     let question_ready = move |s: &State| {
         if review {
@@ -1658,6 +1659,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
             && let Some(draft) = terminal_drafts(s, review).get_mut(&submit_target)
         {
             draft.clear();
+            crate::command_ui::CommandView::save_terminal_draft(s, review, &submit_target);
         }
         if tx.focused() == Some("compact-terminal-send") {
             tx.focus_when_shown("compact-terminal-input", false);
@@ -1682,6 +1684,9 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target) -> El {
             },
             submit.clone(),
         )
+        .on_input_change(move |s: &mut State, _| {
+            crate::command_ui::CommandView::save_terminal_draft(s, review, &changed_target);
+        })
     };
     let input = terminal_composer_row("compact-composer")
         .child(entry)

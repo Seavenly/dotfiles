@@ -9,6 +9,11 @@ use super::{
     visible_controls, wait, wait_through_reconnect,
 };
 use crate::State;
+use crate::command_ui::CommandView;
+
+const DRAFT_SCOPE: &str = "phone-rex-test";
+const FIRST_DRAFT: &str = "Keep this with the first terminal";
+const SECOND_DRAFT: &str = "次の質問について";
 
 pub(crate) fn deliver(rt: &mut Runtime<State>, event: Ime) -> bool {
     let mut handled = false;
@@ -51,6 +56,25 @@ fn read(pane: &Pane) -> Vec<u8> {
 pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) -> Result<()> {
     let [first, second]: [Pane; 2] = serde_json::from_str(fixture)?;
     wait(rt, |s| s.snapshot.frame.is_some())?;
+    if std::env::var_os("COLLIE_REOPEN_TERMINAL_DRAFTS").is_some() {
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        rt.update(|s, _| CommandView::restore_terminal_drafts(s, "other-rex-test".into()));
+        select(rt, &first)?;
+        ensure!(
+            active_composer_text(&rt.state).is_empty(),
+            "A different Rex server restored a draft"
+        );
+        rt.update(|s, _| CommandView::restore_terminal_drafts(s, DRAFT_SCOPE.into()));
+        ensure!(active_composer_text(&rt.state) == FIRST_DRAFT);
+        select(rt, &second)?;
+        ensure!(active_composer_text(&rt.state) == SECOND_DRAFT);
+        println!(
+            "PASS a fresh Collie process restores each unsent terminal draft only for its Rex connection"
+        );
+        return Ok(());
+    }
+    rt.update(|s, _| CommandView::restore_terminal_drafts(s, DRAFT_SCOPE.into()));
     select(rt, &first)?;
     laptop_scale(rt, true);
     rt.set_viewport((1280.0, 800.0), 1.0);
@@ -187,7 +211,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
         "A different terminal must start with its own draft"
     );
     touch(rt, "compact-terminal-input")?;
-    let first_draft = "Keep this with the first terminal";
+    let first_draft = FIRST_DRAFT;
     rt.ime(Ime::Commit(first_draft.into()));
     step(rt);
     select(rt, &second)?;
@@ -202,8 +226,17 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
     );
     ensure!(read(&second) == expected);
     ensure!(read(&first) == format!("{composed}z").as_bytes());
+    touch(rt, "compact-terminal-input")?;
+    rt.ime(Ime::Preedit("do not save preedit".into(), None, Vec::new()));
+    step(rt);
+    ensure!(active_composer_draft(&rt.state).is_some_and(rune::TextEdit::is_composing));
     println!(
         "PASS composed UTF-8 and touch keys reach only the focused Rex visit, and unsent drafts stay with their terminals"
     );
+    if let Some(path) = std::env::var_os("COLLIE_TERMINAL_DRAFT_CRASH_READY") {
+        std::fs::write(path, b"ready")?;
+        std::thread::sleep(std::time::Duration::from_secs(15));
+        anyhow::bail!("The draft process exit fixture did not stop Collie");
+    }
     Ok(())
 }

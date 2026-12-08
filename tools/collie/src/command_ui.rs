@@ -78,6 +78,7 @@ pub(crate) struct CommandView {
     // The receiving visit remains guarded after the visible cue expires.
     pending_handoff: Option<navigation::Handoff>,
     preferences: preferences::Preferences,
+    terminal_draft_scope: Option<String>,
     path: Option<std::path::PathBuf>,
     settings: Option<preferences::Writer>,
     pub last_tab: HashMap<String, String>,
@@ -420,6 +421,57 @@ impl CommandView {
 
     pub(crate) fn review_drafts(&self) -> &crate::review_ui::drafts::Notes {
         &self.preferences.review_drafts
+    }
+
+    pub(crate) fn restore_terminal_drafts(s: &mut State, scope: String) {
+        s.compact_drafts.clear();
+        s.compact_review_drafts.clear();
+        if let Some(drafts) = s.command.preferences.terminal_drafts.get(&scope) {
+            for draft in drafts {
+                if draft.text.is_empty() {
+                    continue;
+                }
+                let surface = if draft.review {
+                    &mut s.compact_review_drafts
+                } else {
+                    &mut s.compact_drafts
+                };
+                surface.insert(draft.target.clone(), rune::TextEdit::new(&draft.text));
+            }
+        }
+        s.command.terminal_draft_scope = Some(scope);
+    }
+
+    pub(crate) fn save_terminal_draft(s: &mut State, review: bool, target: &Target) {
+        let Some(scope) = s.command.terminal_draft_scope.clone() else {
+            return;
+        };
+        let drafts = if review {
+            &s.compact_review_drafts
+        } else {
+            &s.compact_drafts
+        };
+        let text = drafts.get(target).map_or("", |edit| edit.text.as_str());
+        let saved = s
+            .command
+            .preferences
+            .terminal_drafts
+            .get(&scope)
+            .and_then(|entries| {
+                entries
+                    .iter()
+                    .find(|entry| entry.target == *target && entry.review == review)
+            })
+            .map_or("", |entry| entry.text.as_str());
+        if text == saved {
+            return;
+        }
+        let draft = preferences::TerminalDraft {
+            target: target.clone(),
+            review,
+            text: text.to_owned(),
+        };
+        Self::change(s, move |prefs| prefs.set_terminal_draft(&scope, &draft));
     }
 
     pub(crate) fn write_review_draft(

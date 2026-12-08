@@ -108,6 +108,11 @@ fn start(
         .wake
         .clone()
         .context("The client is still starting")?;
+    // This excludes HQ credentials and keeps drafts isolated even if two Rex
+    // endpoints report overlapping session and block identifiers.
+    let scope = blake3::hash(&serde_json::to_vec(&profile.rex)?)
+        .to_hex()
+        .to_string();
     let selected = if restore {
         s.command.last_target()
     } else {
@@ -118,8 +123,7 @@ fn start(
     s.selecting = None;
     s.focused_input = None;
     s.terminal_resize = None;
-    s.compact_drafts.clear();
-    s.compact_review_drafts.clear();
+    crate::command_ui::CommandView::restore_terminal_drafts(s, scope);
     s.snapshot = Snapshot {
         selected: selected.clone(),
         ..Snapshot::default()

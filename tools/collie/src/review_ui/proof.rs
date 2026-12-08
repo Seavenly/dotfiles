@@ -14584,6 +14584,9 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         preview_contains(&s.snapshot.review.agent, "CLAUDE_REVIEW_AGENT")
     })?;
     if std::env::var_os("COLLIE_TEST_REVIEW_COMPOSER_DRAFTS").is_some() {
+        rt.update(|s, _| {
+            crate::command_ui::CommandView::restore_terminal_drafts(s, "phone-review-test".into());
+        });
         rt.set_viewport((390.0, 800.0), 1.0);
         step(rt);
         rt.update(|s, tx| {

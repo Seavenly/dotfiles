@@ -184,6 +184,8 @@ pub(super) struct Preferences {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pinned_tasks: Vec<String>,
     pub last_target: Option<Target>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub terminal_drafts: BTreeMap<String, Vec<TerminalDraft>>,
     pub pinned_terminal: Option<Target>,
     pub repo_sessions: BTreeMap<String, String>,
     pub pinned_repositories: Vec<String>,
@@ -248,6 +250,7 @@ impl Default for Preferences {
             task_order: Vec::new(),
             pinned_tasks: Vec::new(),
             last_target: None,
+            terminal_drafts: BTreeMap::new(),
             pinned_terminal: None,
             repo_sessions: BTreeMap::new(),
             pinned_repositories: Vec::new(),
@@ -297,7 +300,36 @@ pub(super) fn path(profile: Option<&str>) -> Option<PathBuf> {
     Some(config.join("command.json"))
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct TerminalDraft {
+    pub target: Target,
+    pub review: bool,
+    pub text: String,
+}
+
+impl TerminalDraft {
+    fn matches(&self, other: &Self) -> bool {
+        self.target == other.target && self.review == other.review
+    }
+}
+
 impl Preferences {
+    pub(super) fn set_terminal_draft(&mut self, scope: &str, draft: &TerminalDraft) {
+        if !draft.text.is_empty() {
+            let entries = self.terminal_drafts.entry(scope.to_owned()).or_default();
+            if let Some(entry) = entries.iter_mut().find(|entry| entry.matches(draft)) {
+                entry.text.clone_from(&draft.text);
+            } else {
+                entries.push(draft.clone());
+            }
+        } else if let Some(entries) = self.terminal_drafts.get_mut(scope) {
+            entries.retain(|entry| !entry.matches(draft));
+            if entries.is_empty() {
+                self.terminal_drafts.remove(scope);
+            }
+        }
+    }
+
     pub(super) fn git_patch(
         &self,
         target: &Target,
