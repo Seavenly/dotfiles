@@ -437,7 +437,7 @@ impl State {
             return;
         };
         self.selection_request = request;
-        self.compact_drawer = None;
+        ui::Drawer::dismiss(self);
         self.selecting = Some(SelectionVisit {
             epoch,
             request,
@@ -933,7 +933,7 @@ impl State {
     }
 
     fn open_terminal(&mut self, target: &Target, tx: &mut Tx) {
-        self.compact_drawer = None;
+        ui::Drawer::dismiss(self);
         if command_ui::split::layers::restore_terminal(self, target, tx) {
             return;
         }
@@ -2275,7 +2275,7 @@ fn client_app(init_state: impl FnOnce() -> State + 'static) -> rune::App<State> 
 
 fn client_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if event.key == rune::Key::Escape
-        && let Some(drawer) = s.compact_drawer.take()
+        && let Some((drawer, _)) = ui::Drawer::dismiss(s)
     {
         tx.focus(drawer.trigger(), true);
         return true;

@@ -191,7 +191,7 @@ pub(crate) fn restore_button() -> El {
 
 pub(super) fn show(s: &mut State, pane: Pane) {
     if let Some(drawer) = pane.drawer(s) {
-        s.compact_drawer = Some(drawer);
+        drawer.show(s);
         return;
     }
     s.command.sizing.side_panels_hidden = false;

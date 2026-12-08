@@ -1349,14 +1349,43 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(rt.find("sidebar-options-menu").is_none() && rt.find("compact-drawer").is_some());
+    return_on(rt, "sidebar-options")?;
+    visible_controls(rt, &["sidebar-options-menu"])?;
+    rt.set_viewport((840.0, 720.0), 1.0);
+    step(rt);
+    ensure!(
+        rt.find("sidebar-options-menu").is_none()
+            && rt.find("compact-drawer").is_none()
+            && focused(rt, "terminal"),
+        "Unfolding from Sessions options should focus the terminal"
+    );
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    tap(rt, "mobile-sessions")?;
+    ensure!(
+        rt.find("sidebar-options-menu").is_none() && rt.find("compact-drawer").is_some(),
+        "Reopening Sessions should leave its options closed"
+    );
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(rt.find("compact-drawer").is_none());
     rt.set_viewport((1360.0, 800.0), 1.0);
     step(rt);
     tap(rt, "toggle-sidebar")?;
+    return_on(rt, "sidebar-options")?;
+    visible_controls(rt, &["sidebar-options-menu"])?;
     rt.set_viewport((390.0, 800.0), 1.0);
     step(rt);
+    ensure!(
+        rt.find("sidebar-options-menu").is_none() && focused(rt, "terminal"),
+        "Refolding with the docked sidebar menu open should focus the terminal"
+    );
+    tap(rt, "mobile-sessions")?;
+    ensure!(
+        rt.find("sidebar-options-menu").is_none(),
+        "The Sessions drawer should open without the former docked sidebar's menu"
+    );
+    tap(rt, "close-compact-drawer")?;
     rt.update(|s, _| s.last_hq_read = Some(0));
     step(rt);
     tap(rt, "mobile-details")?;
@@ -1381,7 +1410,10 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     )
     .context("The Details drawer should offer Git, pull requests, and Archive")?;
     capture(rt, &dir.join("command-phone-details-panels.png"))?;
-    tap(rt, "inspector-option/inspector-git")?;
+    let (x, y) = rt.find("inspector-option/inspector-git").context("Git picker entry")?;
+    rt.touch(47, rune::TouchPhase::Started, x, y, 0.0);
+    rt.touch(47, rune::TouchPhase::Ended, x, y, 0.05);
+    step(rt);
     ensure!(rt.find("inspector-git").is_some());
     tap(rt, "inspector-panel-picker")?;
     rt.key(Key::Escape.into());
@@ -1389,6 +1421,25 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(
         rt.find("inspector-panel-options").is_none() && rt.find("compact-drawer").is_some(),
         "Escape should close the picker before closing Details"
+    );
+    let terminal = rt.state.snapshot.selected.clone();
+    return_on(rt, "inspector-panel-picker")?;
+    ensure!(focused(rt, "inspector-option/inspector-git"));
+    rt.set_viewport((840.0, 720.0), 1.0);
+    step(rt);
+    ensure!(
+        rt.find("inspector-panel-options").is_none()
+            && rt.find("compact-drawer").is_none()
+            && focused(rt, "terminal")
+            && rt.state.snapshot.selected == terminal,
+        "Unfolding from the Details picker should return focus to the same terminal"
+    );
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    tap(rt, "mobile-details")?;
+    ensure!(
+        rt.find("inspector-panel-options").is_none() && rt.find("inspector-git").is_some(),
+        "Reopening Details should show the selected panel without reopening its picker"
     );
     tap(rt, "close-compact-drawer")?;
     rt.update(|s, _| s.last_hq_read = None);

@@ -741,7 +741,7 @@ pub(super) fn cycle_focus(s: &mut State, tx: &mut Tx) {
     if s.compact_layout {
         match s.compact_drawer {
             Some(Drawer::Sessions) => {
-                s.compact_drawer = None;
+                Drawer::dismiss(s);
                 let key = if s.snapshot.frame.is_some() {
                     "terminal"
                 } else {

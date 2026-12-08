@@ -30,12 +30,32 @@ impl Drawer {
 
     pub(crate) fn toggle(self, s: &mut State, tx: &mut Tx) {
         if s.compact_drawer == Some(self) {
-            s.compact_drawer = None;
+            Self::dismiss(s);
             tx.focus_when_shown(self.trigger(), tx.by_keys());
         } else {
-            s.compact_drawer = Some(self);
+            self.show(s);
             tx.focus_when_shown("close-compact-drawer", tx.by_keys());
         }
+    }
+
+    pub(crate) fn show(self, s: &mut State) {
+        if s.compact_drawer != Some(self) {
+            Self::dismiss(s);
+            s.compact_drawer = Some(self);
+        }
+    }
+
+    pub(crate) fn dismiss(s: &mut State) -> Option<(Self, bool)> {
+        let drawer = s.compact_drawer.take()?;
+        Some((drawer, drawer.close_menu(s)))
+    }
+
+    fn close_menu(self, s: &mut State) -> bool {
+        match self {
+            Self::Sessions => crate::command_ui::sidebar::take_focus_trigger(s),
+            Self::Details => crate::command_ui::inspector::take_focus_trigger(s),
+        }
+        .is_some()
     }
 }
 
@@ -900,17 +920,24 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .size(0.0, 0.0)
             .on_mount(move |s: &mut State, tx| {
                 s.compact_layout = compact;
-                if compact {
+                let restore_focus = if compact {
                     crate::epic_ui::take_menu_focus_trigger(s);
-                } else if let Some(drawer) = s.compact_drawer.take()
-                    && !crate::command_ui::workspace_overlay_open(s)
-                    && tx.focused().is_none_or(|key| {
-                        matches!(key, "close-compact-drawer" | "workspace-command")
-                            || key == drawer.trigger()
+                    let sessions_menu = Drawer::Sessions.close_menu(s);
+                    let details_menu = Drawer::Details.close_menu(s);
+                    sessions_menu || details_menu
+                } else {
+                    Drawer::dismiss(s).is_some_and(|(drawer, had_menu)| {
+                        had_menu
+                            || tx.focus_within("compact-drawer")
+                            || tx.focused().is_none_or(|key| {
+                                matches!(key, "close-compact-drawer" | "workspace-command")
+                                    || key == drawer.trigger()
+                            })
                     })
-                {
-                    // Rune can fall back to the Command tab when the drawer's Close button disappears.
-                    tx.focus("terminal", tx.focus_visible());
+                };
+                if restore_focus && !crate::command_ui::workspace_overlay_open(s) {
+                    let key = if s.snapshot.frame.is_some() { "terminal" } else { "show-finder" };
+                    tx.focus_when_shown(key, tx.focus_visible());
                 }
                 tx.instant();
             }),
