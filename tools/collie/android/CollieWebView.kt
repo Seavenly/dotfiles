@@ -75,6 +75,8 @@ internal class CollieWebView(
     }
 
     private data class Scope(val origin: Uri, val report: String?) {
+        val publishedReport: Boolean get() = report?.startsWith("/reports/") == true
+
         fun allows(url: Uri): Boolean {
             val scheme = url.scheme ?: return false
             if (scheme != origin.scheme || url.host != origin.host ||
@@ -156,8 +158,7 @@ internal class CollieWebView(
     private fun loadPage(address: Uri) {
         val current = scope ?: return
         if (!current.allows(address)) return
-        val sameDocument = status == "ready" && readyDocument == address.toString().substringBefore('#')
-        if (!sameDocument) loading(address)
+        if (!showsDocument(address.toString())) loading(address)
         val view = web ?: createWebView().also {
             // HQ blocks authored scripts. The engine lets Collie run trusted report actions.
             it.settings.javaScriptEnabled = current.report?.startsWith("/reports/") == true
@@ -287,15 +288,21 @@ internal class CollieWebView(
                         return true
                     }
                 }
+                val address = url.toString()
+                if (current.publishedReport && !showsDocument(address) &&
+                    (status != "loading" || !matchesReportLoad(address))
+                ) {
+                    loading(url)
+                }
                 return false
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                 // WebView can change only the fragment without consulting shouldOverrideUrlLoading.
-                if (isReload || url.substringBefore('#') != readyDocument) return
+                if (view !== web || isReload || !showsDocument(url)) return
                 val fragment = reviewFragment(view, Uri.parse(url))
                 if (fragment == null) {
-                    eventPage()
+                    eventPage(url)
                     return
                 }
                 val hash = JSONObject.quote("#$fragment")
@@ -317,7 +324,7 @@ internal class CollieWebView(
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                if (view !== web) return
+                if (view !== web || !matchesReportLoad(url)) return
                 closeDraftPort()
                 val address = Uri.parse(url)
                 if (scope?.allows(address) != true) {
@@ -329,15 +336,18 @@ internal class CollieWebView(
                 readyDocument = null
                 clearSelection()
                 painted = false
-                loading(address, restart = false)
+                // A callback can omit the requested fragment on a new document.
+                loading(address.takeUnless { scope?.publishedReport == true }, restart = false)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                if (view === web && status == "loading" && scope?.allows(Uri.parse(url)) == true) {
+                if (view === web && status == "loading" && matchesReportLoad(url) &&
+                    scope?.allows(Uri.parse(url)) == true
+                ) {
                     cancelLoadTimeout()
                     readyDocument = url.substringBefore('#')
                     status = "ready"
-                    eventPage()
+                    eventPage(url)
                 }
             }
 
@@ -784,11 +794,19 @@ internal class CollieWebView(
 
     private fun failLoad(address: Uri, message: String, interrupted: Boolean) {
         val current = scope
-        val retry = interrupted && !activityStarted && status == "loading" &&
-            current?.report?.startsWith("/reports/") == true && current.allows(address) &&
-            loadAddress?.toString()?.substringBefore('#') == address.toString().substringBefore('#')
+        if (current?.publishedReport == true &&
+            (status != "loading" || !matchesReportLoad(address.toString()))
+        ) return
+        val retry = interrupted && !activityStarted && current?.publishedReport == true
         error(message, retry)
     }
+
+    private fun matchesReportLoad(url: String): Boolean =
+        scope?.publishedReport != true ||
+            loadAddress?.toString()?.substringBefore('#') == url.substringBefore('#')
+
+    private fun showsDocument(url: String): Boolean =
+        status == "ready" && readyDocument == url.substringBefore('#')
 
     private fun error(message: String, retryOnStart: Boolean = false) {
         cancelLoadTimeout()
@@ -802,8 +820,7 @@ internal class CollieWebView(
         eventPage()
     }
 
-    private fun eventPage() {
-        val address = web?.url ?: loadAddress?.toString()
+    private fun eventPage(address: String? = currentPageAddress()) {
         event("page", JSONObject().put("status", status).put("url", address)
             .put("title", web?.title).put("epoch", generation)
             .put("revision", address?.substringBefore('#')?.let(revisions::get))
@@ -811,6 +828,13 @@ internal class CollieWebView(
             .put("subpage", address != null && scope?.report?.startsWith("/reports/") == true &&
                 Uri.parse(address).path != anchor?.path))
     }
+
+    private fun currentPageAddress(): String? =
+        if (scope?.publishedReport == true && status != "ready") {
+            loadAddress?.toString() ?: web?.url
+        } else {
+            web?.url ?: loadAddress?.toString()
+        }
 
     private fun event(name: String, value: Any) {
         emit(JSONObject().put("event", name).put("data", value).toString())
