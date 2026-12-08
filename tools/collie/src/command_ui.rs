@@ -1493,35 +1493,41 @@ fn background_work<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> Option<Ba
 }
 
 fn task_activity<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> &'a str {
-    let closed_approval = agent
-        .filter(|agent| agent.provider == Provider::Codex)
-        .into_iter()
-        .flat_map(|agent| &agent.closed_requests)
-        .filter(|request| request.kind == "approval")
-        .map(|request| request.resolved)
-        .max();
-    // HQ can observe a completed approval before the next Rex catalog read.
-    block.activity_matching(|status| !expired_codex_permission(status, closed_approval))
+    // HQ can close a request before Rex refreshes the catalog.
+    block.activity_matching(|status| !agent.is_some_and(|agent| closed_request_report(status, agent)))
 }
 
-fn expired_codex_permission(status: &ProgramStatus, closed: Option<u64>) -> bool {
-    status.application() == "codex"
-        && status.state == "blocked"
-        && status.kind == "permission"
-        && closed.is_some_and(|closed| {
-            status
-                .updated_at
-                .as_deref()
-                .and_then(|value| {
-                    time::OffsetDateTime::parse(
-                        value,
-                        &time::format_description::well_known::Rfc3339,
-                    )
-                    .ok()
-                    .and_then(|at| u64::try_from(at.unix_timestamp()).ok())
-                })
-                .is_some_and(|reported| reported <= closed)
+fn closed_request_report(status: &ProgramStatus, agent: &hq::Agent) -> bool {
+    if status.state != "blocked" {
+        return false;
+    }
+    let kind = match (agent.provider, status.application(), status.kind.as_str()) {
+        (Provider::Codex, "codex", "permission") => "approval",
+        (Provider::Claude, "claude" | "claude-code", "question") => "question",
+        _ => return false,
+    };
+    let Some(reported) = status
+        .updated_at
+        .as_deref()
+        .and_then(|value| {
+            time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
+                .ok()
+                .and_then(|at| u64::try_from(at.unix_timestamp()).ok())
         })
+    else {
+        return false;
+    };
+    agent.closed_requests.iter().any(|request| {
+        request.kind == kind
+            && reported <= request.resolved
+            && (kind == "approval"
+                || status.msg.strip_prefix("answer: ").is_some_and(|message| {
+                    message == request.body
+                        || message.rsplit_once(" (").is_some_and(|(question, options)| {
+                            question == request.body && options.ends_with(')')
+                        })
+                }))
+    })
 }
 
 pub(crate) fn vertical_rule() -> El {
@@ -2529,7 +2535,16 @@ mod tests {
     }
 
     #[test]
-    fn only_known_older_codex_permission_reports_are_superseded() {
+    fn only_known_closed_provider_requests_supersede_older_rex_reports() {
+        let mut codex = claude("done");
+        codex.provider = Provider::Codex;
+        codex.closed_requests.push(hq::ClosedRequest {
+            id: "approval".into(),
+            kind: "approval".into(),
+            body: "Approve Bash".into(),
+            resolved: 1,
+            answer: None,
+        });
         let mut report: ProgramStatus = serde_json::from_value(serde_json::json!({
             "state": "blocked",
             "kind": "permission",
@@ -2537,13 +2552,34 @@ mod tests {
             "updated_at": "1970-01-01T01:00:01.123456789+01:00",
         }))
         .unwrap();
-        assert!(expired_codex_permission(&report, Some(1)));
-        assert!(!expired_codex_permission(&report, Some(0)));
-        assert!(!expired_codex_permission(&report, None));
+        assert!(closed_request_report(&report, &codex));
+        codex.closed_requests[0].resolved = 0;
+        assert!(!closed_request_report(&report, &codex));
+        codex.closed_requests[0].resolved = 1;
         report.kind = "ask".into();
-        assert!(!expired_codex_permission(&report, Some(1)));
+        assert!(!closed_request_report(&report, &codex));
         report.kind = "permission".into();
         report.updated_at = None;
-        assert!(!expired_codex_permission(&report, Some(1)));
+        assert!(!closed_request_report(&report, &codex));
+
+        let mut claude = claude("done");
+        claude.closed_requests.push(hq::ClosedRequest {
+            id: "question".into(),
+            kind: "question".into(),
+            body: "Keep the patch?".into(),
+            resolved: 1,
+            answer: None,
+        });
+        report.effective_app = "claude-code".into();
+        report.kind = "question".into();
+        report.updated_at = Some("1970-01-01T00:00:01Z".into());
+        report.msg = "answer: Keep the patch? (Keep · Replace)".into();
+        assert!(closed_request_report(&report, &claude));
+        assert!(!closed_request_report(&report, &codex));
+        report.msg = "answer: Keep the new patch? (Keep · Replace)".into();
+        assert!(!closed_request_report(&report, &claude));
+        report.msg = "answer: Keep the patch? (Keep · Replace)".into();
+        report.updated_at = Some("1970-01-01T00:00:02Z".into());
+        assert!(!closed_request_report(&report, &claude));
     }
 }

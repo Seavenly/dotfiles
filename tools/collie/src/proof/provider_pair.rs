@@ -126,7 +126,9 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
                 && node.text.as_deref() == Some("New reply")
                 && node.visible[3] > 0.0
         }),
-        "The Claude terminal should visibly show its own unread reply"
+        "The Claude terminal should visibly show its own unread reply. Rex reports: {:?}, HQ closed requests: {:?}",
+        crate::ui::terminal_for(&rt.state, &claude.target).map(|block| &block.statuses),
+        rt.state.active_terminal_agent(&claude.target).map(|agent| &agent.closed_requests),
     );
     let top = |caption: &str| {
         entries
