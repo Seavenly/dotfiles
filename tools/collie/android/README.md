@@ -269,6 +269,10 @@ while a Rune overlay is open. The Android Browser fixture verifies that an
 uncovered page forwards the exact encoded file and line and that a covered
 page clears the fragment without opening a patch. The shared report-to-diff
 fixture also passed its focused file, hunk, and agent checks.
+On the API 34 emulator, the Android package installed and the system accepted
+the report intent. Disposable HQ passed its direct HTML check. Android's
+launcher stalled before Collie requested the page, so the native page, patch
+tap, and return checks remain pending.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
