@@ -58,6 +58,14 @@ fn draft_action(key: &str, title: &str, action: impl Fn(&mut State, &mut Tx) + '
     chrome_button(key, title, false, action).press_on_return()
 }
 
+fn editor_action(control: El, touch: bool) -> El {
+    if touch {
+        control.h(44.0).min_w(44.0)
+    } else {
+        control
+    }
+}
+
 fn save_action(title: &str, can_prepare: bool) -> El {
     let key = "review-draft-save";
     let control = if can_prepare {
@@ -2230,28 +2238,33 @@ fn compact_editor(
             (2, if height < 550.0 { 5 } else { 8 }),
         ));
     let saved = s.command.review_drafts().get(anchor).is_some();
+    let action = |control| editor_action(control, s.compact_layout);
     let actions = row()
         .items_center()
         .gap(6.0)
-        .children(saved.then(|| draft_action("review-draft-delete", "Delete", delete)))
+        .children(saved.then(|| action(draft_action("review-draft-delete", "Delete", delete))))
         .child(el().grow(1.0))
         .children(capacity_error(*error).then(|| {
-            draft_action(
+            action(draft_action(
                 "review-draft-manage-capacity",
                 "Manage drafts",
                 manage_capacity,
-            )
+            ))
         }))
-        .child(draft_action("review-draft-cancel", "Cancel", close).shortcut_hint("Escape"))
-        .child(save_action("Save", provider.is_some()))
+        .child(action(
+            draft_action("review-draft-cancel", "Cancel", close).shortcut_hint("Escape"),
+        ))
+        .child(action(save_action("Save", provider.is_some())))
         .children(provider.map(|provider| {
-            primary_button(
-                QUESTION_PREPARE,
-                &format!("Paste to {provider}"),
-                |s, tx| save_with(s, tx, Save::PrepareQuestion),
+            action(
+                primary_button(
+                    QUESTION_PREPARE,
+                    &format!("Paste to {provider}"),
+                    |s, tx| save_with(s, tx, Save::PrepareQuestion),
+                )
+                .help("Paste the comment into the agent's terminal, ready for Enter")
+                .shortcut_hint(PREPARE_SHORTCUT),
             )
-            .help("Paste the comment into the agent's terminal, ready for Enter")
-            .shortcut_hint(PREPARE_SHORTCUT)
         }));
     ("Comment on selection", content, actions)
 }
@@ -2465,11 +2478,13 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                             (4, if height < 550.0 { 7 } else { 11 })
                         },
                     ));
+                let action = |control| editor_action(control, s.compact_layout);
+                let short_labels = compact_actions && s.compact_layout;
                 let actions = row()
                     .items_center()
                     .gap(7.0)
                     .children(capacity_error(*error).then(|| {
-                        draft_action(
+                        action(draft_action(
                             "review-draft-manage-capacity",
                             if compact_actions {
                                 "Manage drafts"
@@ -2477,29 +2492,42 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                                 "Manage saved drafts"
                             },
                             manage_capacity,
-                        )
+                        ))
                     }))
-                    .child(draft_action("review-draft-cancel", "Cancel", close))
-                    .child(save_action("Save draft", recipient.is_some()))
-                    .children(question.is_some().then(|| {
-                        draft_action(
-                            "review-question-copy",
-                            if compact_actions {
-                                "Copy"
-                            } else {
-                                "Copy with context"
-                            },
-                            |s, tx| save_with(s, tx, Save::CopyQuestion),
+                    .child(action(draft_action("review-draft-cancel", "Cancel", close)))
+                    .child(action(
+                        save_action(
+                            if short_labels { "Save" } else { "Save draft" },
+                            recipient.is_some(),
                         )
-                        .label("Copy question with source context")
-                        .help("Copy the question and its source context")
+                        .label("Save draft"),
+                    ))
+                    .children(question.is_some().then(|| {
+                        action(
+                            draft_action(
+                                "review-question-copy",
+                                if compact_actions {
+                                    "Copy"
+                                } else {
+                                    "Copy with context"
+                                },
+                                |s, tx| save_with(s, tx, Save::CopyQuestion),
+                            )
+                            .label("Copy question with source context")
+                            .help("Copy the question and its source context"),
+                        )
                     }))
                     .children(recipient.is_some().then(|| {
-                        primary_button(QUESTION_PREPARE, "Paste to agent", |s, tx| {
-                            save_with(s, tx, Save::PrepareQuestion)
-                        })
-                        .help("Paste the question into the linked terminal, ready for Enter")
-                        .shortcut_hint(PREPARE_SHORTCUT)
+                        action(
+                            primary_button(
+                                QUESTION_PREPARE,
+                                if short_labels { "Paste" } else { "Paste to agent" },
+                                |s, tx| save_with(s, tx, Save::PrepareQuestion),
+                            )
+                            .label("Paste to agent")
+                            .help("Paste the question into the linked terminal, ready for Enter")
+                            .shortcut_hint(PREPARE_SHORTCUT),
+                        )
                     }));
                 (
                     if anchor.excerpt.is_some() {

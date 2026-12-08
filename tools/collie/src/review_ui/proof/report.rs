@@ -1378,6 +1378,29 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 "The Ask actions must fit inside the narrow dialog"
             );
             screenshot(rt, &dir.join("review-ask-narrow-125.png"))?;
+            rt.set_viewport((430.0, 700.0), 1.0);
+            rt.set_keyboard_inset(400.0);
+            for _ in 0..4 {
+                step(rt);
+            }
+            screenshot(rt, &dir.join("review-ask-phone-keyboard.png"))?;
+            let actions = [
+                "review-draft-cancel",
+                "review-draft-save",
+                "review-question-copy",
+                "review-question-prepare",
+            ];
+            crate::proof::visible_controls(rt, &actions)?;
+            for key in actions {
+                let ([_, y, width, height], _) =
+                    rt.presented(key).with_context(|| key.to_owned())?;
+                ensure!(
+                    width >= 44.0 && height >= 44.0 && y + height <= 300.5,
+                    "{key} touch target does not fit above the keyboard: {width}×{height} at y={y}"
+                );
+            }
+            ensure!(crate::proof::focused(rt, "review-draft-input"));
+            rt.set_keyboard_inset(0.0);
             rt.set_viewport((1040.0, 640.0), 1.0);
             step(rt);
         }
