@@ -94,6 +94,7 @@ enum Destination {
     Resume(String, u64),
     Terminal(Target),
     Question(Target, String),
+    Wait(Target, String),
     Pull(String, Option<Target>),
     Review,
     Today(Option<String>),
@@ -113,6 +114,7 @@ impl Destination {
             Self::Resume(..) => ("notification-agent", "Resume agent"),
             Self::Terminal(_) => ("notification-agent", "Go to terminal"),
             Self::Question(..) => ("notification-agent", "Open request"),
+            Self::Wait(..) => ("notification-agent", "Open wait"),
             Self::Pull(..) => ("notification-pr", "View PR"),
             Self::Review => ("notification-review", "Open Review"),
             Self::Today(_) => ("notification-today", "Open Today"),
@@ -183,13 +185,6 @@ fn primary(s: &State, event: &Notification) -> Option<Destination> {
         .find(|destination| destination.available(s))
 }
 
-pub(super) fn activation_ready(s: &State, id: &str) -> bool {
-    s.attention
-        .notifications
-        .iter()
-        .any(|event| event.id == id && primary(s, event).is_some())
-}
-
 pub(super) fn toast_action(s: &State, event: &Notification) -> &'static str {
     primary(s, event)
         .filter(|route| !route.is_current_review(s))
@@ -209,6 +204,66 @@ fn follow(s: &mut State, tx: &mut Tx, id: &str, route: Option<Route>) -> bool {
     if route.is_none() && !s.show_notifications && choice.is_current_review(s) {
         return false;
     }
+    follow_destination(s, tx, id, choice, unread && route.is_none())
+}
+
+pub(super) fn open_activation(s: &mut State, tx: &mut Tx, id: &str) -> bool {
+    let Some(event) = s
+        .attention
+        .notifications
+        .iter()
+        .find(|event| event.id == id)
+    else {
+        return false;
+    };
+    let choice = match event.source.as_str() {
+        "wait" => live_terminal(s, event).map(|target| {
+            if s.attention
+                .waits
+                .iter()
+                .any(|wait| wait.id == id && wait.ready && &wait.target == target)
+            {
+                Destination::Wait(target.clone(), id.to_owned())
+            } else {
+                Destination::Terminal(target.clone())
+            }
+        }),
+        "agent" if agent_request(event) => destination(s, event, Route::Agent)
+            .filter(|choice| !matches!(choice, Destination::Resume(..))),
+        _ => primary(s, event),
+    };
+    let Some(choice) = choice else {
+        return false;
+    };
+    let unread = event.dismissed.is_none();
+    s.notification_needs_you = false;
+    follow_destination(s, tx, id, choice, unread)
+}
+
+pub(super) fn show_activation_history(s: &mut State, tx: &mut Tx, id: &str) {
+    s.notification_needs_you = false;
+    let event = s
+        .attention
+        .notifications
+        .iter()
+        .find(|event| event.id == id);
+    let found = event.is_some();
+    if event.is_some_and(|event| event.dismissed.is_some()) {
+        s.show_dismissed = true;
+    }
+    s.open_notifications(tx);
+    if found {
+        focus_item(tx, id);
+    }
+}
+
+fn follow_destination(
+    s: &mut State,
+    tx: &mut Tx,
+    id: &str,
+    choice: Destination,
+    dismiss: bool,
+) -> bool {
     match choice {
         Destination::Resume(agent, at) => {
             let Some(worker) = &s.hq_worker else {
@@ -237,6 +292,12 @@ fn follow(s: &mut State, tx: &mut Tx, id: &str, route: Option<Route>) -> bool {
                 return false;
             }
         }
+        Destination::Wait(target, wait) => {
+            s.close_notifications(tx);
+            if !crate::command_ui::inspector::show_ready_wait(s, tx, &target, &wait) {
+                return false;
+            }
+        }
         Destination::Pull(pr, target) => {
             s.close_notifications(tx);
             if let Some(target) = target {
@@ -261,7 +322,7 @@ fn follow(s: &mut State, tx: &mut Tx, id: &str, route: Option<Route>) -> bool {
             s.show_today(tx);
         }
     }
-    if unread && route.is_none() {
+    if dismiss {
         s.dismiss_notification(Some(id), tx);
     }
     true

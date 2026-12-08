@@ -15491,6 +15491,15 @@ fn prove_notification_routes(rt: &mut Runtime<State>, dir: &Path, events: &str) 
     );
     tap(rt, "show-epic")?;
     rt.update(|s, tx| {
+        use crate::command_ui::{CommandView, navigation};
+        s.show_command(tx);
+        CommandView::restore_terminal_drafts(s, "native-alert-fixture".into());
+        navigation::prepare_workspace_restore(s, false);
+        s.show_epic(tx);
+        navigation::sync_workspace(s, tx);
+        s.show_command(tx);
+        navigation::prepare_workspace_restore(s, true);
+
         // Replay a native tap after Rex is ready but before HQ includes the event.
         let index = s
             .attention
@@ -15498,31 +15507,46 @@ fn prove_notification_routes(rt: &mut Runtime<State>, dir: &Path, events: &str) 
             .iter()
             .position(|event| event.id == claude)
             .unwrap();
-        let event = s.attention.notifications.remove(index);
+        let mut event = s.attention.notifications.remove(index);
+        // A GitHub-backed wait carries a PR, but a phone alert opens the wait
+        // itself in the original terminal.
+        event.pr = Some("sample/alpha#1".into());
         crate::notifications::queue_activation(s, tx, claude.to_owned());
         crate::notifications::poll_activation(s, tx);
+        navigation::sync_workspace(s, tx);
         s.attention.notifications.insert(index, event);
     });
     ensure!(
-        rt.state.notification_activation.is_some() && !rt.state.show_notifications,
-        "A native alert should wait for its notification to arrive from HQ"
+        rt.state.notification_activation.is_some()
+            && !rt.state.show_notifications
+            && !rt.state.epic.open,
+        "A native alert should hold the saved workspace while its event arrives from HQ"
     );
     rt.update(|s, tx| {
         s.launch.open = true;
+        s.notification_activation.as_mut().unwrap().1 = std::time::Instant::now();
         crate::notifications::poll_activation(s, tx);
     });
     ensure!(
         rt.state.notification_activation.is_some() && rt.state.launch.open,
-        "A queued native alert should preserve the open launcher"
+        "A queued native alert should survive its deadline while the launcher is open"
     );
-    rt.update(|s, _| s.launch.open = false);
+    rt.update(|s, tx| {
+        s.launch.open = false;
+        crate::notifications::poll_activation(s, tx);
+    });
     wait(rt, |s| {
         s.notification_activation.is_none()
             && !s.epic.open
+            && !s.review.open
             && !s.show_notifications
             && s.snapshot.selected.as_ref() == Some(&expected)
     })
     .context("The queued native alert did not select Claude's terminal when HQ caught up")?;
+    ensure!(
+        rt.find(&format!("wait-card/{claude}")).is_some(),
+        "The native alert should reveal the exact wait in Activity"
+    );
     rt.update(|s, tx| {
         s.notification_activation = Some(("missing-alert".into(), std::time::Instant::now()));
         crate::notifications::poll_activation(s, tx);

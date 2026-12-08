@@ -252,6 +252,10 @@ pub(super) fn reveal(s: &mut State, tx: &mut Tx, id: &str) {
     focus_row(tx, &card_key(id));
 }
 
+pub(super) fn reveal_wait(tx: &mut Tx, id: &str) {
+    focus_row(tx, &wait_key(id));
+}
+
 fn focus_row(tx: &mut Tx, key: &str) {
     tx.focus_when_shown(key, true);
     tx.scroll_into_view_in(OUTER_SCROLL, key);
@@ -289,7 +293,7 @@ fn open_wait(s: &mut State, tx: &mut Tx, id: &str) {
     {
         s.open_terminal(&target, tx);
     }
-    focus_row(tx, &wait_key(id));
+    reveal_wait(tx, id);
 }
 
 fn open(s: &mut State, tx: &mut Tx, id: &str) {

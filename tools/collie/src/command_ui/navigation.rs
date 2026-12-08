@@ -117,6 +117,10 @@ pub(crate) fn sync_workspace(s: &mut State, tx: &mut Tx) -> bool {
     false
 }
 
+pub(crate) fn cancel_workspace_restore(s: &mut State) {
+    s.command.restore_workspace = false;
+}
+
 pub(crate) struct FocusOrigin {
     connection: u64,
     selection: u64,

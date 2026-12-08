@@ -28,6 +28,7 @@ pub(crate) fn system_alert(event: &collie::hq::Notification) -> bool {
 }
 
 pub(crate) fn queue_activation(s: &mut State, tx: &mut Tx, id: String) {
+    crate::command_ui::navigation::cancel_workspace_restore(s);
     let timeout = std::time::Duration::from_secs(15);
     s.notification_activation = Some((id, std::time::Instant::now() + timeout));
     tx.wake_after(timeout);
@@ -44,22 +45,19 @@ pub(crate) fn poll_activation(s: &mut State, tx: &mut Tx) -> bool {
     let blocked = configuring
         || crate::command_ui::workspace_dialog_open(s)
         || crate::review_ui::drafts::open(s);
-    if std::time::Instant::now() >= expires {
-        if blocked {
-            return false;
-        }
-        s.notification_needs_you = false;
-        s.open_notifications(tx);
-        return true;
+    if blocked {
+        s.notification_activation = Some((id, expires));
+        return false;
     }
-    if !blocked
-        && s.attention_loaded
+    if s.attention_loaded
         && s.hq_error.is_none()
         && matches!(s.snapshot.connection, crate::worker::Connection::Online(_))
-        && center::activation_ready(s, &id)
+        && center::open_activation(s, tx, &id)
     {
-        s.notification_needs_you = false;
-        open_toast(s, tx, &id);
+        return true;
+    }
+    if std::time::Instant::now() >= expires {
+        center::show_activation_history(s, tx, &id);
         return true;
     }
     s.notification_activation = Some((id, expires));

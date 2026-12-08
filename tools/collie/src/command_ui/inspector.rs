@@ -883,13 +883,34 @@ pub(crate) fn show_question(s: &mut State, tx: &mut rune::Tx, target: &Target, i
     {
         return false;
     }
+    if !show_terminal_activity(s, tx, target) {
+        return false;
+    }
+    attention::reveal(s, tx, id);
+    true
+}
+
+pub(crate) fn show_ready_wait(s: &mut State, tx: &mut rune::Tx, target: &Target, id: &str) -> bool {
+    if !s
+        .attention
+        .waits
+        .iter()
+        .any(|wait| wait.id == id && wait.ready && &wait.target == target)
+        || !show_terminal_activity(s, tx, target)
+    {
+        return false;
+    }
+    attention::reveal_wait(tx, id);
+    true
+}
+
+fn show_terminal_activity(s: &mut State, tx: &mut rune::Tx, target: &Target) -> bool {
     s.show_task(target, tx);
     if s.snapshot.selected.as_ref() != Some(target) {
         return false;
     }
     super::pane_sizes::show(s, super::pane_sizes::Pane::Inspector);
     s.command.inspector.panel = Panel::Activity;
-    attention::reveal(s, tx, id);
     true
 }
 

@@ -118,6 +118,7 @@ fn start(
         s.command.last_target()
     } else {
         crate::command_ui::CommandView::forget_connection_target(s);
+        s.notification_activation = None;
         if s.android.profile.is_some() {
             s.reset_review_connection();
             s.epic = Default::default();

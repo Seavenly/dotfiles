@@ -71,7 +71,9 @@ Browser without HQ, choose **Open local HTML** in the command palette, then
 **Open example**. You can also open or share a local HTML file to **Collie**
 from Android Files, even before configuring a Rex connection.
 Enable **Phone alerts** in the attention menu to receive system notifications
-for agent requests and ready waits. With system notifications allowed, Collie
+for agent requests and ready waits. Tap an alert to go to its task in
+Activity. Collie waits for Rex and HQ to reconnect and for open dialogs to
+close before following the alert. With system notifications allowed, Collie
 keeps its HQ connection available after you leave the app and shows an ongoing
 notification for that connection. Turn off **Phone alerts** or remove Collie
 from Android Recents to stop the background connection.
