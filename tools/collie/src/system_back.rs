@@ -10,8 +10,12 @@ pub(crate) fn dispatching(active: bool) {
     DISPATCHING.set(active);
 }
 
+pub(crate) fn in_progress() -> bool {
+    DISPATCHING.get()
+}
+
 pub(crate) fn is_back(event: &KeyEvent) -> bool {
-    event.key == Key::Escape && event.mods == Default::default() && DISPATCHING.get()
+    event.key == Key::Escape && event.mods == Default::default() && in_progress()
 }
 
 pub(crate) fn navigate(s: &mut crate::State, event: &KeyEvent, tx: &mut rune::Tx) -> bool {

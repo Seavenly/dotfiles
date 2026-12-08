@@ -1384,6 +1384,17 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                 ensure!(text_present(rt, TEXT), "Reopening the same patch question lost its unfinished text");
                 ensure!(super::drafts::count(&rt.state) == 0, "Recovery promoted the text to a saved draft");
                 screenshot(rt, &dir.join("restored-phone-uncaptured-question.png"))?;
+                crate::system_back::dispatching(true);
+                rt.key(Key::Escape.into());
+                step(rt);
+                crate::system_back::dispatching(false);
+                ensure!(
+                    rt.find("review-draft-input").is_none() && highlighted(&rt.state, 50),
+                    "Android Back should return to the same highlighted patch line"
+                );
+                open_editor(rt)?;
+                ensure!(text_present(rt, TEXT), "Android Back discarded the unfinished question");
+                println!("PASS Android Back returns to the highlighted line and keeps unfinished text");
                 tap(rt, "review-draft-cancel")?;
                 rt.update(|s, _| s.command.close_settings());
             } else if mode == "draft-workspace-discarded" {

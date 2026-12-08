@@ -1107,7 +1107,11 @@ fn close(s: &mut State, tx: &mut Tx) {
     if list_view::back_from_actions(s, tx) {
         return;
     }
-    if let Some(Panel { page: Page::Editor(editor), .. }) = &s.review.draft_panel
+    if crate::system_back::in_progress() {
+        if !remember_editor_buffer(s) {
+            return;
+        }
+    } else if let Some(Panel { page: Page::Editor(editor), .. }) = &s.review.draft_panel
         && !CommandView::write_review_editor_buffer(s, editor.anchor.clone(), None)
     {
         set_editor_error(s, SAVE_UNAVAILABLE);
@@ -1234,9 +1238,9 @@ fn set_editor_error(s: &mut State, error: &'static str) {
     }
 }
 
-fn remember_editor_buffer(s: &mut State) {
+fn remember_editor_buffer(s: &mut State) -> bool {
     let Some(Panel { page: Page::Editor(editor), .. }) = &s.review.draft_panel else {
-        return;
+        return true;
     };
     let anchor = editor.anchor.clone();
     let buffer = editor.has_edits(s.command.review_drafts()).then(|| EditorBuffer {
@@ -1246,7 +1250,9 @@ fn remember_editor_buffer(s: &mut State) {
     });
     if !CommandView::write_review_editor_buffer(s, anchor, buffer) {
         set_editor_error(s, SAVE_UNAVAILABLE);
+        return false;
     }
+    true
 }
 
 fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
