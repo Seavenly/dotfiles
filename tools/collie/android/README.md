@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.148 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.149 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`b51f53e235c816865e552b57f54a2b1f3ddba19e835794a6e1f94ae0eb6247f5`.
+`ea016af841ec2cb2cac4ff40180385c47de3732b2f56a31e69f14bbda6f1ffd2`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -587,6 +587,12 @@ when its file and hunk headers would use the visible space. The fixture
 checked an actual code line above the keyboard after choosing a file.
 Saved notes keep their original source in the editor header while the
 field and save controls stay visible.
+
+Version 0.2.149 puts copy confirmations in the compact app header and
+makes the viewed count a full-size Next unviewed target. A 320-point
+report-linked patch keeps code visible and uses its selected file path
+to open the linked files. The fixture checked Files, Linked, Hunks, and
+Android Back while the keyboard left 180 points.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
