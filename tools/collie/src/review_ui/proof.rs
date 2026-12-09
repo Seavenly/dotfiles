@@ -15294,6 +15294,27 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 && rt.state.review_agent_route().is_some_and(|route| route.target == claude.target)
         );
         screenshot(rt, &dir.join("review-unfolded-landscape-keyboard.png"))?;
+        rt.set_viewport((390.0, 800.0), 1.0);
+        rt.set_keyboard_inset(0.0);
+        wait(rt, |s| s.review.agent_size.is_some_and(|(_, rows)| rows > 4))
+            .context("A usable grid in the tall linked terminal")?;
+        let visible_size = rt.state.review.agent_size.context("Visible linked terminal grid")?;
+        rt.set_keyboard_inset(710.0);
+        step(rt);
+        let ([_, _, _, hidden_height], _) = rt.presented("review-agent-grid-viewport")
+            .context("Obscured linked terminal grid")?;
+        ensure!(
+            hidden_height < crate::terminal::CELL_H,
+            "The fixture must obscure the linked terminal, but it has {hidden_height} points"
+        );
+        ensure!(
+            rt.state.review.agent_size == Some(visible_size),
+            "Obscuring the linked terminal changed its usable grid from {visible_size:?} to {:?}",
+            rt.state.review.agent_size
+        );
+        rt.set_viewport((840.0, 360.0), 1.0);
+        rt.set_keyboard_inset(180.0);
+        step(rt);
         tap(rt, "compact-terminal-keys")?;
         tap(rt, "compact-review-queue")?;
         crate::proof::visible_controls(rt, &["review-queue-heading"])?;
