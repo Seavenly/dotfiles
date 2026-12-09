@@ -46,6 +46,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
     let secondary_height = if touch { 44.0 } else { 28.0 };
     let primary_height = if touch { 44.0 } else { 30.0 };
     let mut body = col()
+        .key("terminal-close-body")
         .w_full()
         .min_h(0.0)
         .shrink()
@@ -56,20 +57,22 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
         })
         .child(
             text(&title)
+                .key("terminal-close-title")
                 .font(font(16.0, 650.0))
                 .color(color(theme::TEXT))
                 .wrap(),
         )
-        .children(explanation.map(|message| label(message).wrap()))
+        .children(explanation.map(|message| label(message).key("terminal-close-summary").wrap()))
         .children(
             (current && confirm.assess)
                 .then(|| command_ui::worktrees::close_checkout(s, &target))
-                .flatten(),
+                .flatten()
+                .map(|checkout| checkout.key("terminal-close-checkout")),
         );
     if assessable && s.hq_worker.is_some() {
         let expected = target.clone();
         body = body.child(
-            row().child(
+            row().key("terminal-close-cleanup-link").child(
                 chrome_button(
                     "open-task-cleanup",
                     "Close task and clean up…",
@@ -103,7 +106,9 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
         )
     });
     let footer_check = if touch {
-        body = body.children(check_checkout.map(|button| row().child(button)));
+        body = body.children(check_checkout.map(|button| {
+            row().key("terminal-close-checkout-link").child(button)
+        }));
         None
     } else {
         check_checkout

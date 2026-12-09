@@ -577,20 +577,29 @@ fn toggle(dialog: &mut Dialog, index: usize) {
     }
 }
 
+fn decide_step(dialog: &mut Dialog, index: usize, include: bool, tx: &mut Tx) {
+    if dialog.armed != Some(index) {
+        return;
+    }
+    dialog.armed = None;
+    if include {
+        dialog.selected[index] = true;
+    }
+    tx.focus_when_shown(format!("cleanup-step/{index}"), tx.by_keys());
+    tx.instant();
+}
+
 fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(dialog) = &mut s.task_cleanup else {
         return false;
     };
-    if let Some(armed) = dialog.armed.take() {
+    if let Some(armed) = dialog.armed {
         let mut mods = event.mods;
         mods.shift = false;
-        if mods == Default::default()
+        let include = mods == Default::default()
             && matches!(&event.key, Key::Text(value) if value.eq_ignore_ascii_case("y"))
-            && !tx.key_repeat()
-        {
-            dialog.selected[armed] = true;
-        }
-        tx.instant();
+            && !tx.key_repeat();
+        decide_step(dialog, armed, include, tx);
         return true;
     }
     if event.mods != Default::default() {
@@ -832,7 +841,7 @@ fn step_row(dialog: &Dialog, step: &Step, index: usize, online: bool) -> El {
     element
 }
 
-pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
+pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<El> {
     let dialog = s.task_cleanup.as_ref()?;
     let history = matches!(dialog.phase, Phase::History(_));
     let archived = dialog.address.archived_at.is_some();
@@ -845,6 +854,9 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
     };
     let busy = dialog.phase.busy();
     let finished = matches!(dialog.phase, Phase::Finished(_) | Phase::History(_));
+    let touch_decision = if touch { dialog.armed } else { None };
+    let secondary_height = if touch { 44.0 } else { 28.0 };
+    let primary_height = if touch { 44.0 } else { 30.0 };
     let mut heading = col().w_full().gap(5.0).padding(15.0).child(
         text(title)
             .font(font(17.0, 650.0))
@@ -907,6 +919,9 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
         Phase::Finished(None) => Some("Done. See the kept worktree folders above."),
         Phase::History(Some(_)) => Some("Loading cleanup results…"),
         Phase::History(None) => None,
+        Phase::Review if touch_decision.is_some() => touch_decision
+            .and_then(|index| dialog.plan.as_ref()?.steps.get(index))
+            .map(|step| step.title.as_str()),
         Phase::Review if dialog.armed.is_some() => Some("Press Y to confirm this step."),
         Phase::Review
             if archived
@@ -925,7 +940,8 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
         .w_full()
         .min_w(0.0)
         .gap(8.0)
-        .padding(12.0)
+        .px(12.0)
+        .py(if touch && height < 235.0 { 6.0 } else { 12.0 })
         .items_center()
         .child(
             col()
@@ -939,44 +955,69 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                         .as_ref()
                         .map(|error| label(error).color(color(theme::WORKING)).wrap()),
                 ),
-        )
-        .children((!busy || dialog.error.is_some()).then(|| {
-            chrome_button(
-                CANCEL,
-                if finished || busy { "Close" } else { "Cancel" },
-                false,
-                restore_focus,
+        );
+    let actions = if let Some(index) = touch_decision {
+        let decide = |include| {
+            move |s: &mut State, tx: &mut Tx| {
+                if let Some(dialog) = &mut s.task_cleanup {
+                    decide_step(dialog, index, include, tx);
+                }
+            }
+        };
+        actions
+            .child(
+                chrome_button("cleanup-step-keep", "Keep as is", false, decide(false))
+                    .h(secondary_height)
+                    .shortcut_hint("Escape"),
             )
-            .press_on_return()
-        }))
-        .children(can_recheck(s, dialog).then(|| {
-            primary_button(
-                "cleanup-recheck-history",
-                "Recheck remaining work",
-                recheck_history,
+            .child(
+                primary_button("cleanup-step-include", "Include step", decide(true))
+                    .h(primary_height)
+                    .shortcut_hint("Y"),
             )
-        }))
-        .children(
-            (matches!(dialog.phase, Phase::Review)
-                && dialog.error.is_some()
-                && s.hq_worker.is_some()
-                && current_target(s, dialog))
-            .then(|| primary_button("cleanup-refresh", "Check again", refresh)),
-        )
-        .children((!finished && !busy && dialog.error.is_none()).then(|| {
-            with_availability(
-                danger_button(
-                    "cleanup-confirm",
-                    if archived {
-                        "Run cleanup"
-                    } else {
-                        "Close task"
-                    },
-                    start,
-                ),
-                dialog.can_confirm(),
+    } else {
+        actions
+            .children((!busy || dialog.error.is_some()).then(|| {
+                chrome_button(
+                    CANCEL,
+                    if finished || busy { "Close" } else { "Cancel" },
+                    false,
+                    restore_focus,
+                )
+                .h(secondary_height)
+                .press_on_return()
+            }))
+            .children(can_recheck(s, dialog).then(|| {
+                primary_button(
+                    "cleanup-recheck-history",
+                    "Recheck remaining work",
+                    recheck_history,
+                )
+                .h(primary_height)
+            }))
+            .children(
+                (matches!(dialog.phase, Phase::Review)
+                    && dialog.error.is_some()
+                    && s.hq_worker.is_some()
+                    && current_target(s, dialog))
+                .then(|| primary_button("cleanup-refresh", "Check again", refresh).h(primary_height)),
             )
-        }));
+            .children((!finished && !busy && dialog.error.is_none()).then(|| {
+                with_availability(
+                    danger_button(
+                        "cleanup-confirm",
+                        if archived {
+                            "Run cleanup"
+                        } else {
+                            "Close task"
+                        },
+                        start,
+                    )
+                    .h(primary_height),
+                    dialog.can_confirm(),
+                )
+            }))
+    };
     Some(
         form_overlay("cleanup-overlay", bounds)
             .child(

@@ -143,15 +143,16 @@ fn caption(count: usize) -> String {
     }
 }
 
-pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
+pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<El> {
     let dialog = s.archive_retention.as_ref()?;
     let busy = dialog.pending.is_some();
     let hidden = dialog.hidden;
     let count = dialog.entries.len();
     let title = "Hide older conversations";
+    let short = touch && height < 235.0;
     let heading = col()
         .w_full()
-        .padding(15.0)
+        .padding(if short { 10.0 } else { 15.0 })
         .gap(5.0)
         .child(
             text(title)
@@ -221,7 +222,8 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
         .w_full()
         .min_w(0.0)
         .gap(8.0)
-        .padding(12.0)
+        .px(12.0)
+        .py(if short { 6.0 } else { 12.0 })
         .items_center()
         .child(
             col().grow(1.0).min_w(0.0).children(
@@ -238,6 +240,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                 false,
                 close,
             )
+            .h(if touch { 44.0 } else { 28.0 })
             .press_on_return(),
             !busy,
         ))
@@ -251,7 +254,8 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                         format!("Hide {count}")
                     },
                     hide,
-                ),
+                )
+                .h(if touch { 44.0 } else { 30.0 }),
                 !busy && s.hq_worker.is_some(),
             )
         }));

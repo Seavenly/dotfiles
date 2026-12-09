@@ -330,6 +330,48 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
                 && node.visible[3] > 0.0
         })
     };
+    let index = *confirmations.first().context("Fixture needs a worktree step to confirm")?;
+    let row = format!("cleanup-step/{index}");
+    let full = rt.window_viewport();
+    let pane = fold_in_landscape(rt);
+    let touch = |rt: &mut Runtime<State>, id: u64, key: &str| -> Result<()> {
+        let (x, y) = rt.find(key).with_context(|| format!("Touch control {key}"))?;
+        rt.touch(id, rune::TouchPhase::Started, x, y, 0.0);
+        rt.touch(id, rune::TouchPhase::Ended, x, y, 0.05);
+        step(rt);
+        Ok(())
+    };
+    rt.update(|_, tx| tx.scroll_into_view_in("cleanup-steps", &row));
+    step(rt);
+    touch(rt, 201, &row)?;
+    let decisions = ["cleanup-step-keep", "cleanup-step-include"];
+    controls_fit_rect(rt, &decisions, pane)?;
+    for key in decisions {
+        let (bounds, _) = rt.presented(key).with_context(|| format!("Step decision {key}"))?;
+        ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0, "{key} needs a full touch target: {bounds:?}");
+    }
+    screenshot(rt, &dir.join("cleanup-confirm-step-touch.png"))?;
+    touch(rt, 202, "cleanup-step-keep")?;
+    ensure!(rt.find("cleanup-step-include").is_none() && !has_label(rt, "Confirmed"));
+    touch(rt, 203, &row)?;
+    crate::system_back::dispatching(true);
+    rt.key(Key::Escape.into());
+    crate::system_back::dispatching(false);
+    step(rt);
+    ensure!(rt.find("cleanup-step-include").is_none() && !has_label(rt, "Confirmed"));
+    touch(rt, 204, &row)?;
+    touch(rt, 205, "cleanup-step-include")?;
+    ensure!(
+        has_label(rt, "Confirmed")
+            && crate::task_cleanup_ui::review_ready(&rt.state)
+            && ui::terminal_for(&rt.state, &target).is_some()
+            && ui::terminal_for(&rt.state, &other).is_some(),
+        "Touch inclusion should confirm only the selected worktree step"
+    );
+    touch(rt, 206, &row)?;
+    rt.set_display_features([]);
+    rt.set_viewport(full, 1.0);
+    step(rt);
     for index in confirmations {
         let row = format!("cleanup-step/{index}");
         rt.update(|_, tx| tx.scroll_into_view_in("cleanup-steps", &row));
@@ -459,7 +501,20 @@ pub(super) fn retention(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> R
         &[controls[1], "archive-retention-close", "archive-retention-confirm"],
         pane,
     )?;
+    for key in ["archive-retention-close", "archive-retention-confirm"] {
+        let (bounds, _) = rt.presented(key).with_context(|| format!("Archive action {key}"))?;
+        ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0, "{key} needs a full touch target: {bounds:?}");
+    }
     screenshot(rt, &dir.join("archive-older-fold-landscape.png"))?;
+    rt.set_keyboard_inset(120.0 * rt.zoom());
+    step(rt);
+    controls_fit_rect(
+        rt,
+        &[controls[1], "archive-retention-close", "archive-retention-confirm"],
+        [pane[0], pane[1], pane[2], 180.0],
+    )?;
+    screenshot(rt, &dir.join("archive-older-fold-keyboard.png"))?;
+    rt.set_keyboard_inset(0.0);
     rt.set_display_features([]);
     rt.set_viewport((510.0, 430.0), 1.0);
     for _ in 0..4 {

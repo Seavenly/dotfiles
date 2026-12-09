@@ -1055,8 +1055,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::command_ui::shortcuts::view(s, content_bounds))
         .children(terminal_close::dialog(s, content_bounds, touch_controls))
         .children(crate::connection_ui::dialog(s, content_bounds))
-        .children(crate::task_cleanup_ui::view(s, content_bounds))
-        .children(crate::archive_retention_ui::view(s, content_bounds));
+        .children(crate::task_cleanup_ui::view(s, content_bounds, touch_controls))
+        .children(crate::archive_retention_ui::view(s, content_bounds, touch_controls));
     #[cfg(collie_webview)]
     let view = view.children(crate::local_html::cover_watch(s));
     #[cfg(target_os = "android")]
