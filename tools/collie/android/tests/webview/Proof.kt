@@ -354,6 +354,38 @@ private fun verifyPublishedReadingPosition() {
     check(events.any { it.contains("reading={offset=740, width=580") }) {
         "The reflowed report did not publish its updated offset"
     }
+    val width = WebView::class.java.getMethod("setWidth", java.lang.Integer.TYPE)
+    val reloads = WebView::class.java.getMethod("getReloads")
+    val beforeReturn = reloads.invoke(page)
+    width.invoke(page, 420)
+    scroll.invoke(page, 24)
+    field("shown").set(browser, false)
+    val resumeParked = type.getDeclaredMethod("restoreCurrentReading", JSONObject::class.java)
+        .apply { isAccessible = true }
+    resumeParked.invoke(browser, reading)
+    check(offset.invoke(page) == 24) {
+        "Returning from Review restored the old offset before the parked report was laid out"
+    }
+    field("layout").set(browser, intArrayOf(0, 0, 580, 500))
+    field("shown").set(browser, true)
+    val restoreAfterLayout = type.getDeclaredMethod("restoreAfterLayout", WebView::class.java)
+        .apply { isAccessible = true }
+    restoreAfterLayout.invoke(browser, page)
+    check(offset.invoke(page) == 24) {
+        "Returning from Review restored the offset before the new width was measured"
+    }
+    width.invoke(page, 580)
+    events.clear()
+    restoreAfterLayout.invoke(browser, page)
+    check(events.any(::hasReading)) { "The parked report lost the saved point when it was shown again" }
+    scroll.invoke(page, 744)
+    WebView::class.java.getMethod("completeScript", String::class.java).invoke(page, "true")
+    check(events.any { it.contains("reading={offset=744, width=580") }) {
+        "Back from Review did not restore and publish the report at its measured width"
+    }
+    check(reloads.invoke(page) == beforeReturn) {
+        "The parked report should restore without a second navigation"
+    }
     println("PASS published reading position handles stopping, retries, revisions, and reflow")
 }
 

@@ -1035,10 +1035,15 @@ pub(super) fn back_to_patch_source(s: &mut State, tx: &mut Tx) -> bool {
         }
     };
     if opened
-        && (needs_navigation || reading.is_some())
         && let Some(current) = s.html.task_binding().filter(|current| current.id == binding.id).cloned()
     {
-        revisit_report_location(s, &current, page, section, reading);
+        if needs_navigation || reading.is_some() {
+            revisit_report_location(s, &current, page, section, reading);
+        }
+        #[cfg(target_os = "android")]
+        if parked && !needs_navigation && let Some(reading) = return_to.reading.as_ref() {
+            native::restore_current_reading(reading);
+        }
     }
     opened
 }

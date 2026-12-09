@@ -152,6 +152,7 @@ internal class CollieWebView(
             "focus" -> web?.requestFocus()
             "overview" -> anchor?.let(::loadPage)
             "visit" -> visit(command.getString("path"), command.optJSONObject("reading"))
+            "restoreReading" -> restoreCurrentReading(command.optJSONObject("reading"))
             "find" -> find(command.optString("query"), command.optBoolean("backwards"))
             "cancelFind" -> clearFind()
             "script" -> reportCommand(command)
@@ -421,6 +422,7 @@ internal class CollieWebView(
                 handler.postDelayed(announceReading, READING_SETTLE_MS)
             }
         }
+        view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> restoreAfterLayout(view) }
         view.onFocusChangeListener = View.OnFocusChangeListener { _, focused ->
             focusSelection = null
             val revision = ++selectionFocus
@@ -624,14 +626,7 @@ internal class CollieWebView(
         val current = scope ?: return
         if (!current.allows(target)) return
         val address = target.toString()
-        readingToRestore = reading?.takeIf { current.publishedReport }?.let {
-            val revision = it.optString("revision")
-            val offset = it.optInt("offset", -1)
-            val width = it.optInt("width", 0)
-            if (revision.isNotEmpty() && offset >= 0 && width > 0) {
-                Reading(address, revision, offset, width, it.optJSONObject("point"))
-            } else null
-        }
+        readingToRestore = readBookmark(address, reading)
         if (readingToRestore != null && currentPageAddress() == address) {
             if (status == "ready") {
                 web?.let { restoreReading(it, address) }
@@ -646,9 +641,36 @@ internal class CollieWebView(
         loadPage(target)
     }
 
+    private fun readBookmark(address: String, saved: JSONObject?): Reading? {
+        if (scope?.publishedReport != true || saved == null) return null
+        val revision = saved.optString("revision")
+        val offset = saved.optInt("offset", -1)
+        val width = saved.optInt("width", 0)
+        return if (revision.isNotEmpty() && offset >= 0 && width > 0) {
+            Reading(address, revision, offset, width, saved.optJSONObject("point"))
+        } else null
+    }
+
+    private fun restoreCurrentReading(saved: JSONObject?) {
+        val view = web?.takeIf { status == "ready" } ?: return
+        val address = currentPageAddress() ?: return
+        readingToRestore = readBookmark(address, saved) ?: return
+        restoreAfterLayout(view)
+    }
+
+    private fun restoreAfterLayout(view: WebView) {
+        val address = readingToRestore?.address?.takeIf { it == currentPageAddress() } ?: return
+        if (view !== web) return
+        restoreReading(view, address)
+        eventPage(address)
+    }
+
     private fun restoreReading(view: WebView, address: String) {
         val reading = readingToRestore?.takeIf { it.address == address && status == "ready" } ?: return
-        if (restoringReading === reading) return
+        // A parked page still has its old dimensions until the new workspace is measured.
+        if (restoringReading === reading || !shown || view.width <= 0 ||
+            (layout[2] > 0 && view.width != layout[2])
+        ) return
         val document = address.substringBefore('#')
         if (scope?.publishedReport == true && revisions[document] == reading.revision) {
             if (view.width == reading.width) {
@@ -743,6 +765,7 @@ internal class CollieWebView(
         web?.layoutParams = frame()
         shown = layout[2] > 0 && layout[3] > 0
         updateVisibility()
+        web?.let(::restoreAfterLayout)
     }
 
     private fun frame() = FrameLayout.LayoutParams(layout[2], layout[3]).apply {

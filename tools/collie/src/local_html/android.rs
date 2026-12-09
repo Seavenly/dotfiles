@@ -379,6 +379,9 @@ pub(super) fn visit_report_page(path: &str) -> bool {
 pub(super) fn visit_report_reading(path: &str, reading: &ReportReadingPosition) -> bool {
     send(json!({ "op": "visit", "path": path, "reading": reading }))
 }
+pub(super) fn restore_current_reading(reading: &ReportReadingPosition) {
+    send(json!({ "op": "restoreReading", "reading": reading }));
+}
 pub(super) fn show_overview() {
     action("overview");
 }
