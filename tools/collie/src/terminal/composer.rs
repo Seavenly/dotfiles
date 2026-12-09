@@ -16,6 +16,8 @@ pub(crate) struct Submission {
     receipt: oneshot::Receiver<bool>,
 }
 
+pub(crate) const RETRY_HELP: &str = "Send unconfirmed. Draft kept. Check the terminal before retrying.";
+
 pub(crate) fn drafts_mut(s: &mut State, review: bool) -> &mut HashMap<Target, TextEdit> {
     if review {
         &mut s.compact_review_drafts
@@ -43,6 +45,7 @@ pub(crate) fn submit(s: &mut State, review: bool, target: &Target, tx: &mut Tx) 
     }
     let (reply, receipt) = oneshot::channel();
     if super::compact_input(s, review, tx, TerminalInput::Submit(text.clone(), reply)) {
+        CommandView::mark_terminal_draft_unconfirmed(s, review, target);
         s.compact_submissions.push(Submission {
             review,
             target: target.clone(),
@@ -69,9 +72,19 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 changed = true;
             }
             Ok(false) | Err(oneshot::error::TryRecvError::Closed) => {
-                let notice = "Send unconfirmed. Draft kept. Check the terminal before retrying.";
-                navigation::set_feedback(s, notice.into(), tx);
-                tx.announce(notice, rune::LiveRegion::Polite);
+                let active = match (submission.review, navigation::Layout::shown(s)) {
+                    (true, navigation::Layout::Review) => {
+                        s.review_agent_route().map(|route| &route.target)
+                    }
+                    (false, navigation::Layout::Command | navigation::Layout::Today) => {
+                        s.snapshot.selected.as_ref()
+                    }
+                    _ => None,
+                };
+                if active == Some(&submission.target) {
+                    navigation::set_feedback(s, "Send unconfirmed. Check the terminal.".into(), tx);
+                    tx.announce(RETRY_HELP, rune::LiveRegion::Polite);
+                }
                 changed = true;
             }
         }

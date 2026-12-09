@@ -495,14 +495,7 @@ impl CommandView {
         let text = drafts.get(target).map_or("", |edit| edit.text.as_str());
         let saved = s
             .command
-            .preferences
-            .terminal_drafts
-            .get(&scope)
-            .and_then(|entries| {
-                entries
-                    .iter()
-                    .find(|entry| entry.target == *target && entry.review == review)
-            })
+            .saved_terminal_draft(review, target)
             .map_or("", |entry| entry.text.as_str());
         if text == saved {
             return;
@@ -511,8 +504,44 @@ impl CommandView {
             target: target.clone(),
             review,
             text: text.to_owned(),
+            send_unconfirmed: false,
         };
         Self::change(s, move |prefs| prefs.set_terminal_draft(&scope, &draft));
+    }
+
+    pub(crate) fn mark_terminal_draft_unconfirmed(s: &mut State, review: bool, target: &Target) {
+        Self::save_terminal_draft(s, review, target);
+        let Some(scope) = s.command.connection_scope.clone() else {
+            return;
+        };
+        let Some(draft) = s
+            .command
+            .saved_terminal_draft(review, target)
+            .filter(|draft| !draft.send_unconfirmed)
+            .cloned()
+        else {
+            return;
+        };
+        Self::change(s, move |prefs| {
+            prefs.mark_terminal_send_unconfirmed(&scope, &draft)
+        });
+    }
+
+    pub(crate) fn terminal_draft_unconfirmed(&self, review: bool, target: &Target) -> bool {
+        self.saved_terminal_draft(review, target)
+            .is_some_and(|draft| draft.send_unconfirmed)
+    }
+
+    fn saved_terminal_draft(
+        &self,
+        review: bool,
+        target: &Target,
+    ) -> Option<&preferences::TerminalDraft> {
+        self.preferences
+            .terminal_drafts
+            .get(self.connection_scope.as_deref()?)?
+            .iter()
+            .find(|draft| draft.review == review && &draft.target == target)
     }
 
     pub(crate) fn write_review_draft(

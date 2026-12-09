@@ -426,6 +426,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         return prove_empty_workspace(&mut rt, dir);
     }
     if let Ok(mode) = std::env::var("COLLIE_CATALOG_PROOF") {
+        if matches!(mode.as_str(), "composer-ack" | "composer-reopen") {
+            return prove_phone_composer_receipts(&mut rt, dir, mode == "composer-reopen");
+        }
         if mode == "mutation" {
             return prove_control_recovery(&mut rt, dir);
         }
@@ -3078,6 +3081,92 @@ fn catalog_terminal(rt: &mut Runtime<State>) -> Result<collie::backend::Target> 
         .selected
         .clone()
         .context("Selected fixture terminal")
+}
+
+fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: bool) -> Result<()> {
+    let root = PathBuf::from(std::env::var("COLLIE_CATALOG_ROOT")?);
+    wait(rt, |s| s.snapshot.catalog_loaded && s.snapshot.sessions.len() == 2)?;
+    let mut remembered = None;
+    rt.update(|s, tx| {
+        remembered = crate::command_ui::CommandView::restore_connection_state(
+            s, "phone-composer-fixture".into(), reopened,
+        );
+        if let Some(target) = &remembered {
+            s.open_terminal(target, tx);
+        }
+    });
+    if let Some(target) = &remembered {
+        wait_through_reconnect(rt, |s| {
+            s.snapshot.frame.as_ref().is_some_and(|frame| &frame.target == target)
+        }).context("Restore the fixture's saved terminal")?;
+    }
+    let target = catalog_terminal(rt)?;
+    rt.set_viewport((390.0, 760.0), 1.0);
+    step(rt);
+    ensure!(rt.state.snapshot.selected.as_ref() == Some(&target));
+    let unconfirmed = "PHONE_SEND_UNCONFIRMED";
+    let shows_retry = |rt: &Runtime<State>| {
+        accessibility_node(&rt.accessibility_json(), "compact-terminal-send")
+            .and_then(|node| node["name"].as_str())
+            .is_some_and(|name| name.contains("Retry"))
+    };
+    if reopened {
+        ensure!(active_composer_text(&rt.state) == unconfirmed && shows_retry(rt),
+            "The restored composer should identify the exact unconfirmed send");
+        tap(rt, "compact-terminal-input")?;
+        rt.ime(rune::Ime::Commit(" edited".into()));
+        step(rt);
+        ensure!(active_composer_text(&rt.state) != unconfirmed && !shows_retry(rt),
+            "Editing the restored draft should identify it as a new send");
+        return Ok(());
+    }
+    let send = |rt: &mut Runtime<State>, draft: &str| -> Result<()> {
+        tap(rt, "compact-terminal-input")?;
+        rt.ime(rune::Ime::Commit(draft.into()));
+        step(rt);
+        ensure!(active_composer_text(&rt.state) == draft);
+        tap(rt, "compact-terminal-send")
+    };
+    std::fs::write(root.join("catalog-fault"), "composer-ack")?;
+    let first = "PHONE_SEND_FIRST";
+    send(rt, first)?;
+    wait(rt, |_| root.join("composer-sent-reply-held").is_file())?;
+    ensure!(active_composer_text(&rt.state) == first);
+    tap(rt, "compact-terminal-send")?;
+    std::fs::write(root.join("composer-sent-reply-release"), b"release")?;
+    wait(rt, |s| active_composer_text(s).is_empty())?;
+    send(rt, unconfirmed)?;
+    wait_through_reconnect(rt, |s| {
+        root.join("composer-reply-dropped").is_file()
+            && !crate::terminal::composer::sending(s, false, &target)
+            && s.snapshot.selected.as_ref() == Some(&target)
+    })?;
+    ensure!(active_composer_text(&rt.state) == unconfirmed);
+    ensure!(shows_retry(rt), "The phone retained the text but did not identify an unconfirmed send");
+    screenshot(rt, &dir.join("phone-composer-unconfirmed.png"))?;
+    wait_through_reconnect(rt, |s| s.snapshot.sessions.len() == 2)
+        .context("Rex should list both terminals after it drops the composer receipt")?;
+    let other = rt.state.snapshot.sessions.iter()
+        .flat_map(|space| &space.blocks)
+        .find(|block| block.terminal() && block.block_id != target.block)
+        .context("Other terminal in the receipt fixture")?
+        .block_id.clone();
+    tap(rt, "mobile-sessions")?;
+    tap(rt, &format!("block/{other}"))?;
+    wait_through_reconnect(rt, |s| {
+        s.snapshot.selected.as_ref().is_some_and(|target| target.block == other)
+    }).context("Switch to the other terminal after Rex drops the receipt")?;
+    ensure!(active_composer_text(&rt.state).is_empty() && !shows_retry(rt),
+        "An unconfirmed send should stay in its own terminal");
+    tap(rt, "mobile-sessions")?;
+    tap(rt, &format!("block/{}", target.block))?;
+    wait_through_reconnect(rt, |s| {
+        s.snapshot.frame.as_ref().is_some_and(|frame| frame.target == target)
+    })
+        .context("Return to the terminal with the unconfirmed draft")?;
+    ensure!(active_composer_text(&rt.state) == unconfirmed && shows_retry(rt));
+    println!("PASS the phone waits for both Rex receipts and retains uncertain sends for review");
+    Ok(())
 }
 
 fn echo_during_layout_reply(

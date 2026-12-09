@@ -1802,6 +1802,28 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
     };
     let ready = question_ready(s);
     let sending = !ready && terminal::composer::sending(s, review, target);
+    let retry = !ready && !sending && s.command.terminal_draft_unconfirmed(review, target);
+    let send_title = if ready {
+        "Send question"
+    } else if sending {
+        "Sending…"
+    } else if retry {
+        "Retry"
+    } else {
+        "Send"
+    };
+    let send = button("compact-terminal-send", send_title, submit.clone())
+        // Let Rune finish an active composition on focus loss before submitting.
+        .preserve_focus_on_press(ready || !draft.is_composing())
+        .press_on_return()
+        .disabled(sending)
+        .h(44.0);
+    let send = if retry {
+        send.label("Retry unconfirmed send")
+            .help(terminal::composer::RETRY_HELP)
+    } else {
+        send
+    };
     let entry = if ready {
         label("Question ready in terminal")
             .key("compact-question-ready")
@@ -1838,18 +1860,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
             .expanded(s.compact_terminal_keys != TerminalKeys::Closed)
             .h(44.0),
         )
-        .child(
-            button(
-                "compact-terminal-send",
-                if ready { "Send question" } else if sending { "Sending…" } else { "Send" },
-                submit,
-            )
-            // Let Rune finish an active composition on focus loss before submitting.
-            .preserve_focus_on_press(ready || !draft.is_composing())
-            .press_on_return()
-            .disabled(sending)
-            .h(44.0),
-        );
+        .child(send);
     let keys = (s.compact_terminal_keys != TerminalKeys::Closed).then(|| {
         let plain = Mods::default();
         let shifted = Mods {

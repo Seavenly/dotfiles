@@ -321,6 +321,8 @@ pub(super) struct TerminalDraft {
     pub target: Target,
     pub review: bool,
     pub text: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub send_unconfirmed: bool,
 }
 
 impl TerminalDraft {
@@ -393,7 +395,7 @@ impl Preferences {
         if !draft.text.is_empty() {
             let entries = self.terminal_drafts.entry(scope.to_owned()).or_default();
             if let Some(entry) = entries.iter_mut().find(|entry| entry.matches(draft)) {
-                entry.text.clone_from(&draft.text);
+                entry.clone_from(draft);
             } else {
                 entries.push(draft.clone());
             }
@@ -402,6 +404,16 @@ impl Preferences {
             if entries.is_empty() {
                 self.terminal_drafts.remove(scope);
             }
+        }
+    }
+
+    pub(super) fn mark_terminal_send_unconfirmed(&mut self, scope: &str, draft: &TerminalDraft) {
+        if let Some(saved) = self.terminal_drafts.get_mut(scope).and_then(|entries| {
+            entries
+                .iter_mut()
+                .find(|entry| entry.matches(draft) && entry.text == draft.text)
+        }) {
+            saved.send_unconfirmed = true;
         }
     }
 
