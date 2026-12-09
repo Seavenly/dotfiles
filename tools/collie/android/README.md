@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.136 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.137 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`509f80ae98bab0cb2a300e9b9fedf977c7e8037b9bc53a3ec43d9db99e0200d1`.
+`ce741cc824c2786dea860188778395e56933c2b286085a08da2369cf698e75d0`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -491,6 +491,13 @@ stays open through a width change. The Android adapter fixture exercised
 successive width changes during restoration and a newer scroll that
 superseded an older position. The report stayed on the same page without
 a reload.
+
+Version 0.2.137 clips compact Review to the usable display area above the
+keyboard. A rendered report-to-patch fixture confirmed that the file picker
+stays reachable and the patch footer clears the keyboard boundary. Command
+now keeps the saved report page, heading, and settled reading point with
+each terminal during the connection, including when another report uses
+the renderer. A bookmark applies only to its original report and terminal.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
