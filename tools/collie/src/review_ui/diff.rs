@@ -197,6 +197,7 @@ fn code_cell(
     let end = line.text.floor_char_boundary(LINE_RENDER_LIMIT);
     let (width, height) = rune::text::measure(&line.text[..end], &[], crate::ui::mono(), None);
     col()
+        .key("diff-code-pan")
         .w(0.0)
         .grow(1.0)
         .min_w(0.0)
@@ -363,6 +364,7 @@ fn split_cell(
         ))
         .child(
             text(sign(line.kind))
+                .key("diff-line-sign")
                 .font(crate::ui::mono())
                 .color(color(theme::PROSE))
                 .w(LINE_SIGN_WIDTH),
@@ -489,9 +491,9 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
             .min_h(line_height(r))
             .w_full()
             .items_stretch()
-            .child(left)
-            .child(vertical_rule())
-            .child(right);
+            .child(left.key("diff-split-old"))
+            .child(vertical_rule().key("diff-split-divider"))
+            .child(right.key("diff-split-new"));
     }
     let i = if r.split() {
         match file.split[index] {
@@ -551,6 +553,7 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
             ))
             .child(
                 text(sign(line.kind))
+                    .key("diff-line-sign")
                     .font(crate::ui::mono())
                     .color(color(theme::PROSE))
                     .w(LINE_SIGN_WIDTH),

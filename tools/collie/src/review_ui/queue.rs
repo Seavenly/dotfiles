@@ -1204,12 +1204,12 @@ pub(super) fn view(s: &State, queue_width: f32, touch: bool, short_landscape: bo
         .px(if compact { 10.0 } else { 12.0 })
         .py(8.0)
         .gap(6.0)
-        .child(header_fields.gap(6.0).child(controls).children(filtering.then(|| {
+        .child(header_fields.key("review-queue-header-fields").gap(6.0).child(controls).children(filtering.then(|| {
             let field = search_input(r, touch);
             if inline_filter { field.w(0.0).grow(1.0) } else { field }
         })))
         .children(pull_reference(&r.query.text).map(|key| {
-            row().w_full().child(chip(
+            row().key("review-queue-reference").w_full().child(chip(
                 "review-open-reference",
                 &format!("Open {key}"),
                 false,
@@ -1219,7 +1219,7 @@ pub(super) fn view(s: &State, queue_width: f32, touch: bool, short_landscape: bo
             ))
         }));
     if matches!(r.filter, Filter::All | Filter::Team) {
-        let mut options = row().min_w(0.0).flex_wrap().gap(6.0).items_center();
+        let mut options = row().key("review-queue-author-options").min_w(0.0).flex_wrap().gap(6.0).items_center();
         if let Some(author) = &r.author_filter {
             options = options.child(
                 chrome_button(
