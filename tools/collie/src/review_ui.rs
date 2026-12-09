@@ -4368,7 +4368,9 @@ pub fn view(
                 .child(agent::view(s, true, short_landscape).w_full())
                 .children(questions::view(s).map(|view| view.w_full())),
         };
-        return layout.child(crate::ui::compact_pane_layout(controls, pane, short_landscape));
+        return layout
+            .clip_rounded(0.0)
+            .child(crate::ui::compact_pane_layout(controls, pane, short_landscape));
     }
     if s.review.queue_visible() {
         layout = layout

@@ -503,7 +503,16 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     ensure!(highlight(rt)?.as_deref() == Some(selected.as_str()));
     crate::proof::visible_controls(rt, &[selected.as_str()])?;
-    screenshot(rt, &dir.join("report-patch-files-fold-keyboard.png"))?;
+    let (pixels, image_width) =
+        crate::proof::capture(rt, &dir.join("report-patch-files-fold-keyboard.png"))?;
+    let below_keyboard = 205;
+    let row_start = below_keyboard * image_width as usize * 4;
+    let canvas = &pixels[row_start..row_start + 4];
+    let under_patch = &pixels[row_start + 325 * 4..row_start + 735 * 4];
+    ensure!(
+        under_patch.chunks_exact(4).all(|pixel| pixel == canvas),
+        "The Review path footer paints below the usable display area"
+    );
     let (x, y) = rt.find("diff-pick-hunks").context("Hunks scope")?;
     rt.touch(121, rune::TouchPhase::Started, x, y, 0.0);
     rt.touch(121, rune::TouchPhase::Ended, x, y, 0.05);
