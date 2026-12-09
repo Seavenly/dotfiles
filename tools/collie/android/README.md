@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.144 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.145 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`8c036319833d0ae15fc4150f726dfbd36895e27d0987ef6ff7317c7708ce927a`.
+`fb38acce53660caef903add3476a5e96608e7ae7e1c8ddf461756b404c2ebbe9`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -557,6 +557,13 @@ scrolling terminal composer. Shift-Return adds a line break, and Return
 submits the draft. The Rex fixture checked the exact paste and preserved
 the full draft after an unconfirmed send, including after reopening.
 The linked Claude and Codex and tuicr touch fixtures also passed.
+
+Version 0.2.145 keeps Today’s terminal, Epic search, and Patch Options
+usable in a 320-point hinge region when the keyboard leaves 180 points.
+The Keys strip can still scroll on wider layouts. The compact Rex
+reconnect fixture verified that the disconnected notice stays inside
+the existing terminal area and preserves its selected terminal and draft.
+All 106 shared Rust tests passed.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
