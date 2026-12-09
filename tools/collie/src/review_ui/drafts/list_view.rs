@@ -8,7 +8,7 @@ use super::{
     Anchor, Excerpt, FILTER, LIST, Note, Page, Panel, SAVE_UNAVAILABLE, Scope,
     archived_conversation, batch, can_undo_delete, close, count, current_source, draft_action,
     draft_preview, earlier_source, edit, jump, library, open_conversation, prepare_saved,
-    remove_saved_draft, resume_conversation, selected_report, undo_delete,
+    remove_saved_draft, resume_conversation, selected_report, touch_action, undo_delete,
 };
 use crate::{
     State,
@@ -432,7 +432,7 @@ fn clear_filter(s: &mut State, tx: &mut Tx) {
     tx.scroll_to_y(LIST, 0.0);
 }
 
-fn filter_field(value: &TextEdit, selected: Option<usize>) -> El {
+fn filter_field(value: &TextEdit, selected: Option<usize>, touch: bool) -> El {
     let field = text_input(value, font(13.0, 500.0))
         .key(FILTER)
         .role("searchbox")
@@ -440,7 +440,7 @@ fn filter_field(value: &TextEdit, selected: Option<usize>) -> El {
         .controls(LIST)
         .placeholder("Filter drafts…", color(theme::MUTED))
         .w_full()
-        .h(32.0)
+        .h(if touch { 44.0 } else { 32.0 })
         .px(9.0)
         .py(7.0)
         .fill(color(theme::FIELD))
@@ -466,6 +466,16 @@ fn filter_field(value: &TextEdit, selected: Option<usize>) -> El {
                 arrow_key(s, event, tx)
             }
         });
+    let field = if touch {
+        field
+            .single_line()
+            .align_y(rune::Align::Center)
+            .w(0.0)
+            .grow(1.0)
+            .min_w(0.0)
+    } else {
+        field
+    };
     if let Some(selected) = selected {
         field.active_descendant(row_key(selected))
     } else {
@@ -483,43 +493,56 @@ fn source_label(note: &Note) -> &'static str {
     }
 }
 
-fn selected_actions(s: &State, note: &Note, index: usize, panel: &Panel) -> El {
+fn selected_actions(s: &State, note: &Note, index: usize, panel: &Panel, touch: bool) -> El {
     let anchor = &note.anchor;
+    let action = |control| touch_action(control, touch);
+    let mut controls = row()
+        .key("review-draft-selected-actions")
+        .items_center()
+        .gap(6.0);
     if panel.paused_editor.is_some() {
         let anchor = anchor.clone();
-        return draft_action(
-            &format!("review-draft-remove/{index}"),
-            "Delete selected",
-            move |s, tx| delete_listed(s, &anchor, tx),
-        )
-        .shortcut_hint("Delete");
+        return controls.child(action(
+            draft_action(
+                &format!("review-draft-remove/{index}"),
+                "Delete selected",
+                move |s, tx| delete_listed(s, &anchor, tx),
+            )
+            .shortcut_hint("Delete"),
+        ));
     }
     let edit_anchor = anchor.clone();
-    let mut controls = row().items_center().gap(6.0);
-    let edit_button = draft_action(
-        &format!("review-draft-edit/{index}"),
-        "Edit",
-        move |s, tx| edit(s, edit_anchor.clone(), true, tx),
-    )
-    .shortcut_hint("e");
+    if touch {
+        controls = controls.min_w(0.0).shrink().flex_wrap();
+    }
+    let edit_button = action(
+        draft_action(
+            &format!("review-draft-edit/{index}"),
+            "Edit",
+            move |s, tx| edit(s, edit_anchor.clone(), true, tx),
+        )
+        .shortcut_hint("e"),
+    );
     if panel.library {
         return controls
             .children(library::source_action(s, anchor).map(|caption| {
                 let anchor = anchor.clone();
-                draft_action(
-                    &format!("review-draft-jump/{index}"),
-                    caption,
-                    move |s, tx| {
-                        library::open_source(s, &anchor, tx);
-                    },
+                action(
+                    draft_action(
+                        &format!("review-draft-jump/{index}"),
+                        caption,
+                        move |s, tx| {
+                            library::open_source(s, &anchor, tx);
+                        },
+                    )
+                    .shortcut_hint("o"),
                 )
-                .shortcut_hint("o")
             }))
             .child(edit_button);
     }
     if current_source(s, anchor) {
         let jump_anchor = anchor.clone();
-        controls = controls.child(
+        controls = controls.child(action(
             draft_action(
                 &format!("review-draft-jump/{index}"),
                 source_label(note),
@@ -528,7 +551,7 @@ fn selected_actions(s: &State, note: &Note, index: usize, panel: &Panel) -> El {
                 },
             )
             .shortcut_hint("o"),
-        );
+        ));
     } else {
         #[cfg(collie_webview)]
         if anchor
@@ -538,18 +561,18 @@ fn selected_actions(s: &State, note: &Note, index: usize, panel: &Panel) -> El {
             .is_some()
         {
             let anchor = anchor.clone();
-            controls = controls.child(
+            controls = controls.child(action(
                 draft_action(
                     &format!("review-draft-find-report/{index}"),
                     "Find in current report",
                     move |s, tx| source(s, &anchor, tx),
                 )
                 .shortcut_hint("o"),
-            );
+            ));
         }
         if note.code_fingerprint.is_some() {
             let jump_anchor = anchor.clone();
-            let (action, title, failure) = if anchor.hunk {
+            let (action_id, title, failure) = if anchor.hunk {
                 (
                     "find-hunk",
                     "Find current hunk",
@@ -562,9 +585,9 @@ fn selected_actions(s: &State, note: &Note, index: usize, panel: &Panel) -> El {
                     "No unique match for this line in the current patch.",
                 )
             };
-            controls = controls.child(
+            controls = controls.child(action(
                 draft_action(
-                    &format!("review-draft-{action}/{index}"),
+                    &format!("review-draft-{action_id}/{index}"),
                     title,
                     move |s, tx| {
                         if !jump(s, &jump_anchor, tx) {
@@ -574,13 +597,13 @@ fn selected_actions(s: &State, note: &Note, index: usize, panel: &Panel) -> El {
                     },
                 )
                 .disabled(s.review.pending),
-            );
+            ));
         }
     }
     controls = controls.child(edit_button);
     if connected(s, note) {
         let anchor = anchor.clone();
-        controls = controls.child(
+        controls = controls.child(action(
             draft_action(
                 &format!("review-draft-conversation/{index}"),
                 "Open conversation",
@@ -588,10 +611,10 @@ fn selected_actions(s: &State, note: &Note, index: usize, panel: &Panel) -> El {
             )
             .help("Press P in Drafts to prepare the saved question in this conversation")
             .shortcut_hint("Enter"),
-        );
+        ));
     } else if let Some(archived_at) = archive(s, note) {
         let anchor = anchor.clone();
-        controls = controls.child(
+        controls = controls.child(action(
             draft_action(
                 &format!("review-draft-resume/{index}"),
                 "Resume conversation",
@@ -599,7 +622,7 @@ fn selected_actions(s: &State, note: &Note, index: usize, panel: &Panel) -> El {
             )
             .shortcut_hint("r")
             .disabled(s.hq_worker.is_none()),
-        );
+        ));
     }
     controls
 }
@@ -711,8 +734,22 @@ fn can_toggle_scope(s: &State, panel: &Panel) -> bool {
         && (panel.library || s.command.review_drafts().0.len() > count(s))
 }
 
-pub(super) fn header(s: &State, panel: &Panel) -> El {
+pub(super) fn header(s: &State, panel: &Panel, touch: bool) -> El {
     let mut controls = row().items_center().gap(6.0);
+    let action = |control| touch_action(control, touch);
+    if touch && let Some(filter) = &panel.filter {
+        let count = matching_indices(s, panel).len();
+        let selected = (count > 0).then(|| panel.selected.min(count - 1));
+        return controls
+            .grow(1.0)
+            .min_w(0.0)
+            .child(filter_field(filter, selected, true))
+            .child(action(
+                draft_action("review-draft-filter-toggle", "Clear", clear_filter)
+                    .label("Clear draft filter")
+                    .preserve_focus_on_press(true),
+            ));
+    }
     let has_notes = note_count(s, panel) > 0;
     if can_toggle_scope(s, panel) {
         let title = if panel.library {
@@ -720,9 +757,9 @@ pub(super) fn header(s: &State, panel: &Panel) -> El {
         } else {
             "All drafts"
         };
-        controls = controls.child(
+        controls = controls.child(action(
             draft_action("review-draft-library-toggle", title, library::toggle).shortcut_hint("a"),
-        );
+        ));
     }
     if panel.filter.is_some() {
         controls = controls.child(
@@ -730,7 +767,7 @@ pub(super) fn header(s: &State, panel: &Panel) -> El {
                 .help("Clear the search and show every draft"),
         );
     } else if has_notes {
-        controls = controls.child(
+        controls = controls.child(action(
             draft_action("review-draft-filter-toggle", "", |s, tx| {
                 focus_filter(s, tx);
             })
@@ -740,35 +777,37 @@ pub(super) fn header(s: &State, panel: &Panel) -> El {
             .shortcut_hint("/")
             .help("Filter drafts by file, note, quote, type, or conversation")
             .child(search_icon()),
-        );
+        ));
     }
     controls
 }
 
-pub(super) fn footer(s: &State, panel: &Panel) -> El {
+pub(super) fn footer(s: &State, panel: &Panel, touch: bool) -> El {
+    let action = |control| touch_action(control, touch);
     let mut actions = row()
         .items_center()
         .gap(6.0)
         .children(
-            active_note(s, panel).map(|(index, note)| selected_actions(s, note, index, panel)),
+            active_note(s, panel)
+                .map(|(index, note)| selected_actions(s, note, index, panel, touch)),
         )
         .children(
             (note_count(s, panel) > 0)
-                .then(|| draft_action(MORE, "More…", show_actions).shortcut_hint("m")),
+                .then(|| action(draft_action(MORE, "More…", show_actions).shortcut_hint("m"))),
         )
-        .child(el().grow(1.0));
+        .child(el().key("review-draft-footer-spacer").grow(1.0));
     if !panel.marked.is_empty() {
         let title = format!("Preview message ({})", panel.marked.len());
-        actions = actions.child(
+        actions = actions.child(action(
             primary_button("review-draft-batch-preview", &title, |s, tx| {
                 batch::preview(s, tx);
             })
             .h(27.0)
             .shortcut_hint("p"),
-        );
+        ));
     }
     if can_undo_delete(s) {
-        actions = actions.child(
+        actions = actions.child(action(
             draft_action("review-draft-undo-delete", "Undo delete", undo_delete).shortcut_hint(
                 if cfg!(target_os = "macos") {
                     "Command-Z"
@@ -776,17 +815,19 @@ pub(super) fn footer(s: &State, panel: &Panel) -> El {
                     "Ctrl-Z"
                 },
             ),
-        );
+        ));
     }
     let title = if panel.paused_editor.is_some() {
         "Back to draft"
     } else {
         "Done"
     };
-    actions.child(draft_action("review-draft-close", title, close).shortcut_hint("Escape"))
+    actions.child(action(
+        draft_action("review-draft-close", title, close).shortcut_hint("Escape"),
+    ))
 }
 
-pub(super) fn view(s: &State, panel: &Panel) -> El {
+pub(super) fn view(s: &State, panel: &Panel, inline_filter: bool) -> El {
     let indices = matching_indices(s, panel);
     let selected = panel.selected.min(indices.len().saturating_sub(1));
     let active_note = indices
@@ -846,20 +887,29 @@ pub(super) fn view(s: &State, panel: &Panel) -> El {
         )
     };
     col()
+        .key("review-draft-list-content")
         .w_full()
         .min_h(0.0)
         .shrink()
         .children(panel.paused_editor.is_some().then(|| {
             label("Remove a saved draft to make room. Your new draft stays open.")
+                .key("review-draft-capacity-message")
                 .wrap()
                 .px(14.0)
                 .pt(10.0)
         }))
-        .children(panel.filter.as_ref().map(|value| {
-            col()
-                .px(14.0)
-                .pt(10.0)
-                .child(filter_field(value, active_note.map(|_| selected)))
-        }))
+        .children(
+            panel
+                .filter
+                .as_ref()
+                .filter(|_| !inline_filter)
+                .map(|value| {
+                    col()
+                        .key("review-draft-inline-list-filter")
+                        .px(14.0)
+                        .pt(10.0)
+                        .child(filter_field(value, active_note.map(|_| selected), false))
+                }),
+        )
         .child(list)
 }

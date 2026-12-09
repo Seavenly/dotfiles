@@ -58,7 +58,7 @@ fn draft_action(key: &str, title: &str, action: impl Fn(&mut State, &mut Tx) + '
     chrome_button(key, title, false, action).press_on_return()
 }
 
-fn editor_action(control: El, touch: bool) -> El {
+fn touch_action(control: El, touch: bool) -> El {
     if touch {
         control.h(44.0).min_w(44.0)
     } else {
@@ -2161,7 +2161,7 @@ fn draft_preview(value: &str, limit: usize) -> String {
     preview
 }
 
-fn kind_picker(current: Kind) -> El {
+fn kind_picker(current: Kind, touch: bool) -> El {
     row()
         .role("group")
         .label("Draft type")
@@ -2170,17 +2170,22 @@ fn kind_picker(current: Kind) -> El {
         .children(Kind::ALL.into_iter().map(|kind| {
             let caption = kind.label();
             let key = format!("review-draft-kind/{}", caption.to_ascii_lowercase());
-            chrome_button(&key, caption, kind == current, move |s, _| {
-                if let Some(Panel {
-                    page: Page::Editor(editor),
-                    ..
-                }) = &mut s.review.draft_panel
-                {
-                    editor.kind = kind;
-                }
-                remember_editor_buffer(s);
-            })
-            .press_on_return()
+            touch_action(
+                chrome_button(&key, caption, kind == current, move |s, _| {
+                    if let Some(Panel {
+                        page: Page::Editor(editor),
+                        ..
+                    }) = &mut s.review.draft_panel
+                    {
+                        editor.kind = kind;
+                    }
+                    remember_editor_buffer(s);
+                })
+                .role("radio")
+                .checked(kind == current)
+                .press_on_return(),
+                touch,
+            )
         }))
 }
 
@@ -2243,6 +2248,7 @@ fn compact_editor(
     away_from_quote: bool,
     preparing: bool,
     height: f32,
+    touch: bool,
 ) -> (&'static str, El, El) {
     let Editor {
         anchor,
@@ -2277,10 +2283,14 @@ fn compact_editor(
             value,
             preparing,
             &placeholder,
-            (2, if height < 550.0 { 5 } else { 8 }),
+            if touch && height < 230.0 {
+                (3, 3)
+            } else {
+                (2, if height < 550.0 { 5 } else { 8 })
+            },
         ));
     let saved = s.command.review_drafts().get(anchor).is_some();
-    let action = |control| editor_action(control, s.compact_layout);
+    let action = |control| touch_action(control, touch);
     let actions = row()
         .items_center()
         .gap(6.0)
@@ -2363,7 +2373,7 @@ fn draft_input(value: &TextEdit, preparing: bool, placeholder: &str, rows: (usiz
     .radius(5.0)
 }
 
-pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<El> {
     let panel = s.review.draft_panel.as_ref()?;
     let in_place = in_place(s, panel);
     let quote_position = in_place.flatten().and_then(|area| near_quote(area, bounds));
@@ -2378,15 +2388,20 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
         _ => None,
     };
     let remove_draft = match &panel.page {
-        Page::Editor(editor) if !preparing && in_place.is_none() => s
-            .command
-            .review_drafts()
-            .get(&editor.anchor)
-            .map(|_| draft_action("review-draft-delete", "Remove draft", delete)),
+        Page::Editor(editor) if !preparing && in_place.is_none() => {
+            s.command.review_drafts().get(&editor.anchor).map(|_| {
+                touch_action(
+                    draft_action("review-draft-delete", "Remove draft", delete),
+                    touch,
+                )
+            })
+        }
         _ => None,
     };
     let short_editor = height < 440.0;
     let compact_actions = width < 440.0;
+    let inline_filter = touch && matches!(panel.page, Page::List) && panel.filter.is_some();
+    let short_touch = touch && height < 230.0;
     let dismiss_on_click = !preparing
         && !matches!(&panel.page, Page::Editor(editor)
         if editor.has_edits(s.command.review_drafts()));
@@ -2399,10 +2414,10 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
             } else {
                 "Review drafts"
             },
-            list_view::view(s, panel),
-            list_view::footer(s, panel),
+            list_view::view(s, panel, inline_filter),
+            list_view::footer(s, panel, touch),
         ),
-        Page::Actions(actions) => list_view::actions_page(s, panel, actions),
+        Page::Actions(actions) => list_view::actions_page(s, panel, actions, touch),
         Page::Batch(preview) => batch::view(preview),
         Page::Move(movement) => {
             let available = can_confirm_move(s, movement);
@@ -2458,7 +2473,14 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                 return None;
             }
             if in_place.is_some() {
-                compact_editor(s, editor, quote_position.is_none(), preparing, height)
+                compact_editor(
+                    s,
+                    editor,
+                    quote_position.is_none(),
+                    preparing,
+                    height,
+                    touch,
+                )
             } else {
                 let recipient = question
                     .as_ref()
@@ -2480,7 +2502,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                     .py(if short_editor { 10.0 } else { 14.0 })
                     .child(source_line(source).key("review-draft-source"))
                     .children(panel.library.then(|| source_line(library::context(anchor))))
-                    .children(question.is_none().then(|| kind_picker(*kind)))
+                    .children(question.is_none().then(|| kind_picker(*kind, touch)))
                     .children(recipient.map(|name| {
                         let value = format!("To {name}");
                         let text = label(&value).w_full().min_w(0.0);
@@ -2516,14 +2538,16 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                         } else {
                             "Write a note about this code"
                         },
-                        if short_editor {
+                        if short_touch {
+                            (3, 3)
+                        } else if short_editor {
                             (3, 5)
                         } else {
                             (4, if height < 550.0 { 7 } else { 11 })
                         },
                     ));
-                let action = |control| editor_action(control, s.compact_layout);
-                let short_labels = compact_actions && s.compact_layout;
+                let action = |control| touch_action(control, touch);
+                let short_labels = compact_actions && touch;
                 let actions = row()
                     .items_center()
                     .gap(7.0)
@@ -2565,7 +2589,11 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                         action(
                             primary_button(
                                 QUESTION_PREPARE,
-                                if short_labels { "Paste" } else { "Paste to agent" },
+                                if short_labels {
+                                    "Paste"
+                                } else {
+                                    "Paste to agent"
+                                },
                                 |s, tx| save_with(s, tx, Save::PrepareQuestion),
                             )
                             .label("Paste to agent")
@@ -2606,7 +2634,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
     let content = if matches!(panel.page, Page::List) {
         content
     } else {
-        col()
+        let body = col()
             .key("review-draft-body")
             .w_full()
             .min_h(0.0)
@@ -2614,7 +2642,20 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .child(content)
+            .child(content);
+        if touch && matches!(panel.page, Page::Editor(_)) {
+            body.on_layout_tx(|_: &mut State, _, tx| {
+                if tx.focused() == Some(INPUT) {
+                    tx.scroll_center_unless_visible_in_instant(
+                        "review-draft-body",
+                        "review-draft-field",
+                    );
+                }
+                tx.live_only();
+            })
+        } else {
+            body
+        }
     };
     let overlay = form_overlay("review-draft-overlay", bounds)
         .fill(Color::BLACK.alpha(if in_place.is_some() { 0.2 } else { 0.56 }));
@@ -2630,9 +2671,13 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
         )
     } else {
         let max_width = if compact { 520.0 } else { 600.0 };
+        let inset = if short_touch { 6.0 } else { 12.0 };
         (
-            overlay.padding(12.0),
-            dialog.w_full().max_w(max_width).max_h((height - 24.0).max(0.0)),
+            overlay.padding(inset),
+            dialog
+                .w_full()
+                .max_w(max_width)
+                .max_h((height - 2.0 * inset).max(0.0)),
         )
     };
     Some(
@@ -2647,6 +2692,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                 .fill(color(theme::CHROME))
                 .children((!compact).then(|| {
                     col()
+                        .key("review-draft-heading")
                         .w_full()
                         .child(
                             row()
@@ -2654,25 +2700,31 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                                 .px(14.0)
                                 .gap(6.0)
                                 .items_center()
-                                .child(
+                                .children((!inline_filter).then(|| {
                                     text(title)
+                                        .key("review-draft-title")
                                         .font(font(16.0, 650.0))
-                                        .color(color(theme::TEXT)),
-                                )
+                                        .color(color(theme::TEXT))
+                                        .min_w(0.0)
+                                        .truncate()
+                                }))
                                 .children(
-                                    (matches!(panel.page, Page::List) || remove_draft.is_some())
-                                        .then(|| el().grow(1.0)),
+                                    (!inline_filter
+                                        && (matches!(panel.page, Page::List)
+                                            || remove_draft.is_some()))
+                                    .then(|| el().key("review-draft-heading-spacer").grow(1.0)),
                                 )
-                                .children(
-                                    matches!(panel.page, Page::List)
-                                        .then(|| list_view::header(s, panel)),
-                                )
+                                .children(matches!(panel.page, Page::List).then(|| {
+                                    list_view::header(s, panel, touch)
+                                        .key("review-draft-heading-actions")
+                                }))
                                 .children(remove_draft),
                         )
                         .child(divider())
                 }))
                 .children(panel.close_notice.then(|| {
                     text(SAVE_BEFORE_CLOSE)
+                        .key("review-draft-close-notice")
                         .font(font(12.0, 500.0))
                         .color(color(theme::WORKING))
                         .wrap()
@@ -2680,7 +2732,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                         .pt(9.0)
                 }))
                 .child(content)
-                .children((!compact).then(divider))
+                .children((!compact).then(|| divider().key("review-draft-footer-divider")))
                 .children(feedback.map(|(key, role, message, tone)| {
                     text(message)
                         .key(key)
@@ -2695,17 +2747,33 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                 }))
                 .child(if compact {
                     col()
+                        .key("review-draft-footer")
                         .w_full()
                         .px(10.0)
                         .pb(10.0)
-                        .child(actions.w_full().min_w(0.0).flex_wrap().justify_end())
+                        .child(
+                            actions
+                                .key("review-draft-footer-actions")
+                                .w_full()
+                                .min_w(0.0)
+                                .flex_wrap()
+                                .justify_end(),
+                        )
                 } else {
                     col()
+                        .key("review-draft-footer")
                         .w_full()
                         .min_h(46.0)
                         .px(14.0)
-                        .py(7.0)
-                        .child(actions.w_full().min_w(0.0).flex_wrap().justify_end())
+                        .py(if short_touch { 4.0 } else { 7.0 })
+                        .child(
+                            actions
+                                .key("review-draft-footer-actions")
+                                .w_full()
+                                .min_w(0.0)
+                                .flex_wrap()
+                                .justify_end(),
+                        )
                 }),
         ),
     )
