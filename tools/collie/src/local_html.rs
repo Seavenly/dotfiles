@@ -1814,7 +1814,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
         } else {
             updated.map(label)
         });
-    let mut controls = row().min_w(0.0).flex_wrap().gap(5.0).items_center();
+    let mut controls = row().min_w(0.0).shrink().flex_wrap().gap(5.0).items_center();
     if matches!(view.mode, Mode::Local) {
         controls = controls
             .child(size_toolbar_action(
