@@ -607,6 +607,11 @@ ANR. A screenshot-based retry reached the composer and captured black
 frames before typing, so the 0.2.148 dual-draft upgrade check remains
 open. The earlier installed single-draft checks are recorded above.
 
+The Android SSH client passed the disposable OpenSSH, Rex, and HQ
+preflight on Linux, including rejection of an incorrect host key,
+socket path, and HQ credential. The transport also reopened stalled
+HQ channels on a single replacement SSH connection.
+
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
 without an emulator.
@@ -619,8 +624,9 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
 ### Checks on the foldable
 
 1. Upgrade the existing app and reconnect over NetBird. Confirm the saved
-   endpoint and SSH public key are still present. Type in both a Claude and a
-   Codex terminal, then switch away and return to each.
+   endpoint and SSH public key are still present. Type different unsent
+   lines in a Claude and a Codex terminal. Reopen Collie and switch between
+   them. Each should show its own draft.
 2. In Command, swipe open Sessions and Details, scroll terminal history, and
    try both the phone keyboard and a hardware keyboard. Fold, unfold, and
    rotate with a draft open. Check the selected terminal, draft, and touch
@@ -637,8 +643,9 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
    editor on the same report passage or patch line and check that it keeps
    the typed text.
 4. Open Today and Epic, then enable Phone alerts and background Collie. Tap a
-   ready-wait alert and verify that it opens its task. Briefly disconnect and
-   reconnect NetBird and confirm that the same terminal becomes usable again.
+   ready-wait alert and verify that it opens its task. Briefly disconnect
+   NetBird with Review's Agent pane open. Edit the draft while waiting,
+   reconnect, and confirm the same linked terminal can send it.
    To exercise Activity teardown, enable Android's **Don't keep activities**
    developer option, leave Collie in Recents, and trigger a ready wait. Verify
    that the alert arrives, then restore the developer option.

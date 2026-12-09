@@ -52,6 +52,11 @@ wide windows. Keep the input composer above the on-screen keyboard and the
 underlying terminal out of the focus order while a drawer is open. A separating
 hinge keeps the active workspace in one contiguous display area.
 
+Label the empty composer action Enter and use Send when it has text.
+Keep the control the same width so typing leaves its position steady.
+During Rex recovery, preserve the selected agent and editable text, and
+enable delivery when the live terminal route returns.
+
 Use at least 44 logical points for compact workspace tabs, drawer controls,
 patch and file-picker actions, and terminal keys. Keep the quiet colors and
 type of the desktop controls. Fit menus to their pane and let the choices
