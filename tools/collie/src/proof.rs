@@ -1773,7 +1773,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Landscape terminal has only {terminal_height} points for output above the keyboard and Keys panel"
     );
     let ([_, _, composer_width, _], _) = rt
-        .presented("compact-terminal-input")
+        .presented("compact-terminal-input-viewport")
         .context("Landscape Command composer with Keys open")?;
     ensure!(
         composer_width >= 150.0,
@@ -3156,9 +3156,9 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
     rt.set_viewport((390.0, 760.0), 1.0);
     step(rt);
     ensure!(rt.state.snapshot.selected.as_ref() == Some(&target));
-    let (input, _) = rt.presented("compact-terminal-input").context("Phone composer input")?;
+    let (input, _) = rt.presented("compact-terminal-input-viewport").context("Phone composer input")?;
     ensure!(input[3] >= 44.0, "The phone composer needs a full touch target: {input:?}");
-    let unconfirmed = "PHONE_SEND_UNCONFIRMED";
+    let unconfirmed = "PHONE_SEND_UNCONFIRMED\n\n  Keep this indented line.";
     let shows_retry = |rt: &Runtime<State>| {
         accessibility_node(&rt.accessibility_json(), "compact-terminal-send")
             .and_then(|node| node["name"].as_str())
@@ -3171,7 +3171,9 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
         rt.set_viewport((760.0, 720.0), 1.0);
         rt.set_keyboard_inset(540.0);
         step(rt);
-        let controls = ["compact-send-unconfirmed", "compact-terminal-input", "compact-terminal-send"];
+        let controls = [
+            "compact-send-unconfirmed", "compact-terminal-input-viewport", "compact-terminal-send",
+        ];
         visible_controls(rt, &controls)?;
         for key in controls {
             let (bounds, _) = rt.presented(key).with_context(|| format!("Short composer {key}"))?;
@@ -3214,10 +3216,36 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
     step(rt);
     let send = |rt: &mut Runtime<State>, draft: &str| -> Result<()> {
         tap(rt, "compact-terminal-input")?;
-        rt.ime(rune::Ime::Commit(draft.into()));
+        if let Some((first, rest)) = draft.split_once('\n') {
+            rt.ime(rune::Ime::Commit(first.into()));
+            let mut newline: rune::KeyEvent = Key::Enter.into();
+            newline.mods.shift = true;
+            rt.key(newline);
+            rt.paste(rest);
+        } else {
+            rt.ime(rune::Ime::Commit(draft.into()));
+        }
         step(rt);
-        ensure!(active_composer_text(&rt.state) == draft);
-        tap(rt, "compact-terminal-send")
+        ensure!(
+            active_composer_text(&rt.state) == draft,
+            "The composer must keep pasted line breaks, indentation, and the Shift-Return line break"
+        );
+        if draft.contains('\n') {
+            let edit = rt.presented("compact-terminal-input-viewport").context("Composer viewport")?.0;
+            let caret = rt.elements().into_iter()
+                .find(|node| node.key.as_deref() == Some("compact-terminal-input"))
+                .and_then(|node| node.caret)
+                .context("The multiline composer caret after paste")?;
+            ensure!(
+                caret[1] >= edit[1] - 0.5 && caret[1] + caret[3] <= edit[1] + edit[3] + 0.5,
+                "The composer scrolled the multiline caret outside the field: {caret:?} vs {edit:?}"
+            );
+            tap(rt, "compact-terminal-send")?;
+        } else {
+            rt.key(Key::Enter.into());
+            step(rt);
+        }
+        Ok(())
     };
     std::fs::write(root.join("catalog-fault"), "composer-ack")?;
     let first = "PHONE_SEND_FIRST";

@@ -15,6 +15,10 @@ import threading
 import time
 
 
+COMPOSER_FIRST = "PHONE_SEND_FIRST"
+COMPOSER_UNCONFIRMED = "PHONE_SEND_UNCONFIRMED\n\n  Keep this indented line."
+
+
 def forward_output(upstream, client, allow):
     with contextlib.suppress(OSError):
         if allow is None:
@@ -137,16 +141,16 @@ class CatalogRelay(socketserver.StreamRequestHandler):
                 payload = event.get("payload", {})
                 text = payload.get("text")
                 if event.get("type") == "paste" and text in (
-                    "PHONE_SEND_FIRST", "PHONE_SEND_UNCONFIRMED"
+                    COMPOSER_FIRST, COMPOSER_UNCONFIRMED
                 ):
                     with (root / "composer-requests").open("a") as requests:
-                        requests.write(text + "\n")
+                        requests.write(json.dumps(text) + "\n")
                     delayed_replies[value["id"]] = (
-                        "composer-sent" if text == "PHONE_SEND_FIRST" else "composer-dropped"
+                        "composer-sent" if text == COMPOSER_FIRST else "composer-dropped"
                     )
                 if event.get("type") == "key" and payload.get("key") == "enter":
                     with (root / "composer-requests").open("a") as requests:
-                        requests.write("enter\n")
+                        requests.write(json.dumps("enter") + "\n")
             return True
 
         def allow_response(value):
@@ -319,14 +323,18 @@ def prove(binary, proof, root, mode):
                         saved = json.loads((settings / "profiles/phone-composer/command.json").read_text())
                         scope = "phone-composer-fixture"
                         drafts = saved.get("terminal_drafts", {}).get(scope, [])
-                        assert len(drafts) == 1 and drafts[0]["text"] == "PHONE_SEND_UNCONFIRMED", drafts
+                        assert len(drafts) == 1 and drafts[0]["text"] == COMPOSER_UNCONFIRMED, drafts
                         assert drafts[0].get("send_unconfirmed"), drafts
                         assert saved.get("connections", {}).get(scope, {}).get("last_target") == drafts[0]["target"]
                         subprocess.run(app, env=dict(env, COLLIE_CATALOG_PROOF="composer-reopen"),
                                        timeout=20, check=True)
-                        assert (root / "composer-requests").read_text().splitlines() == [
-                            "PHONE_SEND_FIRST", "enter", "PHONE_SEND_UNCONFIRMED"
-                        ], "Collie repeated a paste or sent Enter without a paste acknowledgment"
+                        sent = [
+                            json.loads(line)
+                            for line in (root / "composer-requests").read_text().splitlines()
+                        ]
+                        assert sent == [
+                            COMPOSER_FIRST, "enter", COMPOSER_UNCONFIRMED
+                        ], "Collie changed the paste, repeated it, or sent Enter without acknowledgment"
                     elif mode == "live-relocated":
                         with subprocess.Popen(app, env=env) as process:
                             try:

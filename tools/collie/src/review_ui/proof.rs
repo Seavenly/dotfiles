@@ -15278,7 +15278,7 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             height >= 2.0 * crate::terminal::CELL_H,
             "The linked terminal has only {height} points for output in landscape"
         );
-        let ([_, _, width, _], _) = rt.presented("compact-terminal-input")
+        let ([_, _, width, _], _) = rt.presented("compact-terminal-input-viewport")
             .context("Landscape linked agent composer")?;
         ensure!(
             width >= 150.0,
@@ -15304,7 +15304,7 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             rt.set_keyboard_inset(620.0);
             step(rt);
             let controls = [
-                "compact-review-agent", "compact-terminal-input",
+                "compact-review-agent", "compact-terminal-input-viewport",
                 "compact-terminal-send", "compact-keys-scroll",
             ];
             for key in controls {
@@ -15385,7 +15385,7 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         );
         rt.update(|s, _| crate::command_ui::CommandView::save_terminal_font_size(s, original_font));
         step(rt);
-        let codex_draft = "Draft for the Codex review";
+        let codex_draft = "Draft for the Codex review\n\nPlease explain the error check.";
         enter(rt, codex_draft)?;
         ensure!(draft(&rt.state, &codex.target).as_deref() == Some(codex_draft));
         switch(rt, &claude_key, &claude.target)?;

@@ -294,8 +294,6 @@ fn touch_composer(s: &State, target: &Target, visit: terminal::ReviewVisit) -> E
     let empty = TextEdit::default();
     let draft = s.compact_review_drafts.get(target).unwrap_or(&empty);
     let owner = target.clone();
-    let input_target = target.clone();
-    let changed_target = target.clone();
     let paste = move |s: &mut State, tx: &mut Tx| {
         if s.review.tuicr_composer.as_ref() != Some(&owner) || s.review_overlay_open(tx) {
             return;
@@ -321,16 +319,10 @@ fn touch_composer(s: &State, target: &Target, visit: terminal::ReviewVisit) -> E
                 "review-tuicr-draft",
                 "Text to paste",
                 draft,
-                move |s| {
-                    s.compact_review_drafts
-                        .entry(input_target.clone())
-                        .or_default()
-                },
+                target,
+                true,
                 paste.clone(),
-            )
-            .on_input_change(move |s: &mut State, _| {
-                crate::command_ui::CommandView::save_terminal_draft(s, true, &changed_target);
-            }),
+            ),
         )
         .child(
             button("review-tuicr-paste", "Paste", paste)

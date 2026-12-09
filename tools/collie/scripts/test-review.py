@@ -1667,7 +1667,8 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             saved = json.loads((settings / "command.json").read_text())
             drafts = saved["terminal_drafts"]["phone-review-test"]
             assert {(entry["review"], entry["text"]) for entry in drafts} == {
-                (True, "Draft for the Claude review"), (True, "Draft for the Codex review"),
+                (True, "Draft for the Claude review"),
+                (True, "Draft for the Codex review\n\nPlease explain the error check."),
             }, drafts
         return
     if os.environ.get("COLLIE_TEST_REVIEW_AGENT_SIDE"):

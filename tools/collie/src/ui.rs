@@ -1770,24 +1770,45 @@ pub(crate) fn terminal_composer_field(
     key: &str,
     placeholder: &str,
     draft: &rune::TextEdit,
-    edit: impl for<'a> Fn(&'a mut State) -> &'a mut rune::TextEdit + 'static,
+    target: &Target,
+    review: bool,
     submit: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
-    text_input(draft, font(15.0, 450.0))
+    let input_target = target.clone();
+    let changed_target = target.clone();
+    let field = text_input(draft, font(15.0, 450.0))
         .key(key)
         .label(placeholder)
         .placeholder(placeholder, color(theme::MUTED))
-        .single_line()
         .align_y(Align::Center)
-        .grow(1.0)
+        .w_full()
         .min_w(0.0)
-        .h(44.0)
+        .min_h(44.0)
         .px(10.0)
-        .radius(6.0)
-        .fill(color(theme::FIELD))
+        .py(5.0)
+        .wrap_anywhere()
+        .reveal_caret_on_focus(true)
         .color(color(theme::TEXT))
-        .on_edit(edit)
+        .on_edit(move |s: &mut State| {
+            crate::terminal::composer::drafts_mut(s, review)
+                .entry(input_target.clone())
+                .or_default()
+        })
         .on_submit(submit)
+        .on_input_change(move |s: &mut State, _| {
+            crate::command_ui::CommandView::save_terminal_draft(s, review, &changed_target);
+        });
+    col()
+        .key(format!("{key}-viewport"))
+        .min_w(0.0)
+        .grow(1.0)
+        .h(44.0)
+        .fill(color(theme::FIELD))
+        .radius(6.0)
+        .clip_rounded(6.0)
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .scroll_edge_fade(6.0)
+        .child(field)
 }
 
 pub(crate) fn terminal_composer_row(key: &str) -> El {
@@ -1825,8 +1846,6 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
     };
     let empty = rune::TextEdit::default();
     let draft = drafts.get(target).unwrap_or(&empty);
-    let input_target = target.clone();
-    let changed_target = target.clone();
     let submit_target = target.clone();
     let question_ready = move |s: &State| {
         if review {
@@ -1888,16 +1907,10 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
             "compact-terminal-input",
             "Terminal input",
             draft,
-            move |s| {
-                terminal::composer::drafts_mut(s, review)
-                    .entry(input_target.clone())
-                    .or_default()
-            },
+            target,
+            review,
             submit.clone(),
         )
-        .on_input_change(move |s: &mut State, _| {
-            crate::command_ui::CommandView::save_terminal_draft(s, review, &changed_target);
-        })
     };
     let input = terminal_composer_row("compact-composer")
         .child(entry)
