@@ -6,6 +6,7 @@ class JSONObject {
     fun put(key: String, value: Long): JSONObject = put(key, value as Any)
     fun put(key: String, value: Int): JSONObject = put(key, value as Any)
     fun put(key: String, value: Boolean): JSONObject = put(key, value as Any)
+    fun getDouble(key: String): Double = (entries.getValue(key) as Number).toDouble()
     fun optString(key: String): String = entries[key] as? String ?: ""
     fun optInt(key: String, fallback: Int): Int = entries[key] as? Int ?: fallback
     fun optJSONObject(key: String): JSONObject? = entries[key] as? JSONObject

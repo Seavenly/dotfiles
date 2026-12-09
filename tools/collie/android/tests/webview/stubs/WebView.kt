@@ -16,6 +16,7 @@ open class WebView(@Suppress("UNUSED_PARAMETER") activity: Activity) {
     var scrollX = 0
     var scrollY = 0
     var width = 0
+    var layoutParams: android.view.ViewGroup.LayoutParams? = null
     fun scrollTo(x: Int, y: Int) { scrollX = x; scrollY = y }
     fun onPause() {}
     fun onResume() {}

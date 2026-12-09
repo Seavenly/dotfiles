@@ -677,10 +677,15 @@ internal class CollieWebView(
                 view.scrollTo(view.scrollX, reading.offset)
                 sampledReading = currentReading(document)?.copy(point = reading.point)
             } else if (reading.point != null) {
+                val measuredWidth = view.width
                 restoringReading = reading
                 val accepted = evaluate("reveal-reading-point", JSONObject().put("readingPoint", reading.point)) { result ->
                     if (restoringReading === reading) restoringReading = null
                     if (readingToRestore === reading) {
+                        if (view.width != measuredWidth || (layout[2] > 0 && layout[2] != measuredWidth)) {
+                            restoreAfterLayout(view)
+                            return@evaluate
+                        }
                         readingToRestore = null
                         if (result == true) {
                             sampledReading = currentReading(document)?.copy(point = reading.point)
@@ -760,12 +765,24 @@ internal class CollieWebView(
 
     private fun place(command: JSONObject) {
         val density = activity.resources.displayMetrics.density
-        layout = arrayOf("x", "y", "width", "height")
+        val next = arrayOf("x", "y", "width", "height")
             .map { (command.getDouble(it) * density).roundToInt().coerceAtLeast(0) }.toIntArray()
+        if (shown && next[2] > 0 && next[3] > 0) preserveReadingBeforeResize(next[2])
+        layout = next
         web?.layoutParams = frame()
         shown = layout[2] > 0 && layout[3] > 0
         updateVisibility()
         web?.let(::restoreAfterLayout)
+    }
+
+    private fun preserveReadingBeforeResize(width: Int) {
+        if (readingToRestore != null) return
+        val address = currentPageAddress() ?: return
+        val current = currentReading(address.substringBefore('#')) ?: return
+        val sample = sampledReading ?: return
+        if (width != current.width && sample.point != null && sample.copy(point = null) == current) {
+            readingToRestore = sample.copy(address = address)
+        }
     }
 
     private fun frame() = FrameLayout.LayoutParams(layout[2], layout[3]).apply {

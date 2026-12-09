@@ -386,7 +386,48 @@ private fun verifyPublishedReadingPosition() {
     check(reloads.invoke(page) == beforeReturn) {
         "The parked report should restore without a second navigation"
     }
-    println("PASS published reading position handles stopping, retries, revisions, and reflow")
+    val place = type.getDeclaredMethod("place", JSONObject::class.java).apply { isAccessible = true }
+    fun placeAt(viewportWidth: Int) {
+        place.invoke(browser, JSONObject().put("x", 0).put("y", 0).put("width", viewportWidth).put("height", 500))
+    }
+    events.clear()
+    placeAt(420)
+    check(offset.invoke(page) == 744) { "The live report moved before the new layout was measured" }
+    width.invoke(page, 420)
+    scroll.invoke(page, 280)
+    restoreAfterLayout.invoke(browser, page)
+    check(events.any { it.contains("reading={offset=744, width=580") }) {
+        "Resizing an open report dropped its previous reading point before reflow"
+    }
+    scroll.invoke(page, 690)
+    WebView::class.java.getMethod("completeScript", String::class.java).invoke(page, "true")
+    check(events.any { it.contains("reading={offset=690, width=420") }) {
+        "The open report did not publish its restored place after reflow"
+    }
+    placeAt(640)
+    width.invoke(page, 640)
+    scroll.invoke(page, 240)
+    restoreAfterLayout.invoke(browser, page)
+    placeAt(500)
+    width.invoke(page, 500)
+    restoreAfterLayout.invoke(browser, page)
+    events.clear()
+    WebView::class.java.getMethod("completeScript", String::class.java).invoke(page, "true")
+    check(events.any { it.contains("reading={offset=690, width=420") }) {
+        "An intermediate width consumed the reading point before the final layout"
+    }
+    scroll.invoke(page, 560)
+    WebView::class.java.getMethod("completeScript", String::class.java).invoke(page, "true")
+    check(events.any { it.contains("reading={offset=560, width=500") }) {
+        "Changing width during a restore lost the final reading point"
+    }
+    scroll.invoke(page, 900)
+    placeAt(615)
+    check(field("readingToRestore").get(browser) == null) {
+        "Resizing scheduled an old reading point after the user scrolled again"
+    }
+    check(reloads.invoke(page) == beforeReturn) { "Resizing a report forced a reload" }
+    println("PASS published reading position handles stopping, retries, revisions, and live reflow")
 }
 
 private fun verifyPendingRenderer() {
