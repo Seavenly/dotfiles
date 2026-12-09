@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.132 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.133 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`4ae7524035244818475dc2db4b09c4067e7b8c7ec3fb6646a95708d8a959acb3`.
+`5745a2430809c29c6d4f63393c18889a2278e230e1cab81c447da1cc4777511c`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -459,6 +459,13 @@ targets. The Git fixture verified search above the phone keyboard and
 using Back to clear the search while keeping Details open. Review and
 Git also keep stable element identities as data and diff layouts change.
 The full Review and Git fixtures passed.
+
+Version 0.2.133 keeps the Retry state for a composer send without a Rex
+acknowledgment, including after reopening Collie. The fixture verified one
+confirmed send, one interrupted paste, and no repeat or extra Enter.
+Terminal Actions scrolls above a short Android keyboard and preserves the
+composer draft when closed. The 105 Rust tests and both Android adapter
+fixtures passed.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
