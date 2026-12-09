@@ -10890,7 +10890,24 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
                 && !crate::review_ui::files::open(&rt.state),
             "The folded file search should open its exact matching file"
         );
+        wait(rt, |s| s.review_agent_route().is_some())?;
+        let copy_target = rt
+            .state
+            .review_agent_route()
+            .context("Linked session to copy from the folded patch")?
+            .target
+            .clone();
+        rt.update(|s, tx| crate::command_ui::session_ref::copy(s, &copy_target, tx));
+        step(rt);
+        let (header, _) = rt.presented("app-header").context("Folded app header")?;
+        let (feedback, _) = rt
+            .presented("navigation-feedback")
+            .context("Session reference copy feedback")?;
         screenshot(rt, &dir.join("review-folded-file-selected-keyboard.png"))?;
+        ensure!(
+            feedback[1] >= header[1] && feedback[1] + feedback[3] <= header[1] + header[3],
+            "Copy feedback covers the folded patch: {feedback:?}, header {header:?}"
+        );
         let patch = rt
             .elements()
             .into_iter()
@@ -10910,6 +10927,19 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             }),
             "Opening a file in a short patch should show source, including after its headers"
         );
+        let (next, _) = rt
+            .presented("diff-next-unviewed")
+            .context("Next unviewed file beside the folded patch path")?;
+        ensure!(
+            next[2] >= 44.0 && next[3] >= 44.0 && next[1] + next[3] <= 180.5,
+            "Give Next unviewed a reachable touch target: {next:?}"
+        );
+        let file = rt.state.review.file;
+        let (x, y) = (next[0] + next[2] / 2.0, next[1] + next[3] / 2.0);
+        rt.touch(12, rune::TouchPhase::Started, x, y, 0.3);
+        rt.touch(12, rune::TouchPhase::Ended, x, y, 0.4);
+        step(rt);
+        ensure!(rt.state.review.file != file && !crate::review_ui::files::open(&rt.state));
         rt.set_display_features([]);
         rt.set_keyboard_inset(0.0);
         rt.set_viewport((390.0, 800.0), 1.0);

@@ -1377,20 +1377,7 @@ fn app(
     let header = header
         .child(el().w(if compact_header { 8.0 } else { 16.0 }))
         .child(workspace_tabs(s, compact_header, touch_controls))
-        .child(
-            row()
-                .key(crate::command_ui::navigation::HEADER_STATUS_SLOT)
-                .w(0.0)
-                .min_w(0.0)
-                .grow(1.0)
-                .h(32.0)
-                .center()
-                .clip_rounded(0.0)
-                .children(crate::command_ui::navigation::header_feedback(
-                    s,
-                    confirmation,
-                )),
-        )
+        .child(header_status(s, confirmation))
         .child(header_action(crate::connection_ui::status_button(
             s,
             compact_header,
@@ -1402,7 +1389,7 @@ fn app(
         .child(header_action(crate::command_ui::shortcuts::toolbar_button()))
         .children(crate::notifications::toolbar(s, touch_controls));
     let header = if touch_layout {
-        compact_header_view(s, landscape_header, narrow_keyboard)
+        compact_header_view(s, landscape_header, narrow_keyboard, confirmation)
     } else {
         header
     };
@@ -1662,7 +1649,24 @@ fn app(
         .child(inset_workspace(workspace, workspace_inset))
 }
 
-fn compact_header_view(s: &State, single_row: bool, narrow_keyboard: bool) -> El {
+fn header_status(s: &State, confirmation: Option<&str>) -> El {
+    row()
+        .key(crate::command_ui::navigation::HEADER_STATUS_SLOT)
+        .w(0.0)
+        .min_w(0.0)
+        .grow(1.0)
+        .h(32.0)
+        .center()
+        .clip_rounded(0.0)
+        .children(crate::command_ui::navigation::header_feedback(s, confirmation))
+}
+
+fn compact_header_view(
+    s: &State,
+    single_row: bool,
+    narrow_keyboard: bool,
+    confirmation: Option<&str>,
+) -> El {
     let command = !s.today.open && !s.review.open && !s.epic.open;
     let mut navigation = row()
         .key("compact-actions")
@@ -1701,7 +1705,7 @@ fn compact_header_view(s: &State, single_row: bool, narrow_keyboard: bool) -> El
         );
     }
     navigation = navigation
-        .child(el().key("compact-header-spacer").grow(1.0).min_w(0.0))
+        .child(header_status(s, confirmation))
         .child(
             crate::connection_ui::status_button(s, true, true)
                 .h(44.0)

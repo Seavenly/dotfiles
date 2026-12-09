@@ -25,6 +25,5 @@ pub(crate) fn copy(s: &mut State, target: &Target, tx: &mut Tx) {
         return;
     };
     tx.copy(reference);
-    tx.announce("Session reference copied", rune::LiveRegion::Polite);
-    super::navigation::set_feedback(s, "Copied the session reference".into(), tx);
+    super::navigation::set_confirmation(s, "Copied session", "Session reference copied", tx);
 }

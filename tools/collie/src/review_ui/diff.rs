@@ -1074,33 +1074,45 @@ pub(super) fn copy_path(s: &mut State, tx: &mut Tx) {
     }
 }
 
-fn file_progress(s: &State, diff: &Diff) -> Option<El> {
+fn file_progress(s: &State, diff: &Diff, touch: bool) -> Option<El> {
     s.review.selection_key()?;
     let count = progress::file_count(s, diff);
     if count == 1 && s.review.patch_file_scope().is_some() {
         return None;
     }
     let viewed = progress::viewed_count(s, diff);
+    let caption = || {
+        label(format!("{viewed}/{count} viewed"))
+            .key("diff-viewed-count")
+            .truncate()
+    };
+    let next = |caption| {
+        chip("diff-next-unviewed", caption, false, |s, tx| {
+            super::progress::next_unviewed(s, tx);
+        })
+        .press_on_return()
+        .label("Next unviewed file")
+        .help("Next unviewed file (U)")
+        .disabled(viewed == count || s.review.pending)
+    };
+    if touch && count > 1 {
+        return Some(
+            next("")
+                .h(44.0)
+                .min_w(44.0)
+                .px(6.0)
+                .gap(5.0)
+                .label(format!("Next unviewed file, {viewed} of {count} viewed"))
+                .child(caption().a11y_hidden())
+                .child(label("›").a11y_hidden()),
+        );
+    }
     Some(
         row()
             .items_center()
             .gap(6.0)
-            .child(
-                label(format!("{viewed}/{count} viewed"))
-                    .key("diff-viewed-count")
-                    .truncate(),
-            )
-            .children((count > 1).then(|| {
-                chip("diff-next-unviewed", "›", false, |s, tx| {
-                    super::progress::next_unviewed(s, tx);
-                })
-                .press_on_return()
-                .h(23.0)
-                .px(6.0)
-                .label("Next unviewed file")
-                .help("Next unviewed file (U)")
-                .disabled(viewed == count || s.review.pending)
-            })),
+            .child(caption())
+            .children((count > 1).then(|| next("›").h(23.0).px(6.0))),
     )
 }
 
@@ -1196,7 +1208,7 @@ fn diff_files(s: &State, diff: &Diff) -> El {
                 .gap(6.0)
                 .items_center()
                 .child(heading)
-                .children(file_progress(s, diff)),
+                .children(file_progress(s, diff, false)),
         )
         .child(
             col()
@@ -1909,7 +1921,12 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool) -> El {
                 .help("A linked hunk could not be matched to this patch.")
                 .color(color(theme::WORKING))
         });
-    let progress = (!show_file_rail).then(|| file_progress(s, diff)).flatten();
+    let progress = (!show_file_rail)
+        .then(|| file_progress(s, diff, touch_controls))
+        .flatten();
+    let touch_progress = touch_controls
+        && progress.is_some()
+        && progress::file_count(s, diff) > 1;
     let linked = (continuous
         && r.scoped_report_files().is_some()
         && picker.is_none()
@@ -1926,7 +1943,7 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool) -> El {
             } else {
                 "diff-patch-summary"
             })
-            .h(if touch_file_picker {
+            .h(if touch_file_picker || touch_progress {
                 44.0
             } else if r.compact_patch {
                 26.0
