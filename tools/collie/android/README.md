@@ -125,7 +125,7 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.138 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.139 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
 `651f97ef0d991a9ec7425d2069778ca567f3acfe073d8681ff53e4262fa0ad5e`.
 Download it through Moshi Preview on port `18766`.
@@ -512,6 +512,14 @@ kept part of the selected patch visible when the keyboard left 180 points.
 Close and archive confirmations passed the folded touch-target checks.
 The Browser adapter verified that a new report heading cancels the
 previous heading's in-flight reading restore.
+
+Version 0.2.139 gives the cleanup confirmation step separate **Keep as
+is** and **Include step** touch actions. Including a step keeps cleanup
+pending until the final action. Android Back dismisses the individual
+decision. Archive uses full-size touch actions, and the composer displays
+its unconfirmed send message until that terminal's draft changes or Rex
+acknowledges the send. The two-process Rex fixture verified the message
+after reopening and with the keyboard leaving 180 points.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
