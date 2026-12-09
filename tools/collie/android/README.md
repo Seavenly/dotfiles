@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.141 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.142 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`e05858035024e03d4d8d6490485730d405585876a2d50a17a6fa99982b730b12`.
+`9cf751c1b8f016795f0cb66b15fb56146be114282236597b7a1c24ebd5896f80`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -532,6 +532,13 @@ opening a file, reloading, commenting, and returning to the terminal.
 Rune's CPU renderer measured the local Browser actions at 44 points in
 compact layouts and 28 points at desktop width. The linked Review
 terminal fixture kept its usable grid when the keyboard obscured it.
+
+Version 0.2.142 keeps Browser Find and Review's new **Sections** picker
+reachable in short keyboard layouts. Rune's CPU renderer verified Find
+and section search in a 390-point hinge region with 180 points above the
+keyboard, using a simulated report. The linked-agent fixture kept the
+Claude draft and composer focus at those dimensions with the Keys strip
+open. The Browser and alert JVM fixtures passed.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
