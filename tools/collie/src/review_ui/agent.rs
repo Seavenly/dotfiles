@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use collie::{
-    backend::Target,
+    backend::{Session, Target},
     hq::{Agent, Provider, ReviewLaunch},
     worker::{Command, Connection, ReviewAgentRoute, TerminalInput},
 };
@@ -10,7 +10,7 @@ use rune::{El, Key, ScrollSpec, Tx, col, row, text};
 use super::{Detail, empty, preview_card, questions, subhead, terminal_content};
 use crate::{
     State, terminal, theme,
-    ui::{chrome_button, color, font, label, terminal_for},
+    ui::{chrome_button, color, font, label, terminal_for, terminal_in, with_availability},
 };
 
 const INPUT_PREFIX: &str = "review-agent-terminal/";
@@ -213,8 +213,10 @@ fn choices(candidates: &[Companion<'_>], current: Option<Companion<'_>>, touch: 
 
 pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
     let touch_entry = compact || cfg!(target_os = "android");
-    let candidates = s.review_companions();
-    if let Some(agent) = s.review_companion() {
+    let candidates = s.displayed_review_companions();
+    if let Some(agent) = s.pick_review_companion(&candidates) {
+        let live = matches!(s.snapshot.connection, Connection::Online(_))
+            && terminal_for(s, agent.target()).is_some();
         let action_height = if touch_entry { 44.0 } else { 27.0 };
         let native_patch = matches!(s.review.detail, Detail::Diff(_));
         let compact = short_landscape || (s.review.compact_patch && native_patch);
@@ -235,8 +237,8 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
             &title
         };
         let title = if candidates.len() > 1 {
-            let open = s.review.show_agent_picker;
-            chrome_button("review-switch-agent", caption, open, |s, tx| {
+            let open = live && s.review.show_agent_picker;
+            let switch = chrome_button("review-switch-agent", caption, open, |s, tx| {
                 if s.review.show_agent_picker {
                     dismiss_choices(s, tx);
                 } else {
@@ -257,7 +259,8 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
                     .font(font(10.0, 550.0))
                     .color(color(theme::MUTED))
                     .a11y_hidden(),
-            )
+            );
+            with_availability(switch, live)
         } else {
             subhead(caption)
                 .label(&title)
@@ -303,10 +306,14 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
             } else {
                 None
             })
-            .child(open);
-        let content = terminal_content(s.snapshot.review.agent.as_ref(), agent.target(), |frame| {
-            terminal::review_agent(s, frame)
-        });
+            .child(with_availability(open, live));
+        let content = if live {
+            terminal_content(s.snapshot.review.agent.as_ref(), agent.target(), |frame| {
+                terminal::review_agent(s, frame)
+            })
+        } else {
+            empty("Reconnecting to the linked terminal…")
+        };
         let content = col()
             .w_full()
             .min_w(0.0)
@@ -321,7 +328,7 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
                     .wrap()
             }))
             .children(
-                (candidates.len() > 1 && s.review.show_agent_picker)
+                (live && candidates.len() > 1 && s.review.show_agent_picker)
                     .then(|| choices(&candidates, Some(agent), touch_entry)),
             )
             .children(
@@ -407,8 +414,23 @@ impl State {
     }
 
     pub(super) fn review_companions(&self) -> Vec<Companion<'_>> {
+        self.review_companions_in(&self.snapshot.sessions)
+    }
+
+    pub(super) fn displayed_review_companions(&self) -> Vec<Companion<'_>> {
+        if self.snapshot.sessions.is_empty()
+            && !self.snapshot.catalog_loaded
+            && let Some(sessions) = self.snapshot.cached_sessions.as_deref()
+        {
+            // Keep the pane and draft in view until Rex can resolve the live route again.
+            return self.review_companions_in(sessions);
+        }
+        self.review_companions()
+    }
+
+    fn review_companions_in<'a>(&'a self, sessions: &'a [Session]) -> Vec<Companion<'a>> {
         let mut agents: Vec<_> = self
-            .linked_agents()
+            .linked_agents(sessions)
             .into_iter()
             .map(Companion::Tracked)
             .collect();
@@ -420,7 +442,7 @@ impl State {
         {
             if self.review.selection_key() == Some(launch.key.as_str())
                 && agents.iter().all(|agent| agent.target() != &launch.target)
-                && let Some(terminal) = terminal_for(self, &launch.target)
+                && let Some(terminal) = terminal_in(sessions, &launch.target)
             {
                 agents.push(Companion::Starting(launch, terminal));
             }
@@ -429,13 +451,14 @@ impl State {
     }
 
     pub(super) fn review_companion(&self) -> Option<Companion<'_>> {
-        let agents = self.review_companions();
+        self.pick_review_companion(&self.review_companions())
+    }
+
+    pub(super) fn pick_review_companion<'a>(&self, agents: &[Companion<'a>]) -> Option<Companion<'a>> {
         if let Some(owner) = self.review.question_agent.as_deref() {
-            return agents
-                .into_iter()
-                .find(|agent| agent.owner() == Some(owner));
+            return agents.iter().copied().find(|agent| agent.owner() == Some(owner));
         }
-        match agents.as_slice() {
+        match agents {
             [only] => Some(*only),
             candidates => candidates
                 .iter()

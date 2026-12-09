@@ -1365,16 +1365,10 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                 );
                 rt.set_viewport((390.0, 800.0), 1.0);
                 step(rt);
-                let system_back = |rt: &mut Runtime<State>| {
-                    crate::system_back::dispatching(true);
-                    rt.key(Key::Escape.into());
-                    step(rt);
-                    crate::system_back::dispatching(false);
-                };
                 rt.update(|_, tx| tx.focus(super::diff::SCROLL, false));
                 step(rt);
                 ensure!(crate::proof::focused(rt, super::diff::SCROLL), "Expected focus outside the open menu");
-                system_back(rt);
+                crate::proof::android_back(rt);
                 ensure!(
                     rt.state.compact_review_pane == super::CompactPane::Detail
                         && rt.find("patch-options-compare").is_some()
@@ -1383,7 +1377,7 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                 );
                 rt.update(|_, tx| tx.blur());
                 step(rt);
-                system_back(rt);
+                crate::proof::android_back(rt);
                 ensure!(rt.find("diff-option-controls").is_none() && highlighted(&rt.state, 51));
                 tap_patch_option(rt, "local-diff-unstaged")?;
                 wait(rt, |s| {
@@ -1412,7 +1406,7 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                 }).context("Unfolded file picker search result")?;
                 ensure!(result.rect[3] >= 44.0 && result.visible[3] >= result.rect[3] - 1.0);
                 ensure!(crate::proof::focused(rt, "diff-file-query"));
-                system_back(rt);
+                crate::proof::android_back(rt);
                 ensure!(rt.find("diff-file-picker-dialog").is_none() && rt.state.review.is_local_diff());
                 rt.set_viewport((320.0, 680.0), 1.0);
                 step(rt);
@@ -1432,7 +1426,7 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                 rt.update(|_, tx| tx.focus(super::diff::SCROLL, false));
                 step(rt);
                 ensure!(crate::proof::focused(rt, super::diff::SCROLL));
-                system_back(rt);
+                crate::proof::android_back(rt);
                 ensure!(
                     rt.find(super::diff::FIND).is_none()
                         && rt.state.compact_review_pane == super::CompactPane::Detail
@@ -1449,7 +1443,7 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                 tap_patch_option(rt, "diff-find")?;
                 rt.update(|_, tx| tx.blur());
                 step(rt);
-                system_back(rt);
+                crate::proof::android_back(rt);
                 ensure!(rt.find(super::diff::FIND).is_none() && highlighted(&rt.state, 51));
             }
         }
@@ -1478,10 +1472,7 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                 ensure!(text_present(rt, TEXT), "Reopening the same patch question lost its unfinished text");
                 ensure!(super::drafts::count(&rt.state) == 0, "Recovery promoted the text to a saved draft");
                 screenshot(rt, &dir.join("restored-phone-uncaptured-question.png"))?;
-                crate::system_back::dispatching(true);
-                rt.key(Key::Escape.into());
-                step(rt);
-                crate::system_back::dispatching(false);
+                crate::proof::android_back(rt);
                 ensure!(
                     rt.find("review-draft-input").is_none() && highlighted(&rt.state, 50),
                     "Android Back should return to the same highlighted patch line"
@@ -6493,10 +6484,7 @@ fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> R
         screenshot(rt, &dir.join("restored-phone-today-terminal.png"))?;
         rt.set_viewport((390.0, 400.0), 1.0);
         step(rt);
-        crate::system_back::dispatching(true);
-        rt.key(Key::Escape.into());
-        step(rt);
-        crate::system_back::dispatching(false);
+        crate::proof::android_back(rt);
         ensure!(
             rt.state.today.open
                 && !rt.state.compact_today_terminal
@@ -9930,7 +9918,7 @@ fn reopen_tuicr(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
         tap(rt, TEAM)?;
         let companion = rt
             .state
-            .linked_agents()
+            .linked_agents(&rt.state.snapshot.sessions)
             .into_iter()
             .find(|agent| agent.title == "Claude fixture")
             .context("Missing the original linked Claude terminal")?;
@@ -10823,10 +10811,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             );
         }
         ensure!(crate::proof::focused(rt, "patch-options-query"));
-        crate::system_back::dispatching(true);
-        rt.key(Key::Escape.into());
-        step(rt);
-        crate::system_back::dispatching(false);
+        crate::proof::android_back(rt);
         ensure!(
             rt.state.review.patch_options_filter.is_none()
                 && rt.state.review.selection_key() == Some("sample/alpha#1")
@@ -10837,10 +10822,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             rt.state.review.file().map(|file| file.path.as_str())
         );
         if rt.state.review.patch_options_open {
-            crate::system_back::dispatching(true);
-            rt.key(Key::Escape.into());
-            step(rt);
-            crate::system_back::dispatching(false);
+            crate::proof::android_back(rt);
         }
         ensure!(!rt.state.review.patch_options_open, "Android Back should dismiss Patch options");
         rt.set_display_features([]);
@@ -11094,6 +11076,63 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         screenshot(rt, &dir.join("review-phone-agent.png"))?;
         ensure!(rt.find("compact-terminal-input").is_some());
         ensure!(rt.find("review-detail").is_none());
+        let mut live = None;
+        rt.update(|s, _| {
+            live = Some(s.snapshot.clone());
+            s.snapshot.cached_sessions = Some(std::mem::take(&mut s.snapshot.sessions));
+            s.snapshot.connection = collie::worker::Connection::Connecting;
+            s.snapshot.catalog_loaded = false;
+            s.snapshot.review = Default::default();
+        });
+        rt.frame(1.0 / 60.0);
+        crate::proof::capture_presented(rt, &dir.join("review-agent-catalog-reconnecting.png"))?;
+        ensure!(
+            rt.find("compact-review-agent").is_some()
+                && rt.find("compact-terminal-input").is_some()
+                && rt.find("review-detail").is_none(),
+            "A temporary Rex catalog gap switched away from the linked agent and its draft"
+        );
+        let (x, y) = rt.find("compact-terminal-input").context("Cached Review composer")?;
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        let mut select = app_chord('a');
+        select.mods.shift = false;
+        rt.key(select);
+        rt.frame(1.0 / 60.0);
+        let edited = "Draft edited beside the patch during reconnect";
+        rt.ime(rune::Ime::Commit(edited.into()));
+        rt.frame(1.0 / 60.0);
+        let draft_matches = |s: &State| {
+            s.compact_review_drafts
+                .get(&route.target)
+                .is_some_and(|draft| draft.text == edited)
+        };
+        ensure!(draft_matches(&rt.state));
+        rt.update(|s, _| {
+            s.snapshot.connection = collie::worker::Connection::Online("fixture".into());
+        });
+        rt.frame(1.0 / 60.0);
+        let tree = rt.accessibility_json();
+        let send = crate::proof::accessibility_node(&tree, "compact-terminal-send")
+            .context("Send while the Review catalog is still loading")?;
+        ensure!(
+            send["states"].as_array().is_some_and(|states| states.contains(&serde_json::json!("disabled"))),
+            "Send became available before the exact linked Rex route returned"
+        );
+        rt.update(|s, _| {
+            s.snapshot = live.take().expect("Saved live Rex state");
+            s.sync_review_previews();
+        });
+        wait(rt, |s| {
+            s.review_agent_route()
+                .is_some_and(|current| current.target == route.target)
+        })
+        .context("Catalog recovery should return to the same linked Rex target")?;
+        ensure!(
+            draft_matches(&rt.state) && crate::proof::focused(rt, "compact-terminal-input"),
+            "Catalog recovery should preserve the linked terminal's edited draft and focus"
+        );
         let clipboard = rune::clipboard::memory();
         rt.use_clipboard(&clipboard);
         let prefix = "CLAUDE_REVIEW_AGENT";
@@ -11268,12 +11307,10 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         };
         select_code(rt, 8.0)?;
         screenshot(rt, &dir.join("review-phone-selected-code-actions.png"))?;
-        crate::system_back::dispatching(true);
-        rt.key(Key::Escape.into());
-        for _ in 0..3 {
+        crate::proof::android_back(rt);
+        for _ in 0..2 {
             step(rt);
         }
-        crate::system_back::dispatching(false);
         ensure!(
             rt.state.compact_review_pane == super::CompactPane::Detail
                 && rt.find("review-selection-actions").is_none()
@@ -14500,13 +14537,7 @@ fn prove_question_pane(rt: &mut Runtime<State>, dir: &Path, question: &str) -> R
         crate::proof::focused(rt, "compact-terminal-input"),
         "The composer must be focused before Android Back"
     );
-    let system_back = |rt: &mut Runtime<State>| {
-        crate::system_back::dispatching(true);
-        rt.key(Key::Escape.into());
-        step(rt);
-        crate::system_back::dispatching(false);
-    };
-    system_back(rt);
+    crate::proof::android_back(rt);
     ensure!(
         rt.state.review.expanded_question.is_none()
             && rt.find("review-agent-questions").is_some()
@@ -14516,7 +14547,7 @@ fn prove_question_pane(rt: &mut Runtime<State>, dir: &Path, question: &str) -> R
         rt.find("review-agent-questions").is_some(),
         crate::proof::focused(rt, "compact-terminal-input")
     );
-    system_back(rt);
+    crate::proof::android_back(rt);
     ensure!(
         rt.find("review-agent-questions").is_none()
             && crate::proof::focused(rt, "compact-terminal-input")
@@ -15391,10 +15422,7 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.update(|_, tx| tx.focus_when_shown("compact-terminal-input", false));
         step(rt);
         ensure!(focused(rt, "compact-terminal-input") && rt.find("review-agent-choices").is_some());
-        crate::system_back::dispatching(true);
-        rt.key(Key::Escape.into());
-        step(rt);
-        crate::system_back::dispatching(false);
+        crate::proof::android_back(rt);
         ensure!(
             rt.state.compact_review_pane == super::CompactPane::Agent
                 && rt.find("review-agent-choices").is_none()

@@ -3116,7 +3116,7 @@ impl State {
         true
     }
 
-    fn linked_agents(&self) -> Vec<&Agent> {
+    fn linked_agents(&self, sessions: &[collie::backend::Session]) -> Vec<&Agent> {
         let key = self.review.selection_key();
         let checkout = self
             .review
@@ -3133,7 +3133,7 @@ impl State {
             .iter()
             .filter(|agent| {
                 agent.archived_at.is_none()
-                    && crate::ui::terminal_for(self, &agent.target).is_some()
+                    && crate::ui::terminal_in(sessions, &agent.target).is_some()
                     && (self.review.question_agent.as_deref() == Some(agent.id.as_str())
                         || (local_target == Some(&agent.target)
                             && local_owner.is_none_or(|owner| agent.id == owner))
@@ -3788,17 +3788,18 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, narrow_keyboard: 
         return empty("Select a pull request or a saved review.");
     }
     let key = r.selection_key();
+    let displayed_companions = s.displayed_review_companions();
     #[cfg(collie_webview)]
     if r.report_only() && s.html.in_review() {
         return workspace::view(
             s,
             None,
             false,
-            !touch_layout && r.show_agent && s.review_companion().is_some(),
+            !touch_layout && r.show_agent && s.pick_review_companion(&displayed_companions).is_some(),
             touch_controls,
         );
     }
-    let has_companion = !s.review_companions().is_empty();
+    let has_companion = !displayed_companions.is_empty();
     let linked = !touch_layout && r.show_agent && has_companion;
     let worktree = r.worktree();
     let local = r.local_checkout();
@@ -4335,7 +4336,7 @@ pub fn view(
         });
     if touch_layout {
         let selected = s.review.selection.is_some();
-        let has_agent = !s.review_companions().is_empty();
+        let has_agent = !s.displayed_review_companions().is_empty();
         let active = match s.compact_review_pane {
             CompactPane::Agent if !has_agent && !selected => CompactPane::Queue,
             CompactPane::Agent if !has_agent => CompactPane::Detail,

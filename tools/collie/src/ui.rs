@@ -620,8 +620,11 @@ pub(super) fn dot(state: &str) -> El {
 }
 
 pub(super) fn terminal_for<'a>(s: &'a State, target: &Target) -> Option<&'a Block> {
-    s.snapshot
-        .sessions
+    terminal_in(&s.snapshot.sessions, target)
+}
+
+pub(super) fn terminal_in<'a>(sessions: &'a [Session], target: &Target) -> Option<&'a Block> {
+    sessions
         .iter()
         .find(|session| session.session_id == target.session)?
         .blocks
@@ -1879,7 +1882,12 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
     } else {
         send
     };
-    let send = with_availability(send, matches!(s.snapshot.connection, Connection::Online(_)));
+    let can_send = if review {
+        s.review_agent_route().is_some_and(|route| &route.target == target)
+    } else {
+        matches!(s.snapshot.connection, Connection::Online(_))
+    };
+    let send = with_availability(send, can_send);
     let entry = if ready {
         label("Question ready in terminal")
             .key("compact-question-ready")

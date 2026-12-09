@@ -345,7 +345,7 @@ pub(super) fn capture(rt: &mut Runtime<State>, path: &Path) -> Result<(Vec<u8>, 
     capture_presented(rt, path)
 }
 
-fn capture_presented(rt: &mut Runtime<State>, path: &Path) -> Result<(Vec<u8>, u32)> {
+pub(super) fn capture_presented(rt: &mut Runtime<State>, path: &Path) -> Result<(Vec<u8>, u32)> {
     let (width, height) = rt.window_viewport();
     let (width, height) = (width.round() as u32, height.round() as u32);
     cpu_boot::fill_masks(&mut rt.text.atlas, 2);
