@@ -362,12 +362,13 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.html.open() || covered(s) {
         return false;
     }
-    if s.html.in_review() && s.focused_review_agent(tx).is_some() {
+    let system_back = crate::system_back::is_back(event);
+    if s.html.in_review() && !system_back && s.focused_review_agent(tx).is_some() {
         return false;
     }
     if event.key == Key::Escape && event.mods == Default::default() {
         if !tx.key_repeat() {
-            leave_page(s, tx, cfg!(target_os = "android"));
+            leave_page(s, tx, system_back || cfg!(target_os = "android"));
         }
         return true;
     }

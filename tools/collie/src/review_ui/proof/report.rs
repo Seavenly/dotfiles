@@ -515,7 +515,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let canvas = &pixels[row_start..row_start + 4];
     let under_patch = &pixels[row_start + 325 * 4..row_start + 735 * 4];
     ensure!(
-        under_patch.chunks_exact(4).all(|pixel| pixel == canvas),
+        under_patch.as_chunks::<4>().0.iter().all(|pixel| pixel.as_slice() == canvas),
         "The Review path footer paints below the usable display area"
     );
     let (x, y) = rt.find("diff-pick-hunks").context("Hunks scope")?;
@@ -2795,8 +2795,8 @@ fn prove_report_browser_chain(
     let system_back = |rt: &mut Runtime<State>| {
         crate::system_back::dispatching(true);
         rt.key(Key::Escape.into());
-        crate::system_back::dispatching(false);
         step(rt);
+        crate::system_back::dispatching(false);
     };
     system_back(rt);
     ensure!(
@@ -2924,6 +2924,19 @@ fn prove_report_browser_chain(
         );
     }
     screenshot(rt, &dir.join("report-in-review.png"))?;
+    wait(rt, |s| s.review_agent_route().is_some())?;
+    let linked = rt.state.review_agent_route().cloned().context("Linked terminal beside the report")?;
+    tap(rt, "review-agent-input")?;
+    system_back(rt);
+    ensure!(
+        rt.state.review.open && rt.state.review_agent_route() == Some(&linked),
+        "Android Back beside the focused agent should stay inside the same Review"
+    );
+    if !rt.state.html.in_review() {
+        rt.update(|s, tx| { s.toggle_review_report(tx); });
+        step(rt);
+    }
+    ensure!(rt.state.html.review_binding() == Some(report));
     rt.set_viewport(original, 1.0);
     step(rt);
     #[cfg(target_os = "macos")]

@@ -10825,8 +10825,8 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         ensure!(crate::proof::focused(rt, "patch-options-query"));
         crate::system_back::dispatching(true);
         rt.key(Key::Escape.into());
-        crate::system_back::dispatching(false);
         step(rt);
+        crate::system_back::dispatching(false);
         ensure!(
             rt.state.review.patch_options_filter.is_none()
                 && rt.state.review.selection_key() == Some("sample/alpha#1")
@@ -10839,8 +10839,8 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         if rt.state.review.patch_options_open {
             crate::system_back::dispatching(true);
             rt.key(Key::Escape.into());
-            crate::system_back::dispatching(false);
             step(rt);
+            crate::system_back::dispatching(false);
         }
         ensure!(!rt.state.review.patch_options_open, "Android Back should dismiss Patch options");
         rt.set_display_features([]);
