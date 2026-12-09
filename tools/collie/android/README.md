@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.149 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.150 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`ea016af841ec2cb2cac4ff40180385c47de3732b2f56a31e69f14bbda6f1ffd2`.
+`04f41831bad0cb7df0962734bb664a6aaae110d3c791afc9b0eb86356d470b2e`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -593,6 +593,19 @@ makes the viewed count a full-size Next unviewed target. A 320-point
 report-linked patch keeps code visible and uses its selected file path
 to open the linked files. The fixture checked Files, Linked, Hunks, and
 Android Back while the keyboard left 180 points.
+
+Version 0.2.150 keeps the selected agent pane and its editor visible
+while Rex reloads its terminal list. The shared Review fixture edited a
+draft with the catalog unavailable, verified Send stays disabled until
+the exact linked route returns, and recovered the same draft and focus.
+The compact composer shows Enter for an empty draft and Send for typed
+text, with the same control width.
+
+The follow-up dual-draft emulator check rendered the connected Claude
+terminal on the installed 0.2.143 baseline. API 36 then hit an input-focus
+ANR. A screenshot-based retry reached the composer and captured black
+frames before typing, so the 0.2.148 dual-draft upgrade check remains
+open. The earlier installed single-draft checks are recorded above.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
