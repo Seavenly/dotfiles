@@ -64,11 +64,13 @@ fn field(
     key: &'static str,
     label: &str,
     placeholder: &str,
+    touch: bool,
     edit: fn(&mut State) -> &mut rune::TextEdit,
 ) -> El {
     form_field(value)
         .key(key)
         .w_full()
+        .h(if touch { 44.0 } else { 34.0 })
         .min_w(0.0)
         .label(label)
         .placeholder(placeholder, color(theme::MUTED))
@@ -101,8 +103,18 @@ pub(super) fn chip(
         .disabled(s.wait_pending.is_some())
 }
 
-fn chips(children: impl IntoIterator<Item = El>) -> El {
-    row().w_full().flex_wrap().gap(5.0).children(children)
+fn chips(children: impl IntoIterator<Item = El>, touch: bool) -> El {
+    row()
+        .w_full()
+        .flex_wrap()
+        .gap(5.0)
+        .children(children.into_iter().map(|child| {
+            if touch {
+                child.min_w(44.0).min_h(44.0)
+            } else {
+                child
+            }
+        }))
 }
 
 /// A section's name, with what is optional about it on the right.
@@ -124,12 +136,12 @@ fn section(title: &str, note: Option<&str>) -> El {
 }
 
 /// How the task comes back, as one segmented control.
-fn methods(s: &State) -> El {
+fn methods(s: &State, touch: bool) -> El {
     let mut modes = row()
         .role("radiogroup")
         .label("When to return")
         .w_full()
-        .h(30.0)
+        .h(if touch { 50.0 } else { 30.0 })
         .padding(2.0)
         .gap(2.0)
         .radius(6.0)
@@ -150,7 +162,7 @@ fn methods(s: &State) -> El {
             .press_on_return()
             .grow(1.0)
             .min_w(0.0)
-            .h(24.0)
+            .h(if touch { 44.0 } else { 24.0 })
             .px(6.0)
             .role("radio")
             .checked(current)
@@ -160,7 +172,7 @@ fn methods(s: &State) -> El {
     modes
 }
 
-fn note(s: &State) -> El {
+fn note(s: &State, touch: bool) -> El {
     let presets = [
         ("wait-note-ci", "CI", "CI"),
         ("wait-note-review-bot", "Review bot", "Review bot"),
@@ -185,13 +197,14 @@ fn note(s: &State) -> El {
         NOTE,
         "Waiting on",
         "A review, a deploy, an answer in a thread…",
+        touch,
         |s| &mut s.wait_note,
     ))
-    .child(chips(presets))
+    .child(chips(presets, touch))
 }
 
 /// The link the task waits on, such as a Slack thread: pasted, or one the task already keeps.
-fn link(s: &State) -> El {
+fn link(s: &State, touch: bool) -> El {
     let kept: Vec<_> = s
         .wait_agent
         .as_deref()
@@ -225,12 +238,13 @@ fn link(s: &State) -> El {
             LINK,
             "Link the task waits on",
             "Paste a Slack thread or other link",
+            touch,
             |s| &mut s.wait_link,
         ))
-        .child(chips(picks))
+        .child(chips(picks, touch))
 }
 
-fn when(s: &State) -> El {
+fn when(s: &State, touch: bool) -> El {
     let presets = [
         ("wait-hour", "1 hour", "60"),
         ("wait-two-hours", "2 hours", "120"),
@@ -258,6 +272,7 @@ fn when(s: &State) -> El {
                         TIME,
                         "When to return",
                         "30m, 2h30m, 4pm, tomorrow 9am",
+                        touch,
                         |s| s.wait_time.edit(),
                     )
                     .w(230.0)
@@ -265,11 +280,11 @@ fn when(s: &State) -> El {
                 )
                 .child(crate::wait_clock_ui::view(s).grow(1.0).min_w(0.0)),
         )
-        .child(chips(presets.into_iter().chain([calendar::trigger(s)])))
+        .child(chips(presets.into_iter().chain([calendar::trigger(s)]), touch))
         .children(calendar::view(s))
 }
 
-fn pull(s: &State) -> El {
+fn pull(s: &State, touch: bool) -> El {
     let conditions = [
         ("wait-for-approval", PrCondition::Approval),
         ("wait-for-merge", PrCondition::Merge),
@@ -305,14 +320,15 @@ fn pull(s: &State) -> El {
             PULL,
             "Pull request reference",
             "GitHub URL or owner/repository#number",
+            touch,
             |s| &mut s.wait_pr,
         ))
         .children(branch::view(s))
-        .child(chips(conditions))
+        .child(chips(conditions, touch))
         .child(label(ending).wrap())
 }
 
-pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
+pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<El> {
     let target = s.wait_target.as_ref()?;
     let terminal = terminal_for(s, target);
     let space = s
@@ -331,48 +347,76 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
     } else {
         "Park this task"
     };
-    let header = col()
-        .w_full()
-        .px(16.0)
-        .pt(14.0)
-        .pb(12.0)
-        .gap(3.0)
-        .child(
-            text(title)
-                .font(font(16.0, 650.0))
-                .color(color(theme::TEXT)),
-        )
-        .child(
-            label(space.map_or_else(
-                || subject.to_owned(),
-                |space| format!("{subject} · {}", space.label),
-            ))
-            .truncate(),
-        );
+    let short = touch && height < 230.0;
+    let task = space.map_or_else(
+        || subject.to_owned(),
+        |space| format!("{subject} · {}", space.label),
+    );
+    let text_title = text(title).font(font(16.0, 650.0)).color(color(theme::TEXT));
+    let task_label = label(&task).truncate().min_w(0.0).help_when_truncated(&task);
+    let header = if short {
+        row()
+            .h(34.0)
+            .px(12.0)
+            .gap(8.0)
+            .items_center()
+            .child(text_title)
+            .child(task_label.shrink())
+    } else {
+        col()
+            .px(16.0)
+            .pt(14.0)
+            .pb(12.0)
+            .gap(3.0)
+            .child(text_title)
+            .child(task_label)
+    }
+    .key("wait-heading")
+    .w_full();
     let fields = col()
         .key("wait-fields")
         .w_full()
         .min_h(0.0)
         .shrink()
-        .max_h((height - 150.0).max(90.0))
-        .padding(16.0)
-        .gap(18.0)
+        .max_h(if short {
+            (height - 110.0).max(0.0)
+        } else {
+            (height - 150.0).max(90.0)
+        })
+        .padding(if short { 10.0 } else { 16.0 })
+        .gap(if short { 12.0 } else { 18.0 })
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(note(s))
-        .child(link(s))
+        .child(note(s, touch).key("wait-note-section"))
+        .child(link(s, touch).key("wait-link-section"))
         .child(
             section("Return", None)
-                .child(methods(s))
+                .key("wait-return-section")
+                .child(methods(s, touch))
                 .children(match s.wait_mode {
-                    WaitMode::Timer => Some(when(s)),
-                    WaitMode::Pull => Some(pull(s)),
-                    WaitMode::Manual => {
-                        Some(label("Stays parked until you clear it or return to the task.").wrap())
-                    }
+                    WaitMode::Timer => Some(when(s, touch).key("wait-timer-fields")),
+                    WaitMode::Pull => Some(pull(s, touch).key("wait-pull-fields")),
+                    WaitMode::Manual => Some(
+                        label("Stays parked until you clear it or return to the task.")
+                            .key("wait-manual-hint")
+                            .wrap(),
+                    ),
                 }),
         );
+    let fields = if touch {
+        fields.on_layout_tx(|_: &mut State, _, tx| {
+            let field = [NOTE, LINK, TIME, PULL]
+                .into_iter()
+                .find(|key| tx.focused() == Some(*key));
+            if let Some(field) = field {
+                tx.scroll_center_unless_visible_in_instant("wait-fields", field);
+            }
+            tx.live_only();
+        })
+    } else {
+        fields
+    };
     let error = s.wait_error.as_ref().map(|error| {
         text(error)
             .key("wait-error")
@@ -383,18 +427,17 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
             .px(16.0)
             .pt(8.0)
             .wrap()
-            .max_lines(3)
+            .max_lines(if short { 1 } else { 3 })
             .help_when_truncated(error)
     });
     let can_write = s.wait_pending.is_none() && s.hq_worker.is_some() && terminal.is_some();
     let writing = s.wait_pending.as_ref().map(|pending| pending.write);
-    let compact = width < 440.0;
-    let secondary_height = if compact { 44.0 } else { 28.0 };
-    let primary_height = if compact { 44.0 } else { 30.0 };
+    let secondary_height = if touch { 44.0 } else { 28.0 };
+    let primary_height = if touch { 44.0 } else { 30.0 };
     let actions = row()
         .w_full()
-        .h(56.0)
-        .px(16.0)
+        .h(if short { 50.0 } else { 56.0 })
+        .px(if short { 12.0 } else { 16.0 })
         .gap(8.0)
         .items_center()
         .children(waiting.then(|| {

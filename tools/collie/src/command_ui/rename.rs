@@ -214,11 +214,10 @@ pub(crate) fn poll(s: &mut State) -> bool {
     true
 }
 
-pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<El> {
     let editor = s.command.rename.as_ref()?;
     let busy = editor.response.is_some();
     let title = editor.subject.title();
-    let compact = width < 440.0;
     let short = height < 240.0;
     let mut form = col()
         .w_full()
@@ -235,7 +234,8 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
                 .label(title)
                 .disabled(busy)
                 .single_line()
-                .h(36.0)
+                .align_y(rune::Align::Center)
+                .h(if touch { 44.0 } else { 36.0 })
                 .px(9.0)
                 .w_full()
                 .radius(5.0)
@@ -263,8 +263,8 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Optio
     if let Some(error) = &editor.error {
         form = form.child(label(error).wrap().color(color(theme::WORKING)));
     }
-    let secondary_height = if compact { 44.0 } else { 28.0 };
-    let primary_height = if compact { 44.0 } else { 30.0 };
+    let secondary_height = if touch { 44.0 } else { 28.0 };
+    let primary_height = if touch { 44.0 } else { 30.0 };
     let actions = row().w_full().gap(6.0).items_center().child(el().grow(1.0));
     let actions = if busy {
         actions.child(label("Saving…"))

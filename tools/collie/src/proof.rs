@@ -8583,7 +8583,21 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
         "Rename must be entirely above the keyboard, got [{x}, {y}, {width}, {height}]"
     );
     ensure!(focused(rt, "rename-value"), "Folding with the keyboard open should keep the rename field focused");
+    let (field, _) = rt.presented("rename-value").context("Phone tab name field")?;
+    ensure!(field[3] >= 44.0, "The phone name field needs a full touch target: {field:?}");
     screenshot(rt, &dir.join("rex-rename-tab-phone-keyboard.png"))?;
+    rt.set_keyboard_inset(0.0);
+    rt.set_viewport((840.0, 720.0), 1.0);
+    rt.set_touch_controls(true);
+    step(rt);
+    for key in ["rename-value", "rename-default", "rename-cancel", "rename-save"] {
+        let (bounds, _) = rt.presented(key).context("Unfolded tab Rename control")?;
+        ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0, "{key} needs a full touch target: {bounds:?}");
+    }
+    ensure!(focused(rt, "rename-value"));
+    rt.set_viewport((320.0, 680.0), 1.0);
+    rt.set_keyboard_inset(500.0);
+    step(rt);
     let (x, y) = rt.find("rename-save").context("Touch Save above the keyboard")?;
     rt.touch(81, rune::TouchPhase::Started, x, y, 0.0);
     rt.touch(81, rune::TouchPhase::Ended, x, y, 0.05);
@@ -17020,11 +17034,22 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     visible_controls(rt, &["wait-note", "wait-cancel", "wait-save"])?;
     ensure!(focused(rt, "wait-note"));
+    let (note, _) = rt.presented("wait-note").context("Park task note field")?;
+    ensure!(note[3] >= 44.0, "Park needs a full touch target for the note field: {note:?}");
     rt.ime(rune::Ime::Commit("確認を待つ".into()));
     step(rt);
     ensure!(rt.state.wait_note.text == "確認を待つ");
     screenshot(rt, &dir.join("park-phone-keyboard.png"))?;
     rt.set_keyboard_inset(0.0);
+    rt.set_viewport((840.0, 720.0), 1.0);
+    rt.set_touch_controls(true);
+    step(rt);
+    for key in ["wait-mode-manual", "wait-mode-time", "wait-mode-pr", "wait-save"] {
+        let (bounds, _) = rt.presented(key).context("Unfolded Park control")?;
+        ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0, "{key} needs a full touch target: {bounds:?}");
+    }
+    ensure!(focused(rt, "wait-note") && rt.state.wait_note.text == "確認を待つ");
+    rt.set_touch_controls(false);
     rt.set_viewport(viewport, 1.0);
     step(rt);
     return_on(rt, "wait-mode-pr")?;
@@ -17103,7 +17128,15 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Park must stay in one display area above the keyboard, got [{x}, {y}, {width}, {height}]"
     );
     visible_controls(rt, &["wait-pr", "wait-save", "wait-cancel"])?;
-    screenshot(rt, &dir.join("park-fold-keyboard.png"))?;
+    rt.set_keyboard_inset(615.0);
+    capture(rt, &dir.join("park-fold-keyboard.png"))?;
+    let ([x, y, width, height], _) = rt.presented("wait-dialog").context("Short folded Park dialog")?;
+    ensure!(
+        x >= 320.0 && y >= 0.0 && x + width <= 740.5 && y + height <= 185.5,
+        "Park must stay above a short keyboard: [{x}, {y}, {width}, {height}]"
+    );
+    visible_controls(rt, &["wait-pr", "wait-save", "wait-cancel"])?;
+    ensure!(focused(rt, "wait-pr"), "Shrinking the viewport should keep the PR field focused");
     let (x, y) = rt.find("wait-save").context("Touch Park above the keyboard")?;
     rt.touch(67, rune::TouchPhase::Started, x, y, 0.0);
     rt.touch(67, rune::TouchPhase::Ended, x, y, 0.05);
