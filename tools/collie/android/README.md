@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.147 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.148 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`2d15452afc506ade758df498701c22ac3a9bb4328f2db2af8df5f5c9fa37387d`.
+`b51f53e235c816865e552b57f54a2b1f3ddba19e835794a6e1f94ae0eb6247f5`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -580,6 +580,13 @@ The Rex reconnect test edited the draft while offline, copied the raw
 transport error from Connection Details, and reopened the exact edited
 draft after recovery. Installed Claude and Codex hook checks passed
 against local model fixtures, including question and approval resolution.
+
+Version 0.2.148 fits the patch title and Options on one row in the short
+folded Review pane. After file selection, the patch aligns to source
+when its file and hunk headers would use the visible space. The fixture
+checked an actual code line above the keyboard after choosing a file.
+Saved notes keep their original source in the editor header while the
+field and save controls stay visible.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
