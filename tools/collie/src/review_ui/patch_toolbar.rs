@@ -171,7 +171,7 @@ pub(crate) fn find_in_patch(s: &mut State, tx: &mut Tx) {
     }
 }
 
-pub(super) fn view(s: &State, touch_controls: bool) -> El {
+pub(super) fn view(s: &State, touch_controls: bool, compact_report_tools: bool) -> El {
     let r = &s.review;
     let options = r.patch_options_open;
     let height = if touch_controls {
@@ -213,11 +213,11 @@ pub(super) fn view(s: &State, touch_controls: bool) -> El {
         .items_center()
         .gap(4.0)
         .children(local_comments::button(r, touch_controls))
-        .children(report_scope_button(r, height))
+        .children(report_scope_button(r, height, compact_report_tools))
         .child(trigger)
 }
 
-fn report_scope_button(r: &super::ReviewState, height: f32) -> Option<El> {
+fn report_scope_button(r: &super::ReviewState, height: f32, compact: bool) -> Option<El> {
     if r.hunk_focus.is_some() {
         return Some(
             chrome_button("diff-hunk-focus-exit", "Exit focus", false, |s, tx| {
@@ -229,18 +229,20 @@ fn report_scope_button(r: &super::ReviewState, height: f32) -> Option<El> {
             .shortcut_hint("h or Escape"),
         );
     }
-    let title = if r.linked_patch_expanded()? {
-        "Show linked changes"
+    let (title, short) = if r.linked_patch_expanded()? {
+        ("Show linked changes", "Linked")
     } else if r.is_local_diff() {
-        "Show all hunks"
+        ("Show all hunks", "All hunks")
     } else {
-        "Show full patch"
+        ("Show full patch", "Full patch")
     };
     Some(
-        chrome_button("diff-scope-linked", title, false, |s, tx| {
+        chrome_button("diff-scope-linked", if compact { short } else { title }, false, |s, tx| {
             s.review.toggle_report_scope(tx)
         })
         .h(height)
+        .min_w(if compact { 44.0 } else { 0.0 })
+        .label(title)
         .press_on_return()
         .shortcut_hint("l in diff"),
     )

@@ -1116,7 +1116,7 @@ fn file_progress(s: &State, diff: &Diff, touch: bool) -> Option<El> {
     )
 }
 
-fn linked_file_picker(r: &ReviewState) -> Option<El> {
+fn linked_file_picker(r: &ReviewState, touch: bool) -> Option<El> {
     if r.hunk_focus.is_some() {
         return None;
     }
@@ -1125,18 +1125,16 @@ fn linked_file_picker(r: &ReviewState) -> Option<El> {
     if count == 1 && group.missing.is_empty() {
         return None;
     }
+    let title = format!("Linked files · {count}");
+    let caption = if touch { format!("Linked · {count}") } else { title.clone() };
     Some(
-        chip(
-            "diff-report-files",
-            &format!("Linked files · {count}"),
-            false,
-            |s, tx| {
-                super::files::toggle(s, tx);
-            },
-        )
+        chip("diff-report-files", &caption, false, |s, tx| {
+            super::files::toggle(s, tx);
+        })
         .press_on_return()
+        .label(title)
         .px(7.0)
-        .h(if r.compact_patch { 23.0 } else { 25.0 }),
+        .h(if touch { 44.0 } else if r.compact_patch { 23.0 } else { 25.0 }),
     )
 }
 
@@ -1162,7 +1160,7 @@ fn diff_files(s: &State, diff: &Diff) -> El {
         format!("{count} files")
     };
     let linked_picker = (!s.review.unviewed_only && s.review.scoped_file_rail().is_some())
-        .then(|| linked_file_picker(&s.review))
+        .then(|| linked_file_picker(&s.review, false))
         .flatten();
     let heading = linked_picker.map_or_else(
         || subhead(&title).grow(1.0).min_w(0.0).truncate(),
@@ -1897,7 +1895,10 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool) -> El {
             .radius(4.0)
             .fill(color(theme::PANEL))
     });
-    let picker = (!picker_in_rail).then(|| linked_file_picker(r)).flatten();
+    let picker = (!picker_in_rail)
+        .then(|| linked_file_picker(r, touch_controls))
+        .flatten();
+    let touch_linked_picker = touch_controls && picker.is_some();
     let hunks = selection
         .filter(|_| r.hunk_focus.is_none())
         .filter(|selection| !selection.hunks.is_empty() && selection.hunks.len() < file.hunks.len())
@@ -1935,7 +1936,8 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool) -> El {
     .then(|| label("Linked changes"));
     let focused = r.hunk_focus.is_some().then(|| label("Focused hunk"));
     let touch_file_picker = s.compact_layout && sticky_file && picker.is_none();
-    let status = [picker, hunks, missing, linked, focused];
+    let touch_linked_path = s.compact_layout && picker.is_some() && (!continuous || sticky_file);
+    let status = [picker.filter(|_| !touch_linked_path), hunks, missing, linked, focused];
     let summary = (!continuous || sticky_file || status.iter().any(Option::is_some)).then(|| {
         row()
             .key(if sticky_file {
@@ -1943,7 +1945,7 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool) -> El {
             } else {
                 "diff-patch-summary"
             })
-            .h(if touch_file_picker || touch_progress {
+            .h(if touch_file_picker || touch_progress || touch_linked_picker {
                 44.0
             } else if r.compact_patch {
                 26.0
@@ -1962,14 +1964,17 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool) -> El {
             }))
             .children((!continuous || sticky_file).then(|| {
                 let caption = path_caption(file);
-                let caption = if touch_file_picker {
-                    chrome_button("diff-current-path", "", false, |s, tx| {
+                let caption = if touch_file_picker || touch_linked_path {
+                    let (key, action) = if touch_linked_path {
+                        ("diff-report-files", "Choose a linked file")
+                    } else {
+                        ("diff-current-path", "Choose a file")
+                    };
+                    chrome_button(key, "", false, |s, tx| {
                         super::files::toggle(s, tx);
                     })
-                    .label(format!(
-                        "Choose a file. Current file: {}",
-                        escaped_path(&file.path)
-                    ))
+                    .label(format!("{action}. Current file: {}", escaped_path(&file.path)))
+                    .press_on_return()
                     .h(44.0)
                     .grow(1.0)
                     .min_w(0.0)

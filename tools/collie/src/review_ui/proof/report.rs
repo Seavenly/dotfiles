@@ -429,6 +429,51 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .is_some_and(|file| file.path == "src/removed.txt"),
         "Next file should skip unrelated files in a report's patch"
     );
+    let before_narrow = rt.window_viewport();
+    rt.set_viewport((664.0, 800.0), 1.0);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [320.0, 0.0, 24.0, 800.0],
+        rune::DisplayFeatureOrientation::Vertical,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    rt.set_keyboard_inset(620.0);
+    step(rt);
+    screenshot(rt, &dir.join("report-linked-patch-narrow-keyboard.png"))?;
+    let (patch, _) = rt.presented("diff-scroll").context("Narrow linked patch")?;
+    ensure!(
+        patch[3] >= 21.0 && patch[1] + patch[3] <= 180.5,
+        "Keep code visible above the keyboard in a 320-point report-linked patch: {patch:?}"
+    );
+    let (linked, _) = rt
+        .presented("diff-report-files")
+        .context("Linked files control in the narrow patch")?;
+    ensure!(
+        linked[2] >= 100.0 && linked[3] >= 44.0
+            && linked[0] + linked[2] <= 320.5 && linked[1] + linked[3] <= 180.5,
+        "The linked file path should have room to read and tap above the keyboard: {linked:?}"
+    );
+    let patch_file = rt.state.review.file;
+    let (x, y) = (linked[0] + linked[2] / 2.0, linked[1] + linked[3] / 2.0);
+    rt.touch(120, rune::TouchPhase::Started, x, y, 0.0);
+    rt.touch(120, rune::TouchPhase::Ended, x, y, 0.05);
+    step(rt);
+    crate::proof::visible_controls(rt, &[
+        "diff-file-query",
+        "diff-pick-report",
+        "diff-pick-files",
+        "diff-pick-hunks",
+        "diff-file-picker-close",
+    ])?;
+    screenshot(rt, &dir.join("report-linked-files-narrow-keyboard.png"))?;
+    crate::system_back::dispatching(true);
+    rt.key(Key::Escape.into());
+    step(rt);
+    crate::system_back::dispatching(false);
+    ensure!(rt.state.review.file == patch_file && rt.state.review.scoped_file_rail().is_some());
+    rt.set_display_features([]);
+    rt.set_keyboard_inset(0.0);
+    rt.set_viewport(before_narrow, 1.0);
+    step(rt);
     crate::proof::return_on(rt, "diff-report-files")?;
     ensure!(
         crate::proof::focused(rt, "diff-file-query"),

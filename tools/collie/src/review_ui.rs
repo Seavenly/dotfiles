@@ -3782,7 +3782,7 @@ fn working_copy_scopes(
     choices
 }
 
-fn detail(s: &State, touch_layout: bool, touch_controls: bool) -> El {
+fn detail(s: &State, touch_layout: bool, touch_controls: bool, narrow_keyboard: bool) -> El {
     let r = &s.review;
     if r.selection.is_none() {
         return empty("Select a pull request or a saved review.");
@@ -3871,6 +3871,8 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool) -> El {
     let show_patch_tools = patch_loaded && !s.html.in_review();
     #[cfg(not(collie_webview))]
     let show_patch_tools = patch_loaded;
+    let compact_report_tools =
+        narrow_keyboard && show_patch_tools && (report_patch || r.hunk_focus.is_some());
     let mut buttons = row()
         .min_w(0.0)
         .flex_wrap()
@@ -4021,7 +4023,8 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool) -> El {
         buttons = buttons.children(worktree_actions::button(r, entry));
     }
     buttons = buttons.children(worktree_editor::view(s));
-    let mut patch_tools = show_patch_tools.then(|| patch_toolbar::view(s, touch_controls));
+    let mut patch_tools = show_patch_tools
+        .then(|| patch_toolbar::view(s, touch_controls, compact_report_tools));
     if local_actions.is_none() {
         buttons = buttons.children(patch_tools.take());
     }
@@ -4091,7 +4094,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool) -> El {
                 .flex_wrap()
                 .items_center()
                 .gap(8.0)
-                .child(identity)
+                .children((!compact_report_tools).then_some(identity))
                 .child(buttons),
         );
     header = if show_patch_tools && local_actions.is_some() {
@@ -4128,14 +4131,19 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool) -> El {
         );
     }
     let body = workspace::view(s, key, local.is_some(), linked, touch_controls);
-    col()
+    let detail = col()
         .key("review-detail")
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
         .child(header)
         .child(divider())
-        .child(body)
+        .child(body);
+    if compact_report_tools {
+        detail.role("group").label(format!("{title} · {meta}"))
+    } else {
+        detail
+    }
 }
 
 fn set_queue_visible(s: &mut State, visible: bool) {
@@ -4381,7 +4389,9 @@ pub fn view(
                 true,
                 short_landscape,
             ),
-            CompactPane::Detail => detail(s, true, touch_controls),
+            CompactPane::Detail => {
+                detail(s, true, touch_controls, short_landscape && width < 400.0)
+            }
             CompactPane::Agent => col()
                 .w_full()
                 .grow(1.0)
@@ -4403,5 +4413,5 @@ pub fn view(
             )))
             .child(sizing::handle());
     }
-    layout.child(crate::ui::workspace_pane(detail(s, false, touch_controls)))
+    layout.child(crate::ui::workspace_pane(detail(s, false, touch_controls, false)))
 }
