@@ -2402,6 +2402,12 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     let compact_actions = width < 440.0;
     let inline_filter = touch && matches!(panel.page, Page::List) && panel.filter.is_some();
     let short_touch = touch && height < 230.0;
+    let short_question = short_touch
+        && height <= 200.0
+        && in_place.is_none()
+        && !panel.library
+        && remove_draft.is_none()
+        && matches!(&panel.page, Page::Editor(editor) if editor.question.is_some());
     let dismiss_on_click = !preparing
         && !matches!(&panel.page, Page::Editor(editor)
         if editor.has_edits(s.command.review_drafts()));
@@ -2497,9 +2503,9 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                 };
                 let content = col()
                     .w_full()
-                    .gap(if short_editor { 6.0 } else { 8.0 })
+                    .gap(if short_question { 4.0 } else if short_editor { 6.0 } else { 8.0 })
                     .px(14.0)
-                    .py(if short_editor { 10.0 } else { 14.0 })
+                    .py(if short_question { 4.0 } else if short_editor { 10.0 } else { 14.0 })
                     .child(source_line(source).key("review-draft-source"))
                     .children(panel.library.then(|| source_line(library::context(anchor))))
                     .children(question.is_none().then(|| kind_picker(*kind, touch)))
@@ -2524,7 +2530,9 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                             .font(font(12.0, 500.0).mono())
                             .color(color(theme::MUTED))
                             .wrap();
-                        if short_editor {
+                        if short_question {
+                            preview.max_lines(1)
+                        } else if short_editor {
                             preview.max_lines(2)
                         } else {
                             preview
@@ -2690,7 +2698,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                 .radius(10.0)
                 .border(1.0, color(theme::BORDER))
                 .fill(color(theme::CHROME))
-                .children((!compact).then(|| {
+                .children((!compact && !short_question).then(|| {
                     col()
                         .key("review-draft-heading")
                         .w_full()

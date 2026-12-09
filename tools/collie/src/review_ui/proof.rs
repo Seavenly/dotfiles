@@ -10860,6 +10860,41 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             ensure!(bounds[3] >= 44.0, "Touch target {key} is only {bounds:?}");
         }
         screenshot(rt, &dir.join("review-phone-file-picker.png"))?;
+        rt.set_viewport((664.0, 800.0), 1.0);
+        rt.set_display_features([rune::DisplayFeature::hinge(
+            [320.0, 0.0, 24.0, 800.0],
+            rune::DisplayFeatureOrientation::Vertical,
+            rune::DisplayFeatureState::Flat,
+        )]);
+        rt.set_keyboard_inset(620.0);
+        step(rt);
+        rt.ime(rune::Ime::Commit("large.txt".into()));
+        step(rt);
+        screenshot(rt, &dir.join("review-folded-file-picker-keyboard.png"))?;
+        let file_key = rt
+            .elements()
+            .into_iter()
+            .find_map(|node| node.key.filter(|key| key.starts_with("diff-file-pick/")))
+            .context("One file matches the folded search")?;
+        crate::proof::visible_controls(
+            rt,
+            &["diff-file-query", &file_key, "diff-file-picker-close"],
+        )?;
+        let ([x, y, width, height], _) = rt
+            .presented(&file_key)
+            .context("Matching file above the keyboard")?;
+        ensure!(x + width <= 320.5 && y + height <= 180.5 && height >= 44.0);
+        tap(rt, &file_key)?;
+        ensure!(
+            rt.state.review.file().is_some_and(|file| file.path == "src/large.txt")
+                && !crate::review_ui::files::open(&rt.state),
+            "The folded file search should open its exact matching file"
+        );
+        rt.set_display_features([]);
+        rt.set_keyboard_inset(0.0);
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        tap(rt, "diff-current-path")?;
         tap(rt, "diff-file-picker-close")?;
         tap(rt, "diff-current-path")?;
         tap(rt, "diff-file-pick/1")?;
@@ -10932,6 +10967,34 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             "The comment editor must stay on one side of the hinge above the keyboard"
         );
         screenshot(rt, &dir.join("review-folded-line-question.png"))?;
+        rt.set_viewport((664.0, 800.0), 1.0);
+        rt.set_display_features([rune::DisplayFeature::hinge(
+            [320.0, 0.0, 24.0, 800.0],
+            rune::DisplayFeatureOrientation::Vertical,
+            rune::DisplayFeatureState::Flat,
+        )]);
+        rt.set_keyboard_inset(620.0);
+        step(rt);
+        screenshot(rt, &dir.join("review-folded-line-question-short-keyboard.png"))?;
+        crate::proof::visible_controls(
+            rt,
+            &[
+                "review-draft-source",
+                "review-draft-recipient",
+                "review-draft-input",
+                "review-draft-cancel",
+                "review-question-prepare",
+            ],
+        )?;
+        for key in ["review-draft-input", "review-question-prepare"] {
+            let ([x, y, width, height], _) = rt
+                .presented(key)
+                .with_context(|| format!("Folded question control {key}"))?;
+            ensure!(
+                x >= 0.0 && x + width <= 320.5 && y >= 0.0 && y + height <= 180.5,
+                "{key} crosses the hinge or keyboard: [{x}, {y}, {width}, {height}]"
+            );
+        }
         let (x, y) = rt.find("review-question-prepare").context("Touch Paste to agent above the keyboard")?;
         rt.touch(11, rune::TouchPhase::Started, x, y, 0.8);
         rt.touch(11, rune::TouchPhase::Ended, x, y, 0.85);

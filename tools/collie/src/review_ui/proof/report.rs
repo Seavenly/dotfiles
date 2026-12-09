@@ -2925,8 +2925,13 @@ fn prove_report_browser_chain(
     }
     screenshot(rt, &dir.join("report-in-review.png"))?;
     wait(rt, |s| s.review_agent_route().is_some())?;
-    let linked = rt.state.review_agent_route().cloned().context("Linked terminal beside the report")?;
+    let linked = rt
+        .state
+        .review_agent_route()
+        .cloned()
+        .context("Linked terminal beside the report")?;
     tap(rt, "review-agent-input")?;
+    ensure!(crate::proof::focused(rt, &review_ui::agent::input_key(&linked)));
     system_back(rt);
     ensure!(
         rt.state.review.open && rt.state.review_agent_route() == Some(&linked),
