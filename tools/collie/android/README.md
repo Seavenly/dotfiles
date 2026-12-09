@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.137 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.138 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`ce741cc824c2786dea860188778395e56933c2b286085a08da2369cf698e75d0`.
+`651f97ef0d991a9ec7425d2069778ca567f3acfe073d8681ff53e4262fa0ad5e`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -505,6 +505,13 @@ waited for the composer to gain focus, entered one character, and verified
 that it was saved against Claude's terminal over disposable Rex and HQ.
 The signed upgrade from 0.2.136 to 0.2.137 kept the protected profile and SSH
 key and cold-launched the same terminal with its draft and Report action.
+
+Version 0.2.138 packs Review navigation into one app header row on a
+short folded display and puts pane tabs beside the patch. The renderer
+kept part of the selected patch visible at a 180-point keyboard inset.
+Close and archive confirmations passed the folded touch-target checks.
+The Browser adapter verified that a new report heading cancels the
+previous heading's in-flight reading restore.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
