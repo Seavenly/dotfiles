@@ -465,10 +465,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "diff-file-picker-close",
     ])?;
     screenshot(rt, &dir.join("report-linked-files-narrow-keyboard.png"))?;
-    crate::system_back::dispatching(true);
-    rt.key(Key::Escape.into());
-    step(rt);
-    crate::system_back::dispatching(false);
+    crate::proof::android_back(rt);
     ensure!(rt.state.review.file == patch_file && rt.state.review.scoped_file_rail().is_some());
     rt.set_display_features([]);
     rt.set_keyboard_inset(0.0);
@@ -2837,20 +2834,14 @@ fn prove_report_browser_chain(
         .context("A Browser bridge link should open the exact native patch location")
     };
     open_patch(rt)?;
-    let system_back = |rt: &mut Runtime<State>| {
-        crate::system_back::dispatching(true);
-        rt.key(Key::Escape.into());
-        step(rt);
-        crate::system_back::dispatching(false);
-    };
-    system_back(rt);
+    crate::proof::android_back(rt);
     ensure!(
         !rt.state.review.open
             && rt.state.html.shows_in_command(report)
             && rt.state.snapshot.selected.as_ref() == Some(&report.target),
         "Android Back should restore the Command report and its original terminal"
     );
-    system_back(rt);
+    crate::proof::android_back(rt);
     ensure!(
         !rt.state.html.open() && rt.state.snapshot.selected.as_ref() == Some(&report.target),
         "Another Back should close the Command report without changing the terminal"
@@ -2880,7 +2871,7 @@ fn prove_report_browser_chain(
     println!("PASS the phone patch button returns to the exact source report page in Command");
     open_patch(rt)?;
     rt.update(|s, _| s.html.discard_parked_report());
-    system_back(rt);
+    crate::proof::android_back(rt);
     wait(rt, |s| {
         s.html.shows_in_command(report)
             && crate::local_html::page_ready(s)
@@ -2936,7 +2927,7 @@ fn prove_report_browser_chain(
     step(rt);
     open_patch(rt)?;
     let agent = rt.state.review_agent_route().cloned();
-    system_back(rt);
+    crate::proof::android_back(rt);
     ensure!(
         rt.state.html.review_binding() == Some(report)
             && rt.state.review_agent_route() == agent.as_ref(),
@@ -2977,7 +2968,7 @@ fn prove_report_browser_chain(
         .context("Linked terminal beside the report")?;
     tap(rt, "review-agent-input")?;
     ensure!(crate::proof::focused(rt, &review_ui::agent::input_key(&linked)));
-    system_back(rt);
+    crate::proof::android_back(rt);
     ensure!(
         rt.state.review.open && rt.state.review_agent_route() == Some(&linked),
         "Android Back beside the focused agent should stay inside the same Review"

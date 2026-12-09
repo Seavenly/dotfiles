@@ -39,6 +39,14 @@ pub(super) fn step(rt: &mut Runtime<State>) {
     rt.frame(1.0 / 60.0);
 }
 
+pub(super) fn android_back(rt: &mut Runtime<State>) {
+    crate::system_back::dispatching(true);
+    rt.key(Key::Escape.into());
+    // Rune delivers the queued key while stepping the window.
+    step(rt);
+    crate::system_back::dispatching(false);
+}
+
 pub(super) fn focused(rt: &Runtime<State>, key: &str) -> bool {
     rt.elements()
         .iter()
@@ -1285,12 +1293,6 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
 }
 
 fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
-    let system_back = |rt: &mut Runtime<State>| {
-        crate::system_back::dispatching(true);
-        rt.key(Key::Escape.into());
-        step(rt);
-        crate::system_back::dispatching(false);
-    };
     rt.set_viewport((320.0, 680.0), 1.0);
     let toast_id = "compact-alert";
     let alert = collie::hq::Notification {
@@ -1495,7 +1497,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.update(|_, tx| tx.focus_when_shown(&row, true));
     step(rt);
     ensure!(focused(rt, &row));
-    system_back(rt);
+    crate::proof::android_back(rt);
     let sessions_back = rt.state.compact_drawer.is_none() && focused(rt, "mobile-sessions");
     if rt.state.compact_drawer.is_some() {
         tap(rt, "close-compact-drawer")?;
@@ -1568,7 +1570,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     rt.update(|_, tx| tx.focus_when_shown("inspector-panel-picker", true));
     step(rt);
-    system_back(rt);
+    crate::proof::android_back(rt);
     let details_back = rt.state.compact_drawer.is_none() && focused(rt, "mobile-details");
     if rt.state.compact_drawer.is_some() {
         tap(rt, "close-compact-drawer")?;
@@ -1884,7 +1886,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         let (bounds, _) = rt.presented(key).context("Unfolded sidebar options menu item")?;
         ensure!(bounds[3] >= 44.0, "{key} needs a full touch target: {bounds:?}");
     }
-    system_back(rt);
+    crate::proof::android_back(rt);
     ensure!(rt.find("sidebar-options-menu").is_none());
     let (x, y) = rt.find("toggle-inspector").context("Unfolded Details toggle")?;
     rt.touch(53, rune::TouchPhase::Started, x, y, 1.37);
@@ -1901,7 +1903,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     visible_controls(rt, &["inspector-option/inspector-git"])?;
     let (bounds, _) = rt.presented("inspector-option/inspector-git").context("Docked Details Git option")?;
     ensure!(bounds[3] >= 44.0, "Git needs a full touch target in unfolded Details: {bounds:?}");
-    system_back(rt);
+    crate::proof::android_back(rt);
     ensure!(rt.find("inspector-panel-options").is_none());
     capture(rt, &dir.join("command-unfolded-details-touch.png"))?;
     tap(rt, "toggle-inspector")?;
@@ -1926,7 +1928,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let (item, _) = rt.presented("close-terminal").context("Terminal menu item")?;
     ensure!(item[3] >= 44.0 && focused(rt, "close-terminal"),
         "The end of Terminal actions should be reachable above the keyboard: {item:?}");
-    system_back(rt);
+    crate::proof::android_back(rt);
     ensure!(rt.find("terminal-action-strip").is_none()
         && active_composer_text(&rt.state) == "Keep a terminal draft",
         "Back should dismiss Terminal actions and preserve the composer draft");
@@ -2255,7 +2257,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     tap(rt, "compact-today-terminal")?;
     ensure!(rt.find("compact-composer").is_some() && rt.find("today-rail").is_none());
-    system_back(rt);
+    crate::proof::android_back(rt);
     ensure!(
         rt.state.today.open && rt.find("today-rail").is_some(),
         "Android Back should return from Today’s terminal to its rail"
@@ -2312,7 +2314,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         let (bounds, _) = rt.presented(key).context("Compact Review scope option")?;
         ensure!(bounds[3] >= 44.0, "{key} needs a full touch target, got {bounds:?}");
     }
-    system_back(rt);
+    crate::proof::android_back(rt);
     ensure!(rt.find("review-scope-options").is_none() && focused(rt, "review-scope"));
     let (x, y) = rt.find("review-search-toggle").context("Touch Review search")?;
     rt.touch(49, rune::TouchPhase::Started, x, y, 1.4);
@@ -2336,7 +2338,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Leave room for a full Review result above the keyboard: {bounds:?}"
     );
     rt.set_keyboard_inset(0.0);
-    system_back(rt);
+    crate::proof::android_back(rt);
     ensure!(
         rt.state.review.open
             && rt.find("review-search").is_none()
@@ -2366,7 +2368,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "The last scope must be reachable on a short display"
     );
     visible_controls(rt, &["review-filter/saved"])?;
-    system_back(rt);
+    crate::proof::android_back(rt);
     ensure!(rt.find("review-scope-options").is_none() && focused(rt, "review-scope"));
     rt.set_display_features([]);
     rt.set_viewport((880.0, 680.0), 1.0);
@@ -2393,7 +2395,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         bounds[3] >= 44.0,
         "The unfolded scope menu has a small touch target: {bounds:?}"
     );
-    system_back(rt);
+    crate::proof::android_back(rt);
     rt.set_touch_controls(false);
     step(rt);
     let (bounds, _) = rt.presented("review-scope").context("Desktop Review scope action")?;
@@ -2402,7 +2404,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "The desktop action should keep its compact height: {bounds:?}"
     );
     rt.set_viewport((680.0, 360.0), 1.0);
-    system_back(rt);
+    crate::proof::android_back(rt);
     let review_back = !rt.state.review.open && rt.find("mobile-sessions").is_some();
     rt.set_viewport((390.0, 800.0), 1.0);
     ensure!(
@@ -2454,7 +2456,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "compact-epic-graph")?;
     rt.update(|_, tx| tx.focus_when_shown("epic-graph", true));
     step(rt);
-    system_back(rt);
+    crate::proof::android_back(rt);
     ensure!(
         rt.state.epic.open && rt.state.compact_epic_pane == crate::epic_ui::CompactPane::Index,
         "Android Back should return from the Epic graph to the Epic index"
@@ -4903,10 +4905,7 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
         screenshot(rt, &dir.join("git-details-touch-keyboard.png"))?;
         rt.set_keyboard_inset(0.0);
         step(rt);
-        crate::system_back::dispatching(true);
-        rt.key(Key::Escape.into());
-        step(rt);
-        crate::system_back::dispatching(false);
+        crate::proof::android_back(rt);
         ensure!(rt.find(field).is_none() && rt.state.compact_drawer == Some(crate::ui::Drawer::Details),
             "Back should leave Git Details open after clearing the search");
         tap(rt, "close-compact-drawer")?;

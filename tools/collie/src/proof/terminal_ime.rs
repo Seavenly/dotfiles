@@ -216,10 +216,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
     screenshot(rt, &directory.join("terminal-touch-navigation-keys-with-ime.png"))?;
     rt.set_keyboard_inset(0.0);
     step(rt);
-    crate::system_back::dispatching(true);
-    rt.key(Key::Escape.into());
-    step(rt);
-    crate::system_back::dispatching(false);
+    crate::proof::android_back(rt);
     ensure!(
         rt.find("compact-special-keys").is_none(),
         "Android Back should close the open Keys panel"

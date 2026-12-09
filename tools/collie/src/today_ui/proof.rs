@@ -1583,10 +1583,7 @@ fn prove_review_return(rt: &mut Runtime<State>, dir: &Path, date: &str) -> Resul
         let (bounds, _) = rt.presented(key).context("Unfolded Brief menu action")?;
         ensure!(bounds[3] >= 44.0, "{key} needs a full touch target: {bounds:?}");
     }
-    crate::system_back::dispatching(true);
-    rt.key(Key::Escape.into());
-    step(rt);
-    crate::system_back::dispatching(false);
+    crate::proof::android_back(rt);
     ensure!(rt.state.today.open && rt.find("today-brief-actions-menu").is_none());
     rt.set_touch_controls(false);
     rt.set_viewport(viewport, 1.0);

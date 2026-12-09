@@ -721,10 +721,7 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_keyboard_inset(0.0);
     rt.update(|_, tx| tx.focus(super::INDEX_TAB, false));
     step(rt);
-    crate::system_back::dispatching(true);
-    rt.key(Key::Escape.into());
-    step(rt);
-    crate::system_back::dispatching(false);
+    crate::proof::android_back(rt);
     ensure!(
         rt.state.epic.open
             && rt.state.compact_epic_pane == super::CompactPane::Index

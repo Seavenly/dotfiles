@@ -354,10 +354,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     touch(rt, 202, "cleanup-step-keep")?;
     ensure!(rt.find("cleanup-step-include").is_none() && !has_label(rt, "Confirmed"));
     touch(rt, 203, &row)?;
-    crate::system_back::dispatching(true);
-    rt.key(Key::Escape.into());
-    crate::system_back::dispatching(false);
-    step(rt);
+    crate::proof::android_back(rt);
     ensure!(rt.find("cleanup-step-include").is_none() && !has_label(rt, "Confirmed"));
     touch(rt, 204, &row)?;
     touch(rt, 205, "cleanup-step-include")?;

@@ -287,10 +287,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resul
     rt.resolve_popup(Some("select-text"))?;
     step(rt);
     ensure!(rt.find("terminal-touch-selection").is_some());
-    crate::system_back::dispatching(true);
-    rt.key(Key::Escape.into());
-    crate::system_back::dispatching(false);
-    step(rt);
+    crate::proof::android_back(rt);
     ensure!(
         rt.find("terminal-touch-selection").is_none()
             && rt.find("compact-terminal-input").is_some(),
