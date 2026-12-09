@@ -228,7 +228,30 @@ pub fn view(s: &State, short_landscape: bool) -> El {
     if s.today.open {
         surface = surface.focus_return("terminal");
     }
-    if let Some(frame) = &s.snapshot.frame {
+    if let Connection::Offline(error) = &s.snapshot.connection {
+        surface = surface.clip_rounded(0.0).child(
+            col()
+                .key("terminal-connection-error")
+                .role("status")
+                .w_full()
+                .px(12.0)
+                .py(10.0)
+                .gap(5.0)
+                .radius(5.0)
+                .fill(color(crate::theme::ERROR_PANEL))
+                .child(
+                    text("Connection unavailable")
+                        .font(crate::ui::font(13.0, 600.0))
+                        .color(color(crate::theme::ERROR_TEXT)),
+                )
+                .child(
+                    text(s.ssh_error.as_ref().unwrap_or(error))
+                        .font(crate::ui::font(12.0, 400.0))
+                        .color(color(crate::theme::PROSE))
+                        .wrap(),
+                ),
+        );
+    } else if let Some(frame) = &s.snapshot.frame {
         surface =
             surface.on_magnify(|s, event, tx| font_zoom::magnify(s, Surface::Command, event, tx));
         let highlight = search::highlight(s);
@@ -352,9 +375,7 @@ pub fn view(s: &State, short_landscape: bool) -> El {
                     terminal_color(frame.background),
                 )
             }));
-    } else if let Some(error) = &s.snapshot.terminal_error
-        && !matches!(s.snapshot.connection, Connection::Offline(_))
-    {
+    } else if let Some(error) = &s.snapshot.terminal_error {
         surface = surface
             .child(
                 text("Terminal preview disconnected")

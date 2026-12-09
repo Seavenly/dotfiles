@@ -1762,7 +1762,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "show-review",
         "show-epic",
         "mobile-details",
-        "compact-terminal-input",
+        "compact-terminal-input-viewport",
         "compact-terminal-send",
         "compact-special-key/c",
     ])?;
@@ -1789,7 +1789,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.touch(27, rune::TouchPhase::Moved, start - 215.0, y, 1.2);
     rt.touch(27, rune::TouchPhase::Ended, start - 215.0, y, 1.3);
     step(rt);
-    visible_controls(rt, &["compact-special-key/z", "compact-terminal-input"])?;
+    visible_controls(rt, &["compact-special-key/z", "compact-terminal-input-viewport"])?;
     ensure!(
         focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == "Landscape draft",
         "Scrolling terminal keys in landscape should preserve composer focus and the draft"
@@ -1800,7 +1800,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     visible_controls(rt, &[
         "mobile-sessions",
         "mobile-details",
-        "compact-terminal-input",
+        "compact-terminal-input-viewport",
         "compact-terminal-send",
     ])?;
     let ([_, _, _, height], _) = rt.presented("terminal-viewport")
@@ -2201,7 +2201,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "compact-today-brief",
         "compact-today-triage",
         "compact-today-terminal",
-        "compact-terminal-input",
+        "compact-terminal-input-viewport",
         "compact-terminal-send",
         "compact-special-key/c",
     ])?;
@@ -2214,6 +2214,29 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(
         focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == "Today landscape draft"
     );
+    rt.set_viewport((664.0, 800.0), 1.0);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [320.0, 0.0, 24.0, 800.0],
+        rune::DisplayFeatureOrientation::Vertical,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    rt.set_keyboard_inset(620.0);
+    capture(rt, &dir.join("today-folded-terminal-keyboard.png"))?;
+    let output = rt.presented("terminal-viewport").context("Folded Today terminal")?.0;
+    let send = rt.presented("compact-terminal-send").context("Folded Today send")?.0;
+    ensure!(
+        output[3] >= 2.0 * crate::terminal::CELL_H && output[1] + output[3] <= 180.5
+            && send[0] + send[2] <= 320.5 && send[1] + send[3] <= 180.5,
+        "Today clips the terminal or Send in the folded pane: {output:?}, {send:?}"
+    );
+    ensure!(
+        focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == "Today landscape draft",
+        "Folding Today should keep the active composer and its draft"
+    );
+    rt.set_display_features([]);
+    rt.set_viewport((840.0, 360.0), 1.0);
+    rt.set_keyboard_inset(180.0);
+    step(rt);
     tap(rt, "compact-terminal-keys")?;
     rt.update(|_, tx| tx.focus("compact-today-brief", true));
     step(rt);
@@ -2612,6 +2635,11 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
             })
         };
         ensure!(shows("Connection unavailable"));
+        let offline_terminal = rt.presented("terminal").context("Offline terminal area")?.0[1];
+        ensure!(
+            (offline_terminal - original_terminal).abs() <= 0.5,
+            "The reconnect notice moved the terminal from y={original_terminal} to y={offline_terminal}"
+        );
         ensure!(
             !shows("Opening terminal"),
             "Offline Command simultaneously claims its terminal is opening"

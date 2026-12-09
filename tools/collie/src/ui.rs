@@ -737,33 +737,12 @@ fn work_column(
             ));
         }
     }
-    let mut center = col()
+    let center = col()
         .grow(1.0)
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
         .child(controls.children(inline_shell_actions));
-    if let Connection::Offline(error) = &s.snapshot.connection {
-        center = center.child(
-            col()
-                .w_full()
-                .px(18.0)
-                .py(12.0)
-                .gap(5.0)
-                .fill(color(theme::ERROR_PANEL))
-                .child(
-                    text("Connection unavailable")
-                        .font(font(13.0, 600.0))
-                        .color(color(theme::ERROR_TEXT)),
-                )
-                .child(
-                    text(s.ssh_error.as_ref().unwrap_or(error))
-                        .font(font(12.0, 400.0))
-                        .color(color(theme::PROSE))
-                        .wrap(),
-                ),
-        );
-    }
     let terminal =
         crate::command_ui::split::layout(s, catalog, crate::terminal::view(s, short_landscape));
     center.child(terminal).children(terminal_footer(s, short_landscape))
@@ -964,14 +943,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let keyboard_open = cx.keyboard_inset() > 0.0;
     let compact = width < 720.0 || (keyboard_open && height <= SHORT_WORKSPACE_HEIGHT);
     let touch_controls = compact || cfg!(target_os = "android") || cx.touch_controls();
-    let size = (width, height);
     let content_bounds = [left, top, width, height];
     let view = app(
         s,
-        size,
+        (width, height, keyboard_open),
         compact,
         touch_controls,
-        keyboard_open,
         workspace_inset,
         cx.titlebar_inset(),
         confirmation,
@@ -1024,7 +1001,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 tx.wake_after(Duration::ZERO);
             }
         })
-        .children(crate::notifications::toasts(s, cx, size, insets))
+        .children(crate::notifications::toasts(s, cx, (width, height), insets))
         .children(crate::notifications::center(s, content_bounds))
         .children(
             crate::command_ui::split::layers::restoring(s)
@@ -1144,7 +1121,7 @@ pub(super) fn browse_tabs(
     true
 }
 
-pub(super) const COMPACT_PANE_NAV_WIDTH: f32 = 96.0;
+pub(super) const COMPACT_PANE_NAV_WIDTH: f32 = 80.0;
 
 pub(super) fn compact_pane_tabs(
     key: &'static str,
@@ -1322,21 +1299,19 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool) -> El {
 /// it. `titlebar` is how far the buttons reach in from the leading edge: 0 in full screen.
 fn app(
     s: &State,
-    (width, height): (f32, f32),
+    (width, height, keyboard_open): (f32, f32, bool),
     touch_layout: bool,
     touch_controls: bool,
-    keyboard_open: bool,
     workspace_inset: f32,
     titlebar: f32,
     confirmation: Option<&str>,
 ) -> El {
     // Review has no Sessions or Details drawer buttons in this row.
-    let short_review = s.review.open && height <= SHORT_WORKSPACE_HEIGHT;
-    let command = !s.today.open && !s.review.open && !s.epic.open;
-    let narrow_keyboard = keyboard_open
-        && height <= SHORT_WORKSPACE_HEIGHT
-        && ((command && width < 540.0)
-            || (short_review && !s.today.open && !s.epic.open && width < 400.0));
+    let review = s.review.open && !s.today.open && !s.epic.open;
+    let short_review = review && height <= SHORT_WORKSPACE_HEIGHT;
+    let inline_width = if review { 400.0 } else { 540.0 };
+    let narrow_keyboard =
+        keyboard_open && height <= SHORT_WORKSPACE_HEIGHT && width < inline_width;
     let landscape_header = touch_layout
         && ((width >= 540.0 && height <= 430.0)
             || (short_review && width >= 400.0)
@@ -1700,8 +1675,15 @@ fn compact_header_view(s: &State, single_row: bool, narrow_keyboard: bool) -> El
         .gap(4.0)
         .items_center();
     if narrow_keyboard && !command {
+        let workspace = if s.epic.open {
+            "Epic"
+        } else if s.today.open {
+            "Today"
+        } else {
+            "Review"
+        };
         navigation = navigation.child(
-            text("Review")
+            text(workspace)
                 .font(font(13.0, 600.0))
                 .color(color(theme::TEXT))
                 .px(8.0),
@@ -2103,9 +2085,9 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
             )
             .child(
                 input
-                    .w(0.0)
-                    .grow(4.0)
+                    .w(300.0)
                     .min_w(0.0)
+                    .shrink()
                     .gap(4.0)
                     .h(INLINE_HEIGHT),
             ),

@@ -698,6 +698,26 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             }),
         "The typed query and a matching Epic should both be visible"
     );
+    rt.set_viewport((664.0, 800.0), 1.0);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [320.0, 0.0, 24.0, 800.0],
+        rune::DisplayFeatureOrientation::Vertical,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    rt.set_keyboard_inset(620.0);
+    screenshot(rt, &dir.join("epic-folded-search-keyboard.png"))?;
+    let folded_input = rt.presented(super::index::INPUT).context("Folded Epic search")?.0;
+    ensure!(
+        folded_input[0] + folded_input[2] <= 320.5 && folded_input[1] + folded_input[3] <= 180.5
+            && crate::proof::focused(rt, super::index::INPUT)
+            && rt.elements().iter().any(|node| {
+                node.key.as_deref().is_some_and(|key| key.starts_with("epic-entry/"))
+                    && node.visible[3] >= node.rect[3] - 1.0 && node.rect[3] > 0.0
+            }),
+        "The folded Epic search should keep its field and matching entry above the keyboard: {folded_input:?}"
+    );
+    rt.set_display_features([]);
+    rt.set_viewport((680.0, 360.0), 1.0);
     rt.set_keyboard_inset(0.0);
     rt.update(|_, tx| tx.focus(super::INDEX_TAB, false));
     step(rt);

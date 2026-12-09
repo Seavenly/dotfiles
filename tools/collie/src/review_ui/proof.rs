@@ -10804,10 +10804,49 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         rt.key(Key::Enter.into());
         step(rt);
         ensure!(rt.state.review.display.wrap_lines == wrapped);
+        let original_file = rt.state.review.file().map(|file| file.path.clone());
+        rt.set_viewport((664.0, 800.0), 1.0);
+        rt.set_display_features([rune::DisplayFeature::hinge(
+            [320.0, 0.0, 24.0, 800.0],
+            rune::DisplayFeatureOrientation::Vertical,
+            rune::DisplayFeatureState::Flat,
+        )]);
+        rt.set_keyboard_inset(620.0);
+        screenshot(rt, &dir.join("review-folded-patch-options-keyboard.png"))?;
+        for key in ["patch-options-query", "patch-options-result/diff-wrap"] {
+            let ([x, y, width, height], _) = rt.presented(key)
+                .with_context(|| format!("Folded Patch options control {key}"))?;
+            ensure!(
+                width >= 44.0 && height >= 44.0 && x >= 0.0 && x + width <= 320.5
+                    && y >= 0.0 && y + height <= 180.5,
+                "{key} crosses the fold or keyboard: [{x}, {y}, {width}, {height}]"
+            );
+        }
+        ensure!(crate::proof::focused(rt, "patch-options-query"));
+        crate::system_back::dispatching(true);
+        rt.key(Key::Escape.into());
+        crate::system_back::dispatching(false);
+        step(rt);
+        ensure!(
+            rt.state.review.patch_options_filter.is_none()
+                && rt.state.review.selection_key() == Some("sample/alpha#1")
+                && rt.state.review.file().map(|file| file.path.clone()) == original_file,
+            "Android Back should keep the selected patch and file after closing search. Filter open {}, patch {:?}, file {:?}; original {original_file:?}",
+            rt.state.review.patch_options_filter.is_some(),
+            rt.state.review.selection_key(),
+            rt.state.review.file().map(|file| file.path.as_str())
+        );
+        if rt.state.review.patch_options_open {
+            crate::system_back::dispatching(true);
+            rt.key(Key::Escape.into());
+            crate::system_back::dispatching(false);
+            step(rt);
+        }
+        ensure!(!rt.state.review.patch_options_open, "Android Back should dismiss Patch options");
+        rt.set_display_features([]);
         rt.set_keyboard_inset(0.0);
         rt.set_viewport((390.0, 800.0), 1.0);
         step(rt);
-        tap(rt, "diff-options")?;
         let (x, y) = rt.find("diff-current-path").context("Current file in the patch footer")?;
         rt.touch(8, rune::TouchPhase::Started, x, y, 0.0);
         rt.touch(8, rune::TouchPhase::Ended, x, y, 0.1);
@@ -15267,7 +15306,7 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "compact-review-queue",
             "compact-review-detail",
             "compact-review-agent",
-            "compact-terminal-input",
+            "compact-terminal-input-viewport",
             "compact-terminal-send",
             "compact-special-key/c",
             "review-detail-title",
