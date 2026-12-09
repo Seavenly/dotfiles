@@ -616,7 +616,9 @@ Version 0.2.151 wraps a loaded Browser's toolbar within its pane. The
 shared-renderer check with a simulated Browser bridge kept Open HTML,
 Open example, and Terminal reachable at 256, 320, and 390 points with
 180 points above the keyboard. It also verified the toolbar at 520
-and 1040 points.
+and 1040 points. The final shared-client fixtures checked separate
+drafts while switching between Claude and Codex, independent tuicr
+drafts and Return, and use of the surviving terminal after an exit.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
