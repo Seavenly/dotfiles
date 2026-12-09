@@ -1739,14 +1739,20 @@ fn poll_marked_draft(s: &mut State, tx: &mut Tx) -> bool {
     opened
 }
 
-fn toolbar_action(key: &str, label: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    chrome_button(key, label, false, action).press_on_return()
+fn size_toolbar_action(action: El, touch: bool) -> El {
+    if touch {
+        action.h(44.0).min_w(44.0)
+    } else {
+        action.h(28.0)
+    }
 }
 
-pub(super) fn view(s: &State) -> El {
+pub(super) fn view(s: &State, touch: bool) -> El {
     let view = &s.html;
     let placement = view.placement;
-    let touch = cfg!(target_os = "android");
+    let action = |key, label, handler: fn(&mut State, &mut Tx)| {
+        size_toolbar_action(chrome_button(key, label, false, handler), touch)
+    };
     let (heading, updated) = match &view.mode {
         Mode::Task(report) => {
             let modified = match &report.source {
@@ -1810,32 +1816,29 @@ pub(super) fn view(s: &State) -> El {
     let mut controls = row().min_w(0.0).flex_wrap().gap(5.0).items_center();
     if matches!(view.mode, Mode::Local) {
         controls = controls
-            .child(
-                primary_button("open-html-file", "Open HTML…", |_, _| {
-                    native::choose_file()
-                })
-                .h(28.0),
-            )
-            .child(toolbar_action(
+            .child(size_toolbar_action(
+                primary_button("open-html-file", "Open HTML…", |_, _| native::choose_file()),
+                touch,
+            ))
+            .child(action(
                 "open-html-example",
                 "Open example",
                 |_, _| open_example(),
             ));
     }
     if can_go_back(view) {
-        let back = toolbar_action("browser-back", "‹", go_back)
+        let back = action("browser-back", "‹", go_back)
             .label("Back")
             .help("Go back one page")
-            .h(28.0)
             .px(4.0)
-            .w(31.0);
+            .w(if touch { 44.0 } else { 31.0 });
         controls = controls.child(if view.in_review() {
             back
         } else {
             back.shortcut_hint(browser_chord("["))
         });
     } else if native::showing_subpage() {
-        controls = controls.child(toolbar_action("report-overview", "Overview", show_overview));
+        controls = controls.child(action("report-overview", "Overview", show_overview));
     }
     let load_error = issue.is_some() && !matches!(view.status, Status::Loading | Status::Empty)
         || matches!(
@@ -1847,15 +1850,14 @@ pub(super) fn view(s: &State) -> El {
         );
     if !matches!(view.mode, Mode::Local) || view.status != Status::Empty {
         let reload_button = if load_error {
-            primary_button("reload-html", "Retry", reload)
+            size_toolbar_action(primary_button("reload-html", "Retry", reload), touch)
                 .label("Retry loading page")
-                .h(28.0)
         } else {
-            toolbar_action("reload-html", "↻", reload)
+            action("reload-html", "↻", reload)
                 .label("Reload page")
                 .help("Reload the page")
                 .px(4.0)
-                .w(31.0)
+                .w(if touch { 44.0 } else { 31.0 })
         };
         controls = controls.child(with_availability(
             reload_button.shortcut_hint(browser_chord("R")),
@@ -1877,10 +1879,9 @@ pub(super) fn view(s: &State) -> El {
         .is_some_and(|binding| comment_destination(s, binding).is_some())
     {
         controls = controls.child(
-            toolbar_action("report-comment", "Comment", comment_selection)
+            action("report-comment", "Comment", comment_selection)
                 .shortcut_hint(browser_chord("Shift-M"))
                 .help("Comment on selected report text")
-                .h(28.0)
                 .disabled(!page_ready(s)),
         );
     }
@@ -1893,7 +1894,7 @@ pub(super) fn view(s: &State) -> El {
     }) {
         if view.page_comments > 0 && page_ready(s) {
             controls = controls.child(
-                toolbar_action(
+                action(
                     "report-next-comment",
                     "Next comment",
                     |_: &mut State, tx: &mut Tx| {
@@ -1905,15 +1906,13 @@ pub(super) fn view(s: &State) -> El {
                     "{} goes to the previous comment",
                     browser_chord("Shift-Up")
                 ))
-                .shortcut_hint(browser_chord("Shift-Down"))
-                .h(28.0),
+                .shortcut_hint(browser_chord("Shift-Down")),
             );
         }
         controls = controls.child(
-            toolbar_action("report-notes", "Drafts", open_report_drafts)
+            action("report-notes", "Drafts", open_report_drafts)
                 .help("Click a marked passage to open its saved draft")
-                .shortcut_hint(browser_chord("Shift-D"))
-                .h(28.0),
+                .shortcut_hint(browser_chord("Shift-D")),
         );
     }
     col()
@@ -1936,7 +1935,7 @@ pub(super) fn view(s: &State) -> El {
                 .child(title)
                 .child(
                     controls.child(
-                        toolbar_action("show-terminal", close_report_label(s), return_to_terminal)
+                        action("show-terminal", close_report_label(s), return_to_terminal)
                             .shortcut_hint(if view.in_review() {
                                 browser_chord(if cfg!(target_os = "android") {
                                     "["
@@ -1947,8 +1946,7 @@ pub(super) fn view(s: &State) -> El {
                                 browser_chord("W")
                             } else {
                                 "Escape".into()
-                            })
-                            .h(28.0),
+                            }),
                     ),
                 ),
         )

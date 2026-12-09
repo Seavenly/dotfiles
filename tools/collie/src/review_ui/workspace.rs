@@ -21,7 +21,7 @@ pub(super) fn view(
         return patch_panes(
             s,
             body,
-            crate::local_html::view(s).key("review-report-pane"),
+            crate::local_html::view(s, touch_controls).key("review-report-pane"),
             linked,
         );
     }

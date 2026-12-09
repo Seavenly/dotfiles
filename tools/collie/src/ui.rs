@@ -666,7 +666,7 @@ fn work_column(
 ) -> El {
     #[cfg(collie_webview)]
     if s.html.open() {
-        return crate::local_html::view(s);
+        return crate::local_html::view(s, touch_controls);
     }
     let tall_toolbar = touch_controls && height > SHORT_WORKSPACE_HEIGHT;
     let action = |control: El| {
@@ -920,7 +920,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     #[cfg(all(target_os = "android", feature = "android-client"))]
     if !s.demo && s.android.editing {
         let content = if s.html.showing_local() {
-            crate::local_html::view(s).on_key_preview(crate::local_html::key)
+            crate::local_html::view(s, true).on_key_preview(crate::local_html::key)
         } else {
             crate::android_connection::view(s)
         };
