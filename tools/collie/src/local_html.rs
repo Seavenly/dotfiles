@@ -1920,7 +1920,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
         .h_full()
         .min_h(0.0)
         .min_w(0.0)
-        .child(
+        .children((!touch || view.find.is_none()).then(|| {
             row()
                 .key("browser-toolbar")
                 .w_full()
@@ -1948,8 +1948,8 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                                 "Escape".into()
                             }),
                     ),
-                ),
-        )
+                )
+        }))
         .children(view.find.as_ref().map(|find| find::bar(find, touch)))
         .children(view.outline.as_ref().map(outline::view))
         .children(view.link_error.map(|error| {
