@@ -3287,6 +3287,15 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
     rt.set_viewport((390.0, 760.0), 1.0);
     rt.set_keyboard_inset(0.0);
     step(rt);
+    let action_width = rt.presented("compact-terminal-send")
+        .context("Compact composer primary action")?.0[2];
+    let tree = rt.accessibility_json();
+    let action = accessibility_node(&tree, "compact-terminal-send")
+        .context("Empty composer action")?;
+    ensure!(
+        action["name"] == "Enter in terminal",
+        "The empty composer should name the Return it sends: {action}"
+    );
     let send = |rt: &mut Runtime<State>, draft: &str| -> Result<()> {
         tap(rt, "compact-terminal-input")?;
         if let Some((first, rest)) = draft.split_once('\n') {
@@ -3302,6 +3311,13 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
         ensure!(
             active_composer_text(&rt.state) == draft,
             "The composer must keep pasted line breaks, indentation, and the Shift-Return line break"
+        );
+        let (action, _) = rt.presented("compact-terminal-send").context("Send in the composed draft")?;
+        let tree = rt.accessibility_json();
+        let send_button = accessibility_node(&tree, "compact-terminal-send").context("Draft Send action")?;
+        ensure!(
+            send_button["name"] == "Send" && (action[2] - action_width).abs() <= 0.5,
+            "Typing should turn Enter into Send in the same space: {send_button}"
         );
         if draft.contains('\n') {
             let edit = rt.presented("compact-terminal-input-viewport").context("Composer viewport")?.0;
