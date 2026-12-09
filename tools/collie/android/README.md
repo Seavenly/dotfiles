@@ -480,6 +480,12 @@ exact terminal after reconnecting. The build passed 105 Rust tests. The
 Android Browser and alert fixtures passed, and Chromium verified that
 published reports restore the reading point after text reflows.
 
+The signed 0.2.135 x86_64 APK upgraded the disposable API 36 emulator,
+connected through OpenSSH to Rex and HQ, and displayed Claude's terminal
+with its Report action. The emulator returned to the launcher during the
+composer check, so the native draft and upgrade sequence remains unverified.
+The shared client passed the exact-terminal draft and process-reopen checks.
+
 Version 0.2.136 restores the saved text position when a published report
 stays open through a width change. The Android adapter fixture exercised
 successive width changes during restoration and a newer scroll that
