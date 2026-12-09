@@ -426,6 +426,19 @@ private fun verifyPublishedReadingPosition() {
     check(field("readingToRestore").get(browser) == null) {
         "Resizing scheduled an old reading point after the user scrolled again"
     }
+    width.invoke(page, 615)
+    visit.invoke(browser, "notes.html", reading)
+    check(field("readingToRestore").get(browser) != null) {
+        "The fixture needs an in-flight reading restore on the old heading"
+    }
+    val nextHeading = "$address#next-heading"
+    WebView::class.java.getMethod("setUrl", String::class.java).invoke(page, nextHeading)
+    val restoreReading = type.getDeclaredMethod("restoreReading", WebView::class.java, String::class.java)
+        .apply { isAccessible = true }
+    restoreReading.invoke(browser, page, nextHeading)
+    check(field("readingToRestore").get(browser) == null) {
+        "Going to another heading left a stale reading restore pending"
+    }
     check(reloads.invoke(page) == beforeReturn) { "Resizing a report forced a reload" }
     println("PASS published reading position handles stopping, retries, revisions, and live reflow")
 }

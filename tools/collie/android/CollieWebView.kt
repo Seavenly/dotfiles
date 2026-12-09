@@ -666,7 +666,14 @@ internal class CollieWebView(
     }
 
     private fun restoreReading(view: WebView, address: String) {
-        val reading = readingToRestore?.takeIf { it.address == address && status == "ready" } ?: return
+        if (status != "ready" || address != currentPageAddress()) return
+        val reading = readingToRestore ?: return
+        if (reading.address != address) {
+            // A heading link can win the race while the old position is reflowing.
+            readingToRestore = null
+            restoringReading = null
+            return
+        }
         // A parked page still has its old dimensions until the new workspace is measured.
         if (restoringReading === reading || !shown || view.width <= 0 ||
             (layout[2] > 0 && view.width != layout[2])
