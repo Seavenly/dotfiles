@@ -3165,10 +3165,23 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
     if reopened {
         ensure!(active_composer_text(&rt.state) == unconfirmed && shows_retry(rt),
             "The restored composer should identify the exact unconfirmed send");
+        visible_controls(rt, &["compact-send-unconfirmed"])?;
+        rt.set_viewport((760.0, 720.0), 1.0);
+        rt.set_keyboard_inset(540.0);
+        step(rt);
+        let controls = ["compact-send-unconfirmed", "compact-terminal-input", "compact-terminal-send"];
+        visible_controls(rt, &controls)?;
+        for key in controls {
+            let (bounds, _) = rt.presented(key).with_context(|| format!("Short composer {key}"))?;
+            ensure!(bounds[1] >= 0.0 && bounds[1] + bounds[3] <= 180.5,
+                "{key} must stay within the display area above the keyboard: {bounds:?}");
+        }
+        screenshot(rt, &dir.join("phone-composer-reopened-short-keyboard.png"))?;
         tap(rt, "compact-terminal-input")?;
         rt.ime(rune::Ime::Commit(" edited".into()));
         step(rt);
-        ensure!(active_composer_text(&rt.state) != unconfirmed && !shows_retry(rt),
+        ensure!(active_composer_text(&rt.state) != unconfirmed && !shows_retry(rt)
+                && rt.find("compact-send-unconfirmed").is_none(),
             "Editing the restored draft should identify it as a new send");
         return Ok(());
     }
@@ -3195,6 +3208,7 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
     })?;
     ensure!(active_composer_text(&rt.state) == unconfirmed);
     ensure!(shows_retry(rt), "The phone retained the text but did not identify an unconfirmed send");
+    visible_controls(rt, &["compact-send-unconfirmed"])?;
     screenshot(rt, &dir.join("phone-composer-unconfirmed.png"))?;
     wait_through_reconnect(rt, |s| s.snapshot.sessions.len() == 2)
         .context("Rex should list both terminals after it drops the composer receipt")?;
@@ -3208,7 +3222,8 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
     wait_through_reconnect(rt, |s| {
         s.snapshot.selected.as_ref().is_some_and(|target| target.block == other)
     }).context("Switch to the other terminal after Rex drops the receipt")?;
-    ensure!(active_composer_text(&rt.state).is_empty() && !shows_retry(rt),
+    ensure!(active_composer_text(&rt.state).is_empty() && !shows_retry(rt)
+            && rt.find("compact-send-unconfirmed").is_none(),
         "An unconfirmed send should stay in its own terminal");
     tap(rt, "mobile-sessions")?;
     tap(rt, &format!("block/{}", target.block))?;

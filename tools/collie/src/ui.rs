@@ -2073,7 +2073,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
             .child(input.w(0.0).grow(1.0).min_w(244.0).h(INLINE_HEIGHT)),
         keys => col().children(keys).child(input),
     };
-    deck
+    col()
         .key(format!(
             "compact-input-deck/{}/{}/{}",
             if review { "review" } else { "command" },
@@ -2082,6 +2082,18 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
         ))
         .w_full()
         .fill(color(theme::CHROME))
+        .children(retry.then(|| {
+            label("Send unconfirmed. Check the terminal first.")
+                .key("compact-send-unconfirmed")
+                .role("status")
+                .color(color(theme::WORKING))
+                .w_full()
+                .px(8.0)
+                .py(2.0)
+                .truncate()
+                .help(terminal::composer::RETRY_HELP)
+        }))
+        .child(deck.key("compact-composer-controls").w_full())
 }
 
 pub fn demo() -> Snapshot {

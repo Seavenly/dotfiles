@@ -82,7 +82,6 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     _ => None,
                 };
                 if active == Some(&submission.target) {
-                    navigation::set_feedback(s, "Send unconfirmed. Check the terminal.".into(), tx);
                     tx.announce(RETRY_HELP, rune::LiveRegion::Polite);
                 }
                 changed = true;
