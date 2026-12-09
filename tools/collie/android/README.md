@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.150 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.151 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`04f41831bad0cb7df0962734bb664a6aaae110d3c791afc9b0eb86356d470b2e`.
+`ea61a415c32078f543b1aa28077dfc975f652447fd02411541a221a29c6c3b27`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -611,6 +611,11 @@ The Android SSH client passed the disposable OpenSSH, Rex, and HQ
 preflight on Linux, including rejection of an incorrect host key,
 socket path, and HQ credential. The transport also reopened stalled
 HQ channels on a single replacement SSH connection.
+
+Version 0.2.151 wraps a loaded Browser's toolbar within its pane. The
+shared-renderer check with a simulated Browser bridge kept Open HTML,
+Open example, and Terminal reachable at 320, 390, and 520 points and
+verified the desktop layout at 1040 points.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
