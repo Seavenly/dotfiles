@@ -1053,7 +1053,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(crate::command_ui::rename::view(s, content_bounds, touch_controls))
         .children(crate::wait_editor_ui::view(s, content_bounds, touch_controls))
         .children(crate::command_ui::shortcuts::view(s, content_bounds))
-        .children(terminal_close::dialog(s, content_bounds))
+        .children(terminal_close::dialog(s, content_bounds, touch_controls))
         .children(crate::connection_ui::dialog(s, content_bounds))
         .children(crate::task_cleanup_ui::view(s, content_bounds))
         .children(crate::archive_retention_ui::view(s, content_bounds));
@@ -1328,7 +1328,10 @@ fn app(
     titlebar: f32,
     confirmation: Option<&str>,
 ) -> El {
-    let landscape_header = touch_layout && width >= 540.0 && height <= 430.0;
+    // Review has no Sessions or Details drawer buttons in this row.
+    let short_review_header = s.review.open && width >= 400.0 && height <= SHORT_WORKSPACE_HEIGHT;
+    let landscape_header =
+        touch_layout && ((width >= 540.0 && height <= 430.0) || short_review_header);
     let short_landscape = landscape_header && height <= SHORT_WORKSPACE_HEIGHT;
     let short_dialog = touch_layout && height < 220.0
         && crate::command_ui::workspace_dialog_open(s);

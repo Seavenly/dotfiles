@@ -5,7 +5,7 @@ use crate::{
     ui::{chrome_button, color, danger_button, divider, font, form_overlay, label, with_availability},
 };
 
-pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
+pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<El> {
     let confirm = s.confirm_close.as_ref()?;
     let target = confirm.target.clone();
     let tracked = s.active_terminal_agent(&target);
@@ -43,6 +43,8 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Opt
         }
     };
     let assessable = current && tracked.is_none_or(|agent| !agent.background_viewer);
+    let secondary_height = if touch { 44.0 } else { 28.0 };
+    let primary_height = if touch { 44.0 } else { 30.0 };
     let mut body = col()
         .w_full()
         .min_h(0.0)
@@ -78,15 +80,15 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Opt
                         }
                     },
                 )
+                .h(secondary_height)
                 .press_on_return()
                 .label("Close task and clean up"),
             ),
         );
     }
-    let mut actions = row().w_full().padding(12.0).gap(6.0).items_center();
-    if assessable && s.hq_expected() && !confirm.assess {
+    let check_checkout = (assessable && s.hq_expected() && !confirm.assess).then(|| {
         let expected = target.clone();
-        actions = actions.child(with_availability(
+        with_availability(
             chrome_button("inspect-close", "Check checkout", false, move |s, tx| {
                 if s.close_confirmation_is_current(&expected)
                     && let Some(confirm) = &mut s.confirm_close
@@ -95,11 +97,24 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Opt
                     tx.focus_when_shown("cancel-close", tx.by_keys());
                 }
             })
+            .h(secondary_height)
             .press_on_return(),
             s.hq_worker.is_some(),
-        ));
-    }
-    let actions = actions
+        )
+    });
+    let footer_check = if touch {
+        body = body.children(check_checkout.map(|button| row().child(button)));
+        None
+    } else {
+        check_checkout
+    };
+    let actions = row()
+        .w_full()
+        .px(12.0)
+        .py(if touch && height < 235.0 { 6.0 } else { 12.0 })
+        .gap(6.0)
+        .items_center()
+        .children(footer_check)
         .child(el().grow(1.0))
         .child(
             chrome_button(
@@ -108,12 +123,14 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Opt
                 false,
                 State::cancel_terminal_close,
             )
+            .h(secondary_height)
             .press_on_return(),
         )
         .children(action.map(|title| {
             danger_button("confirm-close", title, move |s, _| {
                 s.confirm_terminal_close(&target);
             })
+            .h(primary_height)
         }));
     Some(
         form_overlay("terminal-close-overlay", bounds)

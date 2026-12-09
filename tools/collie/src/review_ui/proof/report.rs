@@ -492,6 +492,11 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         Ok(())
     };
     within_pane(rt)?;
+    let (patch_viewport, _) = rt.presented("diff-scroll").context("Folded patch viewport")?;
+    ensure!(
+        patch_viewport[3] >= 18.0 && patch_viewport[1] + patch_viewport[3] <= 180.5,
+        "Review should keep a code line within its short display area: {patch_viewport:?}"
+    );
     ensure!(
         rt.state
             .review

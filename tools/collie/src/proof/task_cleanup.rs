@@ -223,6 +223,10 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
         &["terminal-close-dialog", "cancel-close", "confirm-close"],
         pane,
     )?;
+    for key in ["cancel-close", "confirm-close", "open-task-cleanup"] {
+        let (bounds, _) = rt.presented(key).with_context(|| format!("Close control {key}"))?;
+        ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0, "{key} needs a full touch target: {bounds:?}");
+    }
     ensure!(focused(rt, "cancel-close"));
     screenshot(rt, &dir.join("terminal-close-fold-landscape.png"))?;
     return_on(rt, "open-task-cleanup")?;
