@@ -1874,6 +1874,14 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                 .child(crate::ui::search_icon().a11y_hidden()),
         );
     }
+    if touch && outline::available(s) {
+        controls = controls.child(
+            action("report-outline-open", "Sections", outline::open_from_toolbar)
+                .label("Open report outline")
+                .help("Jump to a section in the report")
+                .shortcut_hint(browser_chord("Shift-O")),
+        );
+    }
     if view
         .task_binding()
         .is_some_and(|binding| comment_destination(s, binding).is_some())
@@ -1920,7 +1928,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
         .h_full()
         .min_h(0.0)
         .min_w(0.0)
-        .children((!touch || view.find.is_none()).then(|| {
+        .children((!touch || (view.find.is_none() && view.outline.is_none())).then(|| {
             row()
                 .key("browser-toolbar")
                 .w_full()
@@ -1951,7 +1959,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                 )
         }))
         .children(view.find.as_ref().map(|find| find::bar(find, touch)))
-        .children(view.outline.as_ref().map(outline::view))
+        .children(view.outline.as_ref().map(|outline| outline::view(outline, touch)))
         .children(view.link_error.map(|error| {
             text(error.message())
                 .font(font(12.0, 500.0))

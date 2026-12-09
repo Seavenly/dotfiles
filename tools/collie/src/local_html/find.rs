@@ -141,6 +141,7 @@ pub(super) fn bar(find: &Find, touch: bool) -> El {
                 .min_w(0.0)
                 .px(7.0)
                 .h(if touch { control_height } else { 26.0 })
+                .align_y(rune::Align::Center)
                 .color(color(theme::TEXT))
                 .placeholder("Find in page…", color(theme::MUTED))
                 .on_edit(|s: &mut State| {

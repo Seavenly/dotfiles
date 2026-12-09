@@ -961,8 +961,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         0.5
     };
     let confirmation = crate::command_ui::navigation::header_confirmation(s, cx);
-    let compact = width < 720.0
-        || (cx.keyboard_inset() > 0.0 && height <= SHORT_WORKSPACE_HEIGHT);
+    let keyboard_open = cx.keyboard_inset() > 0.0;
+    let compact = width < 720.0 || (keyboard_open && height <= SHORT_WORKSPACE_HEIGHT);
     let touch_controls = compact || cfg!(target_os = "android") || cx.touch_controls();
     let size = (width, height);
     let content_bounds = [left, top, width, height];
@@ -971,6 +971,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         size,
         compact,
         touch_controls,
+        keyboard_open,
         workspace_inset,
         cx.titlebar_inset(),
         confirmation,
@@ -1324,14 +1325,19 @@ fn app(
     (width, height): (f32, f32),
     touch_layout: bool,
     touch_controls: bool,
+    keyboard_open: bool,
     workspace_inset: f32,
     titlebar: f32,
     confirmation: Option<&str>,
 ) -> El {
     // Review has no Sessions or Details drawer buttons in this row.
-    let short_review_header = s.review.open && width >= 400.0 && height <= SHORT_WORKSPACE_HEIGHT;
-    let landscape_header =
-        touch_layout && ((width >= 540.0 && height <= 430.0) || short_review_header);
+    let short_review = s.review.open && height <= SHORT_WORKSPACE_HEIGHT;
+    let narrow_review_keyboard =
+        short_review && !s.today.open && !s.epic.open && width < 400.0 && keyboard_open;
+    let landscape_header = touch_layout
+        && ((width >= 540.0 && height <= 430.0)
+            || (short_review && width >= 400.0)
+            || narrow_review_keyboard);
     let short_landscape = landscape_header && height <= SHORT_WORKSPACE_HEIGHT;
     let short_dialog = touch_layout && height < 220.0
         && crate::command_ui::workspace_dialog_open(s);
@@ -1419,7 +1425,7 @@ fn app(
         .child(header_action(crate::command_ui::shortcuts::toolbar_button()))
         .children(crate::notifications::toolbar(s, touch_controls));
     let header = if touch_layout {
-        compact_header_view(s, landscape_header)
+        compact_header_view(s, landscape_header, narrow_review_keyboard)
     } else {
         header
     };
@@ -1681,7 +1687,7 @@ fn app(
         .child(inset_workspace(workspace, workspace_inset))
 }
 
-fn compact_header_view(s: &State, single_row: bool) -> El {
+fn compact_header_view(s: &State, single_row: bool, narrow_review_keyboard: bool) -> El {
     let command = !s.today.open && !s.review.open && !s.epic.open;
     let mut navigation = row()
         .key("compact-actions")
@@ -1690,6 +1696,14 @@ fn compact_header_view(s: &State, single_row: bool) -> El {
         .px(6.0)
         .gap(4.0)
         .items_center();
+    if narrow_review_keyboard {
+        navigation = navigation.child(
+            text("Review")
+                .font(font(13.0, 600.0))
+                .color(color(theme::TEXT))
+                .px(8.0),
+        );
+    }
     if command {
         navigation = navigation.child(compact_drawer_button(
             s,
@@ -1726,16 +1740,15 @@ fn compact_header_view(s: &State, single_row: bool) -> El {
             "Details",
         ));
     }
-    let tabs = workspace_tabs(s, true, true);
-    let header = if single_row {
-        row()
+    let header = match (narrow_review_keyboard, single_row) {
+        (true, _) => navigation,
+        (false, true) => row()
             .h(44.0)
             .pl(6.0)
             .items_center()
-            .child(tabs)
-            .child(navigation.w(0.0).min_w(0.0).grow(1.0))
-    } else {
-        col().child(navigation).child(tabs)
+            .child(workspace_tabs(s, true, true))
+            .child(navigation.w(0.0).min_w(0.0).grow(1.0)),
+        (false, false) => col().child(navigation).child(workspace_tabs(s, true, true)),
     };
     header.key("app-header").w_full().fill(color(theme::CHROME))
 }
