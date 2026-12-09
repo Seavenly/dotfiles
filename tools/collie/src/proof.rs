@@ -2590,7 +2590,7 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
     wait(rt, |s| {
         s.snapshot.selected.as_ref() == Some(&current) && s.snapshot.frame.is_some()
     })?;
-    let draft = "Unsent text during Rex reconnect";
+    let mut draft = "Unsent text during Rex reconnect";
     if compact {
         rt.set_viewport((390.0, 760.0), 1.0);
         step(rt);
@@ -2634,7 +2634,15 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
                 !element.exiting && element.text.as_deref() == Some(caption)
             })
         };
-        ensure!(shows("Connection unavailable"));
+        ensure!(
+            shows("Reconnecting to Rex…") && !shows("Connection unavailable"),
+            "A transient disconnect should show that Rex is reconnecting"
+        );
+        let error = match &rt.state.snapshot.connection {
+            Connection::Offline(error) => error.clone(),
+            _ => unreachable!("Waited for the transport to disconnect"),
+        };
+        ensure!(!shows(error.as_str()), "The terminal exposes raw reconnect diagnostics");
         let tree = rt.accessibility_json();
         let send = accessibility_node(&tree, "compact-terminal-send").context("Offline composer Send")?;
         ensure!(
@@ -2650,7 +2658,30 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
             !shows("Opening terminal"),
             "Offline Command simultaneously claims its terminal is opening"
         );
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        tap(rt, "connection-details")?;
+        tap(rt, "connection-copy")?;
+        ensure!(
+            clipboard.text().as_ref().is_some_and(|text| text.contains(&error)),
+            "Connection details should keep the exact transport error"
+        );
+        tap(rt, "connection-close")?;
+        tap(rt, "compact-terminal-input")?;
+        ensure!(focused(rt, "compact-terminal-input"));
+        let mut select_all = app_chord('a');
+        select_all.mods.shift = false;
+        rt.key(select_all);
+        step(rt);
+        draft = "Draft edited while Rex was offline";
+        rt.ime(rune::Ime::Commit(draft.into()));
+        step(rt);
         screenshot(rt, &dir.join("rex-offline-composer.png"))?;
+        ensure!(
+            active_composer_text(&rt.state) == draft,
+            "Offline editing yielded {:?}",
+            active_composer_text(&rt.state)
+        );
         std::fs::write(&fault, mode)?;
     }
     wait_through_reconnect(rt, |s| {

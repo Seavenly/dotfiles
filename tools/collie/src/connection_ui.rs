@@ -15,11 +15,14 @@ pub(super) struct View {
     copied: bool,
 }
 
+pub(crate) fn reconnecting(s: &State) -> bool {
+    !matches!(s.snapshot.connection, Connection::Online(_))
+        && (s.snapshot.cached_sessions.is_some() || !s.snapshot.sessions.is_empty())
+}
+
 fn status(s: &State) -> (&'static str, &'static str) {
     match &s.snapshot.connection {
-        Connection::Connecting if s.snapshot.cached_sessions.is_some() => {
-            ("Reconnecting", "working")
-        }
+        _ if reconnecting(s) => ("Reconnecting", "working"),
         Connection::Connecting => ("Connecting", "working"),
         Connection::Online(_) if s.demo => ("Demo", "idle"),
         Connection::Online(_) if s.snapshot.catalog_error.is_some() => {

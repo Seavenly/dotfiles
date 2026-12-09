@@ -228,7 +228,22 @@ pub fn view(s: &State, short_landscape: bool) -> El {
     if s.today.open {
         surface = surface.focus_return("terminal");
     }
-    if let Connection::Offline(error) = &s.snapshot.connection {
+    let outage = match &s.snapshot.connection {
+        _ if crate::connection_ui::reconnecting(s) => Some((
+            "Reconnecting to Rex…",
+            crate::theme::CHROME,
+            crate::theme::PROSE,
+            None,
+        )),
+        Connection::Offline(error) => Some((
+            "Connection unavailable",
+            crate::theme::ERROR_PANEL,
+            crate::theme::ERROR_TEXT,
+            Some(s.ssh_error.as_ref().unwrap_or(error)),
+        )),
+        _ => None,
+    };
+    if let Some((title, panel, tone, detail)) = outage {
         surface = surface.clip_rounded(0.0).child(
             col()
                 .key("terminal-connection-error")
@@ -238,18 +253,18 @@ pub fn view(s: &State, short_landscape: bool) -> El {
                 .py(10.0)
                 .gap(5.0)
                 .radius(5.0)
-                .fill(color(crate::theme::ERROR_PANEL))
+                .fill(color(panel))
                 .child(
-                    text("Connection unavailable")
+                    text(title)
                         .font(crate::ui::font(13.0, 600.0))
-                        .color(color(crate::theme::ERROR_TEXT)),
+                        .color(color(tone)),
                 )
-                .child(
-                    text(s.ssh_error.as_ref().unwrap_or(error))
+                .children(detail.map(|detail| {
+                    text(detail)
                         .font(crate::ui::font(12.0, 400.0))
                         .color(color(crate::theme::PROSE))
-                        .wrap(),
-                ),
+                        .wrap()
+                })),
         );
     } else if let Some(frame) = &s.snapshot.frame {
         surface =
