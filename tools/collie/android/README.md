@@ -508,7 +508,7 @@ key and cold-launched the same terminal with its draft and Report action.
 
 Version 0.2.138 packs Review navigation into one app header row on a
 short folded display and puts pane tabs beside the patch. The renderer
-kept part of the selected patch visible at a 180-point keyboard inset.
+kept part of the selected patch visible when the keyboard left 180 points.
 Close and archive confirmations passed the folded touch-target checks.
 The Browser adapter verified that a new report heading cancels the
 previous heading's in-flight reading restore.
