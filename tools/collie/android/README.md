@@ -499,6 +499,13 @@ now keeps the saved report page, heading, and settled reading point with
 each terminal during the connection, including when another report uses
 the renderer. A bookmark applies only to its original report and terminal.
 
+The API 36 emulator reproduced the missing-focused-window timeout in both
+Collie and stock Android Settings during synthetic typing. A separate run
+waited for the composer to gain focus, entered one character, and verified
+that it was saved against Claude's terminal over disposable Rex and HQ.
+The signed upgrade from 0.2.136 to 0.2.137 kept the protected profile and SSH
+key and cold-launched the same terminal with its draft and Report action.
+
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
 without an emulator.
