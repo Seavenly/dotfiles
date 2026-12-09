@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.142 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.143 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`9cf751c1b8f016795f0cb66b15fb56146be114282236597b7a1c24ebd5896f80`.
+`0dfe399e7a6c7d5a9f8703fbf2a97bd6a0a12a12a2e7131a98c5b4b41f856657`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -539,6 +539,12 @@ and section search in a 390-point hinge region with 180 points above the
 keyboard, using a simulated report. The linked-agent fixture kept the
 Claude draft and composer focus at those dimensions with the Keys strip
 open. The Browser and alert JVM fixtures passed.
+
+Version 0.2.143 keeps Command output and the composer visible in
+320- and 390-point hinge regions when the keyboard leaves 180 points.
+The linked Review composer keeps Send and the scrollable Keys strip
+inside the same pane. The Rex fixtures exercised the exact terminal,
+draft focus, and uncertain-send recovery at those sizes.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
