@@ -43,7 +43,7 @@ class Messages(BaseHTTPRequestHandler):
             content = json.dumps(messages)
             Messages.received_prompt |= PROMPT in content
             returned = {
-                item.get("tool_use_id")
+                item.get("tool_use_id"): item.get("content")
                 for message in messages if isinstance(message.get("content"), list)
                 for item in message["content"] if item.get("type") == "tool_result"
             }
@@ -52,7 +52,10 @@ class Messages(BaseHTTPRequestHandler):
             awaiting_answer = INTERACTIVE in content and not answered
             awaiting_permission = PERMISSION in content and not approved
             Messages.received_answer |= INTERACTIVE in content and answered
-            Messages.received_permission_result |= PERMISSION in content and approved
+            Messages.received_permission_result |= (
+                PERMISSION in content and approved
+                and "COLLIE_PERMISSION_FIXTURE_OK" in json.dumps(returned["toolu_collie_permission"])
+            )
             message = {
                 "id": "msg_collie_fixture", "type": "message", "role": "assistant",
                 "model": payload["model"], "content": [], "stop_reason": None,
@@ -289,8 +292,17 @@ def interactive(root, work, env, command):
                     assert len(event) == 1 and event[0][0] == "approval"
                     assert "COLLIE_PERMISSION_FIXTURE_OK" not in repr(event)
                 keys("enter")
-                until(lambda: question() and question()[1] is not None and Messages.received_permission_result)
-                assert "COLLIE_PERMISSION_FIXTURE_OK" in terminal()
+
+                def approval_completed():
+                    entry = question()
+                    return (
+                        entry is not None
+                        and entry[1] is not None
+                        and Messages.received_permission_result
+                        and REPLY in terminal()
+                    )
+
+                until(approval_completed)
                 print("PASS installed Claude surfaced an exact Bash approval and cleared it after the user approved")
             except RuntimeError:
                 print("Disposable Claude terminal tail:", terminal()[-1400:])
