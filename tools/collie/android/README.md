@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.133 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.134 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`5745a2430809c29c6d4f63393c18889a2278e230e1cab81c447da1cc4777511c`.
+`3007a059cea83213d144952ee1bdb1f21fb82b43354bc727c9b0f91c3b107e78`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -536,3 +536,9 @@ listed by `adb devices` and an absolute output path.
 ```sh
 adb -s emulator-5554 emu screenrecord screenshot /tmp/collie-emulator.png
 ```
+
+Version 0.2.134 keeps the Park and Rename controls usable above a short
+keyboard. The shared-client fixtures entered a Japanese note, parked a real
+Rex task from one side of a simulated hinge, and renamed the exact Rex tab
+after unfolding and refolding. The preceding 0.2.133 x86_64 APK upgraded a
+disposable API 36 emulator and rendered Collie's Command screen on launch.
