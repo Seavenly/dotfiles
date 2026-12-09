@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.130 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.131 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`015426e30f40a3359ba7319cb05e7d84b3067e78521347ebbd03ca067d0b6e3e`.
+`387abe56905bbe5b1b9cea01626b444e0c37ec4c8ce350b51ba82013912430b4`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -445,6 +445,14 @@ and gives the palette a visible Close action. The responsive renderer
 verified search, keyboard selection, and touch dismissal beside a hinge.
 A separate Rex fixture also verified compact Sessions and exact composer
 drafts across a reconnect with a temporarily unavailable catalog.
+
+Version 0.2.131 waits for the new report width when Android Back returns
+from Review to a parked report. The WebView fixture verified restoration
+without a second navigation. Review drafts keep their search field and
+result visible with a short keyboard viewport. The editor keeps its
+focused field in view and uses full touch targets for its actions.
+The draft-library fixture verified return to the same filter, detached
+notes, and recovery when the library reaches its draft limit.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
