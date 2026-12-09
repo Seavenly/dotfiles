@@ -812,8 +812,7 @@ fn terminal_workspace(
     cached: Option<&crate::command_ui::Catalog<'_>>,
     touch_entry: bool,
     touch_controls: bool,
-    short_landscape: bool,
-    height: f32,
+    (short_landscape, height): (bool, f32),
 ) -> El {
     let remembered = || {
         let target = s.snapshot.selected.as_ref()?;
@@ -1450,8 +1449,7 @@ fn app(
                         None,
                         terminal_touch_entry,
                         touch_controls,
-                        short_terminal,
-                        height,
+                        (short_terminal, height),
                     ),
                     touch_layout,
                     touch_controls,
@@ -1504,8 +1502,7 @@ fn app(
         cached.as_ref(),
         terminal_touch_entry,
         touch_controls,
-        short_terminal,
-        height,
+        (short_terminal, height),
     );
     let sidebar = |width| {
         let view = if let Some(cached) = &cached {
@@ -1878,6 +1875,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
     } else {
         send
     };
+    let send = with_availability(send, matches!(s.snapshot.connection, Connection::Online(_)));
     let entry = if ready {
         label("Question ready in terminal")
             .key("compact-question-ready")

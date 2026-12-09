@@ -2635,6 +2635,12 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
             })
         };
         ensure!(shows("Connection unavailable"));
+        let tree = rt.accessibility_json();
+        let send = accessibility_node(&tree, "compact-terminal-send").context("Offline composer Send")?;
+        ensure!(
+            send["states"].as_array().is_some_and(|states| states.contains(&serde_json::json!("disabled"))),
+            "The offline composer still offers Send: {send}"
+        );
         let offline_terminal = rt.presented("terminal").context("Offline terminal area")?.0[1];
         ensure!(
             (offline_terminal - original_terminal).abs() <= 0.5,
@@ -2725,6 +2731,12 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
         "A click on the cached new shell control should leave both live spaces unchanged"
     );
     if compact {
+        let tree = rt.accessibility_json();
+        let send = accessibility_node(&tree, "compact-terminal-send").context("Recovered composer Send")?;
+        ensure!(
+            !send["states"].as_array().is_some_and(|states| states.contains(&serde_json::json!("disabled"))),
+            "Send stayed disabled after its terminal reconnected"
+        );
         tap(rt, "mobile-sessions")?;
     }
     tap(rt, &other_row)?;
