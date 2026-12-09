@@ -74,7 +74,10 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .context("Short Review draft editor input")?;
         ensure!(input.focused && input.visible[3] >= 32.0,
             "The keyboard must keep the focused draft editable: {:?}", input.visible);
-        visible_controls(rt, &["review-draft-field", "review-draft-save", "review-draft-cancel"])?;
+        visible_controls(
+            rt,
+            &["review-draft-source", "review-draft-field", "review-draft-save", "review-draft-cancel"],
+        )?;
         let (field, _) = rt.presented("review-draft-field").context("Draft editor touch target")?;
         ensure!(field[3] >= 44.0, "The draft field needs a full touch target: {field:?}");
         rt.set_keyboard_inset(0.0);

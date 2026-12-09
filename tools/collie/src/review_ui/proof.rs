@@ -10890,6 +10890,26 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
                 && !crate::review_ui::files::open(&rt.state),
             "The folded file search should open its exact matching file"
         );
+        screenshot(rt, &dir.join("review-folded-file-selected-keyboard.png"))?;
+        let patch = rt
+            .elements()
+            .into_iter()
+            .find(|node| node.key.as_deref() == Some("diff-scroll"))
+            .context("Patch viewport after choosing a file")?;
+        ensure!(
+            patch.visible[3] >= 22.0,
+            "Keep at least one code row above the keyboard after choosing a file: {:?}",
+            patch.visible
+        );
+        ensure!(
+            rt.elements().into_iter().any(|node| {
+                node.key.as_deref().is_some_and(|key| key.starts_with("diff-new-line/"))
+                    && node.visible[2] > 0.0
+                    && node.rect[3] >= 16.0
+                    && node.visible[3] >= node.rect[3] - 1.0
+            }),
+            "Opening a file in a short patch should show source, including after its headers"
+        );
         rt.set_display_features([]);
         rt.set_keyboard_inset(0.0);
         rt.set_viewport((390.0, 800.0), 1.0);

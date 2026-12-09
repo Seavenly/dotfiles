@@ -2408,6 +2408,12 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
         && !panel.library
         && remove_draft.is_none()
         && matches!(&panel.page, Page::Editor(editor) if editor.question.is_some());
+    let header_source = match &panel.page {
+        Page::Editor(editor) if short_touch && in_place.is_none() && !short_question => {
+            Some(editor.anchor.location())
+        }
+        _ => None,
+    };
     let dismiss_on_click = !preparing
         && !matches!(&panel.page, Page::Editor(editor)
         if editor.has_edits(s.command.review_drafts()));
@@ -2501,12 +2507,42 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                         line.wrap()
                     }
                 };
+                let input_first = header_source.is_some();
+                let field = draft_input(
+                    value,
+                    preparing,
+                    if question.is_some() {
+                        "What would you like the agent to explain?"
+                    } else {
+                        "Write a note about this code"
+                    },
+                    if short_touch {
+                        (3, 3)
+                    } else if short_editor {
+                        (3, 5)
+                    } else {
+                        (4, if height < 550.0 { 7 } else { 11 })
+                    },
+                );
+                let (first_field, last_field) = if input_first {
+                    (Some(field), None)
+                } else {
+                    (None, Some(field))
+                };
+                let (gap, padding) = if short_question || input_first {
+                    (4.0, 4.0)
+                } else if short_editor {
+                    (6.0, 10.0)
+                } else {
+                    (8.0, 14.0)
+                };
                 let content = col()
                     .w_full()
-                    .gap(if short_question { 4.0 } else if short_editor { 6.0 } else { 8.0 })
+                    .gap(gap)
                     .px(14.0)
-                    .py(if short_question { 4.0 } else if short_editor { 10.0 } else { 14.0 })
-                    .child(source_line(source).key("review-draft-source"))
+                    .py(padding)
+                    .children(first_field)
+                    .children((!input_first).then(|| source_line(source).key("review-draft-source")))
                     .children(panel.library.then(|| source_line(library::context(anchor))))
                     .children(question.is_none().then(|| kind_picker(*kind, touch)))
                     .children(recipient.map(|name| {
@@ -2538,22 +2574,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                             preview
                         }
                     }))
-                    .child(draft_input(
-                        value,
-                        preparing,
-                        if question.is_some() {
-                            "What would you like the agent to explain?"
-                        } else {
-                            "Write a note about this code"
-                        },
-                        if short_touch {
-                            (3, 3)
-                        } else if short_editor {
-                            (3, 5)
-                        } else {
-                            (4, if height < 550.0 { 7 } else { 11 })
-                        },
-                    ));
+                    .children(last_field);
                 let action = |control| touch_action(control, touch);
                 let short_labels = compact_actions && touch;
                 let actions = row()
@@ -2709,15 +2730,27 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                                 .gap(6.0)
                                 .items_center()
                                 .children((!inline_filter).then(|| {
-                                    text(title)
-                                        .key("review-draft-title")
-                                        .font(font(16.0, 650.0))
-                                        .color(color(theme::TEXT))
-                                        .min_w(0.0)
-                                        .truncate()
+                                    if let Some(source) = &header_source {
+                                        text(source)
+                                            .key("review-draft-source")
+                                            .font(font(13.0, 550.0))
+                                            .color(color(theme::PROSE))
+                                            .grow(1.0)
+                                            .min_w(0.0)
+                                            .truncate_head()
+                                            .help_when_truncated(source)
+                                    } else {
+                                        text(title)
+                                            .key("review-draft-title")
+                                            .font(font(16.0, 650.0))
+                                            .color(color(theme::TEXT))
+                                            .min_w(0.0)
+                                            .truncate()
+                                    }
                                 }))
                                 .children(
                                     (!inline_filter
+                                        && header_source.is_none()
                                         && (matches!(panel.page, Page::List)
                                             || remove_draft.is_some()))
                                     .then(|| el().key("review-draft-heading-spacer").grow(1.0)),

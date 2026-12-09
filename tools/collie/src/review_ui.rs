@@ -1269,9 +1269,30 @@ impl ReviewState {
     }
 
     fn align_file(&self, tx: &mut Tx) {
-        if self.file().is_some() {
-            tx.scroll_key_to(diff::patch_header_key(self.file), 0.0);
+        let Some(file) = self.file() else {
+            return;
+        };
+        let room_for_headers = 3.0 * diff::line_height(self) + 7.0;
+        if self.has_continuous_files()
+            && !self.show_file_rail()
+            && self.patch_scroll_height > 0.0
+            && self.patch_scroll_height < room_for_headers
+        {
+            let rows = self.patch_rows(file);
+            let first_code = (0..rows.len()).find_map(|index| {
+                let DisplayRow::Patch(row) = rows.display(index)? else {
+                    return None;
+                };
+                let line = &file.lines[file.patch_line_at(row, self.split())?];
+                (line.old.is_some() || line.new.is_some()).then_some(row)
+            });
+            if let Some(row) = first_code {
+                // The sticky path already names the file above a short keyboard.
+                tx.scroll_key_to(diff_key(self.file, row), 0.0);
+                return;
+            }
         }
+        tx.scroll_key_to(diff::patch_header_key(self.file), 0.0);
     }
 
     fn top_patch_line(&self) -> Option<usize> {
@@ -4007,7 +4028,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool) -> El {
     let identity = if compact_patch {
         row()
             .grow(1.0)
-            .min_w(144.0)
+            .min_w(if touch_layout { 88.0 } else { 144.0 })
             .gap(8.0)
             .items_center()
             .child(
