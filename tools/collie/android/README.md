@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.143 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.144 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`0dfe399e7a6c7d5a9f8703fbf2a97bd6a0a12a12a2e7131a98c5b4b41f856657`.
+`8c036319833d0ae15fc4150f726dfbd36895e27d0987ef6ff7317c7708ce927a`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -543,8 +543,20 @@ open. The Browser and alert JVM fixtures passed.
 Version 0.2.143 keeps Command output and the composer visible in
 320- and 390-point hinge regions when the keyboard leaves 180 points.
 The linked Review composer keeps Send and the scrollable Keys strip
-inside the same pane. The Rex fixtures exercised the exact terminal,
-draft focus, and uncertain-send recovery at those sizes.
+inside the same pane. The Rex fixtures kept the exact terminal and draft
+focus through both folds. A separate check verified uncertain-send
+recovery after reconnect.
+
+The installed x86_64 build upgraded from 0.2.137 to 0.2.143 on the API 36
+emulator. A cold launch reopened the exact Claude terminal, its Report
+action, and a one-character unsent draft typed before the upgrade.
+The Keystore-protected Rex profile and SSH identity files were unchanged.
+
+Version 0.2.144 keeps clipboard line breaks and indentation in the
+scrolling terminal composer. Shift-Return adds a line break, and Return
+submits the draft. The Rex fixture checked the exact paste and preserved
+the full draft after an unconfirmed send, including after reopening.
+The linked Claude and Codex and tuicr touch fixtures also passed.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
