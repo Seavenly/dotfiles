@@ -15294,6 +15294,37 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 && rt.state.review_agent_route().is_some_and(|route| route.target == claude.target)
         );
         screenshot(rt, &dir.join("review-unfolded-landscape-keyboard.png"))?;
+        for pane_width in [390.0, 320.0] {
+            rt.set_viewport((2.0 * pane_width + 24.0, 800.0), 1.0);
+            rt.set_display_features([rune::DisplayFeature::hinge(
+                [pane_width, 0.0, 24.0, 800.0],
+                rune::DisplayFeatureOrientation::Vertical,
+                rune::DisplayFeatureState::Flat,
+            )]);
+            rt.set_keyboard_inset(620.0);
+            step(rt);
+            let controls = [
+                "compact-review-agent", "compact-terminal-input",
+                "compact-terminal-send", "compact-keys-scroll",
+            ];
+            for key in controls {
+                let ([x, y, width, height], _) = rt.presented(key)
+                    .with_context(|| format!("Missing folded Review control {key}"))?;
+                ensure!(
+                    width >= 44.0 && x >= 0.0 && x + width <= pane_width + 0.5
+                        && y >= 0.0 && y + height <= 180.5,
+                    "{key} clips in the {pane_width}-point Review pane: [{x}, {y}, {width}, {height}]"
+                );
+            }
+            ensure!(
+                focused(rt, "compact-terminal-input")
+                    && draft(&rt.state, &claude.target).as_deref() == Some(claude_draft)
+                    && rt.state.review_agent_route().is_some_and(|route| route.target == claude.target),
+                "Folding above the keyboard should keep the exact Review terminal and its draft"
+            );
+            screenshot(rt, &dir.join(format!("review-agent-fold-keyboard-{pane_width}.png")))?;
+        }
+        rt.set_display_features([]);
         rt.set_viewport((390.0, 800.0), 1.0);
         rt.set_keyboard_inset(0.0);
         wait(rt, |s| s.review.agent_size.is_some_and(|(_, rows)| rows > 4))

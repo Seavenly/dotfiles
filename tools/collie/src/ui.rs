@@ -1332,12 +1332,15 @@ fn app(
 ) -> El {
     // Review has no Sessions or Details drawer buttons in this row.
     let short_review = s.review.open && height <= SHORT_WORKSPACE_HEIGHT;
-    let narrow_review_keyboard =
-        short_review && !s.today.open && !s.epic.open && width < 400.0 && keyboard_open;
+    let command = !s.today.open && !s.review.open && !s.epic.open;
+    let narrow_keyboard = keyboard_open
+        && height <= SHORT_WORKSPACE_HEIGHT
+        && ((command && width < 540.0)
+            || (short_review && !s.today.open && !s.epic.open && width < 400.0));
     let landscape_header = touch_layout
         && ((width >= 540.0 && height <= 430.0)
             || (short_review && width >= 400.0)
-            || narrow_review_keyboard);
+            || narrow_keyboard);
     let short_landscape = landscape_header && height <= SHORT_WORKSPACE_HEIGHT;
     let short_dialog = touch_layout && height < 220.0
         && crate::command_ui::workspace_dialog_open(s);
@@ -1425,7 +1428,7 @@ fn app(
         .child(header_action(crate::command_ui::shortcuts::toolbar_button()))
         .children(crate::notifications::toolbar(s, touch_controls));
     let header = if touch_layout {
-        compact_header_view(s, landscape_header, narrow_review_keyboard)
+        compact_header_view(s, landscape_header, narrow_keyboard)
     } else {
         header
     };
@@ -1687,7 +1690,7 @@ fn app(
         .child(inset_workspace(workspace, workspace_inset))
 }
 
-fn compact_header_view(s: &State, single_row: bool, narrow_review_keyboard: bool) -> El {
+fn compact_header_view(s: &State, single_row: bool, narrow_keyboard: bool) -> El {
     let command = !s.today.open && !s.review.open && !s.epic.open;
     let mut navigation = row()
         .key("compact-actions")
@@ -1696,7 +1699,7 @@ fn compact_header_view(s: &State, single_row: bool, narrow_review_keyboard: bool
         .px(6.0)
         .gap(4.0)
         .items_center();
-    if narrow_review_keyboard {
+    if narrow_keyboard && !command {
         navigation = navigation.child(
             text("Review")
                 .font(font(13.0, 600.0))
@@ -1740,7 +1743,7 @@ fn compact_header_view(s: &State, single_row: bool, narrow_review_keyboard: bool
             "Details",
         ));
     }
-    let header = match (narrow_review_keyboard, single_row) {
+    let header = match (narrow_keyboard, single_row) {
         (true, _) => navigation,
         (false, true) => row()
             .h(44.0)
@@ -2078,13 +2081,21 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
                     .key("compact-keys-scroll")
                     .h_full()
                     .w(0.0)
-                    .min_w(0.0)
+                    // Keep one complete key and the strip's leading padding visible.
+                    .min_w(50.0)
                     .grow(1.0)
                     .scroll_x()
                     .scroll_edge_fade(8.0)
                     .child(keys),
             )
-            .child(input.w(0.0).grow(1.0).min_w(244.0).h(INLINE_HEIGHT)),
+            .child(
+                input
+                    .w(0.0)
+                    .grow(4.0)
+                    .min_w(0.0)
+                    .gap(4.0)
+                    .h(INLINE_HEIGHT),
+            ),
         keys => col().children(keys).child(input),
     };
     col()

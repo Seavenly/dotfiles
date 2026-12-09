@@ -3187,6 +3187,31 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
             "Editing the restored draft should identify it as a new send");
         return Ok(());
     }
+    tap(rt, "compact-terminal-input")?;
+    for pane_width in [390.0, 320.0] {
+        rt.set_viewport((2.0 * pane_width + 24.0, 760.0), 1.0);
+        rt.set_display_features([rune::DisplayFeature::hinge(
+            [pane_width, 0.0, 24.0, 760.0],
+            rune::DisplayFeatureOrientation::Vertical,
+            rune::DisplayFeatureState::Flat,
+        )]);
+        rt.set_keyboard_inset(580.0);
+        step(rt);
+        screenshot(rt, &dir.join(format!("phone-composer-fold-keyboard-{pane_width}.png")))?;
+        let grid = rt.presented("terminal").context("Command terminal above the keyboard")?.0;
+        ensure!(
+            grid[1] + grid[3] <= 180.5 && grid[3] >= 2.0 * crate::terminal::CELL_H,
+            "Command leaves too little terminal output in a {pane_width}-point pane: {grid:?}"
+        );
+        ensure!(
+            focused(rt, "compact-terminal-input") && rt.state.snapshot.selected.as_ref() == Some(&target),
+            "Folding above the keyboard should preserve the Command terminal and composer focus"
+        );
+    }
+    rt.set_display_features([]);
+    rt.set_viewport((390.0, 760.0), 1.0);
+    rt.set_keyboard_inset(0.0);
+    step(rt);
     let send = |rt: &mut Runtime<State>, draft: &str| -> Result<()> {
         tap(rt, "compact-terminal-input")?;
         rt.ime(rune::Ime::Commit(draft.into()));
