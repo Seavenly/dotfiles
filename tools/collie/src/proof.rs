@@ -1846,6 +1846,8 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "show-finder",
         "show-shortcuts",
         "show-notifications",
+        "toggle-sidebar",
+        "toggle-inspector",
     ];
     visible_controls(rt, &actions)?;
     for key in actions {
@@ -1881,6 +1883,25 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     }
     system_back(rt);
     ensure!(rt.find("sidebar-options-menu").is_none());
+    let (x, y) = rt.find("toggle-inspector").context("Unfolded Details toggle")?;
+    rt.touch(53, rune::TouchPhase::Started, x, y, 1.37);
+    rt.touch(53, rune::TouchPhase::Ended, x, y, 1.42);
+    step(rt);
+    let picker = "inspector-panel-picker";
+    visible_controls(rt, &[picker])?;
+    let (bounds, _) = rt.presented(picker).context("Docked Details panel picker")?;
+    ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0, "Details picker needs a full touch target: {bounds:?}");
+    let (x, y) = rt.find(picker).context("Docked Details picker")?;
+    rt.touch(54, rune::TouchPhase::Started, x, y, 1.43);
+    rt.touch(54, rune::TouchPhase::Ended, x, y, 1.48);
+    step(rt);
+    visible_controls(rt, &["inspector-option/inspector-git"])?;
+    let (bounds, _) = rt.presented("inspector-option/inspector-git").context("Docked Details Git option")?;
+    ensure!(bounds[3] >= 44.0, "Git needs a full touch target in unfolded Details: {bounds:?}");
+    system_back(rt);
+    ensure!(rt.find("inspector-panel-options").is_none());
+    capture(rt, &dir.join("command-unfolded-details-touch.png"))?;
+    tap(rt, "toggle-inspector")?;
     rt.set_touch_controls(false);
     rt.update(|s, _| s.last_hq_read = None);
     step(rt);
@@ -4573,6 +4594,44 @@ fn prove_worktree(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<(
         rt.find("git-change-summary").is_some() && rt.find("git-change/unstaged.txt").is_some(),
         "Git Inspector hid local changes in the active checkout"
     );
+    if std::env::var_os("COLLIE_TEST_GIT_TOUCH").is_some() {
+        let viewport = rt.window_viewport();
+        rt.set_viewport((390.0, 760.0), 1.0);
+        step(rt);
+        tap(rt, "mobile-details")?;
+        let field = "git-file-search-input";
+        let file = "git-change/unstaged.txt";
+        for key in ["git-refresh", "git-staged-diff", "git-unstaged-diff", "git-file-search-open"] {
+            let (bounds, _) = rt.presented(key).context("Git Details drawer action")?;
+            ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0,
+                "{key} needs a full touch target in Git Details: {bounds:?}");
+        }
+        tap(rt, "git-file-search-open")?;
+        rt.set_keyboard_inset(410.0);
+        step(rt);
+        ensure!(focused(rt, field));
+        rt.ime(rune::Ime::Commit("unstaged".into()));
+        expect_element(rt, file)?;
+        visible_controls(rt, &[field, file, "git-file-search-close"])?;
+        for key in [field, file, "git-file-search-close"] {
+            let (bounds, _) = rt.presented(key).context("Git Details search control")?;
+            ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0,
+                "{key} needs a full touch target while searching above the keyboard: {bounds:?}");
+        }
+        screenshot(rt, &dir.join("git-details-touch-keyboard.png"))?;
+        rt.set_keyboard_inset(0.0);
+        step(rt);
+        crate::system_back::dispatching(true);
+        rt.key(Key::Escape.into());
+        step(rt);
+        crate::system_back::dispatching(false);
+        ensure!(rt.find(field).is_none() && rt.state.compact_drawer == Some(crate::ui::Drawer::Details),
+            "Back should leave Git Details open after clearing the search");
+        tap(rt, "close-compact-drawer")?;
+        rt.set_viewport(viewport, 1.0);
+        step(rt);
+        ensure!(rt.state.snapshot.selected == original);
+    }
     let added = review.checkout.join("Scheduled Git refresh.txt");
     let file_key = "git-untracked/Scheduled Git refresh.txt";
     std::fs::write(&added, "Created by the scheduled Git refresh fixture\n")?;

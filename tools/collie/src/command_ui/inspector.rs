@@ -159,7 +159,7 @@ pub(crate) fn take_focus_trigger(s: &mut State) -> Option<&'static str> {
     std::mem::take(&mut s.command.inspector.picker_open).then_some(PICKER)
 }
 
-pub(crate) fn panel_options(s: &State) -> Option<El> {
+pub(crate) fn panel_options(s: &State, touch: bool) -> Option<El> {
     if !s.command.inspector.picker_open
         || !Pane::Inspector.visible(s)
         || !s.hq_expected()
@@ -169,7 +169,6 @@ pub(crate) fn panel_options(s: &State) -> Option<El> {
         return None;
     }
     let selected = active(s);
-    let touch = s.compact_drawer == Some(Drawer::Details);
     let menu = anchored_menu("inspector-panel-options", "Inspector panels", PICKER);
     let menu = if touch {
         menu.anchored_fit(PICKER, Side::Bottom, Align::End, 4.0)
@@ -649,12 +648,11 @@ fn working_directory(path: &str) -> El {
     )
 }
 
-pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32) -> El {
+pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32, touch: bool) -> El {
     let active = active(s);
     let hq = s.hq_expected();
     let picking = hq && s.command.inspector.picker_open;
     let activity_header = hq && active == Panel::Activity;
-    let touch = s.compact_drawer == Some(Drawer::Details);
     let mut header = row()
         .h(if touch { 44.0 } else { 31.0 })
         .px(7.0)
@@ -753,7 +751,7 @@ pub(crate) fn view(s: &State, catalog: &Catalog<'_>, online: bool, width: f32) -
     let scoped = hq && s.command.preferences.attention_this_task && tab.is_some();
     let (key, content) = match active {
         Panel::Pulls => (super::pulls::SCROLL, super::pulls::view(s)),
-        Panel::Git => (super::worktrees::SCROLL, super::worktrees::view(s)),
+        Panel::Git => (super::worktrees::SCROLL, super::worktrees::view(s, touch)),
         _ => (
             "inspector-activity-scroll",
             activity(s, catalog, online, tab, scoped),
@@ -810,7 +808,7 @@ fn leave_archive_or_git(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.key != Key::Escape
         || event.mods != Default::default()
         || (crate::system_back::is_back(event)
-            && s.compact_drawer == Some(crate::ui::Drawer::Details))
+            && s.compact_drawer == Some(Drawer::Details))
         || !matches!(active(s), Panel::Archive | Panel::Git)
     {
         return false;

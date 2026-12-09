@@ -327,7 +327,7 @@ fn destination_button(picker: &Picker, dest: Destination, key: &str, title: &str
     .checked(active)
 }
 
-pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository) -> El {
+pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository, touch: bool) -> El {
     let Some(picker) = git
         .compare
         .as_ref()
@@ -340,11 +340,11 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository) -> El
             chrome_button("git-compare", "Compare branch…", false, move |s, tx| {
                 start(s, tx, &target, &root, Mode::Compare);
             })
-            .h(24.0)
+            .h(super::control_size(touch, 24.0))
             .px(5.0)
         });
         if git.branch_launch.is_some() {
-            actions = actions.child(label("Opening branch review…"));
+            actions = actions.child(label("Opening branch review…").key("git-branch-opening"));
         } else {
             let root = repo.root.clone();
             let target = target.clone();
@@ -357,7 +357,7 @@ pub(super) fn view(git: &WorktreeView, target: &Target, repo: &Repository) -> El
                         start_review(s, tx, &target, &root);
                     },
                 )
-                .h(24.0)
+                .h(super::control_size(touch, 24.0))
                 .px(5.0),
             );
         }

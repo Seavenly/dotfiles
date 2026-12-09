@@ -1006,7 +1006,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         )
         .children(crate::command_ui::terminal_tools::popover(s))
         .children(crate::command_ui::sidebar::menu(s, touch_controls))
-        .children(crate::command_ui::inspector::panel_options(s))
+        .children(crate::command_ui::inspector::panel_options(s, touch_controls))
         .children(crate::command_ui::split::layers::popover(s))
         .children(crate::review_ui::patch_toolbar::popover(s, cx, content_bounds, touch_controls))
         .children(crate::review_ui::queue_picker(s, height, touch_controls))
@@ -1471,12 +1471,12 @@ fn app(
     let header = if touch_layout {
         header
     } else if crate::command_ui::pane_sizes::side_panels_hidden(s) {
-        header.child(crate::command_ui::pane_sizes::restore_button())
+        header.child(header_action(crate::command_ui::pane_sizes::restore_button()))
     } else {
         use crate::command_ui::{pane_sizes::Pane, panel_button};
         header
-            .child(panel_button(s, Pane::Sidebar))
-            .child(panel_button(s, Pane::Inspector))
+            .child(header_action(panel_button(s, Pane::Sidebar)))
+            .child(header_action(panel_button(s, Pane::Inspector)))
     };
     let center = terminal_workspace(
         s,
@@ -1507,7 +1507,7 @@ fn app(
             let panel = match drawer {
                 Drawer::Sessions => sidebar(width),
                 Drawer::Details => {
-                    workspace_pane(crate::command_ui::inspector::view(s, &model, online, width))
+                    workspace_pane(crate::command_ui::inspector::view(s, &model, online, width, touch_controls))
                 }
             };
             let (left, right) = edges(Some(0.0), None);
@@ -1632,6 +1632,7 @@ fn app(
                     s,
                     crate::command_ui::pane_sizes::Pane::Inspector,
                 ),
+                touch_controls,
             )));
     }
     col()
