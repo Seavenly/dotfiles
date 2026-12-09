@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.145 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.146 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`fb38acce53660caef903add3476a5e96608e7ae7e1c8ddf461756b404c2ebbe9`.
+`e815a5e2971da420690d3c5448df28526afd7ebc028bbe3ac0b82a41828d9cbc`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -483,8 +483,9 @@ published reports restore the reading point after text reflows.
 The signed 0.2.135 x86_64 APK upgraded the disposable API 36 emulator,
 connected through OpenSSH to Rex and HQ, and displayed Claude's terminal
 with its Report action. The emulator returned to the launcher during the
-composer check, so the native draft and upgrade sequence remains unverified.
-The shared client passed the exact-terminal draft and process-reopen checks.
+composer check, before that run could verify draft persistence. The shared
+client passed the exact-terminal draft and process-reopen checks. Later
+installed runs verified draft persistence as described below.
 
 Version 0.2.136 restores the saved text position when a published report
 stays open through a width change. The Android adapter fixture exercised
@@ -564,6 +565,13 @@ The Keys strip can still scroll on wider layouts. The compact Rex
 reconnect fixture verified that the disconnected notice stays inside
 the existing terminal area and preserves its selected terminal and draft.
 All 106 shared Rust tests passed.
+
+Version 0.2.146 keeps Android Back inside the current Review when the
+agent terminal has focus beside a report. The shared renderer verified
+that the gesture preserves the linked terminal and hardware Escape
+still belongs to that terminal. Send stays disabled while Rex is
+offline, and the real reconnect fixture checked that it re-enables
+for the same editable draft when the terminal returns.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
