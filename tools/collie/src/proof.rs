@@ -2588,16 +2588,40 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
     let original_terminal = rt.presented("terminal").context("Current terminal area")?.0[1];
     let prior_epoch = rt.state.snapshot.connection_epoch;
     let fault = root.join("catalog-fault");
-    std::fs::write(&fault, mode)?;
+    std::fs::write(&fault, if compact { "reconnect-offline" } else { mode })?;
     tap(rt, "connection-details")?;
     rt.update(|_, tx| tx.focus("connection-reconnect", true));
     step(rt);
     rt.key(Key::Enter.into());
     rt.key(Key::Escape.into());
-    wait(rt, |s| {
+    if compact {
+        wait(rt, |s| {
+            matches!(s.snapshot.connection, Connection::Offline(_))
+                && s.snapshot.selected.as_ref() == Some(&current)
+        })?;
+        if rt.state.compact_drawer.is_some() {
+            tap(rt, "close-compact-drawer")?;
+        }
+        ensure!(
+            active_composer_text(&rt.state) == draft,
+            "Rex disconnect lost its terminal draft"
+        );
+        let shows = |caption| {
+            rt.elements().iter().any(|element| {
+                !element.exiting && element.text.as_deref() == Some(caption)
+            })
+        };
+        ensure!(shows("Connection unavailable"));
+        ensure!(
+            !shows("Opening terminal"),
+            "Offline Command simultaneously claims its terminal is opening"
+        );
+        screenshot(rt, &dir.join("rex-offline-composer.png"))?;
+        std::fs::write(&fault, mode)?;
+    }
+    wait_through_reconnect(rt, |s| {
         s.snapshot.connection_epoch > prior_epoch
             && s.snapshot.sessions.is_empty()
-            && matches!(s.snapshot.connection, Connection::Online(_))
             && root.join("catalog-interrupted").is_file()
     })?;
     if compact && rt.state.compact_drawer != Some(crate::ui::Drawer::Sessions) {
@@ -17099,6 +17123,36 @@ fn prove_pr_wait(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     return_on(rt, "wait-calendar-toggle")?;
     wait(rt, |s| s.wait_clock.host_time().is_some())?;
     ensure!(rt.find("wait-calendar-time").is_some() && rt.state.wait_pending.is_none());
+    rt.set_viewport((320.0, 680.0), 1.0);
+    rt.set_touch_controls(true);
+    step(rt);
+    let (grid, _) = rt.presented("wait-calendar-grid").context("Phone calendar grid")?;
+    let days: Vec<_> = rt.elements().into_iter()
+        .filter(|day| day.key.as_deref().is_some_and(|key| key.starts_with("wait-day/")))
+        .collect();
+    ensure!(days.len() == 42, "Phone calendar needs six complete weeks");
+    for day in days {
+        let date = day.rect;
+        ensure!(date[3] >= 44.0, "Phone calendar day needs a full-height row: {date:?}");
+        ensure!(date[0] >= grid[0] && date[0] + date[2] <= grid[0] + grid[2] + 0.5);
+    }
+    for key in ["wait-calendar-next", "wait-calendar-later", "wait-calendar-15"] {
+        let (bounds, _) = rt.presented(key).context("Phone calendar control")?;
+        ensure!(
+            bounds[2] >= 44.0 && bounds[3] >= 44.0,
+            "{key} needs a full touch target: {bounds:?}"
+        );
+    }
+    rt.update(|_, tx| tx.scroll_into_view_in("wait-fields", "wait-calendar-15"));
+    capture(rt, &dir.join("park-phone-calendar.png"))?;
+    let (x, y) = rt.find("wait-calendar-15").context("Phone calendar afternoon preset")?;
+    rt.touch(95, rune::TouchPhase::Started, x, y, 0.0);
+    rt.touch(95, rune::TouchPhase::Ended, x, y, 0.05);
+    step(rt);
+    ensure!(rt.state.wait_time.text().ends_with("15:00") && rt.state.wait_pending.is_none());
+    rt.set_touch_controls(false);
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
     return_on(rt, "wait-calendar-15")?;
     ensure!(rt.state.wait_time.text().ends_with("15:00") && rt.state.wait_pending.is_none());
     return_on(rt, "wait-calendar-toggle")?;

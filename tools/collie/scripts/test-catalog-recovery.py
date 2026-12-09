@@ -74,6 +74,8 @@ class CatalogRelay(socketserver.StreamRequestHandler):
             except FileNotFoundError:
                 mode = ""
             if method == "server.version":
+                if mode == "reconnect-offline" and not version_seen:
+                    return None
                 if version_seen and mode == "probe-input" and (root / "catalog-interrupted").exists():
                     delayed_replies[value["id"]] = "health"
                 version_seen = True

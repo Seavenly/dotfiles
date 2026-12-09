@@ -107,7 +107,7 @@ fn move_day(
     true
 }
 
-fn date_grid(s: &State, today: Date, focused_time: Time, month: Date) -> El {
+fn date_grid(s: &State, today: Date, focused_time: Time, month: Date, touch: bool) -> El {
     let previous = shift_month(month, false).filter(|date| *date >= month_start(today));
     let next = shift_month(month, true);
     let nav = |key, glyph, title, date: Option<Date>| {
@@ -117,7 +117,8 @@ fn date_grid(s: &State, today: Date, focused_time: Time, month: Date) -> El {
             }
         })
         .press_on_return()
-        .w(25.0)
+        .w(if touch { 44.0 } else { 25.0 })
+        .h(if touch { 44.0 } else { 28.0 })
         .px(4.0)
         .label(title)
         .disabled(date.is_none() || s.wait_pending.is_some())
@@ -134,31 +135,43 @@ fn date_grid(s: &State, today: Date, focused_time: Time, month: Date) -> El {
             previous,
         ))
         .child(nav("wait-calendar-next", "›", "Next month", next));
+    let size_day = |cell: El| {
+        if touch {
+            cell.grow(1.0).min_w(0.0)
+        } else {
+            cell.w(28.0)
+        }
+    };
     let weekday = |day| {
-        row()
-            .w(28.0)
+        size_day(row())
             .center()
             .child(text(day).font(font(10.0, 550.0)).color(color(theme::MUTED)))
     };
+    let gap = if touch { 2.0 } else { 4.0 };
+    let day_height = if touch { 44.0 } else { 24.0 };
     let mut grid = col()
         .key("wait-calendar-grid")
-        .w(220.0)
         .gap(3.0)
         .child(month_header)
         .child(
-            row().gap(4.0).children(
+            row().w_full().gap(gap).children(
                 ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
                     .into_iter()
                     .map(weekday),
             ),
         );
+    grid = if touch {
+        grid.w_full().max_w(320.0)
+    } else {
+        grid.w(220.0)
+    };
     let selected = selected(s).map(|time| time.date());
     let leading = i64::from(month.weekday().number_days_from_sunday());
     for week in 0..6 {
-        let mut days = row().gap(4.0);
+        let mut days = row().w_full().gap(gap);
         for column in 0..7 {
             let Some(date) = month.checked_add(Duration::days(week * 7 + column - leading)) else {
-                days = days.child(el().size(28.0, 24.0));
+                days = days.child(size_day(el().h(day_height)));
                 continue;
             };
             let current = selected == Some(date);
@@ -174,7 +187,7 @@ fn date_grid(s: &State, today: Date, focused_time: Time, month: Date) -> El {
                     choose(s, date.with_time(focused_time));
                 })
                 .press_on_return()
-                .size(28.0, 24.0)
+                .h(day_height)
                 .px(2.0)
                 .label(title)
                 .checked(current)
@@ -187,7 +200,7 @@ fn date_grid(s: &State, today: Date, focused_time: Time, month: Date) -> El {
             } else if date.month() != month.month() && !current {
                 day = day.opacity(0.55);
             }
-            days = days.child(day);
+            days = days.child(size_day(day));
         }
         grid = grid.child(days);
     }
@@ -206,7 +219,7 @@ fn quarter(value: PrimitiveDateTime, next: bool) -> PrimitiveDateTime {
     value.replace_time(value.time() + Duration::minutes(delta))
 }
 
-fn time_choice(s: &State, value: PrimitiveDateTime) -> El {
+fn time_choice(s: &State, value: PrimitiveDateTime, touch: bool) -> El {
     let formatted = format!(
         "{}:{:02} {}",
         (value.hour() + 11) % 12 + 1,
@@ -218,6 +231,8 @@ fn time_choice(s: &State, value: PrimitiveDateTime) -> El {
             choose(s, quarter(value, next))
         })
         .press_on_return()
+        .min_w(if touch { 44.0 } else { 0.0 })
+        .h(if touch { 44.0 } else { 28.0 })
         .label(title)
         .disabled(s.wait_pending.is_some())
     };
@@ -248,6 +263,7 @@ fn time_choice(s: &State, value: PrimitiveDateTime) -> El {
                 choose(s, value.replace_time(time));
             })
             .press_on_return()
+            .h(if touch { 44.0 } else { 28.0 })
             .disabled(s.wait_pending.is_some()),
         );
     }
@@ -289,12 +305,17 @@ pub(super) fn trigger(s: &State) -> El {
     .expanded(s.wait_calendar.expanded)
 }
 
-pub(super) fn view(s: &State) -> Option<El> {
+pub(super) fn view(s: &State, touch: bool) -> Option<El> {
     if !s.wait_calendar.expanded {
         return None;
     }
     let Some(now) = s.wait_clock.host_time() else {
-        return Some(label(s.wait_clock.calendar_status()).role("status").wrap());
+        return Some(
+            label(s.wait_clock.calendar_status())
+                .key("wait-calendar-status")
+                .role("status")
+                .wrap(),
+        );
     };
     let at = selected(s).unwrap_or_else(|| preferred_time(now));
     let month = s
@@ -305,11 +326,12 @@ pub(super) fn view(s: &State) -> Option<El> {
         .map_or_else(|| month_start(at.date().max(now.date())), |(_, date)| *date);
     Some(
         row()
+            .key("wait-calendar")
             .w_full()
             .items_start()
             .gap(15.0)
             .flex_wrap()
-            .child(date_grid(s, now.date(), at.time(), month))
-            .child(time_choice(s, at)),
+            .child(date_grid(s, now.date(), at.time(), month, touch))
+            .child(time_choice(s, at, touch)),
     )
 }

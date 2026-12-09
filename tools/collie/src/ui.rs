@@ -781,7 +781,11 @@ fn terminal_footer(s: &State, short_landscape: bool) -> Option<El> {
         Some("Scrollback")
     } else if s.snapshot.terminal_owned_elsewhere {
         Some("Size managed by another Rex client")
-    } else if frame.is_none() && s.snapshot.selected.is_some() {
+    } else if frame.is_none()
+        && s.snapshot.selected.is_some()
+        && matches!(s.snapshot.connection, Connection::Online(_))
+        && s.snapshot.terminal_error.is_none()
+    {
         Some("Opening terminal")
     } else {
         None

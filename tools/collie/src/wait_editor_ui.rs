@@ -281,7 +281,7 @@ fn when(s: &State, touch: bool) -> El {
                 .child(crate::wait_clock_ui::view(s).grow(1.0).min_w(0.0)),
         )
         .child(chips(presets.into_iter().chain([calendar::trigger(s)]), touch))
-        .children(calendar::view(s))
+        .children(calendar::view(s, touch))
 }
 
 fn pull(s: &State, touch: bool) -> El {
