@@ -513,6 +513,12 @@ pub(super) fn retention(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> R
         &[controls[1], "archive-retention-close", "archive-retention-confirm"],
         [pane[0], pane[1], pane[2], 180.0],
     )?;
+    let ([x, y, width, height], _) = rt.presented(controls[1]).context("Short Archive dialog")?;
+    controls_fit_rect(
+        rt,
+        &["archive-retention-close", "archive-retention-confirm"],
+        [x, y, x + width, y + height],
+    )?;
     screenshot(rt, &dir.join("archive-older-fold-keyboard.png"))?;
     rt.set_keyboard_inset(0.0);
     rt.set_display_features([]);

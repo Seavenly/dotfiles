@@ -3156,6 +3156,8 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
     rt.set_viewport((390.0, 760.0), 1.0);
     step(rt);
     ensure!(rt.state.snapshot.selected.as_ref() == Some(&target));
+    let (input, _) = rt.presented("compact-terminal-input").context("Phone composer input")?;
+    ensure!(input[3] >= 44.0, "The phone composer needs a full touch target: {input:?}");
     let unconfirmed = "PHONE_SEND_UNCONFIRMED";
     let shows_retry = |rt: &Runtime<State>| {
         accessibility_node(&rt.accessibility_json(), "compact-terminal-send")
@@ -8612,9 +8614,19 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
         "Pairing lab"
     };
     let viewport = rt.window_viewport();
+    let previous_grid = rt.state.terminal_size;
     rt.set_viewport((320.0, 680.0), 1.0);
     rt.set_keyboard_inset(500.0);
-    step(rt);
+    for _ in 0..4 {
+        step(rt);
+    }
+    let (obscured, _) = rt.presented("terminal-viewport").context("Obscured split viewport")?;
+    ensure!(obscured[3] <= 1.0, "The fixture needs an obscured terminal: {obscured:?}");
+    ensure!(
+        rt.state.terminal_size == previous_grid,
+        "An obscured pane should keep its previous grid: {previous_grid:?} became {:?}",
+        rt.state.terminal_size
+    );
     visible_controls(rt, &["rename-value", "rename-default", "rename-cancel", "rename-save"])?;
     let ([x, y, width, height], _) = rt.presented("rename-dialog").context("Phone rename dialog")?;
     ensure!(

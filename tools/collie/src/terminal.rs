@@ -212,8 +212,13 @@ pub fn view(s: &State, short_landscape: bool) -> El {
         .on_key(key)
         .on_layout_tx(move |s: &mut State, [_, _, w, h], tx| {
             let content = (w - 2.0 * padding, h - 2.0 * padding);
-            s.terminal_content_bounds = Some(content);
             let cells = CellSize::for_font(s.command.terminal_font_size());
+            // A keyboard or dialog can briefly leave the pane too small to draw a cell.
+            if content.0 < cells.width || content.1 < cells.height {
+                tx.live_only();
+                return;
+            }
+            s.terminal_content_bounds = Some(content);
             s.terminal_size = cells.fit_content(content.0, content.1);
             if !s.fit_terminal(tx) {
                 tx.live_only();

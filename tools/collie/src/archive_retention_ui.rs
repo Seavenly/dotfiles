@@ -151,6 +151,7 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     let title = "Hide older conversations";
     let short = touch && height < 235.0;
     let heading = col()
+        .key("archive-retention-heading")
         .w_full()
         .padding(if short { 10.0 } else { 15.0 })
         .gap(5.0)
@@ -218,9 +219,29 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             );
         }
     }
+    let (heading, scroll_heading) = if short {
+        (None, Some(heading))
+    } else {
+        (Some(heading), None)
+    };
+    let content = (short || hidden.is_none()).then(|| {
+        col()
+            .key("archive-retention-list")
+            .w_full()
+            .min_h(0.0)
+            .shrink()
+            .max_h(260.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .children(scroll_heading)
+            .children(hidden.is_none().then_some(list.key("archive-retention-entries")))
+    });
     let actions = row()
+        .key("archive-retention-actions")
         .w_full()
         .min_w(0.0)
+        .shrink_by(0.0)
         .gap(8.0)
         .px(12.0)
         .py(if short { 6.0 } else { 12.0 })
@@ -273,19 +294,8 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                     .radius(9.0)
                     .border(1.0, color(theme::BORDER))
                     .fill(color(theme::PANEL))
-                    .child(heading)
-                    .children(hidden.is_none().then(|| {
-                        col()
-                            .key("archive-retention-list")
-                            .w_full()
-                            .min_h(0.0)
-                            .shrink()
-                            .max_h(260.0)
-                            .scroll(ScrollSpec {
-                                stick_bottom: false,
-                            })
-                            .child(list)
-                    }))
+                    .children(heading)
+                    .children(content)
                     .child(divider())
                     .child(actions),
             ),
