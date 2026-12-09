@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.134 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.135 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`3007a059cea83213d144952ee1bdb1f21fb82b43354bc727c9b0f91c3b107e78`.
+`1755d873957b2553f41b4dd89d02542e1b3865be95f0f1d0732adfdb86a9b8db`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -467,6 +467,19 @@ Terminal Actions scrolls above a short Android keyboard and preserves the
 composer draft when closed. The 105 Rust tests and both Android adapter
 fixtures passed.
 
+Version 0.2.134 keeps the Park and Rename controls usable above a short
+keyboard. The shared-client fixtures entered a Japanese note, parked a real
+Rex task from one side of a simulated hinge, and renamed the exact Rex tab
+after unfolding and refolding. The preceding 0.2.133 x86_64 APK upgraded a
+disposable API 36 emulator and rendered Collie's Command screen on launch.
+
+Version 0.2.135 gives the Park calendar a touch layout and removes the
+opening-terminal message during a disconnect. A real Rex fixture checks
+the draft during the outage, read-only cached sessions, and return to the
+exact terminal after reconnecting. The build passed 105 Rust tests. The
+Android Browser and alert fixtures passed, and Chromium verified that
+published reports restore the reading point after text reflows.
+
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
 without an emulator.
@@ -536,9 +549,3 @@ listed by `adb devices` and an absolute output path.
 ```sh
 adb -s emulator-5554 emu screenrecord screenshot /tmp/collie-emulator.png
 ```
-
-Version 0.2.134 keeps the Park and Rename controls usable above a short
-keyboard. The shared-client fixtures entered a Japanese note, parked a real
-Rex task from one side of a simulated hinge, and renamed the exact Rex tab
-after unfolding and refolding. The preceding 0.2.133 x86_64 APK upgraded a
-disposable API 36 emulator and rendered Collie's Command screen on launch.
