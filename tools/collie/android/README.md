@@ -614,8 +614,9 @@ HQ channels on a single replacement SSH connection.
 
 Version 0.2.151 wraps a loaded Browser's toolbar within its pane. The
 shared-renderer check with a simulated Browser bridge kept Open HTML,
-Open example, and Terminal reachable at 320, 390, and 520 points and
-verified the desktop layout at 1040 points.
+Open example, and Terminal reachable at 256, 320, and 390 points with
+180 points above the keyboard. It also verified the toolbar at 520
+and 1040 points.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
