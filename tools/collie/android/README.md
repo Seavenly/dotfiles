@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.135 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.136 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`1755d873957b2553f41b4dd89d02542e1b3865be95f0f1d0732adfdb86a9b8db`.
+`509f80ae98bab0cb2a300e9b9fedf977c7e8037b9bc53a3ec43d9db99e0200d1`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -480,6 +480,12 @@ exact terminal after reconnecting. The build passed 105 Rust tests. The
 Android Browser and alert fixtures passed, and Chromium verified that
 published reports restore the reading point after text reflows.
 
+Version 0.2.136 restores the saved text position when a published report
+stays open through a width change. The Android adapter fixture exercised
+successive width changes during restoration and a newer scroll that
+superseded an older position. The report stayed on the same page without
+a reload.
+
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
 without an emulator.
@@ -502,7 +508,8 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
 3. Open a published HQ report from a cold start, select text to make a draft
    comment, and tap a link to a focused diff. Check that Review shows the
    linked file and hunk, then use Android Back to return to the report.
-   Repeat with the phone folded and unfolded. Open a drawer over the report
+   Fold and unfold with the report still open after pausing on a paragraph.
+   Confirm that paragraph stays in view. Open a drawer over the report
    and check that the report responds to touch after the drawer closes.
    Reopen the app after Android stops its process and check the report page,
    selected line, and which terminal receives the draft. Reopen an unfinished
