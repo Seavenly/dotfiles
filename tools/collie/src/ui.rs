@@ -661,45 +661,63 @@ fn work_column(
     catalog: &crate::command_ui::Catalog<'_>,
     inline_shell_actions: Option<El>,
     short_landscape: bool,
+    touch_controls: bool,
+    height: f32,
 ) -> El {
     #[cfg(collie_webview)]
     if s.html.open() {
         return crate::local_html::view(s);
     }
+    let tall_toolbar = touch_controls && height > SHORT_WORKSPACE_HEIGHT;
+    let action = |control: El| {
+        let control = if touch_controls {
+            control.min_w(44.0)
+        } else {
+            control
+        };
+        if tall_toolbar {
+            control.min_h(44.0)
+        } else {
+            control
+        }
+    };
     let mut controls = row()
         .w_full()
-        .h(30.0)
+        .h(if tall_toolbar { 44.0 } else { 30.0 })
         .px(12.0)
         .gap(6.0)
         .items_center()
         .fill(color(theme::CHROME))
         .child(crate::command_ui::terminal_context(s, catalog));
     if let Some(target) = s.snapshot.selected.clone() {
-        controls = controls.children(crate::command_ui::inspector::terminal_requests(s, &target));
+        controls = controls
+            .children(crate::command_ui::inspector::terminal_requests(s, &target).map(action));
         #[cfg(collie_webview)]
         if crate::reports::published(s, &target).is_some() {
             let owner = target.clone();
             controls = controls.child(with_availability(
-                chrome_button("open-task-report", "Report", false, move |s, tx| {
-                    crate::local_html::show_task(s, &owner);
-                    if tx.by_keys() && s.html.open() {
-                        crate::local_html::focus_returned_report(s, tx);
-                    }
-                })
-                .label("Open task report")
-                .help("Open the selected task’s report")
-                .press_on_return()
-                .h(26.0),
+                action(
+                    chrome_button("open-task-report", "Report", false, move |s, tx| {
+                        crate::local_html::show_task(s, &owner);
+                        if tx.by_keys() && s.html.open() {
+                            crate::local_html::focus_returned_report(s, tx);
+                        }
+                    })
+                    .label("Open task report")
+                    .help("Open the selected task’s report")
+                    .press_on_return()
+                    .h(26.0),
+                ),
                 s.hq_worker.is_some(),
             ));
         }
         controls = controls
-            .children(crate::command_ui::split::restore_control(s))
-            .child(crate::command_ui::terminal_tools::trigger(s))
-            .children(crate::command_ui::split::layers::trigger(s));
+            .children(crate::command_ui::split::restore_control(s).map(action))
+            .child(action(crate::command_ui::terminal_tools::trigger(s)))
+            .children(crate::command_ui::split::layers::trigger(s).map(action));
         if s.snapshot.terminal_owned_elsewhere {
             let take = target.clone();
-            controls = controls.child(
+            controls = controls.child(action(
                 chrome_button("take-control", "Resize here", false, move |s, tx| {
                     let (cols, rows) = s.terminal_size;
                     if s.send(Command::TakeTerminalSize {
@@ -716,7 +734,7 @@ fn work_column(
                 .press_on_return()
                 .help("Resize this terminal for the Collie window")
                 .h(26.0),
-            );
+            ));
         }
     }
     let mut center = col()
@@ -812,6 +830,7 @@ fn terminal_workspace(
     touch_entry: bool,
     touch_controls: bool,
     short_landscape: bool,
+    height: f32,
 ) -> El {
     let remembered = || {
         let target = s.snapshot.selected.as_ref()?;
@@ -834,8 +853,15 @@ fn terminal_workspace(
         inline_shell_actions = inline_shell_actions.map(El::inert);
     }
     // The tab strip can appear after the selected terminal is already receiving input.
-    let work = work_column(s, catalog, inline_shell_actions, short_landscape)
-        .key("terminal-work-column");
+    let work = work_column(
+        s,
+        catalog,
+        inline_shell_actions,
+        short_landscape,
+        touch_controls,
+        height,
+    )
+    .key("terminal-work-column");
     #[cfg(collie_webview)]
     let touch_entry = touch_entry && !s.html.open();
     let touch_target = s.snapshot.selected.as_ref().filter(|_| touch_entry);
@@ -863,9 +889,10 @@ fn terminal_workspace(
                     } else {
                         crate::command_ui::companion::layout(s, work)
                     })
-                    .children(touch_target.map(|target| {
-                        compact_composer(s, false, target, short_landscape)
-                    })),
+                    .children(
+                        touch_target
+                            .map(|target| compact_composer(s, false, target, short_landscape)),
+                    ),
             ),
     )
 }
@@ -1004,7 +1031,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     })
                 }),
         )
-        .children(crate::command_ui::terminal_tools::popover(s))
+        .children(crate::command_ui::terminal_tools::popover(s, touch_controls))
         .children(crate::command_ui::sidebar::menu(s, touch_controls))
         .children(crate::command_ui::inspector::panel_options(s, touch_controls))
         .children(crate::command_ui::split::layers::popover(s))
@@ -1433,6 +1460,7 @@ fn app(
                         terminal_touch_entry,
                         touch_controls,
                         short_terminal,
+                        height,
                     ),
                     touch_layout,
                     touch_controls,
@@ -1486,6 +1514,7 @@ fn app(
         terminal_touch_entry,
         touch_controls,
         short_terminal,
+        height,
     );
     let sidebar = |width| {
         let view = if let Some(cached) = &cached {

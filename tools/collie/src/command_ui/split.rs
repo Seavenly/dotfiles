@@ -261,24 +261,25 @@ pub(crate) fn restore_control(s: &State) -> Option<El> {
     })
 }
 
-fn split_button(key: &str, title: &str, axis: Axis) -> El {
-    menu_item(key, title, false, move |s, _| create(s, axis)).h(26.0)
+fn split_button(key: &str, title: &str, axis: Axis, height: f32) -> El {
+    menu_item(key, title, false, move |s, _| create(s, axis)).h(height)
 }
 
-pub(super) fn controls(s: &State) -> Option<El> {
+pub(super) fn controls(s: &State, height: f32) -> Option<El> {
     if !has_controls(s) {
         return None;
     }
     let zoomed = zoomed(s);
     Some(
         col()
+            .key("terminal-split-options")
             .w_full()
             .gap(2.0)
-            .child(split_button("split-right", "Split right", Axis::Horizontal))
-            .child(split_button("split-down", "Split down", Axis::Vertical))
+            .child(split_button("split-right", "Split right", Axis::Horizontal, height))
+            .child(split_button("split-down", "Split down", Axis::Vertical, height))
             .children(
                 (visible(s) && !zoomed)
-                    .then(|| menu_item("pane-zoom", "Zoom pane", false, zoom).h(26.0)),
+                    .then(|| menu_item("pane-zoom", "Zoom pane", false, zoom).h(height)),
             ),
     )
 }

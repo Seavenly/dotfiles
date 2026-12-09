@@ -1905,6 +1905,34 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(rt.find("inspector-panel-options").is_none());
     capture(rt, &dir.join("command-unfolded-details-touch.png"))?;
     tap(rt, "toggle-inspector")?;
+    rt.set_touch_controls(true);
+    step(rt);
+    let (bounds, _) = rt.presented("terminal-actions").context("Unfolded terminal actions")?;
+    ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0,
+        "Terminal actions needs a full touch target when the phone unfolds: {bounds:?}");
+    rt.set_viewport((680.0, 360.0), 1.0);
+    rt.set_keyboard_inset(180.0);
+    step(rt);
+    tap(rt, "compact-terminal-input")?;
+    rt.ime(rune::Ime::Commit("Keep a terminal draft".into()));
+    step(rt);
+    tap(rt, "terminal-actions")?;
+    let ([x, y, width, height], _) = rt.presented("terminal-action-strip").context("Short terminal actions")?;
+    ensure!(x >= 0.0 && y >= 0.0 && x + width <= 680.5 && y + height <= 180.5,
+        "Terminal actions cross the keyboard: [{x}, {y}, {width}, {height}]");
+    rt.key(Key::End.into());
+    capture(rt, &dir.join("terminal-actions-short-keyboard.png"))?;
+    visible_controls(rt, &["close-terminal"])?;
+    let (item, _) = rt.presented("close-terminal").context("Terminal menu item")?;
+    ensure!(item[3] >= 44.0 && focused(rt, "close-terminal"),
+        "The end of Terminal actions should be reachable above the keyboard: {item:?}");
+    system_back(rt);
+    ensure!(rt.find("terminal-action-strip").is_none()
+        && active_composer_text(&rt.state) == "Keep a terminal draft",
+        "Back should dismiss Terminal actions and preserve the composer draft");
+    rt.update(|s, _| s.compact_drafts.clear());
+    rt.set_keyboard_inset(0.0);
+    rt.set_viewport((840.0, 720.0), 1.0);
     rt.set_touch_controls(false);
     rt.update(|s, _| s.last_hq_read = None);
     step(rt);

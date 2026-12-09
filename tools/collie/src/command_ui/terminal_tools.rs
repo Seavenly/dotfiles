@@ -1,5 +1,5 @@
 use collie::{backend::Target, worker::Connection};
-use rune::{El, Key, KeyEvent, Tx, row, text};
+use rune::{Align, El, Key, KeyEvent, ScrollSpec, Side, Tx, row, text};
 
 use super::{companion, pane_sizes, rename, split, tabs};
 use crate::{
@@ -132,7 +132,7 @@ pub(super) fn wait_title(s: &State, target: &Target) -> &'static str {
     }
 }
 
-fn task_actions(s: &State, target: &Target) -> [Option<El>; 4] {
+fn task_actions(s: &State, target: &Target, height: f32) -> [Option<El>; 4] {
     if terminal_for(s, target).is_none() {
         return [None, None, None, None];
     }
@@ -158,7 +158,7 @@ fn task_actions(s: &State, target: &Target) -> [Option<El>; 4] {
                     }
                 }
             })
-            .h(26.0),
+            .h(height),
             ready,
         )
     });
@@ -176,7 +176,7 @@ fn task_actions(s: &State, target: &Target) -> [Option<El>; 4] {
                 }
             },
         )
-        .h(26.0)
+        .h(height)
     });
     let restart = s
         .active_terminal_agent(target)
@@ -205,7 +205,7 @@ fn task_actions(s: &State, target: &Target) -> [Option<El>; 4] {
                     }
                 })
                 .help(help)
-                .h(26.0),
+                .h(height),
                 s.hq_worker.is_some(),
             )
         });
@@ -218,14 +218,14 @@ fn task_actions(s: &State, target: &Target) -> [Option<El>; 4] {
                     s.edit_wait(target.clone(), tx);
                 }
             })
-            .h(26.0),
+            .h(height),
             s.hq_worker.is_some(),
         )
     });
     [rename, reference, park, restart]
 }
 
-pub(crate) fn popover(s: &State) -> Option<El> {
+pub(crate) fn popover(s: &State, touch: bool) -> Option<El> {
     let target = s.snapshot.selected.as_ref()?;
     #[cfg(collie_webview)]
     if s.html.open() {
@@ -234,7 +234,18 @@ pub(crate) fn popover(s: &State) -> Option<El> {
     (super::showing_shell_workspace(s) && expanded(s)).then(|| {
         let close = target.clone();
         let find = target.clone();
+        let height = if touch { 44.0 } else { 26.0 };
         let menu = anchored_menu(MENU, "Terminal actions", TRIGGER);
+        let menu = if touch {
+            menu.anchored_fit(TRIGGER, Side::Bottom, Align::End, 4.0)
+                .anchored_in("workspace-terminal-pane")
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+        } else {
+            menu
+        };
         #[cfg(target_os = "android")]
         let menu = menu.children(s.hq_worker.is_some().then(|| {
             menu_item(
@@ -252,6 +263,7 @@ pub(crate) fn popover(s: &State) -> Option<El> {
             .on_key(escape)
             .children(current_directory(s).map(|directory| {
                 row()
+                    .key("terminal-action-directory-row")
                     .min_w(0.0)
                     .gap(7.0)
                     .px(8.0)
@@ -269,9 +281,9 @@ pub(crate) fn popover(s: &State) -> Option<El> {
                             .help(directory),
                     )
             }))
-            .children(split::controls(s))
+            .children(split::controls(s, height))
             .children(
-                (!s.today.open && !split::visible(s)).then(|| companion::pin_button(s).h(26.0)),
+                (!s.today.open && !split::visible(s)).then(|| companion::pin_button(s).h(height)),
             )
             .children(pane_sizes::can_toggle_focus(s).then(|| {
                 menu_item(
@@ -280,7 +292,7 @@ pub(crate) fn popover(s: &State) -> Option<El> {
                     false,
                     pane_sizes::toggle_focus,
                 )
-                .h(26.0)
+                .h(height)
             }))
             .children(tabs::scope_action(s).map(|title| {
                 menu_item("tab-scope", title, false, |s, tx| {
@@ -290,7 +302,7 @@ pub(crate) fn popover(s: &State) -> Option<El> {
                         tx.focus_when_shown(TRIGGER, tx.by_keys());
                     }
                 })
-                .h(26.0)
+                .h(height)
             }))
             .children(
                 s.snapshot
@@ -310,10 +322,10 @@ pub(crate) fn popover(s: &State) -> Option<El> {
                             },
                         )
                         .help("Search the terminal buffer")
-                        .h(26.0)
+                        .h(height)
                     }),
             )
-            .children(task_actions(s, target).into_iter().flatten())
+            .children(task_actions(s, target, height).into_iter().flatten())
             .child(
                 menu_item(CLOSE_ACTION, close_label(s, target), false, move |s, tx| {
                     if s.snapshot.selected.as_ref() == Some(&close) && expanded(s) {
@@ -321,7 +333,7 @@ pub(crate) fn popover(s: &State) -> Option<El> {
                         s.ask_terminal_close(close.clone(), tx);
                     }
                 })
-                .h(26.0),
+                .h(height),
             )
     })
 }
