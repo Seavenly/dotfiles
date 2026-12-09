@@ -23,6 +23,16 @@ pub(crate) struct Bookmark {
     pub(crate) reading: Option<crate::command_ui::navigation::ReportReadingPosition>,
 }
 
+#[cfg(any(collie_webview, test))]
+impl Bookmark {
+    pub(super) fn link_for(&self, binding: &Binding) -> Option<collie::report_link::ReportLink<'_>> {
+        if self.target != binding.target {
+            return None;
+        }
+        collie::report_link::ReportLink::parse(&self.address).filter(|link| link.id == binding.id)
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub(super) struct PatchReturn {
     pub(super) workspace: PatchWorkspace,
@@ -643,7 +653,9 @@ pub(super) fn open_patch_link(
 
 #[cfg(test)]
 mod tests {
-    use super::{Patch, PatchLink, report_section};
+    use super::{Binding, Bookmark, Patch, PatchLink, report_section};
+    use crate::command_ui::navigation::ReportReadingPosition;
+    use collie::backend::Target;
     use collie::worktree::DiffScope;
 
     #[test]
@@ -660,6 +672,37 @@ mod tests {
         ] {
             assert_eq!(report_section(rejected), None, "{rejected}");
         }
+    }
+
+    #[test]
+    fn a_report_bookmark_keeps_its_subpage_and_belongs_to_one_terminal_and_report() {
+        let mut binding = Binding {
+            target: Target {
+                session: "session:notes".into(),
+                block: "block:notes".into(),
+            },
+            id: "a".repeat(48),
+        };
+        let bookmark = Bookmark {
+            target: binding.target.clone(),
+            address: format!("collie://report/{}/appendix/build%20notes.html", binding.id),
+            section: Some("findings".into()),
+            reading: Some(ReportReadingPosition {
+                revision: "revision-a".into(),
+                offset: 940,
+                width: 420,
+                point: None,
+            }),
+        };
+        assert_eq!(
+            bookmark.link_for(&binding).unwrap().page,
+            Some("appendix/build%20notes.html")
+        );
+        binding.target.block = "block:other".into();
+        assert!(bookmark.link_for(&binding).is_none());
+        binding.target = bookmark.target.clone();
+        binding.id = "b".repeat(48);
+        assert!(bookmark.link_for(&binding).is_none());
     }
 
     #[test]

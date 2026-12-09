@@ -57,9 +57,8 @@ pub(super) struct View {
     caption_epoch: Option<u64>,
     page_caption: Option<String>,
     incoming_report: Option<String>,
-    /// Terminals left while their report was open in Command, with the report page
-    /// showing then, so returning to one shows its report again.
-    left_reports: HashMap<Target, Option<String>>,
+    /// The report location left open on each Command terminal during this connection.
+    left_reports: HashMap<Target, reports::Bookmark>,
     /// The still of the page shown in its place while a dialog covers it.
     cover: rune::Pixels,
     cover_shown: bool,
@@ -810,40 +809,47 @@ pub(super) fn leave_terminal(s: &mut State, target: &Target) {
             return;
         }
     };
-    let page = native::page_url()
-        .as_deref()
-        .and_then(|url| report_page(&binding, url))
-        .filter(|page| *page != "index.html")
-        .map(str::to_owned);
-    s.html.left_reports.insert(target.clone(), page);
+    if let Some(bookmark) = command_bookmark(s) {
+        s.html.left_reports.insert(target.clone(), bookmark);
+    } else {
+        s.html.left_reports.remove(target);
+    }
     s.html.park_report(&binding);
 }
 
 /// Shows the report a terminal was left on, once it is selected again, at the page it
 /// showed. Whether it showed.
 pub(super) fn reopen_left_report(s: &mut State, target: &Target, tx: &mut Tx) -> bool {
-    let Some(page) = s.html.left_reports.remove(target) else {
+    let Some(bookmark) = s.html.left_reports.remove(target) else {
         return false;
     };
     let Some(id) = reports::published(s, target).map(|report| report.id.clone()) else {
         return false;
     };
-    let parked = s
-        .html
-        .parked_report
-        .as_ref()
-        .is_some_and(|report| report.binding.target == *target && report.binding.id == id);
-    show_linked_report(s, target, &id);
-    let Some(binding) = s
-        .html
-        .task_binding()
-        .filter(|binding| &binding.target == target)
-        .cloned()
-    else {
+    if s.snapshot.selected.as_ref() != Some(target) {
         return false;
+    }
+    let binding = Binding {
+        target: target.clone(),
+        id,
     };
-    if !parked && let Some(page) = page {
-        visit_linked_report_page(s, &binding, &page);
+    let source = Source::current(s, target, &binding.id);
+    let parked = parked_matches(s, &binding, &source, Placement::Command);
+    show_bound_report(s, binding.clone(), Placement::Command);
+    if let Some(link) = bookmark.link_for(&binding) {
+        if !parked {
+            revisit_report_location(
+                s,
+                &binding,
+                link.page,
+                bookmark.section.as_deref(),
+                bookmark.reading.as_ref(),
+            );
+        }
+        #[cfg(target_os = "android")]
+        if parked && let Some(reading) = bookmark.reading.as_ref() {
+            native::restore_current_reading(reading);
+        }
     }
     focus_returned_report(s, tx);
     true
