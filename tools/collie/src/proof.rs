@@ -13578,6 +13578,23 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
             "Return should restore terminal focus"
         );
         println!("PASS explicit keyboard terminal size handoff restores terminal focus");
+
+        runtime.block_on(client.take_size(target, 80, 24))?;
+        wait(rt, |s| s.snapshot.terminal_owned_elsewhere)?;
+        rt.set_viewport((256.0, 360.0), 1.0);
+        rt.set_keyboard_inset(180.0);
+        step(rt);
+        step(rt);
+        ensure!(rt.find("take-control").is_none());
+        tap(rt, "terminal-actions")?;
+        screenshot(rt, &dir.join("shared-terminal-size-compact-menu.png"))?;
+        return_on(rt, "take-control")?;
+        wait(rt, |s| {
+            s.snapshot.interactive && !s.snapshot.terminal_owned_elsewhere
+        })
+        .context("Resize terminal in the compact menu should take over from the other client")?;
+        ensure!(focused(rt, "terminal") && rt.find("terminal-action-strip").is_none());
+        println!("PASS compact Terminal actions hands off the same Rex terminal size");
     }
     println!("PASS first keystroke and paste arrive in order after one terminal click");
     Ok(())
