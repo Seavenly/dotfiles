@@ -42,6 +42,10 @@ and returns it to the inline composer. Return in the expanded editor inserts
 a new line.
 In Review’s tuicr pane, tap **Aa** to compose text. **Paste** inserts it in
 the terminal. Use the separate **Enter** key when tuicr calls for Return.
+In Command, open **Terminal actions** and choose **Attach file** to send a
+video, document, or other file up to 512 MiB through the Rex connection.
+Rex pastes the saved path into that terminal once the transfer finishes.
+Press **Enter** to give the path to the agent.
 Hold the terminal in Command or Review and choose **Attach image** to save a
 PNG or JPEG on Rex and paste its path into that terminal. Collie converts JPEGs
 to PNG before uploading.
@@ -156,11 +160,11 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.176 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.177 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`364f7893035b647329ed7c2996f3361ee27a8dc4ee3bf2d38c0746dced996848`.
+`46b6da8a6d9210e90eaf5c02eed3c22157034d06f13d499a5832d84a76b8885f`.
 To install manually, use Moshi Preview on port `18766` with path
-`/install-0.2.176.html`.
+`/install-0.2.177.html`.
 
 Android and desktop use the same Rune views, application state, design system,
 and Rex and HQ workflows. The Android adapter handles SSH over NetBird, secure
@@ -789,6 +793,11 @@ full distance before the next terminal frame, and that reversing the drag
 also keeps pace. The alert fixtures check Rex completions for both agents,
 duplicate suppression for HQ-managed turns, and notifications with Collie
 open or in the background.
+
+Version 0.2.177 adds the Command file picker for arbitrary attachments.
+The folded proof opens it through Terminal actions, transfers a binary
+recording fixture to a disposable Rex server, and verifies the pasted path
+and exact file contents without automatically submitting terminal input.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run

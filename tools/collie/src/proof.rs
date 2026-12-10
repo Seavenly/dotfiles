@@ -393,7 +393,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         || std::env::var_os("COLLIE_FOLDED_COMPOSER_RECEIPTS_PROOF").is_some()
         || matches!(
             std::env::var("COLLIE_TERMINAL_INPUT_PROOF").as_deref(),
-            Ok("pan" | "touch-latency")
+            Ok("pan" | "touch-latency" | "file-upload")
         );
     setup(&mut state, Arc::new(|| {}));
     PROOF_VIEW_BUILDS.set(std::env::var_os("COLLIE_TEST_PREVIEW_RESIZE").map(|_| 0));
@@ -13812,6 +13812,27 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
         return prove_terminal_pointer(rt);
     }
     wait(rt, prompt)?;
+    if mode == "file-upload" {
+        let fixture = PathBuf::from(std::env::var("COLLIE_UPLOAD_FIXTURE")?);
+        let filename = fixture.file_name().and_then(|name| name.to_str()).context("Fixture filename")?;
+        let receipt = PathBuf::from(std::env::var("COLLIE_UPLOAD_RECEIPT")?);
+        rt.set_viewport((412.0, 800.0), 1.0);
+        step(rt);
+        tap(rt, "terminal")?;
+        tap_terminal_action(rt, "terminal-attach-file")?;
+        ensure!(rt.file_dialog().is_some(), "Attach file should open the document picker");
+        rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes(
+            filename, std::fs::read(&fixture)?,
+        )))?;
+        wait(rt, |s| {
+            s.snapshot.frame.as_ref().is_some_and(|frame| frame.contents().contains("recording.mp4"))
+        }).context("Rex should paste the uploaded file path")?;
+        ensure!(!receipt.exists(), "Attaching a file must leave Enter to the user");
+        rt.key(Key::Enter.into());
+        wait(rt, |_| receipt.exists())?;
+        println!("PASS folded Command attaches a video and pastes its path without submitting");
+        return Ok(());
+    }
     if mode == "touch-latency" {
         return measure_touch_scroll(rt, dir);
     }

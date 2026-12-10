@@ -1124,6 +1124,11 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
                     )
                 })
                 .or_else(|| {
+                    crate::terminal::file_upload::uploading(s).then(|| {
+                        crate::command_ui::navigation::overlay_message("Uploading file to Rex…")
+                    })
+                })
+                .or_else(|| {
                     crate::terminal::clipboard_image::uploading_here(s).then(|| {
                         crate::command_ui::navigation::overlay_message("Saving image on Rex…")
                     })

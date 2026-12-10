@@ -143,6 +143,7 @@ pub struct State {
     terminal_search: terminal::search::Bar,
     terminal_ime: terminal::ime::Composition,
     clipboard_image: terminal::clipboard_image::Paste,
+    file_upload: terminal::file_upload::Upload,
     compact_drawer: Option<ui::Drawer>,
     compact_drafts: HashMap<Target, TextEdit>,
     compact_review_drafts: HashMap<Target, TextEdit>,
@@ -1614,6 +1615,7 @@ fn init() -> State {
         terminal_search: terminal::search::Bar::default(),
         terminal_ime: terminal::ime::Composition::default(),
         clipboard_image: terminal::clipboard_image::Paste::default(),
+        file_upload: Default::default(),
         compact_drawer: None,
         compact_drafts: HashMap::new(),
         compact_review_drafts: HashMap::new(),
@@ -2159,6 +2161,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= terminal::selection::cancel_hidden_touch(s, tx);
     changed |= terminal::poll_copy(s, tx);
     changed |= terminal::clipboard_image::poll(s, tx);
+    changed |= terminal::file_upload::poll(s, tx);
     changed |= terminal::cursor::poll(s, tx);
     changed |= command_ui::leader::poll(s, tx);
     changed |= command_ui::CommandView::poll_settings(s, tx);

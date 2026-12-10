@@ -269,6 +269,17 @@ with open(trace, "ab", buffering=0) as output:
                     [sys.executable, str(program), str(trace), "TERMINAL_INPUT_READY"]))
                 env.update(COLLIE_TERMINAL_INPUT_PROOF=mode, COLLIE_MOUSE_TRACE=str(trace),
                            COLLIE_MOUSE_OTHER=other, COLLIE_MOUSE_ACTIVE=active)
+            elif mode == "file-upload":
+                picked = root / "Fold recording.mp4"
+                picked.write_bytes(bytes(range(256)) * 700)
+                receipt = root / "upload-receipt"
+                terminal("Upload fixture", shlex.join([
+                    "/bin/sh", "-c",
+                    'printf "TERMINAL_INPUT_READY\\n"; IFS= read -r path; printf "%s" "$path" > "$1"; exec /bin/cat',
+                    "sh", str(receipt),
+                ]))
+                env.update(COLLIE_TERMINAL_INPUT_PROOF=mode, COLLIE_UPLOAD_FIXTURE=str(picked),
+                           COLLIE_UPLOAD_RECEIPT=str(receipt))
             elif mode in ("wheel", "wheel-momentum", "touch-latency", "focus", "shared", "full-screen", "mouse-tracking", "copy", "render-cost", "paced-echo", "pan", "search", "cursor", "font", "palette", "menu-overlays"):
                 if mode in ("full-screen", "mouse-tracking"):
                     flags = "\\033[?1000h\\033[?1006h" if mode == "mouse-tracking" else "\\033[?1007h"
@@ -421,6 +432,12 @@ while key := os.read(0, 1):
                 rpc("server.version", {})
                 print("The disposable Rex control API remains available after the UI failure.", flush=True)
             result.check_returncode()
+            if mode == "file-upload":
+                args = shlex.split(receipt.read_text())
+                assert len(args) == 1, args
+                uploaded = Path(args[0])
+                assert uploaded.is_absolute() and uploaded.read_bytes() == picked.read_bytes()
+                print("PASS terminal upload preserves the exact binary recording")
             if mode == "journal":
                 summary = Path(__file__).with_name("journal-summary.py")
                 exported = subprocess.check_output([sys.executable, str(summary), "--json"],

@@ -20,6 +20,7 @@ pub(crate) mod composer;
 mod context_menu;
 pub(crate) mod cursor;
 pub(crate) mod font_zoom;
+pub(crate) mod file_upload;
 mod grid_rows;
 pub(crate) mod ime;
 pub(crate) mod link_hover;

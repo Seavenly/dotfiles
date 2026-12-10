@@ -26,6 +26,7 @@ pub(super) fn open(s: &mut State, press: PointerPress, web_link: Option<WebLink>
         web_link.as_ref(),
         cfg!(collie_webview),
     );
+    menu = menu.item(PopupItem::new("attach-file", "Attach file…"));
     if pane_sizes::can_toggle_focus(s) {
         menu = menu.separator().item(PopupItem::new(
             "side-panels",
@@ -47,6 +48,7 @@ pub(super) fn open(s: &mut State, press: PointerPress, web_link: Option<WebLink>
                 tx.focus("terminal", false);
                 paste_clipboard(s, visit, tx);
             }
+            Some("attach-file") => super::file_upload::pick(s, tx),
             Some("attach-image") => {
                 super::clipboard_image::pick(s, RoutedTerminal::Main(visit), tx)
             }

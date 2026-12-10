@@ -310,6 +310,12 @@ pub(crate) fn popover(s: &State, touch: bool, folded: bool) -> Option<El> {
         } else {
             menu
         };
+        let menu = menu.child(
+            menu_item("terminal-attach-file", "Attach file…", false, |s, tx| {
+                reset(s);
+                crate::terminal::file_upload::pick(s, tx);
+            }).h(height)
+        );
         #[cfg(target_os = "android")]
         let menu = menu.children(s.hq_worker.is_some().then(|| {
             menu_item(

@@ -19,6 +19,8 @@ mod layout;
 mod panes;
 mod readers;
 mod selection;
+#[cfg(feature = "client")]
+mod upload;
 pub use layout::Change as LayoutChange;
 use readers::{PreviewReader, Readers};
 
@@ -172,6 +174,13 @@ pub enum ShellDirectory {
 pub enum Command {
     Reconnect,
     Select(Target, u64),
+    #[cfg(feature = "client")]
+    UploadFile {
+        target: Target,
+        selection: u64,
+        file: rune::FileHandle,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
     TakeTerminalSize {
         target: Target,
         cols: u16,
@@ -559,6 +568,7 @@ async fn connected(
     let mut tried_preview_again = false;
     let mut closed_active = None;
     let mut shell_commands = JoinSet::new();
+    let mut uploads = JoinSet::<()>::new();
     loop {
         let mut change = Change::Full;
         tokio::select! {
@@ -573,6 +583,7 @@ async fn connected(
                     _ => wake(),
                 }
             }
+            _ = uploads.join_next(), if !uploads.is_empty() => {}
             command = rx.recv() => {
                 let Some(Envelope { epoch, command }) = command else { return Ok(false) };
                 if epoch != state.connection_epoch && !matches!(command, Command::Reconnect) {
@@ -585,6 +596,24 @@ async fn connected(
                 }
                 match command {
                     Command::Reconnect => return Ok(true),
+                    #[cfg(feature = "client")]
+                    Command::UploadFile { target, selection, file, reply }
+                        if state.selected.as_ref() == Some(&target) && state.selection_ack == selection =>
+                    {
+                        let endpoint = endpoint.clone();
+                        let wake = wake.clone();
+                        uploads.spawn_local(async move {
+                            let result = upload::to_terminal(endpoint, target, file)
+                                .await.map_err(|error| format!("{error:#}"));
+                            let _ = reply.send(result);
+                            wake();
+                        });
+                    }
+                    #[cfg(feature = "client")]
+                    Command::UploadFile { reply, .. } => {
+                        let _ = reply.send(Err("The destination terminal changed before upload started.".into()));
+                        wake();
+                    }
                     Command::Select(target, selection_ack) => {
                         backend.release().await?;
                         closed_active = None;
