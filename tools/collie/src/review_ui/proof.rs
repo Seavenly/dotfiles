@@ -3863,6 +3863,8 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     let unconfirmed = format!("REJECTED_PREPARATION_{}", fixture.provider);
     rt.paste(&unconfirmed);
+    step(rt);
+    let (x, y) = rt.find("review-question-prepare").context("Prepare the edited question")?;
     // The UI still has the last live frame. Queue a route removal ahead of the
     // paste so the worker rejects it after the button's local send succeeds.
     rt.state
@@ -3873,7 +3875,10 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             rt.state.snapshot.connection_epoch,
             Command::ReviewAgent(None),
         )?;
-    tap(rt, "review-question-prepare")?;
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    // Dispatch the tap against the last rendered snapshot before polling the worker again.
+    rt.frame(1.0 / 60.0);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         step(rt);
@@ -3883,10 +3888,19 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         }) {
             break;
         }
-        ensure!(
-            std::time::Instant::now() < deadline,
-            "A refused paste should stay in the editor with an error"
-        );
+        if std::time::Instant::now() >= deadline {
+            screenshot(rt, &dir.join("review-paste-refusal-unexpected.png"))?;
+            let error = rt.elements().into_iter().find(|node| {
+                node.key.as_deref() == Some("review-draft-error")
+            }).and_then(|node| node.text);
+            anyhow::bail!(
+                "A refused paste should stay in the editor with an error. Error {error:?}; editor open {}; route unchanged {}; question ready {}; target echoed {}",
+                super::drafts::open(&rt.state),
+                rt.state.review_agent_route() == Some(&stale),
+                crate::command_ui::navigation::review_handoff_pending(&rt.state),
+                preview_contains(&rt.state.snapshot.review.agent, &unconfirmed),
+            );
+        }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     ensure!(rt.find("review-question-copy").is_some() && rt.find("review-draft-delete").is_some());
