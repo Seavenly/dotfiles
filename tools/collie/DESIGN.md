@@ -51,6 +51,12 @@ drawers. Reuse the same sidebar and inspector content in the drawer and on
 wide windows. Keep the input composer above the on-screen keyboard and the
 underlying terminal out of the focus order while a drawer is open. A separating
 hinge keeps the active workspace in one contiguous display area.
+The hinge, cutout, and software keyboard keep their window positions as the
+interface scales. Keep a full terminal line above the composer on a short
+screen. In the narrowest Command header, put the connection control in Details
+and keep Sessions, Finder, and notifications reachable. Let the workspace tabs
+use their full labels before adding a visual Today count. Keep that count in
+the accessible name and help text.
 
 Label the empty composer action Enter and use Send when it has text.
 Keep the control the same width so typing leaves its position steady.
@@ -122,6 +128,8 @@ In touch Browser Find, keep the page bounds steady while match status
 changes. Show the active match and total when the Browser can report them.
 In a narrow pane, keep the query and Close together and place the match
 controls below, with independent touch targets.
+When the report toolbar has room for two actions, keep Page actions and Diff
+visible and make Find the first action in the menu.
 
 Keep the exact pull request in the review launch header while instructions or validation scroll. Provider and review depth are mutually exclusive choices, and a separate agent is a setting applied by the main action. A rejected launch preserves the submitted draft, reveals the error, and restores the control that submitted it.
 
