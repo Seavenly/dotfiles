@@ -115,8 +115,9 @@ On the VM, `scripts/collie-android-apk-preview.service` serves
 `~/.local/share/collie/android-releases` on `127.0.0.1:18766`.
 Publish future signed ARM64 builds to that directory with
 `python3 scripts/publish-android-update.py APK PREVIEW_DIR --build-tools BUILD_TOOLS --certificate-sha256 SIGNING_CERT_SHA256`.
-The script verifies the signed APK and updates the feed after the APK is
-available.
+The publisher verifies the signed APK, updates the feed and preview pages,
+and removes superseded versioned builds. The preview home page always
+links to the current signed release.
 
 Tap an HTTP, HTTPS, or HQ-published report link in a terminal to open
 Collie's Browser. The command palette offers **Open last terminal link**

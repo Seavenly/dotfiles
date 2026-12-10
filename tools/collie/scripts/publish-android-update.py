@@ -15,6 +15,8 @@ import tempfile
 
 MANIFEST = "collie-android-latest.json"
 MAX_BYTES = 128 * 1024 * 1024
+VERSION = r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}"
+RELEASE_FILE = re.compile(rf"collie-android-{VERSION}-arm64-v8a\.apk|install-{VERSION}\.html")
 
 
 def digest(path):
@@ -35,11 +37,41 @@ def replace(path, write):
             interim.unlink(missing_ok=True)
 
 
+def write_preview(directory, version, filename):
+    head = f"""<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Collie {version} for Android</title>
+"""
+    install_page = directory / f"install-{version}.html"
+    install_html = (
+        f'{head}<h1>Collie {version} for Android</h1>\n'
+        f'<p><a href="{filename}" download>Download signed Android APK</a></p>\n'
+    )
+    index_html = (
+        f'{head}<h1>Collie Android</h1>\n'
+        f'<p><a href="{filename}" download>Download Collie {version} for Android</a></p>\n'
+    )
+    replace(install_page, lambda pending: pending.write(install_html.encode()))
+    replace(directory / "index.html", lambda pending: pending.write(index_html.encode()))
+    return install_page
+
+
+def remove_old_releases(directory, current):
+    for path in directory.iterdir():
+        if (
+            path not in current
+            and RELEASE_FILE.fullmatch(path.name)
+            and (path.is_symlink() or path.is_file())
+        ):
+            path.unlink()
+
+
 def publish(apk, directory, tools, certificate):
     badging = subprocess.check_output([tools / "aapt2", "dump", "badging", apk], text=True)
     package = re.search(
         r"^package: name='dev\.collie\.prototype' versionCode='([0-9]+)' "
-        r"versionName='([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})'",
+        rf"versionName='({VERSION})'",
         badging,
     )
     if not package or "native-code: 'arm64-v8a'" not in badging:
@@ -70,8 +102,10 @@ def publish(apk, directory, tools, certificate):
         else:
             with apk.open("rb") as source:
                 replace(destination, lambda pending: shutil.copyfileobj(source, pending))
+        install_page = write_preview(directory, version, destination.name)
         data = {"version": version, "versionCode": code, "bytes": destination.stat().st_size, "sha256": sha}
         replace(manifest, lambda pending: pending.write((json.dumps(data) + "\n").encode()))
+        remove_old_releases(directory, {destination, install_page})
     return destination
 
 
