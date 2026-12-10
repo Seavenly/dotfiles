@@ -96,7 +96,9 @@ In a Report or Review comment editor, **Ctrl-Shift-Enter** pastes the draft
 into the linked agent's terminal. Press **Enter** in that terminal to send it.
 Tap **Find in page** in the Browser toolbar to search the open report or
 webpage. Use the arrow buttons to move between matches and **Close Find** to
-return to the page. To open the command palette, tap the main magnifying
+return to the page. In a narrow report, tap **Page actions** for secondary
+controls such as **Sections** and **Drafts**. Back closes Page actions and
+leaves the report open. To open the command palette, tap the main magnifying
 glass, then **Commands**. Choose **Interface settings** to change the theme,
 interface size, and shortcut preferences.
 With a hardware keyboard, **Ctrl+Shift+Space** opens the command palette,
@@ -125,9 +127,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.157 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.158 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`82b566ee9b95c4d571de732197a6c8963db6f2d718c8562f5ba3fcae3838abd8`.
+`c910f5a3cddc6c5b27c1834e7f7fa3b4e8d9eb6410d1d5239a06ac1be8d2d387`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -648,6 +650,11 @@ Version 0.2.157 keeps the same report available from its linked patch
 across a Rex reconnect and rejects a return from an older selection. At
 256 points Command keeps both drawer controls in view, and touching Files
 in Review leaves the keyboard closed until the search field is tapped.
+
+Version 0.2.158 keeps Find, Page actions, and Diff within a narrow report's
+toolbar. A shared Rune proof with a simulated Browser checks the 256, 320,
+and 390 point layouts with 180 points available above the keyboard. It
+also checks Android Back and opening Sections, Find, and the linked diff.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
