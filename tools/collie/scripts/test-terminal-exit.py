@@ -269,7 +269,7 @@ with open(trace, "ab", buffering=0) as output:
                     [sys.executable, str(program), str(trace), "TERMINAL_INPUT_READY"]))
                 env.update(COLLIE_TERMINAL_INPUT_PROOF=mode, COLLIE_MOUSE_TRACE=str(trace),
                            COLLIE_MOUSE_OTHER=other, COLLIE_MOUSE_ACTIVE=active)
-            elif mode in ("touch-mouse", "touch-flick", "touch-flick-reverse"):
+            elif mode in ("touch-mouse", "touch-flick", "touch-flick-reverse", "touch-transcript-flick"):
                 receiver = r"""
 import os
 import re
@@ -281,14 +281,19 @@ os.write(1, b"\x1b[?1049h\x1b[?1000h\x1b[?1006hTERMINAL_INPUT_READY")
 data = os.read(0, 4096)
 while select.select([0], [], [], 0.15)[0]:
     data += os.read(0, 4096)
-directions = re.findall(rb"\x1b\[<(64|65);\d+;\d+M", data)
+events = re.findall(rb"\x1b\[<(64|65);\d+;(\d+)M", data)
 expected = sys.argv[1].encode()
-count = len(directions) if all(direction == expected for direction in directions) else 0
+last_transcript_row = int(sys.argv[2])
+count = sum(int(row) <= last_transcript_row for _, row in events)
+if any(direction != expected for direction, _ in events):
+    count = 0
 os.write(1, f"\r\nTOUCH_WHEEL_EVENTS:{count}\r\n".encode())
 os.read(0, 4096)
 """
                 direction = "65" if mode == "touch-flick-reverse" else "64"
-                terminal("Touch wheel fixture", shlex.join([sys.executable, "-c", receiver, direction]))
+                last_transcript_row = "20" if mode == "touch-transcript-flick" else "250"
+                terminal("Touch wheel fixture", shlex.join(
+                    [sys.executable, "-c", receiver, direction, last_transcript_row]))
                 env["COLLIE_TERMINAL_INPUT_PROOF"] = mode
             elif mode == "file-upload":
                 picked = root / "Fold recording.mp4"

@@ -87,7 +87,6 @@ impl TouchScroll {
     }
 }
 
-const FRAME: Duration = Duration::from_millis(16);
 const FRICTION: f32 = 6.0;
 
 struct Motion {
@@ -97,14 +96,13 @@ struct Motion {
     latest_y: f32,
     last_move: f64,
     velocity: f32,
-    point: (f32, f32),
+    anchor: (f32, f32),
     coast: Option<(f64, f64)>,
 }
 
 impl Motion {
-    fn sample(&mut self, clock: f64, dy: f32, point: (f32, f32)) {
+    fn sample(&mut self, clock: f64, dy: f32) {
         self.last_move = clock;
-        self.point = point;
         self.latest_y = dy;
         let elapsed = clock - self.sample_at;
         if elapsed < 0.006 {
@@ -134,7 +132,7 @@ impl Motion {
             if self.last_move == clock && self.latest_y != self.sample_y {
                 // Several drag events can be handled on one frame clock tick.
                 let unsampled = self.latest_y - self.sample_y;
-                self.velocity = (unsampled / (2.0 * FRAME.as_secs_f32())).clamp(-2400.0, 2400.0);
+                self.velocity = (unsampled / 0.032).clamp(-2400.0, 2400.0);
             }
         }
         if self.velocity.abs() < 200.0 {
@@ -196,14 +194,17 @@ pub(super) fn drag(
                 latest_y: 0.0,
                 last_move: clock,
                 velocity: 0.0,
-                point: (event.x, event.y),
+                anchor: (event.x, event.y),
                 coast: None,
             });
         }
         Phase::Move => {
-            if let Some(delta) = super::touch_delta(event) {
+            if let Some(mut delta) = super::touch_delta(event) {
                 if let Some(motion) = &mut s.touch_scroll.motion {
-                    motion.sample(clock, event.dy, (event.x, event.y));
+                    motion.sample(clock, event.dy);
+                    // Mouse-reporting TUIs can route each wheel step by cell. Keep the
+                    // touch gesture over its original region when it crosses a footer.
+                    delta = delta.at(motion.anchor.0, motion.anchor.1);
                 }
                 let _ = apply_delta(s, visit, delta, tx, cells);
                 return;
@@ -229,7 +230,7 @@ pub(super) fn drag(
                 s.touch_scroll.motion.as_ref().map(|motion| motion.velocity)
             ));
             if coast {
-                tx.wake_after(FRAME);
+                tx.wake_after(Duration::ZERO);
             } else {
                 finish(s, tx, cells);
             }
@@ -346,7 +347,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
         return;
     }
     let visit = motion.visit.clone();
-    let (x, y) = motion.point;
+    let (x, y) = motion.anchor;
     let clock = tx.clock();
     let cells = CellSize::for_font(s.command.terminal_font_size());
     let delta = s
@@ -366,7 +367,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
                 cells,
             ))
     {
-        tx.wake_after(FRAME);
+        tx.wake_after(Duration::ZERO);
     } else {
         finish(s, tx, cells);
     }
@@ -399,11 +400,11 @@ mod tests {
             latest_y: 0.0,
             last_move: 0.0,
             velocity: 0.0,
-            point: (0.0, 0.0),
+            anchor: (0.0, 0.0),
             coast: None,
         };
-        motion.sample(0.02, 35.0, (0.0, 35.0));
-        motion.sample(0.04, 75.0, (0.0, 75.0));
+        motion.sample(0.02, 35.0);
+        motion.sample(0.04, 75.0);
         assert!(!motion.release(0.2, None));
         assert!(motion.release(0.05, None));
         let first = motion.advance(0.066).unwrap();

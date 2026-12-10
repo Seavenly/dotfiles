@@ -395,7 +395,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
             std::env::var("COLLIE_TERMINAL_INPUT_PROOF").as_deref(),
             Ok(
                 "pan" | "touch-latency" | "touch-mouse" | "touch-flick"
-                    | "touch-flick-reverse" | "touch-history-flick" | "file-upload"
+                    | "touch-flick-reverse" | "touch-transcript-flick" | "touch-history-flick" | "file-upload"
             )
         );
     setup(&mut state, Arc::new(|| {}));
@@ -13879,12 +13879,20 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
         return prove_terminal_pointer(rt);
     }
     wait(rt, prompt)?;
-    if matches!(mode, "touch-mouse" | "touch-flick" | "touch-flick-reverse") {
+    if matches!(mode, "touch-mouse" | "touch-flick" | "touch-flick-reverse" | "touch-transcript-flick") {
         rt.set_viewport((412.0, 800.0), 1.0);
         step(rt);
-        let y = 230.0;
+        let line = crate::terminal::cell_height(&rt.state);
+        let transcript_boundary = mode == "touch-transcript-flick";
+        let (y, travel) = if transcript_boundary {
+            // Start inside the transcript and release several rows into the TUI footer.
+            let (grid, _) = rt.presented("terminal-grid").context("Terminal grid")?;
+            (grid[1] + 10.4 * line, 14.3)
+        } else {
+            (230.0, 6.3)
+        };
         let direction = if mode == "touch-flick-reverse" { -1.0 } else { 1.0 };
-        let dragged = direction * 6.3 * crate::terminal::cell_height(&rt.state);
+        let dragged = direction * travel * line;
         rt.touch(1, rune::TouchPhase::Started, 160.0, y, 0.0);
         if mode != "touch-mouse" {
             for sample in 1..=3 {
@@ -13907,8 +13915,15 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
             let count: usize = frame.contents().lines()
                 .find_map(|line| line.trim().strip_prefix("TOUCH_WHEEL_EVENTS:"))
                 .context("Number of flick steps")?.parse()?;
-            ensure!(count > 6, "A flick should keep scrolling after release, received {count} steps");
-            println!("PASS folded full-screen flick moves in direction {direction:+} after release");
+            ensure!(
+                count > travel as usize,
+                "A flick should keep scrolling after release, received {count} steps for {travel:.1} rows of travel"
+            );
+            if transcript_boundary {
+                println!("PASS transcript flick coasts after the finger crosses into the TUI footer");
+            } else {
+                println!("PASS folded full-screen flick moves in direction {direction:+} after release");
+            }
             return Ok(());
         }
         ensure!(frame.contents().contains("TOUCH_WHEEL_EVENTS:6"),
