@@ -608,7 +608,7 @@ pub(super) fn review_bookmark(s: &State) -> Option<reports::Bookmark> {
         return None;
     }
     let report = s.html.review_binding()?;
-    if s.agent_report().as_ref() != Some(report) {
+    if !s.displayed_review_agent_matches(&report.target) || !report.matches_review_owner(s) {
         return None;
     }
     report_bookmark(s, Placement::Review)

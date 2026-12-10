@@ -2261,14 +2261,17 @@ impl State {
     }
 
     #[cfg(collie_webview)]
+    pub(crate) fn displayed_review_agent_matches(&self, target: &Target) -> bool {
+        self.pick_review_companion(&self.displayed_review_companions())
+            .is_some_and(|agent| agent.target() == target)
+    }
+
+    #[cfg(collie_webview)]
     pub(crate) fn owns_review_report(&self, report: &crate::reports::Binding) -> bool {
         if !self.review.open {
             return false;
         }
-        let linked = self
-            .pick_review_companion(&self.displayed_review_companions())
-            .is_some_and(|visit| visit.target() == &report.target);
-        linked
+        self.displayed_review_agent_matches(&report.target)
             || self.review.report_origin.as_ref().is_some_and(|origin| {
                 origin.id == report.id
                     && self.retains_parked_report(origin)
