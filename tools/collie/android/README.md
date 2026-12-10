@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.151 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.152 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`ea61a415c32078f543b1aa28077dfc975f652447fd02411541a221a29c6c3b27`.
+`f9d082065ce9de063b36b16286aa95cfbfe120b7b0874febf2b4ea13a2e45e6f`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
