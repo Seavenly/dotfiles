@@ -692,9 +692,13 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
    rotate with a draft open. Check the selected terminal, draft, and touch
    targets near the hinge. Change the theme and interface size in Settings
    and confirm they carry across the workspaces.
+   At 125%, check that the folded screen shows all four workspace tabs and
+   keeps the terminal composer above the keyboard.
 3. Open a published HQ report from a cold start, select text to make a draft
    comment, and tap a link to a focused diff. Check that Review shows the
    linked file and hunk, then use Android Back to return to the report.
+   Open Page actions and copy a link to a named section. Reopen the copied
+   link and check that it shows the same section.
    Fold and unfold with the report still open after pausing on a paragraph.
    Confirm that paragraph stays in view. Open a drawer over the report
    and check that the report responds to touch after the drawer closes.
