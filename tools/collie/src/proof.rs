@@ -1325,6 +1325,25 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "Command header control {key} should fit above the keyboard: [{x}, {y}, {width}, {height}]"
         );
     }
+    let ([_, toolbar_y, _, toolbar_height], _) = rt
+        .presented("terminal-context-toolbar")
+        .context("Short Command terminal toolbar")?;
+    for key in ["terminal-actions", "new-terminal"] {
+        let ([x, y, width, height], _) = rt.presented(key).with_context(|| key.to_owned())?;
+        ensure!(
+            x >= 0.0 && x + width <= 256.5 && y >= toolbar_y - 0.5
+                && y + height <= toolbar_y + toolbar_height + 0.5
+                && width >= 44.0 && height >= 44.0,
+            "Terminal toolbar control {key} should have its own touch target: [{x}, {y}, {width}, {height}]"
+        );
+    }
+    let ([_, _, _, terminal_height], _) = rt
+        .presented("terminal-viewport")
+        .context("Terminal above the keyboard")?;
+    ensure!(
+        terminal_height >= crate::terminal::CELL_H,
+        "Leave a complete terminal line above the keyboard"
+    );
     tap(rt, "mobile-details")?;
     visible_controls(rt, &["close-compact-drawer"])?;
     android_back(rt);

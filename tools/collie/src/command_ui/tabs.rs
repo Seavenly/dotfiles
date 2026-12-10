@@ -338,9 +338,10 @@ pub(crate) fn view(
     catalog: &Catalog<'_>,
     show_strip: bool,
     touch: bool,
+    touch_toolbar: bool,
 ) -> (Option<El>, Option<El>) {
     let current = space.map(|space| space.session_id.as_str());
-    let tools = current.map(|session| new_terminal(session, show_strip && touch));
+    let tools = current.map(|session| new_terminal(session, touch_toolbar || (show_strip && touch)));
     if !show_strip {
         return (None, tools);
     }

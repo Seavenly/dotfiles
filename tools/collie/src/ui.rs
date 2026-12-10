@@ -659,6 +659,15 @@ pub(super) fn selected_terminal(s: &State) -> Option<(&Session, &Block)> {
     })
 }
 
+fn tall_terminal_toolbar(s: &State, short_landscape: bool, touch: bool, height: f32) -> bool {
+    touch
+        && (height > SHORT_WORKSPACE_HEIGHT
+            || (!s.today.open
+                && short_landscape
+                && height >= 160.0
+                && s.compact_terminal_keys == TerminalKeys::Closed))
+}
+
 fn work_column(
     s: &State,
     catalog: &crate::command_ui::Catalog<'_>,
@@ -671,7 +680,7 @@ fn work_column(
     if s.html.open() {
         return crate::local_html::view(s, touch_controls);
     }
-    let tall_toolbar = touch_controls && height > SHORT_WORKSPACE_HEIGHT;
+    let tall_toolbar = tall_terminal_toolbar(s, short_landscape, touch_controls, height);
     let action = |control: El| {
         let control = if touch_controls {
             control.min_w(44.0)
@@ -685,6 +694,7 @@ fn work_column(
         }
     };
     let mut controls = row()
+        .key("terminal-context-toolbar")
         .w_full()
         .h(if tall_toolbar { 44.0 } else { 30.0 })
         .px(12.0)
@@ -832,6 +842,7 @@ fn terminal_workspace(
         cached.unwrap_or(catalog),
         !short_landscape,
         touch_controls,
+        tall_terminal_toolbar(s, short_landscape, touch_controls, height),
     );
     if cached.is_some() {
         shell_tabs = shell_tabs.map(El::inert);
