@@ -13,6 +13,9 @@ class JSONObject {
     override fun toString(): String = entries.toString()
 
     companion object {
+        @JvmField val NULL: Any = object {
+            override fun toString(): String = "null"
+        }
         @JvmStatic fun quote(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
     }
 }
@@ -21,7 +24,7 @@ class JSONTokener(private val value: String) {
     fun nextValue(): Any? = when (value) {
         "true" -> true
         "false" -> false
-        "null" -> null
+        "null" -> JSONObject.NULL
         else -> error("Unexpected browser result in fixture: $value")
     }
 }

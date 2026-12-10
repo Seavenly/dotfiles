@@ -14,6 +14,7 @@ fun main() {
     verifyPublishedReadingPosition()
     verifyVisitReportSection()
     verifyFindPosition()
+    verifySelectionFromPageActions()
     val type = CollieWebView::class.java
     val scopeType = type.declaredClasses.first { it.simpleName == "Scope" }
     val newScope = scopeType.getDeclaredConstructor(Uri::class.java, String::class.java).apply { isAccessible = true }
@@ -616,6 +617,54 @@ private fun verifyCoverAcrossPageReplacement() {
         "Closing the overlay did not restore the replacement page"
     }
     println("PASS a replacement Browser page remains covered until Rune closes the overlay")
+}
+
+private fun verifySelectionFromPageActions() {
+    val activity = Activity()
+    val events = mutableListOf<String>()
+    val surface = CollieWebView(activity, { events.add(it) }, { _, _, _ -> }, {}, true, readyStartup())
+    val type = surface.javaClass
+    fun put(name: String, value: Any) = type.getDeclaredField(name).apply { isAccessible = true }
+        .set(surface, value)
+    val prefix = "/reports/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"
+    val address = Uri.parse("http://127.0.0.1:9011${prefix}notes.html")
+    val scope = type.declaredClasses.first { it.simpleName == "Scope" }
+        .getDeclaredConstructor(Uri::class.java, String::class.java).apply { isAccessible = true }
+    val page = WebView::class.java.getConstructor(Activity::class.java).newInstance(activity)
+    page.javaClass.getMethod("setUrl", String::class.java).invoke(page, address.toString())
+    put("scope", scope.newInstance(address, prefix))
+    put("web", page)
+    put("shown", true)
+    put("status", "ready")
+    put("reportScript", "return null;")
+    put("focusSelection", "excerpt retained when the page lost focus")
+    val cover = type.getDeclaredMethod("cover", java.lang.Boolean.TYPE).apply { isAccessible = true }
+    val request = type.getDeclaredMethod("captureSelection").apply { isAccessible = true }
+    val finish = page.javaClass.getMethod("completeScript", String::class.java)
+    fun capture() = request.invoke(surface)
+    cover.invoke(surface, true)
+    capture()
+    finish.invoke(page, "null")
+    check(events.last().contains("event=selection, data=excerpt retained when the page lost focus")) {
+        "Comment from Page actions lost the selected excerpt"
+    }
+    capture()
+    finish.invoke(page, "null")
+    check(events.last().contains("event=selection, data=null")) {
+        "A second request reused the previous selection"
+    }
+    val selectionEvents = events.count { it.contains("event=selection") }
+    capture()
+    val loading = type.getDeclaredMethod("loading", Uri::class.java, java.lang.Boolean.TYPE)
+        .apply { isAccessible = true }
+    val replacement = Uri.parse("http://127.0.0.1:9011${prefix}index.html")
+    loading.invoke(surface, replacement, true)
+    page.javaClass.getMethod("setUrl", String::class.java).invoke(page, replacement.toString())
+    finish.invoke(page, "\"outdated excerpt\"")
+    check(events.count { it.contains("event=selection") } == selectionEvents) {
+        "Navigating to another page published its previous selection"
+    }
+    println("PASS Page actions can capture the selected excerpt without reusing a stale selection")
 }
 
 private fun verifyWorkspaceKeys() {
