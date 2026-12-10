@@ -233,7 +233,7 @@ fn bind_task_menu(card: El, s: &State, tab: &Tab<'_>) -> El {
                 return;
             }
             match item {
-                Some("rename-task") => { super::rename::exact_terminal(s, &target, tx); }
+                Some("rename-task") => super::rename::task(s, &target, tx),
                 Some("edit-task-wait") if s.hq_worker.is_some() => s.edit_wait(target, tx),
                 Some("return-task-wait") if s.hq_worker.is_some() => {
                     if let Some(id) = s.attention.waits.iter()

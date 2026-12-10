@@ -174,11 +174,11 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.184 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.185 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`e599614fec0245772a82a78a125488e3de90cca5d08abb7ec101e16b80f109e5`.
+`1a6b4d8b32295ec04f860079a8cf312ea7f2a998da9aeada557a60c060ff4021`.
 To install manually, use Moshi Preview on port `18766` with path
-`/install-0.2.184.html`.
+`/install-0.2.185.html`.
 
 Android and desktop use the same Rune views, application state, design system,
 and Rex and HQ workflows. The Android adapter handles SSH over NetBird, secure
@@ -186,7 +186,7 @@ storage, Android lifecycle and system Back, WebView, and system notifications.
 
 | Area | Verification |
 | --- | --- |
-| Command and agents | Shared desktop fixtures drive Claude and Codex launch, task switching, separate input routes, terminal recovery, and draft restore with local fixture programs. |
+| Command and agents | Shared desktop fixtures drive Claude and Codex launch, task switching, separate input routes, terminal recovery, and draft restore with local fixture programs. The folded `agent-context-rename` fixture verifies that a long-press rename updates the Rex agent row and Command title while preserving the tab label. |
 | Today and Epic | Shared desktop fixtures exercise triage, notes, day switching, linked terminals, Epic navigation, and opening the associated story and review. |
 | Review, reports, and Git | Shared unit and UI tests cover report ownership, scoped patches, saved file and hunk filters, local Git bookmarks, and selection after resizing. The Android emulator fetched the published HTML. WebView callbacks, retry, and shortcut dispatch passed adapter tests with a simulated WebView. |
 | Foldable layouts | The Rune renderer exercised compact portrait, landscape with the IME open, unfolded panes, drawers, and hinge insets. The Android emulator rendered compact and wide Command and updated its live accessibility tree. |

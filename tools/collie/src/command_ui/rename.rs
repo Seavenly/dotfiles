@@ -93,6 +93,17 @@ pub(super) fn agent(s: &mut State, id: &str, tx: &mut Tx) {
     }
 }
 
+pub(super) fn task(s: &mut State, target: &Target, tx: &mut Tx) {
+    if let Some(id) = s
+        .active_terminal_agent(target)
+        .map(|agent| agent.id.clone())
+    {
+        agent(s, &id, tx);
+    } else {
+        terminal(s, target, tx);
+    }
+}
+
 pub(super) fn exact_terminal(s: &mut State, target: &Target, tx: &mut Tx) -> bool {
     if let Some(id) = s
         .active_terminal_agent(target)

@@ -737,19 +737,7 @@ fn action(s: &mut State, row: &NavRow, key: &str, tx: &mut Tx) -> bool {
         return false;
     }
     match key {
-        "r" => {
-            let agent = s
-                .attention
-                .agents
-                .iter()
-                .find(|agent| agent.target == target && agent.archived_at.is_none())
-                .map(|agent| agent.id.clone());
-            if let Some(id) = agent {
-                rename::agent(s, &id, tx);
-            } else {
-                rename::terminal(s, &target, tx);
-            }
-        }
+        "r" => rename::task(s, &target, tx),
         "t" => {
             s.open_terminal(&target, tx);
             if s.snapshot.selected.as_ref() == Some(&target) {

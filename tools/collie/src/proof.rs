@@ -388,6 +388,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         init()
     };
     let demo = state.demo;
+    if std::env::var_os("COLLIE_REX_AGENT_CONTEXT_RENAME_PROOF").is_some() {
+        return prove_rex_agent_context_rename(state);
+    }
     if demo && std::env::var_os("COLLIE_DRAWER_MENU_PROOF").is_some() {
         return prove_drawer_menu(state, dir);
     }
@@ -1316,6 +1319,107 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     cleanup.context("Could not remove the UI proof's disposable session")?;
     result?;
     println!("PASS: UI proof session removed");
+    Ok(())
+}
+
+fn prove_rex_agent_context_rename(mut state: State) -> Result<()> {
+    setup(&mut state, Arc::new(|| {}));
+    let size = (412.0, 800.0);
+    let spec = rune::AppSpec {
+        families: ("Inter", "ui-monospace"),
+        on_key: Some(crate::client_key),
+        ..rune::AppSpec::new("Rex agent rename", size, crate::init, |s, cx| {
+            cx.reduced_motion(true);
+            ui::view_for_device(s, cx, true).on_paste(crate::terminal::paste_text)
+        })
+    };
+    let mut rt = rune::App::new(spec)
+        .init(move || state)
+        .in_window_popup_menus(true)
+        .on_popup_menu(ui::show_popup_menu)
+        .headless_runtime(size, Env::new(true, 1.0));
+    cpu_boot::attach_text(&mut rt.text.atlas);
+
+    wait(&mut rt, |s| {
+        s.snapshot
+            .selected
+            .as_ref()
+            .and_then(|target| ui::terminal_for(s, target))
+            .is_some_and(|block| !block.statuses.is_empty())
+    })?;
+    let target = rt
+        .state
+        .snapshot
+        .selected
+        .clone()
+        .context("Selected Rex agent")?;
+    let row = format!("block/{}", target.block);
+    ensure!(rt.state.active_terminal_agent(&target).is_none());
+    tap(&mut rt, "mobile-sessions")?;
+    let (x, y) = rt.find(&row).context("Rex agent row")?;
+    rt.touch(1, rune::TouchPhase::Started, x, y, 0.0);
+    for _ in 0..44 {
+        step(&mut rt);
+    }
+    rt.touch(1, rune::TouchPhase::Ended, x, y, 0.75);
+    step(&mut rt);
+    tap(&mut rt, "context-menu-item-rename-task")?;
+    let name = "Renamed Rex agent";
+    rt.ime(rune::Ime::Commit(name.into()));
+    step(&mut rt);
+    tap(&mut rt, "rename-save")?;
+    wait(&mut rt, |s| {
+        s.snapshot
+            .sessions
+            .iter()
+            .find(|space| space.session_id == target.session)
+            .is_some_and(|space| {
+                space
+                    .windows
+                    .iter()
+                    .any(|window| window.custom_label() == Some(name))
+                    || space
+                        .blocks
+                        .iter()
+                        .any(|block| block.block_id == target.block && block.label == name)
+            })
+    })?;
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|element| element.key.as_deref() == Some(&row)
+                && element
+                    .label
+                    .as_deref()
+                    .is_some_and(|label| label.contains(name))),
+        "Rex accepted the rename but the agent row still shows its old name"
+    );
+    ensure!(
+        rt.state
+            .snapshot
+            .sessions
+            .iter()
+            .find(|space| space.session_id == target.session)
+            .is_some_and(|space| space
+                .windows
+                .iter()
+                .any(|window| window.custom_label() == Some("Original tab label"))),
+        "Renaming an agent row changed the separate tab label"
+    );
+    android_back(&mut rt);
+    ensure!(
+        rt.elements()
+            .iter()
+            .any(|element| element.key.as_deref() == Some("show-finder")
+                && element
+                    .label
+                    .as_deref()
+                    .is_some_and(|label| label.contains(name))),
+        "The folded Command bar did not pick up the new agent name"
+    );
+    println!(
+        "PASS long-press Rename task updates the Rex agent row and Command title while preserving its tab label"
+    );
     Ok(())
 }
 

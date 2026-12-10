@@ -150,6 +150,16 @@ with open(trace, "ab", buffering=0) as output:
                         "geometry": mode == "floating-geometry",
                         "navigation": mode == "floating-navigation", "cursor_proof": True,
                     })
+            elif mode == "agent-context-rename":
+                rpc("session.create", {"label": "Rename fixture", "initial_windows": [{
+                    "window_label": "Original tab label",
+                    "layout": {"block": {"flavor": "com.superlogical.terminal.shell",
+                        "label": "Original agent name", "options": {"shell": "none", "command": [
+                            "/bin/sh", "-c",
+                            'printf "\\033]7501;app=codex:state=working:kind=task\\007"; exec /bin/cat',
+                        ]}}},
+                }]})
+                env["COLLIE_REX_AGENT_CONTEXT_RENAME_PROOF"] = "1"
             elif mode in ("panels", "profiles", "prefs-lock", "ui-scale", "journal"):
                 terminal("Panel layout fixture", 'echo PANEL_LAYOUT_READY; stty raw -echo; exec /bin/cat')
                 if mode == "ui-scale":
