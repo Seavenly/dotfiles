@@ -5,7 +5,7 @@ use collie::{
     backend::{Block, Session, Target},
     hq,
     terminal_screen::TerminalScreen,
-    worker::{Command, Connection, Snapshot},
+    worker::{Connection, Snapshot},
 };
 use rune::tok::TextStyle;
 use rune::{Align, Color, Cx, El, Key, KeyEvent, Mods, Side, Tx, col, el, row, text, text_input};
@@ -728,21 +728,13 @@ fn work_column(
             .children(crate::command_ui::split::restore_control(s).map(action))
             .child(action(crate::command_ui::terminal_tools::trigger(s)))
             .children(crate::command_ui::split::layers::trigger(s).map(action));
-        if s.snapshot.terminal_owned_elsewhere {
+        if s.snapshot.terminal_owned_elsewhere
+            && !crate::command_ui::terminal_tools::resize_in_menu(s)
+        {
             let take = target.clone();
             controls = controls.child(action(
                 chrome_button("take-control", "Resize here", false, move |s, tx| {
-                    let (cols, rows) = s.terminal_size;
-                    if s.send(Command::TakeTerminalSize {
-                        target: take.clone(),
-                        cols,
-                        rows,
-                        selection: s.snapshot.selection_ack,
-                    }) {
-                        s.terminal_resize =
-                            Some(crate::TerminalResize::Queued(take.clone(), cols, rows));
-                    }
-                    tx.focus("terminal", false);
+                    crate::command_ui::terminal_tools::resize_here(s, &take, tx);
                 })
                 .press_on_return()
                 .help("Resize this terminal for the Collie window")

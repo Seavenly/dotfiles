@@ -1344,6 +1344,26 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         terminal_height >= crate::terminal::CELL_H,
         "Leave a complete terminal line above the keyboard"
     );
+    rt.update(|s, _| s.snapshot.terminal_owned_elsewhere = true);
+    step(rt);
+    ensure!(
+        rt.find("take-control").is_none(),
+        "A narrow toolbar should reserve space for routine terminal actions"
+    );
+    tap(rt, "terminal-actions")?;
+    visible_controls(rt, &["take-control"])?;
+    let ([x, y, width, height], _) = rt
+        .presented("take-control")
+        .context("Resize terminal from Terminal actions")?;
+    ensure!(
+        x >= 0.0 && x + width <= 256.5 && y + height <= 180.5
+            && width >= 44.0 && height >= 44.0,
+        "Resize terminal should fit inside the short Command pane"
+    );
+    android_back(rt);
+    ensure!(rt.find("terminal-action-strip").is_none());
+    rt.update(|s, _| s.snapshot.terminal_owned_elsewhere = false);
+    step(rt);
     tap(rt, "mobile-details")?;
     visible_controls(rt, &["close-compact-drawer"])?;
     android_back(rt);

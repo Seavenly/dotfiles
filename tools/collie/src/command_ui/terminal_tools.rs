@@ -1,4 +1,7 @@
-use collie::{backend::Target, worker::Connection};
+use collie::{
+    backend::Target,
+    worker::{Command, Connection},
+};
 use rune::{Align, El, Key, KeyEvent, ScrollSpec, Side, Tx, row, text};
 
 use super::{companion, pane_sizes, rename, split, tabs};
@@ -35,6 +38,27 @@ pub(super) fn compact_identity(s: &State) -> bool {
     width < 520.0
 }
 
+pub(crate) fn resize_in_menu(s: &State) -> bool {
+    s.compact_layout && !s.today.open && pane_sizes::work_width(s) < 300.0
+}
+
+pub(crate) fn resize_here(s: &mut State, target: &Target, tx: &mut Tx) {
+    if s.snapshot.selected.as_ref() != Some(target) || !s.snapshot.terminal_owned_elsewhere {
+        return;
+    }
+    reset(s);
+    let (cols, rows) = s.terminal_size;
+    if s.send(Command::TakeTerminalSize {
+        target: target.clone(),
+        cols,
+        rows,
+        selection: s.snapshot.selection_ack,
+    }) {
+        s.terminal_resize = Some(crate::TerminalResize::Queued(target.clone(), cols, rows));
+    }
+    tx.focus("terminal", false);
+}
+
 pub(crate) fn reset(s: &mut State) {
     s.command.terminal_tools = None;
 }
@@ -68,7 +92,9 @@ pub(crate) fn trigger(s: &State) -> El {
             return;
         }
         s.command.terminal_tools = s.snapshot.selected.clone();
-        let first = if split::has_controls(s) {
+        let first = if s.snapshot.terminal_owned_elsewhere && resize_in_menu(s) {
+            "take-control"
+        } else if split::has_controls(s) {
             "split-right"
         } else if !s.today.open && !split::visible(s) {
             "pin-terminal"
@@ -234,6 +260,7 @@ pub(crate) fn popover(s: &State, touch: bool) -> Option<El> {
     (super::showing_shell_workspace(s) && expanded(s)).then(|| {
         let close = target.clone();
         let find = target.clone();
+        let resize = target.clone();
         let height = if touch { 44.0 } else { 26.0 };
         let menu = anchored_menu(MENU, "Terminal actions", TRIGGER);
         let menu = if touch {
@@ -261,6 +288,20 @@ pub(crate) fn popover(s: &State, touch: bool) -> Option<El> {
         }));
         menu.w(230.0)
             .on_key(escape)
+            .children(
+                (s.snapshot.terminal_owned_elsewhere && resize_in_menu(s)).then(|| {
+                    menu_item(
+                        "take-control",
+                        "Resize terminal here",
+                        false,
+                        move |s, tx| {
+                            resize_here(s, &resize, tx);
+                        },
+                    )
+                    .h(height)
+                    .help("Resize this terminal for the Collie window")
+                }),
+            )
             .children(current_directory(s).map(|directory| {
                 row()
                     .key("terminal-action-directory-row")
