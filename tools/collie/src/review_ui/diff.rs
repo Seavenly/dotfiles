@@ -1578,7 +1578,7 @@ pub(super) fn dismiss_touch_code_selection(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
-fn touch_selection_actions(s: &State) -> Option<El> {
+pub(super) fn touch_selection_actions(s: &State) -> Option<El> {
     has_touch_code_selection(s).then(|| {
         row()
             .key("review-selection-actions")
@@ -1833,7 +1833,7 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool) -> El {
+pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool, selection_in_header: bool) -> El {
     let r = &s.review;
     let Some(file) = r.file() else {
         if r.pending {
@@ -1958,7 +1958,9 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool) -> El {
     let touch_linked_path = s.compact_layout && picker.is_some() && (!continuous || sticky_file);
     let compact_summary = touch_controls && r.patch_width() < COMPACT_SUMMARY_WIDTH;
     let status = [picker.filter(|_| !touch_linked_path), hunks, missing, linked, focused];
-    let summary = (!continuous || sticky_file || status.iter().any(Option::is_some)).then(|| {
+    let show_summary = !selection_in_header
+        && (!continuous || sticky_file || status.iter().any(Option::is_some));
+    let summary = show_summary.then(|| {
         row()
             .key(if sticky_file {
                 "diff-patch-position"
@@ -2066,7 +2068,7 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool) -> El {
     } else {
         detail = detail.child(divider()).child(patch_stream_view(s, stream));
     }
-    if let Some(footer) = touch_selection_actions(s).or(footer) {
+    if !selection_in_header && let Some(footer) = touch_selection_actions(s).or(footer) {
         detail = detail.child(divider()).child(footer);
     }
     let detail = detail.children(refresh);

@@ -220,14 +220,22 @@ fn choices(candidates: &[Companion<'_>], current: Option<Companion<'_>>, touch: 
         }))
 }
 
-pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
-    let touch_entry = compact || cfg!(target_os = "android");
+#[derive(Clone, Copy)]
+pub(super) struct CompactLayout {
+    pub(super) short_landscape: bool,
+    pub(super) tight: bool,
+}
+
+pub(super) fn view(s: &State, layout: Option<CompactLayout>) -> El {
+    let touch_entry = layout.is_some() || cfg!(target_os = "android");
+    let short_landscape = layout.is_some_and(|layout| layout.short_landscape);
+    let tight = layout.is_some_and(|layout| layout.tight);
     let candidates = s.displayed_review_companions();
     if let Some(agent) = s.pick_review_companion(&candidates) {
         let live = matches!(s.snapshot.connection, Connection::Online(_))
             && terminal_for(s, agent.target()).is_some();
         let picker_open = live && candidates.len() > 1 && s.review.show_agent_picker;
-        let action_height = if touch_entry { 44.0 } else { 27.0 };
+        let action_height = if touch_entry && !tight { 44.0 } else { 27.0 };
         let native_patch = matches!(s.review.detail, Detail::Diff(_));
         let compact = short_landscape || (s.review.compact_patch && native_patch);
         let narrow_header = matches!(
@@ -276,15 +284,29 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
                 .color(color(theme::TEXT))
                 .help_when_truncated(&title)
         };
+        let tracking_hint = agent.tracking_hint();
         let title = row()
             .items_center()
+            .gap(if tight { 5.0 } else { 0.0 })
             .child(if short_landscape {
                 title.max_w(165.0)
             } else {
                 let min_width = if touch_entry && candidates.len() > 1 { 44.0 } else { 0.0 };
                 title.w(0.0).grow(1.0).min_w(min_width)
             })
-            .children(short_landscape.then(|| super::compact_agent_context(s)).flatten());
+            .children(
+                (short_landscape && (!tight || tracking_hint.is_none()))
+                    .then(|| super::compact_agent_context(s))
+                    .flatten(),
+            )
+            .children(tracking_hint.filter(|_| tight).map(|message| {
+                label("Pending")
+                    .role("status")
+                    .label(message)
+                    .help(message)
+                    .min_w(0.0)
+                    .truncate()
+            }));
         let target = agent.target().clone();
         let handoff = crate::command_ui::navigation::review_handoff_hint(
             s,
@@ -311,7 +333,7 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
             .items_center()
             .children(handoff)
             .children(if native_patch {
-                questions::toggle(s, narrow_header, touch_entry)
+                questions::toggle(s, narrow_header, touch_entry).map(|action| action.h(action_height))
             } else {
                 None
             })
@@ -328,7 +350,7 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
             .min_w(0.0)
             .grow(1.0)
             .min_h(0.0)
-            .children(agent.tracking_hint().map(|message| {
+            .children(tracking_hint.filter(|_| !tight).map(|message| {
                 text(message)
                     .key("review-tracking-pending")
                     .font(font(12.0, 500.0))
@@ -348,7 +370,13 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
             )
             .child(content)
             .children(touch_entry.then(|| {
-                crate::ui::compact_composer(s, true, agent.target(), short_landscape, false)
+                crate::ui::compact_composer(
+                    s,
+                    true,
+                    agent.target(),
+                    short_landscape,
+                    tight,
+                )
             }));
         return preview_card(
             "review-agent",
@@ -357,7 +385,7 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
             actions,
             content,
             compact,
-            touch_entry,
+            touch_entry && !tight,
         )
         .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
             let size = HeaderWidth::for_width(width);

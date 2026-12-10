@@ -3818,6 +3818,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, narrow_keyboard: 
             false,
             !touch_layout && r.show_agent && s.pick_review_companion(&displayed_companions).is_some(),
             touch_controls,
+            false,
         );
     }
     let has_companion = !displayed_companions.is_empty();
@@ -3896,6 +3897,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, narrow_keyboard: 
     let compact_report_tools =
         narrow_keyboard && show_patch_tools && (report_patch || r.hunk_focus.is_some());
     let mut buttons = row()
+        .key("review-detail-actions")
         .min_w(0.0)
         .flex_wrap()
         .items_center()
@@ -4100,7 +4102,8 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, narrow_keyboard: 
                     .truncate()
                     .help_when_truncated(&meta),
             )
-    };
+    }
+    .key("review-detail-identity");
     let mut header = col()
         .key("review-detail-heading")
         .w_full()
@@ -4152,7 +4155,22 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, narrow_keyboard: 
                 .wrap(),
         );
     }
-    let body = workspace::view(s, key, local.is_some(), linked, touch_controls);
+    let selection_actions = narrow_keyboard
+        .then(|| diff::touch_selection_actions(s))
+        .flatten();
+    let selection_in_header = selection_actions.is_some();
+    let header = match selection_actions {
+        Some(actions) => col().key("review-detail-heading").child(actions),
+        None => header,
+    };
+    let body = workspace::view(
+        s,
+        key,
+        local.is_some(),
+        linked,
+        touch_controls,
+        selection_in_header,
+    );
     let detail = col()
         .key("review-detail")
         .grow(1.0)
@@ -4358,7 +4376,7 @@ fn compact_agent_context(s: &State) -> Option<El> {
 
 pub fn view(
     s: &State,
-    width: f32,
+    (width, height): (f32, f32),
     touch_layout: bool,
     touch_controls: bool,
     short_landscape: bool,
@@ -4383,6 +4401,8 @@ pub fn view(
         let selected = s.review.selection.is_some();
         let has_agent = !s.displayed_review_companions().is_empty();
         let active = s.compact_review_pane.resolve(selected, has_agent);
+        let vertical_tabs =
+            short_landscape && !crate::ui::pane_tabs_replace_header(short_landscape, width);
         let detail_caption = match s.review.detail {
             #[cfg(collie_webview)]
             _ if s.html.in_review() => "Report",
@@ -4413,7 +4433,7 @@ pub fn view(
             "compact-review-tabs",
             "Review panes",
             keys,
-            short_landscape,
+            vertical_tabs,
         )
             .child(tab("compact-review-queue", "Queue", CompactPane::Queue))
             .children(
@@ -4428,7 +4448,7 @@ pub fn view(
         let pane = match active {
             CompactPane::Queue => queue::view(
                 s,
-                if short_landscape { width - crate::ui::COMPACT_PANE_NAV_WIDTH } else { width },
+                if vertical_tabs { width - crate::ui::COMPACT_PANE_NAV_WIDTH } else { width },
                 true,
                 short_landscape,
             ),
@@ -4439,12 +4459,18 @@ pub fn view(
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .child(agent::view(s, true, short_landscape).w_full())
+                .child(
+                    agent::view(s, Some(agent::CompactLayout {
+                        short_landscape,
+                        tight: crate::ui::tight_terminal(short_landscape, height),
+                    }))
+                    .w_full(),
+                )
                 .children(questions::view(s).map(|view| view.w_full())),
         };
         return layout
             .clip_rounded(0.0)
-            .child(crate::ui::compact_pane_layout(controls, pane, short_landscape));
+            .child(crate::ui::compact_pane_layout(controls, pane, vertical_tabs));
     }
     if s.review.queue_visible() {
         layout = layout

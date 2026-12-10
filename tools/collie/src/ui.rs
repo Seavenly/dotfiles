@@ -670,7 +670,7 @@ fn tall_terminal_toolbar(s: &State, short_landscape: bool, touch: bool, height: 
                 && s.compact_terminal_keys == TerminalKeys::Closed))
 }
 
-fn tight_terminal(short_landscape: bool, height: f32) -> bool {
+pub(super) fn tight_terminal(short_landscape: bool, height: f32) -> bool {
     short_landscape && height < TIGHT_TERMINAL_HEIGHT
 }
 
@@ -1185,6 +1185,11 @@ pub(super) fn browse_tabs(
 
 pub(super) const COMPACT_PANE_NAV_WIDTH: f32 = 80.0;
 
+pub(super) fn pane_tabs_replace_header(short_landscape: bool, width: f32) -> bool {
+    // A vertical tab rail leaves the work area too narrow when the keyboard is open.
+    short_landscape && width < 280.0
+}
+
 pub(super) fn compact_pane_tabs(
     key: &'static str,
     label: &str,
@@ -1462,6 +1467,7 @@ fn app(
     } else {
         header
     };
+    let panes_in_header = pane_tabs_replace_header(short_landscape, width);
     if s.epic.open {
         let header = if touch_layout {
             header
@@ -1488,9 +1494,6 @@ fn app(
     if s.today.open {
         let model = crate::command_ui::Catalog::new(s);
         let session = selected_terminal(s).map(|(session, _)| session);
-        // Use the header for pane tabs when a vertical rail would squeeze the
-        // composer against the keyboard.
-        let panes_in_header = short_landscape && width < 280.0;
         return col()
             .key("root")
             .instant_changes()
@@ -1530,9 +1533,15 @@ fn app(
             .w_full()
             .h_full()
             .fill(color(theme::CANVAS))
-            .child(header)
+            .children((!panes_in_header).then_some(header))
             .child(inset_workspace(
-                crate::review_ui::view(s, width, touch_layout, touch_controls, short_landscape),
+                crate::review_ui::view(
+                    s,
+                    (width, height),
+                    touch_layout,
+                    touch_controls,
+                    short_landscape,
+                ),
                 workspace_inset,
             ));
     }

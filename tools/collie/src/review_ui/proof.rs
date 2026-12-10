@@ -15507,6 +15507,30 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.set_display_features([]);
         rt.set_viewport((390.0, 800.0), 1.0);
         rt.set_keyboard_inset(0.0);
+        step(rt);
+        tap(rt, "compact-terminal-keys")?;
+        crate::proof::laptop_scale(rt, true);
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        tap(rt, "compact-terminal-input")?;
+        rt.set_viewport((256.0, 360.0), 1.0);
+        rt.set_keyboard_inset(180.0);
+        screenshot(rt, &dir.join("review-agent-fold-keyboard-125.png"))?;
+        let input = rt.presented("compact-terminal-input-viewport")
+            .context("Folded Review composer at 125%")?.0;
+        ensure!(
+            input[2] >= 72.0 && (input[0] + input[2]) * rt.zoom() <= 256.5
+                && (input[1] + input[3]) * rt.zoom() <= 180.5
+                && focused(rt, "compact-terminal-input")
+                && draft(&rt.state, &claude.target).as_deref() == Some(claude_draft)
+                && rt.state.review_agent_route().is_some_and(|route| route.target == claude.target),
+            "The folded, scaled Review composer should fit and retain its linked draft: {input:?}"
+        );
+        rt.set_keyboard_inset(0.0);
+        crate::proof::laptop_scale(rt, false);
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        tap(rt, "compact-terminal-keys")?;
         wait(rt, |s| s.review.agent_size.is_some_and(|(_, rows)| rows > 4))
             .context("A usable grid in the tall linked terminal")?;
         let visible_size = rt.state.review.agent_size.context("Visible linked terminal grid")?;

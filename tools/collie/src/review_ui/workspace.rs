@@ -13,6 +13,7 @@ pub(super) fn view(
     local: bool,
     linked: bool,
     touch_controls: bool,
+    selection_in_header: bool,
 ) -> El {
     let r = &s.review;
     let body = col().grow(1.0).min_h(0.0).min_w(0.0);
@@ -27,7 +28,12 @@ pub(super) fn view(
     }
     match &r.detail {
         Detail::Overview => body.child(overview_panes(s, key, local, linked)),
-        Detail::Diff(diff) => patch_panes(s, body, diff::view(s, diff, touch_controls), linked),
+        Detail::Diff(diff) => patch_panes(
+            s,
+            body,
+            diff::view(s, diff, touch_controls, selection_in_header),
+            linked,
+        ),
         Detail::Tuicr(target) => {
             let review = tuicr::pane(s, target);
             if linked {
@@ -45,7 +51,7 @@ pub(super) fn view(
                                 .child(review.w_full()),
                         )
                         .child(sizing::tuicr_handle())
-                        .child(agent::view(s, false, false)),
+                        .child(agent::view(s, None)),
                 )
             } else {
                 body.child(horizontal().child(review))
@@ -84,14 +90,14 @@ fn patch_panes(s: &State, body: El, patch: El, linked: bool) -> El {
                 .w(sizing::agent_width(s))
                 .h_full()
                 .min_h(0.0)
-                .child(agent::view(s, false, false).w_full().h(0.0))
+                .child(agent::view(s, None).w_full().h(0.0))
         } else {
             row()
                 .w_full()
                 .h(sizing::companion_height(s))
                 .min_h(0.0)
                 .shrink()
-                .child(agent::view(s, false, false))
+                .child(agent::view(s, None))
         };
         if let Some(view) = questions::view(s) {
             companion = if beside {
@@ -129,7 +135,7 @@ fn overview_panes(s: &State, key: Option<&str>, local: bool, linked: bool) -> El
     }
     let Some(key) = key else {
         return if r.show_agent {
-            horizontal().child(agent::view(s, false, false))
+            horizontal().child(agent::view(s, None))
         } else {
             empty("Open this saved review in tuicr.")
         };
@@ -146,7 +152,7 @@ fn overview_panes(s: &State, key: Option<&str>, local: bool, linked: bool) -> El
     if !linked {
         return horizontal().child(context());
     }
-    let primary = horizontal().child(agent::view(s, false, false));
+    let primary = horizontal().child(agent::view(s, None));
     if r.show_pr_context {
         primary.child(vertical_rule()).child(context().grow(0.65))
     } else {
