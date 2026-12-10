@@ -8,6 +8,9 @@ open Sessions from the left or Details from the right. Android’s Back gesture
 is available along the rest of the edge. Swipe vertically in the terminal
 to read its scrollback. A vertical swipe also scrolls the read-only output in a
 pinned or split preview. Android Back returns through the current workspace.
+In folded Command, tap the current title to switch tasks or shells. Open
+Sessions for Today, Review, or Epic. Terminal actions holds **New terminal**
+and **Open task report**, and Details holds the connection and notifications.
 Escape from a hardware keyboard or the **Keys** menu goes to the terminal during
 normal typing. To copy output, hold the terminal and choose **Select text**.
 Drag across the text, then tap **Copy**. **Cancel**, Escape, or Android Back
@@ -29,6 +32,10 @@ is saved when the keyboard commits it.
 The composer clears a submitted draft after Rex acknowledges both paste and
 Enter. If delivery is uncertain, Collie keeps the text. Check the terminal
 before retrying.
+The folded composer grows as a message wraps. Use **Expand draft** for a
+full-width editor with **Send** below it. **Done** or Back keeps the draft
+and returns it to the inline composer. Return in the expanded editor inserts
+a new line.
 In Review’s tuicr pane, tap **Aa** to compose text. **Paste** inserts it in
 the terminal. Use the separate **Enter** key when tuicr calls for Return.
 Hold the terminal in Command or Review and choose **Attach image** to save a
@@ -128,9 +135,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.170 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.171 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`1d0384bfbc15159f35d0f0e5f598dc8b91ea0109034aecd42a1558e27961b9f5`.
+`1afa9065335c9e15c605c5fcaadf5eb6802d692cd9402a52622d90a3b0091b55`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -726,6 +733,12 @@ on the narrowest fold. The Rex fixture checks that Back closes the strip
 with the unsent draft intact and that New terminal opens in the same space.
 At 256 points with the keyboard open, the Review proof shows that the
 temporary linked-changes copy confirmation can overlap **Full patch**.
+
+Version 0.2.171 verifies folded Command at 412 points and its expanded
+editor at 320 points with 180 points left above the keyboard. The renderer
+checks drawer navigation, draft growth, and caret retention. The disposable
+Rex fixture checks multiline delivery and draft recovery after an
+interrupted send from the expanded editor.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
