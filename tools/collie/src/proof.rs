@@ -13704,18 +13704,35 @@ fn prove_terminal_momentum(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn measure_touch_scroll(rt: &mut Runtime<State>) -> Result<()> {
+fn measure_touch_scroll(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     use rune::TouchPhase::{Ended, Moved, Started};
 
     rt.set_viewport((412.0, 800.0), 1.0);
     let position = |s: &Snapshot| s.frame.as_ref()?.scrollback.map(|history| history.top);
     wait(rt, |s| position(&s.snapshot).is_some_and(|top| top > 15))?;
+    let grid_y = |rt: &Runtime<State>| {
+        rt.presented("terminal-grid").map(|(rect, _)| rect[1]).context("Terminal grid")
+    };
+    let rest = grid_y(rt)?;
     let x = 160.0;
     let y = 250.0;
+    let line = crate::terminal::cell_height(&rt.state);
+    let start = 5.15 * line;
+    let partial = 0.15 * line;
     rt.touch(1, Started, x, y, 0.0);
-    rt.touch(1, Moved, x, y + 90.0, 0.02);
+    rt.touch(1, Moved, x, y + start, 0.02);
     let origin = position(&rt.state.snapshot).context("Terminal history")?;
     wait(rt, |s| position(&s.snapshot).is_some_and(|top| top < origin))?;
+    let before = grid_y(rt)?;
+    let history = position(&rt.state.snapshot);
+    rt.touch(1, Moved, x, y + start + partial, 0.03);
+    step(rt);
+    let moved = grid_y(rt)? - before;
+    ensure!(
+        (moved - partial).abs() <= 1.0 && position(&rt.state.snapshot) == history,
+        "A {partial:.1} point drag should move the text while staying on the same row, moved {moved:.1}"
+    );
+    screenshot(rt, &dir.join("folded-terminal-mid-drag.png"))?;
 
     let next_snapshot = |s: &State| {
         s.worker.as_ref().context("Rex worker")?.snapshot(0).context("Rex snapshot")
@@ -13746,6 +13763,7 @@ fn measure_touch_scroll(rt: &mut Runtime<State>) -> Result<()> {
     }
     rt.touch(1, Ended, x, y + 90.0, 0.55);
     step(rt);
+    ensure!((grid_y(rt)? - rest).abs() <= 1.0, "The terminal should settle on a full row after the drag");
     samples.sort_by(f64::total_cmp);
     println!(
         "Touch move to viewport publication in ms, p50 {:.2}, p90 {:.2}",
@@ -13771,7 +13789,7 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
     }
     wait(rt, prompt)?;
     if mode == "touch-latency" {
-        return measure_touch_scroll(rt);
+        return measure_touch_scroll(rt, dir);
     }
     if mode == "copy" {
         return prove_terminal_copy(rt);

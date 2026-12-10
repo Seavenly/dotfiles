@@ -16,6 +16,7 @@ use std::{borrow::Cow, ops::Range, sync::Arc};
 
 mod search;
 mod selection;
+mod scroll_edge;
 use search::TerminalSearch;
 pub use search::{SearchUpdate, ViewportMatch};
 use selection::SelectionGesture;
@@ -42,6 +43,7 @@ pub struct TerminalFrame {
     pub cursor: Option<FrameCursor>,
     pub reading_history: bool,
     pub scrollback: Option<Scrollback>,
+    pub(crate) scroll_edge: Option<Arc<FrameRow>>,
     pub wheel: WheelBehavior,
     pub search: Option<SearchUpdate>,
 }
@@ -374,6 +376,8 @@ pub struct TerminalScreen {
     search: Option<TerminalSearch>,
     search_update: Option<SearchUpdate>,
     last_rows: Arc<[Arc<FrameRow>]>,
+    capture_scroll_edge: bool,
+    last_scroll_edge: Option<Arc<FrameRow>>,
     last_row_ids: Vec<RowId>,
     last_top: Option<usize>,
     last_colors: Option<(RgbColor, RgbColor)>,
@@ -423,6 +427,8 @@ impl TerminalScreen {
             search: None,
             search_update: None,
             last_rows: Arc::from([]),
+            capture_scroll_edge: false,
+            last_scroll_edge: None,
             last_row_ids: Vec::new(),
             last_top: None,
             last_colors: None,
@@ -440,6 +446,10 @@ impl TerminalScreen {
 
     pub fn scroll(&mut self, delta: isize) {
         self.set_viewport(ScrollViewport::Delta(delta));
+    }
+
+    pub(crate) fn set_scroll_edge(&mut self, capture: bool) {
+        self.capture_scroll_edge = capture;
     }
 
     pub fn scroll_to_bottom(&mut self) {
@@ -571,6 +581,20 @@ impl TerminalScreen {
                 .is_some_and(|row| row.cells.len() == usize::from(columns))
             && self.last_colors == Some(defaults);
         let viewport_only = same_shape && !self.rows_may_have_changed;
+        // The visual viewport may be between rows during a touch drag.
+        // The row before it supplies the content entering from the top.
+        let scroll_edge = top.filter(|_| self.capture_scroll_edge).and_then(|top| top.checked_sub(1)).and_then(|row| {
+            if viewport_only && top == self.last_top {
+                self.last_scroll_edge.clone()
+            } else if viewport_only
+                && let Some(index) = self.last_top.and_then(|old| row.checked_sub(old))
+                && let Some(visible) = self.last_rows.get(index)
+            {
+                Some(visible.clone())
+            } else {
+                scroll_edge::row(&self.terminal, row, columns, &palette).ok().map(Arc::new)
+            }
+        });
         let overlap = top.zip(self.last_top).filter(|(now, prior)| now != prior);
         let rebuild = !same_shape || top != self.last_top || snapshot.dirty()? == Dirty::Full;
         let mut iter = self.rows.update(&snapshot)?;
@@ -633,6 +657,7 @@ impl TerminalScreen {
         snapshot.clean()?;
         self.last_colors = Some(defaults);
         self.last_top = top;
+        self.last_scroll_edge = scroll_edge.clone();
         self.rows_may_have_changed = false;
         let cursor = caret.viewport.filter(|_| caret.visible).map(|point| {
             let x = point.x.saturating_sub(u16::from(point.at_wide_tail));
@@ -667,6 +692,7 @@ impl TerminalScreen {
             cursor,
             reading_history: !self.terminal.is_viewport_active()?,
             scrollback,
+            scroll_edge,
             search: self.search_update.clone(),
         })
     }
@@ -694,21 +720,7 @@ fn decode_row<'s>(
         } else {
             default_style
         };
-        let mut foreground = match style.fg_color {
-            StyleColor::None => palette.foreground,
-            StyleColor::Palette(index) => palette.palette[usize::from(index.0)],
-            StyleColor::Rgb(rgb) => rgb,
-        };
-        // Ghostty can store background-only color directly on the raw cell.
-        let mut background = cell.bg_color()?.unwrap_or(palette.background);
-        if style.inverse {
-            std::mem::swap(&mut foreground, &mut background);
-        }
-        let width = match raw_cell.wide()? {
-            CellWide::Narrow | CellWide::SpacerHead => 1,
-            CellWide::Wide => 2,
-            CellWide::SpacerTail => 0,
-        };
+        let width = cell_width(raw_cell.wide()?);
         let mut text = String::new();
         if width != 0 && !style.invisible {
             cell.graphemes_utf8(&mut text)?;
@@ -730,15 +742,7 @@ fn decode_row<'s>(
         } else {
             false
         };
-        rendered.push(Cell {
-            text,
-            width,
-            foreground,
-            background,
-            bold: style.bold,
-            italic: style.italic,
-            underline: linked || style.underline != Underline::None,
-        });
+        rendered.push(painted_cell(text, width, style, cell.bg_color()?, palette, linked));
     }
     record_text_links(&mut rendered, &mut links, wraps);
     Ok(FrameRow {
@@ -747,6 +751,42 @@ fn decode_row<'s>(
         wraps,
         links,
     })
+}
+
+fn cell_width(wide: CellWide) -> u8 {
+    match wide {
+        CellWide::Narrow | CellWide::SpacerHead => 1,
+        CellWide::Wide => 2,
+        CellWide::SpacerTail => 0,
+    }
+}
+
+fn painted_cell(
+    text: String,
+    width: u8,
+    style: Style,
+    background: Option<RgbColor>,
+    palette: &Colors,
+    linked: bool,
+) -> Cell {
+    let mut foreground = match style.fg_color {
+        StyleColor::None => palette.foreground,
+        StyleColor::Palette(index) => palette.palette[usize::from(index.0)],
+        StyleColor::Rgb(rgb) => rgb,
+    };
+    let mut background = background.unwrap_or(palette.background);
+    if style.inverse {
+        std::mem::swap(&mut foreground, &mut background);
+    }
+    Cell {
+        text,
+        width,
+        foreground,
+        background,
+        bold: style.bold,
+        italic: style.italic,
+        underline: linked || style.underline != Underline::None,
+    }
 }
 
 fn record_text_links(cells: &mut [Cell], links: &mut Vec<LinkSpan>, wraps: bool) {

@@ -28,6 +28,7 @@ mod routes;
 mod scrollbar;
 pub(crate) mod search;
 pub(crate) mod selection;
+pub(crate) mod touch_scroll;
 use grid_rows::RowCache;
 pub(crate) use routes::ReviewVisit;
 use routes::Surface;
@@ -328,9 +329,13 @@ pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
                 if event.touch() {
                     if !selection::touch_drag(s, &touch_visit, event, tx, cells, 0)
                         && touch_visit.current(s)
-                        && let Some(delta) = touch_delta(event)
                     {
-                        wheel(s, delta, tx, cells);
+                        let routes::RoutedTerminal::Main(visit) = &touch_visit else { return };
+                        if !touch_scroll::drag(s, visit, event, tx, cells)
+                            && let Some(delta) = touch_delta(event)
+                        {
+                            wheel(s, delta, tx, cells);
+                        }
                     }
                 } else {
                     selection_drag(s, event, tx, cells);
@@ -383,10 +388,22 @@ pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
                     .scroll_xy()
                     .on_wheel(move |s: &mut State, event, tx| wheel(s, event, tx, cells))
                     .child(
-                        canvas
-                            .child(content)
-                            .children(caret_overlay)
-                            .children(marked),
+                        canvas.child(
+                            col()
+                                .w_full()
+                                .h_full()
+                                .live_offset(&s.touch_scroll.offset)
+                                .child(content)
+                                .children(frame.scroll_edge.as_ref().map(|row| {
+                                    let row = s.grids.command.scroll_edge(row, size);
+                                    grid(frame.columns, cells.width, cells.height, vec![row])
+                                        .a11y_hidden()
+                                        .absolute(0.0, -cells.height)
+                                        .size(frame.columns as f32 * cells.width, cells.height)
+                                }))
+                                .children(caret_overlay)
+                                .children(marked),
+                        ),
                     ),
             )
             .children(
@@ -530,6 +547,7 @@ pub(super) fn reveal_cursor(s: &State, tx: &mut Tx) {
 }
 
 fn follow_cursor(s: &mut State, tx: &mut Tx) -> bool {
+    s.touch_scroll.reset();
     s.follow_terminal_cursor = true;
     let revealed = cursor::restart(s, tx);
     reveal_cursor(s, tx);

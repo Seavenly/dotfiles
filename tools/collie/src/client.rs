@@ -132,6 +132,7 @@ pub struct State {
     logo: ui::brand::Logo,
     cursor_blink: terminal::cursor::Blink,
     scroll_points: f32,
+    touch_scroll: terminal::touch_scroll::TouchScroll,
     wheel_visit: terminal::WheelVisit,
     follow_terminal_cursor: bool,
     terminal_copy: Option<terminal::CopyRequest>,
@@ -451,6 +452,7 @@ impl State {
         self.dismiss_wait(false);
         self.terminal_resize = None;
         self.scroll_points = 0.0;
+        self.touch_scroll.reset();
         self.follow_terminal_cursor = true;
         self.terminal_copy = None;
         self.terminal_touch_selection = None;
@@ -1601,6 +1603,7 @@ fn init() -> State {
         logo: ui::brand::Logo::default(),
         cursor_blink: terminal::cursor::Blink::default(),
         scroll_points: 0.0,
+        touch_scroll: Default::default(),
         wheel_visit: terminal::WheelVisit::default(),
         follow_terminal_cursor: true,
         terminal_copy: None,
@@ -1844,6 +1847,7 @@ fn poll_bundle_tunnel(s: &mut State, tx: &mut Tx) -> bool {
 
 fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> bool {
     if s.snapshot.connection_epoch != snapshot.connection_epoch {
+        s.touch_scroll.reset();
         // The worker starts a new selection sequence on each connection.
         #[cfg(collie_webview)]
         s.rebase_report_selection(&snapshot);
@@ -1880,6 +1884,7 @@ fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> boo
         command_ui::sidebar::reset_menu(s);
         s.dismiss_wait(false);
         s.scroll_points = 0.0;
+        s.touch_scroll.reset();
         s.follow_terminal_cursor = true;
         s.terminal_drag = None;
         terminal::search::reset(s);
@@ -1944,6 +1949,7 @@ fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> boo
         && tx.focus_within("workspace-terminal-pane")
         && command_ui::showing_shell_workspace(s);
     s.snapshot = snapshot;
+    terminal::touch_scroll::update(s);
     if preserve_moved_focus {
         s.focused_input = Some((s.snapshot.connection_epoch, s.snapshot.selection_ack));
     }

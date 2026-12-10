@@ -15,6 +15,7 @@ struct CachedRows {
     size: u8,
     top: usize,
     rows: Vec<ShapedRow>,
+    scroll_edge: Option<(u8, Arc<FrameRow>, Rc<GridRow>)>,
 }
 
 struct ShapedRow {
@@ -36,6 +37,18 @@ impl ShapedRow {
 }
 
 impl RowCache {
+    pub(super) fn scroll_edge(&self, row: &Arc<FrameRow>, size: u8) -> Rc<GridRow> {
+        let mut cached = self.0.borrow_mut();
+        if let Some((old_size, source, drawn)) = &cached.scroll_edge
+            && *old_size == size && Arc::ptr_eq(source, row)
+        {
+            return drawn.clone();
+        }
+        let drawn = Rc::new(shape(row, None, None, style(size)));
+        cached.scroll_edge = Some((size, row.clone(), drawn.clone()));
+        drawn
+    }
+
     pub fn rows(
         &self,
         frame: &TerminalFrame,

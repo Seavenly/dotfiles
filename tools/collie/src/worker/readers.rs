@@ -55,7 +55,7 @@ impl Readers {
         let catalog_task = tokio::spawn(catalog_loop(endpoint.clone(), requests, catalog_output));
         Self {
             catalog,
-            preview: PreviewReader::start(endpoint, wake),
+            preview: PreviewReader::start_with_scroll_edge(endpoint, wake, true),
             catalog_request,
             task: catalog_task,
         }
@@ -88,6 +88,10 @@ impl Drop for PreviewReader {
 
 impl PreviewReader {
     pub fn start(endpoint: &Endpoint, wake: Wake) -> Self {
+        Self::start_with_scroll_edge(endpoint, wake, false)
+    }
+
+    fn start_with_scroll_edge(endpoint: &Endpoint, wake: Wake, scroll_edge: bool) -> Self {
         let (request, requests) = watch::channel(Request::default());
         let (output, frames) = watch::channel(None);
         let (selection, actions) = mpsc::channel(64);
@@ -97,6 +101,7 @@ impl PreviewReader {
             output,
             actions,
             wake,
+            scroll_edge,
         ));
         Self {
             frames,
@@ -244,13 +249,14 @@ async fn preview_loop(
     output: watch::Sender<Preview>,
     mut actions: mpsc::Receiver<(u64, SelectionAction)>,
     wake: Wake,
+    scroll_edge: bool,
 ) {
     loop {
         let request = requests.borrow_and_update().clone();
         let mut selection = requests.clone();
         if let Some(target) = &request.target {
             let result = tokio::select! {
-                result = preview(&endpoint, &request, target, &mut requests, &output, &mut actions, &wake) => result,
+                result = preview(&endpoint, &request, target, &mut requests, &output, &mut actions, &wake, scroll_edge) => result,
                 _ = selection.wait_for(|next| next.epoch != request.epoch) => continue,
             };
             if let Err(error) = result
@@ -279,10 +285,12 @@ async fn preview(
     output: &watch::Sender<Preview>,
     actions: &mut mpsc::Receiver<(u64, SelectionAction)>,
     wake: &Wake,
+    scroll_edge: bool,
 ) -> Result<()> {
     let mut backend = Backend::connect_endpoint(endpoint).await?;
     let mut stream = TerminalStream::connect_endpoint(endpoint, &mut backend, target).await?;
     let mut screen = TerminalScreen::restore(stream.initial_snapshot().await?, stream.nonce)?;
+    screen.set_scroll_edge(scroll_edge);
     let mut last_request = initial.clone();
     let mut frame = screen.frame(target)?;
     output.send(Some((initial.epoch, Ok(frame.clone()))))?;

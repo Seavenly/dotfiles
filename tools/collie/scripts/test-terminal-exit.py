@@ -17,7 +17,7 @@ from terminal_mouse_fixture import write_receiver
 
 FLOATING_PROOFS = {"floating", "floating-controls", "floating-move", "floating-geometry", "floating-navigation"}
 CAPTURE_PROOFS = FLOATING_PROOFS | {
-    "search", "wheel", "wheel-momentum", "cursor", "split", "split-wheel-momentum", "font", "palette", "panels", "profiles",
+    "search", "wheel", "wheel-momentum", "touch-latency", "cursor", "split", "split-wheel-momentum", "font", "palette", "panels", "profiles",
     "tab-scope", "leader", "shift-enter", "menu", "ime", "ui-scale", "workspace", "shared", "menu-overlays",
     "empty", "first-space",
 }

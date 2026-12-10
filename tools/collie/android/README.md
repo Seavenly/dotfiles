@@ -6,8 +6,10 @@ can show multiple panes. Hardware keyboards use the shared Collie shortcuts.
 On a narrow screen, swipe inward near the top of the Command terminal to
 open Sessions from the left or Details from the right. Android’s Back gesture
 is available along the rest of the edge. Swipe vertically in the terminal
-to read its scrollback. A vertical swipe also scrolls the read-only output in a
-pinned or split preview. Android Back returns through the current workspace.
+to read its scrollback. In Command, the text moves with your finger between
+rows and settles on a full row when you lift it. A vertical swipe also
+scrolls the read-only output in a pinned or split preview. Android Back
+returns through the current workspace.
 In folded Command, tap the current title to switch tasks or shells. Open
 Sessions for Today, Review, or Epic. Terminal actions holds **New terminal**
 and **Open task report**, and Details holds the connection and notifications.
@@ -154,11 +156,11 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.174 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.175 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`293fbd827dffa0c8bc366e163ddc88834625ce6db21d6ae30bc6aa350f47788f`.
+`bef4f5a357d7dfcc3d9e058b1e93d9b7b3c1e9c1b3791982abd5124c31aecad2`.
 To install manually, use Moshi Preview on port `18766` with path
-`/install-0.2.174.html`.
+`/install-0.2.175.html`.
 
 Android and desktop use the same Rune views, application state, design system,
 and Rex and HQ workflows. The Android adapter handles SSH over NetBird, secure
@@ -774,6 +776,12 @@ reduced median time from a drag update to terminal viewport publication
 from about 17 ms to 3.6 ms across three runs. The replay uses a disposable
 Rex shell and excludes Android display latency. Run it with
 `python3 scripts/test-terminal-exit.py /path/to/collie touch-latency`.
+
+Version 0.2.175 adds fractional-row drag scrolling to Command. The folded
+touch proof checks that the rendered grid moves even when Rex stays on the
+same row, and that it settles to row alignment on release. A separate test
+compares the entering row with the normal terminal grid, including colors
+and wide and combining characters.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
