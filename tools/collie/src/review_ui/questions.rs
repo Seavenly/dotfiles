@@ -182,7 +182,7 @@ pub(crate) fn android_back(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -
         && s.review.open
         && s.review.show_agent
         && s.compact_layout
-        && s.compact_review_pane == super::CompactPane::Agent
+        && s.active_compact_review_pane() == super::CompactPane::Agent
         && !crate::command_ui::workspace_overlay_open(s)
         && !super::drafts::open(s)
         && !super::files::open(s)

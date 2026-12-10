@@ -120,7 +120,7 @@ fn options_active(s: &State) -> bool {
 pub(crate) fn android_back(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     crate::system_back::is_back(event)
         && options_active(s)
-        && (!s.compact_layout || s.compact_review_pane == super::CompactPane::Detail)
+        && s.review_detail_visible()
         && s.compact_drawer.is_none()
         && !crate::command_ui::workspace_overlay_open(s)
         && !super::drafts::open(s)
@@ -144,8 +144,8 @@ pub(super) fn reveal_patch(s: &mut State, _tx: &mut Tx) -> bool {
     if s.show_review_diff(_tx) {
         return true;
     }
-    let revealed = s.compact_layout && s.compact_review_pane != super::CompactPane::Detail;
-    if revealed {
+    let revealed = !s.review_detail_visible();
+    if s.compact_layout {
         s.compact_review_pane = super::CompactPane::Detail;
     }
     revealed

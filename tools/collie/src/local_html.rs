@@ -331,8 +331,7 @@ fn close_tools(s: &mut State, tx: &mut Tx) {
 fn covered(s: &State) -> bool {
     let compact_overlay = s.compact_layout
         && (s.compact_drawer.is_some()
-            || (s.html.in_review()
-                && s.compact_review_pane != crate::review_ui::CompactPane::Detail)
+            || (s.html.in_review() && !s.review_detail_visible())
             || (s.today.open && !s.compact_today_terminal));
     #[cfg(target_os = "android")]
     let compact_overlay = compact_overlay || (s.android.editing && !s.html.showing_local());
@@ -638,7 +637,7 @@ pub(super) fn command_bookmark(s: &State) -> Option<reports::Bookmark> {
 }
 
 pub(super) fn review_bookmark(s: &State) -> Option<reports::Bookmark> {
-    if s.compact_layout && s.compact_review_pane != crate::review_ui::CompactPane::Detail {
+    if !s.review_detail_visible() {
         return None;
     }
     let report = s.html.review_binding()?;

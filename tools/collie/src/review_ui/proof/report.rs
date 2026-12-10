@@ -3000,6 +3000,37 @@ fn prove_report_browser_chain(
         "The phone patch header should restore its linked report without changing the agent"
     );
     screenshot(rt, &dir.join("report-return-from-phone-patch.png"))?;
+    tap(rt, "compact-review-agent")?;
+    crate::proof::android_back(rt);
+    ensure!(
+        rt.state.html.review_binding() == Some(report)
+            && crate::proof::focused(rt, "compact-review-detail"),
+        "Back from the agent should focus the visible Report tab"
+    );
+    tap(rt, "compact-review-agent")?;
+    let mut agents = Vec::new();
+    let mut launches = Vec::new();
+    let mut launch_receipt = None;
+    rt.update(|s, _| {
+        agents = std::mem::take(&mut s.attention.agents);
+        launches = std::mem::take(&mut s.attention.review_launches);
+        launch_receipt = s.review.launch_receipt.take();
+    });
+    // Render the missing companion before the next live HQ poll can replace the fixture snapshot.
+    rt.frame(1.0 / 60.0);
+    ensure!(
+        rt.find("compact-review-agent").is_none()
+            && rt.find("local-html-surface").is_some()
+            && rt.find("browser-uncovered").is_some(),
+        "The report should remain uncovered when its Agent tab disappears"
+    );
+    rt.update(|s, _| {
+        s.attention.agents = agents;
+        s.attention.review_launches = launches;
+        s.review.launch_receipt = launch_receipt;
+    });
+    step(rt);
+    tap(rt, "compact-review-detail")?;
     for (width, height) in [(1460.0, 870.0), (1050.0, 650.0)] {
         rt.set_viewport((width, height), 1.0);
         step(rt);

@@ -282,7 +282,7 @@ pub(super) fn visible_target(s: &State, surface: Surface) -> Option<&Target> {
         Surface::Review(kind)
             if s.review.open
                 && (!s.compact_layout
-                    || s.compact_review_pane
+                    || s.active_compact_review_pane()
                         == match kind {
                             ReviewTerminal::Agent => review_ui::CompactPane::Agent,
                             ReviewTerminal::Tuicr => review_ui::CompactPane::Detail,

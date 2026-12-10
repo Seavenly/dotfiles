@@ -1731,7 +1731,7 @@ impl State {
         };
         if !self.review.open
             || self.html.opening_report_or_document()
-            || (self.compact_layout && self.compact_review_pane != CompactPane::Detail)
+            || !self.review_detail_visible()
             || self.terminal_interaction_revision != *interaction
         {
             self.review.report_resume = None;
@@ -1833,22 +1833,25 @@ impl State {
     }
 
     pub(super) fn back_in_review(&mut self, tx: &mut Tx) -> bool {
-        if (!self.compact_layout || self.compact_review_pane == CompactPane::Detail)
-            && diff::dismiss_touch_code_selection(self, tx)
-        {
+        if self.review_detail_visible() && diff::dismiss_touch_code_selection(self, tx) {
             return true;
         }
         if self.close_visible_patch_search(tx) {
             return true;
         }
         if self.compact_layout
-            && self.compact_review_pane == CompactPane::Agent
+            && self.active_compact_review_pane() == CompactPane::Agent
             && self.review.selection.is_some()
         {
             if questions::dismiss(self, tx) {
                 return true;
             }
             self.compact_review_pane = CompactPane::Detail;
+            #[cfg(collie_webview)]
+            if self.html.in_review() {
+                tx.focus_when_shown("compact-review-detail", false);
+                return true;
+            }
             let focus = if matches!(self.review.detail, Detail::Diff(_)) {
                 self.review.patch_keyboard_target()
             } else {
@@ -1858,9 +1861,7 @@ impl State {
             return true;
         }
         #[cfg(collie_webview)]
-        if (!self.compact_layout || self.compact_review_pane == CompactPane::Detail)
-            && crate::local_html::back_to_patch_source(self, tx)
-        {
+        if self.review_detail_visible() && crate::local_html::back_to_patch_source(self, tx) {
             return true;
         }
         if self.review.today_origin.is_some() {
@@ -1871,7 +1872,7 @@ impl State {
             self.show_epic(tx);
             return true;
         }
-        if self.compact_layout && self.compact_review_pane != CompactPane::Queue {
+        if self.compact_layout && self.active_compact_review_pane() != CompactPane::Queue {
             self.compact_review_pane = CompactPane::Queue;
             queue::focus_filter_control(self, tx, false);
             return true;
@@ -1882,7 +1883,7 @@ impl State {
     fn close_visible_patch_search(&mut self, tx: &mut Tx) -> bool {
         if !self.review.finder.open
             || !matches!(self.review.detail, Detail::Diff(_))
-            || (self.compact_layout && self.compact_review_pane != CompactPane::Detail)
+            || !self.review_detail_visible()
         {
             return false;
         }
@@ -4281,6 +4282,30 @@ pub(crate) enum CompactPane {
     Agent,
 }
 
+impl CompactPane {
+    fn resolve(self, selected: bool, has_agent: bool) -> Self {
+        match self {
+            Self::Agent if !has_agent && !selected => Self::Queue,
+            Self::Agent if !has_agent => Self::Detail,
+            Self::Detail if !selected => Self::Queue,
+            pane => pane,
+        }
+    }
+}
+
+impl State {
+    pub(crate) fn active_compact_review_pane(&self) -> CompactPane {
+        let has_agent = self.compact_review_pane == CompactPane::Agent
+            && !self.displayed_review_companions().is_empty();
+        self.compact_review_pane
+            .resolve(self.review.selection.is_some(), has_agent)
+    }
+
+    pub(crate) fn review_detail_visible(&self) -> bool {
+        !self.compact_layout || self.active_compact_review_pane() == CompactPane::Detail
+    }
+}
+
 fn compact_agent_context(s: &State) -> Option<El> {
     let review = &s.review;
     review.selection.as_ref()?;
@@ -4349,12 +4374,7 @@ pub fn view(
     if touch_layout {
         let selected = s.review.selection.is_some();
         let has_agent = !s.displayed_review_companions().is_empty();
-        let active = match s.compact_review_pane {
-            CompactPane::Agent if !has_agent && !selected => CompactPane::Queue,
-            CompactPane::Agent if !has_agent => CompactPane::Detail,
-            CompactPane::Detail if !selected => CompactPane::Queue,
-            pane => pane,
-        };
+        let active = s.compact_review_pane.resolve(selected, has_agent);
         let detail_caption = match s.review.detail {
             #[cfg(collie_webview)]
             _ if s.html.in_review() => "Report",
