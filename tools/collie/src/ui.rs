@@ -1034,6 +1034,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     let key = if s.snapshot.frame.is_some() { "terminal" } else { "show-finder" };
                     tx.focus_when_shown(key, tx.focus_visible());
                 }
+                #[cfg(collie_webview)]
+                if compact
+                    && s.html.in_review()
+                    && s.review_detail_visible()
+                    && crate::review_ui::take_menu_focus_trigger(s).is_some()
+                {
+                    crate::local_html::focus_returned_report(s, tx);
+                }
                 tx.instant();
             }),
         )

@@ -3078,8 +3078,17 @@ fn prove_report_browser_chain(
         "Command-[ should swap the report into Review and preserve its Rex task"
     );
     let original = rt.window_viewport();
+    tap(rt, "review-tools")?;
+    ensure!(rt.find("review-tool-menu").is_some());
     rt.set_viewport((390.0, 800.0), 1.0);
+    wait(rt, |s| s.compact_layout && !s.review_report_covered())?;
     step(rt);
+    ensure!(
+        rt.find("review-tool-menu").is_none()
+            && rt.find("review-detail-heading").is_none()
+            && rt.find("local-html-surface").is_some(),
+        "A folded report should use the reading area and dismiss the wide Review menu"
+    );
     open_patch(rt)?;
     let agent = rt.state.review_agent_route().cloned();
     crate::proof::android_back(rt);

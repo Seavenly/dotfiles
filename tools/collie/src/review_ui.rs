@@ -3811,7 +3811,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, narrow_keyboard: 
     let key = r.selection_key();
     let displayed_companions = s.displayed_review_companions();
     #[cfg(collie_webview)]
-    if (r.report_only() || narrow_keyboard) && s.html.in_review() {
+    if (r.report_only() || touch_layout) && s.html.in_review() {
         return workspace::view(
             s,
             None,
