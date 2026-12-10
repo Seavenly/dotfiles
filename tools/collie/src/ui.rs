@@ -1824,7 +1824,7 @@ pub(crate) fn terminal_composer_field(
         })
         .on_submit(submit)
         .on_input_change(move |s: &mut State, _| {
-            crate::command_ui::CommandView::save_terminal_draft(s, review, &changed_target);
+            crate::terminal::composer::draft_changed(s, review, &changed_target);
         });
     col()
         .key(format!("{key}-viewport"))

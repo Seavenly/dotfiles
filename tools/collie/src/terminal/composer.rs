@@ -13,10 +13,12 @@ pub(crate) struct Submission {
     review: bool,
     target: Target,
     text: String,
+    draft_edited: bool,
     receipt: oneshot::Receiver<bool>,
 }
 
-pub(crate) const RETRY_HELP: &str = "Send unconfirmed. Draft kept. Check the terminal before retrying.";
+pub(crate) const RETRY_HELP: &str =
+    "Send unconfirmed. Draft kept. Check the terminal before retrying.";
 
 pub(crate) fn drafts_mut(s: &mut State, review: bool) -> &mut HashMap<Target, TextEdit> {
     if review {
@@ -30,6 +32,17 @@ pub(crate) fn sending(s: &State, review: bool, target: &Target) -> bool {
     s.compact_submissions
         .iter()
         .any(|send| send.review == review && &send.target == target)
+}
+
+pub(crate) fn draft_changed(s: &mut State, review: bool, target: &Target) {
+    if let Some(send) = s
+        .compact_submissions
+        .iter_mut()
+        .find(|send| send.review == review && &send.target == target)
+    {
+        send.draft_edited = true;
+    }
+    CommandView::save_terminal_draft(s, review, target);
 }
 
 pub(crate) fn submit(s: &mut State, review: bool, target: &Target, tx: &mut Tx) {
@@ -50,6 +63,7 @@ pub(crate) fn submit(s: &mut State, review: bool, target: &Target, tx: &mut Tx) 
             review,
             target: target.clone(),
             text,
+            draft_edited: false,
             receipt,
         });
         tx.wake_after(Duration::from_millis(100));
@@ -62,7 +76,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         match submission.receipt.try_recv() {
             Err(oneshot::error::TryRecvError::Empty) => s.compact_submissions.push(submission),
             Ok(true) => {
-                if let Some(draft) = drafts_mut(s, submission.review).get_mut(&submission.target)
+                if !submission.draft_edited
+                    && let Some(draft) =
+                        drafts_mut(s, submission.review).get_mut(&submission.target)
                     && draft.text == submission.text
                     && !draft.is_composing()
                 {
@@ -82,7 +98,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     _ => None,
                 };
                 if active == Some(&submission.target) {
-                    tx.announce(RETRY_HELP, rune::LiveRegion::Polite);
+                    let message = if submission.draft_edited {
+                        "Previous send unconfirmed. Check the terminal."
+                    } else {
+                        RETRY_HELP
+                    };
+                    tx.announce(message, rune::LiveRegion::Polite);
                 }
                 changed = true;
             }
@@ -125,6 +146,7 @@ mod tests {
                     review: false,
                     target: target.clone(),
                     text: "draft".into(),
+                    draft_edited: false,
                     receipt,
                 });
                 assert!(!poll(s, tx));
@@ -142,5 +164,60 @@ mod tests {
                 assert!(!sending(s, false, &target));
             });
         }
+    }
+
+    #[test]
+    fn a_delayed_receipt_keeps_a_draft_retyped_in_the_composer() {
+        let target = Target {
+            session: "session:fixture".into(),
+            block: "block:fixture".into(),
+        };
+        let mut state = crate::init();
+        state
+            .compact_drafts
+            .insert(target.clone(), TextEdit::new("again"));
+        let mut runtime = Runtime::new(
+            state,
+            |s, _| {
+                let (target, draft) = s.compact_drafts.iter().next().unwrap();
+                crate::ui::terminal_composer_field(
+                    "input",
+                    "Terminal input",
+                    "",
+                    draft,
+                    target,
+                    false,
+                    |_, _| {},
+                )
+            },
+            (390.0, 680.0),
+            Env::new(true, 1.0),
+        );
+        let (reply, receipt) = oneshot::channel();
+        runtime.update(|s, tx| {
+            s.compact_submissions.push(Submission {
+                review: false,
+                target: target.clone(),
+                text: "again".into(),
+                draft_edited: false,
+                receipt,
+            });
+            tx.focus_when_shown("input", true);
+        });
+        for replacement in ["edited", "again"] {
+            runtime.update(|s, _| {
+                let draft = s.compact_drafts.get_mut(&target).unwrap();
+                draft.set_selection(0, draft.text.len());
+            });
+            runtime.frame(0.0);
+            runtime.paste(replacement);
+            runtime.frame(0.0);
+            assert_eq!(runtime.state.compact_drafts[&target].text, replacement);
+        }
+        reply.send(true).unwrap();
+        runtime.update(|s, tx| {
+            assert!(poll(s, tx));
+            assert_eq!(s.compact_drafts[&target].text, "again");
+        });
     }
 }
