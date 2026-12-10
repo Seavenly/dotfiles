@@ -8962,7 +8962,7 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
     let viewport = rt.window_viewport();
     let previous_grid = rt.state.terminal_size;
     rt.set_viewport((320.0, 680.0), 1.0);
-    rt.set_keyboard_inset(500.0);
+    rt.set_keyboard_inset(560.0);
     for _ in 0..4 {
         step(rt);
     }
@@ -8973,6 +8973,8 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
         "An obscured pane should keep its previous grid: {previous_grid:?} became {:?}",
         rt.state.terminal_size
     );
+    rt.set_keyboard_inset(500.0);
+    step(rt);
     visible_controls(rt, &["rename-value", "rename-default", "rename-cancel", "rename-save"])?;
     let ([x, y, width, height], _) = rt.presented("rename-dialog").context("Phone rename dialog")?;
     ensure!(
