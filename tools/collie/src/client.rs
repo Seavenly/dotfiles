@@ -1841,6 +1841,8 @@ fn poll_bundle_tunnel(s: &mut State, tx: &mut Tx) -> bool {
 fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> bool {
     if s.snapshot.connection_epoch != snapshot.connection_epoch {
         // The worker starts a new selection sequence on each connection.
+        #[cfg(collie_webview)]
+        s.rebase_report_selection(&snapshot);
         s.selection_request = snapshot.selection_ack;
         s.reset_review_routes();
         command_ui::sidebar::reset_menu(s);

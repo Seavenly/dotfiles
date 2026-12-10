@@ -388,7 +388,7 @@ pub struct ReviewState {
     #[cfg(collie_webview)]
     draft_report_id: Option<String>,
     #[cfg(collie_webview)]
-    report_selection_request: u64,
+    report_selection_request: Option<u64>,
     #[cfg(collie_webview)]
     report_patch_position: Option<reading_position::ReportPatchPosition>,
     #[cfg(collie_webview)]
@@ -524,7 +524,7 @@ impl Default for ReviewState {
             #[cfg(collie_webview)]
             draft_report_id: None,
             #[cfg(collie_webview)]
-            report_selection_request: 0,
+            report_selection_request: None,
             #[cfg(collie_webview)]
             report_patch_position: None,
             #[cfg(collie_webview)]
@@ -1804,7 +1804,7 @@ impl State {
                 self.html.set_patch_return(return_to);
                 self.review.report_origin = Some(binding);
                 self.review.report_files = Some(group);
-                self.review.report_selection_request = self.selection_request;
+                self.review.report_selection_request = Some(self.selection_request);
             }
         }
         self.request_review();
@@ -2085,7 +2085,7 @@ impl State {
                 id: saved.id.clone(),
             });
             self.review.report_files = Some(group);
-            self.review.report_selection_request = self.selection_request;
+            self.review.report_selection_request = Some(self.selection_request);
             if matches!(self.review.detail, Detail::Diff(_)) {
                 bookmark.position.clone().restore(&mut self.review, tx);
             }
@@ -2241,7 +2241,7 @@ impl State {
         }
         #[cfg(collie_webview)]
         {
-            self.review.report_selection_request = self.selection_request;
+            self.review.report_selection_request = Some(self.selection_request);
         }
     }
 
@@ -2249,7 +2249,16 @@ impl State {
     pub(crate) fn retains_parked_report(&self, report: &crate::reports::Binding) -> bool {
         self.review.open
             && self.review.report_origin.as_ref() == Some(report)
-            && self.review.report_selection_request == self.selection_request
+            && self.review.report_selection_request == Some(self.selection_request)
+    }
+
+    #[cfg(collie_webview)]
+    pub(super) fn rebase_report_selection(&mut self, next: &collie::worker::Snapshot) {
+        self.review.report_selection_request = self.review.report_origin.as_ref()
+            .filter(|binding| {
+                self.retains_parked_report(binding) && self.snapshot.selected == next.selected
+            })
+            .map(|_| next.selection_ack);
     }
 
     #[cfg(collie_webview)]
@@ -2371,7 +2380,7 @@ impl State {
             None => Selection::Report(report.id.clone()),
         });
         self.review.report_origin = Some(report.clone());
-        self.review.report_selection_request = self.selection_request;
+        self.review.report_selection_request = Some(self.selection_request);
         self.review.show_report_queue = false;
         if let Some(owner) = owner {
             self.select_review_conversation(owner);
