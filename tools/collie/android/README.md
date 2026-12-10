@@ -128,9 +128,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.167 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.168 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`584fba16d3a2830fece7dbb0a766683e0eebcbc61c530b32084727fa2bbf29f0`.
+`05ea2df1c8421257562488bf74f50c0fcd5ae859dbdb977d3c2b054cae653a26`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -707,6 +707,12 @@ Cancel and Comment, leaving the excerpt visible. The linked agent's
 composer fits on the same fold. Starting Find or another report action
 keeps the report active if its linked agent returns during recovery.
 
+Version 0.2.168 uses the active pane's width to fit terminal controls
+beside a hinge. Terminal actions holds Resize and pane controls when
+space is tight, leaving Report and New terminal accessible in Today.
+An unconfirmed send keeps its retry state and a line of terminal
+output visible together above the folded keyboard.
+
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
 without an emulator.
@@ -732,7 +738,9 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
    and a report, check that New terminal is still reachable. Open
    Terminal actions to restore a minimized pane.
    Repeat the fold with a draft open in Today's terminal. Confirm you can
-   still type, toggle Keys, and read a line of terminal output.
+   still type, toggle Keys, and read a line of terminal output. When another
+   Rex client owns the terminal size, check that Report and New terminal
+   stay reachable and Terminal actions offers Resize.
 3. Open a published HQ report from a cold start, select text to make a draft
    comment, and tap a link to a focused diff. Check that Review shows the
    linked file and hunk, then use Android Back to return to the report.
@@ -753,6 +761,8 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
    ready-wait alert and verify that it opens its task. Briefly disconnect
    NetBird with Review's Agent pane open. Edit the draft while waiting,
    reconnect, and confirm the same linked terminal can send it.
+   If a send is unconfirmed, check that the folded composer leaves a line
+   of terminal output visible so you can check for delivery before retrying.
    To exercise Activity teardown, enable Android's **Don't keep activities**
    developer option, leave Collie in Recents, and trigger a ready wait. Verify
    that the alert arrives, then restore the developer option.
