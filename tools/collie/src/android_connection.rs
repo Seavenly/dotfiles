@@ -5,7 +5,7 @@ use crate::{
     android_ssh::{HqForward, Identity, SshProfile, private_directory, verify_connection},
     notifications::system::BackgroundConnection,
     theme,
-    ui::{button, color, font, primary_button},
+    ui::{button, color, divider, font, primary_button},
 };
 use anyhow::{Context, Result, ensure};
 use rune::{Align, El, ScrollSpec, TextEdit, Tx, Waker, col, row, text, text_input};
@@ -202,6 +202,10 @@ fn start(
 }
 
 impl ConnectionView {
+    pub(crate) fn rex_profile(&self) -> Option<&SshProfile> {
+        self.profile.as_ref().map(|profile| &profile.rex)
+    }
+
     fn load_form(&mut self, profile: &ServerProfile) {
         self.host = TextEdit::new(&profile.rex.host);
         self.port = TextEdit::new(profile.rex.port.to_string());
@@ -478,7 +482,8 @@ pub(crate) fn view(s: &State) -> El {
                     }
                 },
             )
-            .h(44.0),
+            .h(44.0)
+            .press_on_return(),
         )
         .child(
             primary_button(
@@ -507,20 +512,48 @@ pub(crate) fn view(s: &State) -> El {
                     },
                 )
                 .h(44.0)
+                .press_on_return()
             }),
-        )
-        .child(note(&s.android.notice).key("android-connection-notice"));
+        );
 
     col()
         .key("android-connection")
         .w_full()
         .h_full()
-        .px(16.0)
-        .py(16.0)
-        .items_center()
         .fill(color(theme::CANVAS))
-        .scroll(ScrollSpec::default())
-        .child(form)
+        .child(
+            col()
+                .key("android-connection-fields")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .padding(16.0)
+                .items_center()
+                .scroll(ScrollSpec::default())
+                .child(form),
+        )
+        .children((!s.android.notice.is_empty()).then(|| {
+            col()
+                .w_full()
+                .fill(color(theme::PANEL))
+                .items_center()
+                .child(divider())
+                .child(
+                    col()
+                        .key("android-connection-notice")
+                        .w_full()
+                        .max_w(532.0)
+                        .max_h(60.0)
+                        .px(16.0)
+                        .py(8.0)
+                        .scroll(ScrollSpec::default())
+                        .child(
+                            note(&s.android.notice)
+                                .role("status")
+                                .live_region(rune::LiveRegion::Polite),
+                        ),
+                )
+        }))
 }
 
 fn field(

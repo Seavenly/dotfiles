@@ -138,6 +138,15 @@ fn fields(s: &State) -> Vec<(&'static str, String)> {
         } else if let Some(socket) = &bundle.socket {
             fields.push(("Rex socket", socket.clone()));
         }
+    } else {
+        #[cfg(all(target_os = "android", feature = "android-client"))]
+        if let Some(profile) = s.android.rex_profile() {
+            fields.push((
+                "SSH destination",
+                format!("{}@{} · port {}", profile.user, profile.host, profile.port),
+            ));
+            fields.push(("Host Rex socket", profile.socket.clone()));
+        }
     }
     if !s.demo {
         let hq = if let Some(error) = &s.hq_error {
