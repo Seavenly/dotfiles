@@ -475,9 +475,21 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "The linked file path should have room to read and tap above the keyboard: {linked:?}"
         );
         if width < 300.0 {
+            let filename = rt
+                .elements()
+                .into_iter()
+                .find(|item| item.key.as_deref() == Some("diff-summary-filename"))
+                .context("Missing compact filename")?;
+            let text_width = rune::text::measure(
+                "removed.txt",
+                &[],
+                crate::ui::font(12.0, 400.0).mono(),
+                None,
+            ).0;
             ensure!(
-                rt.elements().iter().any(|item| item.text.as_deref() == Some("removed.txt")),
-                "The narrow patch should show the complete current filename"
+                filename.text.as_deref() == Some("removed.txt") && filename.visible[2] >= text_width - 0.5,
+                "The narrow patch should show the complete filename in {:.1}pt with {:.1}pt available",
+                text_width, filename.visible[2]
             );
         }
         let patch_file = rt.state.review.file;

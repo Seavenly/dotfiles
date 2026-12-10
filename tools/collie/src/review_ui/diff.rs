@@ -1106,8 +1106,8 @@ fn file_progress(s: &State, diff: &Diff, touch: bool) -> Option<El> {
             next("")
                 .h(44.0)
                 .min_w(44.0)
-                .px(6.0)
-                .gap(5.0)
+                .px(if compact { 4.0 } else { 6.0 })
+                .gap(if compact { 3.0 } else { 5.0 })
                 .label(format!("Next unviewed file, {viewed} of {count} viewed"))
                 .child(caption().a11y_hidden())
                 .child(label("›").a11y_hidden()),
@@ -1255,7 +1255,11 @@ fn path_caption(file: &FileDiff, basename_only: bool) -> El {
     };
     text(name.as_ref())
         .color(color(theme::TEXT))
-        .font(crate::ui::mono())
+        .font(if basename_only {
+            font(12.0, 400.0).mono()
+        } else {
+            crate::ui::mono()
+        })
         .spans(
             (offset > 0)
                 .then(|| Span::new(0, offset).color(color(theme::MUTED)))
@@ -1998,7 +2002,7 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool) -> El {
                     .gap(5.0)
                     .justify_start()
                     .items_center()
-                    .child(caption.a11y_hidden())
+                    .child(caption.key("diff-summary-filename").a11y_hidden())
                     .child(label("▾").a11y_hidden())
                 } else {
                     caption.key("diff-current-path")
