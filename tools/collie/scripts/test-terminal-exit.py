@@ -17,7 +17,7 @@ from terminal_mouse_fixture import write_receiver
 
 FLOATING_PROOFS = {"floating", "floating-controls", "floating-move", "floating-geometry", "floating-navigation"}
 CAPTURE_PROOFS = FLOATING_PROOFS | {
-    "search", "wheel", "wheel-momentum", "touch-latency", "cursor", "split", "split-wheel-momentum", "font", "palette", "panels", "profiles",
+    "search", "wheel", "wheel-momentum", "touch-latency", "touch-history-flick", "cursor", "split", "split-wheel-momentum", "font", "palette", "panels", "profiles",
     "tab-scope", "leader", "shift-enter", "menu", "ime", "ui-scale", "workspace", "shared", "menu-overlays",
     "empty", "first-space",
 }
@@ -269,22 +269,26 @@ with open(trace, "ab", buffering=0) as output:
                     [sys.executable, str(program), str(trace), "TERMINAL_INPUT_READY"]))
                 env.update(COLLIE_TERMINAL_INPUT_PROOF=mode, COLLIE_MOUSE_TRACE=str(trace),
                            COLLIE_MOUSE_OTHER=other, COLLIE_MOUSE_ACTIVE=active)
-            elif mode in ("touch-mouse", "touch-flick"):
+            elif mode in ("touch-mouse", "touch-flick", "touch-flick-reverse"):
                 receiver = r"""
 import os
 import re
 import select
+import sys
 import tty
 tty.setraw(0)
 os.write(1, b"\x1b[?1049h\x1b[?1000h\x1b[?1006hTERMINAL_INPUT_READY")
 data = os.read(0, 4096)
 while select.select([0], [], [], 0.15)[0]:
     data += os.read(0, 4096)
-count = len(re.findall(rb"\x1b\[<(?:64|65);\d+;\d+M", data))
+directions = re.findall(rb"\x1b\[<(64|65);\d+;\d+M", data)
+expected = sys.argv[1].encode()
+count = len(directions) if all(direction == expected for direction in directions) else 0
 os.write(1, f"\r\nTOUCH_WHEEL_EVENTS:{count}\r\n".encode())
 os.read(0, 4096)
 """
-                terminal("Touch wheel fixture", shlex.join([sys.executable, "-c", receiver]))
+                direction = "65" if mode == "touch-flick-reverse" else "64"
+                terminal("Touch wheel fixture", shlex.join([sys.executable, "-c", receiver, direction]))
                 env["COLLIE_TERMINAL_INPUT_PROOF"] = mode
             elif mode == "file-upload":
                 picked = root / "Fold recording.mp4"
@@ -297,7 +301,7 @@ os.read(0, 4096)
                 ]))
                 env.update(COLLIE_TERMINAL_INPUT_PROOF=mode, COLLIE_UPLOAD_FIXTURE=str(picked),
                            COLLIE_UPLOAD_RECEIPT=str(receipt))
-            elif mode in ("wheel", "wheel-momentum", "touch-latency", "focus", "shared", "full-screen", "mouse-tracking", "copy", "render-cost", "paced-echo", "pan", "search", "cursor", "font", "palette", "menu-overlays"):
+            elif mode in ("wheel", "wheel-momentum", "touch-latency", "touch-history-flick", "focus", "shared", "full-screen", "mouse-tracking", "copy", "render-cost", "paced-echo", "pan", "search", "cursor", "font", "palette", "menu-overlays"):
                 if mode in ("full-screen", "mouse-tracking"):
                     flags = "\\033[?1000h\\033[?1006h" if mode == "mouse-tracking" else "\\033[?1007h"
                     terminal("Input fixture", f'stty raw -echo; printf "\\033[?1049h{flags}TERMINAL_INPUT_READY"; '

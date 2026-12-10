@@ -4,6 +4,9 @@ use std::time::Duration;
 
 use super::{CellSize, State, TerminalVisit, ViewportChange, cell_height, viewport_command};
 
+#[cfg(all(target_os = "android", collie_webview))]
+mod android;
+
 pub(crate) struct TouchScroll {
     pub(super) offset: Live<[f32; 2]>,
     drag: Option<DragPosition>,
@@ -80,6 +83,7 @@ struct Motion {
     visit: TerminalVisit,
     sample_at: f64,
     sample_y: f32,
+    latest_y: f32,
     last_move: f64,
     velocity: f32,
     point: (f32, f32),
@@ -90,6 +94,7 @@ impl Motion {
     fn sample(&mut self, clock: f64, dy: f32, point: (f32, f32)) {
         self.last_move = clock;
         self.point = point;
+        self.latest_y = dy;
         let elapsed = clock - self.sample_at;
         if elapsed < 0.006 {
             return;
@@ -108,8 +113,20 @@ impl Motion {
         self.sample_y = dy;
     }
 
-    fn release(&mut self, clock: f64) -> bool {
-        if clock - self.last_move > 0.09 || self.velocity.abs() < 200.0 {
+    fn release(&mut self, clock: f64, native_velocity: Option<f32>) -> bool {
+        if let Some(velocity) = native_velocity {
+            self.velocity = velocity.clamp(-2400.0, 2400.0);
+        } else {
+            if clock - self.last_move > 0.09 {
+                return false;
+            }
+            if self.last_move == clock && self.latest_y != self.sample_y {
+                // Several drag events can be handled on one frame clock tick.
+                let unsampled = self.latest_y - self.sample_y;
+                self.velocity = (unsampled / (2.0 * FRAME.as_secs_f32())).clamp(-2400.0, 2400.0);
+            }
+        }
+        if self.velocity.abs() < 200.0 {
             return false;
         }
         self.coast = Some((clock, clock));
@@ -157,6 +174,7 @@ pub(super) fn drag(
                 visit: visit.clone(),
                 sample_at: clock,
                 sample_y: 0.0,
+                latest_y: 0.0,
                 last_move: clock,
                 velocity: 0.0,
                 point: (event.x, event.y),
@@ -173,11 +191,19 @@ pub(super) fn drag(
             }
         }
         Phase::Up => {
+            #[cfg(all(target_os = "android", collie_webview))]
+            let native_velocity = if event.cancelled() {
+                None
+            } else {
+                android::take_velocity(event, tx.scale())
+            };
+            #[cfg(not(all(target_os = "android", collie_webview)))]
+            let native_velocity = None;
             let coast = !event.cancelled()
                 && s.touch_scroll
                     .motion
                     .as_mut()
-                    .is_some_and(|motion| motion.release(clock));
+                    .is_some_and(|motion| motion.release(clock, native_velocity));
             if coast {
                 tx.wake_after(FRAME);
             } else {
@@ -328,6 +354,7 @@ mod tests {
             },
             sample_at: 0.0,
             sample_y: 0.0,
+            latest_y: 0.0,
             last_move: 0.0,
             velocity: 0.0,
             point: (0.0, 0.0),
@@ -335,8 +362,8 @@ mod tests {
         };
         motion.sample(0.02, 35.0, (0.0, 35.0));
         motion.sample(0.04, 75.0, (0.0, 75.0));
-        assert!(!motion.release(0.2));
-        assert!(motion.release(0.05));
+        assert!(!motion.release(0.2, None));
+        assert!(motion.release(0.05, None));
         let first = motion.advance(0.066).unwrap();
         let second = motion.advance(0.082).unwrap();
         assert!(first > second && second > 0.0);

@@ -393,7 +393,10 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         || std::env::var_os("COLLIE_FOLDED_COMPOSER_RECEIPTS_PROOF").is_some()
         || matches!(
             std::env::var("COLLIE_TERMINAL_INPUT_PROOF").as_deref(),
-            Ok("pan" | "touch-latency" | "touch-mouse" | "touch-flick" | "file-upload")
+            Ok(
+                "pan" | "touch-latency" | "touch-mouse" | "touch-flick"
+                    | "touch-flick-reverse" | "touch-history-flick" | "file-upload"
+            )
         );
     setup(&mut state, Arc::new(|| {}));
     PROOF_VIEW_BUILDS.set(std::env::var_os("COLLIE_TEST_PREVIEW_RESIZE").map(|_| 0));
@@ -13809,6 +13812,50 @@ fn measure_touch_scroll(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn prove_history_flick(rt: &mut Runtime<State>) -> Result<()> {
+    use rune::TouchPhase::{Ended, Moved, Started};
+
+    rt.set_viewport((412.0, 800.0), 1.0);
+    let position = |s: &State| s.snapshot.frame.as_ref()?.scrollback.map(|history| history.top);
+    let history_end = |s: &State| s.snapshot.frame.as_ref()?.scrollback.map(|history| history.end());
+    wait(rt, |s| history_end(s).is_some_and(|end| end > 60))?;
+    let line = crate::terminal::cell_height(&rt.state);
+    let (x, y) = (160.0, 300.0);
+    let mut missed = Vec::new();
+    for (index, direction) in [1.0_f32, -1.0].into_iter().enumerate() {
+        let middle = history_end(&rt.state).context("Terminal history")? / 2;
+        rt.update(|s, _| {
+            let target = s.snapshot.selected.clone().expect("Selected history fixture");
+            s.send(crate::worker::Command::TerminalViewport {
+                target,
+                connection: s.snapshot.connection_epoch,
+                selection: s.snapshot.selection_ack,
+                change: crate::worker::ViewportChange::Row(middle),
+            });
+        });
+        wait(rt, |s| position(s) == Some(middle))?;
+        let at = 10.0 * index as f64;
+        let travel = line * 6.0 * direction;
+        rt.touch(1, Started, x, y, at);
+        for sample in 1..=3 {
+            rt.touch(1, Moved, x, y + travel * sample as f32 / 3.0, at + f64::from(sample) * 0.014);
+        }
+        rt.touch(1, Ended, x, y + travel, at + 0.045);
+        for _ in 0..54 {
+            step(rt);
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        let top = position(&rt.state).context("Terminal history after flick")?;
+        let scrolled = (middle as isize - top as isize) as f32 * direction;
+        if scrolled <= 6.0 {
+            missed.push(format!("finger {direction:+}: {scrolled} rows"));
+        }
+    }
+    ensure!(missed.is_empty(), "Batched flicks should coast past six dragged rows: {}", missed.join(", "));
+    println!("PASS batched folded history flicks coast in both directions");
+    Ok(())
+}
+
 fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     if mode == "wheel-momentum" {
         return prove_terminal_momentum(rt, dir);
@@ -13824,33 +13871,36 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
         return prove_terminal_pointer(rt);
     }
     wait(rt, prompt)?;
-    if matches!(mode, "touch-mouse" | "touch-flick") {
+    if matches!(mode, "touch-mouse" | "touch-flick" | "touch-flick-reverse") {
         rt.set_viewport((412.0, 800.0), 1.0);
         step(rt);
         let y = 230.0;
-        let dragged = 6.3 * crate::terminal::cell_height(&rt.state);
+        let direction = if mode == "touch-flick-reverse" { -1.0 } else { 1.0 };
+        let dragged = direction * 6.3 * crate::terminal::cell_height(&rt.state);
         rt.touch(1, rune::TouchPhase::Started, 160.0, y, 0.0);
-        if mode == "touch-flick" {
+        if mode != "touch-mouse" {
             for sample in 1..=3 {
                 rt.touch(1, rune::TouchPhase::Moved, 160.0,
                     y + dragged * sample as f32 / 3.0, f64::from(sample) * 0.02);
-                step(rt);
             }
             rt.touch(1, rune::TouchPhase::Ended, 160.0, y + dragged, 0.07);
         } else {
             rt.touch(1, rune::TouchPhase::Moved, 160.0, y + dragged, 0.02);
-            rt.touch(1, rune::TouchPhase::Ended, 160.0, y + dragged, 0.04);
+            for _ in 0..8 {
+                step(rt);
+            }
+            rt.touch(1, rune::TouchPhase::Ended, 160.0, y + dragged, 0.16);
         }
         wait(rt, |s| s.snapshot.frame.as_ref().is_some_and(|frame| {
             frame.contents().contains("TOUCH_WHEEL_EVENTS:")
         }))?;
         let frame = rt.state.snapshot.frame.as_ref().context("Rex mouse fixture")?;
-        if mode == "touch-flick" {
+        if mode != "touch-mouse" {
             let count: usize = frame.contents().lines()
                 .find_map(|line| line.trim().strip_prefix("TOUCH_WHEEL_EVENTS:"))
                 .context("Number of flick steps")?.parse()?;
             ensure!(count > 6, "A flick should keep scrolling after release, received {count} steps");
-            println!("PASS a folded touch flick keeps scrolling after release");
+            println!("PASS folded full-screen flick moves in direction {direction:+} after release");
             return Ok(());
         }
         ensure!(frame.contents().contains("TOUCH_WHEEL_EVENTS:6"),
@@ -13878,6 +13928,9 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
         wait(rt, |_| receipt.exists())?;
         println!("PASS folded Command attaches a video and pastes its path without submitting");
         return Ok(());
+    }
+    if mode == "touch-history-flick" {
+        return prove_history_flick(rt);
     }
     if mode == "touch-latency" {
         return measure_touch_scroll(rt, dir);

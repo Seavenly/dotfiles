@@ -21,6 +21,7 @@ class CollieActivity : RuneActivity() {
     private lateinit var alerts: CollieAlerts
     private val updates by lazy { CollieUpdates(this) }
     private val draftEditor by lazy { CollieDraftEditor(this, ::onCollieDraftEvent) }
+    private val scrollGesture = CollieScrollGesture(::onCollieScrollRelease)
     private var systemBackCallback: Any? = null
 
     override fun nativeLibraryName(): String = "collie"
@@ -30,6 +31,10 @@ class CollieActivity : RuneActivity() {
         alerts = CollieAlerts(this, ::onCollieAlertEvent)
         setPrivateDirectory(noBackupFilesDir.absolutePath)
         super.onCreate(savedInstanceState)
+        runeView.setOnTouchListener { _, event ->
+            scrollGesture.observe(event)
+            false
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             // Register after Rune's default callback so Back reaches its synchronous
             // dispatch with Collie’s navigation context set.
@@ -106,16 +111,20 @@ class CollieActivity : RuneActivity() {
     }
 
     override fun onPause() {
+        scrollGesture.reset()
         alerts.pause()
         updates.pause()
         super.onPause()
     }
 
     fun dispatchCollieDraft(raw: String) {
-        runOnUiThread { if (!isDestroyed && !isFinishing) draftEditor.dispatch(raw) }
+        // Opening a window can synchronously send focus changes back to Rune.
+        runeView.post { if (!isDestroyed && !isFinishing) draftEditor.dispatch(raw) }
     }
 
     private external fun onCollieDraftEvent(raw: String)
+    private external fun onCollieScrollRelease(startX: Float, startY: Float,
+        endX: Float, endY: Float, velocityY: Float)
 
     fun checkCollieUpdates(origin: String) {
         runOnUiThread { if (!isDestroyed && !isFinishing) updates.check(origin) }

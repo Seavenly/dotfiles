@@ -163,11 +163,11 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.179 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.180 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`8dd7389acdb4fc8560ef0c0dd7003fbc2a6ed91abc74aa5d08e33374c503a536`.
+`b198c5b9c6728fc90372c6fbf788a2127a695e9ed0cbfd39dd247ef516fd3d3f`.
 To install manually, use Moshi Preview on port `18766` with path
-`/install-0.2.179.html`.
+`/install-0.2.180.html`.
 
 Android and desktop use the same Rune views, application state, design system,
 and Rex and HQ workflows. The Android adapter handles SSH over NetBird, secure
@@ -814,6 +814,11 @@ returns to the foreground. A disposable Rex fixture verifies scroll steps
 after finger release and checks that a background window leaves the shared
 grid alone. Android’s expanded editor now uses the platform’s multiline
 text field and saves changes back to the same terminal draft.
+
+Version 0.2.180 uses Android's touch samples for flick velocity. The folded
+Rex proof checks that a burst of touch events delivered together continues
+past the last dragged row in both directions. The expanded draft dialog
+opens after Rune finishes processing its tap.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
