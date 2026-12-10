@@ -670,8 +670,8 @@ fn tall_terminal_toolbar(s: &State, short_landscape: bool, touch: bool, height: 
                 && s.compact_terminal_keys == TerminalKeys::Closed))
 }
 
-fn tight_command(s: &State, short_landscape: bool, height: f32) -> bool {
-    short_landscape && height < TIGHT_TERMINAL_HEIGHT && !s.today.open
+fn tight_terminal(short_landscape: bool, height: f32) -> bool {
+    short_landscape && height < TIGHT_TERMINAL_HEIGHT
 }
 
 fn work_column(
@@ -772,7 +772,7 @@ fn work_column(
         crate::terminal::view(
             s,
             short_landscape,
-            tight_command(s, short_landscape, height),
+            tight_terminal(short_landscape, height),
         ),
     );
     center
@@ -912,7 +912,7 @@ fn terminal_workspace(
                                     false,
                                     target,
                                     short_landscape,
-                                    tight_command(s, short_landscape, height),
+                                    tight_terminal(short_landscape, height),
                                 )
                             }),
                     ),
@@ -1488,13 +1488,16 @@ fn app(
     if s.today.open {
         let model = crate::command_ui::Catalog::new(s);
         let session = selected_terminal(s).map(|(session, _)| session);
+        // Use the header for pane tabs when a vertical rail would squeeze the
+        // composer against the keyboard.
+        let panes_in_header = short_landscape && width < 280.0;
         return col()
             .key("root")
             .instant_changes()
             .w_full()
             .h_full()
             .fill(color(theme::CANVAS))
-            .child(header)
+            .children((!panes_in_header).then_some(header))
             .child(inset_workspace(
                 crate::today_ui::view(
                     s,
@@ -1509,7 +1512,7 @@ fn app(
                     ),
                     touch_layout,
                     touch_controls,
-                    short_landscape,
+                    short_landscape && !panes_in_header,
                     (width, height),
                 ),
                 workspace_inset,
@@ -2022,6 +2025,8 @@ pub(crate) fn compact_composer(
     };
     let input = terminal_composer_row("compact-composer")
         .h(if tight { 46.0 } else { 50.0 })
+        .px(if tight { 4.0 } else { 6.0 })
+        .gap(if tight { 4.0 } else { 6.0 })
         .child(entry)
         .child(
             button("compact-terminal-keys", "Keys", |s, _| {

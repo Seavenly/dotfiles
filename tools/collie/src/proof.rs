@@ -2493,6 +2493,39 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         focused(rt, "today-brief"),
         "Refolding left Today Brief unfocused"
     );
+    laptop_scale(rt, true);
+    rt.set_viewport((390.0, 760.0), 1.0);
+    step(rt);
+    tap(rt, "compact-today-terminal")?;
+    tap(rt, "compact-terminal-input")?;
+    rt.ime(rune::Ime::Commit("Keep this Today draft".into()));
+    step(rt);
+    rt.set_viewport((256.0, 360.0), 1.0);
+    rt.set_keyboard_inset(180.0);
+    capture(rt, &dir.join("today-folded-125-keyboard.png"))?;
+    let input = rt.presented("compact-terminal-input-viewport").context("Today input")?.0;
+    let output = rt.presented("terminal-viewport").context("Today output")?.0;
+    ensure!(
+        input[2] >= 72.0 && (input[0] + input[2]) * rt.zoom() <= 256.5
+            && (input[1] + input[3]) * rt.zoom() <= 180.5
+            && output[3] >= crate::terminal::CELL_H,
+        "Today needs room for the draft and one terminal line at 125%: {input:?}, {output:?}"
+    );
+    visible_controls(rt, &[
+        "compact-today-brief",
+        "compact-today-triage",
+        "compact-today-terminal",
+        "compact-terminal-keys",
+        "compact-terminal-send",
+    ])?;
+    ensure!(
+        focused(rt, "compact-terminal-input")
+            && active_composer_text(&rt.state) == "Keep this Today draft",
+        "The smallest folded Today layout should keep the focused draft"
+    );
+    rt.set_keyboard_inset(0.0);
+    laptop_scale(rt, false);
+    rt.set_viewport((390.0, 800.0), 1.0);
     rt.update(|s, _| {
         s.today.open = false;
         s.review.open = true;
