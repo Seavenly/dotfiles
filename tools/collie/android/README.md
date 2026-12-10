@@ -128,9 +128,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.165 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.166 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`51b9e43663a1d0b0a60feebebf2578d0943fb18dbf5f72621afbc4f64a5792aa`.
+`ca219ef72dda46182aa4ea8826b85a25d9f30bd3ef93cdbd77330b01cec467be`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -694,6 +694,10 @@ Version 0.2.165 gives compact Review reports the full reading pane.
 Folding dismisses the wide Review tools menu and restores focus to
 the report. Diff and Agent remain available from the report view.
 
+Version 0.2.166 keeps the Today terminal's input and output visible at
+125% on a narrow fold with the keyboard open. Brief, Triage, and
+Terminal sit above the composer until there is room for the full layout.
+
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
 without an emulator.
@@ -718,6 +722,8 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
    keeps the terminal composer above the keyboard. With a pending request
    and a report, check that New terminal is still reachable. Open
    Terminal actions to restore a minimized pane.
+   Repeat the fold with a draft open in Today's terminal. Confirm you can
+   still type, toggle Keys, and read a line of terminal output.
 3. Open a published HQ report from a cold start, select text to make a draft
    comment, and tap a link to a focused diff. Check that Review shows the
    linked file and hunk, then use Android Back to return to the report.
