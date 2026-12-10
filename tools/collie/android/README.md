@@ -128,9 +128,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.168 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.169 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`05ea2df1c8421257562488bf74f50c0fcd5ae859dbdb977d3c2b054cae653a26`.
+`553a12632fc7cf8670595d1c3b0f76fb1b7d103c92e708eec3e424bc77d2ffbf`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -713,6 +713,14 @@ space is tight, leaving Report and New terminal accessible in Today.
 An unconfirmed send keeps its retry state and a line of terminal
 output visible together above the folded keyboard.
 
+Version 0.2.169 keeps selected code across a fold and shows the save
+confirmation beside the pane tabs. At 125%, the folded patch and report
+editors keep the note field, Save, and Paste to agent reachable. The Review
+fixture prepares a question in its exact linked terminal and waits for
+Send. The report fixture saves a local note on the original page for each
+provider. On the narrowest Command fold, New terminal moves to Terminal
+actions and Notifications moves to Details.
+
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
 without an emulator.
@@ -737,6 +745,8 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
    keeps the terminal composer above the keyboard. With a pending request
    and a report, check that New terminal is still reachable. Open
    Terminal actions to restore a minimized pane.
+   On the narrowest fold, check that New terminal is in Terminal actions
+   and Notifications is in Details.
    Repeat the fold with a draft open in Today's terminal. Confirm you can
    still type, toggle Keys, and read a line of terminal output. When another
    Rex client owns the terminal size, check that Report and New terminal
@@ -747,7 +757,10 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
    While viewing an appendix from a local patch in Review, restart Collie.
    Check that the same appendix reopens and Back returns to the scoped patch.
    With the keyboard open on the folded screen, select a code line in the
-   patch and check that Comment opens a draft with the selected excerpt.
+   patch. Fold or unfold with the selection active, then open Comment and
+   check the exact excerpt. Save a local draft and look for the confirmation.
+   For a linked question, check that Paste prepares it in the same agent
+   terminal and waits for the separate Send action.
    Open Page actions and copy a link to a named section. Reopen the copied
    link and check that it shows the same section.
    Fold and unfold with the report still open after pausing on a paragraph.
