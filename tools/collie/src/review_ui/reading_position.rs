@@ -163,6 +163,8 @@ pub(crate) struct GitBookmark {
     pub(super) position: Position,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) report_scope: Option<super::report_scope::Bookmark>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) report: Option<crate::reports::Bookmark>,
 }
 
 impl GitBookmark {
@@ -172,6 +174,10 @@ impl GitBookmark {
             patch: GitPatch::capture(review)?,
             position: Position::capture(review)?,
             report_scope: super::report_scope::Bookmark::capture(s),
+            #[cfg(collie_webview)]
+            report: crate::local_html::review_bookmark(s),
+            #[cfg(not(collie_webview))]
+            report: None,
         })
     }
 

@@ -119,6 +119,13 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     };
     let report = binding(claude)?;
     let foreign = binding(codex)?;
+    #[cfg(collie_webview)]
+    if std::env::var_os("COLLIE_LOCAL_REPORT_REOPEN_PROOF").is_some() {
+        for report in [&report, &foreign] {
+            prove_local_report_reopen(rt, dir, report, fragment("unstaged-group")?)?;
+        }
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     if let Some(receipt) = std::env::var_os("COLLIE_REPORT_BRIDGE_FIXTURE") {
         prove_report_browser_chain(
@@ -1785,6 +1792,97 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     if let Ok(fixture) = std::env::var("COLLIE_REPORT_RELOCATION") {
         prove_report_relocation(rt, &report, fragment("new")?, &fixture)?;
     }
+    Ok(())
+}
+
+#[cfg(collie_webview)]
+fn prove_local_report_reopen(
+    rt: &mut Runtime<State>,
+    dir: &Path,
+    report: &crate::reports::Binding,
+    fragment: &str,
+) -> Result<()> {
+    use crate::local_html as browser;
+
+    rt.set_viewport((390.0, 760.0), 1.0);
+    rt.update(|s, tx| s.show_task(&report.target, tx));
+    wait(rt, |s| s.snapshot.selected.as_ref() == Some(&report.target))?;
+    rt.update(|s, tx| crate::reports::open_patch_link(s, report, fragment, tx).unwrap());
+    wait(rt, |s| {
+        !s.review.pending && s.review.report_files.is_some() && s.review.file().is_some()
+    })?;
+    let Some(review_ui::Selection::Local { root, .. }) = rt.state.review.selection.as_ref() else {
+        bail!("Expected a working-copy patch");
+    };
+    let root = root.clone();
+    let owner = rt
+        .state
+        .git_bookmark_owner(&report.target)
+        .map(str::to_owned);
+    let file = rt
+        .state
+        .review
+        .file()
+        .context("Linked local file")?
+        .path
+        .clone();
+    rt.update(|s, tx| assert!(s.toggle_review_report(tx)));
+    wait(rt, |s| {
+        s.html.review_binding() == Some(report) && browser::page_ready(s)
+    })?;
+    let appendix = "appendix/route%20notes.html";
+    rt.update(|s, _| assert!(browser::visit_review_report_page(s, appendix)));
+    wait(rt, |s| {
+        browser::current_review_report_page(s).as_deref() == Some(appendix)
+    })?;
+    rt.update(|s, _| s.save_review_bookmark());
+    let saved = rt
+        .state
+        .command
+        .git_patch(&report.target, &root, owner.as_deref())
+        .context("Missing working-copy bookmark")?;
+    let saved: review_ui::GitBookmark = serde_json::from_value(serde_json::to_value(saved)?)?;
+    ensure!(
+        saved.report.is_some(),
+        "The bookmark dropped the active report"
+    );
+    rt.update(|s, tx| {
+        s.hide_review(tx);
+        s.html.discard_parked_report();
+        assert!(s.restore_git_workspace(&saved.patch, tx));
+    });
+    wait(rt, |s| {
+        s.html.review_binding() == Some(report)
+            && browser::page_ready(s)
+            && browser::current_review_report_page(s).as_deref() == Some(appendix)
+    })?;
+    screenshot(
+        rt,
+        &dir.join(format!("local-report-{}-restored.png", report.id)),
+    )?;
+    crate::proof::android_back(rt);
+    ensure!(
+        !rt.state.html.in_review()
+            && rt.state.review.report_files.is_some()
+            && rt.state.review.file().is_some_and(|item| item.path == file),
+        "Back should restore the original file and patch scope"
+    );
+    rt.update(|s, tx| {
+        s.hide_review(tx);
+        s.resume_git_patch(&saved, &root, tx);
+    });
+    wait(rt, |s| {
+        s.review.open && !s.review.pending && s.review.file().is_some()
+    })?;
+    ensure!(
+        !rt.state.html.in_review(),
+        "Resume diff should open the patch"
+    );
+    rt.update(State::hide_review);
+    println!(
+        "PASS working-copy Review restores the exact report and local patch for {}",
+        report.id
+    );
     Ok(())
 }
 

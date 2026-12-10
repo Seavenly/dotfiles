@@ -2048,7 +2048,15 @@ impl State {
             .filter(|saved| &saved.patch == patch)
             .cloned();
         if let Some(bookmark) = bookmark {
+            #[cfg(collie_webview)]
+            let report = bookmark.report.as_ref().filter(|report| report.target == target);
             self.reopen_bookmarked_git_patch(&bookmark, target, tx);
+            #[cfg(collie_webview)]
+            {
+                self.review.report_resume = report
+                    .cloned()
+                    .map(|report| (report, self.terminal_interaction_revision));
+            }
         } else {
             self.reopen_git_patch(patch, target, None, tx);
         }
