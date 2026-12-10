@@ -15,6 +15,7 @@ fun main() {
     verifyVisitReportSection()
     verifyFindPosition()
     verifySelectionFromPageActions()
+    verifyPageActionsCover()
     val type = CollieWebView::class.java
     val scopeType = type.declaredClasses.first { it.simpleName == "Scope" }
     val newScope = scopeType.getDeclaredConstructor(Uri::class.java, String::class.java).apply { isAccessible = true }
@@ -596,9 +597,10 @@ private fun verifyCoverAcrossPageReplacement() {
     val surface = CollieWebView(activity, {}, { _, _, _ -> }, {}, true, readyStartup())
     val type = surface.javaClass
     fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
-    val cover = type.getDeclaredMethod("cover", java.lang.Boolean.TYPE).apply { isAccessible = true }
+    val cover = type.getDeclaredMethod("cover", java.lang.Boolean.TYPE, java.lang.Boolean.TYPE)
+        .apply { isAccessible = true }
     val visibility = type.getDeclaredMethod("updateVisibility").apply { isAccessible = true }
-    cover.invoke(surface, true)
+    cover.invoke(surface, true, true)
 
     // Both report and local document loading clear the old page before installing its replacement.
     surface.clear()
@@ -612,7 +614,7 @@ private fun verifyCoverAcrossPageReplacement() {
     check(getVisibility.invoke(replacement) == android.view.View.GONE) {
         "Replacing the page exposed it under an open overlay"
     }
-    cover.invoke(surface, false)
+    cover.invoke(surface, false, false)
     check(getVisibility.invoke(replacement) == android.view.View.VISIBLE) {
         "Closing the overlay did not restore the replacement page"
     }
@@ -638,11 +640,12 @@ private fun verifySelectionFromPageActions() {
     put("status", "ready")
     put("reportScript", "return null;")
     put("focusSelection", "excerpt retained when the page lost focus")
-    val cover = type.getDeclaredMethod("cover", java.lang.Boolean.TYPE).apply { isAccessible = true }
+    val cover = type.getDeclaredMethod("cover", java.lang.Boolean.TYPE, java.lang.Boolean.TYPE)
+        .apply { isAccessible = true }
     val request = type.getDeclaredMethod("captureSelection").apply { isAccessible = true }
     val finish = page.javaClass.getMethod("completeScript", String::class.java)
     fun capture() = request.invoke(surface)
-    cover.invoke(surface, true)
+    cover.invoke(surface, true, false)
     capture()
     finish.invoke(page, "null")
     check(events.last().contains("event=selection, data=excerpt retained when the page lost focus")) {
@@ -665,6 +668,41 @@ private fun verifySelectionFromPageActions() {
         "Navigating to another page published its previous selection"
     }
     println("PASS Page actions can capture the selected excerpt without reusing a stale selection")
+}
+
+private fun verifyPageActionsCover() {
+    val activity = Activity()
+    val snapshots = mutableListOf<Int>()
+    val surface = CollieWebView(activity, {}, { _, _, pixels -> snapshots.add(pixels.size) }, {}, true, readyStartup())
+    val type = surface.javaClass
+    fun put(name: String, value: Any) = type.getDeclaredField(name).apply { isAccessible = true }
+        .set(surface, value)
+    val page = WebView::class.java.getConstructor(Activity::class.java).newInstance(activity)
+    page.javaClass.getMethod("setWidth", Integer.TYPE).invoke(page, 120)
+    page.javaClass.getMethod("setHeight", Integer.TYPE).invoke(page, 180)
+    put("web", page)
+    put("shown", true)
+    put("status", "ready")
+    put("layout", intArrayOf(0, 0, 120, 180))
+    val cover = type.getDeclaredMethod("cover", java.lang.Boolean.TYPE, java.lang.Boolean.TYPE)
+        .apply { isAccessible = true }
+    fun setCover(active: Boolean, snapshot: Boolean) = cover.invoke(surface, active, snapshot)
+    fun visibility() = page.javaClass.getMethod("getVisibility").invoke(page)
+    setCover(true, false)
+    check(visibility() == android.view.View.GONE && snapshots.isEmpty()) {
+        "Replacing the page with Page actions should hide it without taking a snapshot"
+    }
+    setCover(true, true)
+    check(visibility() == android.view.View.GONE && snapshots == listOf(120 * 180 * 4)) {
+        "Moving from Page actions to a dialog should create the still behind the dialog"
+    }
+    setCover(true, true)
+    check(snapshots.size == 1) { "An unchanged dialog cover took another snapshot" }
+    setCover(false, false)
+    check(visibility() == android.view.View.VISIBLE)
+    setCover(true, true)
+    check(snapshots.size == 2) { "A new dialog after uncovering needs a fresh snapshot" }
+    println("PASS replacing the Browser avoids a still and a subsequent dialog captures one")
 }
 
 private fun verifyWorkspaceKeys() {

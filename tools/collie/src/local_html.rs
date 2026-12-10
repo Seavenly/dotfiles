@@ -302,7 +302,31 @@ impl View {
 
 pub(super) fn sync_cover(s: &State) {
     native::review_keys(s.html.in_review(), s.command.terminal_prefix_enabled());
-    native::set_covered(covered(s) || s.html.showing_tools());
+    native::set_covered(native_cover(s));
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Cover {
+    #[default]
+    Uncovered,
+    Replaced,
+    Still,
+}
+
+impl Cover {
+    fn covered(self) -> bool {
+        self != Self::Uncovered
+    }
+}
+
+fn native_cover(s: &State) -> Cover {
+    if s.html.showing_tools() {
+        Cover::Replaced
+    } else if covered(s) {
+        Cover::Still
+    } else {
+        Cover::Uncovered
+    }
 }
 
 impl View {
@@ -344,10 +368,10 @@ pub(super) fn cover_watch(s: &State) -> Option<El> {
     s.html.open().then(|| {
         // The native web view sits above Rune even when a modal leaves the layout intact.
         rune::el()
-            .key(if covered(s) || s.html.showing_tools() {
-                "browser-covered"
-            } else {
-                "browser-uncovered"
+            .key(match native_cover(s) {
+                Cover::Replaced => "browser-replaced",
+                Cover::Still => "browser-covered",
+                Cover::Uncovered => "browser-uncovered",
             })
             .pin(Some(0.0), None, Some(0.0), None)
             .size(0.0, 0.0)

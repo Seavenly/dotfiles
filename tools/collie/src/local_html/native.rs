@@ -179,8 +179,8 @@ pub(super) fn layout([x, y, width, height]: [f64; 4]) {
     unsafe { collie_html_layout(x, y, width, height) };
 }
 
-pub(super) fn set_covered(covered: bool) {
-    unsafe { collie_html_set_covered(c_int::from(covered)) };
+pub(super) fn set_covered(mode: super::Cover) {
+    unsafe { collie_html_set_covered(c_int::from(mode.covered())) };
 }
 
 /// The still of the page taken as a dialog covered it: its width, height and RGBA rows.

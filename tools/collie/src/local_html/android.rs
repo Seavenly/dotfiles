@@ -2,7 +2,7 @@
 #![allow(unsafe_code)]
 
 pub(super) use super::platform::{FindStatus, MarkedDraft, Shortcut, Status};
-use super::{outline::Heading, platform::ReportSelection};
+use super::{Cover, outline::Heading, platform::ReportSelection};
 use crate::command_ui::navigation::{Layout, ReportReadingPosition, WorkspaceShortcut};
 use jni::{
     JNIEnv,
@@ -56,7 +56,7 @@ struct Inbox {
     find: FindStatus,
     find_query: String,
     layout: Option<[f64; 4]>,
-    covered: bool,
+    cover_mode: Cover,
     review_keys: Option<(bool, bool)>,
 }
 
@@ -147,9 +147,9 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieWebEvent
                 headings.retain(Heading::valid);
                 inbox.outline = Some(headings);
             }
-            Some("link") if !inbox.covered => inbox.link = data.as_str().map(str::to_owned),
+            Some("link") if !inbox.cover_mode.covered() => inbox.link = data.as_str().map(str::to_owned),
             Some("picked") => inbox.document = data.as_str().map(str::to_owned),
-            Some("shortcut") if !inbox.covered => {
+            Some("shortcut") if !inbox.cover_mode.covered() => {
                 inbox.shortcut = match data.as_str() {
                     Some("back") => Some(Shortcut::Back),
                     Some("close") => Some(Shortcut::Close),
@@ -309,17 +309,21 @@ pub(super) fn layout(bounds @ [x, y, width, height]: [f64; 4]) {
     }
 }
 
-pub(super) fn set_covered(covered: bool) {
+pub(super) fn set_covered(mode: Cover) {
     let previous = inbox(|inbox| {
-        if covered {
+        if mode.covered() {
             // The Activity can already have sent an input event as the Rune overlay opens.
             inbox.shortcut = None;
             inbox.link = None;
         }
-        std::mem::replace(&mut inbox.covered, covered)
+        std::mem::replace(&mut inbox.cover_mode, mode)
     });
-    if previous != covered {
-        send(json!({ "op": "cover", "visible": covered }));
+    if previous != mode {
+        send(json!({
+            "op": "cover",
+            "visible": mode.covered(),
+            "snapshot": mode == Cover::Still,
+        }));
     }
 }
 

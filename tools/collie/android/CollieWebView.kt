@@ -50,6 +50,7 @@ internal class CollieWebView(
     private var generation = 0L
     private var shown = false
     private var covered = false
+    private var capturedCover = false
     private var painted = false
     private var reviewKeys = false
     private var reviewPrefix = false
@@ -142,7 +143,7 @@ internal class CollieWebView(
             }
             "clear" -> clear()
             "layout" -> place(command)
-            "cover" -> cover(command.optBoolean("visible"))
+            "cover" -> cover(command.optBoolean("visible"), command.optBoolean("snapshot", true))
             "reviewKeys" -> {
                 reviewKeys = command.optBoolean("active")
                 reviewPrefix = command.optBoolean("prefix")
@@ -808,9 +809,9 @@ internal class CollieWebView(
         topMargin = layout[1]
     }
 
-    private fun cover(active: Boolean) {
-        if (active == covered) return
-        if (active) {
+    private fun cover(active: Boolean, snapshot: Boolean) {
+        if (!active) capturedCover = false
+        if (active && snapshot && !capturedCover) {
             val view = web
             if (view != null && view.width in 1..2048 && view.height in 1..2048 &&
                 view.width * view.height <= 2_500_000
@@ -827,9 +828,11 @@ internal class CollieWebView(
                     bytes[i * 4 + 2] = pixel.toByte()
                     bytes[i * 4 + 3] = (pixel ushr 24).toByte()
                 }
+                capturedCover = true
                 emitCover(view.width, view.height, bytes)
             }
         }
+        if (active == covered) return
         covered = active
         updateVisibility()
     }
