@@ -76,6 +76,8 @@ Center the launcher, Rename, and Park task dialogs in the usable window above th
 
 Keep the repository picker and connection details centered in the usable display area. Scroll the repository results and connection facts so closing the dialog stays within reach.
 
+In Android Server settings, keep key-copy feedback, connection progress, and validation visible below the scrolling form. Let longer errors scroll within that status area.
+
 Keep Finder, the command palette, shortcuts, and notifications in the same display area as the active workspace. Search fields and close controls stay in view while the result lists give up space to the keyboard.
 
 On touch layouts, keep tuicr’s navigation keys visible while its composer is open. Paste inserts the draft into the current tuicr editor or prompt. Keep Return directly available as a separate key.
@@ -113,6 +115,8 @@ From a report-linked patch, the touch Report button and Android Back return to t
 Let Browser toolbar actions wrap within the visible pane. Keep the
 Terminal or Patch action fully reachable on touch layouts when the
 on-screen keyboard leaves a short viewport.
+
+In touch Browser Find, keep the page bounds steady while match status changes. Show the active match and total when the Browser can report them.
 
 Keep the exact pull request in the review launch header while instructions or validation scroll. Provider and review depth are mutually exclusive choices, and a separate agent is a setting applied by the main action. A rejected launch preserves the submitted draft, reveals the error, and restores the control that submitted it.
 
