@@ -234,7 +234,7 @@ pub(super) fn controls(s: &State) -> Option<El> {
         .h(44.0)
         .press_on_return()
         .checked(enabled)
-        .help("Keep agent requests and waits available while Collie is in the background"),
+        .help("Get agent completions, requests, and ready waits while Collie is in the background"),
     )
 }
 
@@ -243,6 +243,7 @@ pub(crate) fn attention_feed(enabled: bool) -> (u64, impl FnMut(&Attention) + Se
     ENABLED.store(enabled, Ordering::Relaxed);
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
     let mut previous: Option<HashSet<String>> = None;
+    let mut completions = super::completion::Tracker::default();
     let observe = move |attention: &Attention| {
         if generation != GENERATION.load(Ordering::Relaxed) {
             return;
@@ -253,6 +254,9 @@ pub(crate) fn attention_feed(enabled: bool) -> (u64, impl FnMut(&Attention) + Se
             .filter(|event| super::system_alert(event))
             .map(|event| event.id.clone())
             .collect();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        let completed = completions.observe(&attention.agents, now);
         if let Some(previous) = &previous {
             for id in previous.difference(&live) {
                 deliver(json!({ "op": "remove", "id": id, "generation": generation }));
@@ -265,6 +269,12 @@ pub(crate) fn attention_feed(enabled: bool) -> (u64, impl FnMut(&Attention) + Se
                 {
                     let title: String = event.title.chars().take(120).collect();
                     deliver(json!({ "op": "post", "id": event.id, "title": title,
+                        "generation": generation }));
+                }
+                for (agent, id) in completed {
+                    let task: String = agent.title.chars().take(90).collect();
+                    deliver(json!({ "op": "post", "id": id,
+                        "title": format!("{} finished · {task}", agent.provider.name()),
                         "generation": generation }));
                 }
             }

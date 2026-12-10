@@ -1937,6 +1937,12 @@ fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> boo
         && s.snapshot.selected == snapshot.selected
         && command_ui::showing_shell_workspace(s))
     .then(|| command_ui::split::terminal_focus_path(s));
+    let size_released = s.snapshot.terminal_owned_elsewhere
+        && !snapshot.terminal_owned_elsewhere
+        && s.snapshot.selected == snapshot.selected
+        && s.window_focused != Some(false)
+        && tx.focus_within("workspace-terminal-pane")
+        && command_ui::showing_shell_workspace(s);
     s.snapshot = snapshot;
     if preserve_moved_focus {
         s.focused_input = Some((s.snapshot.connection_epoch, s.snapshot.selection_ack));
@@ -1956,8 +1962,8 @@ fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> boo
     {
         let target = frame.target.clone();
         let focused = s.focused_input.take();
-        if focused == Some((s.snapshot.connection_epoch, s.snapshot.selection_ack))
-            && tx.focused() == Some("terminal")
+        if size_released || (focused == Some((s.snapshot.connection_epoch, s.snapshot.selection_ack))
+            && tx.focused() == Some("terminal"))
         {
             s.request_terminal_size(&target);
         }

@@ -725,9 +725,20 @@ fn work_column(
             .child(compact_drawer_button(s, Drawer::Sessions, "mobile-sessions", "Sessions", true))
             .child(crate::command_ui::terminal_switcher(s, catalog, context));
         if let Some(target) = s.snapshot.selected.as_ref() {
+            let shared_width = crate::terminal::shared_grid_needs_fit(s);
             controls = controls
                 .children(crate::command_ui::inspector::terminal_requests(s, target, true)
                     .map(|request| request.min_w(44.0).h(44.0)))
+                .children(shared_width.then(|| {
+                    let target = target.clone();
+                    chrome_button("resize-terminal-fit", "Fit", false, move |s, tx| {
+                        crate::command_ui::terminal_tools::resize_here(s, &target, tx);
+                    })
+                    .label("Fit terminal to this screen")
+                    .help("Resize the shared Rex terminal to fit this screen")
+                    .press_on_return()
+                    .size(44.0, 44.0)
+                }))
                 .child(crate::command_ui::terminal_tools::trigger(s, true).size(44.0, 44.0));
         }
         controls = controls
@@ -792,7 +803,7 @@ fn work_column(
     let terminal = crate::command_ui::split::layout(
         s,
         catalog,
-        crate::terminal::view(s, short_landscape, tight),
+        crate::terminal::view(s, short_landscape || folded, tight),
     );
     center
         .child(terminal)

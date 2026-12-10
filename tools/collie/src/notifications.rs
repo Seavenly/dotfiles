@@ -19,6 +19,7 @@ pub(crate) use android as system;
 pub(crate) use archive::{ArchiveUndo, poll as poll_archive, undo_archive, undo_identity};
 use center::open_toast;
 pub(super) use center::{focus_first, sync_focus, view as center};
+mod completion;
 #[cfg(target_os = "macos")]
 pub(crate) use desktop as system;
 

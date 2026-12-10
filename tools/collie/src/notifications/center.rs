@@ -208,6 +208,17 @@ fn follow(s: &mut State, tx: &mut Tx, id: &str, route: Option<Route>) -> bool {
 }
 
 pub(super) fn open_activation(s: &mut State, tx: &mut Tx, id: &str) -> bool {
+    if super::completion::agent_id(id).is_some() {
+        let target = s.attention.agents.iter()
+            .find(|agent| super::completion::matches(id, agent))
+            .map(|agent| agent.target.clone());
+        let Some(target) = target.filter(|target| crate::ui::terminal_for(s, target).is_some()) else {
+            return false;
+        };
+        s.close_notifications(tx);
+        s.reveal_terminal(&target, tx);
+        return true;
+    }
     let Some(event) = s
         .attention
         .notifications

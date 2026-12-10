@@ -189,6 +189,14 @@ fn terminal_color(c: RgbColor) -> Color {
     }
 }
 
+pub(super) fn shared_grid_needs_fit(s: &State) -> bool {
+    s.snapshot.terminal_owned_elsewhere
+        && s.snapshot.frame.as_ref().is_some_and(|frame| {
+            s.snapshot.selected.as_ref() == Some(&frame.target)
+                && frame.columns.abs_diff(s.terminal_size.0) > 2
+        })
+}
+
 pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
     let padding = if tight {
         1.0
@@ -224,9 +232,10 @@ pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
                 tx.live_only();
                 return;
             }
+            let needed_fit = shared_grid_needs_fit(s);
             s.terminal_content_bounds = Some(content);
             s.terminal_size = cells.fit_content(content.0, content.1);
-            if !s.fit_terminal(tx) {
+            if !s.fit_terminal(tx) && needed_fit == shared_grid_needs_fit(s) {
                 tx.live_only();
             }
             reveal_cursor(s, tx);

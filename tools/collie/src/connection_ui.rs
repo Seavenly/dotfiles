@@ -259,6 +259,16 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Opt
         )
         .h(44.0)
         .press_on_return(),
+    )
+    .child(
+        chrome_button("connection-check-updates", "Check for updates", false, |s, tx| {
+            close(s);
+            if let Err(error) = crate::android_connection::check_for_updates(s) {
+                crate::command_ui::navigation::set_feedback(s, error.to_string(), tx);
+            }
+        })
+        .h(44.0)
+        .press_on_return(),
     );
     let actions = row()
         .w_full()

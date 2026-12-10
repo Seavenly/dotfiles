@@ -14,7 +14,7 @@ import org.json.JSONObject
 /** Posts or removes queued alerts on the main thread, independent of any Activity. */
 internal object CollieNotificationDelivery {
     const val CHANNEL = "collie-attention"
-    private val idPattern = Regex("[0-9a-fA-F]{32}")
+    internal val idPattern = Regex("(?:[0-9a-fA-F]{32}|done-[0-9a-fA-F]{32}-[0-9]{1,20})")
     private val handler = Handler(Looper.getMainLooper())
     private val state = CollieAlertDeliveryState()
 
@@ -54,7 +54,7 @@ internal object CollieNotificationDelivery {
                 val pending = PendingIntent.getActivity(app, 0, intent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                 manager.createNotificationChannel(
-                    NotificationChannel(CHANNEL, "Agent requests and waits", NotificationManager.IMPORTANCE_DEFAULT)
+                    NotificationChannel(CHANNEL, "Agent activity", NotificationManager.IMPORTANCE_DEFAULT)
                 )
                 manager.notify(id, 1, Notification.Builder(app, CHANNEL)
                     .setSmallIcon(android.R.drawable.stat_notify_more)

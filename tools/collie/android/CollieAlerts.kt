@@ -93,7 +93,8 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
     fun activate(intent: Intent?) {
         val uri = intent?.data ?: return
         val id = uri.lastPathSegment ?: return
-        if (uri.scheme != "collie-alert" || uri.host != "attention" || !ID.matches(id)) return
+        if (uri.scheme != "collie-alert" || uri.host != "attention" ||
+            !CollieNotificationDelivery.idPattern.matches(id)) return
         emit(JSONObject().put("id", id).toString())
         intent.data = null
     }
@@ -123,7 +124,6 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
 
     companion object {
         const val PERMISSION_REQUEST = 34199
-        private val ID = Regex("[0-9a-fA-F]{32}")
         private const val CHANNEL = CollieNotificationDelivery.CHANNEL
     }
 }

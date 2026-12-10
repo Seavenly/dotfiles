@@ -386,7 +386,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     };
     let demo = state.demo;
     let folded_demo = demo && std::env::var_os("COLLIE_FOLDED_TERMINAL_PROOF").is_some();
-    let folded_terminal = folded_demo || std::env::var_os("COLLIE_FOLDED_COMPOSER_RECEIPTS_PROOF").is_some();
+    let folded_terminal = folded_demo
+        || std::env::var_os("COLLIE_FOLDED_COMPOSER_RECEIPTS_PROOF").is_some()
+        || std::env::var("COLLIE_TERMINAL_INPUT_PROOF").as_deref() == Ok("pan");
     setup(&mut state, Arc::new(|| {}));
     PROOF_VIEW_BUILDS.set(std::env::var_os("COLLIE_TEST_PREVIEW_RESIZE").map(|_| 0));
     let view: fn(&State, &mut rune::Cx<State>) -> rune::El = if folded_terminal {
@@ -1317,6 +1319,16 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Terminal should start just below its only toolbar: {terminal:?}"
     );
     ensure!(rt.find("show-today").is_none());
+    rt.update(|s, _| {
+        let target = s.snapshot.selected.clone().unwrap();
+        s.snapshot.terminal_owned_elsewhere = true;
+        s.snapshot.frame = Some(collie::terminal_screen::TerminalScreen::from_vt(
+            &target, 45, 30, b"Shared Rex terminal",
+        ).unwrap());
+    });
+    screenshot(rt, &dir.join("folded-command-shared-grid.png"))?;
+    visible_controls(rt, &["resize-terminal-fit", "terminal-actions", "mobile-details"])?;
+    rt.update(|s, _| s.snapshot.terminal_owned_elsewhere = false);
     tap(rt, "mobile-sessions")?;
     visible_controls(rt, &["show-today", "show-review", "show-epic"])?;
     screenshot(rt, &dir.join("folded-command-sessions.png"))?;
@@ -12316,6 +12328,23 @@ fn prove_shared_viewport(rt: &mut Runtime<State>) -> Result<()> {
     println!(
         "PASS: Collie follows the live cursor and pans an oversized shared terminal without changing its size"
     );
+    rt.set_viewport((412.0, 800.0), 1.0);
+    runtime.block_on(other.take_size(&target, 40, 24))?;
+    wait(rt, |s| {
+        s.snapshot.terminal_owned_elsewhere
+            && s.snapshot.frame.as_ref().is_some_and(|frame| frame.columns == 40)
+            && crate::terminal::shared_grid_needs_fit(s)
+    })?;
+    visible_controls(rt, &["resize-terminal-fit"])?;
+    tap(rt, "resize-terminal-fit")?;
+    wait(rt, |s| {
+        !s.snapshot.terminal_owned_elsewhere
+            && s.snapshot.frame.as_ref().is_some_and(|frame| {
+                frame.columns > 40 && frame.columns == s.terminal_size.0
+            })
+    })?;
+    ensure!(rt.find("resize-terminal-fit").is_none());
+    println!("PASS: Folded Fit takes Rex size ownership and expands the live grid");
     Ok(())
 }
 

@@ -19,6 +19,7 @@ class CollieActivity : RuneActivity() {
     private var web: CollieWebView? = null
     private var activityStarted = false
     private lateinit var alerts: CollieAlerts
+    private val updates by lazy { CollieUpdates(this) }
     private var systemBackCallback: Any? = null
 
     override fun nativeLibraryName(): String = "collie"
@@ -100,11 +101,17 @@ class CollieActivity : RuneActivity() {
     override fun onResume() {
         super.onResume()
         alerts.resume()
+        updates.resume()
     }
 
     override fun onPause() {
         alerts.pause()
+        updates.pause()
         super.onPause()
+    }
+
+    fun checkCollieUpdates(origin: String) {
+        runOnUiThread { if (!isDestroyed && !isFinishing) updates.check(origin) }
     }
 
     override fun onStop() {

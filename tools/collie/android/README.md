@@ -11,6 +11,8 @@ pinned or split preview. Android Back returns through the current workspace.
 In folded Command, tap the current title to switch tasks or shells. Open
 Sessions for Today, Review, or Epic. Terminal actions holds **New terminal**
 and **Open task report**, and Details holds the connection and notifications.
+When another client owns a Rex grid that differs from the phone’s width,
+tap **Fit** in the toolbar to size that shared terminal for the phone.
 Escape from a hardware keyboard or the **Keys** menu goes to the terminal during
 normal typing. To copy output, hold the terminal and choose **Select text**.
 Drag across the text, then tap **Copy**. **Cancel**, Escape, or Android Back
@@ -83,6 +85,20 @@ same public key. Open the connection status button and choose **Server
 settings** to edit the saved connection. Collie checks the new Rex and HQ
 settings before replacing the saved connection. **Back** discards the edits.
 
+Open **Details**, tap the connection status, then
+choose **Check for updates**. Collie fetches releases from the VM’s
+loopback preview service over its saved SSH connection through NetBird.
+Android asks for permission to install from Collie the first time and asks
+for approval on each install. The update must use the same package ID and
+signing certificate as the installed app.
+
+On the VM, `scripts/collie-android-apk-preview.service` serves
+`~/.local/share/collie/android-releases` on `127.0.0.1:18766`.
+Publish future signed ARM64 builds to that directory with
+`python3 scripts/publish-android-update.py APK PREVIEW_DIR --build-tools BUILD_TOOLS --certificate-sha256 SIGNING_CERT_SHA256`.
+The script verifies the signed APK and updates the feed after the APK is
+available.
+
 Tap an HTTP, HTTPS, or HQ-published report link in a terminal to open
 Collie's Browser. The command palette offers **Open last terminal link**
 for the focused terminal. Use **Copy link address** for file paths on Rex.
@@ -119,13 +135,16 @@ choose **Open local HTML** in the command palette, then
 **Open example**. You can also open or share a local HTML file to **Collie**
 from Android Files, even before configuring a Rex connection.
 Enable **Phone alerts** in the attention menu to receive system notifications
-for agent requests and ready waits. Tap an alert to go to its task in
-Activity. Collie waits for Rex and HQ to reconnect and for open dialogs to
-close before following the alert. With system notifications allowed, Collie
+for Claude and Codex completions, agent requests, and ready waits. Tap a
+completion alert to open the agent’s terminal. Tap requests or waits to
+open their task in Activity. Collie waits for Rex and HQ to reconnect and for
+open dialogs to close before following the alert. With system notifications allowed, Collie
 keeps its HQ connection available after you leave the app, even if Android
 destroys the Activity while Collie stays in Recents. The service shows an
 ongoing notification for that connection. Turn off **Phone alerts** or remove
-Collie from Android Recents to stop the background connection.
+Collie from Android Recents to stop the background connection. Completion
+alerts depend on HQ observing the agent’s hooks and Collie seeing the
+completed turn while its background connection is active.
 
 When the HQ SSH connection stops responding, Collie opens a replacement
 connection and retries establishing the forward before sending the request.
@@ -135,10 +154,11 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.171 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.173 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`1afa9065335c9e15c605c5fcaadf5eb6802d692cd9402a52622d90a3b0091b55`.
-Download it through Moshi Preview on port `18766`.
+`a42b29f8353889517ea92fcb803f82bb243d4ac845a11895ee9a17ed48f27c77`.
+For the first install with in-app updates, use Moshi Preview on port
+`18766` with path `/install-0.2.173.html`.
 
 Android and desktop use the same Rune views, application state, design system,
 and Rex and HQ workflows. The Android adapter handles SSH over NetBird, secure
@@ -740,12 +760,21 @@ checks drawer navigation, draft growth, and caret retention. The disposable
 Rex fixture checks multiline delivery and draft recovery after an
 interrupted send from the expanded editor.
 
+Version 0.2.173 adds folded terminal sizing, completion notifications, and
+in-app Android updates. The shared-terminal proof uses two real Rex
+connections and checks that tapping **Fit** expands the grid to the phone’s
+width. Rust tests exercise Claude and Codex completion tracking. The JVM
+fixtures check notification delivery state and reject changed, truncated,
+oversized, and invalid release downloads. Completion alerts and the
+installer confirmation still need a pass on a physical Android phone.
+
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
 without an emulator.
 
 ```sh
 ./scripts/test-android-alert-delivery.sh
+./scripts/test-android-update.sh
 ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
 ```
 

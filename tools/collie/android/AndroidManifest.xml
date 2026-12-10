@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.collie.prototype"
-    android:versionCode="173"
-    android:versionName="0.2.171">
+    android:versionCode="175"
+    android:versionName="0.2.173">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:allowBackup="false"
@@ -17,6 +18,7 @@
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
         android:usesCleartextTraffic="true">
         <uses-library android:name="androidx.window.extensions" android:required="false" />
+        <receiver android:name=".CollieUpdateReceiver" android:exported="false" />
         <service
             android:name=".CollieAlertService"
             android:exported="false"
