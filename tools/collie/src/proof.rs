@@ -1441,6 +1441,30 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     }), "Keep the Today count available when the short tab has no badge");
     rt.update(|s, _| s.attention.today_counts = counts.clone());
     laptop_scale(rt, false);
+    let mut reduce = app_chord('-');
+    reduce.mods.alt = true;
+    for _ in 0..4 {
+        rt.key(reduce.clone());
+        step(rt);
+    }
+    rt.set_viewport((320.0, 680.0), 1.0);
+    rt.set_safe_area([20.0, 4.0, 12.0, 10.0]);
+    rt.set_keyboard_inset(500.0);
+    capture(rt, &dir.join("command-cutout-keyboard-scale80.png"))?;
+    let zoom = rt.zoom();
+    ensure!((zoom - 0.8).abs() < 0.01);
+    let ([x, y, _, _], _) = rt.presented("app-header").context("Header inside the cutout")?;
+    let ([_, composer_y, _, composer_height], _) =
+        rt.presented("compact-composer").context("Composer at 80 percent")?;
+    ensure!(
+        (x * zoom - 10.0).abs() <= 0.5 && (y * zoom - 20.0).abs() <= 0.5
+            && ((composer_y + composer_height) * zoom - 180.0).abs() <= 2.5,
+        "Cutout or keyboard moved at 80 percent: header [{x}, {y}], composer bottom {}",
+        composer_y + composer_height
+    );
+    rt.set_keyboard_inset(0.0);
+    rt.set_safe_area([0.0; 4]);
+    laptop_scale(rt, false);
     rt.update(|s, _| s.last_hq_read = last_hq_read);
     rt.set_viewport((320.0, 680.0), 1.0);
     let toast_id = "compact-alert";
