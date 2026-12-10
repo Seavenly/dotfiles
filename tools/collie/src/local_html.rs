@@ -352,6 +352,12 @@ fn close_tools(s: &mut State, tx: &mut Tx) {
     tx.focus_when_shown("browser-more", tx.by_keys());
 }
 
+fn keep_report_in_view(s: &mut State) {
+    if s.compact_layout && s.html.in_review() && s.review_detail_visible() {
+        s.compact_review_pane = crate::review_ui::CompactPane::Detail;
+    }
+}
+
 fn covered(s: &State) -> bool {
     let compact_overlay = s.compact_layout
         && (s.compact_drawer.is_some()
@@ -568,6 +574,7 @@ fn request_comment_selection(s: &mut State, tx: &mut Tx, from_page: bool) {
         from_page,
     };
     if native::capture_selection() {
+        keep_report_in_view(s);
         s.html.selection_request = Some(request);
     } else {
         crate::command_ui::navigation::set_feedback(
@@ -1808,6 +1815,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
     let placement = view.placement;
     let compact = touch && view.compact_toolbar();
     let find_in_actions = touch && view.find_in_actions();
+    let tight_padding = compact && view.toolbar_width < 220.0;
     let showing_tools = compact && view.showing_tools();
     let action = |key, label, handler: fn(&mut State, &mut Tx)| {
         size_toolbar_action(chrome_button(key, label, false, handler), touch)
@@ -2070,6 +2078,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                     .children(retry.or_else(|| if find_in_actions { None } else { find() }))
                     .children((!controls.is_empty() || copy.is_some()).then(|| {
                         action("browser-more", "⋯", |s, tx| {
+                            keep_report_in_view(s);
                             s.html.tools_open = true;
                             tx.focus_when_shown("browser-close-more", tx.by_keys());
                         })
@@ -2125,7 +2134,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                     .min_w(0.0)
                     .min_h(44.0)
                     .px(if compact { 5.0 } else { 10.0 })
-                .py(if find_in_actions {
+                .py(if tight_padding {
                     0.0
                 } else if touch {
                     2.0

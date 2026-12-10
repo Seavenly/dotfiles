@@ -3131,13 +3131,18 @@ fn prove_report_browser_chain(
             && rt.find("browser-uncovered").is_some(),
         "The report should remain uncovered when its Agent tab disappears"
     );
-    rt.update(|s, _| {
+    rt.update(|s, tx| {
+        crate::local_html::find_in_page(s, tx);
         s.attention.agents = agents;
         s.attention.review_launches = launches;
         s.review.launch_receipt = launch_receipt;
     });
     step(rt);
-    tap(rt, "compact-review-detail")?;
+    ensure!(
+        rt.find("browser-find-input").is_some() && rt.find("browser-uncovered").is_some(),
+        "The returning Agent should leave the active report search visible"
+    );
+    crate::proof::android_back(rt);
     for (width, height) in [(1460.0, 870.0), (1050.0, 650.0)] {
         rt.set_viewport((width, height), 1.0);
         step(rt);

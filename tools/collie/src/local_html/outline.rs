@@ -161,6 +161,7 @@ fn show(s: &mut State, tx: &mut Tx, focus: &str) {
     if !available(s) {
         return;
     }
+    super::keep_report_in_view(s);
     if s.html
         .outline
         .as_ref()

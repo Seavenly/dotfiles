@@ -16,6 +16,7 @@ pub(super) struct Find {
 }
 
 pub(super) fn open(s: &mut State, tx: &mut Tx) {
+    super::keep_report_in_view(s);
     s.html.tools_open = false;
     super::outline::close(s);
     let find = s.html.find.get_or_insert_with(Find::default);
@@ -110,7 +111,9 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub(super) fn bar(find: &Find, touch: bool, width: f32) -> El {
-    let narrow = touch && width < 240.0;
+    // The query needs 96 points next to three 44-point actions, even with reduced spacing.
+    let narrow = touch && width < 245.0;
+    let packed = touch && width < 270.0;
     let very_narrow = touch && width < super::FIND_IN_ACTIONS_WIDTH;
     let control_height = if touch { 44.0 } else { 25.0 };
     let result = match find.result {
@@ -164,8 +167,8 @@ pub(super) fn bar(find: &Find, touch: bool, width: f32) -> El {
         row()
             .w_full()
             .items_center()
-            .gap(if very_narrow { 3.0 } else { 6.0 })
-            .px(if very_narrow { 4.0 } else { 10.0 })
+            .gap(if packed { 3.0 } else { 6.0 })
+            .px(if packed { 4.0 } else { 10.0 })
     };
     let controls = row_controls()
         .h(if touch { 48.0 } else { 33.0 })
