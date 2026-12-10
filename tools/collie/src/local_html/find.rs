@@ -44,7 +44,12 @@ pub(super) fn dismiss(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     }
     if cfg!(target_os = "android") && !tx.by_keys() && super::can_find(s) {
-        tx.focus_when_shown("browser-find", false);
+        let focus = if s.html.find_in_actions() {
+            "browser-more"
+        } else {
+            "browser-find"
+        };
+        tx.focus_when_shown(focus, false);
     } else {
         super::focus_returned_report(s, tx);
     }
@@ -104,8 +109,9 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(super) fn bar(find: &Find, touch: bool, narrow: bool) -> El {
-    let narrow = touch && narrow;
+pub(super) fn bar(find: &Find, touch: bool, width: f32) -> El {
+    let narrow = touch && width < 240.0;
+    let very_narrow = touch && width < super::FIND_IN_ACTIONS_WIDTH;
     let control_height = if touch { 44.0 } else { 25.0 };
     let result = match find.result {
         FindStatus::Idle | FindStatus::Found(None) => None,
@@ -113,6 +119,11 @@ pub(super) fn bar(find: &Find, touch: bool, narrow: bool) -> El {
         FindStatus::Searching => Some("Searching…".into()),
         FindStatus::Missing => Some("No matches".into()),
         FindStatus::Unavailable => Some("Search unavailable".into()),
+    };
+    let count = if very_narrow && let FindStatus::Found(Some((active, total))) = find.result {
+        Some(format!("{active}/{total}"))
+    } else {
+        None
     };
     let arrow = |key, title, name, backwards| {
         button(key, title, move |s, tx| {
@@ -134,7 +145,9 @@ pub(super) fn bar(find: &Find, touch: bool, narrow: bool) -> El {
     ];
     let status = || {
         result.as_deref().map(|status| {
-            let text = if narrow {
+            let text = if let Some(count) = &count {
+                count
+            } else if narrow {
                 status.strip_prefix("Match ").unwrap_or(status)
             } else {
                 status
@@ -147,13 +160,15 @@ pub(super) fn bar(find: &Find, touch: bool, narrow: bool) -> El {
                 .help_when_truncated(status)
         })
     };
-    let row_controls = || row().w_full().items_center().gap(6.0).px(10.0);
+    let row_controls = || {
+        row()
+            .w_full()
+            .items_center()
+            .gap(if very_narrow { 3.0 } else { 6.0 })
+            .px(if very_narrow { 4.0 } else { 10.0 })
+    };
     let controls = row_controls()
-        .w_full()
         .h(if touch { 48.0 } else { 33.0 })
-        .items_center()
-        .gap(6.0)
-        .px(10.0)
         .child(
             text_input(&find.query, font(12.0, 500.0))
                 .key(INPUT)

@@ -120,6 +120,8 @@ enum Mode {
     Task(Report),
 }
 
+const FIND_IN_ACTIONS_WIDTH: f32 = 160.0;
+
 struct Report {
     binding: Binding,
     title: String,
@@ -306,6 +308,10 @@ pub(super) fn sync_cover(s: &State) {
 impl View {
     fn compact_toolbar(&self) -> bool {
         self.toolbar_width > 0.0 && self.toolbar_width < 360.0 && matches!(self.mode, Mode::Task(_))
+    }
+
+    fn find_in_actions(&self) -> bool {
+        self.compact_toolbar() && self.toolbar_width < FIND_IN_ACTIONS_WIDTH
     }
 
     fn showing_tools(&self) -> bool {
@@ -1778,6 +1784,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
     let view = &s.html;
     let placement = view.placement;
     let compact = touch && view.compact_toolbar();
+    let find_in_actions = touch && view.find_in_actions();
     let showing_tools = compact && view.showing_tools();
     let action = |key, label, handler: fn(&mut State, &mut Tx)| {
         size_toolbar_action(chrome_button(key, label, false, handler), touch)
@@ -1933,6 +1940,12 @@ pub(super) fn view(s: &State, touch: bool) -> El {
     };
     if !compact {
         controls.extend(find());
+    } else if find_in_actions && can_find(s) {
+        controls.insert(
+            0,
+            secondary("browser-find", "Find in page", find_in_page)
+                .shortcut_hint(browser_chord("F")),
+        );
     }
     if touch && outline::available(s) {
         controls.push(
@@ -2031,7 +2044,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                     .w_full()
                     .gap(4.0)
                     .items_center()
-                    .children(retry.or_else(find))
+                    .children(retry.or_else(|| if find_in_actions { None } else { find() }))
                     .children((!controls.is_empty() || copy.is_some()).then(|| {
                         action("browser-more", "⋯", |s, tx| {
                             s.html.tools_open = true;
@@ -2089,7 +2102,13 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                     .min_w(0.0)
                     .min_h(44.0)
                     .px(if compact { 5.0 } else { 10.0 })
-                    .py(if touch { 2.0 } else { 5.0 })
+                .py(if find_in_actions {
+                    0.0
+                } else if touch {
+                    2.0
+                } else {
+                    5.0
+                })
                     .fill(color(theme::CHROME))
             }),
         )
@@ -2097,7 +2116,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
         .children(
             view.find
                 .as_ref()
-                .map(|find| find::bar(find, touch, view.toolbar_width < 240.0)),
+                .map(|find| find::bar(find, touch, view.toolbar_width)),
         )
         .children(
             view.outline
