@@ -497,6 +497,10 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.touch(120, rune::TouchPhase::Started, x, y, time);
         rt.touch(120, rune::TouchPhase::Ended, x, y, time + 0.05);
         step(rt);
+        ensure!(
+            !crate::proof::focused(rt, "diff-file-query"),
+            "A touch should open the file picker without taking space for the keyboard"
+        );
         crate::proof::visible_controls(rt, &[
             "diff-file-query",
             "diff-pick-report",
@@ -512,6 +516,11 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 "report-linked-files-256-keyboard.png"
             }),
         )?;
+        tap(rt, "diff-file-query")?;
+        ensure!(
+            crate::proof::focused(rt, "diff-file-query"),
+            "Tapping the search field should enable typing in the file picker"
+        );
         crate::proof::android_back(rt);
         ensure!(rt.state.review.file == patch_file && rt.state.review.scoped_file_rail().is_some());
     }

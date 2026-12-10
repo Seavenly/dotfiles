@@ -150,7 +150,13 @@ fn show(s: &mut State, tx: &mut Tx, scope: Scope, return_to_patch: bool) {
     if scope.only_missing(review).is_some() {
         tx.focus(CLOSE, tx.by_keys());
     } else {
-        tx.focus(INPUT, false);
+        // A touch can browse files first. Keep the keyboard when changing scope during a search.
+        let focus = if tx.touch_tap() && tx.focused() != Some(INPUT) {
+            CLOSE
+        } else {
+            INPUT
+        };
+        tx.focus(focus, false);
         tx.scroll_into_view_in(RESULTS, key(scope, current));
     }
 }
