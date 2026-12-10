@@ -13,6 +13,11 @@ returns through the current workspace.
 In folded Command, tap the current title to switch tasks or shells. Open
 Sessions for Today, Review, or Epic. Terminal actions holds **New terminal**
 and **Open task report**, and Details holds the connection and notifications.
+To capture a scroll problem, open **Terminal actions > Record scroll trace**
+and reproduce it within 15 seconds. Then choose **Attach scroll trace** and
+press **Enter** after Rex pastes the path. The trace records touch timing,
+movement, and terminal scroll state. It excludes terminal output and typed
+text, and stays in memory until you choose to attach it.
 When you return to Collie and another client owns a narrower or wider
 Rex grid, Collie sizes that shared terminal to the phone. The toolbar’s
 **Fit** action can resize it again if another client takes over.
@@ -163,11 +168,11 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.180 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.181 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`b198c5b9c6728fc90372c6fbf788a2127a695e9ed0cbfd39dd247ef516fd3d3f`.
+`695309b8faaac408e6ad7132150d467057f98bd81fd74a10b38fdd8e2d0bfc48`.
 To install manually, use Moshi Preview on port `18766` with path
-`/install-0.2.180.html`.
+`/install-0.2.181.html`.
 
 Android and desktop use the same Rune views, application state, design system,
 and Rex and HQ workflows. The Android adapter handles SSH over NetBird, secure

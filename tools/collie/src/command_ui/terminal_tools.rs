@@ -346,6 +346,23 @@ pub(crate) fn popover(s: &State, touch: bool, folded: bool) -> Option<El> {
             )
             .h(44.0)
         }));
+        #[cfg(all(target_os = "android", collie_webview))]
+        let menu = menu.child(
+            menu_item(
+                "terminal-scroll-trace",
+                if crate::terminal::touch_scroll::has_trace() {
+                    "Attach scroll trace"
+                } else {
+                    "Record scroll trace"
+                },
+                false,
+                |s, tx| {
+                    reset(s);
+                    crate::terminal::touch_scroll::trace_action(s, tx);
+                },
+            )
+            .h(height),
+        );
         menu
             .children(folded.then(|| report_action(s, target, height)).flatten())
             .children(

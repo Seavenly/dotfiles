@@ -21,7 +21,7 @@ class CollieActivity : RuneActivity() {
     private lateinit var alerts: CollieAlerts
     private val updates by lazy { CollieUpdates(this) }
     private val draftEditor by lazy { CollieDraftEditor(this, ::onCollieDraftEvent) }
-    private val scrollGesture = CollieScrollGesture(::onCollieScrollRelease)
+    private val scrollGesture = CollieScrollGesture(::onCollieScrollRelease, ::onCollieScrollSample)
     private var systemBackCallback: Any? = null
 
     override fun nativeLibraryName(): String = "collie"
@@ -125,6 +125,11 @@ class CollieActivity : RuneActivity() {
     private external fun onCollieDraftEvent(raw: String)
     private external fun onCollieScrollRelease(startX: Float, startY: Float,
         endX: Float, endY: Float, velocityY: Float)
+    private external fun onCollieScrollSample(phase: Int, elapsedMs: Long, travelY: Float)
+
+    fun setCollieScrollTracing(value: String) {
+        scrollGesture.trace(value == "start")
+    }
 
     fun checkCollieUpdates(origin: String) {
         runOnUiThread { if (!isDestroyed && !isFinishing) updates.check(origin) }

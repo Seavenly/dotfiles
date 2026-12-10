@@ -1,6 +1,6 @@
 use crate::{State, command_ui::navigation};
-use collie::worker::Command;
-use rune::{FileDialogOptions, Tx};
+use collie::{backend::Target, worker::Command};
+use rune::{FileDialogOptions, FileHandle, Tx};
 use tokio::sync::oneshot;
 
 use super::{TerminalVisit, input_target};
@@ -41,18 +41,24 @@ pub(crate) fn pick(s: &mut State, tx: &mut Tx) {
                     return;
                 }
             };
-            let (reply, pending) = oneshot::channel();
-            if s.send(Command::UploadFile {
-                target,
-                selection: s.snapshot.selection_ack,
-                file,
-                reply,
-            }) {
-                s.file_upload.pending = Some(pending);
-                tx.focus_when_shown("terminal", false);
-            }
+            upload(s, target, file, tx);
         },
     );
+}
+
+pub(super) fn upload(s: &mut State, target: Target, file: FileHandle, tx: &mut Tx) -> bool {
+    let (reply, pending) = oneshot::channel();
+    if !s.send(Command::UploadFile {
+        target,
+        selection: s.snapshot.selection_ack,
+        file,
+        reply,
+    }) {
+        return false;
+    }
+    s.file_upload.pending = Some(pending);
+    tx.focus_when_shown("terminal", false);
+    true
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {

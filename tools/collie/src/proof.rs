@@ -13822,18 +13822,26 @@ fn prove_history_flick(rt: &mut Runtime<State>) -> Result<()> {
     let line = crate::terminal::cell_height(&rt.state);
     let (x, y) = (160.0, 300.0);
     let mut missed = Vec::new();
-    for (index, direction) in [1.0_f32, -1.0].into_iter().enumerate() {
-        let middle = history_end(&rt.state).context("Terminal history")? / 2;
+    for (index, (direction, from_live)) in [(1.0_f32, true), (1.0, false), (-1.0, false)]
+        .into_iter()
+        .enumerate()
+    {
+        let end = history_end(&rt.state).context("Terminal history")?;
+        let start = if from_live { end } else { end / 2 };
         rt.update(|s, _| {
             let target = s.snapshot.selected.clone().expect("Selected history fixture");
             s.send(crate::worker::Command::TerminalViewport {
                 target,
                 connection: s.snapshot.connection_epoch,
                 selection: s.snapshot.selection_ack,
-                change: crate::worker::ViewportChange::Row(middle),
+                change: if from_live {
+                    crate::worker::ViewportChange::Live
+                } else {
+                    crate::worker::ViewportChange::Row(start)
+                },
             });
         });
-        wait(rt, |s| position(s) == Some(middle))?;
+        wait(rt, |s| position(s) == Some(start))?;
         let at = 10.0 * index as f64;
         let travel = line * 6.0 * direction;
         rt.touch(1, Started, x, y, at);
@@ -13846,13 +13854,13 @@ fn prove_history_flick(rt: &mut Runtime<State>) -> Result<()> {
             std::thread::sleep(Duration::from_millis(3));
         }
         let top = position(&rt.state).context("Terminal history after flick")?;
-        let scrolled = (middle as isize - top as isize) as f32 * direction;
+        let scrolled = (start as isize - top as isize) as f32 * direction;
         if scrolled <= 6.0 {
-            missed.push(format!("finger {direction:+}: {scrolled} rows"));
+            missed.push(format!("finger {direction:+} from row {start}: {scrolled} rows"));
         }
     }
     ensure!(missed.is_empty(), "Batched flicks should coast past six dragged rows: {}", missed.join(", "));
-    println!("PASS batched folded history flicks coast in both directions");
+    println!("PASS batched folded history flicks coast in both directions, including from live output");
     Ok(())
 }
 

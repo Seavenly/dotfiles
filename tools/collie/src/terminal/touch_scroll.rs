@@ -7,6 +7,9 @@ use super::{CellSize, State, TerminalVisit, ViewportChange, cell_height, viewpor
 #[cfg(all(target_os = "android", collie_webview))]
 mod android;
 
+#[cfg(all(target_os = "android", collie_webview))]
+pub(crate) use android::{has_trace, trace_action};
+
 pub(crate) struct TouchScroll {
     pub(super) offset: Live<[f32; 2]>,
     drag: Option<DragPosition>,
@@ -72,6 +75,14 @@ impl TouchScroll {
             -(frame.scroll_buffer.after.len() as f32),
             frame.scroll_buffer.before.len() as f32,
         ) * line_height;
+        #[cfg(all(target_os = "android", collie_webview))]
+        android::trace(format_args!(
+            "viewport published_row={} wanted_row={:.2} offset_pt={offset:.2} buffer_before={} buffer_after={}",
+            history.top,
+            drag.top,
+            frame.scroll_buffer.before.len(),
+            frame.scroll_buffer.after.len()
+        ));
         self.offset.set([0.0, offset]);
     }
 }
@@ -167,6 +178,14 @@ pub(super) fn drag(
     cells: CellSize,
 ) {
     let clock = tx.clock();
+    #[cfg(all(target_os = "android", collie_webview))]
+    android::trace(format_args!(
+        "drag phase={:?} clock={clock:.4} dx_pt={:.2} dy_pt={:.2} cancelled={}",
+        event.phase,
+        event.dx,
+        event.dy,
+        event.cancelled()
+    ));
     match event.phase {
         Phase::Down => {
             s.touch_scroll.reset();
@@ -204,6 +223,11 @@ pub(super) fn drag(
                     .motion
                     .as_mut()
                     .is_some_and(|motion| motion.release(clock, native_velocity));
+            #[cfg(all(target_os = "android", collie_webview))]
+            android::trace(format_args!(
+                "decision native_pt_s={native_velocity:?} velocity_pt_s={:?} coast={coast}",
+                s.touch_scroll.motion.as_ref().map(|motion| motion.velocity)
+            ));
             if coast {
                 tx.wake_after(FRAME);
             } else {
@@ -232,6 +256,12 @@ fn apply_delta(
                 .map(|history| (history, frame.columns, frame.height()))
         });
     let Some((history, columns, rows)) = history else {
+        #[cfg(all(target_os = "android", collie_webview))]
+        android::trace(format_args!(
+            "program delta_pt={:.2} wheel={:?}",
+            event.dy,
+            s.snapshot.frame.as_ref().map(|frame| frame.wheel)
+        ));
         return super::wheel(s, event, tx, cells);
     };
     let drag = s.touch_scroll.drag.get_or_insert_with(|| DragPosition {
@@ -248,6 +278,12 @@ fn apply_delta(
     let row = drag.top.ceil() as usize;
     let moved = row != drag.requested;
     let at_edge = previous == drag.top && event.dy != 0.0;
+    #[cfg(all(target_os = "android", collie_webview))]
+    android::trace(format_args!(
+        "history delta_pt={:.2} requested_row={row} last_row={} at_edge={at_edge}",
+        event.dy,
+        history.end()
+    ));
     drag.requested = row;
     s.follow_terminal_cursor = false;
     s.touch_scroll
@@ -302,6 +338,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
         || s.window_focused == Some(false)
         || !crate::command_ui::showing_shell_workspace(s)
     {
+        #[cfg(all(target_os = "android", collie_webview))]
+        android::trace(format_args!(
+            "coast interrupted by terminal or focus change"
+        ));
         s.touch_scroll.reset();
         return;
     }
@@ -314,6 +354,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
         .motion
         .as_mut()
         .and_then(|motion| motion.advance(clock));
+    #[cfg(all(target_os = "android", collie_webview))]
+    android::trace(format_args!("coast clock={clock:.4} delta_pt={delta:?}"));
     if let Some(delta) = delta
         && (delta == 0.0
             || apply_delta(

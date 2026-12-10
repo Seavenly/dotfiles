@@ -2,16 +2,23 @@ package dev.collie.prototype
 
 import android.view.MotionEvent
 import android.view.VelocityTracker
+import android.os.SystemClock
 import kotlin.math.abs
 
 internal class CollieScrollGesture(
     private val release: (Float, Float, Float, Float, Float) -> Unit,
+    private val reportSample: (Int, Long, Float) -> Unit,
 ) {
     private var tracker: VelocityTracker? = null
     private var startX = 0f
     private var startY = 0f
     private var recentY = 0f
     private var movedAt = 0L
+    private var traceUntil = 0L
+
+    fun trace(enabled: Boolean) {
+        traceUntil = if (enabled) SystemClock.uptimeMillis() + 15_000L else 0L
+    }
 
     fun reset() {
         tracker?.recycle()
@@ -26,12 +33,22 @@ internal class CollieScrollGesture(
     }
 
     fun observe(event: MotionEvent) {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            startX = event.x
+            startY = event.y
+        }
+        if (traceUntil > 0L && SystemClock.uptimeMillis() < traceUntil) {
+            for (index in 0 until event.historySize) {
+                reportSample(MotionEvent.ACTION_MOVE,
+                    event.getHistoricalEventTime(index) - event.downTime,
+                    event.getHistoricalY(index) - startY)
+            }
+            reportSample(event.actionMasked, event.eventTime - event.downTime, event.y - startY)
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 reset()
                 if (event.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER) return
-                startX = event.x
-                startY = event.y
                 recentY = startY
                 movedAt = event.eventTime
                 tracker = VelocityTracker.obtain().also { it.addMovement(event) }
