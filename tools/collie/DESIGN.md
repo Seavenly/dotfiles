@@ -112,11 +112,16 @@ Name the two triage source destinations Source note and Inbox line followed by t
 
 From a report-linked patch, the touch Report button and Android Back return to the same page in the workspace where it was open. Keep the loaded page and its reading position.
 
-Let Browser toolbar actions wrap within the visible pane. Keep the
-Terminal or Patch action fully reachable on touch layouts when the
-on-screen keyboard leaves a short viewport.
+Keep Find and the return to Terminal or Diff in the report toolbar on narrow
+touch layouts. Use a scrollable Page actions view for secondary controls.
+Back closes Page actions and returns focus to its launcher. When a short
+Review pane shows a report, give the report the space normally used by the PR
+header. The header returns with the diff.
 
-In touch Browser Find, keep the page bounds steady while match status changes. Show the active match and total when the Browser can report them.
+In touch Browser Find, keep the page bounds steady while match status
+changes. Show the active match and total when the Browser can report them.
+In a narrow pane, keep the query and Close together and place the match
+controls below, with independent touch targets.
 
 Keep the exact pull request in the review launch header while instructions or validation scroll. Provider and review depth are mutually exclusive choices, and a separate agent is a setting applied by the main action. A rejected launch preserves the submitted draft, reveals the error, and restores the control that submitted it.
 
