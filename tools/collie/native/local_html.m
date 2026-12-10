@@ -1095,16 +1095,34 @@ int collie_html_showing_subpage(void) {
 }
 
 int collie_html_visit_report_page(const char *value) {
-    if (!reportID || !document || !value || strpbrk(value, "?#")) return 0;
-    NSString *path = [NSString stringWithUTF8String:value];
-    if (!path.length) return 0;
+    if (!reportID || !document || !value) return 0;
+    NSString *location = [NSString stringWithUTF8String:value];
+    if (!location.length) return 0;
+    NSRange anchor = [location rangeOfString:@"#"];
+    NSString *path = anchor.location == NSNotFound ? location : [location substringToIndex:anchor.location];
+    NSString *fragment = anchor.location == NSNotFound ? nil : [location substringFromIndex:anchor.location + 1];
+    if ([path containsString:@"?"]) return 0;
+    if (fragment) {
+        NSString *decoded = fragment.stringByRemovingPercentEncoding;
+        if (!decoded.length || [fragment containsString:@"#"] ||
+            [decoded rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
+            [decoded hasPrefix:@"collie-review?"] || [decoded hasPrefix:@"rune-review?"]) return 0;
+    }
     NSString *encodedPath = [NSString stringWithFormat:@"/reports/%@/%@", reportID, path];
     if (!report_html_path(encodedPath.UTF8String, reportID.UTF8String)) return 0;
     NSString *address = [NSString stringWithFormat:@"http://127.0.0.1:%@%@", document.port, encodedPath];
+    if (fragment) address = [address stringByAppendingFormat:@"#%@", fragment];
     NSURL *destination = [NSURL URLWithString:address];
     if (!isAllowedPage(destination)) return 0;
-    if (samePage(page, destination)) return 1;
-    if (status == HTMLReady) rememberBackPage(web.URL);
+    NSURL *current = status == HTMLReady ? web.URL : page;
+    if (fragment ? [current isEqual:destination] : samePage(page, destination)) return 1;
+    if (fragment && status == HTMLReady && isAllowedPage(current) && samePage(current, destination)) {
+        page = destination;
+        [web callAsyncJavaScript:@"location.hash = fragment" arguments:@{@"fragment": fragment}
+            inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:nil];
+        return 1;
+    }
+    if (status == HTMLReady && !samePage(web.URL, destination)) rememberBackPage(web.URL);
     page = destination;
     if (configured) loadDocument();
     return 1;

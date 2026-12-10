@@ -13,6 +13,9 @@ use rune::Tx;
 
 use crate::State;
 
+#[cfg(any(collie_webview, test))]
+pub(super) use collie::report_link::report_section;
+
 #[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Bookmark {
     pub(crate) target: Target,
@@ -50,27 +53,6 @@ pub(super) enum PatchWorkspace {
     Command,
     Today,
     Review,
-}
-
-#[cfg(any(collie_webview, test))]
-pub(super) fn report_section(fragment: &str) -> Option<&str> {
-    let bytes = fragment.as_bytes();
-    if bytes.is_empty()
-        || bytes.len() > 1024
-        || !bytes.iter().enumerate().all(|(index, &byte)| match byte {
-            b'%' => bytes
-                .get(index + 1..index + 3)
-                .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit)),
-            _ => byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/?".contains(&byte),
-        })
-    {
-        return None;
-    }
-    let decoded = percent_decode_str(fragment).decode_utf8().ok()?;
-    (!decoded.starts_with("collie-review?")
-        && !decoded.starts_with("rune-review?")
-        && !decoded.chars().any(char::is_control))
-    .then_some(fragment)
 }
 
 pub(super) fn published<'a>(s: &'a State, target: &Target) -> Option<&'a Report> {

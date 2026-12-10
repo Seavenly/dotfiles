@@ -636,6 +636,13 @@ internal class CollieWebView(
                 return
             }
         }
+        if (status == "ready" && current.publishedReport &&
+            '#' in address && showsDocument(address)
+        ) {
+            // Android does not start a new load for a fragment in the current document.
+            if (currentPageAddress() != address) web?.loadUrl(address)
+            return
+        }
         loadPage(target)
     }
 

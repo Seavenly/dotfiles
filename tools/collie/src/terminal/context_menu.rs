@@ -162,10 +162,10 @@ pub(super) fn open_in_collie(
             target,
             id: report.id.into(),
         };
-        if s.show_report_in_review(binding.clone(), tx)
-            && let Some(path) = report.page
-        {
-            crate::local_html::visit_linked_report_page(s, &binding, path);
+        if s.show_report_in_review(binding.clone(), tx) {
+            crate::local_html::revisit_report_location(
+                s, &binding, report.page, report.section, None,
+            );
         }
         return;
     }
@@ -177,13 +177,11 @@ pub(super) fn open_in_collie(
     }
     if let Some(report) = report {
         crate::local_html::show_linked_report(s, &target, report.id);
-        if let Some(path) = report.page {
-            let binding = crate::reports::Binding {
-                target,
-                id: report.id.into(),
-            };
-            crate::local_html::visit_linked_report_page(s, &binding, path);
-        }
+        let binding = crate::reports::Binding {
+            target,
+            id: report.id.into(),
+        };
+        crate::local_html::revisit_report_location(s, &binding, report.page, report.section, None);
     } else {
         crate::local_html::show_web(s, link);
     }

@@ -1765,7 +1765,7 @@ impl State {
             self,
             &binding,
             link.page,
-            bookmark.section.as_deref(),
+            bookmark.section.as_deref().or(link.section),
             bookmark.reading.as_ref(),
         );
         true

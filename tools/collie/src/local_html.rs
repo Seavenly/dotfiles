@@ -594,12 +594,8 @@ fn report_page<'a>(binding: &Binding, url: &'a str) -> Option<&'a str> {
 }
 
 fn bookmarked_section(url: Option<&str>) -> Option<&str> {
-    if cfg!(target_os = "android") {
-        url.and_then(|url| url.split_once('#'))
-            .and_then(|(_, fragment)| reports::report_section(fragment))
-    } else {
-        None
-    }
+    url.and_then(|url| url.split_once('#'))
+        .and_then(|(_, fragment)| reports::report_section(fragment))
 }
 
 pub(super) fn command_bookmark(s: &State) -> Option<reports::Bookmark> {
@@ -673,7 +669,7 @@ pub(super) fn restore_command_bookmark(
     }
     let binding = Binding { target: target.clone(), id: link.id.to_owned() };
     show_bound_report(s, binding.clone(), Placement::Command);
-    revisit_report_location(s, &binding, link.page, section, reading);
+    revisit_report_location(s, &binding, link.page, section.or(link.section), reading);
     focus_returned_report(s, tx);
     true
 }
@@ -696,12 +692,17 @@ pub(super) fn copy_link_title(s: &State) -> Option<&'static str> {
 pub(super) fn copy_link(s: &mut State, tx: &mut Tx) {
     match &s.html.mode {
         Mode::Task(report) if report.binding.current(s) => {
-            let current_page = native::showing_subpage().then(native::page_url).flatten();
+            let current_page = native::page_url();
             let page = current_page
                 .as_ref()
                 .and_then(|url| report_page(&report.binding, url));
             let id = &report.binding.id;
-            if let Some(link) = collie::report_link::ReportLink::for_document(id, page) {
+            if let Some(link) = ReportLink::for_document(id, page) {
+                let link = page
+                    .filter(|page| ReportLink::new(id, Some(page)).is_some())
+                    .and_then(|_| bookmarked_section(current_page.as_deref()))
+                    .and_then(|section| link.with_section(section))
+                    .unwrap_or(link);
                 tx.copy(link.address());
             }
         }
@@ -957,13 +958,11 @@ fn poll_report_link(s: &mut State, tx: &mut Tx) -> bool {
         return true;
     }
     show_linked_report(s, &target, link.id);
-    if let Some(path) = link.page {
-        let binding = Binding {
-            target,
-            id: link.id.into(),
-        };
-        visit_linked_report_page(s, &binding, path);
-    }
+    let binding = Binding {
+        target,
+        id: link.id.into(),
+    };
+    revisit_report_location(s, &binding, link.page, link.section, None);
     tx.focus_when_shown("show-terminal", false);
     true
 }
@@ -1006,8 +1005,7 @@ pub(super) fn back_to_patch_source(s: &mut State, tx: &mut Tx) -> bool {
     let page = return_to.page.as_deref();
     let section = return_to.section.as_deref().and_then(reports::report_section);
     let needs_navigation = page.is_some_and(|page| landing_page != Some(page))
-        || (cfg!(target_os = "android")
-            && section.is_some_and(|section| bookmarked_section(landing_url.as_deref()) != Some(section)));
+        || section.is_some_and(|section| bookmarked_section(landing_url.as_deref()) != Some(section));
     let reading = if !parked || needs_navigation {
         return_to.reading.as_ref()
     } else {
@@ -1069,14 +1067,10 @@ pub(super) fn revisit_report_location(
     let Some(link) = ReportLink::new(&binding.id, page) else {
         return;
     };
-    let section_path = if cfg!(target_os = "android") {
-        section.and_then(reports::report_section).map(|section| {
-            let page = link.page.unwrap_or("index.html");
-            format!("{page}#{section}")
-        })
-    } else {
-        None
-    };
+    let section_path = section.and_then(reports::report_section).map(|section| {
+        let page = link.page.unwrap_or("index.html");
+        format!("{page}#{section}")
+    });
     let path = section_path.as_deref().or(link.page);
     #[cfg(target_os = "android")]
     if let Some(reading) = reading {

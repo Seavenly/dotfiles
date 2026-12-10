@@ -12,6 +12,7 @@ fun main() {
     verifyPendingRenderer()
     verifyStartupTimeout()
     verifyPublishedReadingPosition()
+    verifyVisitReportSection()
     verifyFindPosition()
     val type = CollieWebView::class.java
     val scopeType = type.declaredClasses.first { it.simpleName == "Scope" }
@@ -520,6 +521,34 @@ private fun verifyStartupTimeout() {
     check(view.url == address) { "Retry loaded a different report location" }
     surface.setActivityStarted(false)
     println("PASS a stalled WebView startup times out in the foreground and retries the exact report")
+}
+
+private fun verifyVisitReportSection() {
+    val activity = Activity()
+    val surface = CollieWebView(activity, {}, { _, _, _ -> }, {}, true, readyStartup())
+    val page = WebView::class.java.getConstructor(Activity::class.java).newInstance(activity)
+    val type = surface.javaClass
+    fun field(key: String) = type.getDeclaredField(key).apply { isAccessible = true }
+    val root = "/reports/" + "a".repeat(48) + "/"
+    val address = "http://127.0.0.1:9011${root}index.html"
+    val uri = Uri.parse(address)
+    val scope = type.declaredClasses.first { it.simpleName == "Scope" }
+        .getDeclaredConstructor(Uri::class.java, String::class.java).apply { isAccessible = true }
+    field("anchor").set(surface, uri)
+    field("scope").set(surface, scope.newInstance(uri, root))
+    field("web").set(surface, page)
+    field("committedDocument").set(surface, address)
+    field("status").set(surface, "ready")
+    page.javaClass.getMethod("setUrl", String::class.java).invoke(page, address)
+    val visit = type.getDeclaredMethod("visit", String::class.java, JSONObject::class.java)
+        .apply { isAccessible = true }
+    val generation = field("generation").get(surface)
+    visit.invoke(surface, "index.html#parser-%C3%A9", null)
+    check(page.url == "$address#parser-%C3%A9") { "Opening a section lost its encoded heading" }
+    check(field("status").get(surface) == "ready" && field("generation").get(surface) == generation) {
+        "A fragment in the loaded report started a new document load"
+    }
+    println("PASS opening a section reuses the loaded report and preserves its encoded heading")
 }
 
 private fun verifyFindPosition() {

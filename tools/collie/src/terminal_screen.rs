@@ -1131,7 +1131,7 @@ mod tests {
         };
         let id = "b".repeat(48);
         let root = format!("collie://report/{id}");
-        let page = format!("{root}/appendix/route%20notes.html");
+        let page = format!("{root}/appendix/route%20notes.html#parser-%C3%A9");
         // The ID fits the first row exactly, making it look like a root report link.
         let frame = TerminalScreen::from_vt(&target, root.len() as u16, 4, page.as_bytes())?;
         for (column, row) in [(2, 0), (8, 1)] {
@@ -1140,6 +1140,7 @@ mod tests {
                 .expect("Report page under the pointer");
             assert_eq!(link.url, page);
             assert_eq!(link.report_id(), Some(id.as_str()));
+            assert_eq!(link.report().unwrap().section, Some("parser-%C3%A9"));
         }
         assert_eq!(frame.last_screen_link().unwrap().url, page);
         Ok(())
