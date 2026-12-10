@@ -35,6 +35,13 @@ struct ReadingUpdate {
     reading: Option<ReportReadingPosition>,
 }
 
+#[derive(serde::Deserialize)]
+struct FindResult {
+    query: String,
+    active: u32,
+    total: u32,
+}
+
 #[derive(Default)]
 struct Inbox {
     wake: Option<Waker>,
@@ -47,6 +54,7 @@ struct Inbox {
     mark: Option<(MarkedDraft, Option<[f32; 4]>)>,
     cover: Option<(u32, u32, Vec<u8>)>,
     find: FindStatus,
+    find_query: String,
     layout: Option<[f64; 4]>,
     covered: bool,
     review_keys: Option<(bool, bool)>,
@@ -167,11 +175,18 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieWebEvent
                 }
             }
             Some("find") => {
-                inbox.find = match data.as_str() {
-                    Some("searching") => FindStatus::Searching,
-                    Some("found") => FindStatus::Found,
-                    Some("missing") => FindStatus::Missing,
-                    _ => FindStatus::Idle,
+                if data.as_str() == Some("idle") {
+                    inbox.find = FindStatus::Idle;
+                } else if let Ok(result) = serde_json::from_value::<FindResult>(data)
+                    && !inbox.find_query.is_empty()
+                    && result.query == inbox.find_query
+                {
+                    inbox.find = if result.total == 0 {
+                        FindStatus::Missing
+                    } else {
+                        let position = (1..=result.total).contains(&result.active);
+                        FindStatus::Found(position.then_some((result.active, result.total)))
+                    };
                 }
             }
             Some("mark") => {
@@ -396,24 +411,35 @@ pub(super) fn go_back() {
 }
 
 pub(super) fn find(query: &str, backwards: bool) -> FindStatus {
-    inbox(|inbox| {
+    if query.len() > 4096 {
+        return inbox(|inbox| {
+            inbox.find_query.clear();
+            inbox.find = FindStatus::Unavailable;
+            inbox.find
+        });
+    }
+    let pending_status = inbox(|inbox| {
         // Reserve the first search while the Activity schedules it on its UI thread.
-        if inbox.find == FindStatus::Idle {
+        if inbox.find == FindStatus::Idle || query != inbox.find_query {
             inbox.find = FindStatus::Searching;
+            query.clone_into(&mut inbox.find_query);
         }
+        inbox.find
     });
-    if query.len() > 4096 || !send(json!({ "op": "find", "query": query, "backwards": backwards }))
-    {
+    if !send(json!({ "op": "find", "query": query, "backwards": backwards })) {
         inbox(|inbox| inbox.find = FindStatus::Unavailable);
         FindStatus::Unavailable
     } else {
-        FindStatus::Searching
+        pending_status
     }
 }
 pub(super) fn find_status() -> FindStatus {
     inbox(|inbox| inbox.find)
 }
 pub(super) fn cancel_find() {
-    inbox(|inbox| inbox.find = FindStatus::Idle);
+    inbox(|inbox| {
+        inbox.find = FindStatus::Idle;
+        inbox.find_query.clear();
+    });
     action("cancelFind");
 }

@@ -49,7 +49,7 @@ pub(super) enum FindStatus {
     #[default]
     Idle,
     Searching,
-    Found,
+    Found(Option<(u32, u32)>),
     Missing,
     Unavailable,
 }

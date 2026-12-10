@@ -25,6 +25,9 @@ open class WebView(@Suppress("UNUSED_PARAMETER") activity: Activity) {
     fun hasFocus() = focused
     fun reload() { reloads++ }
     fun stopLoading() {}
+    fun findAllAsync(@Suppress("UNUSED_PARAMETER") query: String) {}
+    fun findNext(@Suppress("UNUSED_PARAMETER") forwards: Boolean) {}
+    fun clearMatches() {}
     fun loadUrl(address: String) { url = address; reloads++ }
     fun evaluateJavascript(script: String, callback: ValueCallback<String>?) {
         lastScript = script

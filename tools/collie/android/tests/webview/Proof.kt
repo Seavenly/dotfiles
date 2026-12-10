@@ -12,6 +12,7 @@ fun main() {
     verifyPendingRenderer()
     verifyStartupTimeout()
     verifyPublishedReadingPosition()
+    verifyFindPosition()
     val type = CollieWebView::class.java
     val scopeType = type.declaredClasses.first { it.simpleName == "Scope" }
     val newScope = scopeType.getDeclaredConstructor(Uri::class.java, String::class.java).apply { isAccessible = true }
@@ -519,6 +520,45 @@ private fun verifyStartupTimeout() {
     check(view.url == address) { "Retry loaded a different report location" }
     surface.setActivityStarted(false)
     println("PASS a stalled WebView startup times out in the foreground and retries the exact report")
+}
+
+private fun verifyFindPosition() {
+    val activity = Activity()
+    val events = mutableListOf<String>()
+    val surface = CollieWebView(activity, events::add, { _, _, _ -> }, {}, true, readyStartup())
+    val page = WebView::class.java.getConstructor(Activity::class.java).newInstance(activity)
+    val type = surface.javaClass
+    fun put(key: String, value: Any) = type.getDeclaredField(key).apply { isAccessible = true }.set(surface, value)
+    put("web", page)
+    put("status", "ready")
+    val result = type.getDeclaredMethod(
+        "publishFindResult", WebView::class.java, Integer.TYPE, Integer.TYPE, java.lang.Boolean.TYPE,
+    ).apply { isAccessible = true }
+    val find = type.getDeclaredMethod("find", String::class.java, java.lang.Boolean.TYPE)
+        .apply { isAccessible = true }
+    fun query(value: String) = find.invoke(surface, value, false)
+    query("update")
+    val count = events.size
+    result.invoke(surface, page, 0, 2, false)
+    check(events.size == count) { "A partial count replaced the final Find status" }
+    result.invoke(surface, page, 0, 4, true)
+    fun matches(active: Int, total: Int) {
+        check(events.last().contains("event=find, data={query=update, active=$active, total=$total}")) {
+            "Find omitted the match position: ${events.last()}"
+        }
+    }
+    matches(1, 4)
+    query("update")
+    result.invoke(surface, page, 1, 4, true)
+    matches(2, 4)
+    query("no match")
+    result.invoke(surface, page, -1, 0, true)
+    check(events.last().contains("event=find, data={query=no match, active=0, total=0}"))
+    query("")
+    val cleared = events.size
+    result.invoke(surface, page, 0, 4, true)
+    check(events.size == cleared) { "A cleared search reported a match" }
+    println("PASS Browser Find reports the active match and total, and clears outdated results")
 }
 
 private fun verifyCoverAcrossPageReplacement() {

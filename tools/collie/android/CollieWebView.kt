@@ -411,10 +411,8 @@ internal class CollieWebView(
                 return true
             }
         }
-        view.setFindListener { _, matches, countingDone ->
-            if (view === web && status == "ready" && countingDone && findText.isNotEmpty()) {
-                event("find", if (matches > 0) "found" else "missing")
-            }
+        view.setFindListener { active, matches, countingDone ->
+            publishFindResult(view, active, matches, countingDone)
         }
         view.setOnScrollChangeListener { _, _, _, _, _ ->
             if (view === web && activityStarted && shown && status == "ready" && scope?.publishedReport == true) {
@@ -758,7 +756,6 @@ internal class CollieWebView(
             page.findNext(!backwards)
         } else {
             findText = query
-            event("find", "searching")
             page.findAllAsync(query)
         }
     }
@@ -768,6 +765,13 @@ internal class CollieWebView(
         findText = ""
         web?.clearMatches()
         event("find", "idle")
+    }
+
+    private fun publishFindResult(view: WebView, active: Int, matches: Int, done: Boolean) {
+        if (view === web && status == "ready" && done && findText.isNotEmpty()) {
+            val position = if (active in 0 until matches) active + 1 else 0
+            event("find", JSONObject().put("query", findText).put("active", position).put("total", matches))
+        }
     }
 
     private fun place(command: JSONObject) {

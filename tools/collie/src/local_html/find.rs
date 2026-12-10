@@ -106,10 +106,11 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 pub(super) fn bar(find: &Find, touch: bool) -> El {
     let control_height = if touch { 44.0 } else { 25.0 };
     let result = match find.result {
-        FindStatus::Idle | FindStatus::Found => None,
-        FindStatus::Searching => Some("Searching…"),
-        FindStatus::Missing => Some("No matches"),
-        FindStatus::Unavailable => Some("Search unavailable"),
+        FindStatus::Idle | FindStatus::Found(None) => None,
+        FindStatus::Found(Some((active, total))) => Some(format!("Match {active} of {total}")),
+        FindStatus::Searching => Some("Searching…".into()),
+        FindStatus::Missing => Some("No matches".into()),
+        FindStatus::Unavailable => Some("Search unavailable".into()),
     };
     let arrow = |key, title, name, backwards| {
         button(key, title, move |s, tx| {
@@ -151,6 +152,7 @@ pub(super) fn bar(find: &Find, touch: bool) -> El {
         )
         .children(
             result
+                .as_deref()
                 .filter(|_| !touch)
                 .map(|status| label(status).role("status")),
         )
@@ -174,9 +176,14 @@ pub(super) fn bar(find: &Find, touch: bool) -> El {
         .w_full()
         .fill(color(theme::PANEL))
         .child(controls)
-        .children(
-            result
-                .filter(|_| touch)
-                .map(|status| label(status).role("status").px(16.0).pb(6.0)),
-        )
+        .children(touch.then(|| {
+            row()
+                .h(20.0)
+                .px(16.0)
+                .children(result.as_deref().map(|status| {
+                    label(status)
+                        .role("status")
+                        .live_region(rune::LiveRegion::Polite)
+                }))
+        }))
 }

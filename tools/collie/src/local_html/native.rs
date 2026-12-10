@@ -346,7 +346,7 @@ impl FindStatus {
         match status {
             0 => Self::Idle,
             1 => Self::Searching,
-            2 => Self::Found,
+            2 => Self::Found(None),
             3 => Self::Missing,
             _ => Self::Unavailable,
         }
