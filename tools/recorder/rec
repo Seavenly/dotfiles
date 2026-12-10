@@ -21,18 +21,9 @@ check_venv() {
     fi
 }
 
-find_device_index() {
-    # Query sounddevice for a device by name, return its index
-    local name="$1"
-    "$PYTHON" -c "
-import sounddevice as sd
-for i, d in enumerate(sd.query_devices()):
-    if d['max_input_channels'] > 0 and '$name'.lower() in d['name'].lower():
-        print(f\"{i} {d['max_input_channels']} {int(d['default_samplerate'])}\")
-        break
-else:
-    exit(1)
-"
+# Asks devices.py about the audio devices; see it for the commands.
+devices() {
+    "$PYTHON" "$SCRIPT_DIR/devices.py" "$@"
 }
 
 notify_sketchybar() {
@@ -171,26 +162,18 @@ start_recording() {
 
     # Find BlackHole device
     local bh_info
-    bh_info="$(find_device_index "BlackHole 2ch")" ||
+    bh_info="$(devices blackhole)" ||
         fail "BlackHole 2ch, which records the call, isn't installed." \
             "Install it: $DOTFILES_ROOT/install --recorder" \
             "Then set up a Multi-Output Device in Audio MIDI Setup."
     local bh_index bh_channels bh_rate
-    read -r bh_index bh_channels bh_rate <<< "$bh_info"
+    read -r bh_index bh_channels bh_rate _ <<< "$bh_info"
 
-    # Find mic device (first non-BlackHole input)
+    # The input the Mac is set to use, as long as it isn't BlackHole.
     local mic_info
-    mic_info="$("$PYTHON" -c "
-import sounddevice as sd
-for i, d in enumerate(sd.query_devices()):
-    if d['max_input_channels'] > 0 and 'blackhole' not in d['name'].lower():
-        print(f\"{i} {d['max_input_channels']} {int(d['default_samplerate'])}\")
-        break
-else:
-    exit(1)
-")" || fail "No microphone was found."
-    local mic_index mic_rate
-    read -r mic_index _ mic_rate <<< "$mic_info"
+    mic_info="$(devices mic)" || fail "No microphone was found."
+    local mic_index mic_rate mic_name
+    read -r mic_index _ mic_rate mic_name <<< "$mic_info"
 
     # A recording never takes over another's folder: a second one in the same minute
     # gets a suffix.
@@ -207,14 +190,14 @@ else:
     local heard="$rec_dir/.mic-heard"
     "$PYTHON" "$SCRIPT_DIR/record.py" \
         --device "$mic_index" --channels 1 --samplerate "$mic_rate" --heard "$heard" \
-        "$rec_dir/mic.wav" >"$rec_dir/mic.log" 2>&1 </dev/null &
+        --label "mic recorder" "$rec_dir/mic.wav" >"$rec_dir/mic.log" 2>&1 </dev/null &
     local mic_pid=$!
     disown "$mic_pid" 2>/dev/null || true
 
     # Record system audio (stereo from BlackHole 2ch)
     "$PYTHON" "$SCRIPT_DIR/record.py" \
         --device "$bh_index" --channels "$bh_channels" --samplerate "$bh_rate" \
-        "$rec_dir/system.wav" >"$rec_dir/system.log" 2>&1 </dev/null &
+        --label "call recorder" "$rec_dir/system.wav" >"$rec_dir/system.log" 2>&1 </dev/null &
     local sys_pid=$!
     disown "$sys_pid" 2>/dev/null || true
 
@@ -249,9 +232,25 @@ else:
 
     echo "Recording started"
     echo "  Directory: $rec_dir"
-    echo "  Mic (device $mic_index, ${mic_rate}Hz) PID: $mic_pid"
+    echo "  Mic: $mic_name (device $mic_index, ${mic_rate}Hz) PID: $mic_pid"
     echo "  System (BlackHole, device $bh_index, ${bh_rate}Hz) PID: $sys_pid"
+    warn_without_call
     echo "  Run 'rec' again to stop."
+}
+
+# A call is only recorded when the Mac's sound goes through BlackHole. If it plays
+# straight to speakers or headphones, a remote meeting would keep only the mic, so
+# say so now rather than in a transcript missing everyone else. (An in-person
+# meeting needs no call audio; the note costs it nothing.)
+warn_without_call() {
+    local status=0 found output better
+    found="$(devices call 2>/dev/null)" || status=$?
+    [ "$status" -eq 1 ] || return 0
+    { read -r output; read -r better; } <<< "$found"
+    local body="Sound plays through ${output:-another output}, not BlackHole, so only the mic is recorded."
+    [ -z "$better" ] || body+=" For a remote meeting, choose $better as the output."
+    echo "  Note: $body"
+    alert "Recording without call audio" "$body" Funk
 }
 
 stop_recording() {
@@ -273,10 +272,13 @@ stop_recording() {
 
     rm -f "$PIDFILE"
     notify_sketchybar
-    # Keep a recorder's log only when it has something to say.
-    local log
+    # Keep a recorder's log only when it has something to say, and pass on a
+    # recorder that ended early (it notified at the time).
+    local log ended
     for log in "$rec_dir/mic.log" "$rec_dir/system.log"; do
-        [ -s "$log" ] || rm -f "$log"
+        [ -s "$log" ] || { rm -f "$log"; continue; }
+        ended="$(grep -m 1 '^Recording stopped early: ' "$log" || true)"
+        [ -z "$ended" ] || echo "Warning: the $(basename "$log" .log) track ${ended#Recording }" >&2
     done
 
     echo "Recording stopped: $rec_dir"
@@ -323,25 +325,34 @@ do_post() {
     fi
 }
 
+# A recording folder: the one given, or the latest by name, which is its start time.
+# A recording still going is refused, since its files aren't finished.
 resolve_rec_dir() {
     local rec_dir="${1:-}"
     if [ -z "$rec_dir" ]; then
+        # Byte order puts a same-minute recording (…_1030-2) after the first (…_1030).
         local candidate
-        for candidate in "$REC_BASE"/*/; do
-            [ -d "$candidate" ] || continue
-            if [ -z "$rec_dir" ] || [ "$candidate" -nt "$rec_dir" ]; then
-                rec_dir="$candidate"
-            fi
-        done
+        rec_dir="$(for candidate in "$REC_BASE"/*/; do
+            [ -d "$candidate" ] && printf '%s\n' "${candidate%/}"
+        done | LC_ALL=C sort | tail -n 1)"
         if [ -z "$rec_dir" ]; then
             echo "No recordings found in $REC_BASE" >&2
             exit 1
         fi
-        rec_dir="${rec_dir%/}"
     fi
+    rec_dir="${rec_dir%/}"
     if [ ! -d "$rec_dir" ]; then
         echo "Error: Directory not found: $rec_dir" >&2
         exit 1
+    fi
+    if [ -f "$PIDFILE" ]; then
+        local mic_pid sys_pid live
+        { read -r mic_pid; read -r sys_pid; read -r live; } < "$PIDFILE"
+        if [ "$(cd "$rec_dir" && pwd -P)" = "$(cd "$live" 2>/dev/null && pwd -P)" ] &&
+            { is_recorder "$mic_pid" || is_recorder "$sys_pid"; }; then
+            echo "Error: $rec_dir is still recording. Run 'rec' to stop it first." >&2
+            exit 1
+        fi
     fi
     echo "$rec_dir"
 }
@@ -382,6 +393,10 @@ do_voice() {
     exec "$PYTHON" "$SCRIPT_DIR/voices.py" "$@"
 }
 
+usage() {
+    echo "Usage: rec [auth [args...] | clean [path] | transcribe [path] [--speakers N | --min-speakers N --max-speakers N] | voice [status | learn [path...] | forget NAME [path]] | full | help]"
+}
+
 # Main dispatch
 case "${1:-}" in
     full | "")
@@ -404,6 +419,13 @@ case "${1:-}" in
         shift
         do_voice "$@"
         ;;
+    __alert)
+        # For record.py, which reports a recording that ends on its own.
+        alert "${2:-}" "${3:-}"
+        ;;
+    help | -h | --help)
+        usage
+        ;;
     __post)
         do_post "${2:-}"
         ;;
@@ -422,7 +444,7 @@ case "${1:-}" in
         fi
         ;;
     *)
-        echo "Usage: rec [auth [args...] | clean [path] | transcribe [path] [--speakers N | --min-speakers N --max-speakers N] | voice [status | learn [path...] | forget NAME [path]] | full]"
+        usage >&2
         exit 1
         ;;
 esac

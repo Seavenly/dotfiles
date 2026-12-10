@@ -36,6 +36,19 @@ start (a busy device, an audio error) is reported the same way, with the error
 from its log (`mic.log` or `system.log` in the recording folder, kept when it
 has something to say).
 
+The mic is the input the Mac is set to use (System Settings > Sound > Input),
+since meeting apps and webcams add inputs of their own. `rec` names it when
+the recording starts. The call is recorded only when the Mac's sound goes
+through BlackHole: when the output plays straight to speakers or headphones,
+`rec` notes at the start that only the mic is recorded, and names the
+Multi-Output Device to choose for a remote meeting. Switching the output
+during a meeting isn't noticed.
+
+Each recorder writes its audio away from the audio device's thread, and a
+recorder whose device stops sending audio (a Bluetooth mic that went away) or
+whose disk fills up ends with a notification. What it recorded until then is
+kept, and stopping the recording repeats the warning.
+
 Every failure to start posts a notification, since a hotkey or the menu bar
 shows no output, and so does the end of `rec full`'s background clean and
 transcription: `Transcript ready` with the kind of meeting, or `Transcription
@@ -43,7 +56,9 @@ failed` with the path to `post.log`. A failed clean doesn't stop the
 transcript; it is made from the uncleaned mic. `REC_NOTIFY=0` turns the
 notifications off.
 
-`rec` takes a lock while it starts or stops, so a second press in that moment
+`rec clean` and `rec transcribe` without a path take the latest recording by
+name, and refuse one that is still recording. `rec` takes a lock while it
+starts or stops, so a second press in that moment
 is refused rather than starting a second recording. Stopping waits up to ten
 seconds (`REC_STOP_SECONDS`) for the recorders to close their files, then
 kills any that hang. A second recording in the same minute gets its own

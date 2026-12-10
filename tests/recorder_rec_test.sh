@@ -28,12 +28,17 @@ mkdir -p "$venv/bin" "$tmp/home" "$tmp/run" "$notes/raw/meetings"
 cat >"$venv/bin/python" <<'PYTHON'
 #!/usr/bin/env python3
 import os, signal, sys, time
-if sys.argv[1] == "-c":
-    blackhole = "'BlackHole 2ch'" in sys.argv[2] or "'blackhole 2ch'" in sys.argv[2]
-    if blackhole:
-        sys.exit(1 if os.environ.get("FAKE_NO_BLACKHOLE") else print("1 2 48000"))
-    sys.exit(1 if os.environ.get("FAKE_NO_MIC") else print("0 1 48000"))
 script = os.path.basename(sys.argv[1])
+if script == "devices.py":
+    command = sys.argv[2]
+    if command == "blackhole":
+        sys.exit(1 if os.environ.get("FAKE_NO_BLACKHOLE") else print("1 2 48000 BlackHole 2ch"))
+    if command == "mic":
+        sys.exit(1 if os.environ.get("FAKE_NO_MIC") else print("0 1 48000 Test Microphone"))
+    if os.environ.get("FAKE_CALL") == "missing":
+        print("Test Speakers\nTest Multi-Output")
+        sys.exit(1)
+    sys.exit(0)
 if script == "clean.py":
     sys.exit(1 if os.environ.get("FAKE_CLEAN") == "fail" else 0)
 if script == "transcribe.py":
@@ -42,14 +47,23 @@ if script == "transcribe.py":
     print("  Remote meeting. In the room: Me. On the call: Speaker 1.")
     sys.exit(0)
 args = sys.argv[2:]
+# Refuse what the real recorder's argument parser would.
+for flag in ("--device", "--channels", "--samplerate"):
+    if flag in args and not args[args.index(flag) + 1].isdigit():
+        print(f"record.py: error: argument {flag}: invalid int value", file=sys.stderr)
+        sys.exit(2)
 output = args[-1]
 mode = os.environ.get("FAKE_MIC" if output.endswith("mic.wav") else "FAKE_SYS", "ok")
 if mode == "crash":
     print("PortAudioError: Device unavailable [Error -9985]", file=sys.stderr)
     sys.exit(1)
 open(output, "w").close()
-if mode in ("ok", "stuck") and "--heard" in args:
+if mode in ("ok", "stuck", "dies") and "--heard" in args:
     open(args[args.index("--heard") + 1], "w").close()
+if mode == "dies":
+    time.sleep(1.5)
+    print("Recording stopped early: the device stopped sending audio for 5 s", file=sys.stderr)
+    sys.exit(3)
 if mode != "stuck":
     signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
 else:
@@ -74,10 +88,17 @@ run_rec() {
   env HOME="$tmp/home" XDG_DATA_HOME="$tmp/data" TMPDIR="$tmp/run/" NOTES_DIR="$notes" \
     REC_NOTIFY=0 REC_MIC_GRACE_SECONDS=1 REC_STOP_SECONDS=1 "$@" "$root/bin/rec" 2>&1
 }
+# Runs rec with arguments, in the same isolated setting.
+rec_with() {
+  env HOME="$tmp/home" XDG_DATA_HOME="$tmp/data" TMPDIR="$tmp/run/" NOTES_DIR="$notes" \
+    REC_NOTIFY=0 "$root/bin/rec" "$@" 2>&1
+}
 recordings() { find "$notes/raw/meetings" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' '; }
 
-output="$(run_rec)"
+output="$(run_rec)" || { echo "not ok - rec didn't start: $output"; exit 1; }
 assert_contains "$output" "Recording started"
+assert_contains "$output" "Mic: Test Microphone (device 0, 48000Hz)"
+assert_not_contains "$output" "Note:"
 test -f "$tmp/run/rec.pid"
 output="$(run_rec)"
 assert_contains "$output" "Recording stopped"
@@ -151,5 +172,48 @@ if [ "$(uname -s)" = Darwin ]; then
   assert_contains "$(cat "$ALERTS")" "Transcript ready | post: Remote meeting. In the room: Me. On the call: Speaker 1. | Glass"
   alerting FAKE_TRANSCRIBE=fail "$root/bin/rec" __post "$post_dir" >"$post_dir/post.log"
   assert_contains "$(cat "$ALERTS")" "Transcription failed | post: see $post_dir/post.log | Basso"
+  rm -rf "$post_dir"
   echo "ok - rec notifies a failed start, and when background transcription ends"
 fi
+
+# Until it's stopped, a recording can't be cleaned or transcribed as the latest one.
+run_rec >/dev/null
+status=0
+output="$(rec_with clean)" || status=$?
+assert_status "$status" 1
+assert_contains "$output" "is still recording"
+run_rec >/dev/null
+echo "ok - rec won't clean or transcribe a recording still going"
+
+# The latest recording is the latest by name, whatever was touched last.
+rm -rf "$notes/raw/meetings"/*
+mkdir "$notes/raw/meetings/2026-01-05_1030" "$notes/raw/meetings/2026-01-05_1100" \
+  "$notes/raw/meetings/2026-01-05_1100-2"
+touch -t 202601060900 "$notes/raw/meetings/2026-01-05_1030"
+touch -t 202601050900 "$notes/raw/meetings/2026-01-05_1100-2"
+output="$(rec_with clean)"
+assert_contains "$output" "Cleaning mic audio: $notes/raw/meetings/2026-01-05_1100-2"
+rm -rf "$notes/raw/meetings"/*
+echo "ok - rec takes the latest recording by its name"
+
+# A recorder that ends on its own is reported when the recording stops.
+run_rec FAKE_MIC=dies >/dev/null
+sleep 2
+output="$(run_rec)"
+assert_contains "$output" "Warning: the mic track stopped early: the device stopped sending audio for 5 s"
+rm -rf "$notes/raw/meetings"/*
+echo "ok - rec reports a track that stopped early"
+
+if [ "$(uname -s)" = Darwin ]; then
+  alerting FAKE_CALL=missing "$root/bin/rec" >"$tmp/started"
+  assert_contains "$(cat "$tmp/started")" "Note: Sound plays through Test Speakers, not BlackHole, so only the mic is recorded. For a remote meeting, choose Test Multi-Output as the output."
+  assert_contains "$(cat "$ALERTS")" "Recording without call audio | Sound plays through Test Speakers"
+  run_rec >/dev/null
+  alerting "$root/bin/rec" __alert "Recording stopped early" "The mic recorder stopped"
+  assert_contains "$(cat "$ALERTS")" "Recording stopped early | The mic recorder stopped | Basso"
+  echo "ok - rec warns when the call can't be recorded, and passes on the recorder's alerts"
+fi
+
+output="$(rec_with help)"
+assert_contains "$output" "Usage: rec"
+echo "ok - rec help shows the usage"

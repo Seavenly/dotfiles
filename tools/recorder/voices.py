@@ -253,6 +253,9 @@ def main(argv=None):
     forgetting.add_argument("recording", nargs="?", help="recording directory or name")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
 
+    # Run as a script, this module is __main__; transcribe imports it as voices.
+    # Register it under that name, so there is one VoiceStore, not two.
+    sys.modules.setdefault("voices", sys.modules[__name__])
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from transcribe import DIARIZATION_MODEL
 
