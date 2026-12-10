@@ -687,6 +687,7 @@ fn work_column(
         return crate::local_html::view(s, touch_controls);
     }
     let tall_toolbar = tall_terminal_toolbar(s, short_landscape, touch_controls, height);
+    let tight = tight_terminal(short_landscape, height);
     let narrow = touch_controls && crate::command_ui::terminal_tools::narrow_touch_toolbar(s);
     let action = |control: El| {
         let control = if touch_controls {
@@ -700,9 +701,19 @@ fn work_column(
             control
         }
     };
-    let context = crate::command_ui::terminal_context(s, catalog);
+    let retry = tight
+        && s.snapshot
+            .selected
+            .as_ref()
+            .is_some_and(|target| crate::terminal::composer::retry_needed(s, false, target));
+    let context = if retry {
+        terminal_retry_status(true)
+    } else {
+        crate::command_ui::terminal_context(s, catalog)
+    };
     let mut controls = row()
         .key("terminal-context-toolbar")
+        .on_layout_tx(crate::command_ui::pane_sizes::layout_terminal_toolbar)
         .w_full()
         .h(if tall_toolbar { 44.0 } else { 30.0 })
         .px(if narrow { 4.0 } else { 12.0 })
@@ -746,9 +757,7 @@ fn work_column(
         if !layout_in_menu {
             controls = controls.children(crate::command_ui::split::layers::trigger(s).map(action));
         }
-        if s.snapshot.terminal_owned_elsewhere
-            && !crate::command_ui::terminal_tools::resize_in_menu(s)
-        {
+        if s.snapshot.terminal_owned_elsewhere && !layout_in_menu {
             let take = target.clone();
             controls = controls.child(action(
                 chrome_button("take-control", "Resize here", false, move |s, tx| {
@@ -769,11 +778,7 @@ fn work_column(
     let terminal = crate::command_ui::split::layout(
         s,
         catalog,
-        crate::terminal::view(
-            s,
-            short_landscape,
-            tight_terminal(short_landscape, height),
-        ),
+        crate::terminal::view(s, short_landscape, tight),
     );
     center
         .child(terminal)
@@ -1924,6 +1929,26 @@ pub(crate) enum TerminalKeys {
     Navigation,
 }
 
+pub(super) fn terminal_retry_status(tight: bool) -> El {
+    let caption = if tight {
+        "Unconfirmed"
+    } else {
+        "Send unconfirmed. Check the terminal first."
+    };
+    let message = label(caption)
+        .key("compact-send-unconfirmed")
+        .role("status")
+        .label(crate::terminal::composer::RETRY_HELP)
+        .color(color(theme::WORKING))
+        .truncate()
+        .help(crate::terminal::composer::RETRY_HELP);
+    if tight {
+        message.min_w(0.0).grow(1.0)
+    } else {
+        message.w_full().px(8.0).py(2.0)
+    }
+}
+
 pub(crate) fn compact_composer(
     s: &State,
     review: bool,
@@ -1975,7 +2000,7 @@ pub(crate) fn compact_composer(
     };
     let ready = question_ready(s);
     let sending = !ready && terminal::composer::sending(s, review, target);
-    let retry = !ready && !sending && s.command.terminal_draft_unconfirmed(review, target);
+    let retry = terminal::composer::retry_needed(s, review, target);
     let empty = draft.text.is_empty() && !draft.is_composing();
     let send_title = if ready {
         "Send question"
@@ -2243,17 +2268,7 @@ pub(crate) fn compact_composer(
         ))
         .w_full()
         .fill(color(theme::CHROME))
-        .children(retry.then(|| {
-            label("Send unconfirmed. Check the terminal first.")
-                .key("compact-send-unconfirmed")
-                .role("status")
-                .color(color(theme::WORKING))
-                .w_full()
-                .px(8.0)
-                .py(2.0)
-                .truncate()
-                .help(terminal::composer::RETRY_HELP)
-        }))
+        .children((retry && !tight).then(|| terminal_retry_status(false)))
         .child(deck.key("compact-composer-controls").w_full())
 }
 

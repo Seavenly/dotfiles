@@ -307,6 +307,11 @@ pub(super) fn view(s: &State, layout: Option<CompactLayout>) -> El {
                     .min_w(0.0)
                     .truncate()
             }));
+        let title = if tight && terminal::composer::retry_needed(s, true, agent.target()) {
+            crate::ui::terminal_retry_status(true)
+        } else {
+            title
+        };
         let target = agent.target().clone();
         let handoff = crate::command_ui::navigation::review_handoff_hint(
             s,

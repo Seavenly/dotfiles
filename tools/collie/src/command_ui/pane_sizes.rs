@@ -87,6 +87,7 @@ impl Pane {
 
 pub(super) struct Sizing {
     window: u16,
+    terminal_toolbar: u16,
     preview: Option<(Pane, u16)>,
     preferred_terminal: Cell<Option<(u8, u16)>>,
     compact_inspector_open: bool,
@@ -97,6 +98,7 @@ impl Default for Sizing {
     fn default() -> Self {
         Self {
             window: 1360,
+            terminal_toolbar: 0,
             preview: None,
             preferred_terminal: Cell::default(),
             compact_inspector_open: false,
@@ -275,6 +277,16 @@ pub(crate) fn layout(s: &mut State, [_, _, width, _]: [f32; 4], tx: &mut Tx) {
     }
 }
 
+pub(crate) fn layout_terminal_toolbar(s: &mut State, [_, _, width, _]: [f32; 4], tx: &mut Tx) {
+    let width = width.round() as u16;
+    if width == 0 || s.command.sizing.terminal_toolbar == width {
+        tx.live_only();
+        return;
+    }
+    s.command.sizing.terminal_toolbar = width;
+    tx.instant();
+}
+
 fn usable_width(s: &State) -> u16 {
     let dividers = u16::from(s.command.sidebar_visible()) + u16::from(s.command.inspector());
     s.command
@@ -319,6 +331,15 @@ fn widths(s: &State) -> (u16, u16) {
 pub(super) fn work_width(s: &State) -> f32 {
     let (left, right) = widths(s);
     f32::from(usable_width(s).saturating_sub(left + right))
+}
+
+pub(super) fn terminal_toolbar_width(s: &State) -> f32 {
+    let width = s.command.sizing.terminal_toolbar;
+    if width == 0 {
+        work_width(s)
+    } else {
+        f32::from(width)
+    }
 }
 
 pub(super) fn compact_tools(s: &State) -> bool {

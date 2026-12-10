@@ -30,7 +30,9 @@ pub(crate) fn compact(s: &State) -> bool {
 }
 
 pub(super) fn compact_identity(s: &State) -> bool {
-    let width = if s.today.open {
+    let width = if s.compact_layout {
+        pane_sizes::terminal_toolbar_width(s)
+    } else if s.today.open {
         crate::today_ui::terminal_width(s)
     } else {
         pane_sizes::work_width(s)
@@ -38,16 +40,12 @@ pub(super) fn compact_identity(s: &State) -> bool {
     width < 520.0
 }
 
-pub(crate) fn resize_in_menu(s: &State) -> bool {
-    s.compact_layout && !s.today.open && pane_sizes::work_width(s) < 300.0
-}
-
 pub(crate) fn layout_in_menu(s: &State) -> bool {
-    s.compact_layout && !s.today.open && pane_sizes::work_width(s) < 350.0
+    s.compact_layout && pane_sizes::terminal_toolbar_width(s) < 550.0
 }
 
 pub(crate) fn narrow_touch_toolbar(s: &State) -> bool {
-    s.compact_layout && !s.today.open && pane_sizes::work_width(s) < 240.0
+    s.compact_layout && pane_sizes::terminal_toolbar_width(s) < 280.0
 }
 
 pub(crate) fn resize_here(s: &mut State, target: &Target, tx: &mut Tx) {
@@ -100,7 +98,7 @@ pub(crate) fn trigger(s: &State) -> El {
             return;
         }
         s.command.terminal_tools = s.snapshot.selected.clone();
-        let first = if s.snapshot.terminal_owned_elsewhere && resize_in_menu(s) {
+        let first = if s.snapshot.terminal_owned_elsewhere && layout_in_menu(s) {
             "take-control"
         } else if split::has_controls(s) {
             "split-right"
@@ -297,7 +295,7 @@ pub(crate) fn popover(s: &State, touch: bool) -> Option<El> {
         menu.w(230.0)
             .on_key(escape)
             .children(
-                (s.snapshot.terminal_owned_elsewhere && resize_in_menu(s)).then(|| {
+                (s.snapshot.terminal_owned_elsewhere && layout_in_menu(s)).then(|| {
                     menu_item(
                         "take-control",
                         "Resize terminal here",

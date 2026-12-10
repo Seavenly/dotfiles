@@ -948,10 +948,10 @@ pub(crate) fn terminal_requests(s: &State, target: &Target, narrow: bool) -> Opt
         format!("{count} requests")
     };
     let description = format!("{label} for {}", agent.title);
-    let caption = if !narrow {
+    let caption = if count > 99 {
+        if narrow { "? 99+" } else { "99+ requests" }.into()
+    } else if !narrow {
         label
-    } else if count > 99 {
-        "? 99+".into()
     } else {
         format!("? {count}")
     };

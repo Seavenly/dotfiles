@@ -34,6 +34,15 @@ pub(crate) fn sending(s: &State, review: bool, target: &Target) -> bool {
         .any(|send| send.review == review && &send.target == target)
 }
 
+pub(crate) fn retry_needed(s: &State, review: bool, target: &Target) -> bool {
+    let handoff = if review {
+        navigation::review_handoff_pending(s)
+    } else {
+        navigation::command_handoff_pending(s)
+    };
+    !handoff && !sending(s, review, target) && s.command.terminal_draft_unconfirmed(review, target)
+}
+
 pub(crate) fn draft_changed(s: &mut State, review: bool, target: &Target) {
     if let Some(send) = s
         .compact_submissions

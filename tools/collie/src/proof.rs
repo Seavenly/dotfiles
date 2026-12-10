@@ -2500,7 +2500,14 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "compact-terminal-input")?;
     rt.ime(rune::Ime::Commit("Keep this Today draft".into()));
     step(rt);
-    rt.set_viewport((256.0, 360.0), 1.0);
+    let shared_size = rt.state.snapshot.terminal_owned_elsewhere;
+    rt.update(|s, _| s.snapshot.terminal_owned_elsewhere = true);
+    rt.set_viewport((536.0, 360.0), 1.0);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [256.0, 0.0, 24.0, 360.0],
+        rune::DisplayFeatureOrientation::Vertical,
+        rune::DisplayFeatureState::Flat,
+    )]);
     rt.set_keyboard_inset(180.0);
     capture(rt, &dir.join("today-folded-125-keyboard.png"))?;
     let input = rt.presented("compact-terminal-input-viewport").context("Today input")?.0;
@@ -2517,12 +2524,23 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "compact-today-terminal",
         "compact-terminal-keys",
         "compact-terminal-send",
+        "new-terminal",
     ])?;
     ensure!(
         focused(rt, "compact-terminal-input")
             && active_composer_text(&rt.state) == "Keep this Today draft",
         "The smallest folded Today layout should keep the focused draft"
     );
+    ensure!(rt.find("take-control").is_none());
+    tap(rt, "terminal-actions")?;
+    let size = rt.presented("take-control").context("Resize in folded Today")?.0;
+    ensure!(
+        (size[0] + size[2]) * rt.zoom() <= 256.5 && (size[1] + size[3]) * rt.zoom() <= 180.5,
+        "Today should keep Resize reachable inside Terminal actions: {size:?}"
+    );
+    android_back(rt);
+    rt.update(|s, _| s.snapshot.terminal_owned_elsewhere = shared_size);
+    rt.set_display_features([]);
     rt.set_keyboard_inset(0.0);
     laptop_scale(rt, false);
     rt.set_viewport((390.0, 800.0), 1.0);
@@ -3494,7 +3512,20 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
                 "{key} must stay within the display area above the keyboard: {bounds:?}");
         }
         screenshot(rt, &dir.join("phone-composer-reopened-short-keyboard.png"))?;
-        tap(rt, "compact-terminal-input")?;
+        rt.set_keyboard_inset(0.0);
+        laptop_scale(rt, true);
+        rt.set_viewport((256.0, 360.0), 1.0);
+        rt.set_keyboard_inset(180.0);
+        screenshot(rt, &dir.join("phone-composer-retry-folded-125.png"))?;
+        visible_controls(rt, &controls)?;
+        let output = rt.presented("terminal-viewport").context("Terminal output before Retry")?.0;
+        ensure!(
+            output[3] >= crate::terminal::CELL_H && (output[1] + output[3]) * rt.zoom() <= 180.5,
+            "Checking an uncertain send needs a visible terminal line: {output:?}"
+        );
+        // The restored multiline field extends beyond its scroll viewport.
+        tap(rt, "compact-terminal-input-viewport")?;
+        ensure!(focused(rt, "compact-terminal-input"), "The folded composer must accept touch focus");
         rt.ime(rune::Ime::Commit(" edited".into()));
         step(rt);
         ensure!(active_composer_text(&rt.state) != unconfirmed && !shows_retry(rt)

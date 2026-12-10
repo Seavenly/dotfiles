@@ -570,6 +570,7 @@ fn pane(
                     .and_then(|frame| frame.as_ref().err())
                     .map_or("Focus pane to open terminal", String::as_str);
                 col()
+                    .key("split-pane-placeholder")
                     .w_full()
                     .grow(1.0)
                     .padding(8.0)
@@ -592,7 +593,8 @@ fn pane(
             .fill(color(theme::CHROME))
             .child(heading.w(0.0).min_w(0.0).grow(1.0))
             .children(return_live)
-    };
+    }
+    .key("split-pane-heading");
     let pane = col()
         .key(key)
         .min_w(0.0)
@@ -608,11 +610,13 @@ fn pane(
             }),
         )
         .child(heading)
-        .child(rune::el().w_full().h(1.0).fill(color(if is_active {
-            theme::ACCENT
-        } else {
-            theme::BORDER
-        })))
+        .child(
+            rune::el()
+                .key("split-pane-divider")
+                .w_full()
+                .h(1.0)
+                .fill(color(if is_active { theme::ACCENT } else { theme::BORDER })),
+        )
         .child(body);
     if let Some(drag) = drag {
         drag.bind(s, block, pane)
