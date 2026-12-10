@@ -152,17 +152,26 @@ fn dismiss_choices(s: &mut State, tx: &mut Tx) {
     }
 }
 
-pub(crate) fn picker_back(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
-    if !crate::system_back::is_back(event)
-        || !s.review.open
+pub(super) fn picker_visible(s: &State) -> bool {
+    if !s.review.open
         || !s.review.show_agent
         || !s.review.show_agent_picker
         || (s.compact_layout && s.compact_review_pane != super::CompactPane::Agent)
+        || !matches!(s.snapshot.connection, Connection::Online(_))
+    {
+        return false;
+    }
+    let candidates = s.review_companions();
+    candidates.len() > 1 && s.pick_review_companion(&candidates).is_some()
+}
+
+pub(crate) fn picker_back(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if !crate::system_back::is_back(event)
+        || !picker_visible(s)
         || s.compact_drawer.is_some()
         || crate::command_ui::workspace_overlay_open(s)
         || super::drafts::open(s)
         || super::files::open(s)
-        || s.review_companion().is_none()
     {
         return false;
     }
@@ -217,6 +226,7 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
     if let Some(agent) = s.pick_review_companion(&candidates) {
         let live = matches!(s.snapshot.connection, Connection::Online(_))
             && terminal_for(s, agent.target()).is_some();
+        let picker_open = live && candidates.len() > 1 && s.review.show_agent_picker;
         let action_height = if touch_entry { 44.0 } else { 27.0 };
         let native_patch = matches!(s.review.detail, Detail::Diff(_));
         let compact = short_landscape || (s.review.compact_patch && native_patch);
@@ -237,8 +247,7 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
             &title
         };
         let title = if candidates.len() > 1 {
-            let open = live && s.review.show_agent_picker;
-            let switch = chrome_button("review-switch-agent", caption, open, |s, tx| {
+            let switch = chrome_button("review-switch-agent", caption, picker_open, |s, tx| {
                 if s.review.show_agent_picker {
                     dismiss_choices(s, tx);
                 } else {
@@ -247,7 +256,7 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
                 }
             })
             .press_on_return()
-            .expanded(open)
+            .expanded(picker_open)
             .label(format!("Switch linked agent. Current agent is {title}"))
             .help(format!("{title} · Switch linked agent"))
             .h(if touch_entry { action_height } else { 26.0 })
@@ -328,8 +337,7 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
                     .wrap()
             }))
             .children(
-                (live && candidates.len() > 1 && s.review.show_agent_picker)
-                    .then(|| choices(&candidates, Some(agent), touch_entry)),
+                picker_open.then(|| choices(&candidates, Some(agent), touch_entry)),
             )
             .children(
                 s.snapshot

@@ -2310,7 +2310,7 @@ impl State {
             || self.review.tools_open
             || self.review.file_picker.is_some()
             || self.review.draft_panel.is_some()
-            || self.review.show_agent_picker
+            || agent::picker_visible(self)
     }
 
     #[cfg(collie_webview)]
@@ -3048,7 +3048,7 @@ impl State {
     pub(crate) fn can_focus_review_visit(&self, visit: &PatchVisit, tx: &Tx) -> bool {
         self.review.open
             && self.review.patch_visit() == *visit
-            && !self.review.show_agent_picker
+            && !agent::picker_visible(self)
             && !self.review_overlay_open(tx)
     }
 
@@ -4356,7 +4356,9 @@ pub fn view(
         let tab = |id: &'static str, title, pane| {
             chrome_button(id, title, active == pane, move |s, tx| {
                 s.compact_review_pane = pane;
-                if pane == CompactPane::Agent && !s.review.show_agent {
+                if pane != CompactPane::Agent {
+                    s.review.show_agent_picker = false;
+                } else if !s.review.show_agent {
                     s.review.show_agent = true;
                     s.sync_review_previews();
                 }
