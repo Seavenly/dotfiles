@@ -1802,7 +1802,13 @@ pub(super) fn view(s: &State, touch: bool) -> El {
             (
                 view.page_caption
                     .clone()
-                    .unwrap_or_else(|| format!("Task report · {}", report.title)),
+                    .unwrap_or_else(|| {
+                        if compact {
+                            report.title.clone()
+                        } else {
+                            format!("Task report · {}", report.title)
+                        }
+                    }),
                 reports::updated(modified),
             )
         }
@@ -1976,6 +1982,10 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                 .shortcut_hint(browser_chord("Shift-D")),
         );
     }
+    let copy = compact.then(|| copy_link_title(s)).flatten();
+    if let Some(label) = copy.filter(|_| showing_tools) {
+        controls.push(secondary("browser-copy-link", label, copy_link));
+    }
     let return_button = action("show-terminal", close_report_label(s), return_to_terminal)
         .shortcut_hint(if view.in_review() {
             browser_chord(if cfg!(target_os = "android") {
@@ -2022,7 +2032,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                     .gap(4.0)
                     .items_center()
                     .children(retry.or_else(find))
-                    .children((!controls.is_empty()).then(|| {
+                    .children((!controls.is_empty() || copy.is_some()).then(|| {
                         action("browser-more", "⋯", |s, tx| {
                             s.html.tools_open = true;
                             tx.focus_when_shown("browser-close-more", tx.by_keys());
