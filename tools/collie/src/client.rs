@@ -149,6 +149,9 @@ pub struct State {
     compact_review_drafts: HashMap<Target, TextEdit>,
     compact_submissions: Vec<terminal::composer::Submission>,
     compact_terminal_keys: ui::TerminalKeys,
+    foreground_fit: Option<(u64, u64)>,
+    #[cfg(all(target_os = "android", collie_webview))]
+    android_draft: Option<crate::android_draft::Editor>,
     expanded_terminal_draft: Option<(bool, Target)>,
     compact_layout: bool,
     compact_review_pane: review_ui::CompactPane,
@@ -377,6 +380,32 @@ impl State {
             self.schedule_rex_retry(tx).map(TerminalResize::RetryAfter)
         };
         self.notice != notice
+    }
+
+    fn fit_on_focus(&mut self, tx: &mut Tx) -> bool {
+        if self.window_focused != Some(true)
+            || self.terminal_content_bounds.is_none()
+            || !terminal::can_input(self)
+            || !command_ui::showing_shell_workspace(self)
+            || !terminal::shared_grid_needs_fit(self)
+        {
+            return false;
+        }
+        let visit = (self.snapshot.connection_epoch, self.snapshot.selection_ack);
+        if self.foreground_fit == Some(visit) {
+            return false;
+        }
+        let Some(target) = self.snapshot.selected.clone() else { return false };
+        let (cols, rows) = self.terminal_size;
+        if self.send(Command::TakeTerminalSize {
+            target: target.clone(), cols, rows, selection: visit.1,
+        }) {
+            self.foreground_fit = Some(visit);
+            self.terminal_resize = Some(TerminalResize::Queued(target, cols, rows));
+        } else {
+            self.schedule_rex_retry(tx);
+        }
+        true
     }
 
     fn schedule_rex_retry(&self, tx: &mut Tx) -> Option<Instant> {
@@ -1621,6 +1650,9 @@ fn init() -> State {
         compact_review_drafts: HashMap::new(),
         compact_submissions: Vec::new(),
         compact_terminal_keys: ui::TerminalKeys::Closed,
+        foreground_fit: None,
+        #[cfg(all(target_os = "android", collie_webview))]
+        android_draft: None,
         expanded_terminal_draft: None,
         compact_layout: false,
         compact_review_pane: review_ui::CompactPane::Queue,
@@ -1657,6 +1689,8 @@ fn setup(s: &mut State, waker: Waker) {
         return;
     }
     s.clipboard_image.set_wake(waker.clone());
+    #[cfg(all(target_os = "android", collie_webview))]
+    crate::android_draft::setup(waker.clone());
     let syntax_waker = waker.clone();
     s.review.start_syntax(move || syntax_waker());
     #[cfg(collie_webview)]
@@ -2019,8 +2053,15 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         }
     }
     changed |= s.retry_terminal_selection(tx);
+    if cfg!(target_os = "android") {
+        changed |= s.fit_on_focus(tx);
+    }
     changed |= s.fit_terminal(tx);
     changed |= terminal::search::poll(s);
+    #[cfg(all(target_os = "android", collie_webview))]
+    {
+        changed |= crate::android_draft::poll(s, tx);
+    }
     changed |= terminal::composer::poll(s, tx);
     changed |= poll_bundle_tunnel(s, tx);
     if let Some(update) = s.hq_worker.as_ref().and_then(hq::Worker::take_update) {
@@ -2162,6 +2203,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= terminal::poll_copy(s, tx);
     changed |= terminal::clipboard_image::poll(s, tx);
     changed |= terminal::file_upload::poll(s, tx);
+    terminal::touch_scroll::poll(s, tx);
     changed |= terminal::cursor::poll(s, tx);
     changed |= command_ui::leader::poll(s, tx);
     changed |= command_ui::CommandView::poll_settings(s, tx);
@@ -2297,6 +2339,7 @@ fn client_app(init_state: impl FnOnce() -> State + 'static) -> rune::App<State> 
 }
 
 fn client_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    s.touch_scroll.stop_coasting();
     #[cfg(all(target_os = "android", feature = "android-client"))]
     if !s.demo && s.android.editing {
         return system_back::navigate(s, event, tx);

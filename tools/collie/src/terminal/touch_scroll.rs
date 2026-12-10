@@ -1,11 +1,13 @@
 use collie::terminal_screen::{TerminalFrame, WheelBehavior};
-use rune::{Drag, Live, Phase, Tx};
+use rune::{Drag, Live, Phase, Tx, WheelEvent};
+use std::time::Duration;
 
 use super::{CellSize, State, TerminalVisit, ViewportChange, cell_height, viewport_command};
 
 pub(crate) struct TouchScroll {
     pub(super) offset: Live<[f32; 2]>,
     drag: Option<DragPosition>,
+    motion: Option<Motion>,
 }
 
 struct DragPosition {
@@ -23,6 +25,7 @@ impl Default for TouchScroll {
         Self {
             offset: Live::new([0.0; 2]),
             drag: None,
+            motion: None,
         }
     }
 }
@@ -33,6 +36,11 @@ impl TouchScroll {
     }
 
     pub(crate) fn reset(&mut self) {
+        self.motion = None;
+        self.clear_drag();
+    }
+
+    fn clear_drag(&mut self) {
         self.drag = None;
         self.offset.set([0.0; 2]);
     }
@@ -46,15 +54,15 @@ impl TouchScroll {
                 && frame.height() == drag.rows
                 && drag.line_height == line_height
         }) else {
-            self.reset();
+            self.clear_drag();
             return;
         };
         let Some(history) = frame.scrollback else {
-            self.reset();
+            self.clear_drag();
             return;
         };
         if drag.released && history.top == drag.requested {
-            self.reset();
+            self.clear_drag();
             return;
         }
         let offset = ((history.top as f64 - drag.top) as f32).clamp(
@@ -65,101 +73,273 @@ impl TouchScroll {
     }
 }
 
+const FRAME: Duration = Duration::from_millis(16);
+const FRICTION: f32 = 6.0;
+
+struct Motion {
+    visit: TerminalVisit,
+    sample_at: f64,
+    sample_y: f32,
+    last_move: f64,
+    velocity: f32,
+    point: (f32, f32),
+    coast: Option<(f64, f64)>,
+}
+
+impl Motion {
+    fn sample(&mut self, clock: f64, dy: f32, point: (f32, f32)) {
+        self.last_move = clock;
+        self.point = point;
+        let elapsed = clock - self.sample_at;
+        if elapsed < 0.006 {
+            return;
+        }
+        self.velocity = if elapsed <= 0.1 {
+            let speed = ((dy - self.sample_y) / elapsed as f32).clamp(-2400.0, 2400.0);
+            if speed.signum() == self.velocity.signum() {
+                speed * 0.75 + self.velocity * 0.25
+            } else {
+                speed
+            }
+        } else {
+            0.0
+        };
+        self.sample_at = clock;
+        self.sample_y = dy;
+    }
+
+    fn release(&mut self, clock: f64) -> bool {
+        if clock - self.last_move > 0.09 || self.velocity.abs() < 200.0 {
+            return false;
+        }
+        self.coast = Some((clock, clock));
+        true
+    }
+
+    fn advance(&mut self, clock: f64) -> Option<f32> {
+        let (start, last) = self.coast?;
+        if clock - start > 0.8 || self.velocity.abs() < 45.0 {
+            return None;
+        }
+        let elapsed = (clock - last).clamp(0.0, 0.045) as f32;
+        let new_velocity = self.velocity * (-FRICTION * elapsed).exp();
+        let distance = (self.velocity - new_velocity) / FRICTION;
+        self.coast = Some((start, clock));
+        self.velocity = new_velocity;
+        Some(distance)
+    }
+}
+
+impl TouchScroll {
+    pub(crate) fn stop_coasting(&mut self) {
+        if self
+            .motion
+            .as_ref()
+            .is_some_and(|motion| motion.coast.is_some())
+        {
+            self.reset();
+        }
+    }
+}
+
 pub(super) fn drag(
     s: &mut State,
     visit: &TerminalVisit,
     event: &mut Drag,
     tx: &mut Tx,
     cells: CellSize,
-) -> bool {
-    let Some(frame) = s
-        .snapshot
-        .frame
-        .as_ref()
-        .filter(|frame| frame.wheel == WheelBehavior::History)
-    else {
-        s.touch_scroll.reset();
-        return false;
-    };
-    let Some(history) = frame.scrollback else {
-        s.touch_scroll.reset();
-        return false;
-    };
-    let matches = s
-        .touch_scroll
-        .drag
-        .as_ref()
-        .is_some_and(|drag| drag.visit == *visit);
+) {
+    let clock = tx.clock();
     match event.phase {
-        Phase::Down => s.touch_scroll.reset(),
+        Phase::Down => {
+            s.touch_scroll.reset();
+            s.touch_scroll.motion = Some(Motion {
+                visit: visit.clone(),
+                sample_at: clock,
+                sample_y: 0.0,
+                last_move: clock,
+                velocity: 0.0,
+                point: (event.x, event.y),
+                coast: None,
+            });
+        }
         Phase::Move => {
-            let Some(delta) = super::touch_delta(event) else {
-                tx.live_only();
-                return true;
-            };
-            if !matches {
-                s.touch_scroll.drag = Some(DragPosition {
-                    visit: visit.clone(),
-                    top: history.top as f64,
-                    requested: history.top,
-                    columns: frame.columns,
-                    rows: frame.height(),
-                    line_height: cells.height,
-                    released: false,
-                });
-            }
-            let drag = s
-                .touch_scroll
-                .drag
-                .as_mut()
-                .expect("drag position was initialized");
-            drag.top =
-                (drag.top - f64::from(delta.dy / cells.height)).clamp(0.0, history.end() as f64);
-            let row = drag.top.ceil() as usize;
-            let moved = row != drag.requested;
-            drag.requested = row;
-            s.follow_terminal_cursor = false;
-            s.touch_scroll
-                .update_frame(s.snapshot.frame.as_ref(), cells.height);
-            if moved
-                && !s.send(viewport_command(
-                    s,
-                    visit.target.clone(),
-                    ViewportChange::Row(row),
-                ))
-            {
-                s.touch_scroll.reset();
-                return true;
+            if let Some(delta) = super::touch_delta(event) {
+                if let Some(motion) = &mut s.touch_scroll.motion {
+                    motion.sample(clock, event.dy, (event.x, event.y));
+                }
+                let _ = apply_delta(s, visit, delta, tx, cells);
+                return;
             }
         }
         Phase::Up => {
-            if let Some(drag) = s.touch_scroll.drag.as_mut().filter(|_| matches) {
-                let row = (drag.top.round() as usize).min(history.end());
-                let needs_row = row != drag.requested;
-                drag.top = row as f64;
-                drag.requested = row;
-                drag.released = true;
-                s.touch_scroll
-                    .update_frame(s.snapshot.frame.as_ref(), cells.height);
-                if needs_row
-                    && !s.send(viewport_command(
-                        s,
-                        visit.target.clone(),
-                        ViewportChange::Row(row),
-                    ))
-                {
-                    s.touch_scroll.reset();
-                    return true;
-                }
+            let coast = !event.cancelled()
+                && s.touch_scroll
+                    .motion
+                    .as_mut()
+                    .is_some_and(|motion| motion.release(clock));
+            if coast {
+                tx.wake_after(FRAME);
+            } else {
+                finish(s, tx, cells);
             }
         }
     }
     tx.live_only();
-    true
+}
+
+fn apply_delta(
+    s: &mut State,
+    visit: &TerminalVisit,
+    event: WheelEvent,
+    tx: &mut Tx,
+    cells: CellSize,
+) -> bool {
+    let history = s
+        .snapshot
+        .frame
+        .as_ref()
+        .filter(|frame| frame.wheel == WheelBehavior::History)
+        .and_then(|frame| {
+            frame
+                .scrollback
+                .map(|history| (history, frame.columns, frame.height()))
+        });
+    let Some((history, columns, rows)) = history else {
+        return super::wheel(s, event, tx, cells);
+    };
+    let drag = s.touch_scroll.drag.get_or_insert_with(|| DragPosition {
+        visit: visit.clone(),
+        top: history.top as f64,
+        requested: history.top,
+        columns,
+        rows,
+        line_height: cells.height,
+        released: false,
+    });
+    let previous = drag.top;
+    drag.top = (drag.top - f64::from(event.dy / cells.height)).clamp(0.0, history.end() as f64);
+    let row = drag.top.ceil() as usize;
+    let moved = row != drag.requested;
+    let at_edge = previous == drag.top && event.dy != 0.0;
+    drag.requested = row;
+    s.follow_terminal_cursor = false;
+    s.touch_scroll
+        .update_frame(s.snapshot.frame.as_ref(), cells.height);
+    if moved
+        && !s.send(viewport_command(
+            s,
+            visit.target.clone(),
+            ViewportChange::Row(row),
+        ))
+    {
+        s.touch_scroll.reset();
+        return false;
+    }
+    tx.live_only();
+    !at_edge
+}
+
+fn finish(s: &mut State, tx: &mut Tx, cells: CellSize) {
+    s.touch_scroll.motion = None;
+    let Some(history) = s.snapshot.frame.as_ref().and_then(|frame| frame.scrollback) else {
+        s.touch_scroll.clear_drag();
+        return;
+    };
+    if let Some(drag) = &mut s.touch_scroll.drag {
+        let row = (drag.top.round() as usize).min(history.end());
+        let needs_row = row != drag.requested;
+        let target = drag.visit.target.clone();
+        drag.top = row as f64;
+        drag.requested = row;
+        drag.released = true;
+        s.touch_scroll
+            .update_frame(s.snapshot.frame.as_ref(), cells.height);
+        if needs_row && !s.send(viewport_command(s, target, ViewportChange::Row(row))) {
+            s.touch_scroll.reset();
+            return;
+        }
+    }
+    tx.live_only();
+}
+
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
+    let Some(motion) = s
+        .touch_scroll
+        .motion
+        .as_ref()
+        .filter(|motion| motion.coast.is_some())
+    else {
+        return;
+    };
+    if !motion.visit.current(s)
+        || s.window_focused == Some(false)
+        || !crate::command_ui::showing_shell_workspace(s)
+    {
+        s.touch_scroll.reset();
+        return;
+    }
+    let visit = motion.visit.clone();
+    let (x, y) = motion.point;
+    let clock = tx.clock();
+    let cells = CellSize::for_font(s.command.terminal_font_size());
+    let delta = s
+        .touch_scroll
+        .motion
+        .as_mut()
+        .and_then(|motion| motion.advance(clock));
+    if let Some(delta) = delta
+        && (delta == 0.0
+            || apply_delta(
+                s,
+                &visit,
+                WheelEvent::new(0.0, delta).at(x, y).touch(true),
+                tx,
+                cells,
+            ))
+    {
+        tx.wake_after(FRAME);
+    } else {
+        finish(s, tx, cells);
+    }
 }
 
 pub(crate) fn update(s: &mut State) {
     let line_height = cell_height(s);
     s.touch_scroll
         .update_frame(s.snapshot.frame.as_ref(), line_height);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use collie::backend::Target;
+
+    #[test]
+    fn a_flick_coasts_with_decreasing_steps_but_a_hold_does_not() {
+        let mut motion = Motion {
+            visit: TerminalVisit {
+                target: Target {
+                    session: "s".into(),
+                    block: "b".into(),
+                },
+                epoch: 1,
+                selection: 1,
+            },
+            sample_at: 0.0,
+            sample_y: 0.0,
+            last_move: 0.0,
+            velocity: 0.0,
+            point: (0.0, 0.0),
+            coast: None,
+        };
+        motion.sample(0.02, 35.0, (0.0, 35.0));
+        motion.sample(0.04, 75.0, (0.0, 75.0));
+        assert!(!motion.release(0.2));
+        assert!(motion.release(0.05));
+        let first = motion.advance(0.066).unwrap();
+        let second = motion.advance(0.082).unwrap();
+        assert!(first > second && second > 0.0);
+        assert!(motion.advance(0.86).is_none());
+    }
 }

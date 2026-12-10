@@ -1107,6 +1107,12 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
         )
         .on_window_focus(|s: &mut State, focused, tx| {
             s.window_focused = Some(focused);
+            if !focused {
+                s.foreground_fit = None;
+                s.touch_scroll.reset();
+            } else if cfg!(target_os = "android") {
+                tx.request_poll();
+            }
             crate::terminal::cursor::window_focus(s, focused, tx);
             if focused && s.command.inspecting_pulls() {
                 tx.wake_after(Duration::ZERO);
@@ -2112,7 +2118,10 @@ fn expanded_terminal_draft(s: &State, bounds: [f32; 4]) -> Option<El> {
             crate::terminal::composer::draft_changed(s, review, &edit);
         },
     )
-    .align_y(Align::Start);
+    .align_y(Align::Start)
+    .caret_blink(false)
+    .caret_color(color(theme::LINK))
+    .caret_style(rune::CaretStyle::new().width(2.5));
     let close = |s: &mut State, tx: &mut Tx| { close_expanded_terminal_draft(s, tx); };
     Some(form_overlay("expanded-terminal-overlay", bounds).padding(6.0).child(
         col().key("expanded-terminal-draft")
@@ -2285,6 +2294,10 @@ pub(crate) fn compact_composer(
             .line([13.5, 13.5], [9.0, 13.5], 1.2, rune::LineCap::Round, ink)
             .line([2.5, 2.5], [13.5, 13.5], 1.2, rune::LineCap::Round, ink);
         chrome_button("expand-terminal-draft", "", false, move |s, tx| {
+            #[cfg(all(target_os = "android", collie_webview))]
+            if crate::android_draft::open(s, review, &target, tx) {
+                return;
+            }
             s.expanded_terminal_draft = Some((review, target.clone()));
             tx.focus_when_shown("expanded-terminal-input", false);
         })

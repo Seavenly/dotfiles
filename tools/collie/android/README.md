@@ -7,14 +7,15 @@ On a narrow screen, swipe inward near the top of the Command terminal to
 open Sessions from the left or Details from the right. Android’s Back gesture
 is available along the rest of the edge. Swipe vertically in the terminal
 to read its scrollback. In Command, the text moves with your finger between
-rows and settles on a full row when you lift it. A vertical swipe also
+rows. A quick flick coasts and slows to a stop. A vertical swipe also
 scrolls the read-only output in a pinned or split preview. Android Back
 returns through the current workspace.
 In folded Command, tap the current title to switch tasks or shells. Open
 Sessions for Today, Review, or Epic. Terminal actions holds **New terminal**
 and **Open task report**, and Details holds the connection and notifications.
-When another client owns a Rex grid that differs from the phone’s width,
-tap **Fit** in the toolbar to size that shared terminal for the phone.
+When you return to Collie and another client owns a narrower or wider
+Rex grid, Collie sizes that shared terminal to the phone. The toolbar’s
+**Fit** action can resize it again if another client takes over.
 Escape from a hardware keyboard or the **Keys** menu goes to the terminal during
 normal typing. To copy output, hold the terminal and choose **Select text**.
 Drag across the text, then tap **Copy**. **Cancel**, Escape, or Android Back
@@ -37,9 +38,9 @@ The composer clears a submitted draft after Rex acknowledges both paste and
 Enter. If delivery is uncertain, Collie keeps the text. Check the terminal
 before retrying.
 The folded composer grows as a message wraps. Use **Expand draft** for a
-full-width editor with **Send** below it. **Done** or Back keeps the draft
-and returns it to the inline composer. Return in the expanded editor inserts
-a new line.
+full-width Android text editor with **Send** below it. **Done** or Back keeps
+the draft and returns it to the inline composer. Return inserts a new line.
+The expanded editor uses Android’s caret, selection, and keyboard editing.
 In Review’s tuicr pane, tap **Aa** to compose text. **Paste** inserts it in
 the terminal. Use the separate **Enter** key when tuicr calls for Return.
 In Command, open **Terminal actions** and choose **Attach file** to send a
@@ -162,11 +163,11 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.178 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.179 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`324db38119b80649f85854316fe3ea8da59e0d83c4e257c0bd8aabf6fc1fb997`.
+`8dd7389acdb4fc8560ef0c0dd7003fbc2a6ed91abc74aa5d08e33374c503a536`.
 To install manually, use Moshi Preview on port `18766` with path
-`/install-0.2.178.html`.
+`/install-0.2.179.html`.
 
 Android and desktop use the same Rune views, application state, design system,
 and Rex and HQ workflows. The Android adapter handles SSH over NetBird, secure
@@ -807,6 +808,12 @@ so Collie sends the individual steps together without waiting for each
 reply. The folded mouse fixture verifies that a six-line drag delivers all
 six steps. Update verification also checks progress against the exact
 downloaded byte count.
+
+Version 0.2.179 adds decaying flicks and fits shared grids when Android
+returns to the foreground. A disposable Rex fixture verifies scroll steps
+after finger release and checks that a background window leaves the shared
+grid alone. Android’s expanded editor now uses the platform’s multiline
+text field and saves changes back to the same terminal draft.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run

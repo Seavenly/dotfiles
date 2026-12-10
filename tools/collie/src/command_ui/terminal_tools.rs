@@ -310,6 +310,23 @@ pub(crate) fn popover(s: &State, touch: bool, folded: bool) -> Option<El> {
         } else {
             menu
         };
+        let menu = menu.w(230.0)
+            .on_key(escape)
+            .children((folded || new_in_menu(s)).then(|| {
+                menu_item(
+                    "new-terminal-from-actions",
+                    "New terminal",
+                    false,
+                    move |s, _| {
+                        if expanded(s) && s.snapshot.selected.as_ref() == Some(&create) {
+                            reset(s);
+                            s.new_terminal(&create.session);
+                        }
+                    },
+                )
+                .h(height)
+                .help("New terminal in this space")
+            }));
         let menu = menu.child(
             menu_item("terminal-attach-file", "Attach file…", false, |s, tx| {
                 reset(s);
@@ -329,23 +346,7 @@ pub(crate) fn popover(s: &State, touch: bool, folded: bool) -> Option<El> {
             )
             .h(44.0)
         }));
-        menu.w(230.0)
-            .on_key(escape)
-            .children((folded || new_in_menu(s)).then(|| {
-                menu_item(
-                    "new-terminal-from-actions",
-                    "New terminal",
-                    false,
-                    move |s, _| {
-                        if expanded(s) && s.snapshot.selected.as_ref() == Some(&create) {
-                            reset(s);
-                            s.new_terminal(&create.session);
-                        }
-                    },
-                )
-                .h(height)
-                .help("New terminal in this space")
-            }))
+        menu
             .children(folded.then(|| report_action(s, target, height)).flatten())
             .children(
                 (s.snapshot.terminal_owned_elsewhere && (folded || layout_in_menu(s))).then(|| {

@@ -314,6 +314,7 @@ pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
                 }
                 focus(s, tx);
             })
+            .on_any_press(|s: &mut State, _, _, _| s.touch_scroll.stop_coasting())
             .on_secondary_press_local({
                 let frame = frame.clone();
                 move |s: &mut State, event, tx| {
@@ -332,11 +333,7 @@ pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
                         && touch_visit.current(s)
                     {
                         let routes::RoutedTerminal::Main(visit) = &touch_visit else { return };
-                        if !touch_scroll::drag(s, visit, event, tx, cells)
-                            && let Some(delta) = touch_delta(event)
-                        {
-                            wheel(s, delta, tx, cells);
-                        }
+                        touch_scroll::drag(s, visit, event, tx, cells);
                     }
                 } else {
                     selection_drag(s, event, tx, cells);

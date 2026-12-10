@@ -20,6 +20,7 @@ class CollieActivity : RuneActivity() {
     private var activityStarted = false
     private lateinit var alerts: CollieAlerts
     private val updates by lazy { CollieUpdates(this) }
+    private val draftEditor by lazy { CollieDraftEditor(this, ::onCollieDraftEvent) }
     private var systemBackCallback: Any? = null
 
     override fun nativeLibraryName(): String = "collie"
@@ -110,6 +111,12 @@ class CollieActivity : RuneActivity() {
         super.onPause()
     }
 
+    fun dispatchCollieDraft(raw: String) {
+        runOnUiThread { if (!isDestroyed && !isFinishing) draftEditor.dispatch(raw) }
+    }
+
+    private external fun onCollieDraftEvent(raw: String)
+
     fun checkCollieUpdates(origin: String) {
         runOnUiThread { if (!isDestroyed && !isFinishing) updates.check(origin) }
     }
@@ -178,6 +185,7 @@ class CollieActivity : RuneActivity() {
             }
         }
         systemBackCallback = null
+        draftEditor.close()
         alerts.close()
         detachCollieHost()
         web?.clear()

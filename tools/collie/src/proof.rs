@@ -393,7 +393,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         || std::env::var_os("COLLIE_FOLDED_COMPOSER_RECEIPTS_PROOF").is_some()
         || matches!(
             std::env::var("COLLIE_TERMINAL_INPUT_PROOF").as_deref(),
-            Ok("pan" | "touch-latency" | "touch-mouse" | "file-upload")
+            Ok("pan" | "touch-latency" | "touch-mouse" | "touch-flick" | "file-upload")
         );
     setup(&mut state, Arc::new(|| {}));
     PROOF_VIEW_BUILDS.set(std::env::var_os("COLLIE_TEST_PREVIEW_RESIZE").map(|_| 0));
@@ -12351,6 +12351,18 @@ fn prove_shared_viewport(rt: &mut Runtime<State>) -> Result<()> {
     })?;
     ensure!(rt.find("resize-terminal-fit").is_none());
     println!("PASS: Folded Fit takes Rex size ownership and expands the live grid");
+    rt.update(|s, _| s.window_focused = Some(false));
+    runtime.block_on(other.take_size(&target, 40, 24))?;
+    wait(rt, |s| s.snapshot.terminal_owned_elsewhere && crate::terminal::shared_grid_needs_fit(s))?;
+    rt.update(|s, tx| {
+        assert!(!s.fit_on_focus(tx), "An inactive window must leave the shared size alone");
+        s.window_focused = Some(true);
+        assert!(s.fit_on_focus(tx), "Returning to the active window must fit its terminal");
+        assert!(!s.fit_on_focus(tx), "The focus visit must claim the size only once");
+    });
+    wait(rt, |s| !s.snapshot.terminal_owned_elsewhere && s.snapshot.frame.as_ref()
+        .is_some_and(|frame| frame.columns == s.terminal_size.0))?;
+    println!("PASS foreground fit expands the shared grid once and leaves background clients alone");
     Ok(())
 }
 
@@ -13812,18 +13824,35 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
         return prove_terminal_pointer(rt);
     }
     wait(rt, prompt)?;
-    if mode == "touch-mouse" {
+    if matches!(mode, "touch-mouse" | "touch-flick") {
         rt.set_viewport((412.0, 800.0), 1.0);
         step(rt);
         let y = 230.0;
         let dragged = 6.3 * crate::terminal::cell_height(&rt.state);
         rt.touch(1, rune::TouchPhase::Started, 160.0, y, 0.0);
-        rt.touch(1, rune::TouchPhase::Moved, 160.0, y + dragged, 0.02);
-        rt.touch(1, rune::TouchPhase::Ended, 160.0, y + dragged, 0.04);
+        if mode == "touch-flick" {
+            for sample in 1..=3 {
+                rt.touch(1, rune::TouchPhase::Moved, 160.0,
+                    y + dragged * sample as f32 / 3.0, f64::from(sample) * 0.02);
+                step(rt);
+            }
+            rt.touch(1, rune::TouchPhase::Ended, 160.0, y + dragged, 0.07);
+        } else {
+            rt.touch(1, rune::TouchPhase::Moved, 160.0, y + dragged, 0.02);
+            rt.touch(1, rune::TouchPhase::Ended, 160.0, y + dragged, 0.04);
+        }
         wait(rt, |s| s.snapshot.frame.as_ref().is_some_and(|frame| {
             frame.contents().contains("TOUCH_WHEEL_EVENTS:")
         }))?;
         let frame = rt.state.snapshot.frame.as_ref().context("Rex mouse fixture")?;
+        if mode == "touch-flick" {
+            let count: usize = frame.contents().lines()
+                .find_map(|line| line.trim().strip_prefix("TOUCH_WHEEL_EVENTS:"))
+                .context("Number of flick steps")?.parse()?;
+            ensure!(count > 6, "A flick should keep scrolling after release, received {count} steps");
+            println!("PASS a folded touch flick keeps scrolling after release");
+            return Ok(());
+        }
         ensure!(frame.contents().contains("TOUCH_WHEEL_EVENTS:6"),
             "A six-line drag should reach the full-screen program as six wheel steps: {}", frame.contents());
         println!("PASS a six-line folded touch drag delivers all six wheel steps to the Rex program");

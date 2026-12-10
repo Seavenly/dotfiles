@@ -269,7 +269,7 @@ with open(trace, "ab", buffering=0) as output:
                     [sys.executable, str(program), str(trace), "TERMINAL_INPUT_READY"]))
                 env.update(COLLIE_TERMINAL_INPUT_PROOF=mode, COLLIE_MOUSE_TRACE=str(trace),
                            COLLIE_MOUSE_OTHER=other, COLLIE_MOUSE_ACTIVE=active)
-            elif mode == "touch-mouse":
+            elif mode in ("touch-mouse", "touch-flick"):
                 receiver = r"""
 import os
 import re
