@@ -1332,7 +1332,9 @@ pub(super) fn can_return(s: &State, binding: &Binding) -> bool {
     };
     let live = match placement {
         Placement::Review => {
-            binding.matches_review_owner(s) && matches!(source, Source::Published { .. })
+            binding.has_live_terminal(s)
+                && binding.matches_review_owner(s)
+                && matches!(source, Source::Published { .. })
         }
         Placement::Command => binding.current(s),
     };

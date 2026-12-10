@@ -2266,7 +2266,7 @@ impl State {
             return false;
         }
         let linked = self
-            .review_companion()
+            .pick_review_companion(&self.displayed_review_companions())
             .is_some_and(|visit| visit.target() == &report.target);
         linked
             || self.review.report_origin.as_ref().is_some_and(|origin| {

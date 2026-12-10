@@ -6175,9 +6175,24 @@ fn prove_report(rt: &mut Runtime<State>, dir: &Path, blocks: &str) -> Result<()>
         binding.keeps_loaded(&rt.state, &loaded, &disconnected) && !binding.current(&rt.state),
         "The verified preview should survive rebuilding the same Rex catalog, with Review links unavailable"
     );
-    rt.state.snapshot.sessions = catalog;
     rt.state.snapshot.connection = previous;
     rt.state.hq_worker = worker;
+    let cached = rt.state.snapshot.cached_sessions.replace(catalog.clone());
+    let catalog_loaded = std::mem::replace(&mut rt.state.snapshot.catalog_loaded, false);
+    let online_before_catalog = Source::current(&rt.state, owner, id);
+    ensure!(
+        binding.keeps_loaded(&rt.state, &loaded, &online_before_catalog)
+            && !binding.current(&rt.state),
+        "Connecting to Rex before its catalog returns should keep the report readable and its links inactive"
+    );
+    rt.state.snapshot.catalog_loaded = true;
+    ensure!(
+        !binding.keeps_loaded(&rt.state, &loaded, &online_before_catalog),
+        "An authoritative catalog without the owner must invalidate the previous task's report"
+    );
+    rt.state.snapshot.sessions = catalog;
+    rt.state.snapshot.cached_sessions = cached;
+    rt.state.snapshot.catalog_loaded = catalog_loaded;
     if let Some(signal) = std::env::var_os("COLLIE_REPORT_VERSION_READY") {
         let modified = published(&rt.state, owner).and_then(|report| report.modified);
         std::fs::write(signal, b"ready\n")?;

@@ -172,17 +172,30 @@ pub(super) struct Binding {
 }
 
 impl Binding {
+    pub(super) fn has_live_terminal(&self, s: &State) -> bool {
+        matches!(s.snapshot.connection, Connection::Online(_))
+            && crate::ui::terminal_for(s, &self.target).is_some()
+    }
+
+    fn matches_displayed_terminal(&self, s: &State) -> bool {
+        !matches!(s.snapshot.connection, Connection::Online(_))
+            || self.has_live_terminal(s)
+            || (!s.snapshot.catalog_loaded
+                && s.snapshot.cached_sessions.as_deref().is_some_and(|sessions| {
+                    crate::ui::terminal_in(sessions, &self.target).is_some()
+                }))
+    }
+
     pub(super) fn matches_preview_owner(&self, s: &State) -> bool {
         s.attention_loaded
             && s.snapshot.selected.as_ref() == Some(&self.target)
             && published(s, &self.target).is_some_and(|report| report.id == self.id)
-            && (!matches!(s.snapshot.connection, Connection::Online(_))
-                || crate::ui::terminal_for(s, &self.target).is_some())
+            && self.matches_displayed_terminal(s)
     }
 
     pub(super) fn current(&self, s: &State) -> bool {
         s.hq_worker.is_some()
-            && matches!(s.snapshot.connection, Connection::Online(_))
+            && self.has_live_terminal(s)
             && self.matches_surface_owner(s)
     }
 
@@ -209,8 +222,7 @@ impl Binding {
         s.owns_review_report(self)
             && s.attention_loaded
             && published(s, &self.target).is_some_and(|report| report.id == self.id)
-            && (!matches!(s.snapshot.connection, Connection::Online(_))
-                || crate::ui::terminal_for(s, &self.target).is_some())
+            && self.matches_displayed_terminal(s)
     }
 }
 
