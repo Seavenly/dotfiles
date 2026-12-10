@@ -388,6 +388,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         init()
     };
     let demo = state.demo;
+    if demo && std::env::var_os("COLLIE_DRAWER_MENU_PROOF").is_some() {
+        return prove_drawer_menu(state, dir);
+    }
     let folded_demo = demo && std::env::var_os("COLLIE_FOLDED_TERMINAL_PROOF").is_some();
     let folded_terminal = folded_demo
         || std::env::var_os("COLLIE_FOLDED_COMPOSER_RECEIPTS_PROOF").is_some()
@@ -1316,6 +1319,90 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     Ok(())
 }
 
+fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
+    let capture_still = |rt: &mut Runtime<State>, name: &str| {
+        rt.set_system_reduced_motion(true);
+        step(rt);
+        let result = screenshot(rt, &dir.join(name));
+        rt.set_system_reduced_motion(false);
+        step(rt);
+        result
+    };
+    let size = (412.0, 800.0);
+    let spec = rune::AppSpec {
+        families: ("Inter", "ui-monospace"),
+        on_key: Some(crate::client_key),
+        ..rune::AppSpec::new("Collie drawer proof", size, crate::init, |s, cx| {
+            ui::view_for_device(s, cx, true)
+        })
+    };
+    let mut rt = rune::App::new(spec)
+        .init(move || state)
+        .in_window_popup_menus(true)
+        .on_popup_menu(ui::show_popup_menu)
+        .headless_runtime(size, Env::new(true, 1.0));
+    cpu_boot::attach_text(&mut rt.text.atlas);
+    step(&mut rt);
+    visible_controls(&rt, &["terminal-task-status", "terminal-task-title"])?;
+    capture_still(&mut rt, "command-status.png")?;
+    tap(&mut rt, "mobile-sessions")?;
+    let opening = rt.presented("compact-drawer").context("Drawer entering")?.0;
+    for _ in 0..20 { step(&mut rt); }
+    let open = rt.presented("compact-drawer").context("Drawer open")?.0;
+    ensure!(opening[0] + 12.0 < open[0], "Sessions should slide in from the left: {opening:?} -> {open:?}");
+    let ([close_x, close_y, close_w, close_h], _) =
+        rt.presented("close-compact-drawer").context("Attached close control")?;
+    ensure!(close_x >= open[0] && close_x + close_w <= open[0] + open[2]
+        && (close_y - open[1]).abs() <= 1.0 && close_w >= 44.0 && close_h >= 44.0);
+    capture_still(&mut rt, "sessions-drawer.png")?;
+
+    let state = rt.state.snapshot.selected.clone();
+    let (x, y) = rt.find("space/session:demo").context("Session row")?;
+    rt.touch(1, rune::TouchPhase::Started, x, y, 0.0);
+    for _ in 0..44 { step(&mut rt); }
+    rt.touch(1, rune::TouchPhase::Ended, x, y, 0.75);
+    step(&mut rt);
+    visible_controls(&rt, &["context-menu-item-rename-space"])?;
+    ensure!(rt.state.snapshot.selected == state);
+    capture_still(&mut rt, "sessions-context-menu.png")?;
+    tap(&mut rt, "context-menu-item-rename-space")?;
+    ensure!(rt.find("rename-value").is_some(), "Long press should reach the space's Rename form");
+    android_back(&mut rt);
+    ensure!(rt.state.compact_drawer == Some(ui::Drawer::Sessions));
+
+    let (x, y) = rt.find("block/block:demo").context("Agent task row")?;
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    step(&mut rt);
+    visible_controls(&rt, &["context-menu-item-rename-task", "context-menu-item-edit-task-wait",
+        "context-menu-item-pin-task"])?;
+    capture_still(&mut rt, "agent-context-menu.png")?;
+    android_back(&mut rt);
+    ensure!(rt.state.compact_drawer == Some(ui::Drawer::Sessions) && rt.state.popup_menu.is_none());
+    tap(&mut rt, "close-compact-drawer")?;
+    for _ in 0..20 { step(&mut rt); }
+    ensure!(rt.find("compact-drawer").is_none());
+
+    tap(&mut rt, "mobile-details")?;
+    let opening = rt.presented("compact-drawer").context("Details entering")?.0;
+    for _ in 0..20 { step(&mut rt); }
+    let open = rt.presented("compact-drawer").context("Details open")?.0;
+    ensure!(opening[0] > open[0] + 12.0, "Details should slide in from the right: {opening:?} -> {open:?}");
+    capture_still(&mut rt, "details-drawer.png")?;
+    tap(&mut rt, "close-compact-drawer")?;
+    for _ in 0..20 { step(&mut rt); }
+    rt.set_viewport((1100.0, 800.0), 1.0);
+    step(&mut rt);
+    let (x, y) = rt.find("block/block:demo").context("Wide task row")?;
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    step(&mut rt);
+    visible_controls(&rt, &["context-menu-item-rename-task", "context-menu-item-edit-task-wait",
+        "context-menu-item-pin-task"])?;
+    println!("PASS status mark, attached drawer controls, slide entrances, and shared touch and pointer context actions");
+    Ok(())
+}
+
 fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.update(|s, _| s.last_hq_read = Some(0));
     rt.set_viewport((412.0, 800.0), 1.0);
@@ -1455,6 +1542,8 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "A narrow toolbar should reserve space for routine terminal actions"
     );
     tap(rt, "terminal-actions")?;
+    rt.update(|_, tx| tx.scroll_into_view_in("terminal-action-strip", "take-control"));
+    step(rt);
     visible_controls(rt, &["take-control"])?;
     let ([x, y, width, height], _) = rt
         .presented("take-control")
@@ -1689,8 +1778,9 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         .presented("compact-drawer")
         .context("Sessions drawer")?;
     ensure!(
-        close_x + 0.5 >= drawer_x + drawer_w && close_w >= 44.0 && close_h >= 44.0,
-        "Close Sessions should have a full touch target beside the drawer"
+        close_x >= drawer_x && close_x + close_w <= drawer_x + drawer_w + 0.5
+            && close_w >= 44.0 && close_h >= 44.0,
+        "Close Sessions should have a full touch target inside the drawer"
     );
     ensure!(
         accessibility_node(&rt.accessibility_json(), "close-compact-drawer")
@@ -1791,10 +1881,11 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let ([close_x, _, close_w, close_h], _) = rt
         .presented("close-compact-drawer")
         .context("Close Details control")?;
-    let ([drawer_x, _, _, _], _) = rt.presented("compact-drawer").context("Details drawer")?;
+    let ([drawer_x, _, drawer_w, _], _) = rt.presented("compact-drawer").context("Details drawer")?;
     ensure!(
-        close_x + close_w <= drawer_x + 0.5 && close_w >= 44.0 && close_h >= 44.0,
-        "Close Details should mirror the Sessions control"
+        close_x >= drawer_x && close_x + close_w <= drawer_x + drawer_w + 0.5
+            && close_w >= 44.0 && close_h >= 44.0,
+        "Close Details should share the Sessions header layout"
     );
     ensure!(
         accessibility_node(&rt.accessibility_json(), "close-compact-drawer")
@@ -2637,6 +2728,8 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     ensure!(rt.find("take-control").is_none());
     tap(rt, "terminal-actions")?;
+    rt.update(|_, tx| tx.scroll_into_view_in("terminal-action-strip", "take-control"));
+    step(rt);
     let size = rt.presented("take-control").context("Resize in folded Today")?.0;
     ensure!(
         (size[0] + size[2]) * rt.zoom() <= 256.5 && (size[1] + size[3]) * rt.zoom() <= 180.5,

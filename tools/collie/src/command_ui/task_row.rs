@@ -195,24 +195,58 @@ fn pin_cue(s: &State, tab: &Tab<'_>, headed: bool, size: f32) -> Option<El> {
     })
 }
 
-/// A task row's right-click menu: pin it to the top of Agents, or unpin it.
-fn bind_pin_menu(card: El, s: &State, tab: &Tab<'_>) -> El {
+/// Agent actions for a right click, long press, or the keyboard context-menu key.
+fn bind_task_menu(card: El, s: &State, tab: &Tab<'_>) -> El {
     if tab.group.is_none() {
         return card;
     }
-    let block = tab.block.block_id.clone();
-    let pinned = tab.pinned(s);
-    card.on_secondary_press(move |_: &mut State, press, tx| {
-        let menu = PopupMenu::new().item(if pinned {
+    let target = tab.id();
+    let epoch = s.snapshot.connection_epoch;
+    card.on_secondary_press(move |s: &mut State, press, tx| {
+        let catalog = super::Catalog::new(s);
+        let Some(tab) = catalog.all().find(|tab| tab.space.session_id == target.session
+            && tab.block.block_id == target.block) else {
+            return;
+        };
+        let ready = matches!(s.snapshot.connection, collie::worker::Connection::Online(_));
+        let can_wait = ready && s.hq_worker.is_some() && s.wait_pending.is_none();
+        let mut menu = PopupMenu::new()
+            .item(PopupItem::new("rename-task", "Rename task…").enabled(ready))
+            .item(PopupItem::new("edit-task-wait", if tab.wait.is_some() { "Edit wait…" } else { "Set wait…" })
+                .enabled(can_wait));
+        if tab.wait.is_some() {
+            menu = menu.item(PopupItem::new("return-task-wait", "Return from wait").enabled(can_wait));
+        }
+        let menu = menu.separator().item(if tab.pinned(s) {
             PopupItem::new("unpin-task", "Unpin")
         } else {
             PopupItem::new("pin-task", "Pin to top")
         });
-        let block = block.clone();
-        tx.popup_menu(menu, press, move |s: &mut State, item, tx| match item {
-            Some("pin-task") => order::set_pinned(s, &block, true, tx),
-            Some("unpin-task") => order::set_pinned(s, &block, false, tx),
-            _ => (),
+        let target = target.clone();
+        let anchor = if s.compact_layout {
+            rune::PopupAnchor::from(format!("block/{}", target.block))
+        } else {
+            press.into()
+        };
+        tx.popup_menu(menu, anchor, move |s: &mut State, item, tx| {
+            if s.snapshot.connection_epoch != epoch || crate::ui::terminal_for(s, &target).is_none() {
+                return;
+            }
+            match item {
+                Some("rename-task") => { super::rename::exact_terminal(s, &target, tx); }
+                Some("edit-task-wait") if s.hq_worker.is_some() => s.edit_wait(target, tx),
+                Some("return-task-wait") if s.hq_worker.is_some() => {
+                    if let Some(id) = s.attention.waits.iter()
+                        .find(|wait| wait.target == target && !wait.id.is_empty())
+                        .map(|wait| wait.id.clone())
+                    {
+                        s.return_from_wait(&id, &target, tx);
+                    }
+                }
+                Some("pin-task") => order::set_pinned(s, &target.block, true, tx),
+                Some("unpin-task") => order::set_pinned(s, &target.block, false, tx),
+                _ => (),
+            }
         });
     })
 }
@@ -414,7 +448,7 @@ const TURN: &[rune::Beat] = &[
         .easing(rune::Easing::LINEAR),
 ];
 
-fn status_mark(tab: &Tab<'_>, tone: Color, diameter: f32, glyph: El) -> El {
+pub(super) fn status_mark(tab: &Tab<'_>, tone: Color, diameter: f32, glyph: El) -> El {
     // Drawn shapes, not glyphs: a font sets each glyph at its own height in the line, so
     // ◆, ● and ○ never centred on the row's number beside them.
     let box_ = || {
@@ -625,7 +659,7 @@ pub(super) fn compact(
         let source = tab.block.block_id.clone();
         card = card.on_key(move |s, key, tx| order::key(s, &source, &peers, key, tx));
     }
-    bind_pin_menu(card, s, tab)
+    bind_task_menu(card, s, tab)
 }
 
 pub(super) fn view(
@@ -911,7 +945,7 @@ pub(super) fn view(
     if let Some(peers) = peers {
         card = card.on_key(move |s, key, tx| order::key(s, &target_id, &peers, key, tx));
     }
-    bind_pin_menu(card, s, tab)
+    bind_task_menu(card, s, tab)
 }
 
 fn task_link(target: &Target, epic: Option<(&str, String)>, review: Option<&str>) -> Option<El> {

@@ -137,6 +137,7 @@ pub struct State {
     follow_terminal_cursor: bool,
     terminal_copy: Option<terminal::CopyRequest>,
     terminal_touch_selection: Option<terminal::selection::TouchSelection>,
+    popup_menu: Option<rune::PopupMenuRequest>,
     terminal_drag: Option<terminal::DragVisit>,
     terminal_font_pinch: Option<terminal::font_zoom::Pinch>,
     link_hover: terminal::link_hover::LinkHover,
@@ -1638,6 +1639,7 @@ fn init() -> State {
         follow_terminal_cursor: true,
         terminal_copy: None,
         terminal_touch_selection: None,
+        popup_menu: None,
         terminal_drag: None,
         terminal_font_pinch: None,
         link_hover: Default::default(),
@@ -2312,6 +2314,7 @@ fn client_app(init_state: impl FnOnce() -> State + 'static) -> rune::App<State> 
     };
     let app = rune::App::new(spec)
         .on_ime(terminal::ime::event)
+        .on_popup_menu(ui::show_popup_menu)
         .on_modifiers(terminal::link_hover::modifiers)
         .init(init_state)
         .on_close_request(|s, tx| {
@@ -2340,6 +2343,10 @@ fn client_app(init_state: impl FnOnce() -> State + 'static) -> rune::App<State> 
 
 fn client_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     s.touch_scroll.stop_coasting();
+    if event.key == rune::Key::Escape && s.popup_menu.is_some() {
+        ui::resolve_popup_menu(s, None, tx);
+        return true;
+    }
     #[cfg(all(target_os = "android", feature = "android-client"))]
     if !s.demo && s.android.editing {
         return system_back::navigate(s, event, tx);

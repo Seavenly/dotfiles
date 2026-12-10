@@ -87,7 +87,8 @@ impl TouchScroll {
     }
 }
 
-const FRICTION: f32 = 6.0;
+const FRICTION: f32 = 4.7;
+const COAST_LIMIT_SECONDS: f64 = 1.0;
 
 struct Motion {
     visit: TerminalVisit,
@@ -144,7 +145,7 @@ impl Motion {
 
     fn advance(&mut self, clock: f64) -> Option<f32> {
         let (start, last) = self.coast?;
-        if clock - start > 0.8 || self.velocity.abs() < 45.0 {
+        if clock - start > COAST_LIMIT_SECONDS || self.velocity.abs() < 45.0 {
             return None;
         }
         let elapsed = (clock - last).clamp(0.0, 0.045) as f32;
@@ -410,6 +411,6 @@ mod tests {
         let first = motion.advance(0.066).unwrap();
         let second = motion.advance(0.082).unwrap();
         assert!(first > second && second > 0.0);
-        assert!(motion.advance(0.86).is_none());
+        assert!(motion.advance(1.06).is_none());
     }
 }

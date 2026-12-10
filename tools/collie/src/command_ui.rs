@@ -1989,7 +1989,7 @@ fn restoring_catalog(s: &State) -> bool {
         && matches!(s.snapshot.connection, collie::worker::Connection::Online(_))
 }
 
-pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
+pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>, show_status: bool) -> El {
     let mut details = row().grow(1.0).min_w(0.0).gap(8.0).items_center();
     let Some(tab) = catalog.all().find(|tab| tab.is_current(s)) else {
         return details.child(label("Terminal").key("terminal-task-title"));
@@ -2003,7 +2003,12 @@ pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
         (None, "shell") => "Shell",
         (_, title) => title,
     };
-    details = details.child(
+    details = details.children(tab.group.filter(|_| show_status).map(|group| {
+        task_row::status_mark(tab, color(group.tone()), 10.0, el())
+            .key("terminal-task-status")
+            .w(12.0)
+            .a11y_hidden()
+    })).child(
         text(title)
             .key("terminal-task-title")
             .shrink()
@@ -2053,9 +2058,15 @@ pub(crate) fn finder_button() -> El {
 }
 
 pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, context: El) -> El {
-    let title = catalog.all().find(|tab| tab.is_current(s)).map_or("Terminal", |tab| tab.title());
+    let tab = catalog.all().find(|tab| tab.is_current(s));
+    let title = tab.map_or("Terminal", |tab| tab.title());
+    let label = if let Some(group) = tab.and_then(|tab| tab.group) {
+        format!("{title}. {}. Switch tasks or terminals", group.name())
+    } else {
+        format!("{title}. Switch tasks or terminals")
+    };
     chrome_button("show-finder", "", false, finder::toggle)
-        .label(format!("{title}. Switch tasks or terminals"))
+        .label(label)
         .help("Find tasks or terminals")
         .press_on_return()
         .preserve_focus_on_press(true)

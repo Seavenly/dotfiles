@@ -180,7 +180,12 @@ pub(in crate::command_ui) fn bind(element: El, s: &State, session: &str) -> El {
                         .enabled(ready && down.is_some()),
                 );
             let row = row.clone();
-            tx.popup_menu(menu, press, move |s: &mut State, item, tx| match item {
+            let anchor = if s.compact_layout {
+                rune::PopupAnchor::from(format!("space/{}", row.session))
+            } else {
+                press.into()
+            };
+            tx.popup_menu(menu, anchor, move |s: &mut State, item, tx| match item {
                 Some("rename-space") if row.current(s) => rename::space(s, &row.session, tx),
                 Some("move-space-up") => row.move_one(s, false, tx),
                 Some("move-space-down") => row.move_one(s, true, tx),

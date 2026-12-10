@@ -49,7 +49,9 @@ On touch layouts, increase the bell, toast dismissal and notification controls t
 On folded Android Command, use one bar for Sessions, the current terminal
 title, terminal actions, and Details. The title opens Finder, and the
 Sessions drawer holds the workspace tabs. Put Report and New terminal in
-terminal actions. Keep requests reachable from the bar.
+terminal actions. Keep requests reachable from the bar. Show the selected
+agent's sidebar status mark beside its title and include the state in the
+switcher's accessible name.
 
 On compact windows, put the terminal first and open Sessions and Details as
 drawers. Reuse the same sidebar and inspector content in the drawer and on
@@ -78,11 +80,16 @@ patch and file-picker actions, and terminal keys. Keep the quiet colors and
 type of the desktop controls. Fit menus to their pane and let the choices
 scroll when the keyboard takes space.
 
-Put the close control beside the drawer on the dimmed area. Give it a full touch target and an accessible name so the drawer can start with its own content.
+Put the close control in the drawer's header with a full touch target and
+an accessible name. Slide the drawer in and out from its own edge, and
+respect Reduce Motion. Tapping the dimmed area also closes the drawer.
 
 Android Back closes an open menu or filter first. It then closes the drawer and restores its launcher, or returns from the Review queue to Command.
 
 Right previews an agent from Sessions while keeping the row focused and its reply unread. Return enters the terminal and closes the drawer.
+Long-press on touch and right-click with a pointer open the same contextual
+actions on a Space, agent task, or terminal tab. Keep actions scoped to the
+row that launched the menu, even if another terminal is selected.
 
 Cycle panes from the surface that owns the focused control. Terminal Find and its match buttons belong to the terminal being searched, including the linked agent and independent tuicr panes. A pane shortcut closes an open terminal Actions menu. Keep the Find query available after focus moves.
 

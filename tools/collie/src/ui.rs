@@ -554,6 +554,35 @@ pub(super) fn anchored_menu(key: &str, heading: &str, anchor: &str) -> El {
         .fill(color(theme::PANEL))
 }
 
+pub(super) fn show_popup_menu(s: &mut State, request: rune::PopupMenuRequest, _: &mut Tx) {
+    s.popup_menu = Some(request);
+}
+
+pub(super) fn resolve_popup_menu(s: &mut State, picked: Option<&str>, tx: &mut Tx) {
+    s.popup_menu = None;
+    tx.resolve_popup_menu(picked);
+}
+
+fn popup_menu(s: &State, appearance: theme::Theme, touch: bool, [x, y, w, h]: [f32; 4]) -> Vec<El> {
+    let Some(request) = &s.popup_menu else { return Vec::new() };
+    let mut kit = rune_kit::Kit::neutral(appearance.is_dark());
+    kit.c.text_base = color(theme::TEXT);
+    kit.c.text_muted = color(theme::MUTED);
+    kit.c.hover = color(theme::CHROME);
+    kit.c.border_focus = color(theme::LINK);
+    kit.metrics.popup_row = Some(rune_kit::PopupRowMetrics {
+        height: if touch { 44.0 } else { 28.0 },
+        radius: 4.0,
+    });
+    let bounds = el().key("context-menu-bounds").absolute(x, y).size(w, h).a11y_hidden();
+    let mut layer = vec![bounds];
+    rune_kit::Menu::from_popup_menu("context-menu", request, resolve_popup_menu)
+        .surface_fill(color(theme::PANEL))
+        .boundary("context-menu-bounds")
+        .build_overlay(&kit, &mut layer);
+    layer
+}
+
 pub(super) fn search_overlay(key: &str, [left, top, width, height]: [f32; 4]) -> El {
     col()
         .key(key)
@@ -709,7 +738,7 @@ fn work_column(
     let context = if retry {
         terminal_retry_status(true)
     } else {
-        crate::command_ui::terminal_context(s, catalog)
+        crate::command_ui::terminal_context(s, catalog, touch_controls)
     };
     let mut controls = row()
         .key(if folded { "app-header" } else { "terminal-context-toolbar" })
@@ -1168,7 +1197,8 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
         .children(crate::connection_ui::dialog(s, content_bounds))
         .children(crate::task_cleanup_ui::view(s, content_bounds, touch_controls))
         .children(crate::archive_retention_ui::view(s, content_bounds, touch_controls));
-    let view = view.children(expanded_terminal_draft(s, content_bounds));
+    let view = view.children(expanded_terminal_draft(s, content_bounds))
+        .children(popup_menu(s, appearance, touch_controls, content_bounds));
     #[cfg(collie_webview)]
     let view = view.children(crate::local_html::cover_watch(s));
     #[cfg(target_os = "android")]
@@ -1687,57 +1717,71 @@ fn app(
                 }
             };
             let (left, right) = edges(Some(0.0), None);
+            let (title, caption) = match drawer {
+                Drawer::Sessions => ("Sessions", "Close Sessions"),
+                Drawer::Details => ("Details", "Close Details"),
+            };
+            let header = row()
+                .key("compact-drawer-header")
+                .w_full()
+                .h(close_size)
+                .gap(4.0)
+                .pl(12.0)
+                .pr(4.0)
+                .items_center()
+                .fill(color(theme::CHROME))
+                .child(label(title).grow(1.0).min_w(0.0).truncate())
+                .children(connection_in_drawer.then(|| {
+                    crate::connection_ui::status_button(s, true, true).size(44.0, 44.0)
+                }))
+                .children(notifications_in_drawer.then(|| crate::notifications::toolbar(s, true)).flatten())
+                .child(
+                    chrome_button("close-compact-drawer", "×", false, move |s, tx| {
+                        drawer.toggle(s, tx)
+                    })
+                    .size(close_size, close_size)
+                    .label(caption)
+                    .help(caption),
+                );
+            let slide = if drawer == Drawer::Sessions { -width } else { width };
             let panel = col()
                 .key("compact-drawer")
                 .pin(left, Some(0.0), right, Some(0.0))
                 .w(width)
                 .fill(color(theme::PANEL))
-                .children((folded && drawer == Drawer::Sessions)
-                    .then(|| workspace_tabs(s, true, true, width < 255.0)))
-                .children(connection_in_drawer.then(|| {
-                    if notifications_in_drawer {
-                        row()
-                            .key("compact-details-actions")
-                            .w_full()
-                            .gap(4.0)
-                            .px(4.0)
-                            .items_center()
-                            .child(crate::connection_ui::status_button(s, true, true).size(44.0, 44.0))
-                            .children(crate::notifications::toolbar(s, true))
-                    } else {
-                        crate::connection_ui::status_button(s, true, false)
-                            .h(44.0)
-                            .w_full()
-                    }
-                }))
-                .child(panel.w_full().grow(1.0).min_h(0.0));
-            let (left, right) = edges(Some(width), Some(0.0));
+                .animated_changes()
+                .transition(rune::Transition::offset(slide, 0.0))
+                .transition_motion(
+                    rune::Curve::tween(0.22, rune::Easing::EASE_OUT),
+                    rune::Curve::tween(0.18, rune::Easing::EASE_IN),
+                )
+                .child(
+                    col().w_full().grow(1.0).min_h(0.0).instant_changes()
+                        .child(header)
+                        .child(divider())
+                        .children((folded && drawer == Drawer::Sessions)
+                            .then(|| workspace_tabs(s, true, true, width < 255.0)))
+                        .child(panel.w_full().grow(1.0).min_h(0.0)),
+                );
             let scrim = el()
                 .key("compact-drawer-scrim")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .a11y_hidden()
+                .inert()
+                .fill(Color::BLACK.alpha(0.48))
+                .animated_changes()
+                .transition(rune::Transition::opacity())
+                .transition_motion(
+                    rune::Curve::tween(0.22, rune::Easing::EASE_OUT),
+                    rune::Curve::tween(0.18, rune::Easing::EASE_IN),
+                );
+            let (left, right) = edges(Some(width), Some(0.0));
+            let dismiss = el()
+                .key("compact-drawer-dismiss")
                 .pin(left, Some(0.0), right, Some(0.0))
                 .a11y_hidden()
-                .fill(Color::BLACK.alpha(0.48))
                 .on_press_tx(move |s: &mut State, tx| drawer.toggle(s, tx));
-            let (left, right) = edges(Some(width), None);
-            let caption = match drawer {
-                Drawer::Sessions => "Close Sessions",
-                Drawer::Details => "Close Details",
-            };
-            let close = chrome_button("close-compact-drawer", "×", false, move |s, tx| {
-                drawer.toggle(s, tx)
-            })
-            .pin(left, Some(0.0), right, None)
-            .size(close_size, close_size)
-            .fill(color(theme::CHROME))
-            .radius(6.0)
-            .label(caption)
-            .help(caption);
-            col()
-                .key("compact-drawer-overlay")
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .child(scrim)
-                .child(close)
-                .child(panel)
+            [scrim, dismiss, panel]
         });
         let center = if drawer.is_some() {
             center.inert()
@@ -1750,7 +1794,11 @@ fn app(
             .w_full()
             .min_h(0.0)
             .child(center)
-            .children(drawer);
+            .child(col()
+                .key("compact-drawer-overlay")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .clip_rounded(0.0)
+                .children(drawer.into_iter().flatten()));
         let workspace = if drawer_swipes_available(s) {
             let workspace = workspace
                 .on_edge_drag(rune::SwipeEdge::Left, DRAWER_SWIPE_EDGE, |s, drag, tx| {
