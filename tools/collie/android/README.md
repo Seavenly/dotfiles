@@ -127,9 +127,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.160 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.161 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`f3c16819f464bfadc23b6c9c0496668cff8d03cef5fa285f25a7746c67473537`.
+`33b19200dd296297e5c2bb5e3e72bc9ff270b2db75a1e0cff6f69e77d8e614b4`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -667,6 +667,10 @@ interface scales. At 125%, Command and the workspace tabs stay reachable
 on the folded viewport. A narrow report keeps Diff visible and puts Find
 first in Page actions. Copy report link from Page actions preserves the
 current named section.
+
+Version 0.2.161 keeps the composer and its action the same width while
+Rex acknowledges a send. The delayed-receipt fixture checks the layout
+during a held reply as well as retaining a draft after an uncertain send.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
