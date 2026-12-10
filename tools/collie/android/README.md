@@ -128,9 +128,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.166 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.167 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`ca219ef72dda46182aa4ea8826b85a25d9f30bd3ef93cdbd77330b01cec467be`.
+`584fba16d3a2830fece7dbb0a766683e0eebcbc61c530b32084727fa2bbf29f0`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -678,7 +678,10 @@ tab becomes unavailable. Android Back and Find follow the visible pane.
 Opening Page actions hides the report without drawing a bitmap of it.
 The API 36 emulator installed the signed build with Lavapipe and
 connected to disposable Rex over SSH. The guest accessibility service
-failed before the test could verify touch navigation.
+failed before the test could verify touch navigation. A second API 36
+run with SwiftShader and guest Vulkan disabled reached the disposable
+SSH fixture and timed out waiting for the restored terminal. Native
+touch and WebView link acceptance remain on the foldable checklist.
 
 Version 0.2.163 keeps requests, Report, Terminal actions, and New terminal
 reachable in folded Command at 125% with the keyboard open. Restore,
@@ -697,6 +700,12 @@ the report. Diff and Agent remain available from the report view.
 Version 0.2.166 keeps the Today terminal's input and output visible at
 125% on a narrow fold with the keyboard open. Brief, Triage, and
 Terminal sit above the composer until there is room for the full layout.
+
+Version 0.2.167 moves Review's pane tabs across the top on a narrow fold
+with the keyboard open. Selecting code replaces the patch toolbar with
+Cancel and Comment, leaving the excerpt visible. The linked agent's
+composer fits on the same fold. Starting Find or another report action
+keeps the report active if its linked agent returns during recovery.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
@@ -729,6 +738,8 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
    linked file and hunk, then use Android Back to return to the report.
    While viewing an appendix from a local patch in Review, restart Collie.
    Check that the same appendix reopens and Back returns to the scoped patch.
+   With the keyboard open on the folded screen, select a code line in the
+   patch and check that Comment opens a draft with the selected excerpt.
    Open Page actions and copy a link to a named section. Reopen the copied
    link and check that it shows the same section.
    Fold and unfold with the report still open after pausing on a paragraph.
