@@ -128,9 +128,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.162 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.163 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`7b769296e2d35c58c121e6e76d405cf5801ffc6f8efbee85e7fb519a46e83a92`.
+`1f9c256152eb854c97af4b1cd9d3b37756903f68e387ce041c98d3eda1c48087`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -676,6 +676,14 @@ during a held reply as well as retaining a draft after an uncertain send.
 Version 0.2.162 keeps the report visible in Review if its linked Agent
 tab becomes unavailable. Android Back and Find follow the visible pane.
 Opening Page actions hides the report without drawing a bitmap of it.
+The API 36 emulator installed the signed build with Lavapipe and
+connected to disposable Rex over SSH. The guest accessibility service
+failed before the test could verify touch navigation.
+
+Version 0.2.163 keeps requests, Report, Terminal actions, and New terminal
+reachable in folded Command at 125% with the keyboard open. Restore,
+minimize, and other pane controls are in Terminal actions on narrow
+layouts. The live Rex fixture restored the exact minimized pane.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
@@ -698,7 +706,9 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
    targets near the hinge. Change the theme and interface size in Settings
    and confirm they carry across the workspaces.
    At 125%, check that the folded screen shows all four workspace tabs and
-   keeps the terminal composer above the keyboard.
+   keeps the terminal composer above the keyboard. With a pending request
+   and a report, check that New terminal is still reachable. Open
+   Terminal actions to restore a minimized pane.
 3. Open a published HQ report from a cold start, select text to make a draft
    comment, and tap a link to a focused diff. Check that Review shows the
    linked file and hunk, then use Android Back to return to the report.
