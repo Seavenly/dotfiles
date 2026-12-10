@@ -97,7 +97,7 @@ mod tests {
             block: "block:edge".into(),
         };
         let frame = screen.frame(&target)?;
-        let preceding = frame.scroll_edge.expect("history row before the viewport");
+        let preceding = frame.scroll_buffer.before.last().expect("history row before the viewport");
         screen.scroll(-1);
         let revealed = screen.frame(&target)?;
         assert_eq!(preceding.cells, revealed.rows[0].cells);

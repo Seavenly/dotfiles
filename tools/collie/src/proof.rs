@@ -13734,6 +13734,29 @@ fn measure_touch_scroll(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     screenshot(rt, &dir.join("folded-terminal-mid-drag.png"))?;
 
+    // Leave the window on the current Rex frame during a burst of Android touch samples.
+    // The painted viewport should follow all the samples before the worker frame arrives.
+    let before = grid_y(rt)?;
+    let fast = 4.0 * line;
+    for sample in 1..=4 {
+        rt.touch(1, Moved, x, y + start + partial + fast * sample as f32 / 4.0, 0.03 + f64::from(sample) * 0.004);
+    }
+    rt.frame(1.0 / 60.0);
+    let advanced = grid_y(rt)? - before;
+    ensure!(
+        (advanced - fast).abs() <= 1.0 && position(&rt.state.snapshot) == history,
+        "Fast drag covered {fast:.1} points before the next Rex frame, but the grid moved {advanced:.1}"
+    );
+    let reverse = 2.0 * line;
+    rt.touch(1, Moved, x, y + start + partial - reverse, 0.064);
+    rt.frame(1.0 / 60.0);
+    let reversed = grid_y(rt)? - before;
+    ensure!(
+        (reversed + reverse).abs() <= 1.0 && position(&rt.state.snapshot) == history,
+        "Reversing a fast drag should move into buffered rows on the other side, moved {reversed:.1}"
+    );
+    wait(rt, |s| position(&s.snapshot) == history.map(|row| row + 2))?;
+
     let next_snapshot = |s: &State| {
         s.worker.as_ref().context("Rex worker")?.snapshot(0).context("Rex snapshot")
     };
@@ -13743,7 +13766,7 @@ fn measure_touch_scroll(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         let top = position(&prior).context("Terminal history")?;
         let dy = if index % 2 == 0 { 125.0 } else { 90.0 };
         let began = Instant::now();
-        rt.touch(1, Moved, x, y + dy, f64::from(index + 2) * 0.02);
+        rt.touch(1, Moved, x, y + dy, 0.08 + f64::from(index) * 0.02);
         rt.frame(1.0 / 60.0);
         loop {
             let (_, next) = next_snapshot(&rt.state)?;
@@ -13763,6 +13786,7 @@ fn measure_touch_scroll(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     }
     rt.touch(1, Ended, x, y + 90.0, 0.55);
     step(rt);
+    wait(rt, |s| s.touch_scroll.settled())?;
     ensure!((grid_y(rt)? - rest).abs() <= 1.0, "The terminal should settle on a full row after the drag");
     samples.sort_by(f64::total_cmp);
     println!(

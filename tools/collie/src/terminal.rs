@@ -377,6 +377,17 @@ pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
                     .max_w((f32::from(frame.columns) * cells.width - x).max(cells.width))
             })
         });
+        let (before, after) = s.grids.command.scroll_buffer(&frame.scroll_buffer, size);
+        let edge = |rows: Vec<std::rc::Rc<rune::GridRow>>, above| {
+            (!rows.is_empty()).then(|| {
+                let height = rows.len() as f32 * cells.height;
+                let y = if above { -height } else { f32::from(frame.height()) * cells.height };
+                grid(frame.columns, cells.width, cells.height, rows)
+                    .a11y_hidden()
+                    .absolute(0.0, y)
+                    .size(frame.columns as f32 * cells.width, height)
+            })
+        };
         surface = surface
             .child(
                 col()
@@ -394,13 +405,8 @@ pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
                                 .h_full()
                                 .live_offset(&s.touch_scroll.offset)
                                 .child(content)
-                                .children(frame.scroll_edge.as_ref().map(|row| {
-                                    let row = s.grids.command.scroll_edge(row, size);
-                                    grid(frame.columns, cells.width, cells.height, vec![row])
-                                        .a11y_hidden()
-                                        .absolute(0.0, -cells.height)
-                                        .size(frame.columns as f32 * cells.width, cells.height)
-                                }))
+                                .children(edge(before, true))
+                                .children(edge(after, false))
                                 .children(caret_overlay)
                                 .children(marked),
                         ),

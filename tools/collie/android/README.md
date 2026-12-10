@@ -137,16 +137,16 @@ choose **Open local HTML** in the command palette, then
 **Open example**. You can also open or share a local HTML file to **Collie**
 from Android Files, even before configuring a Rex connection.
 Enable **Phone alerts** in the attention menu to receive system notifications
-for Claude and Codex completions, agent requests, and ready waits. Tap a
-completion alert to open the agent’s terminal. Tap requests or waits to
-open their task in Activity. Collie waits for Rex and HQ to reconnect and for
-open dialogs to close before following the alert. With system notifications allowed, Collie
-keeps its HQ connection available after you leave the app, even if Android
-destroys the Activity while Collie stays in Recents. The service shows an
-ongoing notification for that connection. Turn off **Phone alerts** or remove
-Collie from Android Recents to stop the background connection. Completion
-alerts depend on HQ observing the agent’s hooks and Collie seeing the
-completed turn while its background connection is active.
+for Claude and Codex completions, agent requests, and ready waits. Completions
+have their own Android notification channel and can appear while Collie is open.
+Collie uses HQ turn hooks when available and falls back to Rex’s agent status
+for sessions started outside HQ. Tap a completion alert to open the agent’s
+terminal. Tap requests or waits to open their task in Activity.
+With system notifications allowed, Collie keeps listening after you leave the
+app, even if Android destroys the Activity while Collie stays in Recents. The
+background service shows a quiet ongoing notification while it listens. Both
+kinds of notifications use the monochrome Collie icon. Turn off **Phone
+alerts** or remove Collie from Recents to stop the background connection.
 
 When the HQ SSH connection stops responding, Collie opens a replacement
 connection and retries establishing the forward before sending the request.
@@ -156,11 +156,11 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.175 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.176 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`bef4f5a357d7dfcc3d9e058b1e93d9b7b3c1e9c1b3791982abd5124c31aecad2`.
+`364f7893035b647329ed7c2996f3361ee27a8dc4ee3bf2d38c0746dced996848`.
 To install manually, use Moshi Preview on port `18766` with path
-`/install-0.2.175.html`.
+`/install-0.2.176.html`.
 
 Android and desktop use the same Rune views, application state, design system,
 and Rex and HQ workflows. The Android adapter handles SSH over NetBird, secure
@@ -782,6 +782,13 @@ touch proof checks that the rendered grid moves even when Rex stays on the
 same row, and that it settles to row alignment on release. A separate test
 compares the entering row with the normal terminal grid, including colors
 and wide and combining characters.
+
+Version 0.2.176 buffers rows on both sides of the visible terminal. The
+folded touch replay checks that a 76-point burst of drag samples moves the
+full distance before the next terminal frame, and that reversing the drag
+also keeps pace. The alert fixtures check Rex completions for both agents,
+duplicate suppression for HQ-managed turns, and notifications with Collie
+open or in the background.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run

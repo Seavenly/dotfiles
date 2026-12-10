@@ -42,6 +42,7 @@ internal class CollieAlertDeliveryState {
 
     fun isCurrent(atGeneration: Long): Boolean = generation != 0L && atGeneration == generation
 
-    fun canPost(serviceRunning: Boolean): Boolean = enabled && foreground == null &&
+    fun canPost(serviceRunning: Boolean, completion: Boolean = false): Boolean = enabled &&
+        (completion || foreground == null) &&
         (activity != null || serviceRunning)
 }

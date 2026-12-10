@@ -43,9 +43,18 @@ pub struct TerminalFrame {
     pub cursor: Option<FrameCursor>,
     pub reading_history: bool,
     pub scrollback: Option<Scrollback>,
-    pub(crate) scroll_edge: Option<Arc<FrameRow>>,
+    pub(crate) scroll_buffer: ScrollBuffer,
     pub wheel: WheelBehavior,
     pub search: Option<SearchUpdate>,
+}
+
+// Enough rows for several batched fast touch samples before the next viewport frame.
+const SCROLL_BUFFER_ROWS: usize = 12;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ScrollBuffer {
+    pub before: Arc<[Arc<FrameRow>]>,
+    pub after: Arc<[Arc<FrameRow>]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -377,7 +386,7 @@ pub struct TerminalScreen {
     search_update: Option<SearchUpdate>,
     last_rows: Arc<[Arc<FrameRow>]>,
     capture_scroll_edge: bool,
-    last_scroll_edge: Option<Arc<FrameRow>>,
+    last_scroll_buffer: ScrollBuffer,
     last_row_ids: Vec<RowId>,
     last_top: Option<usize>,
     last_colors: Option<(RgbColor, RgbColor)>,
@@ -428,7 +437,7 @@ impl TerminalScreen {
             search_update: None,
             last_rows: Arc::from([]),
             capture_scroll_edge: false,
-            last_scroll_edge: None,
+            last_scroll_buffer: ScrollBuffer::default(),
             last_row_ids: Vec::new(),
             last_top: None,
             last_colors: None,
@@ -581,20 +590,38 @@ impl TerminalScreen {
                 .is_some_and(|row| row.cells.len() == usize::from(columns))
             && self.last_colors == Some(defaults);
         let viewport_only = same_shape && !self.rows_may_have_changed;
-        // The visual viewport may be between rows during a touch drag.
-        // The row before it supplies the content entering from the top.
-        let scroll_edge = top.filter(|_| self.capture_scroll_edge).and_then(|top| top.checked_sub(1)).and_then(|row| {
-            if viewport_only && top == self.last_top {
-                self.last_scroll_edge.clone()
-            } else if viewport_only
-                && let Some(index) = self.last_top.and_then(|old| row.checked_sub(old))
-                && let Some(visible) = self.last_rows.get(index)
-            {
-                Some(visible.clone())
-            } else {
-                scroll_edge::row(&self.terminal, row, columns, &palette).ok().map(Arc::new)
+        let scroll_buffer = match (top, scrollbar.as_ref()) {
+            (Some(top), Some(bar)) if self.capture_scroll_edge && wheel == WheelBehavior::History => {
+                let current_end = top + usize::from(height);
+                if viewport_only && Some(top) == self.last_top {
+                    self.last_scroll_buffer.clone()
+                } else {
+                    let lookup = |row: usize| {
+                        if viewport_only && let Some(old_top) = self.last_top {
+                            let old_end = old_top + self.last_rows.len();
+                            if let Some(previous) = match row {
+                                row if row < old_top => old_top
+                                    .checked_sub(self.last_scroll_buffer.before.len())
+                                    .and_then(|start| row.checked_sub(start))
+                                    .and_then(|index| self.last_scroll_buffer.before.get(index)),
+                                row if row < old_end => self.last_rows.get(row - old_top),
+                                row => self.last_scroll_buffer.after.get(row - old_end),
+                            } {
+                                return Some(previous.clone());
+                            }
+                        }
+                        scroll_edge::row(&self.terminal, row, columns, &palette).ok().map(Arc::new)
+                    };
+                    let mut before: Vec<_> = (top.saturating_sub(SCROLL_BUFFER_ROWS)..top)
+                        .rev().map_while(&lookup).collect();
+                    before.reverse();
+                    let after: Vec<_> = (current_end..(current_end + SCROLL_BUFFER_ROWS).min(bar.total as usize))
+                        .map_while(lookup).collect();
+                    ScrollBuffer { before: before.into(), after: after.into() }
+                }
             }
-        });
+            _ => ScrollBuffer::default(),
+        };
         let overlap = top.zip(self.last_top).filter(|(now, prior)| now != prior);
         let rebuild = !same_shape || top != self.last_top || snapshot.dirty()? == Dirty::Full;
         let mut iter = self.rows.update(&snapshot)?;
@@ -657,7 +684,7 @@ impl TerminalScreen {
         snapshot.clean()?;
         self.last_colors = Some(defaults);
         self.last_top = top;
-        self.last_scroll_edge = scroll_edge.clone();
+        self.last_scroll_buffer = scroll_buffer.clone();
         self.rows_may_have_changed = false;
         let cursor = caret.viewport.filter(|_| caret.visible).map(|point| {
             let x = point.x.saturating_sub(u16::from(point.at_wide_tail));
@@ -692,7 +719,7 @@ impl TerminalScreen {
             cursor,
             reading_history: !self.terminal.is_viewport_active()?,
             scrollback,
-            scroll_edge,
+            scroll_buffer,
             search: self.search_update.clone(),
         })
     }

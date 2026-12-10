@@ -1,10 +1,11 @@
-//! Android system alerts for Collie HQ requests and waits.
+//! Android system alerts for Rex and Collie HQ.
 #![allow(unsafe_code)]
 
 use super::background_lease::Lease;
 use crate::{
     State,
-    android_ssh::HqForward,
+    android_ssh::{HqForward, Identity, SshProfile},
+    backend::Backend,
     command_ui::CommandView,
     hq::{Attention, Worker},
     ui::chrome_button,
@@ -18,6 +19,7 @@ use rune::{El, Tx, Waker};
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
+    time::Duration,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -43,16 +45,63 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 static BACKGROUND: Mutex<Option<Background>> = Mutex::new(None);
 
 pub(crate) struct BackgroundConnection {
-    _worker: Worker,
-    _forward: HqForward,
+    _hq: Option<(Worker, HqForward)>,
+    _stop: tokio::sync::oneshot::Sender<()>,
 }
 
+type ManagedAgents = Arc<Mutex<HashSet<String>>>;
+
 impl BackgroundConnection {
-    pub(crate) fn new(worker: Worker, forward: HqForward) -> Self {
-        Self {
-            _worker: worker,
-            _forward: forward,
+    pub(crate) fn start(
+        hq: Option<(Worker, HqForward)>,
+        profile: SshProfile,
+        identity: Identity,
+        generation: u64,
+        managed: ManagedAgents,
+    ) -> anyhow::Result<Self> {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        std::thread::Builder::new().name("collie-rex-alerts".into()).spawn(move || {
+            runtime.block_on(async {
+                tokio::select! {
+                    _ = stopped => {}
+                    _ = rex_feed(profile, identity, generation, managed) => {}
+                }
+            });
+        })?;
+        Ok(Self { _hq: hq, _stop: stop })
+    }
+}
+
+async fn rex_feed(profile: SshProfile, identity: Identity, generation: u64, managed: ManagedAgents) {
+    let mut tracker = super::rex_completion::Tracker::default();
+    let mut backend: Option<Backend> = None;
+    while generation == GENERATION.load(Ordering::Relaxed) {
+        if ENABLED.load(Ordering::Relaxed) {
+            if backend.is_none()
+                && let Ok(endpoint) = crate::android_ssh::connect(&profile, &identity).await
+            {
+                backend = Backend::connect_endpoint(&endpoint).await.ok();
+            }
+            if let Some(rex) = &mut backend {
+                match rex.catalog().await {
+                    Ok(sessions) => {
+                        let completions = tracker.observe(&sessions, &managed.lock().unwrap());
+                        if generation == GENERATION.load(Ordering::Relaxed) && ENABLED.load(Ordering::Relaxed) {
+                            for (id, title) in completions {
+                                deliver(json!({ "op": "post", "id": id, "title": title,
+                                    "generation": generation }));
+                            }
+                        }
+                    }
+                    Err(_) => backend = None,
+                }
+            }
+        } else {
+            backend = None;
+            tracker = super::rex_completion::Tracker::default();
         }
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
 }
 
@@ -191,7 +240,11 @@ pub extern "system" fn Java_dev_collie_prototype_CollieActivity_onCollieAlertEve
         }
         if let Some(id) = event["id"]
             .as_str()
-            .filter(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .filter(|id| {
+                (id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+                    || super::completion::agent_id(id).is_some()
+                    || super::rex_completion::block_id(id).is_some()
+            })
         {
             inbox.activation = Some(id.to_owned());
         }
@@ -234,20 +287,27 @@ pub(super) fn controls(s: &State) -> Option<El> {
         .h(44.0)
         .press_on_return()
         .checked(enabled)
-        .help("Get agent completions, requests, and ready waits while Collie is in the background"),
+        .help("Get completion alerts and keep listening while Collie is in the background"),
     )
 }
 
 /// Run from the HQ reader, which keeps polling while Rune has no drawing surface.
-pub(crate) fn attention_feed(enabled: bool) -> (u64, impl FnMut(&Attention) + Send + 'static) {
+pub(crate) fn attention_feed(
+    enabled: bool,
+) -> (u64, ManagedAgents, impl FnMut(&Attention) + Send + 'static) {
     ENABLED.store(enabled, Ordering::Relaxed);
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
     let mut previous: Option<HashSet<String>> = None;
     let mut completions = super::completion::Tracker::default();
+    let managed = ManagedAgents::default();
+    let hq_agents = managed.clone();
     let observe = move |attention: &Attention| {
         if generation != GENERATION.load(Ordering::Relaxed) {
             return;
         }
+        *hq_agents.lock().unwrap() = attention.agents.iter()
+            .filter(|agent| agent.archived_at.is_none() && agent.phase_revision != 0)
+            .map(|agent| agent.target.block.clone()).collect();
         let live: HashSet<_> = attention
             .notifications
             .iter()
@@ -281,7 +341,7 @@ pub(crate) fn attention_feed(enabled: bool) -> (u64, impl FnMut(&Attention) + Se
         }
         previous = Some(live);
     };
-    (generation, observe)
+    (generation, managed, observe)
 }
 
 pub(crate) fn configure(

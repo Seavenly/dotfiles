@@ -14,6 +14,7 @@ fun main() {
     state.resume(activity)
     check(state.configure(1, "first", true) == false)
     check(!state.canPost(serviceRunning = true))
+    check(state.canPost(serviceRunning = true, completion = true))
 
     var posts = 0
     var removals = 0
@@ -27,6 +28,8 @@ fun main() {
     if (state.isCurrent(1)) removals++
     check(removals == 1)
     check(!state.canPost(serviceRunning = false))
+    check(state.canPost(serviceRunning = true, completion = true))
+    check(!state.canPost(serviceRunning = false, completion = true))
 
     val replacement = Any()
     state.attach(replacement)

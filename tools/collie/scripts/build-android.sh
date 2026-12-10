@@ -87,7 +87,7 @@ mkdir -p "$OUT"
 STAGE="$(mktemp -d "$OUT/package.XXXXXX")"
 KEY_STAGE=
 trap 'rm -rf "$STAGE"; if [[ -n "$KEY_STAGE" ]]; then rm -rf "$KEY_STAGE"; fi' EXIT
-mkdir -p "$STAGE/dex" "$STAGE/res/mipmap-nodpi"
+mkdir -p "$STAGE/dex" "$STAGE/res/mipmap-nodpi" "$STAGE/res/drawable"
 
 SO="$STAGE/libcollie.so"
 PROFILE_OUTPUT="$PROFILE"
@@ -116,6 +116,7 @@ python3 scripts/prepare-android-webkit.py "$CARGO_TARGET_DIR/android-webkit" "$S
   "$STAGE/classes.jar" "$KOTLIN_LIB/kotlin-stdlib.jar" "$STAGE/webkit/"*.jar
 
 cp assets/icon.png "$STAGE/res/mipmap-nodpi/collie.png"
+cp android/res/drawable/collie_status.xml "$STAGE/res/drawable/"
 "$SDK_BUILD/aapt2" compile --dir "$STAGE/res" -o "$STAGE/resources.zip"
 "$SDK_BUILD/aapt2" link -I "$ANDROID_JAR" --manifest android/AndroidManifest.xml \
   -o "$STAGE/unaligned.apk" "$STAGE/resources.zip"

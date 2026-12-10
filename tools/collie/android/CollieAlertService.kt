@@ -33,8 +33,8 @@ class CollieAlertService : Service() {
             PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("Collie is listening for agent alerts")
+            .setSmallIcon(CollieNotificationDelivery.smallIcon(this))
+            .setContentTitle("Listening for agent completions")
             .setContentText("Open Collie to manage Phone alerts.")
             .setContentIntent(open)
             .setOngoing(true)

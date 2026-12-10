@@ -162,12 +162,13 @@ fn start(
     s.archive_undo = None;
     s.android.background_connection = None;
     let alerts_enabled = s.command.desktop_alerts();
-    let (alert_generation, observe) = crate::notifications::system::attention_feed(alerts_enabled);
+    let (alert_generation, managed, observe) = crate::notifications::system::attention_feed(alerts_enabled);
+    let mut hq_connection = None;
     if let Some(hq) = &profile.hq {
         let connection = (|| {
             let forward = match checked_hq {
                 Some(forward) => forward,
-                None => HqForward::start(profile.rex.clone(), identity, hq.port)
+                None => HqForward::start(profile.rex.clone(), identity.clone(), hq.port)
                     .context("Open the Collie HQ forward")?,
             };
             let hq_wake = wake.clone();
@@ -177,7 +178,7 @@ fn start(
                 move || hq_wake(),
                 observe,
             )?;
-            s.android.background_connection = Some(Arc::new(BackgroundConnection::new(worker.clone(), forward)));
+            hq_connection = Some((worker.clone(), forward));
             Ok(Some(worker))
         })();
         crate::setup_hq(s, connection, wake);
@@ -187,6 +188,9 @@ fn start(
         s.review.open = false;
         s.epic.open = false;
     }
+    s.android.background_connection = Some(Arc::new(BackgroundConnection::start(
+        hq_connection, profile.rex.clone(), identity, alert_generation, managed,
+    )?));
     crate::notifications::system::configure(
         alert_generation,
         alerts_enabled,

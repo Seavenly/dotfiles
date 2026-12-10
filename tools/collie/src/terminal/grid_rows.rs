@@ -1,7 +1,7 @@
 use std::ops::RangeInclusive;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use collie::terminal_screen::{FrameCursor, FrameRow, TerminalFrame, ViewportMatch};
+use collie::terminal_screen::{FrameCursor, FrameRow, ScrollBuffer, TerminalFrame, ViewportMatch};
 use ghostty_vt::render::CursorVisualStyle;
 use rune::{Color, GridRow, Span, TextStyle};
 
@@ -15,7 +15,7 @@ struct CachedRows {
     size: u8,
     top: usize,
     rows: Vec<ShapedRow>,
-    scroll_edge: Option<(u8, Arc<FrameRow>, Rc<GridRow>)>,
+    scroll_buffer: Vec<(Arc<FrameRow>, Rc<GridRow>)>,
 }
 
 struct ShapedRow {
@@ -37,16 +37,22 @@ impl ShapedRow {
 }
 
 impl RowCache {
-    pub(super) fn scroll_edge(&self, row: &Arc<FrameRow>, size: u8) -> Rc<GridRow> {
+    pub(super) fn scroll_buffer(
+        &self, buffer: &ScrollBuffer, size: u8,
+    ) -> (Vec<Rc<GridRow>>, Vec<Rc<GridRow>>) {
         let mut cached = self.0.borrow_mut();
-        if let Some((old_size, source, drawn)) = &cached.scroll_edge
-            && *old_size == size && Arc::ptr_eq(source, row)
-        {
-            return drawn.clone();
-        }
-        let drawn = Rc::new(shape(row, None, None, style(size)));
-        cached.scroll_edge = Some((size, row.clone(), drawn.clone()));
-        drawn
+        let prior = std::mem::take(&mut cached.scroll_buffer);
+        let mut shape_rows = |source: &[Arc<FrameRow>]| {
+            source.iter().map(|row| {
+                let drawn = prior.iter()
+                    .find(|(prior, _)| Arc::ptr_eq(prior, row))
+                    .map(|(_, drawn)| drawn.clone())
+                    .unwrap_or_else(|| Rc::new(shape(row, None, None, style(size))));
+                cached.scroll_buffer.push((row.clone(), drawn.clone()));
+                drawn
+            }).collect()
+        };
+        (shape_rows(&buffer.before), shape_rows(&buffer.after))
     }
 
     pub fn rows(
@@ -59,6 +65,7 @@ impl RowCache {
         let mut cached = self.0.borrow_mut();
         if cached.size != size {
             cached.rows.clear();
+            cached.scroll_buffer.clear();
             cached.size = size;
         }
         let top = frame.scrollback.map_or(0, |history| history.top);

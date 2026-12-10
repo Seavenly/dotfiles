@@ -20,6 +20,7 @@ pub(crate) use archive::{ArchiveUndo, poll as poll_archive, undo_archive, undo_i
 use center::open_toast;
 pub(super) use center::{focus_first, sync_focus, view as center};
 mod completion;
+mod rex_completion;
 #[cfg(target_os = "macos")]
 pub(crate) use desktop as system;
 
@@ -45,11 +46,11 @@ pub(crate) fn poll_activation(s: &mut State, tx: &mut Tx) -> bool {
     let configuring = s.android.editing;
     #[cfg(not(all(target_os = "android", feature = "android-client")))]
     let configuring = false;
+    let from_rex = rex_completion::block_id(&id).is_some();
     let blocked = configuring
         || crate::command_ui::workspace_dialog_open(s)
         || crate::review_ui::drafts::open(s)
-        || !s.attention_loaded
-        || s.hq_error.is_some()
+        || (!from_rex && (!s.attention_loaded || s.hq_error.is_some()))
         || !matches!(s.snapshot.connection, crate::worker::Connection::Online(_));
     if blocked {
         s.notification_activation = Some((id, expires));
@@ -73,7 +74,11 @@ pub(crate) fn hide_toasts(s: &mut State) {
 }
 
 pub(super) fn toolbar(s: &State, compact: bool) -> Option<El> {
-    if !s.hq_expected() {
+    #[cfg(target_os = "android")]
+    let rex_alerts = s.android.rex_profile().is_some();
+    #[cfg(not(target_os = "android"))]
+    let rex_alerts = false;
+    if !s.hq_expected() && !rex_alerts {
         return None;
     }
     let unread = s

@@ -15,6 +15,7 @@ struct DragPosition {
     columns: u16,
     rows: u16,
     line_height: f32,
+    released: bool,
 }
 
 impl Default for TouchScroll {
@@ -27,6 +28,10 @@ impl Default for TouchScroll {
 }
 
 impl TouchScroll {
+    pub(crate) fn settled(&self) -> bool {
+        self.drag.is_none()
+    }
+
     pub(crate) fn reset(&mut self) {
         self.drag = None;
         self.offset.set([0.0; 2]);
@@ -44,12 +49,18 @@ impl TouchScroll {
             self.reset();
             return;
         };
-        let offset = frame
-            .scrollback
-            .filter(|_| frame.scroll_edge.is_some())
-            .map_or(0.0, |history| {
-                ((history.top as f64 - drag.top) as f32).clamp(0.0, 1.0) * line_height
-            });
+        let Some(history) = frame.scrollback else {
+            self.reset();
+            return;
+        };
+        if drag.released && history.top == drag.requested {
+            self.reset();
+            return;
+        }
+        let offset = ((history.top as f64 - drag.top) as f32).clamp(
+            -(frame.scroll_buffer.after.len() as f32),
+            frame.scroll_buffer.before.len() as f32,
+        ) * line_height;
         self.offset.set([0.0, offset]);
     }
 }
@@ -83,6 +94,7 @@ pub(super) fn drag(
         Phase::Down => s.touch_scroll.reset(),
         Phase::Move => {
             let Some(delta) = super::touch_delta(event) else {
+                tx.live_only();
                 return true;
             };
             if !matches {
@@ -93,6 +105,7 @@ pub(super) fn drag(
                     columns: frame.columns,
                     rows: frame.height(),
                     line_height: cells.height,
+                    released: false,
                 });
             }
             let drag = s
@@ -120,10 +133,14 @@ pub(super) fn drag(
             }
         }
         Phase::Up => {
-            if let Some(drag) = s.touch_scroll.drag.as_ref().filter(|_| matches) {
-                let row = drag.top.round() as usize;
+            if let Some(drag) = s.touch_scroll.drag.as_mut().filter(|_| matches) {
+                let row = (drag.top.round() as usize).min(history.end());
                 let needs_row = row != drag.requested;
-                s.touch_scroll.reset();
+                drag.top = row as f64;
+                drag.requested = row;
+                drag.released = true;
+                s.touch_scroll
+                    .update_frame(s.snapshot.frame.as_ref(), cells.height);
                 if needs_row
                     && !s.send(viewport_command(
                         s,
@@ -131,6 +148,7 @@ pub(super) fn drag(
                         ViewportChange::Row(row),
                     ))
                 {
+                    s.touch_scroll.reset();
                     return true;
                 }
             }
