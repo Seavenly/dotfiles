@@ -738,10 +738,14 @@ fn work_column(
                 s.hq_worker.is_some(),
             ));
         }
-        controls = controls
-            .children(crate::command_ui::split::restore_control(s).map(action))
-            .child(action(crate::command_ui::terminal_tools::trigger(s)))
-            .children(crate::command_ui::split::layers::trigger(s).map(action));
+        let layout_in_menu = crate::command_ui::terminal_tools::layout_in_menu(s);
+        if !layout_in_menu {
+            controls = controls.children(crate::command_ui::split::restore_control(s).map(action));
+        }
+        controls = controls.child(action(crate::command_ui::terminal_tools::trigger(s)));
+        if !layout_in_menu {
+            controls = controls.children(crate::command_ui::split::layers::trigger(s).map(action));
+        }
         if s.snapshot.terminal_owned_elsewhere
             && !crate::command_ui::terminal_tools::resize_in_menu(s)
         {

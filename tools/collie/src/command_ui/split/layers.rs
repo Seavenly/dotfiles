@@ -12,7 +12,7 @@ use crate::{
     State,
     command_ui::{
         navigation::{self, FocusOrigin},
-        showing_shell_workspace,
+        showing_shell_workspace, terminal_tools,
     },
     ui::{anchored_menu, chrome_button, menu_item, terminal_for, with_availability},
 };
@@ -254,7 +254,13 @@ fn move_action(s: &State, visit: &Visit, target: &Target, placement: PanePlaceme
 
 fn close(s: &mut State, tx: &mut Tx) {
     s.command.split.layers.menu = None;
-    tx.focus_when_shown(TRIGGER, tx.by_keys());
+    terminal_tools::reset(s);
+    let trigger = if terminal_tools::layout_in_menu(s) {
+        terminal_tools::TRIGGER
+    } else {
+        TRIGGER
+    };
+    tx.focus_when_shown(trigger, tx.by_keys());
 }
 
 fn item_key(id: &str, minimized: bool) -> String {
@@ -303,35 +309,63 @@ pub(crate) fn popover(s: &State) -> Option<El> {
     if !visit.is_current(s) {
         return None;
     }
-    let (target, _, window) = selected_window(s)?;
-    let items: Vec<_> = window.floating_layers().collect();
-    let move_pane = placement(s, target, window);
-    if items.is_empty() && move_pane.is_none() {
+    let items = actions(s, 28.0);
+    if items.is_empty() {
         return None;
     }
-    let count = items.len() + usize::from(move_pane.is_some());
-    let height = (count as f32 * 30.0 + 10.0).min(260.0);
+    let trigger = if terminal_tools::layout_in_menu(s) {
+        terminal_tools::TRIGGER
+    } else {
+        TRIGGER
+    };
+    let menu = anchored_menu("floating-pane-menu", "Panes in this tab", trigger);
+    let menu = if s.compact_layout {
+        menu.anchored_fit(trigger, rune::Side::Bottom, rune::Align::End, 4.0)
+            .anchored_in("workspace-terminal-pane")
+            .min_h(0.0)
+    } else {
+        menu
+    };
     Some(
-        anchored_menu("floating-pane-menu", "Panes in this tab", TRIGGER)
-            .modal_tx(true, close)
+        menu.modal_tx(true, close)
             .w(270.0)
-            .h(height)
+            .h((items.len() as f32 * 30.0 + 10.0).min(260.0))
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .children(items.into_iter().rev().map(|(id, layout, minimized)| {
-                let action = if minimized { "Restore" } else { "Minimize" };
-                let title = format!("{action} {}", name(s, visit, layout));
-                let visit = visit.clone();
-                let key = item_key(id, minimized);
-                let id = id.to_owned();
-                menu_item(&key, &title, false, move |s, tx| {
-                    change(s, tx, &visit, &id, !minimized)
-                })
-                .help(&title)
-            }))
-            .children(move_pane.map(|placement| move_action(s, visit, target, placement))),
+            .children(items),
     )
+}
+
+pub(crate) fn actions(s: &State, height: f32) -> Vec<El> {
+    let Some((target, _, window)) = selected_window(s) else {
+        return Vec::new();
+    };
+    let Some(visit) = Visit::current(s) else {
+        return Vec::new();
+    };
+    let available = matches!(s.snapshot.connection, Connection::Online(_))
+        && s.command.split.layers.pending.is_none();
+    let layers: Vec<_> = window.floating_layers().collect();
+    layers
+        .into_iter()
+        .rev()
+        .map(|(id, layout, minimized)| {
+            let action = if minimized { "Restore" } else { "Minimize" };
+            let title = format!("{action} {}", name(s, &visit, layout));
+            let visit = visit.clone();
+            let key = item_key(id, minimized);
+            let id = id.to_owned();
+            menu_item(&key, &title, false, move |s, tx| {
+                change(s, tx, &visit, &id, !minimized)
+            })
+            .help(&title)
+        })
+        .chain(
+            placement(s, target, window).map(|placement| move_action(s, &visit, target, placement)),
+        )
+        .map(|action| with_availability(action.h(height), available))
+        .collect()
 }
 
 fn change(s: &mut State, tx: &mut Tx, visit: &Visit, id: &str, minimize: bool) {
@@ -380,6 +414,7 @@ fn submit(
     let (reply, receive) = oneshot::channel();
     if s.send(Command::Layout(change, reply)) {
         s.command.split.layers.menu = None;
+        terminal_tools::reset(s);
         match &completion {
             Completion::Restore { .. } => tx.focus_when_shown(RESTORING, false),
             Completion::Geometry(_) => {}

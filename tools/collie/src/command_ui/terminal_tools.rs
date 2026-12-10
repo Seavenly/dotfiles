@@ -42,6 +42,10 @@ pub(crate) fn resize_in_menu(s: &State) -> bool {
     s.compact_layout && !s.today.open && pane_sizes::work_width(s) < 300.0
 }
 
+pub(crate) fn layout_in_menu(s: &State) -> bool {
+    s.compact_layout && !s.today.open && pane_sizes::work_width(s) < 350.0
+}
+
 pub(crate) fn narrow_touch_toolbar(s: &State) -> bool {
     s.compact_layout && !s.today.open && pane_sizes::work_width(s) < 240.0
 }
@@ -327,6 +331,12 @@ pub(crate) fn popover(s: &State, touch: bool) -> Option<El> {
                     )
             }))
             .children(split::controls(s, height))
+            .children(
+                layout_in_menu(s)
+                    .then(|| split::layers::actions(s, height))
+                    .into_iter()
+                    .flatten(),
+            )
             .children(
                 (!s.today.open && !split::visible(s)).then(|| companion::pin_button(s).h(height)),
             )

@@ -278,8 +278,10 @@ pub(super) fn controls(s: &State, height: f32) -> Option<El> {
             .child(split_button("split-right", "Split right", Axis::Horizontal, height))
             .child(split_button("split-down", "Split down", Axis::Vertical, height))
             .children(
-                (visible(s) && !zoomed)
-                    .then(|| menu_item("pane-zoom", "Zoom pane", false, zoom).h(height)),
+                (visible(s) && (!zoomed || super::terminal_tools::layout_in_menu(s))).then(|| {
+                    let caption = if zoomed { "Show panes" } else { "Zoom pane" };
+                    menu_item("pane-zoom", caption, false, zoom).h(height)
+                }),
             ),
     )
 }
