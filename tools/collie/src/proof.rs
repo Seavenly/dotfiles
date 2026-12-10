@@ -2145,7 +2145,41 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(focused(rt, "launch-name") && rt.state.launch.title.text == "Resume rendering work",
         "The draft and field focus should survive the shorter keyboard layout");
     tap(rt, "launch-cancel")?;
+    rt.set_viewport((680.0, 360.0), 1.0);
+    rt.set_keyboard_inset(100.0);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [0.0, 240.0, 680.0, 36.0],
+        rune::DisplayFeatureOrientation::Horizontal,
+        rune::DisplayFeatureState::HalfOpened,
+    )]);
+    capture(rt, &dir.join("command-keyboard-overlaps-hinge.png"))?;
+    let [_, y, _, height] = rt
+        .presented("command-workspace")
+        .context("Folded Command")?
+        .0;
+    ensure!(
+        y + height <= 240.5,
+        "Command overlaps the partially visible hinge: bottom {}",
+        y + height
+    );
+
     rt.set_keyboard_inset(0.0);
+    rt.set_safe_area([0.0, 0.0, 0.0, 32.0]);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [20.0, 0.0, 24.0, 360.0],
+        rune::DisplayFeatureOrientation::Vertical,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    step(rt);
+    let [x, _, _, _] = rt
+        .presented("command-workspace")
+        .context("Folded landscape Command")?
+        .0;
+    ensure!(
+        x >= 43.5,
+        "Command overlaps the hinge under the safe area: left {x}"
+    );
+    rt.set_safe_area([0.0; 4]);
     rt.set_display_features([]);
     rt.set_viewport((390.0, 800.0), 1.0);
     rt.update(|s, _| {

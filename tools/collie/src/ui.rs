@@ -1059,25 +1059,35 @@ fn content_insets(
     keyboard: f32,
     features: &[rune::DisplayFeature],
 ) -> [f32; 4] {
+    fn avoid_hinge(start: f32, end: f32, hinge_start: f32, hinge_end: f32) -> (f32, f32) {
+        if start >= end || hinge_start >= end || hinge_end <= start {
+            return (start, end);
+        }
+        // An inset can hide part of a hinge while the rest still obscures the app.
+        let before = hinge_start.max(start);
+        let after = hinge_end.min(end);
+        if before - start >= end - after {
+            (start, before)
+        } else {
+            (after, end)
+        }
+    }
+
     bottom = bottom.max(keyboard);
     // A flat crease leaves one continuous canvas. A separating hinge needs
     // contiguous space for the terminal and the focused controls.
     for feature in features.iter().filter(|feature| feature.is_separating()) {
         let [x, y, w, h] = feature.bounds;
         match feature.orientation {
-            rune::DisplayFeatureOrientation::Vertical if x > left && x + w < width - right => {
-                if x - left >= width - right - x - w {
-                    right = width - x;
-                } else {
-                    left = x + w;
-                }
+            rune::DisplayFeatureOrientation::Vertical => {
+                let (start, end) = avoid_hinge(left, width - right, x, x + w);
+                left = start;
+                right = width - end;
             }
-            rune::DisplayFeatureOrientation::Horizontal if y > top && y + h < height - bottom => {
-                if y - top >= height - bottom - y - h {
-                    bottom = height - y;
-                } else {
-                    top = y + h;
-                }
+            rune::DisplayFeatureOrientation::Horizontal => {
+                let (start, end) = avoid_hinge(top, height - bottom, y, y + h);
+                top = start;
+                bottom = height - end;
             }
             _ => {}
         }
