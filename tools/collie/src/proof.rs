@@ -3540,6 +3540,15 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
         )]);
         screenshot(rt, &dir.join("phone-composer-terminal-menu-folded.png"))?;
         visible_controls(rt, &["mobile-sessions", "show-finder", "mobile-details"])?;
+        tap(rt, "compact-terminal-keys")?;
+        visible_controls(rt, &["compact-terminal-keys", "compact-terminal-send"])?;
+        let strip = rt.presented("compact-keys-scroll").context("Folded terminal key strip")?.0;
+        ensure!(strip[2] >= 44.0, "Terminal keys need a visible touch target");
+        android_back(rt);
+        ensure!(
+            rt.find("compact-keys-scroll").is_none() && active_composer_text(&rt.state) == edited,
+            "Closing the folded key strip should leave the same unsent text"
+        );
         ensure!(
             rt.find("new-terminal").is_none(),
             "The narrowest toolbar should put New terminal in Terminal actions"

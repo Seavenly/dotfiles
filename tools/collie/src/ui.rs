@@ -2046,8 +2046,14 @@ pub(crate) fn compact_composer(
     let sending = !ready && terminal::composer::sending(s, review, target);
     let retry = terminal::composer::retry_needed(s, review, target);
     let empty = draft.text.is_empty() && !draft.is_composing();
-    let send_title = if ready {
+    let keys_open = s.compact_terminal_keys != TerminalKeys::Closed;
+    let compact_actions = tight && keys_open;
+    let send_title = if ready && compact_actions {
+        "Send"
+    } else if ready {
         "Send question"
+    } else if sending && compact_actions {
+        "…"
     } else if sending {
         "Sending"
     } else if retry {
@@ -2063,12 +2069,16 @@ pub(crate) fn compact_composer(
         .press_on_return()
         .disabled(sending)
         .h(44.0);
-    let send = if ready {
+    let send = if compact_actions {
+        send.w(44.0).px(4.0)
+    } else if ready {
         send.min_w(58.0)
     } else {
         send.w(58.0).px(5.0)
     };
-    let send = if retry {
+    let send = if ready && compact_actions {
+        send.label("Send question")
+    } else if retry {
         send.label("Retry unconfirmed send")
             .help(terminal::composer::RETRY_HELP)
     } else if sending {
@@ -2101,25 +2111,29 @@ pub(crate) fn compact_composer(
             submit.clone(),
         )
     };
+    let key_toggle = button("compact-terminal-keys", "Keys", |s, _| {
+        s.compact_terminal_keys = match s.compact_terminal_keys {
+            TerminalKeys::Closed => TerminalKeys::Basic,
+            _ => TerminalKeys::Closed,
+        };
+    })
+    .preserve_focus_on_press(true)
+    .press_on_return()
+    .expanded(keys_open)
+    .h(44.0);
+    let key_toggle = if compact_actions {
+        key_toggle.w(44.0).px(4.0)
+    } else {
+        key_toggle
+    };
     let input = terminal_composer_row("compact-composer")
         .h(if tight { 46.0 } else { 50.0 })
         .px(if tight { 4.0 } else { 6.0 })
         .gap(if tight { 4.0 } else { 6.0 })
         .child(entry)
-        .child(
-            button("compact-terminal-keys", "Keys", |s, _| {
-                s.compact_terminal_keys = match s.compact_terminal_keys {
-                    TerminalKeys::Closed => TerminalKeys::Basic,
-                    _ => TerminalKeys::Closed,
-                };
-            })
-            .preserve_focus_on_press(true)
-            .press_on_return()
-            .expanded(s.compact_terminal_keys != TerminalKeys::Closed)
-            .h(44.0),
-        )
+        .child(key_toggle)
         .child(send);
-    let keys = (s.compact_terminal_keys != TerminalKeys::Closed).then(|| {
+    let keys = keys_open.then(|| {
         let plain = Mods::default();
         let shifted = Mods {
             shift: true,
