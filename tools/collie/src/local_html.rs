@@ -18,7 +18,7 @@ use crate::{
     command_ui::navigation::ReportReadingPosition,
     reports::{self, Binding, PatchLinkError, PatchReturn, PatchWorkspace, Source},
     theme,
-    ui::{chrome_button, color, font, label, primary_button, with_availability},
+    ui::{chrome_button, color, font, label, menu_item, primary_button, with_availability},
 };
 
 mod find;
@@ -46,6 +46,8 @@ pub(super) struct View {
     link_error: Option<PatchLinkError>,
     find: Option<find::Find>,
     outline: Option<outline::Outline>,
+    toolbar_width: f32,
+    tools_open: bool,
     outline_memory: Option<outline::Memory>,
     focus_request: Option<FocusRequest>,
     selection_request: Option<ReportSelectionRequest>,
@@ -227,6 +229,7 @@ impl View {
             self.link_error = None;
             self.find = None;
             self.outline = None;
+            self.tools_open = false;
             self.outline_memory = None;
             self.focus_request = None;
             self.selection_request = None;
@@ -246,6 +249,7 @@ impl View {
                 self.parked_report = Some(report);
                 self.link_error = None;
                 self.find = None;
+                self.tools_open = false;
                 if let Some(outline) = self.outline.take() {
                     self.outline_memory = Some(outline.memory(None));
                 }
@@ -286,6 +290,7 @@ impl View {
         self.placement = Placement::Command;
         native::review_keys(false, false);
         self.find = None;
+        self.tools_open = false;
         self.link_error = None;
         self.focus_request = None;
         native::show_local();
@@ -295,7 +300,26 @@ impl View {
 
 pub(super) fn sync_cover(s: &State) {
     native::review_keys(s.html.in_review(), s.command.terminal_prefix_enabled());
-    native::set_covered(covered(s));
+    native::set_covered(covered(s) || s.html.showing_tools());
+}
+
+impl View {
+    fn compact_toolbar(&self) -> bool {
+        self.toolbar_width > 0.0 && self.toolbar_width < 360.0 && matches!(self.mode, Mode::Task(_))
+    }
+
+    fn showing_tools(&self) -> bool {
+        self.open()
+            && self.compact_toolbar()
+            && self.tools_open
+            && self.find.is_none()
+            && self.outline.is_none()
+    }
+}
+
+fn close_tools(s: &mut State, tx: &mut Tx) {
+    s.html.tools_open = false;
+    tx.focus_when_shown("browser-more", tx.by_keys());
 }
 
 fn covered(s: &State) -> bool {
@@ -315,7 +339,7 @@ pub(super) fn cover_watch(s: &State) -> Option<El> {
     s.html.open().then(|| {
         // The native web view sits above Rune even when a modal leaves the layout intact.
         rune::el()
-            .key(if covered(s) {
+            .key(if covered(s) || s.html.showing_tools() {
                 "browser-covered"
             } else {
                 "browser-uncovered"
@@ -344,6 +368,10 @@ pub(super) fn return_to_terminal(s: &mut State, tx: &mut Tx) {
 fn leave_page(s: &mut State, tx: &mut Tx, history_first: bool) {
     use crate::report_keyboard::{EscapeDestination, escape_destination};
 
+    if s.html.showing_tools() {
+        close_tools(s, tx);
+        return;
+    }
     if outline::dismiss(s, tx) || find::dismiss(s, tx) {
         return;
     }
@@ -733,7 +761,9 @@ pub(super) fn focus_page(s: &mut State, tx: &mut Tx) {
 }
 
 pub(super) fn focus_returned_report(s: &mut State, tx: &mut Tx) {
-    let placeholder = if can_reload(s) {
+    let placeholder = if s.html.compact_toolbar() {
+        "show-terminal"
+    } else if can_reload(s) {
         "reload-html"
     } else {
         "show-terminal"
@@ -749,7 +779,7 @@ fn finish_report_focus(s: &mut State, tx: &mut Tx) {
     let Some(request) = &s.html.focus_request else {
         return;
     };
-    if !page_ready(s) || covered(s) {
+    if !page_ready(s) || covered(s) || s.html.showing_tools() {
         return;
     }
     match tx.focused() {
@@ -1747,8 +1777,21 @@ fn size_toolbar_action(action: El, touch: bool) -> El {
 pub(super) fn view(s: &State, touch: bool) -> El {
     let view = &s.html;
     let placement = view.placement;
+    let compact = touch && view.compact_toolbar();
+    let showing_tools = compact && view.showing_tools();
     let action = |key, label, handler: fn(&mut State, &mut Tx)| {
         size_toolbar_action(chrome_button(key, label, false, handler), touch)
+    };
+    let secondary = |key, label, handler: fn(&mut State, &mut Tx)| {
+        if showing_tools {
+            menu_item(key, label, false, move |s, tx| {
+                close_tools(s, tx);
+                handler(s, tx);
+            })
+            .h(44.0)
+        } else {
+            action(key, label, handler)
+        }
     };
     let (heading, updated) = match &view.mode {
         Mode::Task(report) => {
@@ -1794,7 +1837,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
     };
     let loading = issue.is_none() && matches!(view.status, Status::Loading | Status::Empty);
     let title = col()
-        .min_w(108.0)
+        .min_w(if compact { 0.0 } else { 108.0 })
         .grow(1.0)
         .gap(2.0)
         .child(
@@ -1810,32 +1853,35 @@ pub(super) fn view(s: &State, touch: bool) -> El {
         } else {
             updated.map(label)
         });
-    let mut controls = row().min_w(0.0).shrink().flex_wrap().gap(5.0).items_center();
+    let mut controls = Vec::new();
     if matches!(view.mode, Mode::Local) {
-        controls = controls
-            .child(size_toolbar_action(
-                primary_button("open-html-file", "Open HTML…", |_, _| native::choose_file()),
+        controls.extend([
+            size_toolbar_action(
+                primary_button("open-html-file", "Open HTML…", |_, _| {
+                    native::choose_file()
+                }),
                 touch,
-            ))
-            .child(action(
-                "open-html-example",
-                "Open example",
-                |_, _| open_example(),
-            ));
+            ),
+            action("open-html-example", "Open example", |_, _| open_example()),
+        ]);
     }
     if can_go_back(view) {
-        let back = action("browser-back", "‹", go_back)
-            .label("Back")
-            .help("Go back one page")
-            .px(4.0)
-            .w(if touch { 44.0 } else { 31.0 });
-        controls = controls.child(if view.in_review() {
+        let back = if showing_tools {
+            secondary("browser-back", "Back one page", go_back)
+        } else {
+            action("browser-back", "‹", go_back)
+                .label("Back")
+                .px(4.0)
+                .w(if touch { 44.0 } else { 31.0 })
+        }
+        .help("Go back one page");
+        controls.push(if view.in_review() {
             back
         } else {
             back.shortcut_hint(browser_chord("["))
         });
     } else if native::showing_subpage() {
-        controls = controls.child(action("report-overview", "Overview", show_overview));
+        controls.push(secondary("report-overview", "Overview", show_overview));
     }
     let load_error = issue.is_some() && !matches!(view.status, Status::Loading | Status::Empty)
         || matches!(
@@ -1845,10 +1891,13 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                 ..
             })
         );
+    let mut retry = None;
     if !matches!(view.mode, Mode::Local) || view.status != Status::Empty {
         let reload_button = if load_error {
             size_toolbar_action(primary_button("reload-html", "Retry", reload), touch)
                 .label("Retry loading page")
+        } else if showing_tools {
+            secondary("reload-html", "Reload page", reload)
         } else {
             action("reload-html", "↻", reload)
                 .label("Reload page")
@@ -1856,35 +1905,47 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                 .px(4.0)
                 .w(if touch { 44.0 } else { 31.0 })
         };
-        controls = controls.child(with_availability(
+        let reload_button = with_availability(
             reload_button.shortcut_hint(browser_chord("R")),
             can_reload(s),
-        ));
+        );
+        if compact && load_error {
+            retry = Some(reload_button);
+        } else {
+            controls.push(reload_button);
+        }
     }
-    if touch && can_find(s) {
-        controls = controls.child(
+    let find = || {
+        (touch && can_find(s)).then(|| {
             chrome_button("browser-find", "", view.find.is_some(), find_in_page)
                 .label("Find in page")
                 .help("Find text in the current page")
                 .shortcut_hint(browser_chord("F"))
                 .size(44.0, 44.0)
-                .child(crate::ui::search_icon().a11y_hidden()),
-        );
+                .child(crate::ui::search_icon().a11y_hidden())
+        })
+    };
+    if !compact {
+        controls.extend(find());
     }
     if touch && outline::available(s) {
-        controls = controls.child(
-            action("report-outline-open", "Sections", outline::open_from_toolbar)
-                .label("Open report outline")
-                .help("Jump to a section in the report")
-                .shortcut_hint(browser_chord("Shift-O")),
+        controls.push(
+            secondary(
+                "report-outline-open",
+                "Sections",
+                outline::open_from_toolbar,
+            )
+            .label("Open report outline")
+            .help("Jump to a section in the report")
+            .shortcut_hint(browser_chord("Shift-O")),
         );
     }
     if view
         .task_binding()
         .is_some_and(|binding| comment_destination(s, binding).is_some())
     {
-        controls = controls.child(
-            action("report-comment", "Comment", comment_selection)
+        controls.push(
+            secondary("report-comment", "Comment", comment_selection)
                 .shortcut_hint(browser_chord("Shift-M"))
                 .help("Comment on selected report text")
                 .disabled(!page_ready(s)),
@@ -1898,15 +1959,10 @@ pub(super) fn view(s: &State, touch: bool) -> El {
         }
     }) {
         if view.page_comments > 0 && page_ready(s) {
-            controls = controls.child(
-                action(
-                    "report-next-comment",
-                    "Next comment",
-                    |_: &mut State, tx: &mut Tx| {
-                        native::step_comments(true);
-                        tx.live_only();
-                    },
-                )
+            controls.push(
+                secondary("report-next-comment", "Next comment", |_, _| {
+                    native::step_comments(true);
+                })
                 .help(format!(
                     "{} goes to the previous comment",
                     browser_chord("Shift-Up")
@@ -1914,49 +1970,130 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                 .shortcut_hint(browser_chord("Shift-Down")),
             );
         }
-        controls = controls.child(
-            action("report-notes", "Drafts", open_report_drafts)
+        controls.push(
+            secondary("report-notes", "Drafts", open_report_drafts)
                 .help("Click a marked passage to open its saved draft")
                 .shortcut_hint(browser_chord("Shift-D")),
         );
     }
+    let return_button = action("show-terminal", close_report_label(s), return_to_terminal)
+        .shortcut_hint(if view.in_review() {
+            browser_chord(if cfg!(target_os = "android") {
+                "["
+            } else {
+                "[ or Escape"
+            })
+        } else if cfg!(target_os = "android") {
+            browser_chord("W")
+        } else {
+            "Escape".into()
+        });
+    let (toolbar, menu) = if showing_tools {
+        (
+            row()
+                .h(44.0)
+                .items_center()
+                .child(label("Page actions").grow(1.0))
+                .child(action("browser-close-more", "Close", close_tools)),
+            Some(
+                col()
+                    .key("browser-page-actions")
+                    .role("menu")
+                    .label("Page actions")
+                    .focus_group()
+                    .w_full()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .min_h(0.0)
+                    .px(5.0)
+                    .gap(2.0)
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .children(controls),
+            ),
+        )
+    } else if compact {
+        (
+            col().child(title).child(
+                row()
+                    .h(44.0)
+                    .w_full()
+                    .gap(4.0)
+                    .items_center()
+                    .children(retry.or_else(find))
+                    .children((!controls.is_empty()).then(|| {
+                        action("browser-more", "⋯", |s, tx| {
+                            s.html.tools_open = true;
+                            tx.focus_when_shown("browser-close-more", tx.by_keys());
+                        })
+                        .label("Page actions")
+                        .help("Show more page actions")
+                        .size(44.0, 44.0)
+                    }))
+                    .child(rune::el().grow(1.0))
+                    .child(return_button),
+            ),
+            None,
+        )
+    } else {
+        (
+            row()
+                .gap(7.0)
+                .items_center()
+                .flex_wrap()
+                .child(title)
+                .child(
+                    row()
+                        .min_w(0.0)
+                        .shrink()
+                        .flex_wrap()
+                        .gap(5.0)
+                        .items_center()
+                        .children(controls)
+                        .child(return_button),
+                ),
+            None,
+        )
+    };
     col()
         .grow(1.0)
         .h_full()
         .min_h(0.0)
         .min_w(0.0)
-        .children((!touch || (view.find.is_none() && view.outline.is_none())).then(|| {
-            row()
-                .key("browser-toolbar")
-                .w_full()
-                .min_w(0.0)
-                .min_h(44.0)
-                .px(10.0)
-                .py(if touch { 2.0 } else { 5.0 })
-                .gap(7.0)
-                .items_center()
-                .flex_wrap()
-                .fill(color(theme::CHROME))
-                .child(title)
-                .child(
-                    controls.child(
-                        action("show-terminal", close_report_label(s), return_to_terminal)
-                            .shortcut_hint(if view.in_review() {
-                                browser_chord(if cfg!(target_os = "android") {
-                                    "["
-                                } else {
-                                    "[ or Escape"
-                                })
-                            } else if cfg!(target_os = "android") {
-                                browser_chord("W")
-                            } else {
-                                "Escape".into()
-                            }),
-                    ),
-                )
-        }))
-        .children(view.find.as_ref().map(|find| find::bar(find, touch)))
-        .children(view.outline.as_ref().map(|outline| outline::view(outline, touch)))
+        .on_layout_tx(move |s: &mut State, [_, _, width, _], tx| {
+            if !s.html.open() || s.html.placement != placement || s.html.toolbar_width == width {
+                tx.live_only();
+                return;
+            }
+            s.html.toolbar_width = width;
+            if !s.html.compact_toolbar() {
+                s.html.tools_open = false;
+            }
+        })
+        .children(
+            (!touch || (view.find.is_none() && view.outline.is_none())).then(|| {
+                toolbar
+                    .key("browser-toolbar")
+                    .w_full()
+                    .min_w(0.0)
+                    .min_h(44.0)
+                    .px(if compact { 5.0 } else { 10.0 })
+                    .py(if touch { 2.0 } else { 5.0 })
+                    .fill(color(theme::CHROME))
+            }),
+        )
+        .children(menu)
+        .children(
+            view.find
+                .as_ref()
+                .map(|find| find::bar(find, touch, view.toolbar_width < 240.0)),
+        )
+        .children(
+            view.outline
+                .as_ref()
+                .map(|outline| outline::view(outline, touch)),
+        )
         .children(view.link_error.map(|error| {
             text(error.message())
                 .font(font(12.0, 500.0))
@@ -1965,7 +2102,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                 .py(7.0)
                 .wrap()
         }))
-        .child(
+        .children((!showing_tools).then(|| {
             col()
                 .key("local-html-surface")
                 .grow(1.0)
@@ -1993,8 +2130,8 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                     native::layout(bounds.map(|value| f64::from(value) * scale));
                     finish_report_focus(s, tx);
                     tx.live_only();
-                }),
-        )
+                })
+        }))
 }
 
 #[cfg(target_os = "android")]

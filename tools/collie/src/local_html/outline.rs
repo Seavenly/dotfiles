@@ -172,6 +172,7 @@ fn show(s: &mut State, tx: &mut Tx, focus: &str) {
     if !native::request_outline() {
         return;
     }
+    s.html.tools_open = false;
     super::find::close(s);
     let epoch = super::page_epoch();
     let memory = s
