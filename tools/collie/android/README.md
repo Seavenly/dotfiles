@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.154 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.155 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`fa6cfa86b9345374a9df32bb1e8c9c6ce86b007fc63d6cf804b596b57dcccc25`.
+`dd78fee902ca2437e0513bea4ba26c29f8afed47982158370fb5ff1b445e062d`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -632,6 +632,11 @@ covers part of a separating hinge. It also keeps a loaded report readable
 until Rex has an authoritative session catalog. Command and Review fixtures
 verify that this recovery keeps the exact report. The authoritative catalog
 still controls when its terminal and patch links are available.
+
+Version 0.2.155 preserves the named section in a portable report link.
+A Rex and HQ fixture with a simulated Browser bridge checks opening and copying
+headings on the main page and an appendix. The Android JVM fixture also checks
+that a section in the current document keeps that document ready.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
