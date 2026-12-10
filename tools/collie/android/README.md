@@ -128,9 +128,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.163 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.164 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`1f9c256152eb854c97af4b1cd9d3b37756903f68e387ce041c98d3eda1c48087`.
+`43b3c19d3e4e1d8ca9760555fbe73f35e9f3f9e54dfe8a5dd1652f7dc9808a1e`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -685,6 +685,11 @@ reachable in folded Command at 125% with the keyboard open. Restore,
 minimize, and other pane controls are in Terminal actions on narrow
 layouts. The live Rex fixture restored the exact minimized pane.
 
+Version 0.2.164 restores the active report when reopening Review on a
+working-copy patch. The shared fixture restored the exact appendix and
+the underlying file scope for both Claude and Codex. Resume diff still
+opens the patch directly.
+
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
 without an emulator.
@@ -712,6 +717,8 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
 3. Open a published HQ report from a cold start, select text to make a draft
    comment, and tap a link to a focused diff. Check that Review shows the
    linked file and hunk, then use Android Back to return to the report.
+   While viewing an appendix from a local patch in Review, restart Collie.
+   Check that the same appendix reopens and Back returns to the scoped patch.
    Open Page actions and copy a link to a named section. Reopen the copied
    link and check that it shows the same section.
    Fold and unfold with the report still open after pausing on a paragraph.
