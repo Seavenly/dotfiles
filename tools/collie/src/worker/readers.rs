@@ -17,6 +17,9 @@ use tokio::{
 type Catalog = Option<(u64, Result<Arc<[Session]>, String>)>;
 type Preview = Option<(u64, Result<TerminalFrame, String>)>;
 
+const OUTPUT_FRAME_INTERVAL: Duration = Duration::from_millis(16);
+const SCROLL_FRAME_INTERVAL: Duration = Duration::from_millis(2);
+
 #[derive(Clone, Default)]
 struct Request {
     epoch: u64,
@@ -283,7 +286,7 @@ async fn preview(
     let mut last_request = initial.clone();
     let mut frame = screen.frame(target)?;
     output.send(Some((initial.epoch, Ok(frame.clone()))))?;
-    let mut next_frame = Instant::now() + Duration::from_millis(16);
+    let mut next_frame = Instant::now() + OUTPUT_FRAME_INTERVAL;
     let mut dirty = false;
     loop {
         tokio::select! {
@@ -297,10 +300,11 @@ async fn preview(
                 if request.epoch != initial.epoch {
                     return Ok(());
                 }
+                let mut scrolled = false;
                 let previous_scroll = if last_request.scroll_reset != request.scroll_reset {
                     if let Some(row) = request.scroll_row {
                         screen.scroll_to_row(row);
-                        dirty = true;
+                        scrolled = true;
                     } else {
                         // An ordinary key requests live output, even when the
                         // viewport is already there. Keep its frame interval
@@ -314,6 +318,12 @@ async fn preview(
                 let scroll = request.scroll.saturating_sub(previous_scroll);
                 if scroll != 0 {
                     screen.scroll(scroll);
+                    scrolled = true;
+                }
+                if scrolled {
+                    // Publish local viewport changes before the next display frame.
+                    // Leave a short window to combine batched touch samples.
+                    next_frame = next_frame.min(Instant::now() + SCROLL_FRAME_INTERVAL);
                     dirty = true;
                 }
                 let search_revision = |request: &Request| request.search.as_ref().map(|query| query.revision);
@@ -359,7 +369,7 @@ async fn preview(
                     frame = next;
                     output.send(Some((initial.epoch, Ok(frame.clone()))))?;
                 }
-                next_frame = Instant::now() + Duration::from_millis(16);
+                next_frame = Instant::now() + OUTPUT_FRAME_INTERVAL;
                 dirty = false;
             }
         }

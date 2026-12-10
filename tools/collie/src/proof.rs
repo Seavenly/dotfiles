@@ -16,7 +16,10 @@ mod terminal_menu;
 
 use crate::{State, init, poll, setup, ui};
 use anyhow::{Context, Result, ensure};
-use collie::{backend::Backend, worker::Connection};
+use collie::{
+    backend::Backend,
+    worker::{Connection, Snapshot},
+};
 use rune::render::cpu_boot::{self, Scene, Target};
 use rune::text::TextSystem;
 use rune::{Env, Key, Runtime};
@@ -388,7 +391,10 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     let folded_demo = demo && std::env::var_os("COLLIE_FOLDED_TERMINAL_PROOF").is_some();
     let folded_terminal = folded_demo
         || std::env::var_os("COLLIE_FOLDED_COMPOSER_RECEIPTS_PROOF").is_some()
-        || std::env::var("COLLIE_TERMINAL_INPUT_PROOF").as_deref() == Ok("pan");
+        || matches!(
+            std::env::var("COLLIE_TERMINAL_INPUT_PROOF").as_deref(),
+            Ok("pan" | "touch-latency")
+        );
     setup(&mut state, Arc::new(|| {}));
     PROOF_VIEW_BUILDS.set(std::env::var_os("COLLIE_TEST_PREVIEW_RESIZE").map(|_| 0));
     let view: fn(&State, &mut rune::Cx<State>) -> rune::El = if folded_terminal {
@@ -13698,6 +13704,57 @@ fn prove_terminal_momentum(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn measure_touch_scroll(rt: &mut Runtime<State>) -> Result<()> {
+    use rune::TouchPhase::{Ended, Moved, Started};
+
+    rt.set_viewport((412.0, 800.0), 1.0);
+    let position = |s: &Snapshot| s.frame.as_ref()?.scrollback.map(|history| history.top);
+    wait(rt, |s| position(&s.snapshot).is_some_and(|top| top > 15))?;
+    let x = 160.0;
+    let y = 250.0;
+    rt.touch(1, Started, x, y, 0.0);
+    rt.touch(1, Moved, x, y + 90.0, 0.02);
+    let origin = position(&rt.state.snapshot).context("Terminal history")?;
+    wait(rt, |s| position(&s.snapshot).is_some_and(|top| top < origin))?;
+
+    let next_snapshot = |s: &State| {
+        s.worker.as_ref().context("Rex worker")?.snapshot(0).context("Rex snapshot")
+    };
+    let mut samples = Vec::new();
+    for index in 0..24 {
+        let (_, prior) = next_snapshot(&rt.state)?;
+        let top = position(&prior).context("Terminal history")?;
+        let dy = if index % 2 == 0 { 125.0 } else { 90.0 };
+        let began = Instant::now();
+        rt.touch(1, Moved, x, y + dy, f64::from(index + 2) * 0.02);
+        rt.frame(1.0 / 60.0);
+        loop {
+            let (_, next) = next_snapshot(&rt.state)?;
+            if position(&next).is_some_and(|updated| updated != top) {
+                samples.push(began.elapsed().as_secs_f64() * 1000.0);
+                break;
+            }
+            ensure!(
+                began.elapsed() < Duration::from_millis(160),
+                "Touch move did not reach the terminal viewport"
+            );
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        rt.update(|s, tx| {
+            poll(s, 0.0, tx);
+        });
+    }
+    rt.touch(1, Ended, x, y + 90.0, 0.55);
+    step(rt);
+    samples.sort_by(f64::total_cmp);
+    println!(
+        "Touch move to viewport publication in ms, p50 {:.2}, p90 {:.2}",
+        samples[samples.len() / 2],
+        samples[9 * samples.len() / 10]
+    );
+    Ok(())
+}
+
 fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     if mode == "wheel-momentum" {
         return prove_terminal_momentum(rt, dir);
@@ -13713,6 +13770,9 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
         return prove_terminal_pointer(rt);
     }
     wait(rt, prompt)?;
+    if mode == "touch-latency" {
+        return measure_touch_scroll(rt);
+    }
     if mode == "copy" {
         return prove_terminal_copy(rt);
     }

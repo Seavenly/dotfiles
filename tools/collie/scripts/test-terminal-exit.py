@@ -269,7 +269,7 @@ with open(trace, "ab", buffering=0) as output:
                     [sys.executable, str(program), str(trace), "TERMINAL_INPUT_READY"]))
                 env.update(COLLIE_TERMINAL_INPUT_PROOF=mode, COLLIE_MOUSE_TRACE=str(trace),
                            COLLIE_MOUSE_OTHER=other, COLLIE_MOUSE_ACTIVE=active)
-            elif mode in ("wheel", "wheel-momentum", "focus", "shared", "full-screen", "mouse-tracking", "copy", "render-cost", "paced-echo", "pan", "search", "cursor", "font", "palette", "menu-overlays"):
+            elif mode in ("wheel", "wheel-momentum", "touch-latency", "focus", "shared", "full-screen", "mouse-tracking", "copy", "render-cost", "paced-echo", "pan", "search", "cursor", "font", "palette", "menu-overlays"):
                 if mode in ("full-screen", "mouse-tracking"):
                     flags = "\\033[?1000h\\033[?1006h" if mode == "mouse-tracking" else "\\033[?1007h"
                     terminal("Input fixture", f'stty raw -echo; printf "\\033[?1049h{flags}TERMINAL_INPUT_READY"; '

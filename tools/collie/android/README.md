@@ -154,11 +154,11 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.173 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.174 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`a42b29f8353889517ea92fcb803f82bb243d4ac845a11895ee9a17ed48f27c77`.
-For the first install with in-app updates, use Moshi Preview on port
-`18766` with path `/install-0.2.173.html`.
+`293fbd827dffa0c8bc366e163ddc88834625ce6db21d6ae30bc6aa350f47788f`.
+To install manually, use Moshi Preview on port `18766` with path
+`/install-0.2.174.html`.
 
 Android and desktop use the same Rune views, application state, design system,
 and Rex and HQ workflows. The Android adapter handles SSH over NetBird, secure
@@ -767,6 +767,13 @@ width. Rust tests exercise Claude and Codex completion tracking. The JVM
 fixtures check notification delivery state and reject changed, truncated,
 oversized, and invalid release downloads. Completion alerts and the
 installer confirmation still need a pass on a physical Android phone.
+
+Version 0.2.174 publishes local scrollback changes sooner while keeping
+the normal cadence for incoming terminal output. The folded touch replay
+reduced median time from a drag update to terminal viewport publication
+from about 17 ms to 3.6 ms across three runs. The replay uses a disposable
+Rex shell and excludes Android display latency. Run it with
+`python3 scripts/test-terminal-exit.py /path/to/collie touch-latency`.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
