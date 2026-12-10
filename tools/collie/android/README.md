@@ -98,7 +98,8 @@ Tap **Find in page** in the Browser toolbar to search the open report or
 webpage. Use the arrow buttons to move between matches and **Close Find** to
 return to the page. In a narrow report, tap **Page actions** for secondary
 controls such as **Sections** and **Drafts**. Back closes Page actions and
-leaves the report open. To open the command palette, tap the main magnifying
+leaves the report open. On the narrowest screens, **Find in page** is also in
+Page actions. To open the command palette, tap the main magnifying
 glass, then **Commands**. Choose **Interface settings** to change the theme,
 interface size, and shortcut preferences.
 With a hardware keyboard, **Ctrl+Shift+Space** opens the command palette,
