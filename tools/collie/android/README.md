@@ -724,6 +724,8 @@ actions and Notifications moves to Details.
 Version 0.2.170 keeps Send reachable while the shortcut strip is open
 on the narrowest fold. The Rex fixture checks that Back closes the strip
 with the unsent draft intact and that New terminal opens in the same space.
+At 256 points with the keyboard open, the Review proof shows that the
+temporary linked-changes copy confirmation can overlap **Full patch**.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
