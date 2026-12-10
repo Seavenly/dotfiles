@@ -134,6 +134,7 @@ try {
           "check the selected heading");
     window.scrollTo(0, 0);
     check(run("section", null, null, document.URL, null, null, headings[2]), "jump to a heading");
+    check(location.hash === "#other-heading", "name the selected heading in the portable report link");
     check(target.getBoundingClientRect().top < window.innerHeight * 0.95, "show the correct heading");
     check(document.activeElement === target && target.tabIndex === -1,
           "focus the exact heading without adding a tab stop");
@@ -167,6 +168,7 @@ try {
           "include the final heading of a long report");
     check(run("section", null, null, document.URL, null, null, longOutline.at(-1)),
           "jump past the first 64 headings");
+    check(location.hash === "", "clear the previous fragment for a heading without an ID");
     check(last.getBoundingClientRect().top < window.innerHeight, "reveal the final heading");
     check(document.activeElement === last && last.getAttribute("tabindex") === "0",
           "honor a report's existing keyboard behavior");
@@ -185,6 +187,14 @@ try {
           "open only the section that holds the requested heading");
     check(document.activeElement.id === "folded-heading",
           "focus the requested heading after opening the section");
+    check(location.hash === "#folded-heading", "open the portable section inside a disclosure");
+    const reserved = document.createElement("h3");
+    reserved.id = "collie-review?line=1";
+    reserved.textContent = "An authored heading with a reserved ID";
+    document.body.append(reserved);
+    const reservedHeading = JSON.parse(run("outline", null, null, document.URL)).at(-1);
+    check(run("section", null, null, document.URL, null, null, reservedHeading) && !location.hash,
+          "keep an authored heading ID from becoming a Review action");
     check(last.getAttribute("tabindex") === "0", "preserve an existing tab stop after blur");
     const reading = document.createElement("details");
     reading.open = true;

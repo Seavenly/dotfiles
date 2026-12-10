@@ -154,6 +154,20 @@ if (action === "outline" || action === "section") {
         globalThis.collieOutlineFocus.clear();
     }
     target.scrollIntoView({behavior: "instant", block: "start", inline: "nearest"});
+    const id = target.id;
+    let fragment = "";
+    if (id && id.length <= 1024 && !/^(collie|rune)-review\?/.test(id)
+        && !/[\u0000-\u001F\u007F-\u009F]/.test(id)
+        && document.querySelectorAll("#" + CSS.escape(id)).length === 1) {
+        const encoded = encodeURIComponent(id);
+        if (encoded.length <= 1024) fragment = "#" + encoded;
+    }
+    if (location.hash !== fragment) {
+        const destination = new URL(address);
+        destination.hash = fragment;
+        history.replaceState(history.state, "", destination);
+        snapshot.address = document.URL;
+    }
     return true;
 }
 
