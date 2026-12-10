@@ -433,6 +433,7 @@ pub(super) fn workspace_pane(content: El) -> El {
 /// window's hairline inset stays top and bottom only, leaving its width to the panels.
 fn inset_workspace(content: El, inset: f32) -> El {
     col()
+        .key("workspace-inset")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -992,6 +993,19 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let compact = width < 720.0 || (keyboard_open && height <= SHORT_WORKSPACE_HEIGHT);
     let touch_controls = compact || cfg!(target_os = "android") || cx.touch_controls();
     let content_bounds = [left, top, width, height];
+    let feedback_anchor = if !s.epic.open
+        && pane_tabs_replace_header(keyboard_open && height <= SHORT_WORKSPACE_HEIGHT, width)
+    {
+        if s.today.open {
+            Some("compact-today-tabs")
+        } else if s.review.open {
+            Some("compact-review-tabs")
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let view = app(
         s,
         (width, height, keyboard_open),
@@ -1062,11 +1076,22 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(
             crate::command_ui::split::layers::restoring(s)
                 .or_else(|| crate::command_ui::navigation::notice(s))
-                .or_else(|| crate::command_ui::navigation::feedback(s, confirmation.is_some()))
+                .or_else(|| {
+                    crate::command_ui::navigation::feedback(
+                        s,
+                        confirmation.is_some() && feedback_anchor.is_none(),
+                    )
+                })
                 .or_else(|| {
                     crate::terminal::clipboard_image::uploading_here(s).then(|| {
                         crate::command_ui::navigation::overlay_message("Saving image on Rex…")
                     })
+                })
+                .map(|overlay| match feedback_anchor {
+                    Some(tabs) => overlay
+                        .anchored_fit(tabs, Side::Bottom, Align::Center, 4.0)
+                        .anchored_in("workspace-inset"),
+                    None => overlay,
                 }),
         )
         .children(crate::command_ui::terminal_tools::popover(s, touch_controls))
@@ -1152,6 +1177,7 @@ fn content_insets(
 const WORKSPACE_TAB_HEIGHT: f32 = 30.0;
 const HEADER_HEIGHT: f32 = 40.0;
 const CONNECTION_IN_DRAWER_WIDTH: f32 = 252.0;
+const NOTIFICATIONS_IN_DRAWER_WIDTH: f32 = 200.0;
 pub(super) const SHORT_WORKSPACE_HEIGHT: f32 = 260.0;
 
 // Keep browsing separate from activation so a neighboring tab can retain keyboard
@@ -1591,6 +1617,8 @@ fn app(
             let inset = if workspace_inset >= 1.0 { 2.0 * workspace_inset } else { 0.0 };
             let connection_in_drawer =
                 width < CONNECTION_IN_DRAWER_WIDTH && drawer == Drawer::Details;
+            let notifications_in_drawer =
+                width < NOTIFICATIONS_IN_DRAWER_WIDTH && drawer == Drawer::Details;
             let width = (width - inset - close_size).clamp(0.0, 320.0);
             let edges = |near, far| match drawer {
                 Drawer::Sessions => (near, far),
@@ -1609,9 +1637,20 @@ fn app(
                 .w(width)
                 .fill(color(theme::PANEL))
                 .children(connection_in_drawer.then(|| {
-                    crate::connection_ui::status_button(s, true, false)
-                        .h(44.0)
-                        .w_full()
+                    if notifications_in_drawer {
+                        row()
+                            .key("compact-details-actions")
+                            .w_full()
+                            .gap(4.0)
+                            .px(4.0)
+                            .items_center()
+                            .child(crate::connection_ui::status_button(s, true, true).size(44.0, 44.0))
+                            .children(crate::notifications::toolbar(s, true))
+                    } else {
+                        crate::connection_ui::status_button(s, true, false)
+                            .h(44.0)
+                            .w_full()
+                    }
                 }))
                 .child(panel.w_full().grow(1.0).min_h(0.0));
             let (left, right) = edges(Some(width), Some(0.0));
@@ -1764,6 +1803,7 @@ fn compact_header_view(
     let command = !s.today.open && !s.review.open && !s.epic.open;
     let icon_drawers = width < 300.0;
     let connection_in_drawer = command && width < CONNECTION_IN_DRAWER_WIDTH;
+    let notifications_in_drawer = command && width < NOTIFICATIONS_IN_DRAWER_WIDTH;
     let mut navigation = row()
         .key("compact-actions")
         .w_full()
@@ -1814,7 +1854,11 @@ fn compact_header_view(
                 .h(44.0)
                 .w(44.0),
         )
-        .children(crate::notifications::toolbar(s, true));
+        .children(
+            (!notifications_in_drawer)
+                .then(|| crate::notifications::toolbar(s, true))
+                .flatten(),
+        );
     if command {
         navigation = navigation.child(compact_drawer_button(
             s,

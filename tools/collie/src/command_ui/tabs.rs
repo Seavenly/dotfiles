@@ -345,7 +345,12 @@ pub(crate) fn view(
     let narrow = !show_strip && touch && super::terminal_tools::narrow_touch_toolbar(s);
     let tools = current.map(|session| new_terminal(session, tall, narrow));
     if !show_strip {
-        return (None, tools);
+        let inline = if super::terminal_tools::new_in_menu(s) {
+            None
+        } else {
+            tools
+        };
+        return (None, inline);
     }
     let all_shells = s.command.preferences.shell_tabs_all_spaces;
     let tabs = visible_tabs(s, catalog, current);

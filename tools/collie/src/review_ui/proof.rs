@@ -10842,6 +10842,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             ensure!(bounds[3] >= 44.0, "Touch target {key} is only {bounds:?}");
         }
         screenshot(rt, &dir.join("review-phone-file-picker.png"))?;
+        tap(rt, "diff-file-query")?;
         rt.set_viewport((664.0, 800.0), 1.0);
         rt.set_display_features([rune::DisplayFeature::hinge(
             [320.0, 0.0, 24.0, 800.0],
@@ -10850,6 +10851,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         )]);
         rt.set_keyboard_inset(620.0);
         step(rt);
+        ensure!(crate::proof::focused(rt, "diff-file-query"));
         rt.ime(rune::Ime::Commit("large.txt".into()));
         step(rt);
         screenshot(rt, &dir.join("review-folded-file-picker-keyboard.png"))?;
@@ -10945,6 +10947,10 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             s.compact_review_drafts
                 .insert(route.target.clone(), rune::TextEdit::new(composer_draft));
         });
+        crate::proof::laptop_scale(rt, true);
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        ensure!((rt.zoom() - 1.25).abs() < 0.01, "Review proof needs the 125% interface setting");
         let line = rt
             .elements()
             .into_iter()
@@ -10965,13 +10971,14 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             .context("Hold a line to ask its agent")?;
         step(rt);
         ensure!(rt.find("review-draft-input").is_some());
-        rt.set_keyboard_inset(500.0);
+        rt.set_keyboard_inset(425.0);
         step(rt);
-        let ([x, y, width, height], _) = rt
+        let [x, y, width, height] = rt
             .presented("review-draft-dialog")
-            .context("Phone comment editor")?;
+            .context("Phone comment editor")?
+            .0.map(|value| value * rt.zoom());
         ensure!(
-            x >= 0.0 && y >= 0.0 && x + width <= 390.5 && y + height <= 300.5,
+            x >= 0.0 && y >= 0.0 && x + width <= 390.5 && y + height <= 375.5,
             "The comment editor must fit above the keyboard, got [{x}, {y}, {width}, {height}]"
         );
         crate::proof::visible_controls(rt, &[
@@ -10991,11 +10998,12 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             rune::DisplayFeatureState::Flat,
         )]);
         step(rt);
-        let ([x, y, width, height], _) = rt
+        let [x, y, width, height] = rt
             .presented("review-draft-dialog")
-            .context("Folded comment editor")?;
+            .context("Folded comment editor")?
+            .0.map(|value| value * rt.zoom());
         ensure!(
-            x >= 320.0 && y >= 0.0 && x + width <= 740.5 && y + height <= 300.5,
+            x >= 320.0 && y >= 0.0 && x + width <= 740.5 && y + height <= 375.5,
             "The comment editor must stay on one side of the hinge above the keyboard"
         );
         screenshot(rt, &dir.join("review-folded-line-question.png"))?;
@@ -11013,20 +11021,45 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             &[
                 "review-draft-source",
                 "review-draft-recipient",
-                "review-draft-input",
                 "review-draft-cancel",
                 "review-question-prepare",
             ],
         )?;
         for key in ["review-draft-input", "review-question-prepare"] {
-            let ([x, y, width, height], _) = rt
+            let [x, y, width, height] = rt
                 .presented(key)
-                .with_context(|| format!("Folded question control {key}"))?;
+                .with_context(|| format!("Folded question control {key}"))?
+                .0.map(|value| value * rt.zoom());
             ensure!(
                 x >= 0.0 && x + width <= 320.5 && y >= 0.0 && y + height <= 180.5,
                 "{key} crosses the hinge or keyboard: [{x}, {y}, {width}, {height}]"
             );
         }
+        rt.set_viewport((536.0, 800.0), 1.0);
+        rt.set_display_features([rune::DisplayFeature::hinge(
+            [256.0, 0.0, 24.0, 800.0],
+            rune::DisplayFeatureOrientation::Vertical,
+            rune::DisplayFeatureState::Flat,
+        )]);
+        step(rt);
+        screenshot(rt, &dir.join("review-folded-question-125.png"))?;
+        crate::proof::visible_controls(rt, &["review-draft-source", "review-draft-recipient"])?;
+        for (key, minimum_height) in [
+            ("review-draft-input", 26.0),
+            ("review-draft-cancel", 44.0),
+            ("review-draft-save", 44.0),
+            ("review-question-prepare", 44.0),
+        ] {
+            let element = rt.elements().into_iter()
+                .find(|element| element.key.as_deref() == Some(key))
+                .with_context(|| format!("Folded question control {key}"))?;
+            ensure!(
+                element.visible[2] >= 44.0 && element.visible[3] >= minimum_height - 0.1,
+                "The shortest 125% question needs usable editing and delivery controls: {key} {:?}",
+                element.visible
+            );
+        }
+        ensure!(crate::proof::focused(rt, "review-draft-input"));
         let (x, y) = rt.find("review-question-prepare").context("Touch Paste to agent above the keyboard")?;
         rt.touch(11, rune::TouchPhase::Started, x, y, 0.8);
         rt.touch(11, rune::TouchPhase::Ended, x, y, 0.85);
@@ -11041,15 +11074,20 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         rt.set_keyboard_inset(0.0);
         rt.set_viewport((390.0, 800.0), 1.0);
         step(rt);
+        screenshot(rt, &dir.join("review-phone-question-ready.png"))?;
         ensure!(
             rt.state.compact_review_pane == super::CompactPane::Agent
                 && rt.state.review_agent_route() == Some(&route)
                 && crate::proof::focused(rt, &super::agent::input_key(&route))
                 && rt.find("review-agent-handoff-ready").is_some()
                 && rt.find("compact-question-ready").is_some(),
-            "A prepared phone review question should reveal and focus its exact linked terminal"
+            "Ready question changed pane or focus. Agent pane {}, exact route {}, terminal focus {}, header cue {}, composer cue {}",
+            rt.state.compact_review_pane == super::CompactPane::Agent,
+            rt.state.review_agent_route() == Some(&route),
+            crate::proof::focused(rt, &super::agent::input_key(&route)),
+            rt.find("review-agent-handoff-ready").is_some(),
+            rt.find("compact-question-ready").is_some(),
         );
-        screenshot(rt, &dir.join("review-phone-question-ready.png"))?;
         ensure!(
             !preview_contains(&rt.state.snapshot.review.agent, question),
             "Preparing should leave the question unsent"
@@ -11071,6 +11109,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
                 && !preview_contains(&rt.state.snapshot.review.agent, composer_draft),
             "Send should dismiss the cue and preserve any separate composer draft"
         );
+        crate::proof::laptop_scale(rt, false);
         tap(rt, "compact-review-agent")?;
         wait(rt, |s| s.review_agent_route().is_some())?;
         screenshot(rt, &dir.join("review-phone-agent.png"))?;
@@ -11322,6 +11361,19 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         );
         select_code(rt, 9.0)?;
         let quote = rt.selected_text().context("Selected lines")?;
+        rt.set_viewport((536.0, 800.0), 1.0);
+        rt.set_display_features([rune::DisplayFeature::hinge(
+            [256.0, 0.0, 24.0, 800.0],
+            rune::DisplayFeatureOrientation::Vertical,
+            rune::DisplayFeatureState::Flat,
+        )]);
+        rt.set_keyboard_inset(620.0);
+        step(rt);
+        ensure!(
+            rt.selected_text().as_deref() == Some(quote.as_str()),
+            "Replacing the app header with the pane tabs should keep the exact code selection"
+        );
+        crate::proof::visible_controls(rt, &["review-selection-comment", "review-selection-cancel"])?;
         let (x, y) = rt.find("review-selection-comment").context("Comment on selected code")?;
         rt.touch(81, rune::TouchPhase::Started, x, y, 10.0);
         rt.touch(81, rune::TouchPhase::Ended, x, y, 10.1);
@@ -11336,7 +11388,24 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
             "A single tap on Comment should open a draft with the exact quote"
         );
         screenshot(rt, &dir.join("review-phone-selected-code-comment.png"))?;
-        tap(rt, "review-draft-cancel")?;
+        let saved = super::drafts::count(&rt.state);
+        rt.ime(rune::Ime::Commit("Why is this change needed?".into()));
+        step(rt);
+        tap(rt, "review-draft-save")?;
+        ensure!(
+            !super::drafts::open(&rt.state) && super::drafts::count(&rt.state) == saved + 1,
+            "Saving a selected-code comment should keep one local note"
+        );
+        wait(rt, |s| crate::command_ui::navigation::feedback(s, false).is_some())?;
+        let feedback = rt.elements().into_iter().find(|element| {
+            element.key.as_deref() == Some("navigation-feedback")
+                && element.text.as_deref() == Some("Draft saved")
+        }).context("Local save confirmation beside the folded pane tabs")?;
+        ensure!(
+            feedback.visible[2] >= 44.0 && feedback.visible[3] >= 12.0,
+            "The folded patch should show the save confirmation"
+        );
+        screenshot(rt, &dir.join("review-folded-selected-code-saved.png"))?;
         println!(
             "PASS compact Review keeps its linked terminal through fold transitions and sends long-press questions after confirmation"
         );

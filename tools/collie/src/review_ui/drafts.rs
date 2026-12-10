@@ -2247,7 +2247,7 @@ fn compact_editor(
     editor: &Editor,
     away_from_quote: bool,
     preparing: bool,
-    height: f32,
+    (width, height): (f32, f32),
     touch: bool,
 ) -> (&'static str, El, El) {
     let Editor {
@@ -2270,10 +2270,29 @@ fn compact_editor(
     let quote = away_from_quote
         .then(|| anchor.excerpt.as_ref().map(Excerpt::text))
         .flatten();
+    let narrow = touch && height < 230.0 && width < 300.0;
+    let action = |control| touch_action(control, touch);
+    let delete = s.command.review_drafts().get(anchor).map(|_| {
+        let caption = if narrow { "Delete draft" } else { "Delete" };
+        action(draft_action("review-draft-delete", caption, delete))
+    });
+    let manage = capacity_error(*error).then(|| {
+        action(draft_action(
+            "review-draft-manage-capacity",
+            "Manage drafts",
+            manage_capacity,
+        ))
+    });
+    let (body_delete, body_manage, footer_delete, footer_manage) = if narrow {
+        (delete, manage, None, None)
+    } else {
+        (None, None, delete, manage)
+    };
     let content = col()
         .w_full()
-        .gap(6.0)
-        .padding(10.0)
+        .gap(if narrow { 4.0 } else { 6.0 })
+        .px(10.0)
+        .py(if narrow { 4.0 } else { 10.0 })
         .children(quote.map(|quote| {
             label(draft_preview(quote, 160))
                 .key("review-draft-quote")
@@ -2283,37 +2302,35 @@ fn compact_editor(
             value,
             preparing,
             &placeholder,
-            if touch && height < 230.0 {
+            if narrow {
+                (2, 2)
+            } else if touch && height < 230.0 {
                 (3, 3)
             } else {
                 (2, if height < 550.0 { 5 } else { 8 })
             },
-        ));
-    let saved = s.command.review_drafts().get(anchor).is_some();
-    let action = |control| touch_action(control, touch);
+        ))
+        .children(body_delete)
+        .children(body_manage);
     let actions = row()
         .items_center()
-        .gap(6.0)
-        .children(saved.then(|| action(draft_action("review-draft-delete", "Delete", delete))))
+        .gap(if narrow { 4.0 } else { 6.0 })
+        .children(footer_delete)
         .child(el().grow(1.0))
-        .children(capacity_error(*error).then(|| {
-            action(draft_action(
-                "review-draft-manage-capacity",
-                "Manage drafts",
-                manage_capacity,
-            ))
-        }))
+        .children(footer_manage)
         .child(action(
             draft_action("review-draft-cancel", "Cancel", close).shortcut_hint("Escape"),
         ))
         .child(action(save_action("Save", provider.is_some())))
         .children(provider.map(|provider| {
+            let label = format!("Paste to {provider}");
             action(
                 primary_button(
                     QUESTION_PREPARE,
-                    &format!("Paste to {provider}"),
+                    if narrow { "Paste" } else { &label },
                     |s, tx| save_with(s, tx, Save::PrepareQuestion),
                 )
+                .label(label)
                 .help("Paste the comment into the agent's terminal, ready for Enter")
                 .shortcut_hint(PREPARE_SHORTCUT),
             )
@@ -2402,12 +2419,13 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     let compact_actions = width < 440.0;
     let inline_filter = touch && matches!(panel.page, Page::List) && panel.filter.is_some();
     let short_touch = touch && height < 230.0;
-    let short_question = short_touch
-        && height <= 200.0
+    let short_question = touch
+        && height <= 240.0
         && in_place.is_none()
         && !panel.library
         && remove_draft.is_none()
         && matches!(&panel.page, Page::Editor(editor) if editor.question.is_some());
+    let compact_question = short_question && height < 180.0 && width < 300.0;
     let header_source = match &panel.page {
         Page::Editor(editor) if short_touch && in_place.is_none() && !short_question => {
             Some(editor.anchor.location())
@@ -2490,7 +2508,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                     editor,
                     quote_position.is_none(),
                     preparing,
-                    height,
+                    (width, height),
                     touch,
                 )
             } else {
@@ -2498,6 +2516,8 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                     .as_ref()
                     .and_then(|question| question.recipient.as_ref())
                     .map(|(_, name)| name);
+                // Give the linked editor one row of actions when the keyboard takes most of the pane.
+                let tight_question = compact_question && recipient.is_some();
                 let source = anchor.location();
                 let source_line = |value: String| {
                     let line = label(&value).w_full().min_w(0.0);
@@ -2516,7 +2536,9 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                     } else {
                         "Write a note about this code"
                     },
-                    if short_touch {
+                    if tight_question {
+                        (2, 2)
+                    } else if short_touch {
                         (3, 3)
                     } else if short_editor {
                         (3, 5)
@@ -2536,61 +2558,110 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                 } else {
                     (8.0, 14.0)
                 };
+                let source = (!input_first).then(|| source_line(source).key("review-draft-source"));
+                let recipient_label = recipient.map(|name| {
+                    let value = format!("To {name}");
+                    let text = label(&value).w_full().min_w(0.0);
+                    (if short_editor {
+                        text.truncate().help_when_truncated(&value)
+                    } else {
+                        text.wrap()
+                    })
+                    .key("review-draft-recipient")
+                });
+                let (source, recipient_label) = if tight_question {
+                    let context = row()
+                        .key("review-draft-context")
+                        .w_full()
+                        .min_w(0.0)
+                        .gap(6.0)
+                        .children(source.map(|source| source.w(0.0).grow(1.0)))
+                        .children(recipient_label.map(|recipient| recipient.w(0.0).grow(1.0)));
+                    (Some(context), None)
+                } else {
+                    (source, recipient_label)
+                };
+                let quote = question.as_ref().map(|question| {
+                    let code = question
+                        .context
+                        .split_once("\n\n")
+                        .map_or(question.context.as_str(), |(_, code)| code);
+                    let preview = text(draft_preview(code, 220))
+                        .key("review-draft-quote")
+                        .w_full()
+                        .font(font(12.0, 500.0).mono())
+                        .color(color(theme::MUTED))
+                        .wrap();
+                    if short_question {
+                        preview.max_lines(1)
+                    } else if short_editor {
+                        preview.max_lines(2)
+                    } else {
+                        preview
+                    }
+                });
+                let action = |control| touch_action(control, touch);
+                let short_labels = compact_actions && touch;
+                let copy = question.is_some().then(|| {
+                    action(
+                        draft_action(
+                            "review-question-copy",
+                            if compact_actions && !tight_question {
+                                "Copy"
+                            } else {
+                                "Copy with context"
+                            },
+                            |s, tx| save_with(s, tx, Save::CopyQuestion),
+                        )
+                        .label("Copy question with source context")
+                        .help("Copy the question and its source context"),
+                    )
+                });
+                let (body_copy, footer_copy) = if tight_question {
+                    (copy, None)
+                } else {
+                    (None, copy)
+                };
+                let capacity = capacity_error(*error).then(|| {
+                    action(draft_action(
+                        "review-draft-manage-capacity",
+                        if compact_actions {
+                            "Manage drafts"
+                        } else {
+                            "Manage saved drafts"
+                        },
+                        manage_capacity,
+                    ))
+                });
+                let (body_capacity, footer_capacity) = if tight_question {
+                    (capacity, None)
+                } else {
+                    (None, capacity)
+                };
+                let (before_field, after_field) = if tight_question {
+                    (None, quote)
+                } else {
+                    (quote, None)
+                };
                 let content = col()
                     .w_full()
                     .gap(gap)
-                    .px(14.0)
+                    .px(if tight_question { 8.0 } else { 14.0 })
                     .py(padding)
                     .children(first_field)
-                    .children((!input_first).then(|| source_line(source).key("review-draft-source")))
+                    .children(source)
                     .children(panel.library.then(|| source_line(library::context(anchor))))
                     .children(question.is_none().then(|| kind_picker(*kind, touch)))
-                    .children(recipient.map(|name| {
-                        let value = format!("To {name}");
-                        let text = label(&value).w_full().min_w(0.0);
-                        (if short_editor {
-                            text.truncate().help_when_truncated(&value)
-                        } else {
-                            text.wrap()
-                        })
-                        .key("review-draft-recipient")
-                    }))
-                    .children(question.as_ref().map(|question| {
-                        let code = question
-                            .context
-                            .split_once("\n\n")
-                            .map_or(question.context.as_str(), |(_, code)| code);
-                        let preview = text(draft_preview(code, 220))
-                            .key("review-draft-quote")
-                            .w_full()
-                            .font(font(12.0, 500.0).mono())
-                            .color(color(theme::MUTED))
-                            .wrap();
-                        if short_question {
-                            preview.max_lines(1)
-                        } else if short_editor {
-                            preview.max_lines(2)
-                        } else {
-                            preview
-                        }
-                    }))
-                    .children(last_field);
-                let action = |control| touch_action(control, touch);
-                let short_labels = compact_actions && touch;
+                    .children(recipient_label)
+                    .children(before_field)
+                    .children(last_field)
+                    .children(after_field)
+                    .children(body_capacity)
+                    .children(body_copy);
                 let actions = row()
                     .items_center()
-                    .gap(7.0)
-                    .children(capacity_error(*error).then(|| {
-                        action(draft_action(
-                            "review-draft-manage-capacity",
-                            if compact_actions {
-                                "Manage drafts"
-                            } else {
-                                "Manage saved drafts"
-                            },
-                            manage_capacity,
-                        ))
-                    }))
+                    .gap(if tight_question { 4.0 } else { 7.0 })
+                    .children(footer_capacity)
                     .child(action(draft_action("review-draft-cancel", "Cancel", close)))
                     .child(action(
                         save_action(
@@ -2599,21 +2670,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                         )
                         .label("Save draft"),
                     ))
-                    .children(question.is_some().then(|| {
-                        action(
-                            draft_action(
-                                "review-question-copy",
-                                if compact_actions {
-                                    "Copy"
-                                } else {
-                                    "Copy with context"
-                                },
-                                |s, tx| save_with(s, tx, Save::CopyQuestion),
-                            )
-                            .label("Copy question with source context")
-                            .help("Copy the question and its source context"),
-                        )
-                    }))
+                    .children(footer_copy)
                     .children(recipient.is_some().then(|| {
                         action(
                             primary_button(
@@ -2805,8 +2862,14 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                         .key("review-draft-footer")
                         .w_full()
                         .min_h(46.0)
-                        .px(14.0)
-                        .py(if short_touch { 4.0 } else { 7.0 })
+                        .px(if short_question && width < 300.0 { 8.0 } else { 14.0 })
+                        .py(if compact_question {
+                            2.0
+                        } else if short_touch {
+                            4.0
+                        } else {
+                            7.0
+                        })
                         .child(
                             actions
                                 .key("review-draft-footer-actions")

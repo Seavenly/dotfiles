@@ -3531,6 +3531,33 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
         ensure!(active_composer_text(&rt.state) != unconfirmed && !shows_retry(rt)
                 && rt.find("compact-send-unconfirmed").is_none(),
             "Editing the restored draft should identify it as a new send");
+        let edited = active_composer_text(&rt.state).to_owned();
+        rt.set_viewport((416.0, 360.0), 1.0);
+        rt.set_display_features([rune::DisplayFeature::hinge(
+            [196.0, 0.0, 24.0, 360.0],
+            rune::DisplayFeatureOrientation::Vertical,
+            rune::DisplayFeatureState::Flat,
+        )]);
+        screenshot(rt, &dir.join("phone-composer-terminal-menu-folded.png"))?;
+        visible_controls(rt, &["mobile-sessions", "show-finder", "mobile-details"])?;
+        ensure!(
+            rt.find("new-terminal").is_none(),
+            "The narrowest toolbar should put New terminal in Terminal actions"
+        );
+        tap(rt, "terminal-actions")?;
+        visible_controls(rt, &["new-terminal-from-actions"])?;
+        tap(rt, "new-terminal-from-actions")?;
+        wait(rt, |s| {
+            s.snapshot.selected.as_ref().is_some_and(|selected| {
+                selected.session == target.session && *selected != target
+            })
+        })
+        .context("The smallest folded menu should open a new terminal in the current Rex space")?;
+        ensure!(
+            active_composer_text(&rt.state).is_empty()
+                && rt.state.compact_drafts.get(&target).is_some_and(|draft| draft.text == edited),
+            "New terminal must leave the edited unsent composer text on its previous block"
+        );
         return Ok(());
     }
     tap(rt, "compact-terminal-input")?;

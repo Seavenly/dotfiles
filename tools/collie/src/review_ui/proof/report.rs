@@ -123,6 +123,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     if std::env::var_os("COLLIE_LOCAL_REPORT_REOPEN_PROOF").is_some() {
         for report in [&report, &foreign] {
             prove_local_report_reopen(rt, dir, report, fragment("unstaged-group")?)?;
+            prove_folded_report_comment(rt, dir, report)?;
         }
         return Ok(());
     }
@@ -1883,6 +1884,73 @@ fn prove_local_report_reopen(
         "PASS working-copy Review restores the exact report and local patch for {}",
         report.id
     );
+    Ok(())
+}
+
+#[cfg(collie_webview)]
+fn prove_folded_report_comment(
+    rt: &mut Runtime<State>,
+    dir: &Path,
+    report: &crate::reports::Binding,
+) -> Result<()> {
+    use crate::local_html as browser;
+
+    crate::proof::laptop_scale(rt, true);
+    rt.set_viewport((390.0, 760.0), 1.0);
+    rt.update(|s, tx| s.show_task(&report.target, tx));
+    wait(rt, |s| s.snapshot.selected.as_ref() == Some(&report.target))?;
+    let page = format!("collie://report/{}/appendix/route%20notes.html", report.id);
+    rt.update(|s, tx| browser::queue_report_link(s, &page, tx));
+    wait(rt, |s| s.html.shows_in_command(report) && browser::page_ready(s))?;
+    let quote = "The new route keeps the café parser deterministic.";
+    rt.update(|s, tx| {
+        assert!(review_ui::drafts::report_selection(
+            s,
+            report,
+            "appendix/route%20notes.html",
+            browser::ReportSelection { text: quote.into(), span: None, rect: None },
+            None,
+            Some([65.0, 265.0, 212.0, 30.0]),
+            tx,
+        ));
+        review_ui::drafts::return_to_report_on_close(s);
+    });
+    step(rt);
+    rt.ime(rune::Ime::Commit("Why does the report call this deterministic?".into()));
+    step(rt);
+    rt.set_viewport((536.0, 800.0), 1.0);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [256.0, 0.0, 24.0, 800.0],
+        rune::DisplayFeatureOrientation::Vertical,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    rt.set_keyboard_inset(620.0);
+    screenshot(rt, &dir.join(format!("folded-report-comment-{}.png", report.id)))?;
+    let input = rt.elements().into_iter().find(|node| {
+        node.key.as_deref() == Some("review-draft-input")
+    }).context("Report note field")?;
+    ensure!(
+        (rt.zoom() - 1.25).abs() < 0.01 && input.focused && input.visible[3] >= 29.0,
+        "A folded report needs room to keep its note editable: {:?}",
+        input.visible,
+    );
+    crate::proof::visible_controls(
+        rt,
+        &["review-draft-cancel", "review-draft-save", "review-question-prepare"],
+    )?;
+    let saved = review_ui::drafts::count(&rt.state);
+    tap(rt, "review-draft-save")?;
+    ensure!(
+        !review_ui::drafts::open(&rt.state)
+            && review_ui::drafts::count(&rt.state) == saved + 1
+            && rt.state.html.shows_in_command(report),
+        "Save should keep one note on the original report without switching to its terminal"
+    );
+    rt.update(|s, _| s.hide_report());
+    rt.set_display_features([]);
+    rt.set_keyboard_inset(0.0);
+    crate::proof::laptop_scale(rt, false);
+    println!("PASS the report editor keeps its note and actions visible above the folded keyboard");
     Ok(())
 }
 

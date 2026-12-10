@@ -48,6 +48,12 @@ pub(crate) fn narrow_touch_toolbar(s: &State) -> bool {
     s.compact_layout && pane_sizes::terminal_toolbar_width(s) < 280.0
 }
 
+pub(super) fn new_in_menu(s: &State) -> bool {
+    s.compact_layout
+        && s.snapshot.selected.is_some()
+        && pane_sizes::terminal_toolbar_width(s) < 200.0
+}
+
 pub(crate) fn resize_here(s: &mut State, target: &Target, tx: &mut Tx) {
     if s.snapshot.selected.as_ref() != Some(target) || !s.snapshot.terminal_owned_elsewhere {
         return;
@@ -98,7 +104,9 @@ pub(crate) fn trigger(s: &State) -> El {
             return;
         }
         s.command.terminal_tools = s.snapshot.selected.clone();
-        let first = if s.snapshot.terminal_owned_elsewhere && layout_in_menu(s) {
+        let first = if new_in_menu(s) {
+            "new-terminal-from-actions"
+        } else if s.snapshot.terminal_owned_elsewhere && layout_in_menu(s) {
             "take-control"
         } else if split::has_controls(s) {
             "split-right"
@@ -267,6 +275,7 @@ pub(crate) fn popover(s: &State, touch: bool) -> Option<El> {
         let close = target.clone();
         let find = target.clone();
         let resize = target.clone();
+        let create = target.clone();
         let height = if touch { 44.0 } else { 26.0 };
         let menu = anchored_menu(MENU, "Terminal actions", TRIGGER);
         let menu = if touch {
@@ -294,6 +303,21 @@ pub(crate) fn popover(s: &State, touch: bool) -> Option<El> {
         }));
         menu.w(230.0)
             .on_key(escape)
+            .children(new_in_menu(s).then(|| {
+                menu_item(
+                    "new-terminal-from-actions",
+                    "New terminal",
+                    false,
+                    move |s, _| {
+                        if expanded(s) && s.snapshot.selected.as_ref() == Some(&create) {
+                            reset(s);
+                            s.new_terminal(&create.session);
+                        }
+                    },
+                )
+                .h(height)
+                .help("New terminal in this space")
+            }))
             .children(
                 (s.snapshot.terminal_owned_elsewhere && layout_in_menu(s)).then(|| {
                     menu_item(
