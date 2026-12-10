@@ -926,7 +926,7 @@ fn show_terminal_activity(s: &mut State, tx: &mut rune::Tx, target: &Target) -> 
     true
 }
 
-pub(crate) fn terminal_requests(s: &State, target: &Target) -> Option<El> {
+pub(crate) fn terminal_requests(s: &State, target: &Target, narrow: bool) -> Option<El> {
     if s.today.open || Pane::Inspector.visible(s) {
         return None;
     }
@@ -948,6 +948,13 @@ pub(crate) fn terminal_requests(s: &State, target: &Target) -> Option<El> {
         format!("{count} requests")
     };
     let description = format!("{label} for {}", agent.title);
+    let caption = if !narrow {
+        label
+    } else if count > 99 {
+        "? 99+".into()
+    } else {
+        format!("? {count}")
+    };
     let (target, owner, request) = (target.clone(), agent.id.clone(), first.id.clone());
     let open = move |s: &mut State, tx: &mut rune::Tx| {
         if s.hq_worker.is_some()
@@ -963,10 +970,10 @@ pub(crate) fn terminal_requests(s: &State, target: &Target) -> Option<El> {
         }
     };
     Some(with_availability(
-        chrome_button("terminal-task-requests", &label, false, open)
+        chrome_button("terminal-task-requests", &caption, false, open)
             .press_on_return()
             .h(25.0)
-            .px(7.0)
+            .px(if narrow { 3.0 } else { 7.0 })
             .label(description)
             .help("Open the oldest pending request for this conversation"),
         s.hq_worker.is_some(),

@@ -341,7 +341,9 @@ pub(crate) fn view(
     touch_toolbar: bool,
 ) -> (Option<El>, Option<El>) {
     let current = space.map(|space| space.session_id.as_str());
-    let tools = current.map(|session| new_terminal(session, touch_toolbar || (show_strip && touch)));
+    let tall = touch_toolbar || (show_strip && touch);
+    let narrow = !show_strip && touch && super::terminal_tools::narrow_touch_toolbar(s);
+    let tools = current.map(|session| new_terminal(session, tall, narrow));
     if !show_strip {
         return (None, tools);
     }
@@ -408,19 +410,24 @@ pub(crate) fn view(
     )
 }
 
-fn new_terminal(session: &str, touch: bool) -> El {
+fn new_terminal(session: &str, tall: bool, narrow: bool) -> El {
     let session = session.to_owned();
-    let size = if touch { 44.0 } else { 26.0 };
-    row().px(5.0).h_full().items_center().child(
-        chrome_button("new-terminal", "+", false, move |s, _| {
-            s.new_terminal(&session)
-        })
-        .press_on_return()
-        .size(size, size)
-        .center()
-        .label("New terminal in this space")
-        .help("New terminal in this space"),
-    )
+    let width = if tall || narrow { 44.0 } else { 26.0 };
+    let height = if tall { 44.0 } else { 26.0 };
+    row()
+        .px(if narrow { 0.0 } else { 5.0 })
+        .h_full()
+        .items_center()
+        .child(
+            chrome_button("new-terminal", "+", false, move |s, _| {
+                s.new_terminal(&session)
+            })
+            .press_on_return()
+            .size(width, height)
+            .center()
+            .label("New terminal in this space")
+            .help("New terminal in this space"),
+        )
 }
 
 pub(super) fn numbered_target(s: &State, index: usize) -> Option<Target> {

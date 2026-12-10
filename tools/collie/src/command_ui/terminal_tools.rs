@@ -42,6 +42,10 @@ pub(crate) fn resize_in_menu(s: &State) -> bool {
     s.compact_layout && !s.today.open && pane_sizes::work_width(s) < 300.0
 }
 
+pub(crate) fn narrow_touch_toolbar(s: &State) -> bool {
+    s.compact_layout && !s.today.open && pane_sizes::work_width(s) < 240.0
+}
+
 pub(crate) fn resize_here(s: &mut State, target: &Target, tx: &mut Tx) {
     if s.snapshot.selected.as_ref() != Some(target) || !s.snapshot.terminal_owned_elsewhere {
         return;

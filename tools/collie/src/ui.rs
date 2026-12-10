@@ -687,6 +687,7 @@ fn work_column(
         return crate::local_html::view(s, touch_controls);
     }
     let tall_toolbar = tall_terminal_toolbar(s, short_landscape, touch_controls, height);
+    let narrow = touch_controls && crate::command_ui::terminal_tools::narrow_touch_toolbar(s);
     let action = |control: El| {
         let control = if touch_controls {
             control.min_w(44.0)
@@ -699,18 +700,24 @@ fn work_column(
             control
         }
     };
+    let context = crate::command_ui::terminal_context(s, catalog);
     let mut controls = row()
         .key("terminal-context-toolbar")
         .w_full()
         .h(if tall_toolbar { 44.0 } else { 30.0 })
-        .px(12.0)
-        .gap(6.0)
+        .px(if narrow { 4.0 } else { 12.0 })
+        .gap(if narrow { 3.0 } else { 6.0 })
         .items_center()
         .fill(color(theme::CHROME))
-        .child(crate::command_ui::terminal_context(s, catalog));
+        .child(if narrow {
+            context.clip_rounded(0.0)
+        } else {
+            context
+        });
     if let Some(target) = s.snapshot.selected.clone() {
-        controls = controls
-            .children(crate::command_ui::inspector::terminal_requests(s, &target).map(action));
+        controls = controls.children(
+            crate::command_ui::inspector::terminal_requests(s, &target, narrow).map(action),
+        );
         #[cfg(collie_webview)]
         if crate::reports::published(s, &target).is_some() {
             let owner = target.clone();
@@ -725,6 +732,7 @@ fn work_column(
                     .label("Open task report")
                     .help("Open the selected task’s report")
                     .press_on_return()
+                    .px(if narrow { 4.0 } else { 8.0 })
                     .h(26.0),
                 ),
                 s.hq_worker.is_some(),
@@ -757,9 +765,15 @@ fn work_column(
     let terminal = crate::command_ui::split::layout(
         s,
         catalog,
-        crate::terminal::view(s, short_landscape, tight_command(s, short_landscape, height)),
+        crate::terminal::view(
+            s,
+            short_landscape,
+            tight_command(s, short_landscape, height),
+        ),
     );
-    center.child(terminal).children(terminal_footer(s, short_landscape))
+    center
+        .child(terminal)
+        .children(terminal_footer(s, short_landscape))
 }
 
 fn terminal_footer(s: &State, short_landscape: bool) -> Option<El> {
