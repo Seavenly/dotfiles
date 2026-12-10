@@ -3524,6 +3524,12 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
     send(rt, first)?;
     wait(rt, |_| root.join("composer-sent-reply-held").is_file())?;
     ensure!(active_composer_text(&rt.state) == first);
+    let (sending, _) = rt.presented("compact-terminal-send").context("Sending action")?;
+    ensure!(
+        (sending[2] - action_width).abs() <= 0.5,
+        "Waiting for Rex should leave the composer width steady: {sending:?}, expected {action_width}pt"
+    );
+    screenshot(rt, &dir.join("phone-composer-sending.png"))?;
     tap(rt, "compact-terminal-send")?;
     std::fs::write(root.join("composer-sent-reply-release"), b"release")?;
     wait(rt, |s| active_composer_text(s).is_empty())?;

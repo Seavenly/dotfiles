@@ -1942,7 +1942,7 @@ pub(crate) fn compact_composer(
     let send_title = if ready {
         "Send question"
     } else if sending {
-        "Sending…"
+        "Sending"
     } else if retry {
         "Retry"
     } else if empty {
@@ -1955,12 +1955,18 @@ pub(crate) fn compact_composer(
         .preserve_focus_on_press(ready || !draft.is_composing())
         .press_on_return()
         .disabled(sending)
-        .h(44.0)
-        .min_w(58.0);
+        .h(44.0);
+    let send = if ready {
+        send.min_w(58.0)
+    } else {
+        send.w(58.0).px(5.0)
+    };
     let send = if retry {
         send.label("Retry unconfirmed send")
             .help(terminal::composer::RETRY_HELP)
-    } else if empty && !ready && !sending {
+    } else if sending {
+        send.label("Sending to terminal")
+    } else if empty && !ready {
         send.label("Enter in terminal").help("Send Return to the terminal")
     } else {
         send
@@ -1981,7 +1987,7 @@ pub(crate) fn compact_composer(
         terminal_composer_field(
             "compact-terminal-input",
             "Terminal input",
-            if tight { "Type…" } else { "Type here…" },
+            "Type…",
             draft,
             target,
             review,
