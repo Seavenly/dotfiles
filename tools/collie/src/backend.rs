@@ -270,7 +270,7 @@ impl Backend {
             .collect();
         let replies = self
             .control
-            .catalog_batch(
+            .independent_batch(
                 new.iter()
                     .map(|id| ("session.attach", json!({"session_id":id})))
                     .collect(),
@@ -291,7 +291,7 @@ impl Backend {
             .collect();
         let replies = self
             .control
-            .catalog_batch(
+            .independent_batch(
                 listed
                     .iter()
                     .flat_map(|session| {
@@ -351,7 +351,7 @@ impl Backend {
             .collect();
         let mut replies = self
             .control
-            .catalog_batch(
+            .independent_batch(
                 terminals
                     .iter()
                     .flat_map(|(session, block)| {
@@ -386,7 +386,7 @@ impl Backend {
         }
         let processes = self
             .control
-            .catalog_batch(
+            .independent_batch(
                 missing_paths
                     .iter()
                     .map(|(session, block)| {
@@ -475,6 +475,26 @@ impl Backend {
                 json!({"session_id":target.session, "block_id":target.block, "event":event}),
             )
             .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn touch_wheel(&mut self, target: &Target, cell: (u16, u16), lines: isize) -> Result<()> {
+        self.attach(&target.session).await?;
+        let payload = json!({
+            "session_id": target.session,
+            "block_id": target.block,
+            "event": {"type": "wheel", "payload": {
+                "x": cell.0, "y": cell.1, "delta_x": 0, "delta_y": lines.signum(),
+            }},
+        });
+        // Rex reports one mouse wheel notch to the program per event. These
+        // events are identical, so their replies can share one transport round trip.
+        let events = (0..lines.unsigned_abs().min(24))
+            .map(|_| ("block.event", payload.clone()))
+            .collect();
+        for result in self.control.independent_batch(events).await? {
+            result?;
+        }
         Ok(())
     }
 

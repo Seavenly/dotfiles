@@ -97,6 +97,8 @@ loopback preview service over its saved SSH connection through NetBird.
 Android asks for permission to install from Collie the first time and asks
 for approval on each install. The update must use the same package ID and
 signing certificate as the installed app.
+The centered update dialog shows the download percentage, then verifies
+the APK and prepares Android’s installer.
 
 On the VM, `scripts/collie-android-apk-preview.service` serves
 `~/.local/share/collie/android-releases` on `127.0.0.1:18766`.
@@ -160,11 +162,11 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.177 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.178 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`46b6da8a6d9210e90eaf5c02eed3c22157034d06f13d499a5832d84a76b8885f`.
+`324db38119b80649f85854316fe3ea8da59e0d83c4e257c0bd8aabf6fc1fb997`.
 To install manually, use Moshi Preview on port `18766` with path
-`/install-0.2.177.html`.
+`/install-0.2.178.html`.
 
 Android and desktop use the same Rune views, application state, design system,
 and Rex and HQ workflows. The Android adapter handles SSH over NetBird, secure
@@ -798,6 +800,13 @@ Version 0.2.177 adds the Command file picker for arbitrary attachments.
 The folded proof opens it through Terminal actions, transfers a binary
 recording fixture to a disposable Rex server, and verifies the pasted path
 and exact file contents without automatically submitting terminal input.
+
+Version 0.2.178 groups queued touch samples for full-screen programs that
+handle their own scrolling. Rex turns each mouse wheel event into one step,
+so Collie sends the individual steps together without waiting for each
+reply. The folded mouse fixture verifies that a six-line drag delivers all
+six steps. Update verification also checks progress against the exact
+downloaded byte count.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run

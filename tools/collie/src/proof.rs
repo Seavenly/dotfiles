@@ -393,7 +393,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         || std::env::var_os("COLLIE_FOLDED_COMPOSER_RECEIPTS_PROOF").is_some()
         || matches!(
             std::env::var("COLLIE_TERMINAL_INPUT_PROOF").as_deref(),
-            Ok("pan" | "touch-latency" | "file-upload")
+            Ok("pan" | "touch-latency" | "touch-mouse" | "file-upload")
         );
     setup(&mut state, Arc::new(|| {}));
     PROOF_VIEW_BUILDS.set(std::env::var_os("COLLIE_TEST_PREVIEW_RESIZE").map(|_| 0));
@@ -13812,6 +13812,23 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
         return prove_terminal_pointer(rt);
     }
     wait(rt, prompt)?;
+    if mode == "touch-mouse" {
+        rt.set_viewport((412.0, 800.0), 1.0);
+        step(rt);
+        let y = 230.0;
+        let dragged = 6.3 * crate::terminal::cell_height(&rt.state);
+        rt.touch(1, rune::TouchPhase::Started, 160.0, y, 0.0);
+        rt.touch(1, rune::TouchPhase::Moved, 160.0, y + dragged, 0.02);
+        rt.touch(1, rune::TouchPhase::Ended, 160.0, y + dragged, 0.04);
+        wait(rt, |s| s.snapshot.frame.as_ref().is_some_and(|frame| {
+            frame.contents().contains("TOUCH_WHEEL_EVENTS:")
+        }))?;
+        let frame = rt.state.snapshot.frame.as_ref().context("Rex mouse fixture")?;
+        ensure!(frame.contents().contains("TOUCH_WHEEL_EVENTS:6"),
+            "A six-line drag should reach the full-screen program as six wheel steps: {}", frame.contents());
+        println!("PASS a six-line folded touch drag delivers all six wheel steps to the Rex program");
+        return Ok(());
+    }
     if mode == "file-upload" {
         let fixture = PathBuf::from(std::env::var("COLLIE_UPLOAD_FIXTURE")?);
         let filename = fixture.file_name().and_then(|name| name.to_str()).context("Fixture filename")?;

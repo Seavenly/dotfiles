@@ -16,7 +16,10 @@ fun main() {
     val release = CollieRelease("0.2.172", 174, apk.size.toLong(), hash)
     check(release.path == "/collie-android-0.2.172-arm64-v8a.apk")
     val copied = ByteArrayOutputStream()
-    release.verifyAndCopy(apk.inputStream(), copied)
+    val progress = mutableListOf<Long>()
+    release.verifyAndCopy(apk.inputStream(), copied, progress::add)
+    check(progress.zipWithNext().all { (prior, next) -> next > prior })
+    check(progress.last() == release.bytes)
     check(copied.toByteArray().contentEquals(apk))
 
     val corrupt = apk.copyOf().apply { this[lastIndex] = 0 }

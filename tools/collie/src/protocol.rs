@@ -170,7 +170,7 @@ impl Control {
         self.record_outcome(result)
     }
 
-    pub(crate) async fn catalog_batch(
+    pub(crate) async fn independent_batch(
         &mut self,
         requests: Vec<(&str, Value)>,
     ) -> Result<Vec<Result<Value>>> {

@@ -12,6 +12,11 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
 import java.io.File
@@ -92,15 +97,26 @@ internal class CollieUpdates(private val activity: Activity) {
     }
 
     private fun download(origin: URI, release: CollieRelease) {
-        run("Downloading Collie ${release.version}…", {
+        run("Downloading Collie ${release.version}…", { report ->
             val apk = File.createTempFile("collie-update-", ".apk", activity.cacheDir)
             try {
                 request(origin, release.path) { connection ->
                     connection.inputStream.use { input ->
-                        apk.outputStream().buffered().use { output -> release.verifyAndCopy(input, output) }
+                        apk.outputStream().buffered().use { output ->
+                            var reported = -1
+                            release.verifyAndCopy(input, output) { copied ->
+                                val percent = (100 * copied / release.bytes).toInt()
+                                if (percent != reported) {
+                                    reported = percent
+                                    report("Downloading Collie ${release.version}…", percent)
+                                }
+                            }
+                        }
                     }
                 }
+                report("Verifying update…", null)
                 verifyApk(apk, release)
+                report("Preparing Android installer…", null)
                 prepareInstaller(apk)
             } finally {
                 apk.delete()
@@ -192,13 +208,20 @@ internal class CollieUpdates(private val activity: Activity) {
     }
 
     private fun <T> run(
-        message: String, work: () -> T, discard: (T) -> Unit = {}, finish: (T) -> Unit,
+        message: String, work: ((String, Int?) -> Unit) -> T,
+        discard: (T) -> Unit = {}, finish: (T) -> Unit,
     ) {
         if (working || activity.isDestroyed || activity.isFinishing) return
         working = true
-        val progress = AlertDialog.Builder(activity).setMessage(message).setCancelable(false).show()
+        val progress = UpdateProgress(activity, message)
         Thread({
-            val result = runCatching(work)
+            val result = runCatching {
+                work { stage, percent ->
+                    activity.runOnUiThread {
+                        if (!activity.isDestroyed && !activity.isFinishing) progress.show(stage, percent)
+                    }
+                }
+            }
             activity.runOnUiThread {
                 working = false
                 if (activity.isDestroyed || activity.isFinishing) {
@@ -210,6 +233,47 @@ internal class CollieUpdates(private val activity: Activity) {
             }
         }, "collie-update").start()
     }
+}
+
+private class UpdateProgress(activity: Activity, initialMessage: String) {
+    private val text = TextView(activity).apply {
+        gravity = Gravity.CENTER
+        accessibilityLiveRegion = TextView.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    private val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+        max = 100
+        isIndeterminate = true
+    }
+    private val dialog: AlertDialog
+
+    init {
+        val density = activity.resources.displayMetrics.density
+        val padding = (24 * density).toInt()
+        val panel = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(padding, padding, padding, padding)
+            addView(text, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(bar, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = (12 * density).toInt() })
+        }
+        show(initialMessage, null)
+        dialog = AlertDialog.Builder(activity)
+            .setView(panel)
+            .setCancelable(false)
+            .create()
+        dialog.show()
+        dialog.window?.setGravity(Gravity.CENTER)
+    }
+
+    fun show(message: String, percent: Int?) {
+        text.text = if (percent == null) message else "$message $percent%"
+        bar.isIndeterminate = percent == null
+        if (percent != null) bar.setProgress(percent, true)
+    }
+
+    fun dismiss() = dialog.dismiss()
 }
 
 class CollieUpdateReceiver : BroadcastReceiver() {

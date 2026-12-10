@@ -13,7 +13,7 @@ internal data class CollieRelease(val version: String, val code: Long, val bytes
 
     val path get() = "/collie-android-$version-arm64-v8a.apk"
 
-    fun verifyAndCopy(input: InputStream, output: OutputStream) {
+    fun verifyAndCopy(input: InputStream, output: OutputStream, onProgress: (Long) -> Unit = {}) {
         val sha256 = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(64 * 1024)
         var remaining = bytes
@@ -24,6 +24,7 @@ internal data class CollieRelease(val version: String, val code: Long, val bytes
             require(remaining >= 0) { "The download exceeds the release size." }
             sha256.update(buffer, 0, read)
             output.write(buffer, 0, read)
+            onProgress(bytes - remaining)
         }
         require(remaining == 0L) { "The download ended before the APK was complete." }
         require(sha256.digest().joinToString("") { "%02x".format(it) } == digest) {

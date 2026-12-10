@@ -19,6 +19,7 @@ mod layout;
 mod panes;
 mod readers;
 mod selection;
+mod touch_wheel;
 #[cfg(feature = "client")]
 mod upload;
 pub use layout::Change as LayoutChange;
@@ -26,6 +27,7 @@ use readers::{PreviewReader, Readers};
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 pub const MAX_PASSIVE_PANES: usize = 7;
+const COMMAND_CAPACITY: usize = 64;
 
 enum Source {
     Unix(String),
@@ -301,6 +303,7 @@ pub enum TerminalInput {
     Event(Value),
     Submit(String, oneshot::Sender<bool>),
     Clipboard(oneshot::Receiver<serde_json::Value>),
+    TouchWheel { cell: (u16, u16), lines: isize },
     ScrollKeys {
         lines: isize,
         application_cursor: bool,
@@ -337,6 +340,7 @@ enum Change {
     TerminalOutput,
 }
 
+#[derive(Debug)]
 struct Envelope {
     epoch: u64,
     command: Command,
@@ -384,7 +388,7 @@ impl Worker {
         selected: Option<Target>,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Self {
-        let (tx, rx) = mpsc::channel(64);
+        let (tx, rx) = mpsc::channel(COMMAND_CAPACITY);
         let shared = Arc::new(Mutex::new(Published::default()));
         let output = shared.clone();
         std::thread::spawn(move || {
@@ -569,6 +573,7 @@ async fn connected(
     let mut closed_active = None;
     let mut shell_commands = JoinSet::new();
     let mut uploads = JoinSet::<()>::new();
+    let mut queued = None;
     loop {
         let mut change = Change::Full;
         tokio::select! {
@@ -584,8 +589,15 @@ async fn connected(
                 }
             }
             _ = uploads.join_next(), if !uploads.is_empty() => {}
-            command = rx.recv() => {
-                let Some(Envelope { epoch, command }) = command else { return Ok(false) };
+            command = async {
+                match queued.take() {
+                    Some(command) => Some(command),
+                    None => rx.recv().await,
+                }
+            } => {
+                let Some(mut command) = command else { return Ok(false) };
+                queued = touch_wheel::coalesce(&mut command, rx);
+                let Envelope { epoch, command } = command;
                 if epoch != state.connection_epoch && !matches!(command, Command::Reconnect) {
                     if let Command::PrepareReviewQuestion { reply, .. } = command
                         && reply.send(Err("Rex reconnected before sending the question. Try again.")).is_ok()
@@ -731,6 +743,9 @@ async fn connected(
                     }
                     Command::Input(target, input, epoch, requirement)
                         if state.connection_epoch == epoch && state.selected.as_ref() == Some(&target)
+                            && (!matches!(input, TerminalInput::TouchWheel { .. })
+                                || state.frame.as_ref().is_some_and(|frame| frame.target == target
+                                    && frame.wheel == crate::terminal_screen::WheelBehavior::Mouse))
                             && match requirement {
                                 InputRequirement::Frame => state.frame.as_ref().is_some_and(|frame| frame.target == target),
                                 InputRequirement::Selection(serial) => state.selection_ack == serial && state.terminal_error.is_none(),
@@ -1158,6 +1173,12 @@ async fn deliver_input(
                 return Ok(false);
             };
             backend.event(target, event).await.map(|_| true)
+        }
+        TerminalInput::TouchWheel { cell, lines } => {
+            if lines == 0 {
+                return Ok(false);
+            }
+            backend.touch_wheel(target, cell, lines).await.map(|_| true)
         }
         TerminalInput::ScrollKeys {
             lines,

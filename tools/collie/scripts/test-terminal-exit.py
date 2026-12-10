@@ -269,6 +269,23 @@ with open(trace, "ab", buffering=0) as output:
                     [sys.executable, str(program), str(trace), "TERMINAL_INPUT_READY"]))
                 env.update(COLLIE_TERMINAL_INPUT_PROOF=mode, COLLIE_MOUSE_TRACE=str(trace),
                            COLLIE_MOUSE_OTHER=other, COLLIE_MOUSE_ACTIVE=active)
+            elif mode == "touch-mouse":
+                receiver = r"""
+import os
+import re
+import select
+import tty
+tty.setraw(0)
+os.write(1, b"\x1b[?1049h\x1b[?1000h\x1b[?1006hTERMINAL_INPUT_READY")
+data = os.read(0, 4096)
+while select.select([0], [], [], 0.15)[0]:
+    data += os.read(0, 4096)
+count = len(re.findall(rb"\x1b\[<(?:64|65);\d+;\d+M", data))
+os.write(1, f"\r\nTOUCH_WHEEL_EVENTS:{count}\r\n".encode())
+os.read(0, 4096)
+"""
+                terminal("Touch wheel fixture", shlex.join([sys.executable, "-c", receiver]))
+                env["COLLIE_TERMINAL_INPUT_PROOF"] = mode
             elif mode == "file-upload":
                 picked = root / "Fold recording.mp4"
                 picked.write_bytes(bytes(range(256)) * 700)
