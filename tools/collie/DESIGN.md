@@ -124,6 +124,8 @@ Patch options opens on Go to file and keeps Find in patch directly available. Gr
 
 Keep the file and hunk picker within the active display area. Its scope tabs and Close control stay above the on-screen keyboard while results take the remaining space.
 
+On tight touch layouts, give the current filename priority over progress text. Keep the full path available through the file picker and the control’s accessible name.
+
 Find in patch outlines the matching text and brings it into view in the corresponding split or stacked line. Give the match count and result status a fixed slot so the input stays still while searching. Use quiet scope and match controls alongside the input. Escape clears the outline and leaves the selected line in place.
 
 Make each inline patch marker keyboard reachable. Return opens the focused question, thread, comment, or draft. Keep old and new draft locations distinct. Escape from the draft editor restores visible keyboard focus to the marker or draft list that opened it.

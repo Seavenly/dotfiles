@@ -16,7 +16,7 @@ use rune::{
     Color, El, GrowthSpec, Key, KeyEvent, PopupItem, PopupMenu, ScrollSpec, Span, TextHighlight,
     Tx, col, el, row, text,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
 mod clipboard;
 mod find;
@@ -41,6 +41,7 @@ const LINE_NUMBER_WIDTH: f32 = 49.0;
 const LINE_SIGN_WIDTH: f32 = 18.0;
 const LINE_PADDING: f32 = 8.0;
 const LINE_RENDER_LIMIT: usize = 8192;
+const COMPACT_SUMMARY_WIDTH: f32 = 200.0;
 
 pub(super) fn minimum_reading_width(split: bool) -> f32 {
     // A 13-point monospace glyph fits in an 8-point cell on our UI font stack.
@@ -1081,10 +1082,15 @@ fn file_progress(s: &State, diff: &Diff, touch: bool) -> Option<El> {
         return None;
     }
     let viewed = progress::viewed_count(s, diff);
+    let compact = touch && s.review.patch_width() < COMPACT_SUMMARY_WIDTH;
     let caption = || {
-        label(format!("{viewed}/{count} viewed"))
-            .key("diff-viewed-count")
-            .truncate()
+        label(if compact {
+            format!("{viewed}/{count}")
+        } else {
+            format!("{viewed}/{count} viewed")
+        })
+        .key("diff-viewed-count")
+        .truncate()
     };
     let next = |caption| {
         chip("diff-next-unviewed", caption, false, |s, tx| {
@@ -1233,14 +1239,19 @@ fn diff_files(s: &State, diff: &Diff) -> El {
         )
 }
 
-fn path_caption(file: &FileDiff) -> El {
-    let current_name = escaped_path(&file.path);
-    let (name, offset) = if let Some(old) = &file.old_path {
+fn path_caption(file: &FileDiff, basename_only: bool) -> El {
+    let path = escaped_path(&file.path);
+    let current_name = if basename_only {
+        path.rsplit_once('/').map_or(path.as_ref(), |(_, name)| name)
+    } else {
+        path.as_ref()
+    };
+    let (name, offset) = if !basename_only && let Some(old) = &file.old_path {
         let prefix = format!("{} → ", escaped_path(old));
         let offset = prefix.len();
         (format!("{prefix}{current_name}").into(), offset)
     } else {
-        (current_name.clone(), 0)
+        (Cow::Borrowed(current_name), 0)
     };
     text(name.as_ref())
         .color(color(theme::TEXT))
@@ -1249,12 +1260,16 @@ fn path_caption(file: &FileDiff) -> El {
             (offset > 0)
                 .then(|| Span::new(0, offset).color(color(theme::MUTED)))
                 .into_iter()
-                .chain(parent_path_span(&current_name, offset, theme::MUTED))
+                .chain(parent_path_span(current_name, offset, theme::MUTED))
                 .collect::<Vec<_>>(),
         )
         .grow(1.0)
         .min_w(0.0)
-        .help_when_truncated(name.as_ref())
+        .help_when_truncated(if basename_only {
+            path.as_ref()
+        } else {
+            name.as_ref()
+        })
         .truncate_head()
 }
 
@@ -1336,7 +1351,7 @@ fn file_header(s: &State, index: usize) -> El {
         .gap(8.0)
         .items_center()
         .fill(color(theme::PANEL))
-        .child(FileAddress::for_file(r, index).bind_caption(path_caption(file)))
+        .child(FileAddress::for_file(r, index).bind_caption(path_caption(file, false)))
         .children(metadata.map(label))
         .children(line_counts(file))
         .children(
@@ -1937,6 +1952,7 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool) -> El {
     let focused = r.hunk_focus.is_some().then(|| label("Focused hunk"));
     let touch_file_picker = s.compact_layout && sticky_file && picker.is_none();
     let touch_linked_path = s.compact_layout && picker.is_some() && (!continuous || sticky_file);
+    let compact_summary = touch_controls && r.patch_width() < COMPACT_SUMMARY_WIDTH;
     let status = [picker.filter(|_| !touch_linked_path), hunks, missing, linked, focused];
     let summary = (!continuous || sticky_file || status.iter().any(Option::is_some)).then(|| {
         row()
@@ -1954,8 +1970,8 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool) -> El {
             } else {
                 34.0
             })
-            .px(12.0)
-            .gap(8.0)
+            .px(if compact_summary { 8.0 } else { 12.0 })
+            .gap(if compact_summary { 6.0 } else { 8.0 })
             .items_center()
             .fill(color(if sticky_file {
                 theme::PANEL
@@ -1963,7 +1979,7 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool) -> El {
                 theme::FIELD
             }))
             .children((!continuous || sticky_file).then(|| {
-                let caption = path_caption(file);
+                let caption = path_caption(file, compact_summary);
                 let caption = if touch_file_picker || touch_linked_path {
                     let (key, action) = if touch_linked_path {
                         ("diff-report-files", "Choose a linked file")
@@ -2055,9 +2071,10 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool) -> El {
         .min_h(0.0)
         .min_w(0.0)
         .grow(1.0)
-        .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
+        .on_layout_tx(move |s: &mut State, [_, _, width, _], tx| {
             let rail_before = s.review.show_file_rail();
             let split_before = s.review.split();
+            let compact_before = s.review.patch_width() < COMPACT_SUMMARY_WIDTH;
             let top = s.review.top_patch_line();
             let files_before = sizing::file_rail_width(&s.review);
             if !s.review.file_rail_size.layout(width) {
@@ -2088,7 +2105,9 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool) -> El {
                 } else {
                     s.review.reveal(tx);
                 }
-            } else {
+            } else if !touch_controls
+                || compact_before == (s.review.patch_width() < COMPACT_SUMMARY_WIDTH)
+            {
                 tx.live_only();
             }
         });

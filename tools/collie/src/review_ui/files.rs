@@ -755,8 +755,7 @@ pub(crate) fn view(
                                     }),
                             )
                             .children(
-                                missing_files
-                                    .is_none()
+                                (missing_files.is_none() && (!touch || width >= 300.0))
                                     .then(|| label("↑ ↓ Select   ↵ Open").truncate()),
                             ),
                     ),

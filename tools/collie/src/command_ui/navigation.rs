@@ -534,12 +534,17 @@ pub(crate) fn header_confirmation<'a>(s: &'a State, cx: &mut Cx<State>) -> Optio
         return None;
     }
     let width = cx.layout_with(HEADER_STATUS_SLOT, |rect| rect[2].floor())?;
-    [feedback.message.as_str(), "Copied"]
-        .into_iter()
-        .find(|caption| {
-            let text_width = rune::text::measure(caption, &[], font(12.0, 500.0), None).0;
-            text_width.ceil() + 14.0 <= width
-        })
+    [
+        Some(feedback.message.as_str()),
+        Some("Copied"),
+        s.compact_layout.then_some("✓"),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|caption| {
+        let text_width = rune::text::measure(caption, &[], font(12.0, 500.0), None).0;
+        text_width.ceil() + 14.0 <= width
+    })
 }
 
 pub(crate) fn feedback(s: &State, confirmation_in_header: bool) -> Option<El> {
