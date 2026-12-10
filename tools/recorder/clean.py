@@ -11,6 +11,7 @@ Two-stage acoustic echo cancellation:
 
 import os
 import sys
+import tempfile
 
 import numpy as np
 import soundfile as sf
@@ -22,6 +23,7 @@ FILTER_MS = 300             # Room impulse response length to model (ms)
 FILTER_TRAIN_SEC = 120      # Enough audio for a stationary room response
 MAX_DELAY_MS = 500          # Max speaker->mic delay to search (ms)
 DELAY_PROBE_SEC = 30        # Seconds of audio to use for delay detection
+DELAY_PEAK_SPREADS = 8.0    # A delay peak stands this many spreads above the rest
 FRAME_MS = 32               # VAD frame size
 # Residual suppression
 STFT_NFFT = 1024
@@ -34,20 +36,78 @@ RES_ATTACK = 0.6            # Smoothing toward smaller gains (fast)
 RES_RELEASE = 0.93          # Smoothing toward larger gains (slow release)
 
 
+def write_wav(path, audio, rate):
+    """Write a 16-bit WAV in one step, so a failure never leaves half a file."""
+    folder = os.path.dirname(os.path.abspath(path))
+    handle, temporary = tempfile.mkstemp(dir=folder, prefix=".clean-", suffix=".wav")
+    os.close(handle)
+    try:
+        sf.write(temporary, audio, rate, subtype="PCM_16")
+        os.replace(temporary, path)
+    except BaseException:
+        os.unlink(temporary)
+        raise
+
+
 def load_mono(path):
     data, rate = sf.read(path, dtype="float32", always_2d=True)
     return data.mean(axis=1), rate
 
 
-def find_delay(mic, ref, rate):
-    n = min(len(mic), len(ref), rate * DELAY_PROBE_SEC)
+def probe_windows(ref, rate, seconds, count=3):
+    """Starts of the stretches to read the delay from: the opening, and the
+    `count` loudest non-overlapping stretches of the call."""
+    size = int(rate * seconds)
+    if len(ref) <= size:
+        return [0]
+    second = rate
+    frames = len(ref) // second
+    energy = np.square(ref[: frames * second].astype(np.float64)).reshape(frames, second).sum(axis=1)
+    span = min(int(seconds), frames)
+    sums = np.convolve(energy, np.ones(span), mode="valid")
+    starts = [0]
+    for _ in range(count):
+        best = int(np.argmax(sums))
+        if sums[best] <= 0:
+            break
+        starts.append(best * second)
+        sums[max(best - span + 1, 0): best + span] = -1
+    return starts
+
+
+def delay_at(mic, ref, rate, start):
+    """The delay read from one stretch, and how clearly its peak stands out."""
+    n = min(len(mic), len(ref), start + rate * DELAY_PROBE_SEC) - start
     max_lag = int(rate * MAX_DELAY_MS / 1000)
-    m = mic[:n] - mic[:n].mean()
-    r = ref[:n] - ref[:n].mean()
-    corr = signal.correlate(m, r, mode="full")
+    if n <= 2 * max_lag:
+        return None, 0.0
+    m = mic[start:start + n] - mic[start:start + n].mean()
+    r = ref[start:start + n] - ref[start:start + n].mean()
+    corr = signal.correlate(m, r, mode="full", method="fft")
     center = n - 1
-    window = corr[center - max_lag : center + max_lag + 1]
-    return int(np.argmax(np.abs(window)) - max_lag)
+    window = np.abs(corr[center - max_lag : center + max_lag + 1])
+    spread = window.std()
+    if spread == 0:
+        return None, 0.0
+    return int(np.argmax(window) - max_lag), float(window.max() / spread)
+
+
+def find_delay(mic, ref, rate):
+    """Speaker-to-mic delay in samples, or None when the call can't show it.
+
+    A recording often starts before anyone speaks, and silence correlates
+    with nothing, so the delay is read from several stretches of the call and
+    the clearest one wins. A peak that doesn't stand DELAY_PEAK_SPREADS
+    spreads above the rest is noise: on past meetings, sound readings scored
+    8.5-21 and wild ones (several hundred ms off) 6-7.5. The two recorders
+    start a moment apart, so a small negative delay is normal.
+    """
+    readings = [delay_at(mic, ref, rate, start)
+                for start in probe_windows(ref, rate, DELAY_PROBE_SEC)]
+    delay, clarity = max(readings, key=lambda reading: reading[1])
+    if delay is None or clarity < DELAY_PEAK_SPREADS:
+        return None
+    return delay
 
 
 def align_ref(ref, delay, n):
@@ -273,21 +333,31 @@ def clean_mic(mic_path, system_path, output_path):
     mic, mic_rate = load_mono(mic_path)
     ref, ref_rate = load_mono(system_path)
 
-    if mic_rate != ref_rate:
+    if mic_rate != ref_rate and len(ref):
         print(f"Resampling system audio {ref_rate}Hz -> {mic_rate}Hz")
         ref = signal.resample_poly(ref, mic_rate, ref_rate).astype(np.float32)
     rate = mic_rate
 
-    n = min(len(mic), len(ref))
-    mic = mic[:n]
+    # The mic is what matters: a system track that stopped early, or never
+    # started, is padded with the silence it stands for.
+    n = len(mic)
+    if len(ref) < n:
+        if len(ref) < n - rate:
+            print(f"System audio ends {(n - len(ref)) / rate:.0f}s before the mic; "
+                  "treating the rest as silent.")
+        ref = np.concatenate([ref, np.zeros(n - len(ref), dtype=np.float32)])
     ref = ref[:n]
 
-    if np.abs(ref).max() < 1e-4:
+    if n == 0 or np.abs(ref).max() < 1e-4:
         print("System audio is silent; copying mic unchanged.")
-        sf.write(output_path, mic, rate, subtype="PCM_16")
+        write_wav(output_path, mic, rate)
         return
 
     delay = find_delay(mic, ref, rate)
+    if delay is None:
+        print("Warning: the call is too quiet or unlike its echo to measure the delay; "
+              "assuming none.")
+        delay = 0
     print(f"Estimated delay: {delay} samples ({1000 * delay / rate:.1f} ms)")
     ref_aligned = align_ref(ref, delay, n)
 
@@ -342,7 +412,7 @@ def clean_mic(mic_path, system_path, output_path):
     if peak > 0.99:
         final_clean = final_clean * (0.99 / peak)
 
-    sf.write(output_path, final_clean, rate, subtype="PCM_16")
+    write_wav(output_path, final_clean, rate)
     print(f"Wrote: {output_path}")
 
 

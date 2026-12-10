@@ -62,6 +62,21 @@ def similarity(a, b):
     return float(a @ b)
 
 
+def _well_formed(data):
+    """Whether parsed JSON has the shape of a voice store."""
+    if not isinstance(data, dict) or not isinstance(data.get("voices", {}), dict):
+        return False
+    for voice in data.get("voices", {}).values():
+        samples = voice.get("samples") if isinstance(voice, dict) else None
+        if not isinstance(samples, dict) or not all(
+            isinstance(sample, dict) and isinstance(sample.get("embedding"), list)
+            and isinstance(sample.get("seconds"), (int, float))
+            for sample in samples.values()
+        ):
+            return False
+    return True
+
+
 class VoiceStore:
     """Named voice prints, each built from per-recording samples."""
 
@@ -80,13 +95,23 @@ class VoiceStore:
         path = Path(path) if path is not None else store_path()
         try:
             data = json.loads(path.read_text())
+            if not _well_formed(data):
+                raise ValueError("not a voice store")
         except FileNotFoundError:
+            return cls(path, model)
+        except ValueError as error:
+            # A store that can't be read must not stop a transcription. Keep
+            # it for a look, and start over.
+            aside = path.with_name(path.name + ".corrupt")
+            os.replace(path, aside)
+            print(f"Warning: couldn't read the voice prints in {path} ({error}); "
+                  f"moved them to {aside} and started over.")
             return cls(path, model)
         if data.get("version") != FORMAT_VERSION or data.get("model") != model:
             print(f"Note: the voice prints in {path} were made for another model; "
                   "they are ignored and will be replaced.")
             return cls(path, model)
-        return cls(path, model, data.get("voices", {}))
+        return cls(path, model, data["voices"] if "voices" in data else {})
 
     def save(self):
         """Write the store atomically, readable only by the user."""
@@ -203,8 +228,9 @@ def learn(store, recordings):
         mic, _ = transcribe.gate_echo(transcribe.load_track(mic_path), system)
         mic_turns, mic_clusters = transcribe.diarize(pipeline, mic, {})
         transcribe.measure_crosstalk(mic_turns, mic_clusters, system)
+        call_turns, _ = transcribe.diarize(pipeline, system, {})
         naming = transcribe.name_mic_speakers(
-            mic_clusters, transcribe.call_heard(system), store.prints()
+            mic_clusters, transcribe.is_call(call_turns), store.prints()
         )
         if naming.learn is None:
             print(f"{folder.name}: skipped, {naming.learn_skipped}")

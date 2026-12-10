@@ -16,9 +16,8 @@ PYTHON="$VENV/bin/python"
 
 check_venv() {
     if [ ! -d "$VENV" ]; then
-        echo "Error: Python venv not found."
-        echo "Run: $DOTFILES_ROOT/install --recorder"
-        exit 1
+        fail "The recorder's Python environment is missing." \
+            "Run: $DOTFILES_ROOT/install --recorder"
     fi
 }
 
@@ -40,6 +39,12 @@ notify_sketchybar() {
     command -v sketchybar >/dev/null 2>&1 && sketchybar --trigger rec_status_change >/dev/null 2>&1 || true
 }
 
+# Whether a PID is still one of rec's recorders, not a process that reused the number.
+is_recorder() {
+    [ -n "$1" ] && kill -0 "$1" 2>/dev/null &&
+        ps -o command= -p "$1" 2>/dev/null | grep -q "record\.py"
+}
+
 cleanup_stale_pid() {
     if [ ! -f "$PIDFILE" ]; then
         return 1
@@ -48,7 +53,7 @@ cleanup_stale_pid() {
     local mic_pid sys_pid
     { read -r mic_pid; read -r sys_pid; } < "$PIDFILE"
 
-    if kill -0 "$mic_pid" 2>/dev/null || kill -0 "$sys_pid" 2>/dev/null; then
+    if is_recorder "$mic_pid" || is_recorder "$sys_pid"; then
         return 0  # Processes still running
     fi
 
@@ -58,47 +63,105 @@ cleanup_stale_pid() {
     return 1
 }
 
+# Holds a lock for one start or stop, so two quick presses can't start two recordings.
+# A lock whose holder has died is taken over.
+LOCKDIR="$PIDFILE.lock"
+take_lock() {
+    local holder
+    if ! mkdir "$LOCKDIR" 2>/dev/null; then
+        holder="$(cat "$LOCKDIR/pid" 2>/dev/null || true)"
+        if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+            echo "rec is already starting or stopping a recording." >&2
+            exit 1
+        fi
+        rm -rf "$LOCKDIR"
+        mkdir "$LOCKDIR" 2>/dev/null || {
+            echo "rec is already starting or stopping a recording." >&2
+            exit 1
+        }
+    fi
+    echo "$$" > "$LOCKDIR/pid"
+    trap 'rm -rf "$LOCKDIR"' EXIT
+}
+
+# Stops recorder processes: an interrupt lets them finish their files, and one that
+# can't take it (stuck on a device or on macOS's microphone prompt) is killed.
+stop_recorders() {
+    local tries=$(( ${1:-3} * 10 ))
+    shift
+    kill -INT "$@" 2>/dev/null || true
+    while [ "$tries" -gt 0 ]; do
+        local pid running=0
+        for pid in "$@"; do
+            is_recorder "$pid" && running=1
+        done
+        [ "$running" -eq 0 ] && return 0
+        sleep 0.1
+        tries=$((tries - 1))
+    done
+    for pid in "$@"; do
+        is_recorder "$pid" && kill -KILL "$pid" 2>/dev/null
+    done
+    return 1
+}
+
+# The last thing a recorder wrote to its log, for an error message.
+last_words() {
+    [ -s "$1" ] || return 0
+    grep -v '^[[:space:]]*$' "$1" | tail -n 1
+}
+
 # Waits for the mic recorder's first sound. macOS gives an app without microphone
 # access a stream of exact zeros rather than an error, and BlackHole the same, so a
 # recording started from such an app records only silence. A real mic always picks up
 # some noise, even in a quiet room, so exact zeros past the grace period mean no access.
+# Returns 0 once it hears sound, 1 for silence, and 2 when the recorder died.
 wait_for_mic() {
     local heard="$1" mic_pid="$2" tries=$(( ${REC_MIC_GRACE_SECONDS:-5} * 10 ))
     while [ "$tries" -gt 0 ]; do
         [ -e "$heard" ] && return 0
-        kill -0 "$mic_pid" 2>/dev/null || return 1
+        kill -0 "$mic_pid" 2>/dev/null || return 2
         sleep 0.1
         tries=$((tries - 1))
     done
-    [ -e "$heard" ]
+    [ -e "$heard" ] && return 0
+    return 1
 }
 
 # Stops a recording that never heard anything and removes what it wrote.
 abandon_recording() {
-    local mic_pid="$1" sys_pid="$2" rec_dir="$3" tries
-    kill -INT "$mic_pid" "$sys_pid" 2>/dev/null || true
-    # A recorder still waiting on macOS's microphone prompt can't take the interrupt.
-    tries=30
-    while { kill -0 "$mic_pid" || kill -0 "$sys_pid"; } 2>/dev/null && [ "$tries" -gt 0 ]; do
-        sleep 0.1
-        tries=$((tries - 1))
-    done
-    kill -KILL "$mic_pid" "$sys_pid" 2>/dev/null || true
-    rm -f "$rec_dir/mic.wav" "$rec_dir/system.wav" "$rec_dir/.mic-heard"
+    local mic_pid="$1" sys_pid="$2" rec_dir="$3"
+    stop_recorders 3 "$mic_pid" "$sys_pid" || true
+    rm -f "$rec_dir/mic.wav" "$rec_dir/system.wav" "$rec_dir/.mic-heard" \
+        "$rec_dir/mic.log" "$rec_dir/system.log"
     rmdir "$rec_dir" 2>/dev/null || true
     rm -f "$PIDFILE"
     notify_sketchybar
 }
 
-# A macOS notification, for a failure the launcher (a hotkey, the menu bar) may not show.
+# A macOS notification, for news the launcher (a hotkey, the menu bar) may not show.
+# The sound is Basso for a failure unless a third argument names another.
 alert() {
+    [ "${REC_NOTIFY:-1}" != 0 ] || return 0
     [ "$(uname -s)" = Darwin ] || return 0
     command -v osascript >/dev/null 2>&1 || return 0
-    osascript - "$1" "$2" >/dev/null 2>&1 <<'APPLESCRIPT' || true
-on run {title, body}
-    display notification body with title title sound name "Basso"
+    osascript - "$1" "$2" "${3:-Basso}" >/dev/null 2>&1 <<'APPLESCRIPT' || true
+on run {title, body, tone}
+    display notification body with title title sound name tone
 end run
 APPLESCRIPT
+}
+
+# Reports a failure to start, where both a terminal and a hotkey will see it, and exits.
+fail() {
+    alert "Recording didn't start" "$1"
+    echo "Error: $1" >&2
+    shift
+    local line
+    for line in "$@"; do
+        echo "$line" >&2
+    done
+    exit 1
 }
 
 start_recording() {
@@ -108,12 +171,10 @@ start_recording() {
 
     # Find BlackHole device
     local bh_info
-    bh_info="$(find_device_index "BlackHole 2ch")" || {
-        echo "Error: BlackHole 2ch not found."
-        echo "Install it: $DOTFILES_ROOT/install --recorder"
-        echo "Then set up a Multi-Output Device in Audio MIDI Setup."
-        exit 1
-    }
+    bh_info="$(find_device_index "BlackHole 2ch")" ||
+        fail "BlackHole 2ch, which records the call, isn't installed." \
+            "Install it: $DOTFILES_ROOT/install --recorder" \
+            "Then set up a Multi-Output Device in Audio MIDI Setup."
     local bh_index bh_channels bh_rate
     read -r bh_index bh_channels bh_rate <<< "$bh_info"
 
@@ -125,43 +186,63 @@ for i, d in enumerate(sd.query_devices()):
     if d['max_input_channels'] > 0 and 'blackhole' not in d['name'].lower():
         print(f\"{i} {d['max_input_channels']} {int(d['default_samplerate'])}\")
         break
-")" || {
-        echo "Error: No microphone found."
-        exit 1
-    }
+else:
+    exit(1)
+")" || fail "No microphone was found."
     local mic_index mic_rate
     read -r mic_index _ mic_rate <<< "$mic_info"
 
-    local timestamp
+    # A recording never takes over another's folder: a second one in the same minute
+    # gets a suffix.
+    local timestamp rec_dir suffix="" take=1
     timestamp="$(date +%Y-%m-%d_%H%M)"
-    local rec_dir="$REC_BASE/$timestamp"
-    mkdir -p "$rec_dir"
+    mkdir -p "$REC_BASE"
+    until rec_dir="$REC_BASE/$timestamp$suffix" && mkdir "$rec_dir" 2>/dev/null; do
+        take=$((take + 1))
+        [ "$take" -le 20 ] || fail "Couldn't make a folder for the recording in $REC_BASE."
+        suffix="-$take"
+    done
 
     # Record mic (mono). It marks the first sound it hears; see wait_for_mic.
     local heard="$rec_dir/.mic-heard"
     "$PYTHON" "$SCRIPT_DIR/record.py" \
         --device "$mic_index" --channels 1 --samplerate "$mic_rate" --heard "$heard" \
-        "$rec_dir/mic.wav" &>/dev/null &
+        "$rec_dir/mic.wav" >"$rec_dir/mic.log" 2>&1 </dev/null &
     local mic_pid=$!
     disown "$mic_pid" 2>/dev/null || true
 
     # Record system audio (stereo from BlackHole 2ch)
     "$PYTHON" "$SCRIPT_DIR/record.py" \
         --device "$bh_index" --channels "$bh_channels" --samplerate "$bh_rate" \
-        "$rec_dir/system.wav" &>/dev/null &
+        "$rec_dir/system.wav" >"$rec_dir/system.log" 2>&1 </dev/null &
     local sys_pid=$!
     disown "$sys_pid" 2>/dev/null || true
 
     printf '%s\n' "$mic_pid" "$sys_pid" "$rec_dir" "$mode" > "$PIDFILE"
 
-    if ! wait_for_mic "$heard" "$mic_pid"; then
+    local status=0 reason cause
+    wait_for_mic "$heard" "$mic_pid" || status=$?
+    if [ "$status" -eq 0 ] && ! kill -0 "$sys_pid" 2>/dev/null; then
+        status=3
+    fi
+    if [ "$status" -ne 0 ]; then
+        case "$status" in
+            1)
+                reason="The microphone is sending only silence, so nothing would be recorded."
+                reason+=" The app that started rec likely lacks microphone access: allow it in"
+                reason+=" System Settings > Privacy & Security > Microphone, or check that the mic isn't muted."
+                ;;
+            2)
+                cause="$(last_words "$rec_dir/mic.log")"
+                reason="The microphone recorder stopped: ${cause:-it gave no reason}."
+                ;;
+            3)
+                cause="$(last_words "$rec_dir/system.log")"
+                reason="The call recorder (BlackHole) stopped: ${cause:-it gave no reason}."
+                ;;
+        esac
         abandon_recording "$mic_pid" "$sys_pid" "$rec_dir"
-        local reason="The microphone is sending only silence, so nothing would be recorded."
-        reason+=" The app that started rec likely lacks microphone access: allow it in"
-        reason+=" System Settings > Privacy & Security > Microphone, or check that the mic isn't muted."
-        alert "Recording didn't start" "$reason"
-        echo "Error: $reason" >&2
-        exit 1
+        fail "$reason"
     fi
     rm -f "$heard"
     notify_sketchybar
@@ -184,18 +265,19 @@ stop_recording() {
 
     echo "Stopping recording..."
 
-    kill -INT "$mic_pid" 2>/dev/null || true
-    kill -INT "$sys_pid" 2>/dev/null || true
-
-    # Wait for processes to exit
-    for pid in "$mic_pid" "$sys_pid"; do
-        while kill -0 "$pid" 2>/dev/null; do
-            sleep 0.1
-        done
-    done
+    # Closing a long WAV takes a moment; a recorder that hangs past this is killed,
+    # and its file stays readable up to the last block it wrote.
+    if ! stop_recorders "${REC_STOP_SECONDS:-10}" "$mic_pid" "$sys_pid"; then
+        echo "Warning: a recorder didn't stop on its own and was killed." >&2
+    fi
 
     rm -f "$PIDFILE"
     notify_sketchybar
+    # Keep a recorder's log only when it has something to say.
+    local log
+    for log in "$rec_dir/mic.log" "$rec_dir/system.log"; do
+        [ -s "$log" ] || rm -f "$log"
+    done
 
     echo "Recording stopped: $rec_dir"
 
@@ -203,9 +285,7 @@ stop_recording() {
         if [ -t 1 ]; then
             # Interactive: run in foreground so the user sees progress
             echo ""
-            do_clean "$rec_dir"
-            echo ""
-            do_transcribe "$rec_dir"
+            clean_then_transcribe "$rec_dir"
         else
             # Non-interactive (e.g. aerospace hotkey): detach so the long task
             # survives even if the parent is reaped. Output goes to a log.
@@ -217,10 +297,30 @@ stop_recording() {
     fi
 }
 
-do_post() {
+# Transcription still runs when cleaning fails, from the uncleaned mic.
+clean_then_transcribe() {
     local rec_dir="$1"
-    do_clean "$rec_dir"
-    do_transcribe "$rec_dir"
+    if ! (do_clean "$rec_dir"); then
+        echo "Cleaning failed; transcribing the uncleaned mic."
+        rm -f "$rec_dir/mic_cleaned.wav"
+    fi
+    echo ""
+    (do_transcribe "$rec_dir")
+}
+
+# Cleans and transcribes a recording in the background, then says how it went.
+do_post() {
+    local rec_dir="$1" name log
+    name="$(basename "$rec_dir")"
+    log="$rec_dir/post.log"
+    if clean_then_transcribe "$rec_dir"; then
+        local summary
+        summary="$(grep -m 1 ' meeting\. ' "$log" 2>/dev/null | sed 's/^ *//' || true)"
+        alert "Transcript ready" "$name: ${summary:-no speech was found in either track}" Glass
+    else
+        alert "Transcription failed" "$name: see $log"
+        return 1
+    fi
 }
 
 resolve_rec_dir() {
@@ -283,6 +383,11 @@ do_voice() {
 }
 
 # Main dispatch
+case "${1:-}" in
+    full | "")
+        take_lock
+        ;;
+esac
 case "${1:-}" in
     auth)
         shift

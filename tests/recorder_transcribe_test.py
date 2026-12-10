@@ -200,6 +200,17 @@ class VoiceStoreTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(voices.VoiceStore.load("another model", self.path).voices, {})
 
+    def test_a_store_that_cant_be_read_is_set_aside_not_fatal(self):
+        self.path.parent.mkdir(parents=True)
+        for broken in ("", "{not json", "[]", '{"version": 1, "model": "model", "voices": {"Me": 3}}'):
+            self.path.write_text(broken)
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                store = voices.VoiceStore.load("model", self.path)
+            self.assertEqual(store.voices, {}, broken)
+            self.assertIn("moved them to", output.getvalue())
+            self.assertEqual(self.path.with_name("voices.json.corrupt").read_text(), broken)
+            self.assertFalse(self.path.exists())
+
     def test_forget_drops_one_sample_or_the_whole_print(self):
         store = voices.VoiceStore(self.path, "model")
         store.learn("Me", "2026-01-01_1000", ME_VOICE, 60)
@@ -320,6 +331,14 @@ class MicSpeakerTest(unittest.TestCase):
 
         self.assertEqual([word.speaker for word in words],
                          ["Speaker 1", "Me", "Speaker 2", "Speaker 1", "Speaker 2"])
+
+    def test_a_few_seconds_from_the_computer_are_not_a_call(self):
+        self.assertFalse(transcribe.is_call([(0.0, 3.0, "SPEAKER_00"), (60.0, 64.0, "SPEAKER_00")]))
+        self.assertTrue(transcribe.is_call([(0.0, 20.0, "SPEAKER_00"), (30.0, 45.0, "SPEAKER_01")]))
+        self.assertEqual(
+            transcribe.describe_meeting({"Me", "Speaker 2"}, {"Speaker 1"}, on_call=False),
+            "In-person meeting. In the room: Me, Speaker 2. From the computer: Speaker 1.",
+        )
 
     def test_the_transcript_says_what_kind_of_meeting_it_was(self):
         describe = transcribe.describe_meeting

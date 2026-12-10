@@ -31,7 +31,32 @@ recording waits up to five seconds (`REC_MIC_GRACE_SECONDS`) for any sound from
 the mic, which always picks up some noise when it has access. If only exact
 zeros arrive, `rec` stops, removes the empty recording, posts a macOS
 notification and exits with an error that names the fix: allow the app in
-System Settings > Privacy & Security > Microphone.
+System Settings > Privacy & Security > Microphone. A recorder that fails to
+start (a busy device, an audio error) is reported the same way, with the error
+from its log (`mic.log` or `system.log` in the recording folder, kept when it
+has something to say).
+
+Every failure to start posts a notification, since a hotkey or the menu bar
+shows no output, and so does the end of `rec full`'s background clean and
+transcription: `Transcript ready` with the kind of meeting, or `Transcription
+failed` with the path to `post.log`. A failed clean doesn't stop the
+transcript; it is made from the uncleaned mic. `REC_NOTIFY=0` turns the
+notifications off.
+
+`rec` takes a lock while it starts or stops, so a second press in that moment
+is refused rather than starting a second recording. Stopping waits up to ten
+seconds (`REC_STOP_SECONDS`) for the recorders to close their files, then
+kills any that hang. A second recording in the same minute gets its own
+folder, such as `2026-01-05_1030-2`.
+
+## Cleaning
+
+`rec clean [path]` (and the start of `rec full`'s processing) subtracts the
+call's echo from the mic. The speaker-to-mic delay is read from the clearest of
+several stretches of the call, since a meeting often starts before anyone on
+the call talks; when none is clear, cleaning assumes no delay and says so. A
+system track that stopped early is treated as silence for the rest of the
+recording, so the cleaned mic is always as long as the mic.
 
 ## Transcription
 

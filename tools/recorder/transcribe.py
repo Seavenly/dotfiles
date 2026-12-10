@@ -85,6 +85,8 @@ ECHO_SHARE = 0.5
 # call, mixed with its echo so that it matches no print. Measured: crosstalk
 # 29-60%, the user's own turns 3-15%, as anyone else's in the room would be.
 CROSSTALK_SHARE = 0.25
+# The system track holds a call when it carries at least this much speech.
+CALL_MIN_SECONDS = 30.0
 # An unmatched microphone speaker with less speech than this is a stray of
 # the user's own voice, not someone else in the room.
 STRAY_SECONDS = 10.0
@@ -324,10 +326,14 @@ def measure_crosstalk(turns, clusters, system):
         clusters[label].during_call = talking / total if total else 0.0
 
 
-def call_heard(system, seconds=30.0):
-    """Whether the system track carries a call: this much sound, at least."""
-    active = frame_levels_db(system) > REMOTE_ACTIVE_DB
-    return bool(active.sum() * GATE_FRAME_SECONDS >= seconds)
+def is_call(turns):
+    """Whether the system track's diarized turns add up to a call.
+
+    A notification or a short clip on the computer isn't one, and must not
+    make an in-person meeting look remote: a remote meeting teaches the
+    user's print from the microphone's main speaker.
+    """
+    return sum(end - start for start, end, _ in turns) >= CALL_MIN_SECONDS
 
 
 def _spoken(text):
@@ -525,10 +531,17 @@ def _speaker_order(name):
     return (0 if name == voices.ME else 1, 0, name)
 
 
-def describe_meeting(mic_names, call_names):
-    """One line on the kind of meeting and who was where."""
+def describe_meeting(mic_names, call_names, on_call=None):
+    """One line on the kind of meeting and who was where.
+
+    `on_call` defaults to whether anyone spoke on the system track. Without a
+    call, voices from the computer (a clip, a notification) are listed as
+    such, and the meeting is in person.
+    """
+    if on_call is None:
+        on_call = bool(call_names)
     in_room = sorted(mic_names, key=_speaker_order)
-    on_call = sorted(call_names, key=_speaker_order)
+    on_computer = sorted(call_names, key=_speaker_order)
     others = [name for name in in_room if name != voices.ME]
     if on_call and others:
         kind = "Hybrid meeting"
@@ -539,8 +552,9 @@ def describe_meeting(mic_names, call_names):
     parts = [kind + "."]
     if in_room:
         parts.append(f"In the room: {', '.join(in_room)}.")
-    if on_call:
-        parts.append(f"On the call: {', '.join(on_call)}.")
+    if on_computer:
+        where = "On the call" if on_call else "From the computer"
+        parts.append(f"{where}: {', '.join(on_computer)}.")
     return " ".join(parts)
 
 
@@ -606,6 +620,9 @@ def main(argv=None):
     if mic_path == cleaned_path:
         print(f"Using cleaned mic track: {cleaned_path}")
 
+    # Read the prints first: a store that can't be read should cost nothing.
+    store = voices.VoiceStore.load(DIARIZATION_MODEL)
+
     hf_token = get_hf_token()
     if not hf_token:
         print("Warning: No HuggingFace token found. Speaker diarization will be skipped.")
@@ -620,6 +637,9 @@ def main(argv=None):
 
     mic_words, sys_words = [], []
     sys_audio = load_track(sys_path) if os.path.exists(sys_path) else None
+    if sys_audio is not None and not sys_audio.any():
+        # Nothing was played, or the system recorder never got going.
+        sys_audio = None
 
     if os.path.exists(mic_path):
         mic_audio = load_track(mic_path)
@@ -633,7 +653,7 @@ def main(argv=None):
 
     if sys_audio is not None:
         print("Transcribing system audio track...")
-        sys_words = transcribe_track(model, sys_path)
+        sys_words = transcribe_audio(model, sys_audio)
         print(f"  {len(sys_words)} words found")
 
     if not mic_words and not sys_words:
@@ -642,15 +662,18 @@ def main(argv=None):
 
     notes = []
     pipeline = load_pipeline(hf_token) if hf_token else None
+    on_call = bool(sys_words)
     if sys_words and pipeline is not None:
         print("Diarizing system audio (identifying speakers on the call)...")
         turns, _ = diarize(pipeline, sys_audio, speaker_hints(args))
+        on_call = is_call(turns)
+        if not on_call:
+            print(f"  under {CALL_MIN_SECONDS:.0f} s of speech from the computer: not a call")
         assign_speakers(sys_words, turns)
         for word in sys_words:
             if word.speaker is not None:
                 word.speaker = f"call:{word.speaker}"
 
-    store = voices.VoiceStore.load(DIARIZATION_MODEL)
     keep = {voices.ME, *store.voices}
     if mic_words and pipeline is not None:
         print("Diarizing mic track (identifying speakers in the room)...")
@@ -660,7 +683,7 @@ def main(argv=None):
             measure_crosstalk(turns, mic, sys_audio)
         echoed = echoed_words(mic_words, sys_words)
         measure_echo(mic_words, echoed, mic)
-        naming = name_mic_speakers(mic, bool(sys_words), store.prints())
+        naming = name_mic_speakers(mic, on_call, store.prints())
         main_label = max(
             (label for label, name in naming.names.items() if name != ECHO),
             key=lambda label: mic[label].seconds,
@@ -694,7 +717,7 @@ def main(argv=None):
     number_speakers(sorted(mic_words + sys_words, key=lambda word: word.start),
                     fallback="Remote", keep=keep)
     summary = describe_meeting({word.speaker for word in mic_words},
-                               {word.speaker for word in sys_words})
+                               {word.speaker for word in sys_words}, on_call)
 
     print("Merging transcripts...")
     merged = merge_segments(segments_from_words(mic_words), segments_from_words(sys_words))
