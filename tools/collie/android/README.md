@@ -128,9 +128,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.164 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.165 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`43b3c19d3e4e1d8ca9760555fbe73f35e9f3f9e54dfe8a5dd1652f7dc9808a1e`.
+`51b9e43663a1d0b0a60feebebf2578d0943fb18dbf5f72621afbc4f64a5792aa`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -689,6 +689,10 @@ Version 0.2.164 restores the active report when reopening Review on a
 working-copy patch. The shared fixture restored the exact appendix and
 the underlying file scope for both Claude and Codex. Resume diff still
 opens the patch directly.
+
+Version 0.2.165 gives compact Review reports the full reading pane.
+Folding dismisses the wide Review tools menu and restores focus to
+the report. Diff and Agent remain available from the report view.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
