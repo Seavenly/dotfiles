@@ -56,12 +56,14 @@ interface scales. Keep a full terminal line above the composer on a short
 screen. In the narrowest Command header, put the connection control in Details
 and keep Sessions, Finder, and notifications reachable. Let the workspace tabs
 use their full labels before adding a visual Today count. Keep that count in
-the accessible name and help text.
+the accessible name and help text. When the folded header runs out of room,
+put Notifications in Details and keep Sessions, Finder, and Details visible.
 
 Label the empty composer action Enter and use Send when it has text.
 Keep the control the same width so typing leaves its position steady.
 During Rex recovery, preserve the selected agent and editable text, and
-enable delivery when the live terminal route returns.
+enable delivery when the live terminal route returns. Keep Keys and Send
+reachable while browsing the shortcut strip above the folded keyboard.
 
 Use at least 44 logical points for compact workspace tabs, drawer controls,
 patch and file-picker actions, and terminal keys. Keep the quiet colors and
@@ -145,7 +147,7 @@ Make each inline patch marker keyboard reachable. Return opens the focused quest
 
 Keep the review editor's source and recipient visible in short windows. Limit the visible code preview to two lines at short heights and leave the full source available to Copy and Paste to agent. Keep validation directly above the actions so a long note cannot hide it. Return inserts a line break in the note and submits a prepared prompt only when the agent terminal has focus.
 
-Keep comment editors above the on-screen keyboard and within one display area on a separating hinge. Anchor a report comment beside its quote when there is room. When the quote is covered or the space is too small, center the editor and include the quote excerpt.
+Keep comment editors above the on-screen keyboard and within one display area on a separating hinge. Anchor a report comment beside its quote when there is room. When the quote is covered or the space is too small, center the editor and include the quote excerpt. On the shortest folds, keep the note field, Save, and Paste to agent visible together. Leave occasional actions in the editor's scrolling area.
 
 Put paste progress and errors above the editor actions. Keep the actions in place while Rex responds and restore the exact Paste control or note field if delivery fails. After Rex confirms a linked Review paste, show the Enter cue in the receiving terminal's header. Shorten the cue in a side pane to keep the recipient and navigation visible. Sending requires a fresh Return in the receiving terminal, including after the cue fades. Confirm a copied question where the user returns after closing the editor.
 

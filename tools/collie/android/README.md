@@ -128,9 +128,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.169 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.170 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`553a12632fc7cf8670595d1c3b0f76fb1b7d103c92e708eec3e424bc77d2ffbf`.
+`1d0384bfbc15159f35d0f0e5f598dc8b91ea0109034aecd42a1558e27961b9f5`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -721,6 +721,10 @@ Send. The report fixture saves a local note on the original page for each
 provider. On the narrowest Command fold, New terminal moves to Terminal
 actions and Notifications moves to Details.
 
+Version 0.2.170 keeps Send reachable while the shortcut strip is open
+on the narrowest fold. The Rex fixture checks that Back closes the strip
+with the unsent draft intact and that New terminal opens in the same space.
+
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
 without an emulator.
@@ -746,7 +750,8 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
    and a report, check that New terminal is still reachable. Open
    Terminal actions to restore a minimized pane.
    On the narrowest fold, check that New terminal is in Terminal actions
-   and Notifications is in Details.
+   and Notifications is in Details. With Keys open, check that Send stays
+   reachable and Back closes the strip without clearing the draft.
    Repeat the fold with a draft open in Today's terminal. Confirm you can
    still type, toggle Keys, and read a line of terminal output. When another
    Rex client owns the terminal size, check that Report and New terminal
