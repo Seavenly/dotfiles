@@ -1,7 +1,20 @@
-use std::{env, path::PathBuf, process::Command};
+use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
     let target = env::var("CARGO_CFG_TARGET_OS");
+    println!("cargo:rerun-if-changed=build.rs");
+    if target.as_deref() == Ok("android") {
+        const MANIFEST: &str = "android/AndroidManifest.xml";
+        println!("cargo:rerun-if-changed={MANIFEST}");
+        let manifest = fs::read_to_string(MANIFEST).expect("Read the Android manifest");
+        let version = manifest
+            .split_once("android:versionName=\"")
+            .and_then(|(_, tail)| tail.split_once('"'))
+            .map(|(version, _)| version)
+            .filter(|version| !version.is_empty() && !version.contains(char::is_whitespace))
+            .expect("Android manifest must declare a literal versionName");
+        println!("cargo:rustc-env=COLLIE_ANDROID_VERSION={version}");
+    }
     println!("cargo:rustc-check-cfg=cfg(collie_webview)");
     if target.as_deref() == Ok("macos")
         || (target.as_deref() == Ok("android")
@@ -10,7 +23,6 @@ fn main() {
         println!("cargo:rustc-cfg=collie_webview");
     }
     if target.as_deref() != Ok("macos") {
-        println!("cargo:rerun-if-changed=build.rs");
         return;
     }
     println!("cargo:rerun-if-changed=native/report_paths.h");

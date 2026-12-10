@@ -4524,7 +4524,10 @@ fn prove_connection_details(rt: &mut Runtime<State>, dir: &Path, hq: bool) -> Re
         "HQ: Terminal only"
     };
     ensure!(
-        copied.contains("SSH destination: fixture")
+        copied
+            .lines()
+            .any(|line| line.strip_prefix("Collie: ") == Some(crate::CLIENT_VERSION))
+            && copied.contains("SSH destination: fixture")
             && copied.contains("Host Rex socket:")
             && copied.contains(expected)
             && copied.contains(&before.block)

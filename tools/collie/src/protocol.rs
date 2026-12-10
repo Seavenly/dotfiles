@@ -115,7 +115,7 @@ impl Control {
             let mut client = Self { socket, next_id: 0, failure: None, version: String::new(), api_revision: 0, client_id: String::new() };
             client.socket.send(Message::text(json!({
                 "type":"hello", "api_revision":max_revision, "api_min_revision":19,
-                "client":{"kind":"app", "name":"Collie prototype", "version":env!("CARGO_PKG_VERSION"), "platform":std::env::consts::OS}
+                "client":{"kind":"app", "name":"Collie prototype", "version":crate::CLIENT_VERSION, "platform":std::env::consts::OS}
             }).to_string())).await?;
             let welcome = client.read().await?;
             let revision = welcome["api_revision"].as_u64().unwrap_or_default();

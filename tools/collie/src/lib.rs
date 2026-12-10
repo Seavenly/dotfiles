@@ -1,6 +1,11 @@
 //! Shared Collie client and Rex integration.
 #![deny(unsafe_code)]
 
+#[cfg(target_os = "android")]
+const CLIENT_VERSION: &str = env!("COLLIE_ANDROID_VERSION");
+#[cfg(not(target_os = "android"))]
+const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[cfg(feature = "client")]
 extern crate self as collie;
 

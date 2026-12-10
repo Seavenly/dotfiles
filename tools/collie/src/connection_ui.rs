@@ -113,7 +113,7 @@ pub(super) fn reconnect(s: &mut State, _: &mut Tx) {
 }
 
 fn fields(s: &State) -> Vec<(&'static str, String)> {
-    let mut fields = vec![("Collie", env!("CARGO_PKG_VERSION").into())];
+    let mut fields = vec![("Collie", crate::CLIENT_VERSION.into())];
     if let Some(profile) = &s.profile {
         fields.push(("Profile", profile.clone()));
     }
