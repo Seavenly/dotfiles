@@ -362,8 +362,8 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     struct HqServer {
-        connections: Arc<AtomicUsize>,
-        id: usize,
+        authenticated: Arc<AtomicUsize>,
+        first: bool,
         forwarded: usize,
     }
 
@@ -372,8 +372,8 @@ mod tests {
 
         fn new_client(&mut self, _: Option<std::net::SocketAddr>) -> Self {
             Self {
-                id: self.connections.fetch_add(1, Ordering::Relaxed),
-                connections: Arc::clone(&self.connections),
+                authenticated: Arc::clone(&self.authenticated),
+                first: false,
                 forwarded: 0,
             }
         }
@@ -390,6 +390,11 @@ mod tests {
             Ok(server::Auth::Accept)
         }
 
+        async fn auth_succeeded(&mut self, _: &mut server::Session) -> Result<(), Self::Error> {
+            self.first = self.authenticated.fetch_add(1, Ordering::Relaxed) == 0;
+            Ok(())
+        }
+
         async fn channel_open_direct_tcpip(
             &mut self,
             channel: russh::Channel<server::Msg>,
@@ -401,7 +406,7 @@ mod tests {
             _: &mut server::Session,
         ) -> Result<(), Self::Error> {
             self.forwarded += 1;
-            if self.id == 0 && self.forwarded > 1 {
+            if self.first && self.forwarded > 1 {
                 // Leave the connection open but stop answering after its first channel.
                 std::future::pending::<()>().await;
             }
@@ -426,17 +431,18 @@ mod tests {
             .fingerprint(HashAlg::Sha256)
             .to_string();
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+        let server_address = listener.local_addr()?;
         let profile = SshProfile {
             host: "127.0.0.1".into(),
-            port: listener.local_addr()?.port(),
+            port: server_address.port(),
             user: "fixture".into(),
             socket: "/unused.sock".into(),
             fingerprint,
         };
-        let connections = Arc::new(AtomicUsize::new(0));
+        let authenticated = Arc::new(AtomicUsize::new(0));
         let mut server = HqServer {
-            connections: Arc::clone(&connections),
-            id: 0,
+            authenticated: Arc::clone(&authenticated),
+            first: false,
             forwarded: 0,
         };
         let config = Arc::new(server::Config {
@@ -456,13 +462,19 @@ mod tests {
         };
         let timeout = Duration::from_secs(9);
         tokio::time::timeout(timeout, exchange(*b"warm")).await??;
+        // A local readiness probe can read the SSH greeting without authenticating.
+        let mut probe = tokio::net::TcpStream::connect(server_address).await?;
+        let mut greeting = [0; 4];
+        tokio::time::timeout(timeout, probe.read_exact(&mut greeting)).await??;
+        assert_eq!(&greeting, b"SSH-");
+        drop(probe);
         let (first, second) = tokio::time::timeout(timeout, async {
             tokio::join!(exchange(*b"one!"), exchange(*b"two!"))
         })
         .await?;
         first.context("first request after the connection stalled")?;
         second.context("second request after the connection stalled")?;
-        assert_eq!(connections.load(Ordering::Relaxed), 2);
+        assert_eq!(authenticated.load(Ordering::Relaxed), 2);
         drop(forward);
         task.abort();
         Ok(())
