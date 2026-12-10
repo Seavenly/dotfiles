@@ -715,7 +715,11 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
    developer option, leave Collie in Recents, and trigger a ready wait. Verify
    that the alert arrives, then restore the developer option.
 
-Physical-device acceptance for this APK is pending.
+An API 36 software emulator installed the signed x86_64 update from 0.2.143
+to 0.2.159 and preserved the saved settings and SSH identity byte for byte.
+A separate cold launch of 0.2.159 displayed the seeded Codex draft in the
+native accessibility tree. The emulator timed out before confirming the
+Sessions switch. Physical-device acceptance for the ARM64 APK is pending.
 
 ## Build
 
