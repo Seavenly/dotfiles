@@ -1078,7 +1078,7 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
     };
     let view = app(
         s,
-        (width, height, keyboard_open, folded),
+        (width, height, keyboard_open, folded, phone),
         compact,
         touch_controls,
         workspace_inset,
@@ -1489,7 +1489,7 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool, tight: bool) -> El {
 /// it. `titlebar` is how far the buttons reach in from the leading edge: 0 in full screen.
 fn app(
     s: &State,
-    (width, height, keyboard_open, folded): (f32, f32, bool, bool),
+    (width, height, keyboard_open, folded, phone): (f32, f32, bool, bool, bool),
     touch_layout: bool,
     touch_controls: bool,
     workspace_inset: f32,
@@ -1689,11 +1689,12 @@ fn app(
         touch_controls,
         (short_terminal, height, folded),
     );
+    let sidebar_touch_targets = touch_controls && !phone && !touch_layout;
     let sidebar = |width| {
         let view = if let Some(cached) = &cached {
-            crate::command_ui::sidebar(s, cached, online, width, touch_controls).inert()
+            crate::command_ui::sidebar(s, cached, online, width, sidebar_touch_targets).inert()
         } else {
-            crate::command_ui::sidebar(s, &model, online, width, touch_controls)
+            crate::command_ui::sidebar(s, &model, online, width, sidebar_touch_targets)
         };
         workspace_pane(view)
     };

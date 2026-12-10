@@ -14,8 +14,9 @@ In folded Command, tap the current title to switch tasks or shells. Open
 Sessions for Today, Review, or Epic. Terminal actions holds **New terminal**
 and **Open task report**, and Details holds the connection and notifications.
 The agent's status icon sits beside its title. Sessions and Details slide
-in from their edges, with a Close button in each drawer's header. Hold a
-Space, agent task, or terminal tab for its contextual actions. Agent tasks
+in from their edges, with a Close button in each drawer's header. Spaces
+and Agents use desktop row spacing and can be collapsed independently.
+Hold a Space, agent task, or terminal tab for its contextual actions. Agent tasks
 offer Rename and Pin, plus wait actions when HQ is connected.
 To capture a scroll problem, open **Terminal actions > Record scroll trace**
 and reproduce it within 15 seconds. Then choose **Attach scroll trace** and
@@ -172,11 +173,11 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.183 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.184 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`1b5df7458b1d4c39b0c5a3dc0a607c70e8edf3d8a2813d68763dd9d6d6189a37`.
+`e599614fec0245772a82a78a125488e3de90cca5d08abb7ec101e16b80f109e5`.
 To install manually, use Moshi Preview on port `18766` with path
-`/install-0.2.183.html`.
+`/install-0.2.184.html`.
 
 Android and desktop use the same Rune views, application state, design system,
 and Rex and HQ workflows. The Android adapter handles SSH over NetBird, secure

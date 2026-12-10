@@ -178,6 +178,7 @@ pub(super) struct Preferences {
     pub fold_settled: bool,
     pub sidebar_archive_open: bool,
     pub spaces_collapsed: bool,
+    pub agents_collapsed: bool,
     pub folded_spaces: BTreeSet<String>,
     pub task_order: Vec<String>,
     /// Agent tasks kept in Pinned at the top of Agents, by the ids `task_order` uses.
@@ -237,6 +238,7 @@ impl Default for Preferences {
             fold_settled: false,
             sidebar_archive_open: false,
             spaces_collapsed: false,
+            agents_collapsed: false,
             folded_spaces: BTreeSet::new(),
             task_order: Vec::new(),
             pinned_tasks: Vec::new(),

@@ -1354,9 +1354,31 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
         rt.presented("close-compact-drawer").context("Attached close control")?;
     ensure!(close_x >= open[0] && close_x + close_w <= open[0] + open[2]
         && (close_y - open[1]).abs() <= 1.0 && close_w >= 44.0 && close_h >= 44.0);
+    let session_rows = [
+        ("space/session:demo", 31.5),
+        ("block/block:demo", 24.75),
+        ("block/block:review", 38.25),
+    ];
+    for (key, height) in session_rows {
+        let (bounds, _) = rt.presented(key).with_context(|| format!("Drawer row {key}"))?;
+        ensure!((bounds[3] - height).abs() < 0.5, "Expected desktop density for {key}: {bounds:?}");
+    }
     capture_still(&mut rt, "sessions-drawer.png")?;
 
     let state = rt.state.snapshot.selected.clone();
+    let spaces = rt.presented("collapse-spaces").context("Spaces disclosure")?.0;
+    let agents = rt.presented("collapse-agents").context("Agents disclosure")?.0;
+    ensure!((spaces[0] - agents[0]).abs() < 0.5 && (spaces[3] - agents[3]).abs() < 0.5);
+    tap(&mut rt, "collapse-agents")?;
+    for _ in 0..20 { step(&mut rt); }
+    ensure!(rt.find("block/block:demo").is_none()
+        && rt.find("space/session:demo").is_some()
+        && rt.state.snapshot.selected == state);
+    capture_still(&mut rt, "agents-collapsed.png")?;
+    rt.key(Key::Right.into());
+    step(&mut rt);
+    for _ in 0..20 { step(&mut rt); }
+    visible_controls(&rt, &["block/block:demo", "block/block:review", "space/session:demo"])?;
     let (x, y) = rt.find("space/session:demo").context("Session row")?;
     rt.touch(1, rune::TouchPhase::Started, x, y, 0.0);
     for _ in 0..44 { step(&mut rt); }
@@ -1371,8 +1393,9 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
     ensure!(rt.state.compact_drawer == Some(ui::Drawer::Sessions));
 
     let (x, y) = rt.find("block/block:demo").context("Agent task row")?;
-    rt.secondary_down(x, y);
-    rt.secondary_up(x, y);
+    rt.touch(2, rune::TouchPhase::Started, x, y, 1.0);
+    for _ in 0..44 { step(&mut rt); }
+    rt.touch(2, rune::TouchPhase::Ended, x, y, 1.75);
     step(&mut rt);
     visible_controls(&rt, &["context-menu-item-rename-task", "context-menu-item-edit-task-wait",
         "context-menu-item-pin-task"])?;
@@ -1393,6 +1416,13 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
     for _ in 0..20 { step(&mut rt); }
     rt.set_viewport((1100.0, 800.0), 1.0);
     step(&mut rt);
+    if rt.find("expand-sidebar").is_some() {
+        tap(&mut rt, "expand-sidebar")?;
+    }
+    for (key, height) in session_rows {
+        let (bounds, _) = rt.presented(key).with_context(|| format!("Docked row {key}"))?;
+        ensure!((bounds[3] - height).abs() < 0.5, "Expected desktop density for docked {key}: {bounds:?}");
+    }
     let (x, y) = rt.find("block/block:demo").context("Wide task row")?;
     rt.secondary_down(x, y);
     rt.secondary_up(x, y);
@@ -1400,6 +1430,8 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
     visible_controls(&rt, &["context-menu-item-rename-task", "context-menu-item-edit-task-wait",
         "context-menu-item-pin-task"])?;
     println!("PASS status mark, attached drawer controls, slide entrances, and shared touch and pointer context actions");
+    println!("PASS mobile Sessions matches desktop row density when folded and docked");
+    println!("PASS Spaces and Agents disclosures align and collapse independently");
     Ok(())
 }
 
@@ -1802,10 +1834,10 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ];
     visible_controls(rt, &session_controls)?;
     for key in session_controls {
-        let (bounds, _) = rt.presented(key).with_context(|| format!("Sessions touch target {key}"))?;
+        let (bounds, _) = rt.presented(key).with_context(|| format!("Sessions control {key}"))?;
         ensure!(
-            bounds[2] >= 44.0 && bounds[3] >= 44.0,
-            "Sessions control {key} should have a full touch target, got {bounds:?}"
+            bounds[3] < 44.0,
+            "Sessions control {key} should use desktop density, got {bounds:?}"
         );
     }
     tap(rt, "sidebar-options")?;

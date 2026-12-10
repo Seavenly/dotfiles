@@ -1608,12 +1608,6 @@ pub(crate) fn panel_icon(button: El, left: bool, shown: bool) -> El {
 
 use sidebar::pt;
 
-fn section(title: &str) -> El {
-    text(title)
-        .font(font(pt(12.0), 500.0))
-        .color(color(theme::TEXT))
-}
-
 pub(in crate::command_ui) fn group_text(
     title: &str,
     count: Option<usize>,
@@ -1753,12 +1747,13 @@ pub(crate) fn sidebar(
     }
 
     let mut agents = col().w_full().gap(order::ROW_GAP);
+    let agents_collapsed = s.command.preferences.agents_collapsed;
     let mut ordinal = 0;
     let sections = catalog.agent_sections(s);
     let group_rows = sections.len();
     let task_count: usize = sections.iter().map(|section| section.tabs.len()).sum();
     let show_agents = sidebar::show_agents(s, group_rows);
-    for (group, section) in sections.into_iter().enumerate() {
+    for (group, section) in sections.into_iter().filter(|_| !agents_collapsed).enumerate() {
         let heading = if section.foldable {
             let title = if section.folded {
                 "▸ Settled"
@@ -1869,23 +1864,19 @@ pub(crate) fn sidebar(
         }));
     let heading = row()
         .h(header_height)
-        .px(14.0)
-        .gap(7.0)
+        .pl(9.0)
+        .pr(14.0)
         .fill(color(theme::CHROME))
         .items_center()
-        .child(section("Agents"))
-        .child(
-            text(task_count.to_string())
-                .font(font(pt(11.0), 500.0).mono())
-                .color(color(theme::MUTED)),
-        );
-    let agents = col()
+        .child(sidebar::agents_disclosure(s, task_count, false, touch));
+    let agents_pane = col()
         .key("command-agents-pane")
         .w_full()
-        .grow(1.0)
-        .min_h(sidebar::MIN_AGENT_PANE_HEIGHT)
-        .child(heading)
-        .child(sidebar::scroll(
+        .child(heading);
+    let agents = if agents_collapsed {
+        agents_pane.h(header_height)
+    } else {
+        agents_pane.grow(1.0).min_h(sidebar::MIN_AGENT_PANE_HEIGHT).child(sidebar::scroll(
             sidebar::AGENTS,
             sidebar::with_archive(
                 s,
@@ -1897,7 +1888,8 @@ pub(crate) fn sidebar(
                     sidebar::touch_target(touch, order::ROW_HEIGHT),
                 ),
             ),
-        ));
+        ))
+    };
 
     let central_creation =
         crate::terminal::shows_empty_workspace_action(s) && s.snapshot.sessions.len() != 1;
@@ -1934,7 +1926,8 @@ pub(crate) fn sidebar(
                 .into_iter()
                 .flatten(),
         )
-        .children((spaces_collapsed && !show_agents).then(|| el().grow(1.0)))
+        .children(((spaces_collapsed && !show_agents) || (show_agents && agents_collapsed))
+            .then(|| el().grow(1.0)))
         .children(actions.into_iter().flatten())
 }
 

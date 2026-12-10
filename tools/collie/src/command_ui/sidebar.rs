@@ -13,6 +13,7 @@ use collie::worker::Connection;
 
 pub(super) const SPACES: &str = "command-spaces-scroll";
 pub(super) const SPACES_DISCLOSURE: &str = "collapse-spaces";
+const AGENTS_DISCLOSURE: &str = "collapse-agents";
 pub(super) const SETTLED: &str = "fold-settled";
 pub(super) const AGENTS: &str = "command-agents-scroll";
 /// How much larger the sidebar's type and rows are than Collie's base sizes: its titles
@@ -259,6 +260,7 @@ pub(super) fn showing_archive_ages(s: &State) -> bool {
         && !s.today.open
         && pane_sizes::Pane::Sidebar.visible(s)
         && !compact_mode(s)
+        && !s.command.preferences.agents_collapsed
         && s.command.preferences.sidebar_archive_open
         && !s.archive.visible.is_empty()
 }
@@ -282,26 +284,40 @@ pub(super) fn space_avatar(label: &str) -> El {
         )
 }
 
-fn toggle_spaces(s: &mut State, tx: &mut Tx) {
-    let collapsed = !s.command.preferences.spaces_collapsed;
-    CommandView::change(s, move |prefs| prefs.spaces_collapsed = collapsed);
-    tx.focus_when_shown(SPACES_DISCLOSURE, tx.by_keys());
+fn toggle_section(s: &mut State, tx: &mut Tx, section: Section) {
+    let collapsed = !section.collapsed(s);
+    CommandView::change(s, move |prefs| match section {
+        Section::Spaces => prefs.spaces_collapsed = collapsed,
+        Section::Agents => prefs.agents_collapsed = collapsed,
+    });
+    tx.focus_when_shown(section.disclosure_key(), tx.by_keys());
     if !collapsed && let Some(target) = &s.snapshot.selected {
-        tx.scroll_into_view_in(SPACES, format!("space/{}", target.session));
+        match section {
+            Section::Spaces => tx.scroll_into_view_in(SPACES, format!("space/{}", target.session)),
+            Section::Agents => tx.scroll_into_view_in(AGENTS, format!("block/{}", target.block)),
+        }
     }
 }
 
 pub(super) fn spaces_disclosure(s: &State, count: usize, compact: bool, touch: bool) -> El {
-    let collapsed = s.command.preferences.spaces_collapsed;
-    let caption = if collapsed {
-        "Show Spaces"
-    } else {
-        "Hide Spaces"
+    disclosure(s, Section::Spaces, count, compact, touch)
+}
+
+pub(super) fn agents_disclosure(s: &State, count: usize, compact: bool, touch: bool) -> El {
+    disclosure(s, Section::Agents, count, compact, touch)
+}
+
+fn disclosure(s: &State, section: Section, count: usize, compact: bool, touch: bool) -> El {
+    let collapsed = section.collapsed(s);
+    let title = match section {
+        Section::Spaces => "Spaces",
+        Section::Agents => "Agents",
     };
+    let action = if collapsed { "Show" } else { "Hide" };
     row()
-        .key(SPACES_DISCLOSURE)
+        .key(section.disclosure_key())
         .role("button")
-        .label(caption)
+        .label(format!("{action} {title}"))
         .expanded(!collapsed)
         .focusable(true)
         .focus_ring(1.0, 0.0, color(theme::LINK))
@@ -311,16 +327,19 @@ pub(super) fn spaces_disclosure(s: &State, count: usize, compact: bool, touch: b
         .h(touch_target(touch, 25.0))
         .gap(if compact { 4.0 } else { 6.0 })
         .items_center()
-        .on_press_tx(crate::journal::press("spaces-toggle", toggle_spaces))
-        .on_key(|s: &mut State, event, tx| {
-            let collapsed = s.command.preferences.spaces_collapsed;
+        .on_press_tx(crate::journal::press(
+            match section { Section::Spaces => "spaces-toggle", Section::Agents => "agents-toggle" },
+            move |s, tx| toggle_section(s, tx, section),
+        ))
+        .on_key(move |s: &mut State, event, tx| {
+            let collapsed = section.collapsed(s);
             if event.mods == Default::default()
                 && (event.key == Key::Enter
                     || (event.key == Key::Right && collapsed)
                     || (event.key == Key::Left && !collapsed))
             {
                 if !tx.key_repeat() {
-                    toggle_spaces(s, tx);
+                    toggle_section(s, tx, section);
                 }
                 true
             } else {
@@ -333,11 +352,11 @@ pub(super) fn spaces_disclosure(s: &State, count: usize, compact: bool, touch: b
                 .color(color(theme::MUTED)),
         )
         .child(
-            text("Spaces")
+            text(title)
                 .font(font(pt(if compact { 10.0 } else { 12.0 }), 500.0))
                 .color(color(theme::TEXT)),
         )
-        .children((!compact && !super::restoring_catalog(s)).then(|| {
+        .children((!compact && (section == Section::Agents || !super::restoring_catalog(s))).then(|| {
             text(count.to_string())
                 .font(font(pt(11.0), 500.0).mono())
                 .color(color(theme::MUTED))
@@ -412,9 +431,10 @@ pub(super) fn compact(
     let sections = catalog.agent_sections(s);
     let groups = sections.len();
     let show_agents = show_agents(s, groups);
+    let agents_collapsed = s.command.preferences.agents_collapsed;
     let mut count = 0;
     let mut agents = col().w_full().gap(2.0);
-    for (index, section) in sections.into_iter().enumerate() {
+    for (index, section) in sections.into_iter().filter(|_| !agents_collapsed).enumerate() {
         if index > 0 {
             agents = agents.child(divider().key(format!("agent-group-gap/{}", section.id)));
         }
@@ -452,12 +472,18 @@ pub(super) fn compact(
             }
         }
     }
-    let rail_title = |title: &str| {
-        row().w_full().h(header_height).center().child(
-            text(title)
-                .font(font(pt(10.0), 500.0))
-                .color(color(theme::MUTED)),
-        )
+    let agents_pane = col()
+        .key("command-agents-pane")
+        .w_full()
+        .child(row().w_full().h(header_height).center().child(agents_disclosure(
+            s, count, true, touch,
+        )));
+    let agents_pane = if agents_collapsed {
+        agents_pane.h(header_height)
+    } else {
+        agents_pane.grow(1.0).min_h(MIN_AGENT_PANE_HEIGHT).child(scroll(
+            AGENTS, window_rows(agents, "command-agent-rows", groups + count, row_height),
+        ))
     };
     let spaces_pane = col()
         .key("command-spaces-pane")
@@ -513,29 +539,13 @@ pub(super) fn compact(
             .children(
                 show_agents
                     .then(|| {
-                        [
-                            divider(),
-                            col()
-                                .key("command-agents-pane")
-                                .w_full()
-                                .grow(1.0)
-                                .min_h(MIN_AGENT_PANE_HEIGHT)
-                                .child(rail_title("Agents"))
-                                .child(scroll(
-                                    AGENTS,
-                                    window_rows(
-                                        agents,
-                                        "command-agent-rows",
-                                        groups + count,
-                                        row_height,
-                                    ),
-                                )),
-                        ]
+                        [divider(), agents_pane]
                     })
                     .into_iter()
                     .flatten(),
             )
-            .children((spaces_collapsed && !show_agents).then(|| rune::el().grow(1.0)))
+            .children(((spaces_collapsed && !show_agents) || (show_agents && agents_collapsed))
+                .then(|| rune::el().grow(1.0)))
             .child(
                 row().w_full().h(touch_target(touch, 34.0)).center().child(
                     chrome_button("expand-sidebar", "Expand", false, pane_sizes::reset_sidebar)
@@ -646,6 +656,22 @@ enum Section {
     Agents,
 }
 
+impl Section {
+    fn disclosure_key(self) -> &'static str {
+        match self {
+            Self::Spaces => SPACES_DISCLOSURE,
+            Self::Agents => AGENTS_DISCLOSURE,
+        }
+    }
+
+    fn collapsed(self, s: &State) -> bool {
+        match self {
+            Self::Spaces => s.command.preferences.spaces_collapsed,
+            Self::Agents => s.command.preferences.agents_collapsed,
+        }
+    }
+}
+
 struct NavRow {
     key: String,
     section: Section,
@@ -667,7 +693,7 @@ impl NavRow {
             Section::Agents => AGENTS,
         };
         tx.focus_when_shown(&self.key, true);
-        if self.key != SPACES_DISCLOSURE {
+        if self.key != self.section.disclosure_key() {
             tx.scroll_into_view_in(scroller, &self.key);
         }
     }
@@ -842,7 +868,21 @@ fn rows(s: &State) -> Vec<NavRow> {
             );
         }
     }
-    for section in model.agent_sections(s) {
+    let sections = model.agent_sections(s);
+    if s.command.preferences.agents_collapsed {
+        if show_agents(s, sections.len()) {
+            rows.push(NavRow {
+                key: AGENTS_DISCLOSURE.into(),
+                section: Section::Agents,
+                space: None,
+                target: None,
+                can_fold: false,
+                active: false,
+            });
+        }
+        return rows;
+    }
+    for section in sections {
         if section.foldable {
             rows.push(NavRow {
                 key: SETTLED.into(),
@@ -982,6 +1022,7 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !key.starts_with("space/")
         && !key.starts_with("block/")
         && key != SPACES_DISCLOSURE
+        && key != AGENTS_DISCLOSURE
         && key != SETTLED
         && !key.starts_with(archive::ROW)
         && key != archive::TOGGLE
@@ -1212,6 +1253,7 @@ pub(super) fn includes_focus(key: &str) -> bool {
             key,
             SETTLED
                 | SPACES_DISCLOSURE
+                | AGENTS_DISCLOSURE
                 | OPTIONS
                 | archive::TOGGLE
                 | "group-agents"

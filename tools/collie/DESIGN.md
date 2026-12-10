@@ -55,9 +55,11 @@ switcher's accessible name.
 
 On compact windows, put the terminal first and open Sessions and Details as
 drawers. Reuse the same sidebar and inspector content in the drawer and on
-wide windows. Keep the input composer above the on-screen keyboard and the
-underlying terminal out of the focus order while a drawer is open. A separating
-hinge keeps the active workspace in one contiguous display area.
+wide windows. Use desktop spacing for Spaces and Agents inside Sessions on
+mobile, including when the pane is docked. Keep the input composer above
+the on-screen keyboard and the underlying terminal out of the focus order
+while a drawer is open. A separating hinge keeps the active workspace in
+one contiguous display area.
 The hinge, cutout, and software keyboard keep their window positions as the
 interface scales. Keep a full terminal line above the composer on a short
 screen. In the narrowest Command header, put the connection control in Details
@@ -87,6 +89,8 @@ respect Reduce Motion. Tapping the dimmed area also closes the drawer.
 Android Back closes an open menu or filter first. It then closes the drawer and restores its launcher, or returns from the Review queue to Command.
 
 Right previews an agent from Sessions while keeping the row focused and its reply unread. Return enters the terminal and closes the drawer.
+Use matching disclosure controls for the Spaces and Agents headings. Each
+section remembers its expanded or collapsed state independently.
 Long-press on touch and right-click with a pointer open the same contextual
 actions on a Space, agent task, or terminal tab. Keep actions scoped to the
 row that launched the menu, even if another terminal is selected.
