@@ -189,8 +189,14 @@ fn terminal_color(c: RgbColor) -> Color {
     }
 }
 
-pub fn view(s: &State, short_landscape: bool) -> El {
-    let padding = if short_landscape { 6.0 } else { PADDING };
+pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
+    let padding = if tight {
+        1.0
+    } else if short_landscape {
+        6.0
+    } else {
+        PADDING
+    };
     let size = font_zoom::size(s, Surface::Command);
     let cells = CellSize::for_font(size);
     let mut surface = col()

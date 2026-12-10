@@ -348,7 +348,7 @@ pub(super) fn view(s: &State, compact: bool, short_landscape: bool) -> El {
             )
             .child(content)
             .children(touch_entry.then(|| {
-                crate::ui::compact_composer(s, true, agent.target(), short_landscape)
+                crate::ui::compact_composer(s, true, agent.target(), short_landscape, false)
             }));
         return preview_card(
             "review-agent",

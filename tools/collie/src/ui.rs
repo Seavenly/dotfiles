@@ -659,13 +659,19 @@ pub(super) fn selected_terminal(s: &State) -> Option<(&Session, &Block)> {
     })
 }
 
+const TIGHT_TERMINAL_HEIGHT: f32 = 160.0;
+
 fn tall_terminal_toolbar(s: &State, short_landscape: bool, touch: bool, height: f32) -> bool {
     touch
         && (height > SHORT_WORKSPACE_HEIGHT
             || (!s.today.open
                 && short_landscape
-                && height >= 160.0
+                && height >= TIGHT_TERMINAL_HEIGHT
                 && s.compact_terminal_keys == TerminalKeys::Closed))
+}
+
+fn tight_command(s: &State, short_landscape: bool, height: f32) -> bool {
+    short_landscape && height < TIGHT_TERMINAL_HEIGHT && !s.today.open
 }
 
 fn work_column(
@@ -748,8 +754,11 @@ fn work_column(
         .min_w(0.0)
         .min_h(0.0)
         .child(controls.children(inline_shell_actions));
-    let terminal =
-        crate::command_ui::split::layout(s, catalog, crate::terminal::view(s, short_landscape));
+    let terminal = crate::command_ui::split::layout(
+        s,
+        catalog,
+        crate::terminal::view(s, short_landscape, tight_command(s, short_landscape, height)),
+    );
     center.child(terminal).children(terminal_footer(s, short_landscape))
 }
 
@@ -879,7 +888,15 @@ fn terminal_workspace(
                     })
                     .children(
                         touch_target
-                            .map(|target| compact_composer(s, false, target, short_landscape)),
+                            .map(|target| {
+                                compact_composer(
+                                    s,
+                                    false,
+                                    target,
+                                    short_landscape,
+                                    tight_command(s, short_landscape, height),
+                                )
+                            }),
                     ),
             ),
     )
@@ -888,19 +905,22 @@ fn terminal_workspace(
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let appearance = s.command.interface_theme();
     theme::install(appearance);
-    cx.zoom(crate::command_ui::ui_scale::factor(s));
+    let zoom = crate::command_ui::ui_scale::factor(s);
+    cx.zoom(zoom);
     cx.foreground(color(theme::TEXT));
     cx.focus_ring(1.0, -1.0, color(theme::LINK));
     let mut viewport = cx.window_size();
     if viewport.0 <= 0.0 || viewport.1 <= 0.0 {
         viewport = (1360.0, 840.0);
     }
+    // Rune reports the keyboard, cutouts and hinges in window points.
     let insets = content_insets(
-        viewport,
+        (viewport.0 * zoom, viewport.1 * zoom),
         cx.safe_area(),
         cx.keyboard_inset(),
         cx.display_features(),
-    );
+    )
+    .map(|inset| inset / zoom);
     #[cfg(all(target_os = "android", feature = "android-client"))]
     if !s.demo && s.android.editing {
         let content = if s.html.showing_local() {
@@ -1100,6 +1120,7 @@ fn content_insets(
 
 const WORKSPACE_TAB_HEIGHT: f32 = 30.0;
 const HEADER_HEIGHT: f32 = 40.0;
+const CONNECTION_IN_DRAWER_WIDTH: f32 = 252.0;
 pub(super) const SHORT_WORKSPACE_HEIGHT: f32 = 260.0;
 
 // Keep browsing separate from activation so a neighboring tab can retain keyboard
@@ -1181,7 +1202,7 @@ pub(super) fn compact_pane_layout(tabs: El, content: El, short_landscape: bool) 
     workspace.w_full().min_h(0.0)
 }
 
-fn workspace_tabs(s: &State, compact: bool, touch: bool) -> El {
+fn workspace_tabs(s: &State, compact: bool, touch: bool, tight: bool) -> El {
     let height = if touch { 44.0 } else { WORKSPACE_TAB_HEIGHT };
     let tab = |key: &str, title: &str, current: bool, action: fn(&mut State, &mut Tx)| {
         let today = key == "show-today";
@@ -1212,7 +1233,13 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool) -> El {
             .child(
                 row()
                     .grow(1.0)
-                    .px(if compact { 8.0 } else { 11.0 })
+                    .px(if tight {
+                        2.0
+                    } else if compact {
+                        8.0
+                    } else {
+                        11.0
+                    })
                     .items_center()
                     .gap(4.0)
                     .child(
@@ -1228,7 +1255,7 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool) -> El {
                     )
                     // The count shows whether or not its tab is selected, so clicking
                     // doesn't resize the tab; with no count the label stays centred.
-                    .children(pending.map(|count| {
+                    .children(pending.filter(|_| !tight).map(|count| {
                         text(if count > 99 {
                             "99+".into()
                         } else {
@@ -1280,7 +1307,7 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool) -> El {
         .focus_group()
         .on_key(move |_: &mut State, event, tx| browse_tabs(&keys[..count], event, tx, None))
         .h(height)
-        .gap(3.0)
+        .gap(if tight { 1.0 } else { 3.0 })
         .child(tab(
             command_key,
             "Command",
@@ -1392,7 +1419,7 @@ fn app(
     }
     let header = header
         .child(el().w(if compact_header { 8.0 } else { 16.0 }))
-        .child(workspace_tabs(s, compact_header, touch_controls))
+        .child(workspace_tabs(s, compact_header, touch_controls, false))
         .child(header_status(s, confirmation))
         .child(header_action(crate::connection_ui::status_button(
             s,
@@ -1405,7 +1432,7 @@ fn app(
         .child(header_action(crate::command_ui::shortcuts::toolbar_button()))
         .children(crate::notifications::toolbar(s, touch_controls));
     let header = if touch_layout {
-        compact_header_view(s, landscape_header, narrow_keyboard, width < 300.0, confirmation)
+        compact_header_view(s, landscape_header, narrow_keyboard, width, confirmation)
     } else {
         header
     };
@@ -1519,6 +1546,8 @@ fn app(
         let drawer = s.compact_drawer.map(|drawer| {
             let close_size = 44.0;
             let inset = if workspace_inset >= 1.0 { 2.0 * workspace_inset } else { 0.0 };
+            let connection_in_drawer =
+                width < CONNECTION_IN_DRAWER_WIDTH && drawer == Drawer::Details;
             let width = (width - inset - close_size).clamp(0.0, 320.0);
             let edges = |near, far| match drawer {
                 Drawer::Sessions => (near, far),
@@ -1536,6 +1565,11 @@ fn app(
                 .pin(left, Some(0.0), right, Some(0.0))
                 .w(width)
                 .fill(color(theme::PANEL))
+                .children(connection_in_drawer.then(|| {
+                    crate::connection_ui::status_button(s, true, false)
+                        .h(44.0)
+                        .w_full()
+                }))
                 .child(panel.w_full().grow(1.0).min_h(0.0));
             let (left, right) = edges(Some(width), Some(0.0));
             let scrim = el()
@@ -1681,16 +1715,18 @@ fn compact_header_view(
     s: &State,
     single_row: bool,
     narrow_keyboard: bool,
-    icon_drawers: bool,
+    width: f32,
     confirmation: Option<&str>,
 ) -> El {
     let command = !s.today.open && !s.review.open && !s.epic.open;
+    let icon_drawers = width < 300.0;
+    let connection_in_drawer = command && width < CONNECTION_IN_DRAWER_WIDTH;
     let mut navigation = row()
         .key("compact-actions")
         .w_full()
         .h(if single_row { 44.0 } else { 48.0 })
-        .px(6.0)
-        .gap(4.0)
+        .px(if connection_in_drawer { 4.0 } else { 6.0 })
+        .gap(if connection_in_drawer { 2.0 } else { 4.0 })
         .items_center();
     if narrow_keyboard && !command {
         let workspace = if s.epic.open {
@@ -1724,11 +1760,11 @@ fn compact_header_view(
     }
     navigation = navigation
         .child(header_status(s, confirmation))
-        .child(
+        .children((!connection_in_drawer).then(|| {
             crate::connection_ui::status_button(s, true, true)
                 .h(44.0)
-                .w(44.0),
-        )
+                .w(44.0)
+        }))
         .child(
             crate::command_ui::finder_button()
                 .preserve_focus_on_press(true)
@@ -1745,15 +1781,16 @@ fn compact_header_view(
             icon_drawers,
         ));
     }
+    let tabs = || workspace_tabs(s, true, true, width < 280.0);
     let header = match (narrow_keyboard, single_row) {
         (true, _) => navigation,
         (false, true) => row()
             .h(44.0)
             .pl(6.0)
             .items_center()
-            .child(workspace_tabs(s, true, true))
+            .child(tabs())
             .child(navigation.w(0.0).min_w(0.0).grow(1.0)),
-        (false, false) => col().child(navigation).child(workspace_tabs(s, true, true)),
+        (false, false) => col().child(navigation).child(tabs()),
     };
     header.key("app-header").w_full().fill(color(theme::CHROME))
 }
@@ -1849,7 +1886,13 @@ pub(crate) enum TerminalKeys {
     Navigation,
 }
 
-pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_keys: bool) -> El {
+pub(crate) fn compact_composer(
+    s: &State,
+    review: bool,
+    target: &Target,
+    inline_keys: bool,
+    tight: bool,
+) -> El {
     use crate::{command_ui::navigation, terminal};
 
     const INLINE_HEIGHT: f32 = 48.0;
@@ -1938,7 +1981,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
         terminal_composer_field(
             "compact-terminal-input",
             "Terminal input",
-            "Type here…",
+            if tight { "Type…" } else { "Type here…" },
             draft,
             target,
             review,
@@ -1946,6 +1989,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
         )
     };
     let input = terminal_composer_row("compact-composer")
+        .h(if tight { 46.0 } else { 50.0 })
         .child(entry)
         .child(
             button("compact-terminal-keys", "Keys", |s, _| {

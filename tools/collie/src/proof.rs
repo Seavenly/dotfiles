@@ -1369,6 +1369,78 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     android_back(rt);
     ensure!(rt.state.compact_drawer.is_none());
     rt.set_keyboard_inset(0.0);
+    laptop_scale(rt, true);
+    rt.set_viewport((256.0, 360.0), 1.0);
+    rt.set_keyboard_inset(180.0);
+    capture(rt, &dir.join("command-256-keyboard-scale125.png"))?;
+    ensure!((rt.zoom() - 1.25).abs() < 0.01);
+    for key in ["mobile-sessions", "show-finder", "show-notifications", "mobile-details"] {
+        let ([x, y, w, h], _) = rt.presented(key).with_context(|| key.to_owned())?;
+        ensure!(
+            (x + w) * rt.zoom() <= 256.5 && (y + h) * rt.zoom() <= 180.5 && w >= 44.0 && h >= 44.0,
+            "Command header control {key} should fit at 125 percent: [{x}, {y}, {w}, {h}]"
+        );
+    }
+    let ([_, y, _, height], _) =
+        rt.presented("terminal-viewport").context("Command terminal at 125 percent")?;
+    ensure!(
+        height >= crate::terminal::CELL_H && (y + height) * rt.zoom() <= 180.5,
+        "Interface scaling should keep one full terminal line above the keyboard: y={y}, height={height}"
+    );
+    ensure!(rt.find("connection-details").is_none());
+    tap(rt, "mobile-details")?;
+    visible_controls(rt, &["connection-details", "close-compact-drawer"])?;
+    tap(rt, "connection-details")?;
+    ensure!(rt.find("connection-dialog").is_some());
+    android_back(rt);
+    ensure!(
+        rt.state.compact_drawer == Some(crate::ui::Drawer::Details)
+            && rt.find("connection-dialog").is_none(),
+        "Back should close connection details before closing the drawer"
+    );
+    android_back(rt);
+    ensure!(rt.state.compact_drawer.is_none());
+    rt.set_viewport((740.0, 800.0), 1.0);
+    rt.set_keyboard_inset(620.0);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [300.0, 0.0, 20.0, 800.0],
+        rune::DisplayFeatureOrientation::Vertical,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    capture(rt, &dir.join("command-hinge-keyboard-scale125.png"))?;
+    let ([x, y, w, h], _) = rt.presented("command-workspace").context("Zoomed hinge layout")?;
+    let zoom = rt.zoom();
+    ensure!(
+        x * zoom >= 319.5 && (x + w) * zoom <= 740.5 && (y + h) * zoom <= 180.5,
+        "Interface scaling moved the keyboard or hinge boundary: [{x}, {y}, {w}, {h}]"
+    );
+    rt.set_display_features([]);
+    rt.set_keyboard_inset(0.0);
+    rt.set_viewport((256.0, 680.0), 1.0);
+    let counts = rt.state.attention.today_counts.clone();
+    rt.update(|s, _| {
+        s.attention.today_counts = Some(collie::hq::TodayCounts {
+            slice: 117,
+            brief: 99,
+            open: 1,
+            fyi: 0,
+            error: None,
+        });
+    });
+    capture(rt, &dir.join("command-workspaces-scale125.png"))?;
+    for key in ["workspace-command", "show-today", "show-review", "show-epic"] {
+        let ([x, y, w, h], _) = rt.presented(key).with_context(|| key.to_owned())?;
+        ensure!(
+            (x + w) * rt.zoom() <= 256.5 && y >= 0.0 && w >= 44.0 && h >= 44.0,
+            "Workspace tab {key} should fit on the folded home screen at 125 percent: [{x}, {y}, {w}, {h}]"
+        );
+    }
+    ensure!(rt.elements().iter().any(|node| {
+        node.key.as_deref() == Some("show-today")
+            && node.label.as_deref() == Some("Today, 117 to triage")
+    }), "Keep the Today count available when the short tab has no badge");
+    rt.update(|s, _| s.attention.today_counts = counts.clone());
+    laptop_scale(rt, false);
     rt.update(|s, _| s.last_hq_read = last_hq_read);
     rt.set_viewport((320.0, 680.0), 1.0);
     let toast_id = "compact-alert";
