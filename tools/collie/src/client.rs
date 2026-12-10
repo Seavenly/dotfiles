@@ -147,6 +147,7 @@ pub struct State {
     compact_review_drafts: HashMap<Target, TextEdit>,
     compact_submissions: Vec<terminal::composer::Submission>,
     compact_terminal_keys: ui::TerminalKeys,
+    expanded_terminal_draft: Option<(bool, Target)>,
     compact_layout: bool,
     compact_review_pane: review_ui::CompactPane,
     compact_today_terminal: bool,
@@ -933,6 +934,7 @@ impl State {
     }
 
     fn open_terminal(&mut self, target: &Target, tx: &mut Tx) {
+        self.expanded_terminal_draft = None;
         ui::Drawer::dismiss(self);
         if command_ui::split::layers::restore_terminal(self, target, tx) {
             return;
@@ -971,6 +973,7 @@ impl State {
     }
 
     fn show_command(&mut self, tx: &mut Tx) {
+        self.expanded_terminal_draft = None;
         self.take_active_menu_trigger();
         self.epic.open = false;
         if self.review.open {
@@ -1613,6 +1616,7 @@ fn init() -> State {
         compact_review_drafts: HashMap::new(),
         compact_submissions: Vec::new(),
         compact_terminal_keys: ui::TerminalKeys::Closed,
+        expanded_terminal_draft: None,
         compact_layout: false,
         compact_review_pane: review_ui::CompactPane::Queue,
         compact_today_terminal: false,

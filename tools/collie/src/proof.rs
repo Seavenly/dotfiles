@@ -385,10 +385,16 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         init()
     };
     let demo = state.demo;
+    let folded_demo = demo && std::env::var_os("COLLIE_FOLDED_TERMINAL_PROOF").is_some();
+    let folded_terminal = folded_demo || std::env::var_os("COLLIE_FOLDED_COMPOSER_RECEIPTS_PROOF").is_some();
     setup(&mut state, Arc::new(|| {}));
     PROOF_VIEW_BUILDS.set(std::env::var_os("COLLIE_TEST_PREVIEW_RESIZE").map(|_| 0));
-    let mut rt = Runtime::with_text(
-        state,
+    let view: fn(&State, &mut rune::Cx<State>) -> rune::El = if folded_terminal {
+        |s, cx| {
+            cx.reduced_motion(true);
+            ui::view_for_device(s, cx, true).on_paste(crate::terminal::paste_text)
+        }
+    } else {
         |s, cx| {
             if let Some(views) = PROOF_VIEW_BUILDS.get() {
                 PROOF_VIEW_BUILDS.set(Some(views + 1));
@@ -397,7 +403,11 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
             // working agent's ring, so the proofs draw as Reduce Motion does: still.
             cx.reduced_motion(true);
             ui::view(s, cx).on_paste(crate::terminal::paste_text)
-        },
+        }
+    };
+    let mut rt = Runtime::with_text(
+        state,
+        view,
         (1360.0, 840.0),
         Env {
             system_dark: true,
@@ -410,6 +420,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     cpu_boot::attach_text(&mut rt.text.atlas);
     rt.set_srgb_blend(true);
     if demo {
+        if folded_demo {
+            return prove_folded_terminal(&mut rt, dir);
+        }
         if std::env::var_os("COLLIE_RESPONSIVE_PROOF").is_some() {
             return prove_responsive_layout(&mut rt, dir);
         }
@@ -1289,6 +1302,76 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     cleanup.context("Could not remove the UI proof's disposable session")?;
     result?;
     println!("PASS: UI proof session removed");
+    Ok(())
+}
+
+fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    rt.update(|s, _| s.last_hq_read = Some(0));
+    rt.set_viewport((412.0, 800.0), 1.0);
+    screenshot(rt, &dir.join("folded-command.png"))?;
+    visible_controls(rt, &["mobile-sessions", "show-finder", "terminal-actions", "mobile-details"])?;
+    let header = rt.presented("app-header").context("Folded toolbar")?.0;
+    let terminal = rt.presented("terminal-viewport").context("Folded terminal")?.0;
+    ensure!(
+        terminal[1] <= header[1] + header[3] + 20.0,
+        "Terminal should start just below its only toolbar: {terminal:?}"
+    );
+    ensure!(rt.find("show-today").is_none());
+    tap(rt, "mobile-sessions")?;
+    visible_controls(rt, &["show-today", "show-review", "show-epic"])?;
+    screenshot(rt, &dir.join("folded-command-sessions.png"))?;
+    android_back(rt);
+    tap(rt, "show-finder")?;
+    ensure!(rt.find("finder-input").is_some(), "The title should open the task switcher");
+    rt.key(Key::Escape.into());
+    step(rt);
+    tap(rt, "terminal-actions")?;
+    visible_controls(rt, &["new-terminal-from-actions"])?;
+    android_back(rt);
+    tap(rt, "compact-terminal-input")?;
+    rt.set_keyboard_inset(440.0);
+    step(rt);
+    let field = "compact-terminal-input-viewport";
+    let initial = rt.presented(field).context("Compact composer")?.0[3];
+    let draft = "The terminal should stay visible while this message wraps over several lines.\n\nThe second paragraph should still be easy to review, including its exact punctuation.";
+    rt.ime(rune::Ime::Commit(draft.into()));
+    screenshot(rt, &dir.join("folded-command-multiline.png"))?;
+    let grown = rt.presented(field).context("Growing composer")?.0[3];
+    ensure!(grown >= initial + 10.0 && grown <= 88.5, "Composer should grow with its draft: {initial} to {grown}");
+    ensure!(active_composer_text(&rt.state) == draft && focused(rt, "compact-terminal-input"));
+    rt.key(Key::Left.into());
+    step(rt);
+    let caret = active_composer_draft(&rt.state).context("Draft caret")?.focus;
+    tap(rt, "expand-terminal-draft")?;
+    screenshot(rt, &dir.join("folded-command-expanded.png"))?;
+    let expanded = rt.presented("expanded-terminal-scroll").context("Expanded draft")?.0;
+    ensure!(expanded[2] >= 380.0 && expanded[3] >= 220.0 && focused(rt, "expanded-terminal-input"),
+        "Expanded draft should fill the available width and keep focus: {expanded:?}");
+    ensure!(active_composer_draft(&rt.state).is_some_and(|draft| draft.focus == caret));
+    let text_before_enter = active_composer_text(&rt.state).len();
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(active_composer_text(&rt.state).len() == text_before_enter + 1, "Enter inserts a line break in the expanded draft");
+    let edited = active_composer_text(&rt.state).to_owned();
+    android_back(rt);
+    ensure!(
+        rt.find("expanded-terminal-draft").is_none()
+            && focused(rt, "compact-terminal-input")
+            && active_composer_text(&rt.state) == edited,
+        "Back should collapse the editor and keep the same unsent draft"
+    );
+    rt.set_viewport((320.0, 720.0), 1.0);
+    rt.set_keyboard_inset(540.0);
+    step(rt);
+    visible_controls(rt, &["expand-terminal-draft", "compact-terminal-keys", "compact-terminal-send"])?;
+    tap(rt, "expand-terminal-draft")?;
+    screenshot(rt, &dir.join("folded-command-expanded-short.png"))?;
+    visible_controls(rt, &["collapse-terminal-draft", "expanded-terminal-send"])?;
+    let footer = rt.presented("expanded-terminal-actions").context("Draft actions")?.0;
+    ensure!(footer[1] + footer[3] <= 180.5, "Send and Done should stay above the keyboard: {footer:?}");
+    tap(rt, "collapse-terminal-draft")?;
+    ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == edited);
+    println!("PASS folded Command uses one bar, opens its switcher and drawers, and grows and expands the same draft");
     Ok(())
 }
 
@@ -3636,7 +3719,14 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
                 caret[1] >= edit[1] - 0.5 && caret[1] + caret[3] <= edit[1] + edit[3] + 0.5,
                 "The composer scrolled the multiline caret outside the field: {caret:?} vs {edit:?}"
             );
-            tap(rt, "compact-terminal-send")?;
+            if rt.find("expand-terminal-draft").is_some() {
+                tap(rt, "expand-terminal-draft")?;
+                ensure!(active_composer_text(&rt.state) == draft && focused(rt, "expanded-terminal-input"));
+                tap(rt, "expanded-terminal-send")?;
+                ensure!(rt.find("expanded-terminal-draft").is_none());
+            } else {
+                tap(rt, "compact-terminal-send")?;
+            }
         } else {
             rt.key(Key::Enter.into());
             step(rt);

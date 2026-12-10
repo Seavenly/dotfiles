@@ -224,6 +224,7 @@ fn choices(candidates: &[Companion<'_>], current: Option<Companion<'_>>, touch: 
 pub(super) struct CompactLayout {
     pub(super) short_landscape: bool,
     pub(super) tight: bool,
+    pub(super) phone_height: Option<f32>,
 }
 
 pub(super) fn view(s: &State, layout: Option<CompactLayout>) -> El {
@@ -381,6 +382,7 @@ pub(super) fn view(s: &State, layout: Option<CompactLayout>) -> El {
                     agent.target(),
                     short_landscape,
                     tight,
+                    layout.and_then(|layout| layout.phone_height),
                 )
             }));
         return preview_card(

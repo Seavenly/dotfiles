@@ -2052,6 +2052,24 @@ pub(crate) fn finder_button() -> El {
         .child(crate::ui::search_icon())
 }
 
+pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, context: El) -> El {
+    let title = catalog.all().find(|tab| tab.is_current(s)).map_or("Terminal", |tab| tab.title());
+    chrome_button("show-finder", "", false, finder::toggle)
+        .label(format!("{title}. Switch tasks or terminals"))
+        .help("Find tasks or terminals")
+        .press_on_return()
+        .preserve_focus_on_press(true)
+        .grow(1.0)
+        .min_w(0.0)
+        .h(44.0)
+        .px(4.0)
+        .gap(4.0)
+        .justify_start()
+        .clip_rounded(0.0)
+        .child(context)
+        .child(text("▾").font(font(10.0, 550.0)).color(color(theme::MUTED)).a11y_hidden())
+}
+
 pub(crate) fn finder_view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
     finder::view(s, bounds, touch)
 }

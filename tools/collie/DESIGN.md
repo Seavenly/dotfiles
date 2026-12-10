@@ -46,6 +46,11 @@ On touch layouts, increase the bell, toast dismissal and notification controls t
 
 ## Command and terminals
 
+On folded Android Command, use one bar for Sessions, the current terminal
+title, terminal actions, and Details. The title opens Finder, and the
+Sessions drawer holds the workspace tabs. Put Report and New terminal in
+terminal actions. Keep requests reachable from the bar.
+
 On compact windows, put the terminal first and open Sessions and Details as
 drawers. Reuse the same sidebar and inspector content in the drawer and on
 wide windows. Keep the input composer above the on-screen keyboard and the
@@ -64,6 +69,9 @@ Keep the control the same width so typing leaves its position steady.
 During Rex recovery, preserve the selected agent and editable text, and
 enable delivery when the live terminal route returns. Keep Keys and Send
 reachable while browsing the shortcut strip above the folded keyboard.
+Let the folded composer grow up to four lines when there is room. Expand
+opens the same draft at full width, with Send below the editor. Back and
+Done return the cursor and unsent text to the inline field.
 
 Use at least 44 logical points for compact workspace tabs, drawer controls,
 patch and file-picker actions, and terminal keys. Keep the quiet colors and

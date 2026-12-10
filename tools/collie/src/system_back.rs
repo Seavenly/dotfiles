@@ -26,6 +26,9 @@ pub(crate) fn navigate(s: &mut crate::State, event: &KeyEvent, tx: &mut rune::Tx
     if !s.demo && s.android.editing {
         return crate::android_connection::cancel_edit(s, tx);
     }
+    if crate::ui::close_expanded_terminal_draft(s, tx) {
+        return true;
+    }
     if crate::command_ui::workspace_overlay_open(s)
         || crate::review_ui::drafts::open(s)
         || crate::review_ui::files::open(s)

@@ -4463,6 +4463,8 @@ pub fn view(
                     agent::view(s, Some(agent::CompactLayout {
                         short_landscape,
                         tight: crate::ui::tight_terminal(short_landscape, height),
+                        phone_height: (cfg!(target_os = "android") && width >= 280.0)
+                            .then_some(height),
                     }))
                     .w_full(),
                 )

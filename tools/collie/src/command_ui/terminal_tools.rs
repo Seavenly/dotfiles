@@ -97,14 +97,14 @@ fn escape(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(crate) fn trigger(s: &State) -> El {
-    chrome_button(TRIGGER, "⋯", expanded(s), |s, tx| {
+pub(crate) fn trigger(s: &State, folded: bool) -> El {
+    chrome_button(TRIGGER, "⋯", expanded(s), move |s, tx| {
         if expanded(s) {
             reset(s);
             return;
         }
         s.command.terminal_tools = s.snapshot.selected.clone();
-        let first = if new_in_menu(s) {
+        let first = if folded || new_in_menu(s) {
             "new-terminal-from-actions"
         } else if s.snapshot.terminal_owned_elsewhere && layout_in_menu(s) {
             "take-control"
@@ -265,7 +265,29 @@ fn task_actions(s: &State, target: &Target, height: f32) -> [Option<El>; 4] {
     [rename, reference, park, restart]
 }
 
-pub(crate) fn popover(s: &State, touch: bool) -> Option<El> {
+fn report_action(s: &State, target: &Target, height: f32) -> Option<El> {
+    #[cfg(collie_webview)]
+    if crate::reports::published(s, target).is_some() {
+        let owner = target.clone();
+        return Some(with_availability(
+            menu_item("open-task-report", "Open task report", false, move |s, tx| {
+                if expanded(s) && s.snapshot.selected.as_ref() == Some(&owner) {
+                    reset(s);
+                    crate::local_html::show_task(s, &owner);
+                    if tx.by_keys() && s.html.open() {
+                        crate::local_html::focus_returned_report(s, tx);
+                    }
+                }
+            })
+            .h(height),
+            s.hq_worker.is_some(),
+        ));
+    }
+    let _ = (s, target, height);
+    None
+}
+
+pub(crate) fn popover(s: &State, touch: bool, folded: bool) -> Option<El> {
     let target = s.snapshot.selected.as_ref()?;
     #[cfg(collie_webview)]
     if s.html.open() {
@@ -303,7 +325,7 @@ pub(crate) fn popover(s: &State, touch: bool) -> Option<El> {
         }));
         menu.w(230.0)
             .on_key(escape)
-            .children(new_in_menu(s).then(|| {
+            .children((folded || new_in_menu(s)).then(|| {
                 menu_item(
                     "new-terminal-from-actions",
                     "New terminal",
@@ -318,8 +340,9 @@ pub(crate) fn popover(s: &State, touch: bool) -> Option<El> {
                 .h(height)
                 .help("New terminal in this space")
             }))
+            .children(folded.then(|| report_action(s, target, height)).flatten())
             .children(
-                (s.snapshot.terminal_owned_elsewhere && layout_in_menu(s)).then(|| {
+                (s.snapshot.terminal_owned_elsewhere && (folded || layout_in_menu(s))).then(|| {
                     menu_item(
                         "take-control",
                         "Resize terminal here",
@@ -354,7 +377,7 @@ pub(crate) fn popover(s: &State, touch: bool) -> Option<El> {
             }))
             .children(split::controls(s, height))
             .children(
-                layout_in_menu(s)
+                (folded || layout_in_menu(s))
                     .then(|| split::layers::actions(s, height))
                     .into_iter()
                     .flatten(),
