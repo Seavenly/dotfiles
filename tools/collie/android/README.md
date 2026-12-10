@@ -125,9 +125,9 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.156 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.157 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`647bff8a17c27c6b8782d52846b9a302c9597adce0e93abd995bf0863a44474a`.
+`82b566ee9b95c4d571de732197a6c8963db6f2d718c8562f5ba3fcae3838abd8`.
 Download it through Moshi Preview on port `18766`.
 
 Android and desktop use the same Rune views, application state, design system,
@@ -643,6 +643,11 @@ and restores Browser input when leaving the linked-agent picker. Heading
 jumps record the section when the report gives that heading a unique ID.
 A real Rex and HQ fixture checks the linked patch and file picker at 256
 and 320 points with 180 points available above the keyboard.
+
+Version 0.2.157 keeps the same report available from its linked patch
+across a Rex reconnect and rejects a return from an older selection. At
+256 points Command keeps both drawer controls in view, and touching Files
+in Review leaves the keyboard closed until the search field is tapped.
 
 Run the JVM fixtures with Java 21 and Kotlin on `PATH`. The Browser fixture
 uses Android SDK platform 35 and simulates WebView. These fixtures can run
