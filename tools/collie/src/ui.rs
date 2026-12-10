@@ -1402,7 +1402,7 @@ fn app(
         .child(header_action(crate::command_ui::shortcuts::toolbar_button()))
         .children(crate::notifications::toolbar(s, touch_controls));
     let header = if touch_layout {
-        compact_header_view(s, landscape_header, narrow_keyboard, confirmation)
+        compact_header_view(s, landscape_header, narrow_keyboard, width < 300.0, confirmation)
     } else {
         header
     };
@@ -1678,6 +1678,7 @@ fn compact_header_view(
     s: &State,
     single_row: bool,
     narrow_keyboard: bool,
+    icon_drawers: bool,
     confirmation: Option<&str>,
 ) -> El {
     let command = !s.today.open && !s.review.open && !s.epic.open;
@@ -1709,6 +1710,7 @@ fn compact_header_view(
             Drawer::Sessions,
             "mobile-sessions",
             "Sessions",
+            icon_drawers,
         ));
     }
     if s.epic.open {
@@ -1737,6 +1739,7 @@ fn compact_header_view(
             Drawer::Details,
             "mobile-details",
             "Details",
+            icon_drawers,
         ));
     }
     let header = match (narrow_keyboard, single_row) {
@@ -1752,18 +1755,36 @@ fn compact_header_view(
     header.key("app-header").w_full().fill(color(theme::CHROME))
 }
 
-fn compact_drawer_button(s: &State, drawer: Drawer, key: &'static str, caption: &str) -> El {
-    chrome_button(
+fn compact_drawer_button(
+    s: &State,
+    drawer: Drawer,
+    key: &'static str,
+    caption: &str,
+    icon_only: bool,
+) -> El {
+    let shown = s.compact_drawer == Some(drawer);
+    let drawer_button = chrome_button(
         key,
-        caption,
-        s.compact_drawer == Some(drawer),
+        if icon_only { "" } else { caption },
+        shown,
         move |s, tx| drawer.toggle(s, tx),
     )
     .h(44.0)
+    .min_w(44.0)
+    .label(caption)
+    .expanded(shown);
+    if icon_only {
+        crate::command_ui::panel_icon(drawer_button, drawer == Drawer::Sessions, shown)
+            .w(44.0)
+            .help(caption)
+    } else {
+        drawer_button
+    }
 }
 
 pub(crate) fn terminal_composer_field(
     key: &str,
+    name: &str,
     placeholder: &str,
     draft: &rune::TextEdit,
     target: &Target,
@@ -1774,7 +1795,7 @@ pub(crate) fn terminal_composer_field(
     let changed_target = target.clone();
     let field = text_input(draft, font(15.0, 450.0))
         .key(key)
-        .label(placeholder)
+        .label(name)
         .placeholder(placeholder, color(theme::MUTED))
         .align_y(Align::Center)
         .w_full()
@@ -1914,6 +1935,7 @@ pub(crate) fn compact_composer(s: &State, review: bool, target: &Target, inline_
         terminal_composer_field(
             "compact-terminal-input",
             "Terminal input",
+            "Type here…",
             draft,
             target,
             review,

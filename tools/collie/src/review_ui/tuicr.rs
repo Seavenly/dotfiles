@@ -318,6 +318,7 @@ fn touch_composer(s: &State, target: &Target, visit: terminal::ReviewVisit) -> E
             terminal_composer_field(
                 "review-tuicr-draft",
                 "Text to paste",
+                "Text to paste",
                 draft,
                 target,
                 true,

@@ -1293,6 +1293,44 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
 }
 
 fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let last_hq_read = rt.state.last_hq_read;
+    rt.update(|s, _| s.last_hq_read = Some(0));
+    rt.set_viewport((256.0, 360.0), 1.0);
+    rt.set_keyboard_inset(180.0);
+    capture(rt, &dir.join("command-256-keyboard.png"))?;
+    visible_controls(
+        rt,
+        &[
+            "mobile-sessions",
+            "connection-details",
+            "show-finder",
+            "show-notifications",
+            "mobile-details",
+            "compact-terminal-input",
+            "compact-terminal-keys",
+            "compact-terminal-send",
+        ],
+    )?;
+    for key in [
+        "mobile-sessions",
+        "connection-details",
+        "show-finder",
+        "show-notifications",
+        "mobile-details",
+    ] {
+        let ([x, y, width, height], _) = rt.presented(key).with_context(|| key.to_owned())?;
+        ensure!(
+            x >= 0.0 && x + width <= 256.5 && y >= 0.0 && y + height <= 44.5
+                && width >= 44.0 && height >= 44.0,
+            "Command header control {key} should fit above the keyboard: [{x}, {y}, {width}, {height}]"
+        );
+    }
+    tap(rt, "mobile-details")?;
+    visible_controls(rt, &["close-compact-drawer"])?;
+    android_back(rt);
+    ensure!(rt.state.compact_drawer.is_none());
+    rt.set_keyboard_inset(0.0);
+    rt.update(|s, _| s.last_hq_read = last_hq_read);
     rt.set_viewport((320.0, 680.0), 1.0);
     let toast_id = "compact-alert";
     let alert = collie::hq::Notification {
