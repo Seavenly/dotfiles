@@ -131,6 +131,13 @@ fun main() {
     field("anchor").set(restored, original)
     field("scope").set(restored, newScope.newInstance(original, report))
     val reportHandler = handlerType.getDeclaredConstructor(type).apply { isAccessible = true }.newInstance(restored)
+    val widget = Uri.parse(original.toString().replace("index.html", "meter.interactive.html"))
+    check(navigate.invoke(reportHandler, reportPage, request(widget, main = false)) == false)
+    check(navigate.invoke(reportHandler, reportPage, request(widget)) == true)
+    check(navigate.invoke(reportHandler, reportPage, request(address, main = false)) == true)
+    val otherReport = Uri.parse(widget.toString().replace("aaaaaaaa", "bbbbbbbb"))
+    check(navigate.invoke(reportHandler, reportPage, request(otherReport, main = false)) == true)
+    println("PASS interactive frames stay inside the selected report and cannot replace its page")
     val pageStarted = handlerType.getMethod("onPageStarted", WebView::class.java, String::class.java, android.graphics.Bitmap::class.java)
         .apply { isAccessible = true }
     val pageCommitted = handlerType.getMethod("onPageCommitVisible", WebView::class.java, String::class.java)
@@ -235,8 +242,9 @@ fun main() {
     server.start()
     val endpoint = "http://127.0.0.1:${server.address.port}$report"
     val panel = CollieWebView(Activity(), {}, { _, _, _ -> }, {}, false, readyStartup())
-    val fetch = type.getDeclaredMethod("fetchReport", requestType).apply { isAccessible = true }
-    fun statusAt(which: String, main: Boolean = true): Int {
+    val fetch = type.getDeclaredMethod("fetchReport", requestType, java.lang.Boolean.TYPE)
+        .apply { isAccessible = true }
+    fun responseAt(which: String, main: Boolean = true): android.webkit.WebResourceResponse {
         val request = java.lang.reflect.Proxy.newProxyInstance(requestType.classLoader, arrayOf(requestType)) { _, method, _ ->
             when (method.name) {
                 "getUrl" -> Uri.parse(endpoint + which)
@@ -244,10 +252,11 @@ fun main() {
                 else -> error("Unexpected request call: ${method.name}")
             }
         }
-        val response = fetch.invoke(panel, request) as android.webkit.WebResourceResponse
+        val response = fetch.invoke(panel, request, which.endsWith(".interactive.html")) as android.webkit.WebResourceResponse
         response.data.use { it.readBytes() }
-        return response.statusCode
+        return response
     }
+    fun statusAt(which: String, main: Boolean = true) = responseAt(which, main).statusCode
     try {
         check(statusAt("404") == 404)
         check(statusAt("401") == 502)
@@ -255,12 +264,19 @@ fun main() {
         check(statusAt("504") == 503)
         check(statusAt("410") == 410) { "A retired report was not identified as gone" }
         check(statusAt("index.html") == 200) { "A valid HTML document was rejected" }
+        val frame = responseAt("meter.interactive.html", main = false)
+        val framePolicy = frame.responseHeaders.getValue("Content-Security-Policy")
+        check(frame.statusCode == 200 && "sandbox allow-scripts" in framePolicy &&
+            "allow-same-origin" !in framePolicy && "script-src 'unsafe-inline'" in framePolicy)
+        val pagePolicy = responseAt("index.html").responseHeaders.getValue("Content-Security-Policy")
+        check("frame-src 'self'" in pagePolicy && "script-src" !in pagePolicy)
         val revisions = type.getDeclaredField("revisions").apply { isAccessible = true }.get(panel) as Map<*, *>
         check(revisions[endpoint + "index.html"] == "rev-1")
         revision = null
         check(statusAt("index.html") == 200)
         check(revisions[endpoint + "index.html"] == null) { "The new page reused a stale revision" }
         documentType = "text/css"
+        check(statusAt("meter.interactive.html", main = false) != 200)
         check(statusAt("notes.html") != 200) { "A stylesheet was loaded as a report page" }
         check(statusAt("repo.css", main = false) == 200) { "The report lost its stylesheet" }
     } finally {

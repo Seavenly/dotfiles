@@ -248,6 +248,16 @@ try {
         }
     };
     drafts.postMessage({ paint: 7, index: 3, rect: [4, 8, 32, 16] });
+    const widget = document.body.appendChild(document.createElement("iframe"));
+    const widgetChannel = new MessageChannel();
+    window.dispatchEvent(new MessageEvent("message", {
+        source: widget.contentWindow,
+        data: "collie-report-drafts",
+        ports: [widgetChannel.port2],
+    }));
+    widget.remove();
+    widgetChannel.port1.close();
+    widgetChannel.port2.close();
     window.postMessage("collie-report-drafts", "*", [messageChannel.port2]);
     setTimeout(() => drafts.postMessage({ paint: 8, index: null, rect: null }), 75);
 } catch (error) {

@@ -3484,16 +3484,21 @@ class Handler(BaseHTTPRequestHandler):
         self.respond("application/json", len(body), status)
         self.wfile.write(body)
 
-    def respond(self, content_type, length, status=200, *, headers=()):
+    def respond(self, content_type, length, status=200, *, headers=(), report_page=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy",
-                         "default-src 'none'; style-src 'self' 'unsafe-inline'; "
-                         "img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'")
+        policy = ("default-src 'none'; style-src 'self' 'unsafe-inline'; "
+                  "img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'")
+        if report_page is not None:
+            if report_page.endswith(".interactive.html"):
+                policy += "; sandbox allow-scripts; script-src 'unsafe-inline'; frame-src 'none'"
+            else:
+                policy += "; frame-src 'self'"
+        self.send_header("Content-Security-Policy", policy)
         for name, value in headers:
             self.send_header(name, value)
         self.end_headers()
@@ -3514,7 +3519,8 @@ class Handler(BaseHTTPRequestHandler):
                 content_type = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
                 page = os.fstat(file.fileno())
                 headers = (("ETag", f'"{hq_reports.file_revision(page)}"'),) if content_type == "text/html" else ()
-                self.respond(content_type, page.st_size, headers=headers)
+                self.respond(content_type, page.st_size, headers=headers,
+                             report_page=candidate.name if content_type == "text/html" else None)
                 shutil.copyfileobj(file, self.wfile)
         except (FileNotFoundError, ValueError, PermissionError, RuntimeError):
             self.send_error(404)

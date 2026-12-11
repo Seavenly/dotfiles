@@ -97,6 +97,9 @@ internal class CollieWebView(
     private data class Scope(val origin: Uri, val report: String?) {
         val publishedReport: Boolean get() = report?.startsWith("/reports/") == true
 
+        fun interactive(url: Uri): Boolean = publishedReport &&
+            url.path?.endsWith(".interactive.html") == true
+
         fun allows(url: Uri): Boolean {
             val scheme = url.scheme ?: return false
             if (scheme != origin.scheme || url.host != origin.host ||
@@ -179,7 +182,8 @@ internal class CollieWebView(
     }
 
     private fun loadPage(address: Uri) {
-        if (scope?.allows(address) != true) return
+        val current = scope ?: return
+        if (!current.allows(address) || current.interactive(address)) return
         if (!showsDocument(address.toString())) loading(address)
         render { view -> view.loadUrl(address.toString()) }
     }
@@ -218,7 +222,7 @@ internal class CollieWebView(
                 return@request
             }
             val view = web ?: createWebView().also {
-                // HQ blocks authored scripts. The engine lets Collie run trusted report actions.
+                // Authored scripts run only in an isolated report frame.
                 it.settings.javaScriptEnabled = scope?.publishedReport == true
             }
             load(view)
@@ -308,9 +312,11 @@ internal class CollieWebView(
         CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                if (view !== web || !request.isForMainFrame) return true
+                if (view !== web) return true
                 val url = request.url
                 val current = scope ?: return true
+                if (!request.isForMainFrame) return !current.allows(url) || !current.interactive(url)
+                if (current.interactive(url)) return true
                 if (!current.allows(url)) {
                     if (current.report == null && status == "loading" && request.isRedirect) {
                         error("failed")
@@ -352,11 +358,12 @@ internal class CollieWebView(
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val current = scope
-                if (current?.allows(request.url) != true || request.method != "GET") {
+                if (current?.allows(request.url) != true || request.method != "GET" ||
+                    (request.isForMainFrame && current.interactive(request.url))) {
                     return response(403, "Blocked")
                 }
                 return if (current.report?.startsWith("/reports/") == true) {
-                    fetchReport(request)
+                    fetchReport(request, current.interactive(request.url))
                 } else null
             }
 
@@ -455,7 +462,7 @@ internal class CollieWebView(
         }
     }
 
-    private fun fetchReport(request: WebResourceRequest): WebResourceResponse {
+    private fun fetchReport(request: WebResourceRequest, interactive: Boolean): WebResourceResponse {
         val address = request.url.toString()
         val connection = (URL(address).openConnection(java.net.Proxy.NO_PROXY) as HttpURLConnection)
         connection.instanceFollowRedirects = false
@@ -473,7 +480,7 @@ internal class CollieWebView(
                 return response(statusCode, "Report unavailable")
             }
             val type = connection.contentType.orEmpty().substringBefore(';').trim().lowercase()
-            if (type.isBlank() || (request.isForMainFrame && type != "text/html")) {
+            if (type.isBlank() || ((request.isForMainFrame || interactive) && type != "text/html")) {
                 connection.disconnect()
                 return response(502, "Report unavailable")
             }
@@ -487,10 +494,14 @@ internal class CollieWebView(
                 val revision = connection.getHeaderField("ETag")
                 if (revision == null) revisions.remove(page) else revisions[page] = revision
             }
-            // The page can run host-supplied evaluateJavascript calls, while
-            // the response policy prevents authored scripts or subframes.
+            // Apply the sandbox even when talking to a host with older report policies.
+            val framePolicy = if (interactive) {
+                "; sandbox allow-scripts; script-src 'unsafe-inline'; frame-src 'none'"
+            } else {
+                "; frame-src 'self'"
+            }
             val headers = mapOf(
-                "Content-Security-Policy" to REPORT_CONTENT_POLICY,
+                "Content-Security-Policy" to REPORT_CONTENT_POLICY + framePolicy,
                 "Referrer-Policy" to "no-referrer",
                 "X-Content-Type-Options" to "nosniff",
                 "Cache-Control" to "no-store",
@@ -1122,7 +1133,7 @@ internal class CollieWebView(
         private const val COMMENT_SELECTION = 34198
         private const val REPORT_CONTENT_POLICY =
             "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
-            "font-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'"
+            "font-src 'self'; base-uri 'none'; form-action 'none'"
 
         private fun Uri.effectivePort() = if (port != -1) port else if (scheme == "https") 443 else 80
     }

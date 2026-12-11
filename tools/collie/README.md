@@ -798,6 +798,18 @@ For an end-to-end example to give Claude Code or Codex, see the
 
 For a report with relative assets, use `collie-hq report-dir` and put the assets
 beside `index.html`. `publish-report` replaces the page while keeping its URL.
+
+Published reports support interactive widgets on Android and on macOS with
+an updated HQ host. Put the widget's HTML and inline JavaScript in a sibling
+file ending in `.interactive.html` and embed it in the report.
+
+```html
+<iframe sandbox="allow-scripts" src="meter.interactive.html" title="Usage meter"></iframe>
+```
+
+The frame has its own document and can update its own UI. Use the outer
+report for Collie Review links, selections, and comments.
+
 On the Mac, click the **Open task report in Collie** link printed by
 `publish-report`, or choose **Open task report** in the task's terminal.
 If a terminal app captures clicks, hold **Command** while clicking.

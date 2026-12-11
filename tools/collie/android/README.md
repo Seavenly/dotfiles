@@ -191,10 +191,10 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.194 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.195 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`8b49a3cbae2ef4986d6f204384675c3fc8341dc80cf12f10a82ec8d92d26ebd8`.
-To install manually, open the release page at `/install-0.2.194.html`
+`107df723964906c0a702a2e47cb689ed91bef9993568db3d574d19b0f8723c1b`.
+To install manually, open the release page at `/install-0.2.195.html`
 on the host’s loopback release service, forwarded over SSH on port `18766`.
 
 The folded UI uses the left sidebar to switch between Command, Today, Review,
