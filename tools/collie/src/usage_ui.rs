@@ -90,6 +90,13 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
+fn pace(window: &Window, now: u64) -> Option<f32> {
+    let remaining = window.resets_at?.checked_sub(now)?;
+    let duration = window.duration_seconds.filter(|length| *length > 0)?;
+    (remaining > 0 && remaining <= duration)
+        .then(|| 100.0 * (duration - remaining) as f32 / duration as f32)
+}
+
 fn meter(window: &Window, now: u64) -> El {
     let used = window.used.clamp(0.0, 100.0);
     let ink = if used >= 95.0 {
@@ -107,6 +114,15 @@ fn meter(window: &Window, now: u64) -> El {
         None => "Reset time unavailable".to_owned(),
     };
     let usage = format!("{used:.0}% used");
+    let pace = pace(window, now);
+    let track = row()
+        .pin(Some(0.0), Some(3.0), Some(0.0), None)
+        .h(5.0)
+        .radius(2.5)
+        .clip_rounded(2.5)
+        .fill(color(theme::BORDER))
+        .children((used > 0.0).then(|| el().w(0.0).h_full().grow(used).fill(color(ink))))
+        .children((used < 100.0).then(|| el().w(0.0).h_full().grow(100.0 - used)));
     col()
         .w_full()
         .gap(4.0)
@@ -122,17 +138,28 @@ fn meter(window: &Window, now: u64) -> El {
                 ),
         )
         .child(
-            row()
-                .w_full()
-                .h(5.0)
-                .radius(2.5)
-                .clip_rounded(2.5)
-                .fill(color(theme::BORDER))
+            el().w_full()
+                .h(11.0)
                 .a11y_hidden()
-                .children((used > 0.0).then(|| el().w(0.0).h_full().grow(used).fill(color(ink))))
-                .children((used < 100.0).then(|| el().w(0.0).h_full().grow(100.0 - used))),
+                .child(track)
+                .children(pace.map(|point| {
+                    row()
+                        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        .child(el().w(0.0).grow(point))
+                        .child(
+                            el().key("usage-pace-marker")
+                                .w(2.0)
+                                .h_full()
+                                .radius(1.0)
+                                .fill(color(theme::TEXT)),
+                        )
+                        .child(el().w(0.0).grow(100.0 - point))
+                })),
         )
-        .child(label(reset))
+        .child(label(&reset).label(pace.map_or_else(
+            || reset.clone(),
+            |point| format!("{reset}. Even usage pace: {point:.0}%"),
+        )))
 }
 
 fn account(account: &Account, show_label: bool, now: u64) -> El {
@@ -192,6 +219,15 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     if let Some(message) = &dialog.snapshot.message {
         content = content.child(label(message).role("status").wrap().padding(6.0));
     }
+    if dialog
+        .snapshot
+        .accounts
+        .iter()
+        .flat_map(|account| &account.windows)
+        .any(|window| pace(window, now).is_some())
+    {
+        content = content.child(label("Tick marks show even-use pace.").wrap().px(4.0));
+    }
     if pending && dialog.snapshot.accounts.is_empty() {
         content = content.child(label("Checking usage…").role("status").padding(6.0));
     } else if (s.hq_worker.is_some() && dialog.snapshot.message.is_none())
@@ -207,8 +243,9 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             if entries.peek().is_none() {
                 content = content.child(
                     label(format!(
-                        "{} usage isn’t available on this host.",
-                        provider.name()
+                        "{} usage isn’t available on this host.{}",
+                        provider.name(),
+                        if provider == Provider::Claude { " Claude Code reports limits after a turn with its usage status line enabled." } else { "" }
                     ))
                     .wrap()
                     .padding(6.0),

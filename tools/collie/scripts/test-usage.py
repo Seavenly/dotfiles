@@ -1,35 +1,59 @@
 #!/usr/bin/env python3
 """Verify the local HQ usage route and the folded Collie usage dialog."""
 
-from datetime import datetime, timedelta, timezone
 import json
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
 def prove(root, binary, output):
-    reset = (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat()
-    sample = [
-        {
-            "agent": agent, "accountLabel": "fixture", "accountId": "private-provider-id",
-            "hostName": "private-host-name", "capturedAt": datetime.now(timezone.utc).isoformat(),
-            "windows": [{"label": "5h", "usedPercentage": used, "resetsAt": reset}],
-        }
-        for agent, used in (("codex", 41), ("claude", 63), ("another-provider", 99))
-    ]
-    helper = root / "moshi-hook"
-    helper.write_text(f"#!/bin/sh\n[ \"$*\" = usage ] || exit 22\nprintf '%s\\n' '{json.dumps(sample)}'\n")
-    helper.chmod(0o700)
+    reset = int(time.time()) + 4 * 3600
+    codex = root / "codex"
+    codex.write_text(f"""#!{sys.executable}
+import json
+import sys
+assert sys.argv[1:4] == ["app-server", "--listen", "stdio://"]
+hello = json.loads(input())
+assert hello["method"] == "initialize"
+print(json.dumps({{"id": hello["id"], "result": {{}}}}), flush=True)
+assert json.loads(input())["method"] == "initialized"
+read = json.loads(input())
+assert read["method"] == "account/rateLimits/read"
+print(json.dumps({{"id": read["id"], "result": {{"rateLimits": {{
+    "primary": {{"usedPercent": 41, "windowDurationMins": 300, "resetsAt": {reset}}},
+}}}}}}), flush=True)
+""")
+    codex.chmod(0o700)
+    config = root / "claude"
+    config.mkdir()
+    settings_file = config / "settings.json"
+    settings_file.write_text(json.dumps({"language": "english"}))
     env = dict(
         os.environ, PATH=f"{root}:{os.environ['PATH']}", XDG_STATE_HOME=str(root / "state"),
         XDG_CONFIG_HOME=str(root / "config"), REX_SERVER=str(root / "unused-rex.sock"),
+        CLAUDE_CONFIG_DIR=str(config),
     )
     script = Path(__file__).with_name("hq-host.py")
+    subprocess.run([sys.executable, str(script), "setup-claude-usage"], env=env, check=True)
+    settings = json.loads(settings_file.read_text())
+    assert settings["language"] == "english"
+    subprocess.run(shlex.split(settings["statusLine"]["command"]), check=True, text=True,
+                   input=json.dumps({"session_id": "private-id", "rate_limits": {
+                       "five_hour": {"used_percentage": 63, "resets_at": reset},
+                   }}))
+    settings["statusLine"]["command"] = "existing-status-line"
+    settings_file.write_text(json.dumps(settings))
+    existing = subprocess.run([sys.executable, str(script), "setup-claude-usage"], env=env,
+                              capture_output=True, text=True)
+    assert existing.returncode != 0 and "already has a status line" in existing.stderr
+    assert json.loads(settings_file.read_text()) == settings
     with subprocess.Popen(
         [sys.executable, str(script), "serve", "--port", "0"],
         env=env, text=True, stdout=subprocess.PIPE,
@@ -54,9 +78,10 @@ def prove(root, binary, output):
             assert [(account["provider"], account["windows"][0]["used"]) for account in data["accounts"]] == [
                 ("codex", 41), ("claude", 63),
             ]
-            assert all(account["windows"][0]["resets_at"] == int(datetime.fromisoformat(reset).timestamp())
+            assert all(account["windows"][0]["resets_at"] == reset
                        for account in data["accounts"])
-            assert "private-provider-id" not in json.dumps(data) and "private-host-name" not in json.dumps(data)
+            assert all(account["windows"][0]["duration_seconds"] == 18000 for account in data["accounts"])
+            assert "private-id" not in json.dumps(data)
             print("PASS HQ authorizes usage and limits the response to the supported providers and meter fields")
             subprocess.run([str(binary), "--proof", str(output)], env=dict(
                 env, COLLIE_DEMO="1", COLLIE_FOLDED_TERMINAL_PROOF="1", COLLIE_USAGE_UI_PROOF="1",

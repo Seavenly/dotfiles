@@ -218,7 +218,9 @@ pub(super) fn heading_color(s: &State, panel: crate::journal::Panel) -> Color {
 }
 
 pub(super) fn poll_age(s: &mut State, tx: &mut Tx) -> bool {
-    let shown = if s.show_notifications {
+    let shown = if s.usage.is_some() {
+        true
+    } else if s.show_notifications {
         s.attention
             .notifications
             .iter()

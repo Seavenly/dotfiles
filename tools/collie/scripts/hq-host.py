@@ -3576,7 +3576,7 @@ def serve(root, port):
         server.diff_context = hq_diff_context.Sources()
         server.epic = hq_epic.Workspace(executable=executable, state=root)
         server.repos = hq_repos.Repositories()
-        server.usage = hq_usage.Reader(executable)
+        server.usage = hq_usage.Reader(root, executable)
         server.background = hq_conversations.BackgroundInventory(
             lambda: read_claude_jobs(hq_conversations.config_dir("claude"))
         )
@@ -3594,6 +3594,7 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("setup-claude-usage", help="record Claude Code quota windows for this host")
     ask = commands.add_parser("ask", help="record a question for this terminal")
     ask.add_argument("body")
     ask.add_argument("--key", default=None, help="stable event ID for deduplication")
@@ -3712,6 +3713,9 @@ def main():
     daemon = commands.add_parser("serve", help="serve the workspace on loopback")
     daemon.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
+    if args.command == "setup-claude-usage":
+        print(hq_usage.setup_claude_statusline(workspace(), hq_conversations.config_dir("claude")))
+        return
     if args.command == "claude-settings":
         print(json.dumps(claude_settings()))
         return

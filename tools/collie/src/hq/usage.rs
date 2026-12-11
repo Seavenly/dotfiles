@@ -38,6 +38,7 @@ pub struct Window {
     pub label: String,
     pub used: f32,
     pub resets_at: Option<u64>,
+    pub duration_seconds: Option<u64>,
 }
 
 impl Worker {

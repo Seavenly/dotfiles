@@ -113,10 +113,16 @@ the APK and prepares Android’s installer.
 
 Open **Details → Usage** for the connected host’s Codex and Claude
 account limits. Desktop users can open **Agent usage** from the command
-palette. Each available window shows the percentage used and time to reset.
-Collie HQ reads the host’s `moshi-hook usage` command on demand and caches
-successful reads for 45 seconds. The command runs locally on the Rex host
-without Moshi sync. The view marks providers that return no account limits.
+palette. The bar shows the percentage used. Its tick marks how much of
+the quota window has elapsed, so you can see how usage compares with an
+even pace. The tick appears on active windows with a known duration and reset.
+
+On the Rex host, Collie HQ reads Codex limits from the installed Codex app
+server on demand and caches successful reads for 45 seconds. Run
+`collie-hq setup-claude-usage` on the host to enable Claude Code’s usage
+status line. Collie shows the quota from the next normal Claude Code turn
+that reports one. The setup command preserves an existing status-line
+command and supplies the Collie recorder command for integrating it.
 
 On the VM, `scripts/collie-android-apk-preview.service` serves
 `~/.local/share/collie/android-releases` on `127.0.0.1:18766`.
@@ -181,11 +187,11 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.190 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.191 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`e21776021e20df0ebc0ce093b5bb3863fb6780c99c7c4ca47be4c855338a2e13`.
-To install manually, use Moshi Preview on port `18766` with path
-`/install-0.2.190.html`.
+`55a05cccbe686c6202a36b555bc04f2859661c238080956fa1f3943202636ae1`.
+To install manually, open the release page at `/install-0.2.191.html`
+on the host’s loopback release service, forwarded over SSH on port `18766`.
 
 The folded UI uses the left sidebar to switch between Command, Today, Review,
 and Epic. The sidebar also carries the current workspace’s navigation. The

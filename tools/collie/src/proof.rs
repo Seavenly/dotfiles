@@ -1553,7 +1553,8 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     loop {
         step(rt);
         let tree = rt.accessibility_json().to_string();
-        if ["Codex", "Claude", "41% used", "63% used", "Resets in"].iter().all(|item| tree.contains(item)) {
+        if ["Codex", "Claude", "41% used", "63% used", "Resets in", "Even usage pace: 20%"]
+            .iter().all(|item| tree.contains(item)) {
             break;
         }
         ensure!(Instant::now() < deadline, "Usage did not render both providers");
