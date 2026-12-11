@@ -1,5 +1,6 @@
 pub mod archive;
 pub mod task_cleanup;
+pub mod usage;
 pub mod wait_clock;
 
 use crate::backend::Target;

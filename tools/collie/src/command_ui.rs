@@ -2098,6 +2098,7 @@ pub(crate) fn workspace_dialog_open(s: &State) -> bool {
         || s.confirm_close.is_some()
         || s.task_cleanup.is_some()
         || s.archive_retention.is_some()
+        || s.usage.is_some()
         || pulls::link_editor::editing(s)
         || inspector::links::editing(s)
         || crate::review_ui::drafts::library_open(s)
@@ -2113,6 +2114,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         || crate::review_ui::drafts::open(s)
         || s.task_cleanup.is_some()
         || s.archive_retention.is_some()
+        || s.usage.is_some()
     {
         return false;
     }

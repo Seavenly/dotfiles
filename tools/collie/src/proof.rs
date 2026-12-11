@@ -438,6 +438,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     rt.set_srgb_blend(true);
     if demo {
         if folded_demo {
+            if std::env::var_os("COLLIE_USAGE_UI_PROOF").is_some() {
+                return prove_agent_usage(&mut rt, dir);
+            }
             return prove_folded_terminal(&mut rt, dir);
         }
         if std::env::var_os("COLLIE_RESPONSIVE_PROOF").is_some() {
@@ -1536,6 +1539,41 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
     println!("PASS status mark, attached drawer controls, slide entrances, and shared touch and pointer context actions");
     println!("PASS mobile Sessions matches desktop row density when folded and docked");
     println!("PASS Spaces and Agents disclosures align and collapse independently");
+    Ok(())
+}
+
+fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let worker = collie::hq::Worker::from_environment(|| {})?.context("Usage fixture needs HQ")?;
+    rt.update(move |s, _| s.hq_worker = Some(worker));
+    rt.set_viewport((412.0, 800.0), 1.0);
+    step(rt);
+    tap(rt, "mobile-details")?;
+    tap(rt, "show-agent-usage")?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        step(rt);
+        let tree = rt.accessibility_json().to_string();
+        if ["Codex", "Claude", "41% used", "63% used", "Resets in"].iter().all(|item| tree.contains(item)) {
+            break;
+        }
+        ensure!(Instant::now() < deadline, "Usage did not render both providers");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    screenshot(rt, &dir.join("folded-agent-usage.png"))?;
+    tap(rt, "usage-close")?;
+    visible_controls(rt, &["show-agent-usage"])?;
+    ensure!(rt.find("usage-dialog").is_none());
+    android_back(rt);
+    rt.set_viewport((1280.0, 800.0), 1.0);
+    step(rt);
+    rt.key(palette_chord());
+    step(rt);
+    rt.ime(rune::Ime::Commit("agent usage".into()));
+    step(rt);
+    tap(rt, "palette-command/agent-usage")?;
+    step(rt);
+    visible_controls(rt, &["usage-close"])?;
+    println!("PASS Agent usage opens from folded Details and the desktop command palette");
     Ok(())
 }
 

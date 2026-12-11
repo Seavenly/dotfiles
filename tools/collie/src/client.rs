@@ -24,6 +24,7 @@ mod terminal;
 mod theme;
 mod today_ui;
 mod ui;
+mod usage_ui;
 mod wait_clock_ui;
 mod wait_editor_ui;
 
@@ -95,6 +96,7 @@ pub struct State {
     native_terminal_open: Option<PendingNativeOpen>,
     task_cleanup: Option<task_cleanup_ui::Dialog>,
     archive_retention: Option<archive_retention_ui::Dialog>,
+    usage: Option<usage_ui::Dialog>,
     archive_undo: Option<notifications::ArchiveUndo>,
     close_focus: Option<CloseFocus>,
     wait_target: Option<Target>,
@@ -1594,6 +1596,7 @@ fn init() -> State {
         native_terminal_open: None,
         task_cleanup: None,
         archive_retention: None,
+        usage: None,
         archive_undo: None,
         close_focus: None,
         wait_target: None,
@@ -2097,6 +2100,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= notifications::poll_archive(s, tx);
     changed |= task_cleanup_ui::poll(s, tx);
     changed |= archive_retention_ui::poll(s, tx);
+    changed |= usage_ui::poll(s, tx);
     #[cfg(collie_webview)]
     {
         changed |= notifications::system::poll(s, tx);
@@ -2335,6 +2339,10 @@ fn client_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
     s.touch_scroll.stop_coasting();
     if event.key == rune::Key::Escape && s.popup_menu.is_some() {
         ui::resolve_popup_menu(s, None, tx);
+        return true;
+    }
+    if event.key == rune::Key::Escape && s.usage.is_some() {
+        usage_ui::close(s, tx);
         return true;
     }
     #[cfg(all(target_os = "android", feature = "android-client"))]

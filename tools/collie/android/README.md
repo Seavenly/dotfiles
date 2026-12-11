@@ -111,6 +111,13 @@ signing certificate as the installed app.
 The centered update dialog shows the download percentage, then verifies
 the APK and prepares Android’s installer.
 
+Open **Details → Usage** for the connected host’s Codex and Claude
+account limits. Desktop users can open **Agent usage** from the command
+palette. Each available window shows the percentage used and time to reset.
+Collie HQ reads the host’s `moshi-hook usage` command on demand and caches
+successful reads for 45 seconds. The command runs locally on the Rex host
+without Moshi sync. The view marks providers that return no account limits.
+
 On the VM, `scripts/collie-android-apk-preview.service` serves
 `~/.local/share/collie/android-releases` on `127.0.0.1:18766`.
 Publish future signed ARM64 builds to that directory with
@@ -174,11 +181,11 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.189 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.190 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`92554c04dda4250ff3b71808893df60cdbc8669a89dafe0dec6bd720dcffcf12`.
+`e21776021e20df0ebc0ce093b5bb3863fb6780c99c7c4ca47be4c855338a2e13`.
 To install manually, use Moshi Preview on port `18766` with path
-`/install-0.2.189.html`.
+`/install-0.2.190.html`.
 
 The folded UI uses the left sidebar to switch between Command, Today, Review,
 and Epic. The sidebar also carries the current workspace’s navigation. The

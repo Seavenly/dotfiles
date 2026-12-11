@@ -67,6 +67,7 @@ import hq_session_ref
 import hq_task_links
 import hq_titles
 import hq_turn_briefs
+import hq_usage
 
 REVIEW_DEPTHS = ("walkthrough", "quick", "detailed", "feedback")
 
@@ -2884,6 +2885,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(data)
         elif path == "/v1/archive" and self.authorized():
             self.send_archive(parse_qs(url.query, keep_blank_values=True))
+        elif path == "/v1/usage" and self.authorized():
+            self.send_json(self.server.usage.current())
         elif path == "/v1/review" and self.authorized():
             self.send_review_feed()
         elif path == "/v1/review/authoring-agents" and self.authorized():
@@ -3573,6 +3576,7 @@ def serve(root, port):
         server.diff_context = hq_diff_context.Sources()
         server.epic = hq_epic.Workspace(executable=executable, state=root)
         server.repos = hq_repos.Repositories()
+        server.usage = hq_usage.Reader(executable)
         server.background = hq_conversations.BackgroundInventory(
             lambda: read_claude_jobs(hq_conversations.config_dir("claude"))
         )

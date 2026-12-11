@@ -259,6 +259,14 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
         "search live archived resume",
         finder::toggle,
     )];
+    if s.hq_expected() {
+        commands.push(command(
+            "agent-usage",
+            "Agent usage",
+            "Codex Claude quota limit reset",
+            crate::usage_ui::open,
+        ));
+    }
     if s.hq_worker.is_some()
         && visit.archive.as_ref().is_some_and(|(id, archived_at)| {
             crate::notifications::undo_identity(s) == Some((id, *archived_at))

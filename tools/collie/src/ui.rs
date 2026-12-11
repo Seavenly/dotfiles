@@ -1206,7 +1206,8 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
         .children(terminal_close::dialog(s, content_bounds, touch_controls))
         .children(crate::connection_ui::dialog(s, content_bounds))
         .children(crate::task_cleanup_ui::view(s, content_bounds, touch_controls))
-        .children(crate::archive_retention_ui::view(s, content_bounds, touch_controls));
+        .children(crate::archive_retention_ui::view(s, content_bounds, touch_controls))
+        .children(crate::usage_ui::view(s, content_bounds, touch_controls));
     let view = view.children(popup_menu(s, appearance, touch_controls, content_bounds));
     #[cfg(collie_webview)]
     let view = view.children(crate::local_html::cover_watch(s));
@@ -1816,6 +1817,10 @@ fn touch_workspace(
             .items_center()
             .fill(color(theme::CHROME))
             .child(label(title).grow(1.0).min_w(0.0).truncate())
+            .children((drawer == Drawer::Details && s.hq_expected()).then(|| {
+                chrome_button("show-agent-usage", "Usage", false, crate::usage_ui::open)
+                    .h(close_size).min_w(close_size)
+            }))
             .children(connection_in_drawer.then(|| {
                 crate::connection_ui::status_button(s, true, true).size(44.0, 44.0)
             }))
