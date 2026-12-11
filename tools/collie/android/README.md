@@ -174,11 +174,11 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.187 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.188 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`84a89ec4cf0f7b46cad89d620f78be799e7379744d9bcf3f9370276d2dc60215`.
+`9d388aa6b8f2e27cce7f36a0c6faf96075128bd9a0e57fb132a0dad054be7dd1`.
 To install manually, use Moshi Preview on port `18766` with path
-`/install-0.2.187.html`.
+`/install-0.2.188.html`.
 
 Android and desktop use the same Rune views, application state, design system,
 and Rex and HQ workflows. The Android adapter handles SSH over NetBird, secure
