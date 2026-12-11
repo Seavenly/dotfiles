@@ -156,7 +156,20 @@ pub(super) fn open_in_collie(
         return;
     }
     let target = terminal.target().clone();
-    let report = link.report();
+    let report_id = if link.is_current_terminal_report() {
+        let Some(report) = crate::reports::published(s, &target) else {
+            crate::command_ui::navigation::set_feedback(
+                s, "This terminal has no published report.".into(), tx,
+            );
+            return;
+        };
+        Some(report.id.clone())
+    } else {
+        None
+    };
+    let report = report_id.as_deref()
+        .and_then(|id| collie::report_link::ReportLink::new(id, None))
+        .or_else(|| link.report());
     if terminal.preview() == Some(ReviewTerminal::Agent)
         && let Some(report) = report
     {

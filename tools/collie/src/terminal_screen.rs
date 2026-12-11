@@ -253,9 +253,11 @@ pub struct WebLink {
     pub authority: String,
 }
 
+const CURRENT_TERMINAL_REPORT_URL: &str = "http://collie.localhost/report";
+
 impl WebLink {
     fn parse(url: &str) -> Option<Self> {
-        if ReportLink::parse(url).is_some() {
+        if url == CURRENT_TERMINAL_REPORT_URL || ReportLink::parse(url).is_some() {
             return Some(Self {
                 url: url.to_owned(),
                 authority: "Task report".into(),
@@ -313,6 +315,11 @@ impl WebLink {
         self.report().map(|report| report.id)
     }
 
+    /// The report attached to the terminal displaying this link.
+    pub fn is_current_terminal_report(&self) -> bool {
+        self.url == CURRENT_TERMINAL_REPORT_URL
+    }
+
     /// The file a `file:` link names, decoded, as `/Users/me/a page.html`.
     pub fn file_path(&self) -> Option<std::path::PathBuf> {
         let path = percent_encoding::percent_decode_str(file_location(&self.url)?).decode_utf8();
@@ -322,13 +329,13 @@ impl WebLink {
     /// Whether the link can open outside Collie: a web page in the browser, a file in its
     /// default app. A task report stays private to Collie.
     pub fn opens_outside(&self) -> bool {
-        self.report_id().is_none()
+        self.report_id().is_none() && !self.is_current_terminal_report()
     }
 
     /// Whether a plain click opens the link inside Collie, as it does a task report or a
     /// file. A web link needs Command, so a plain click still starts a text selection.
     pub fn opens_on_click(&self) -> bool {
-        self.report_id().is_some() || self.is_file()
+        self.report_id().is_some() || self.is_current_terminal_report() || self.is_file()
     }
 
     /// Whether the link is a page on this machine: a task report, a file, or a page a
@@ -1104,6 +1111,25 @@ mod tests {
             "file:////double/slash.html",
         ] {
             assert!(WebLink::parse(url).is_none(), "{url}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn short_task_report_links_work_as_web_hyperlinks_and_visible_text() -> Result<()> {
+        let target = Target {
+            session: "session:test".into(),
+            block: "block:test".into(),
+        };
+        let url = CURRENT_TERMINAL_REPORT_URL;
+        let output = format!("\x1b]8;;{url}\x1b\\Icon study\x1b]8;;\x1b\\\r\n{url}");
+        let frame = TerminalScreen::from_vt(&target, 32, 3, output.as_bytes())?;
+        for row in 0..2 {
+            let link = frame.web_link_at(3, row).expect("report link under the pointer");
+            assert_eq!(link.url, url);
+            assert!(link.is_current_terminal_report() && link.is_local());
+            assert!(link.opens_on_click());
+            assert!(!link.opens_outside());
         }
         Ok(())
     }

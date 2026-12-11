@@ -136,6 +136,9 @@ Tap a public HTTP or HTTPS link in a terminal to open Android's browser.
 Loopback links and HQ-published reports open in Collie's Browser. The
 command palette offers **Open last terminal link** for the focused
 terminal. Use **Copy link address** for file paths on Rex.
+Link to `http://collie.localhost/report` in a terminal message to open the
+report attached to that terminal. To refer to a specific report across
+terminals, use its portable `collie://report/…` address.
 Publish an HTML overview through HQ to read it on the phone. A copied
 `collie://report/…` link can open the published report from another Android app.
 Review links in a report open the focused patch. Tap the current filename
@@ -188,10 +191,10 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.192 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.193 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`eeca8c3fd0f8b72e61ecb5a71850b83111919a9fe86c3f721b8d38f9c49cd4c2`.
-To install manually, open the release page at `/install-0.2.192.html`
+`91d10ffa03b638b2718953ed4f6bc2104d66d2b252baa2d1d69f3557705b3dcf`.
+To install manually, open the release page at `/install-0.2.193.html`
 on the host’s loopback release service, forwarded over SSH on port `18766`.
 
 The folded UI uses the left sidebar to switch between Command, Today, Review,
