@@ -1281,6 +1281,7 @@ fn open_reference(s: &mut State, tx: &mut Tx) -> bool {
     };
     s.review.query = TextEdit::new("");
     s.review.query_open = false;
+    crate::ui::Drawer::dismiss_sidebar(s);
     s.open_review_pr(key, tx);
     tx.focus_when_shown(super::detail_tools::BUTTON, true);
     true

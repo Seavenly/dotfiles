@@ -151,8 +151,6 @@ pub struct State {
     compact_submissions: Vec<terminal::composer::Submission>,
     compact_terminal_keys: ui::TerminalKeys,
     foreground_fit: Option<(u64, u64)>,
-    #[cfg(all(target_os = "android", collie_webview))]
-    android_draft: Option<crate::android_draft::Editor>,
     expanded_terminal_draft: Option<(bool, Target)>,
     compact_layout: bool,
     compact_review_pane: review_ui::CompactPane,
@@ -1653,8 +1651,6 @@ fn init() -> State {
         compact_submissions: Vec::new(),
         compact_terminal_keys: ui::TerminalKeys::Closed,
         foreground_fit: None,
-        #[cfg(all(target_os = "android", collie_webview))]
-        android_draft: None,
         expanded_terminal_draft: None,
         compact_layout: false,
         compact_review_pane: review_ui::CompactPane::Queue,
@@ -1691,8 +1687,6 @@ fn setup(s: &mut State, waker: Waker) {
         return;
     }
     s.clipboard_image.set_wake(waker.clone());
-    #[cfg(all(target_os = "android", collie_webview))]
-    crate::android_draft::setup(waker.clone());
     let syntax_waker = waker.clone();
     s.review.start_syntax(move || syntax_waker());
     #[cfg(collie_webview)]
@@ -2060,10 +2054,6 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     }
     changed |= s.fit_terminal(tx);
     changed |= terminal::search::poll(s);
-    #[cfg(all(target_os = "android", collie_webview))]
-    {
-        changed |= crate::android_draft::poll(s, tx);
-    }
     changed |= terminal::composer::poll(s, tx);
     changed |= poll_bundle_tunnel(s, tx);
     if let Some(update) = s.hq_worker.as_ref().and_then(hq::Worker::take_update) {

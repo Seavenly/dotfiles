@@ -1476,6 +1476,28 @@ fn triage_divider() -> El {
         })
 }
 
+pub(super) fn mobile_sidebar(s: &State) -> El {
+    let showing_terminal = s.compact_today_terminal;
+    let pane = |key, caption, reading| {
+        chrome_button(key, caption, !showing_terminal && s.today.reading_pane == reading,
+            move |s, tx| {
+                crate::ui::Drawer::dismiss_sidebar(s);
+                s.compact_today_terminal = false;
+                s.today.reading_pane = reading;
+                tx.focus_when_shown(reading.focus_key(&s.today), tx.by_keys());
+            },
+        ).w_full().h(44.0).press_on_return()
+    };
+    col().key("mobile-today-sidebar").w_full().padding(8.0).gap(4.0)
+        .child(pane("compact-today-brief", "Brief", ReadingPane::Brief))
+        .child(pane("compact-today-triage", "Triage", ReadingPane::Triage))
+        .child(chrome_button("compact-today-terminal", "Terminal", showing_terminal, |s, tx| {
+            crate::ui::Drawer::dismiss_sidebar(s);
+            s.compact_today_terminal = true;
+            tx.focus_when_shown("terminal", tx.by_keys());
+        }).w_full().h(44.0).press_on_return())
+}
+
 pub(super) fn view(
     s: &State,
     terminal: El,
@@ -1483,7 +1505,9 @@ pub(super) fn view(
     touch_controls: bool,
     short_landscape: bool,
     (width, height): (f32, f32),
+    mobile_navigation: bool,
 ) -> El {
+    let short_landscape = short_landscape && !mobile_navigation;
     let workspace = row()
         .key("today-workspace")
         .w_full()
@@ -1497,11 +1521,12 @@ pub(super) fn view(
             }
         });
     let gap = f32::from(pane_resize::DIVIDER_THICKNESS);
-    let sideways = touch_layout
+    let sideways = touch_layout && !mobile_navigation
         && !short_landscape
         && width >= 2.0 * LANDSCAPE_PANE_MIN_WIDTH + gap
         && height <= LANDSCAPE_MAX_HEIGHT;
-    let single_reading = touch_layout && !sideways && height < COMPACT_SPLIT_MIN_HEIGHT;
+    let single_reading = touch_layout && !sideways
+        && (mobile_navigation || height < COMPACT_SPLIT_MIN_HEIGHT);
     let rail_width = if short_landscape {
         width - crate::ui::COMPACT_PANE_NAV_WIDTH
     } else if touch_layout {
@@ -1550,6 +1575,10 @@ pub(super) fn view(
     .w(rail_width)
     .h_full()
     .min_h(0.0);
+    if mobile_navigation {
+        let pane = if s.compact_today_terminal { terminal } else { rail };
+        return workspace.child(pane.w_full().grow(1.0));
+    }
     if touch_layout {
         let showing_terminal = s.compact_today_terminal;
         let showing_brief = !showing_terminal

@@ -103,7 +103,6 @@ python3 .deps/rune/scripts/check_android_so.py --so "$SO" --clang "$CLANG" \
   --require-symbol Java_dev_collie_prototype_CollieActivity_detachCollieHost \
   --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieWebEvent \
   --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieWebCover \
-  --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieDraftEvent \
   --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieScrollRelease \
   --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieScrollSample \
   --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieAlertEvent \

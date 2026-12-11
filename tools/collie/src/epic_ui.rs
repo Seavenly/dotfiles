@@ -398,6 +398,7 @@ impl State {
     }
 
     fn choose_epic(&mut self, key: &str, tx: &mut Tx) {
+        crate::ui::Drawer::dismiss_sidebar(self);
         self.compact_epic_pane = CompactPane::Graph;
         self.epic.opening = None;
         self.epic.feedback = None;
@@ -1315,12 +1316,17 @@ pub(crate) enum CompactPane {
     Story,
 }
 
+pub(super) fn mobile_sidebar(s: &State) -> El {
+    index::view(s, Rc::new(Catalog::new(s).agent_badges(s)), false, false, true)
+}
+
 pub(super) fn view(
     s: &State,
     compact: bool,
     touch_layout: bool,
     touch_controls: bool,
     short_landscape: bool,
+    mobile_navigation: bool,
 ) -> El {
     let detail = s.epic.model().zip(selected_story(s));
     let story_width = if compact { 224 } else { 320 };
@@ -1340,7 +1346,7 @@ pub(super) fn view(
             .focus_selected(active == pane)
             .press_on_return()
         };
-        let mut keys = vec![INDEX_TAB, GRAPH_TAB];
+        let mut keys = if mobile_navigation { vec![GRAPH_TAB] } else { vec![INDEX_TAB, GRAPH_TAB] };
         keys.extend(detail.is_some().then_some(STORY_TAB));
         let control = crate::ui::compact_pane_tabs(
             "compact-epic-tabs",
@@ -1348,7 +1354,7 @@ pub(super) fn view(
             keys,
             short_landscape,
         )
-        .child(tab(INDEX_TAB, "Epics", CompactPane::Index))
+        .children((!mobile_navigation).then(|| tab(INDEX_TAB, "Epics", CompactPane::Index)))
         .child(tab(GRAPH_TAB, "Graph", CompactPane::Graph))
         .children(
             detail
@@ -1356,6 +1362,7 @@ pub(super) fn view(
                 .then(|| tab(STORY_TAB, "Story", CompactPane::Story)),
         );
         let content = match (active, detail) {
+            (CompactPane::Index, _) if mobile_navigation && s.compact_drawer == Some(crate::ui::Drawer::Sessions) => el(),
             (CompactPane::Index, _) => {
                 index::view(s, badges, false, !short_landscape, touch_controls).w_full()
             }

@@ -1565,6 +1565,45 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     visible_controls(rt, &["show-today", "show-review", "show-epic"])?;
     screenshot(rt, &dir.join("folded-command-sessions.png"))?;
     android_back(rt);
+    for (key, page) in [
+        ("show-today", "today"),
+        ("show-review", "review"),
+        ("show-epic", "epic"),
+        ("workspace-command", "command"),
+    ] {
+        ensure!(rt.find("workspace-tabs").is_none(), "Workspace tabs should stay in the drawer");
+        tap(rt, "mobile-sessions")?;
+        let contextual = if rt.state.today.open {
+            "mobile-today-sidebar"
+        } else if rt.state.review.open {
+            "review-queue"
+        } else if rt.state.epic.open {
+            "epic-index"
+        } else {
+            "block/block:demo"
+        };
+        visible_controls(rt, &["workspace-tabs", key, contextual])?;
+        screenshot(rt, &dir.join(format!("folded-drawer-before-{page}.png")))?;
+        tap(rt, key)?;
+        ensure!(
+            match page {
+                "today" => rt.state.today.open,
+                "review" => rt.state.review.open,
+                "epic" => rt.state.epic.open,
+                _ => !rt.state.today.open && !rt.state.review.open && !rt.state.epic.open,
+            },
+            "The Sessions drawer did not open {page}"
+        );
+        ensure!(rt.find("compact-drawer").is_none(), "Navigation should close the drawer");
+        visible_controls(rt, &["mobile-sessions"])?;
+        screenshot(rt, &dir.join(format!("folded-navigation-{page}.png")))?;
+        if page == "today" {
+            tap(rt, "mobile-sessions")?;
+            tap(rt, "compact-today-triage")?;
+            ensure!(rt.find("today-triage-pane").is_some() && rt.find("compact-drawer").is_none(),
+                "Triage should open from Today’s sidebar and close the drawer");
+        }
+    }
     tap(rt, "show-finder")?;
     ensure!(rt.find("finder-input").is_some(), "The title should open the task switcher");
     rt.key(Key::Escape.into());
@@ -1576,21 +1615,25 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_keyboard_inset(440.0);
     step(rt);
     let field = "compact-terminal-input-viewport";
-    let initial = rt.presented(field).context("Compact composer")?.0[3];
-    let draft = "The terminal should stay visible while this message wraps over several lines.\n\nThe second paragraph should still be easy to review, including its exact punctuation.";
+    let initial = rt.presented(field).context("Compact composer")?.0;
+    let compact_actions = rt.presented("compact-composer-actions").context("Composer actions")?.0;
+    ensure!(initial[2] >= 380.0 && compact_actions[1] >= initial[1] + initial[3] - 0.5,
+        "The folded composer should span the screen above its actions: {initial:?}, {compact_actions:?}");
+    let draft = "The terminal should stay visible while this message wraps over several lines.\n\nThe second paragraph should still be easy to review, including its exact punctuation.\n\nOne more paragraph confirms the field grows to its limit.";
     rt.ime(rune::Ime::Commit(draft.into()));
     screenshot(rt, &dir.join("folded-command-multiline.png"))?;
     let grown = rt.presented(field).context("Growing composer")?.0[3];
-    ensure!(grown >= initial + 10.0 && grown <= 88.5, "Composer should grow with its draft: {initial} to {grown}");
+    ensure!(grown >= initial[3] + 10.0 && grown <= 88.5, "Composer should grow with its draft: {initial:?} to {grown}");
     ensure!(active_composer_text(&rt.state) == draft && focused(rt, "compact-terminal-input"));
     rt.key(Key::Left.into());
     step(rt);
     let caret = active_composer_draft(&rt.state).context("Draft caret")?.focus;
     tap(rt, "expand-terminal-draft")?;
     screenshot(rt, &dir.join("folded-command-expanded.png"))?;
-    let expanded = rt.presented("expanded-terminal-scroll").context("Expanded draft")?.0;
-    ensure!(expanded[2] >= 380.0 && expanded[3] >= 220.0 && focused(rt, "expanded-terminal-input"),
-        "Expanded draft should fill the available width and keep focus: {expanded:?}");
+    let expanded = rt.presented(field).context("Expanded draft")?.0;
+    ensure!((expanded[2] - initial[2]).abs() < 0.5 && expanded[3] >= 200.0
+        && focused(rt, "compact-terminal-input") && rt.find("terminal-viewport").is_some(),
+        "The same field should expand above its controls without replacing the terminal: {expanded:?}");
     ensure!(active_composer_draft(&rt.state).is_some_and(|draft| draft.focus == caret));
     let text_before_enter = active_composer_text(&rt.state).len();
     rt.key(Key::Enter.into());
@@ -1599,10 +1642,12 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let edited = active_composer_text(&rt.state).to_owned();
     android_back(rt);
     ensure!(
-        rt.find("expanded-terminal-draft").is_none()
+        rt.find("collapse-terminal-draft").is_none()
             && focused(rt, "compact-terminal-input")
             && active_composer_text(&rt.state) == edited,
-        "Back should collapse the editor and keep the same unsent draft"
+        "Back should collapse the editor and keep the same unsent draft (expanded: {}, focus: {}, text: {})",
+        rt.find("collapse-terminal-draft").is_some(), focused(rt, "compact-terminal-input"),
+        active_composer_text(&rt.state) == edited,
     );
     rt.set_viewport((320.0, 720.0), 1.0);
     rt.set_keyboard_inset(540.0);
@@ -1610,8 +1655,8 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     visible_controls(rt, &["expand-terminal-draft", "compact-terminal-keys", "compact-terminal-send"])?;
     tap(rt, "expand-terminal-draft")?;
     screenshot(rt, &dir.join("folded-command-expanded-short.png"))?;
-    visible_controls(rt, &["collapse-terminal-draft", "expanded-terminal-send"])?;
-    let footer = rt.presented("expanded-terminal-actions").context("Draft actions")?.0;
+    visible_controls(rt, &["collapse-terminal-draft", "compact-terminal-send"])?;
+    let footer = rt.presented("compact-composer-actions").context("Draft actions")?.0;
     ensure!(footer[1] + footer[3] <= 180.5, "Send and Done should stay above the keyboard: {footer:?}");
     tap(rt, "collapse-terminal-draft")?;
     ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == edited);
@@ -3971,9 +4016,9 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
             );
             if rt.find("expand-terminal-draft").is_some() {
                 tap(rt, "expand-terminal-draft")?;
-                ensure!(active_composer_text(&rt.state) == draft && focused(rt, "expanded-terminal-input"));
-                tap(rt, "expanded-terminal-send")?;
-                ensure!(rt.find("expanded-terminal-draft").is_none());
+                ensure!(active_composer_text(&rt.state) == draft && focused(rt, "compact-terminal-input"));
+                tap(rt, "compact-terminal-send")?;
+                ensure!(rt.find("collapse-terminal-draft").is_none());
             } else {
                 tap(rt, "compact-terminal-send")?;
             }

@@ -20,7 +20,6 @@ class CollieActivity : RuneActivity() {
     private var activityStarted = false
     private lateinit var alerts: CollieAlerts
     private val updates by lazy { CollieUpdates(this) }
-    private val draftEditor by lazy { CollieDraftEditor(this, ::onCollieDraftEvent) }
     private val scrollGesture = CollieScrollGesture(::onCollieScrollRelease, ::onCollieScrollSample)
     private var systemBackCallback: Any? = null
 
@@ -117,12 +116,6 @@ class CollieActivity : RuneActivity() {
         super.onPause()
     }
 
-    fun dispatchCollieDraft(raw: String) {
-        // Opening a window can synchronously send focus changes back to Rune.
-        runeView.post { if (!isDestroyed && !isFinishing) draftEditor.dispatch(raw) }
-    }
-
-    private external fun onCollieDraftEvent(raw: String)
     private external fun onCollieScrollRelease(startX: Float, startY: Float,
         endX: Float, endY: Float, velocityY: Float)
     private external fun onCollieScrollSample(phase: Int, elapsedMs: Long, travelY: Float)
@@ -199,7 +192,6 @@ class CollieActivity : RuneActivity() {
             }
         }
         systemBackCallback = null
-        draftEditor.close()
         alerts.close()
         detachCollieHost()
         web?.clear()

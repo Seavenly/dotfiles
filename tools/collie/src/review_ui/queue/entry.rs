@@ -262,12 +262,16 @@ impl Entry {
             .help(description)
             .on_press_tx(crate::journal::press(
                 "review-queue-pr",
-                move |s: &mut State, _| {
+                move |s: &mut State, tx| {
                     s.review.query_open = false;
                     s.select_review(click_selection.clone());
+                    if crate::ui::Drawer::dismiss_sidebar(s) {
+                        tx.focus_when_shown("compact-review-detail", tx.by_keys());
+                    }
                 },
             ))
             .on_double_press_tx(move |s: &mut State, tx| {
+                crate::ui::Drawer::dismiss_sidebar(s);
                 s.select_review(double_click_selection.clone());
                 s.activate_review_row(tx);
             })
@@ -314,6 +318,7 @@ impl Entry {
                         return true;
                     }
                     s.select_review(selection.clone());
+                    crate::ui::Drawer::dismiss_sidebar(s);
                     return action(s, tx);
                 }
                 move_focus(s, event, tx, false)

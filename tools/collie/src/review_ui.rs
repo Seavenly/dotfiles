@@ -4374,12 +4374,17 @@ fn compact_agent_context(s: &State) -> Option<El> {
     )
 }
 
+pub(super) fn mobile_sidebar(s: &State, width: f32) -> El {
+    queue::view(s, width, true, false)
+}
+
 pub fn view(
     s: &State,
     (width, height): (f32, f32),
     touch_layout: bool,
     touch_controls: bool,
     short_landscape: bool,
+    mobile_navigation: bool,
 ) -> El {
     let mut layout = row()
         .key("review")
@@ -4426,7 +4431,7 @@ pub fn view(
             .focus_selected(active == pane)
             .press_on_return()
         };
-        let mut keys = vec!["compact-review-queue"];
+        let mut keys = if mobile_navigation { Vec::new() } else { vec!["compact-review-queue"] };
         keys.extend(selected.then_some("compact-review-detail"));
         keys.extend(has_agent.then_some("compact-review-agent"));
         let controls = crate::ui::compact_pane_tabs(
@@ -4435,7 +4440,7 @@ pub fn view(
             keys,
             vertical_tabs,
         )
-            .child(tab("compact-review-queue", "Queue", CompactPane::Queue))
+            .children((!mobile_navigation).then(|| tab("compact-review-queue", "Queue", CompactPane::Queue)))
             .children(
                 selected.then(|| tab("compact-review-detail", detail_caption, CompactPane::Detail)),
             )
@@ -4446,6 +4451,7 @@ pub fn view(
                     .flatten(),
             );
         let pane = match active {
+            CompactPane::Queue if mobile_navigation && s.compact_drawer == Some(crate::ui::Drawer::Sessions) => el(),
             CompactPane::Queue => queue::view(
                 s,
                 if vertical_tabs { width - crate::ui::COMPACT_PANE_NAV_WIDTH } else { width },
@@ -4463,7 +4469,7 @@ pub fn view(
                     agent::view(s, Some(agent::CompactLayout {
                         short_landscape,
                         tight: crate::ui::tight_terminal(short_landscape, height),
-                        phone_height: (cfg!(target_os = "android") && width >= 280.0)
+                        phone_height: (mobile_navigation || (cfg!(target_os = "android") && width >= 280.0))
                             .then_some(height),
                     }))
                     .w_full(),
@@ -4472,7 +4478,11 @@ pub fn view(
         };
         return layout
             .clip_rounded(0.0)
-            .child(crate::ui::compact_pane_layout(controls, pane, vertical_tabs));
+            .child(if mobile_navigation && !selected && !has_agent {
+                pane.w_full().grow(1.0)
+            } else {
+                crate::ui::compact_pane_layout(controls, pane, vertical_tabs)
+            });
     }
     if s.review.queue_visible() {
         layout = layout

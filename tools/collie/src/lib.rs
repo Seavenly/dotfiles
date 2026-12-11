@@ -15,8 +15,6 @@ extern crate self as collie;
 ))]
 mod android_credentials;
 #[cfg(all(target_os = "android", collie_webview))]
-mod android_draft;
-#[cfg(all(target_os = "android", collie_webview))]
 mod android_host;
 #[cfg(feature = "android-client")]
 #[allow(unsafe_code)]
