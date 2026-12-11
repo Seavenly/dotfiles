@@ -191,16 +191,19 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.193 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.194 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`91d10ffa03b638b2718953ed4f6bc2104d66d2b252baa2d1d69f3557705b3dcf`.
-To install manually, open the release page at `/install-0.2.193.html`
+`8b49a3cbae2ef4986d6f204384675c3fc8341dc80cf12f10a82ec8d92d26ebd8`.
+To install manually, open the release page at `/install-0.2.194.html`
 on the host’s loopback release service, forwarded over SSH on port `18766`.
 
 The folded UI uses the left sidebar to switch between Command, Today, Review,
 and Epic. The sidebar also carries the current workspace’s navigation. The
 terminal draft spans the composer with its actions below. Expanding keeps the
 editing field and selection in place while the terminal stays visible.
+Reports opened from folded Command use a single top row. Sessions and
+Details stay at its edges, and the page actions menu holds Find, Reload,
+and report tools.
 
 Android and desktop use the same Rune views, application state, design system,
 and Rex and HQ workflows. The Android adapter handles SSH over NetBird, secure

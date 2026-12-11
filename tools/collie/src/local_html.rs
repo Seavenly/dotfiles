@@ -47,6 +47,7 @@ pub(super) struct View {
     find: Option<find::Find>,
     outline: Option<outline::Outline>,
     toolbar_width: f32,
+    folded_toolbar: bool,
     tools_open: bool,
     outline_memory: Option<outline::Memory>,
     focus_request: Option<FocusRequest>,
@@ -331,7 +332,8 @@ fn native_cover(s: &State) -> Cover {
 
 impl View {
     fn compact_toolbar(&self) -> bool {
-        self.toolbar_width > 0.0 && self.toolbar_width < 360.0 && matches!(self.mode, Mode::Task(_))
+        self.folded_toolbar
+            || (self.toolbar_width > 0.0 && self.toolbar_width < 360.0 && matches!(self.mode, Mode::Task(_)))
     }
 
     fn find_in_actions(&self) -> bool {
@@ -1811,10 +1813,14 @@ fn size_toolbar_action(action: El, touch: bool) -> El {
 }
 
 pub(super) fn view(s: &State, touch: bool) -> El {
+    view_with_toolbar(s, touch, false)
+}
+
+pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
     let view = &s.html;
     let placement = view.placement;
-    let compact = touch && view.compact_toolbar();
-    let find_in_actions = touch && view.find_in_actions();
+    let compact = touch && (folded || view.compact_toolbar());
+    let find_in_actions = touch && (folded || view.find_in_actions());
     let tight_padding = compact && view.toolbar_width < 220.0;
     let showing_tools = compact && view.showing_tools();
     let action = |key, label, handler: fn(&mut State, &mut Tx)| {
@@ -1895,7 +1901,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
         .children(if loading {
             Some(label("Loading page…").key("browser-loading").role("status"))
         } else {
-            updated.map(label)
+            updated.filter(|_| !folded).map(label)
         });
     let mut controls = Vec::new();
     if matches!(view.mode, Mode::Local) {
@@ -1953,7 +1959,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
             reload_button.shortcut_hint(browser_chord("R")),
             can_reload(s),
         );
-        if compact && load_error {
+        if compact && !folded && load_error {
             retry = Some(reload_button);
         } else {
             controls.push(reload_button);
@@ -2042,6 +2048,18 @@ pub(super) fn view(s: &State, touch: bool) -> El {
         } else {
             "Escape".into()
         });
+    let more = || {
+        (!controls.is_empty() || copy.is_some()).then(|| {
+            action("browser-more", "⋯", |s, tx| {
+                keep_report_in_view(s);
+                s.html.tools_open = true;
+                tx.focus_when_shown("browser-close-more", tx.by_keys());
+            })
+            .label("Page actions")
+            .help("Show more page actions")
+            .size(44.0, 44.0)
+        })
+    };
     let (toolbar, menu) = if showing_tools {
         (
             row()
@@ -2067,6 +2085,14 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                     .children(controls),
             ),
         )
+    } else if folded {
+        (
+            row().h(44.0).gap(3.0).items_center()
+                .child(title)
+                .children(more())
+                .child(return_button),
+            None,
+        )
     } else if compact {
         (
             col().child(title).child(
@@ -2076,16 +2102,7 @@ pub(super) fn view(s: &State, touch: bool) -> El {
                     .gap(4.0)
                     .items_center()
                     .children(retry.or_else(|| if find_in_actions { None } else { find() }))
-                    .children((!controls.is_empty() || copy.is_some()).then(|| {
-                        action("browser-more", "⋯", |s, tx| {
-                            keep_report_in_view(s);
-                            s.html.tools_open = true;
-                            tx.focus_when_shown("browser-close-more", tx.by_keys());
-                        })
-                        .label("Page actions")
-                        .help("Show more page actions")
-                        .size(44.0, 44.0)
-                    }))
+                    .children(more())
                     .child(rune::el().grow(1.0))
                     .child(return_button),
             ),
@@ -2111,38 +2128,38 @@ pub(super) fn view(s: &State, touch: bool) -> El {
             None,
         )
     };
+    let toolbar = if folded {
+        use crate::ui::{Drawer, compact_drawer_button};
+        row().key("app-header").w_full().h(44.0).min_w(0.0)
+            .px(4.0).gap(3.0).items_center().fill(color(theme::CHROME))
+            .child(compact_drawer_button(s, Drawer::Sessions, "mobile-sessions", "Sessions", true))
+            .child(toolbar.key("browser-toolbar").grow(1.0).min_w(0.0))
+            .child(compact_drawer_button(s, Drawer::Details, "mobile-details", "Details", true))
+    } else {
+        toolbar.key("browser-toolbar").w_full().min_w(0.0).min_h(44.0)
+            .px(if compact { 5.0 } else { 10.0 })
+            .py(if tight_padding { 0.0 } else if touch { 2.0 } else { 5.0 })
+            .fill(color(theme::CHROME))
+    };
     col()
         .grow(1.0)
         .h_full()
         .min_h(0.0)
         .min_w(0.0)
         .on_layout_tx(move |s: &mut State, [_, _, width, _], tx| {
-            if !s.html.open() || s.html.placement != placement || s.html.toolbar_width == width {
+            if !s.html.open() || s.html.placement != placement
+                || (s.html.toolbar_width == width && s.html.folded_toolbar == folded) {
                 tx.live_only();
                 return;
             }
             s.html.toolbar_width = width;
+            s.html.folded_toolbar = folded;
             if !s.html.compact_toolbar() {
                 s.html.tools_open = false;
             }
         })
         .children(
-            (!touch || (view.find.is_none() && view.outline.is_none())).then(|| {
-                toolbar
-                    .key("browser-toolbar")
-                    .w_full()
-                    .min_w(0.0)
-                    .min_h(44.0)
-                    .px(if compact { 5.0 } else { 10.0 })
-                .py(if tight_padding {
-                    0.0
-                } else if touch {
-                    2.0
-                } else {
-                    5.0
-                })
-                    .fill(color(theme::CHROME))
-            }),
+            (!touch || (view.find.is_none() && view.outline.is_none())).then_some(toolbar),
         )
         .children(menu)
         .children(

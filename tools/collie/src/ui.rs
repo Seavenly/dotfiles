@@ -723,7 +723,7 @@ fn work_column(
 ) -> El {
     #[cfg(collie_webview)]
     if s.html.open() {
-        return crate::local_html::view(s, touch_controls);
+        return crate::local_html::view_with_toolbar(s, touch_controls, folded);
     }
     let tall_toolbar = tall_terminal_toolbar(s, short_landscape, touch_controls, height);
     let tight = tight_terminal(short_landscape, height);
@@ -1070,8 +1070,7 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
         && !s.today.open
         && !s.review.open
         && !s.epic.open
-        && s.snapshot.selected.is_some()
-        && terminal_is_showing(s);
+        && s.snapshot.selected.is_some();
     let content_bounds = [left, top, width, height];
     let feedback_anchor = if !s.epic.open
         && pane_tabs_replace_header(keyboard_open && height <= SHORT_WORKSPACE_HEIGHT, width)
@@ -2044,7 +2043,7 @@ fn compact_header_view(
     header.key("app-header").w_full().fill(color(theme::CHROME))
 }
 
-fn compact_drawer_button(
+pub(super) fn compact_drawer_button(
     s: &State,
     drawer: Drawer,
     key: &'static str,
