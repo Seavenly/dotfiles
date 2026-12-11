@@ -121,14 +121,6 @@ enum Opening {
 }
 
 impl State {
-    pub(super) fn epic_back_caption(&self) -> Option<&'static str> {
-        match self.epic.origin {
-            Origin::Command(_) => None,
-            Origin::Today => Some("Back to Today"),
-            Origin::Review(_) => Some("Back to Review"),
-        }
-    }
-
     pub(super) fn show_epic(&mut self, tx: &mut Tx) {
         self.open_epic(None, Opening::Workspace, tx);
     }

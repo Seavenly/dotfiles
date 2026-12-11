@@ -11,14 +11,10 @@ use crate::{
 };
 
 fn return_from_epic(rt: &mut Runtime<State>) -> Result<()> {
-    if rt.find("epic-back").is_some() {
-        crate::proof::return_on(rt, "epic-back")?;
-    } else {
-        rt.update(|_, tx| tx.focus(super::FOCUS, true));
-        step(rt);
-        rt.key(Key::Escape.into());
-        step(rt);
-    }
+    rt.update(|_, tx| tx.focus(super::FOCUS, true));
+    step(rt);
+    rt.key(Key::Escape.into());
+    step(rt);
     ensure!(!rt.state.epic.open, "Return should close Epic");
     Ok(())
 }

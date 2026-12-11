@@ -384,6 +384,16 @@ impl State {
     }
 
     fn fit_on_focus(&mut self, tx: &mut Tx) -> bool {
+        let terminal_hidden = self.epic.open
+            || self.review.open
+            || (self.today.open && self.compact_layout && !self.compact_today_terminal);
+        #[cfg(collie_webview)]
+        let terminal_hidden = terminal_hidden || self.html.open();
+        if terminal_hidden {
+            // Returning to the same terminal is a new visit, even at the same size.
+            self.foreground_fit = None;
+            return false;
+        }
         if self.window_focused != Some(true)
             || self.terminal_content_bounds.is_none()
             || !terminal::can_input(self)

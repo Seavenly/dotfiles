@@ -237,7 +237,9 @@ pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
             let needed_fit = shared_grid_needs_fit(s);
             s.terminal_content_bounds = Some(content);
             s.terminal_size = cells.fit_content(content.0, content.1);
-            if !s.fit_terminal(tx) && needed_fit == shared_grid_needs_fit(s) {
+            let focused_fit = cfg!(target_os = "android") && s.fit_on_focus(tx);
+            let resized = s.fit_terminal(tx);
+            if !focused_fit && !resized && needed_fit == shared_grid_needs_fit(s) {
                 tx.live_only();
             }
             reveal_cursor(s, tx);

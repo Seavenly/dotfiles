@@ -1604,11 +1604,7 @@ fn app(
         let header = if touch_layout {
             header
         } else {
-            header
-                .child(crate::epic_ui::panels_button(s))
-                .children(s.epic_back_caption().map(|caption| {
-                    chrome_button("epic-back", caption, false, State::hide_epic).press_on_return()
-                }))
+            header.child(crate::epic_ui::panels_button(s))
         };
         return workspace_page(
             s, Some(header),
@@ -1942,6 +1938,14 @@ fn header_status(s: &State, confirmation: Option<&str>) -> El {
         .children(crate::command_ui::navigation::header_feedback(s, confirmation))
 }
 
+pub(super) fn workspace_title(workspace: &str) -> El {
+    text(workspace)
+        .key("workspace-title")
+        .font(font(13.0, 600.0))
+        .color(color(theme::TEXT))
+        .truncate()
+}
+
 fn compact_header_view(
     s: &State,
     single_row: bool,
@@ -1989,18 +1993,7 @@ fn compact_header_view(
         } else {
             "Command"
         };
-        navigation = navigation.child(
-            text(workspace)
-                .font(font(13.0, 600.0))
-                .color(color(theme::TEXT))
-                .px(8.0),
-        );
-    }
-    if s.epic.open {
-        navigation = navigation.children(
-            s.epic_back_caption()
-                .map(|_| chrome_button("epic-back", "Back", false, State::hide_epic).h(44.0)),
-        );
+        navigation = navigation.child(workspace_title(workspace).px(8.0));
     }
     navigation = navigation
         .child(header_status(s, confirmation))

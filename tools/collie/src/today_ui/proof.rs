@@ -1719,7 +1719,7 @@ fn prove_review_return(rt: &mut Runtime<State>, dir: &Path, date: &str) -> Resul
         .clone();
     tap(rt, "show-epic")?;
     wait(rt, |s| s.epic.open).context("Open Epic from Review")?;
-    tap(rt, "epic-back")?;
+    rt.key(Key::Escape.into());
     wait(rt, |s| {
         s.review.open
             && s.review_agent_route()

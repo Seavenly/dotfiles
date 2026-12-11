@@ -1886,19 +1886,21 @@ pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
         },
     };
     let loading = issue.is_none() && matches!(view.status, Status::Loading | Status::Empty);
+    let page_heading = if folded && loading { "Loading page…" } else { &heading };
     let title = col()
         .min_w(if compact { 0.0 } else { 108.0 })
         .grow(1.0)
-        .gap(2.0)
+        .gap(if folded { 0.0 } else { 2.0 })
+        .children(folded.then(|| crate::ui::workspace_title("Command")))
         .child(
-            text(&heading)
+            text(page_heading)
                 .key("browser-page-title")
                 .font(font(14.0, 650.0))
                 .color(color(theme::TEXT))
                 .truncate()
                 .help_when_truncated(&heading),
         )
-        .children(if loading {
+        .children(if loading && !folded {
             Some(label("Loading page…").key("browser-loading").role("status"))
         } else {
             updated.filter(|_| !folded).map(label)

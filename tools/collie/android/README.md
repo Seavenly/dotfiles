@@ -191,19 +191,21 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.195 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.196 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`107df723964906c0a702a2e47cb689ed91bef9993568db3d574d19b0f8723c1b`.
-To install manually, open the release page at `/install-0.2.195.html`
+`84ea76a6a88ef37f0b9129bc9243c0f02183a9f245f682c05c514a4a842d05d5`.
+To install manually, open the release page at `/install-0.2.196.html`
 on the host’s loopback release service, forwarded over SSH on port `18766`.
 
 The folded UI uses the left sidebar to switch between Command, Today, Review,
 and Epic. The sidebar also carries the current workspace’s navigation. The
 terminal draft spans the composer with its actions below. Expanding keeps the
 editing field and selection in place while the terminal stays visible.
-Reports opened from folded Command use a single top row. Sessions and
-Details stay at its edges, and the page actions menu holds Find, Reload,
-and report tools.
+Folded Command shows its workspace name and task or report title in a
+single top bar. Sessions and Details stay at its edges, and the page
+actions menu holds Find, Reload, and report tools. Returning to Command
+from another workspace or the report viewer gives the focused terminal a
+new chance to fit the shared Rex grid.
 
 Android and desktop use the same Rune views, application state, design system,
 and Rex and HQ workflows. The Android adapter handles SSH over NetBird, secure

@@ -2070,7 +2070,11 @@ pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, context: El) -
         .gap(4.0)
         .justify_start()
         .clip_rounded(0.0)
-        .child(context)
+        .child(
+            col().grow(1.0).min_w(0.0)
+                .child(crate::ui::workspace_title("Command"))
+                .child(context.grow(0.0)),
+        )
         .child(text("▾").font(font(10.0, 550.0)).color(color(theme::MUTED)).a11y_hidden())
 }
 

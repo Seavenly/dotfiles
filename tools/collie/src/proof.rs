@@ -1582,7 +1582,7 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.update(|s, _| s.last_hq_read = Some(0));
     rt.set_viewport((412.0, 800.0), 1.0);
     screenshot(rt, &dir.join("folded-command.png"))?;
-    visible_controls(rt, &["mobile-sessions", "show-finder", "terminal-actions", "mobile-details"])?;
+    visible_controls(rt, &["mobile-sessions", "workspace-title", "show-finder", "terminal-actions", "mobile-details"])?;
     let header = rt.presented("app-header").context("Folded toolbar")?.0;
     let terminal = rt.presented("terminal-viewport").context("Folded terminal")?.0;
     ensure!(
@@ -1634,7 +1634,8 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "The Sessions drawer did not open {page}"
         );
         ensure!(rt.find("compact-drawer").is_none(), "Navigation should close the drawer");
-        visible_controls(rt, &["mobile-sessions"])?;
+        visible_controls(rt, &["mobile-sessions", "workspace-title"])?;
+        ensure!(rt.find("epic-back").is_none(), "Workspace headers use the same navigation controls");
         screenshot(rt, &dir.join(format!("folded-navigation-{page}.png")))?;
         if page == "today" {
             tap(rt, "mobile-sessions")?;
@@ -12679,6 +12680,27 @@ fn prove_shared_viewport(rt: &mut Runtime<State>) -> Result<()> {
     wait(rt, |s| !s.snapshot.terminal_owned_elsewhere && s.snapshot.frame.as_ref()
         .is_some_and(|frame| frame.columns == s.terminal_size.0))?;
     println!("PASS foreground fit expands the shared grid once and leaves background clients alone");
+    rt.update(|s, tx| {
+        s.last_hq_read = Some(0);
+        s.show_epic(tx);
+        assert!(s.epic.open);
+        assert!(!s.fit_on_focus(tx), "Epic should leave the shared terminal size alone");
+    });
+    runtime.block_on(other.take_size(&target, 40, 24))?;
+    wait(rt, |s| s.snapshot.terminal_owned_elsewhere && crate::terminal::shared_grid_needs_fit(s))?;
+    rt.update(|s, tx| {
+        assert!(!s.fit_on_focus(tx), "The hidden terminal must leave the shared size alone");
+        s.show_command(tx);
+    });
+    step(rt);
+    rt.update(|s, tx| {
+        assert!(s.fit_on_focus(tx), "Returning to Command must fit the same selection again");
+        assert!(!s.fit_on_focus(tx), "The returned visit must claim the size only once");
+    });
+    wait(rt, |s| !s.snapshot.terminal_owned_elsewhere && s.snapshot.frame.as_ref()
+        .is_some_and(|frame| frame.columns == s.terminal_size.0))?;
+    ensure!(rt.find("resize-terminal-fit").is_none());
+    println!("PASS returning from Epic refits the same Rex terminal");
     Ok(())
 }
 
