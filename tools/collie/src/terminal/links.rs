@@ -58,10 +58,29 @@ pub(crate) fn copy(s: &mut State, tx: &mut Tx) {
     }
 }
 
-#[cfg(collie_webview)]
+#[cfg(any(collie_webview, test))]
 pub(super) fn previews_on_phone(link: &WebLink) -> bool {
     // A server terminal's absolute file path doesn't identify a phone document.
-    !link.is_file()
+    link.is_local() && !link.is_file()
+}
+
+#[cfg(test)]
+#[test]
+fn phone_previews_reports_and_loopback_links() {
+    let link = |url: &str| WebLink {
+        url: url.into(),
+        authority: String::new(),
+    };
+    assert!(!previews_on_phone(&link(
+        "https://www.royalkennelclub.com/breed-standards/pastoral/collie-rough/"
+    )));
+    assert!(previews_on_phone(&link("http://127.0.0.1:8080/preview")));
+    assert!(previews_on_phone(&link(
+        "collie://report/0123456789abcdef0123456789abcdef0123456789abcdef/preview.html"
+    )));
+    assert!(!previews_on_phone(&link(
+        "file:///tmp/collie-icon-study.png"
+    )));
 }
 
 pub(crate) fn open(s: &mut State, tx: &mut Tx) {
@@ -72,23 +91,39 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
         navigation::set_feedback(s, REMOTE_FILE.into(), tx);
         return;
     }
+    open_default(s, &visit.terminal, &visit.link, tx);
+}
+
+pub(super) fn open_default(
+    s: &mut State,
+    terminal: &RoutedTerminal,
+    link: &WebLink,
+    tx: &mut Tx,
+) -> bool {
+    if !can_open_on_client(link) || !terminal.current(s) {
+        return false;
+    }
     #[cfg(collie_webview)]
     {
         let preview = if cfg!(target_os = "android") {
-            previews_on_phone(&visit.link)
+            previews_on_phone(link)
         } else {
-            visit.link.is_local()
+            link.is_local()
         };
-        if preview && context_menu::can_preview(s, &visit.terminal) {
-            context_menu::open_in_collie(s, &visit.terminal, &visit.link, tx);
-            return;
+        if preview && context_menu::can_preview(s, terminal) {
+            crate::journal::pressed(s, "terminal-link-inside", tx);
+            context_menu::open_in_collie(s, terminal, link, tx);
+            return true;
         }
     }
-    if visit.link.opens_outside()
-        && let Err(error) = open_outside(&visit.link, tx)
-    {
+    if !link.opens_outside() {
+        return false;
+    }
+    crate::journal::pressed(s, "terminal-link-browser", tx);
+    if let Err(error) = open_outside(link, tx) {
         navigation::set_feedback(s, error, tx);
     }
+    true
 }
 
 /// Open a link outside Collie: a web page in the system browser, and a file, which the

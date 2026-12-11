@@ -132,9 +132,10 @@ The publisher verifies the signed APK, updates the feed and preview pages,
 and removes superseded versioned builds. The preview home page always
 links to the current signed release.
 
-Tap an HTTP, HTTPS, or HQ-published report link in a terminal to open
-Collie's Browser. The command palette offers **Open last terminal link**
-for the focused terminal. Use **Copy link address** for file paths on Rex.
+Tap a public HTTP or HTTPS link in a terminal to open Android's browser.
+Loopback links and HQ-published reports open in Collie's Browser. The
+command palette offers **Open last terminal link** for the focused
+terminal. Use **Copy link address** for file paths on Rex.
 Publish an HTML overview through HQ to read it on the phone. A copied
 `collie://report/…` link can open the published report from another Android app.
 Review links in a report open the focused patch. Tap the current filename
@@ -187,10 +188,10 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.191 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.192 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`55a05cccbe686c6202a36b555bc04f2859661c238080956fa1f3943202636ae1`.
-To install manually, open the release page at `/install-0.2.191.html`
+`eeca8c3fd0f8b72e61ecb5a71850b83111919a9fe86c3f721b8d38f9c49cd4c2`.
+To install manually, open the release page at `/install-0.2.192.html`
 on the host’s loopback release service, forwarded over SSH on port `18766`.
 
 The folded UI uses the left sidebar to switch between Command, Today, Review,

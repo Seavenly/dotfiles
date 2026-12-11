@@ -115,7 +115,7 @@ pub(super) fn open_touch_link(
     first_row: usize,
     tx: &mut Tx,
 ) -> bool {
-    if !tx.touch_tap() || !context_menu::can_preview(s, terminal) {
+    if !tx.touch_tap() {
         return false;
     }
     let Some(point) = tx
@@ -130,12 +130,9 @@ pub(super) fn open_touch_link(
                 (point.x / cells.width) as u16,
                 (point.y / cells.height) as usize + first_row,
             )
-            .filter(|link| super::links::previews_on_phone(link))
             .map(std::borrow::Cow::into_owned)
     }) else {
         return false;
     };
-    crate::journal::pressed(s, "terminal-link-inside", tx);
-    context_menu::open_in_collie(s, terminal, &link, tx);
-    true
+    super::links::open_default(s, terminal, &link, tx)
 }
