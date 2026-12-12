@@ -191,16 +191,17 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.197 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.198 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`2801618129bcf005d38b1bbfa6f9fa870947f5fb59797d1d643bc75053faa5a2`.
-To install manually, open the release page at `/install-0.2.197.html`
+`5de2e075fe17b3efca1a27d0a0f62276b60d08dad78e70fc30e7da5fae59b05d`.
+To install manually, open the release page at `/install-0.2.198.html`
 on the host’s loopback release service, forwarded over SSH on port `18766`.
 
 The folded UI uses the left sidebar to switch between Command, Today, Review,
 and Epic. The sidebar also carries the current workspace’s navigation. The
-terminal draft and its actions share one bar. Expanding slides up a full-width
-draft sheet and preserves the cursor and selection. A short final visual line
+terminal draft and its icon actions share a row beneath a full-width handle.
+Expanding slides the draft sheet over the terminal and preserves the terminal
+grid size, cursor, and selection. A short final visual line
 can share the bottom row with the controls, and writing a longer line moves
 the scroll viewport above them without changing the draft.
 Folded Command shows its workspace name and task or report title in a

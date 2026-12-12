@@ -73,11 +73,12 @@ Keep the control the same width so typing leaves its position steady.
 During Rex recovery, preserve the selected agent and editable text, and
 enable delivery when the live terminal route returns. Keep Keys and Send
 reachable while browsing the shortcut strip above the folded keyboard.
-Let the folded composer grow up to four lines when there is room. Expand
-slides up the same draft at full width. Keys and Send sit at the trailing
-edge of the bottom row, with space beside them for a short last line.
-Keep wider lines and earlier edits above the controls. Back or the sheet
-handle returns the cursor and unsent text to the inline field.
+Give the folded composer one line and a full-width Expand draft handle.
+The handle slides the same draft over the terminal, leaving the terminal
+grid size steady. Keys and Send sit at the trailing edge of the bottom
+row, with space beside them for a short last line. Keep wider lines and
+earlier edits above the controls. Back or the sheet handle returns the
+cursor and unsent text to the inline field.
 
 Use at least 44 logical points for compact workspace tabs, drawer controls,
 patch and file-picker actions, and terminal keys. Keep the quiet colors and

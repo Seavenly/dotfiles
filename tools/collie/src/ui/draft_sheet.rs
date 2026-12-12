@@ -1,13 +1,13 @@
-use rune::{Curve, Easing, El, ScrollSpec, TextEdit, TextStyle, col, row};
+use rune::{Curve, Easing, El, ScrollSpec, TextEdit, TextStyle, col, el, row};
 
 use super::{color, font};
 use crate::{State, theme};
 
 const LINE_HEIGHT: f32 = 21.0;
 const ACTION_HEIGHT: f32 = 44.0;
-pub(super) const KEYS_WIDTH: f32 = 52.0;
-pub(super) const SEND_WIDTH: f32 = 58.0;
-const ACTION_WIDTH: f32 = KEYS_WIDTH + SEND_WIDTH + 4.0;
+const COMPACT_HEIGHT: f32 = 84.0;
+const HANDLE_HEIGHT: f32 = 32.0;
+const ACTION_WIDTH: f32 = 2.0 * ACTION_HEIGHT + 2.0;
 
 pub(super) fn draft_font() -> TextStyle {
     font(15.0, 450.0).lh(LINE_HEIGHT)
@@ -53,57 +53,64 @@ pub(super) fn view(
     s: &State,
     draft: &TextEdit,
     available_height: f32,
+    expanded: bool,
     field: El,
-    handle: Option<El>,
-    keys: El,
-    send: El,
+    handle: El,
+    actions: El,
 ) -> El {
-    // Leave room for Command's header and a line of terminal output above the sheet.
-    let height = (available_height - 65.0).clamp(104.0, 470.0);
-    let handle_height = if available_height < 220.0 { 34.0 } else { 44.0 };
-    let body_height = height - handle_height - 4.0;
-    let clearance = footer_clearance(draft, s.draft_sheet_width);
-    col()
+    let terminal_height = (available_height - 47.0).max(COMPACT_HEIGHT);
+    let fraction = if available_height < 460.0 { 0.93 } else { 0.85 };
+    let height = if expanded {
+        (terminal_height * fraction).max(240.0).min(terminal_height)
+    } else {
+        COMPACT_HEIGHT
+    };
+    let body_height = height - HANDLE_HEIGHT - 6.0;
+    let clearance = if expanded { footer_clearance(draft, s.draft_sheet_width) } else { 0.0 };
+    let viewport = col()
+        .key("compact-terminal-input-viewport")
+        .min_w(0.0)
+        .h(if expanded { body_height - clearance } else { body_height })
+        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_margin(4.0)
+        .clip_rounded(10.0)
+        .child(field);
+    let body = if expanded {
+        col().w_full()
+            .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
+                if (s.draft_sheet_width - width).abs() < 0.25 {
+                    tx.live_only();
+                } else {
+                    s.draft_sheet_width = width;
+                }
+            })
+            .child(viewport.w_full())
+            .child(actions.pin(None, None, Some(2.0), Some(1.0)))
+    } else {
+        row().w_full().items_center()
+            .child(viewport.w(0.0).grow(1.0))
+            .child(actions)
+    };
+    let sheet = col()
         .key("compact-composer")
-        .w_full()
+        .pin(Some(0.0), None, Some(0.0), Some(0.0))
         .h(height)
         .px(6.0)
-        .radius(12.0)
+        .corners(if expanded { [15.0, 15.0, 0.0, 0.0] } else { [0.0; 4] })
         .fill(color(theme::CHROME))
-        .children(handle.map(|handle| handle.w_full().h(handle_height)))
+        .shadow(if expanded { -5.0 } else { 0.0 }, if expanded { 16.0 } else { 0.0 }, rune::Color::BLACK.alpha(0.42))
+        .animated_changes()
+        .frame_motion(motion())
         .child(
-            col()
-                .key("draft-sheet-body")
-                .w_full()
-                .h(body_height)
-                .radius(8.0)
-                .fill(color(theme::FIELD))
-                .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
-                    if (s.draft_sheet_width - width).abs() < 0.25 {
-                        tx.live_only();
-                    } else {
-                        s.draft_sheet_width = width;
-                    }
-                })
-                .child(
-                    col()
-                        .key("compact-terminal-input-viewport")
-                        .w_full()
-                        .h((body_height - clearance).max(1.0))
-                        .scroll(ScrollSpec { stick_bottom: false })
-                        .scroll_margin(4.0)
-                        .clip_rounded(8.0)
-                        .instant_changes()
-                        .child(field),
-                )
-                .child(
-                    row()
-                        .key("compact-composer-actions")
-                        .pin(None, None, Some(3.0), Some(0.0))
-                        .gap(4.0)
-                        .h(ACTION_HEIGHT)
-                        .child(keys.w(KEYS_WIDTH).px(4.0))
-                        .child(send.w(SEND_WIDTH)),
-                ),
-        )
+            col().w_full().instant_changes()
+                .child(handle.w_full().h(HANDLE_HEIGHT))
+                .child(body.key("draft-sheet-body").h(body_height).radius(11.0).fill(color(theme::FIELD))),
+        );
+    el().key("draft-sheet-dock").w_full().h(COMPACT_HEIGHT).child(sheet)
+}
+
+pub(super) fn actions(keys: El, send: El) -> El {
+    row().key("compact-composer-actions").h(ACTION_HEIGHT).gap(2.0)
+        .child(keys.size(ACTION_HEIGHT, ACTION_HEIGHT).px(0.0))
+        .child(send.size(ACTION_HEIGHT, ACTION_HEIGHT).px(0.0))
 }

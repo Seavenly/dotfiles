@@ -1657,23 +1657,31 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let field = "compact-terminal-input-viewport";
     let initial = rt.presented(field).context("Compact composer")?.0;
     let compact_actions = rt.presented("compact-composer-actions").context("Composer actions")?.0;
+    let handle = rt.presented("expand-terminal-draft").context("Compact sheet handle")?.0;
     ensure!(initial[2] >= 200.0 && compact_actions[0] >= initial[0] + initial[2] - 0.5,
         "The folded composer should share one row with its actions: {initial:?}, {compact_actions:?}");
-    let draft = "The terminal should stay visible while this message wraps over several lines.\n\nThe second paragraph should still be easy to review, including its exact punctuation.\n\nOne more paragraph confirms the field grows to its limit.";
+    ensure!(handle[1] + handle[3] <= initial[1] + 1.0 && handle[2] >= 380.0,
+        "The grab handle should span the top of the compact sheet: {handle:?}");
+    let draft = "The terminal should stay visible while this message wraps over several lines.\n\nThe second paragraph should still be easy to review, including its exact punctuation.";
     rt.ime(rune::Ime::Commit(draft.into()));
     screenshot(rt, &dir.join("folded-command-multiline.png"))?;
-    let grown = rt.presented(field).context("Growing composer")?.0[3];
-    ensure!(grown >= initial[3] + 10.0 && grown <= 88.5, "Composer should grow with its draft: {initial:?} to {grown}");
+    let compact_height = rt.presented(field).context("Compact sheet with a multiline draft")?.0[3];
+    ensure!((compact_height - initial[3]).abs() < 0.5, "Long drafts should keep the compact sheet height");
     ensure!(active_composer_text(&rt.state) == draft && focused(rt, "compact-terminal-input"));
     rt.key(Key::Left.into());
     step(rt);
     let caret = active_composer_draft(&rt.state).context("Draft caret")?.focus;
+    let terminal_before_sheet = rt.presented("terminal-viewport").context("Terminal before expanding")?.0;
     tap(rt, "expand-terminal-draft")?;
+    for _ in 0..18 { step(rt); }
     screenshot(rt, &dir.join("folded-command-expanded.png"))?;
     let expanded = rt.presented(field).context("Expanded draft")?.0;
     ensure!(expanded[2] >= 380.0 && expanded[3] >= 200.0
         && focused(rt, "compact-terminal-input") && rt.find("terminal-viewport").is_some(),
         "The same field should expand above its controls without replacing the terminal: {expanded:?}");
+    let terminal_behind_sheet = rt.presented("terminal-viewport").context("Terminal behind sheet")?.0;
+    ensure!((terminal_behind_sheet[3] - terminal_before_sheet[3]).abs() < 0.5,
+        "The expanded sheet should overlay the terminal without resizing it");
     ensure!(active_composer_draft(&rt.state).is_some_and(|draft| draft.focus == caret));
     let text_before_enter = active_composer_text(&rt.state).len();
     rt.key(Key::Enter.into());
@@ -1694,6 +1702,7 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     visible_controls(rt, &["expand-terminal-draft", "compact-terminal-keys", "compact-terminal-send"])?;
     tap(rt, "expand-terminal-draft")?;
+    for _ in 0..18 { step(rt); }
     screenshot(rt, &dir.join("folded-command-expanded-short.png"))?;
     visible_controls(rt, &["collapse-terminal-draft", "compact-terminal-send"])?;
     let footer = rt.presented("compact-composer-actions").context("Draft actions")?.0;
@@ -1742,7 +1751,7 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "collapse-terminal-draft")?;
     ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == edited,
         "The handle should keep the same draft and focus after editing");
-    println!("PASS folded Command uses one bar, opens its switcher and drawers, and grows and expands the same draft");
+    println!("PASS folded Command uses one bar, opens its switcher and drawers, and expands the draft over the terminal");
     Ok(())
 }
 
