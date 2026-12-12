@@ -1657,8 +1657,8 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let field = "compact-terminal-input-viewport";
     let initial = rt.presented(field).context("Compact composer")?.0;
     let compact_actions = rt.presented("compact-composer-actions").context("Composer actions")?.0;
-    ensure!(initial[2] >= 380.0 && compact_actions[1] >= initial[1] + initial[3] - 0.5,
-        "The folded composer should span the screen above its actions: {initial:?}, {compact_actions:?}");
+    ensure!(initial[2] >= 200.0 && compact_actions[0] >= initial[0] + initial[2] - 0.5,
+        "The folded composer should share one row with its actions: {initial:?}, {compact_actions:?}");
     let draft = "The terminal should stay visible while this message wraps over several lines.\n\nThe second paragraph should still be easy to review, including its exact punctuation.\n\nOne more paragraph confirms the field grows to its limit.";
     rt.ime(rune::Ime::Commit(draft.into()));
     screenshot(rt, &dir.join("folded-command-multiline.png"))?;
@@ -1671,7 +1671,7 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "expand-terminal-draft")?;
     screenshot(rt, &dir.join("folded-command-expanded.png"))?;
     let expanded = rt.presented(field).context("Expanded draft")?.0;
-    ensure!((expanded[2] - initial[2]).abs() < 0.5 && expanded[3] >= 200.0
+    ensure!(expanded[2] >= 380.0 && expanded[3] >= 200.0
         && focused(rt, "compact-terminal-input") && rt.find("terminal-viewport").is_some(),
         "The same field should expand above its controls without replacing the terminal: {expanded:?}");
     ensure!(active_composer_draft(&rt.state).is_some_and(|draft| draft.focus == caret));
@@ -1697,9 +1697,51 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     screenshot(rt, &dir.join("folded-command-expanded-short.png"))?;
     visible_controls(rt, &["collapse-terminal-draft", "compact-terminal-send"])?;
     let footer = rt.presented("compact-composer-actions").context("Draft actions")?.0;
+    let set_draft = |rt: &mut Runtime<State>, last: &str| {
+        let text = format!("First line\nSecond line\nThird line\nFourth line\n{last}");
+        let expected = text.clone();
+        rt.update(move |s, _| {
+            let target = s.snapshot.selected.clone().unwrap();
+            let draft = s.compact_drafts.entry(target).or_default();
+            draft.replace_text(text);
+            draft.set_caret(draft.text.len());
+        });
+        for _ in 0..4 { step(rt); }
+        assert_eq!(active_composer_text(&rt.state), expected);
+    };
+    set_draft(rt, "Short line");
+    let short = rt.presented(field).context("Editor with a short last line")?.0;
+    ensure!(short[1] + short[3] > footer[1] + 11.0,
+        "A short last line should share the action row: {short:?}, {footer:?}");
+    let short_text = active_composer_text(&rt.state).to_owned();
+    rt.ime(rune::Ime::Commit("WWWWWWWWWWWW".into()));
+    for _ in 0..4 { step(rt); }
+    ensure!(active_composer_text(&rt.state) == format!("{short_text}WWWWWWWWWWWW"),
+        "IME should append to the existing draft: {:?}", active_composer_text(&rt.state));
+    let wide = rt.presented(field).context("Editor with a wide last line")?.0;
+    ensure!(wide[1] + wide[3] <= footer[1] + 1.0, "A wide last line should clear the actions: {wide:?}, {footer:?}");
+    rt.key(Key::Enter.into());
+    rt.ime(rune::Ime::Commit("Next line".into()));
+    for _ in 0..4 { step(rt); }
+    let again = rt.presented(field).context("Editor with the next short line")?.0;
+    ensure!((short[3] - again[3]).abs() < 1.0, "Space should return for the next short line");
+    ensure!(active_composer_text(&rt.state) == format!("{short_text}WWWWWWWWWWWW\nNext line"));
+    rt.update(|s, _| {
+        let target = s.snapshot.selected.as_ref().unwrap();
+        s.compact_drafts.get_mut(target).unwrap().set_caret(0);
+    });
+    step(rt);
+    let earlier = rt.presented(field).context("Editor with the caret in earlier text")?.0;
+    ensure!(earlier[1] + earlier[3] <= footer[1] + 1.0, "Earlier text should stay clear of the controls");
     ensure!(footer[1] + footer[3] <= 180.5, "Send and Done should stay above the keyboard: {footer:?}");
+    rt.update(|s, _| {
+        let target = s.snapshot.selected.as_ref().unwrap();
+        s.compact_drafts.get_mut(target).unwrap().replace_text(edited.clone());
+    });
+    step(rt);
     tap(rt, "collapse-terminal-draft")?;
-    ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == edited);
+    ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == edited,
+        "The handle should keep the same draft and focus after editing");
     println!("PASS folded Command uses one bar, opens its switcher and drawers, and grows and expands the same draft");
     Ok(())
 }

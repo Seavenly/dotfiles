@@ -12,6 +12,7 @@ use rune::{Align, Color, Cx, El, Key, KeyEvent, Mods, Side, Tx, col, el, row, te
 
 pub(crate) mod brand;
 pub(crate) mod question_details;
+mod draft_sheet;
 mod terminal_close;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2074,7 +2075,7 @@ fn terminal_draft_field(
 ) -> El {
     let input_target = target.clone();
     let changed_target = target.clone();
-    text_input(draft, font(15.0, 450.0))
+    text_input(draft, draft_sheet::draft_font())
         .key(key)
         .label(name)
         .placeholder(placeholder, color(theme::MUTED))
@@ -2178,6 +2179,7 @@ pub(crate) fn close_expanded_terminal_draft(s: &mut State, tx: &mut Tx) -> bool 
     if tx.focused() != Some("compact-terminal-input") {
         tx.focus_when_shown("compact-terminal-input", tx.by_keys());
     }
+    tx.animated();
     true
 }
 
@@ -2317,19 +2319,12 @@ pub(crate) fn compact_composer(
                 }
             },
         );
-        let field = if expanded {
+        if expanded {
             field.align_y(Align::Start)
         } else {
-            field
-        };
-        let viewport = composer_viewport(
-            field, input_key, grow.map(|height| (4, (height - 176.0).clamp(44.0, 88.0))),
-        );
-        if expanded {
-            let height = (phone_height.unwrap_or_default() - 132.0).clamp(64.0, 340.0);
-            viewport.h(height).max_h(height)
-        } else {
-            viewport
+            composer_viewport(
+                field, input_key, grow.map(|height| (4, (height - 176.0).clamp(44.0, 88.0))),
+            )
         }
     };
     let expand = (stacked && !keys_open).then(|| {
@@ -2342,11 +2337,11 @@ pub(crate) fn compact_composer(
             .line([13.5, 13.5], [9.0, 13.5], 1.2, rune::LineCap::Round, ink)
             .line([2.5, 2.5], [13.5, 13.5], 1.2, rune::LineCap::Round, ink);
         let (key, caption, label) = if expanded {
-            ("collapse-terminal-draft", "Done", "Collapse draft")
+            ("collapse-terminal-draft", "", "Collapse draft")
         } else {
             ("expand-terminal-draft", "", "Expand draft")
         };
-        chrome_button(key, caption, false, move |s, tx| {
+        let toggle = move |s: &mut State, tx: &mut Tx| {
             if expanded {
                 close_expanded_terminal_draft(s, tx);
             } else {
@@ -2354,6 +2349,17 @@ pub(crate) fn compact_composer(
                 if tx.focused() != Some(input_key) {
                     tx.focus_when_shown(input_key, false);
                 }
+                tx.animated();
+            }
+        };
+        let on_press = toggle.clone();
+        chrome_button(key, caption, false, on_press)
+        .claims_drag_axis(false)
+        .on_drag(move |s, drag, tx| {
+            if drag.phase == rune::Phase::Up && !drag.cancelled()
+                && (if expanded { drag.dy > 18.0 } else { drag.dy < -18.0 })
+            {
+                toggle(s, tx);
             }
         })
         .label(label)
@@ -2363,6 +2369,11 @@ pub(crate) fn compact_composer(
         .min_w(44.0)
         .h(44.0)
         .children((!expanded).then(|| rune::canvas(icon).size(16.0, 16.0).a11y_hidden()))
+        .children(expanded.then(|| {
+            row().gap(8.0).items_center()
+                .child(el().size(30.0, 3.0).radius(1.5).fill(ink).a11y_hidden())
+                .child(text(label).font(font(12.0, 500.0)).color(ink).a11y_hidden())
+        }))
     });
     let key_toggle = button("compact-terminal-keys", "Keys", move |s, tx| {
         if expanded {
@@ -2382,13 +2393,14 @@ pub(crate) fn compact_composer(
     } else {
         key_toggle
     };
-    let input = if stacked {
-        col().key("compact-composer").w_full().px(6.0).pt(4.0)
-            .child(row().w_full().items_end().child(entry))
-            .child(row().key("compact-composer-actions").w_full().h(44.0).gap(4.0).items_center()
-                .child(key_toggle)
-                .child(el().grow(1.0))
+    let input = if expanded {
+        draft_sheet::view(s, draft, phone_height.unwrap_or_default(), entry, expand, key_toggle, send)
+    } else if stacked {
+        row().key("compact-composer").w_full().min_h(50.0).px(6.0).py(3.0).gap(4.0).items_end()
+            .child(entry.w(0.0))
+            .child(row().key("compact-composer-actions").h(44.0).gap(4.0).items_center()
                 .children(expand)
+                .child(key_toggle.w(draft_sheet::KEYS_WIDTH).px(4.0))
                 .child(send))
     } else {
         terminal_composer_row("compact-composer").h(if tight { 46.0 } else { 50.0 })
@@ -2582,7 +2594,7 @@ pub(crate) fn compact_composer(
             ),
         keys => col().children(keys).child(input),
     };
-    col()
+    let deck = col()
         .key(format!(
             "compact-input-deck/{}/{}/{}",
             if review { "review" } else { "command" },
@@ -2592,7 +2604,12 @@ pub(crate) fn compact_composer(
         .w_full()
         .fill(color(theme::CHROME))
         .children((retry && !tight).then(|| terminal_retry_status(false)))
-        .child(deck.key("compact-composer-controls").w_full())
+        .child(deck.key("compact-composer-controls").w_full().instant_changes());
+    if stacked {
+        deck.animated_changes().frame_motion(draft_sheet::motion())
+    } else {
+        deck
+    }
 }
 
 pub fn demo() -> Snapshot {
