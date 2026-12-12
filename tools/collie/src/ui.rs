@@ -2296,11 +2296,16 @@ pub(crate) fn compact_composer(
         send
     };
     let send = if sheet {
-        let glyph = if sending { "…" } else if retry { "↻" } else if empty && !expanded { "↵" } else { "↑" };
         let name = if retry { "Retry unconfirmed send" } else if sending { "Sending to terminal" }
             else if empty && !expanded { "Enter in terminal" } else { "Send draft" };
+        let icon = if sending || retry {
+            text(if sending { "…" } else { "↻" })
+                .font(font(21.0, 650.0)).color(color(theme::CANVAS)).a11y_hidden()
+        } else {
+            draft_sheet::send_icon(empty && !expanded)
+        };
         send.label(name).radius(9.0).fill(color(theme::LINK)).hover(color(theme::LINK))
-            .child(text(glyph).font(font(21.0, 650.0)).color(color(theme::CANVAS)).a11y_hidden())
+            .child(icon)
     } else {
         send
     };
@@ -2376,11 +2381,7 @@ pub(crate) fn compact_composer(
         .press_on_return()
         .min_w(44.0)
         .h(44.0)
-        .child(
-            row().gap(8.0).items_center()
-                .child(el().size(34.0, 4.0).radius(2.0).fill(ink).a11y_hidden())
-                .child(text(label).font(font(12.0, 500.0)).color(ink).a11y_hidden()),
-        )
+        .child(el().size(34.0, 4.0).radius(2.0).fill(ink).a11y_hidden())
     });
     let key_toggle = button("compact-terminal-keys", if sheet { "" } else { "Keys" }, move |s, tx| {
         if expanded {

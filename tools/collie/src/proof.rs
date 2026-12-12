@@ -1660,8 +1660,8 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     let handle = rt.presented("expand-terminal-draft").context("Compact sheet handle")?.0;
     ensure!(initial[2] >= 200.0 && compact_actions[0] >= initial[0] + initial[2] - 0.5,
         "The folded composer should share one row with its actions: {initial:?}, {compact_actions:?}");
-    ensure!(handle[1] + handle[3] <= initial[1] + 1.0 && handle[2] >= 380.0,
-        "The grab handle should span the top of the compact sheet: {handle:?}");
+    ensure!(handle[1] + handle[3] <= initial[1] + 1.0 && handle[2] >= 380.0 && handle[3] <= 24.0,
+        "The slim grab handle should span the top of the compact sheet: {handle:?}");
     let draft = "The terminal should stay visible while this message wraps over several lines.\n\nThe second paragraph should still be easy to review, including its exact punctuation.";
     rt.ime(rune::Ime::Commit(draft.into()));
     screenshot(rt, &dir.join("folded-command-multiline.png"))?;
@@ -1676,6 +1676,11 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     for _ in 0..18 { step(rt); }
     screenshot(rt, &dir.join("folded-command-expanded.png"))?;
     let expanded = rt.presented(field).context("Expanded draft")?.0;
+    let send = rt.presented("compact-terminal-send").context("Send target")?.0;
+    let icon = rt.presented("draft-sheet-send-icon").context("Send arrow")?.0;
+    ensure!((send[0] + send[2] / 2.0 - icon[0] - icon[2] / 2.0).abs() < 0.5
+        && (send[1] + send[3] / 2.0 - icon[1] - icon[3] / 2.0).abs() < 0.5,
+        "The Send arrow should be centered: {send:?}, {icon:?}");
     ensure!(expanded[2] >= 380.0 && expanded[3] >= 200.0
         && focused(rt, "compact-terminal-input") && rt.find("terminal-viewport").is_some(),
         "The same field should expand above its controls without replacing the terminal: {expanded:?}");

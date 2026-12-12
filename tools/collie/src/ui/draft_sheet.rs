@@ -5,8 +5,8 @@ use crate::{State, theme};
 
 const LINE_HEIGHT: f32 = 21.0;
 const ACTION_HEIGHT: f32 = 44.0;
-const COMPACT_HEIGHT: f32 = 84.0;
-const HANDLE_HEIGHT: f32 = 32.0;
+const COMPACT_HEIGHT: f32 = 74.0;
+const HANDLE_HEIGHT: f32 = 22.0;
 const ACTION_WIDTH: f32 = 2.0 * ACTION_HEIGHT + 2.0;
 
 pub(super) fn draft_font() -> TextStyle {
@@ -113,4 +113,28 @@ pub(super) fn actions(keys: El, send: El) -> El {
     row().key("compact-composer-actions").h(ACTION_HEIGHT).gap(2.0)
         .child(keys.size(ACTION_HEIGHT, ACTION_HEIGHT).px(0.0))
         .child(send.size(ACTION_HEIGHT, ACTION_HEIGHT).px(0.0))
+}
+
+pub(super) fn send_icon(return_key: bool) -> El {
+    let ink = color(theme::CANVAS);
+    let stroke = rune::LineCap::Round;
+    let shape = if return_key {
+        rune::Shape::new()
+            .line([14.0, 4.0], [14.0, 10.0], 1.8, stroke, ink)
+            .line([14.0, 10.0], [4.0, 10.0], 1.8, stroke, ink)
+            .line([4.0, 10.0], [8.0, 6.0], 1.8, stroke, ink)
+            .line([4.0, 10.0], [8.0, 14.0], 1.8, stroke, ink)
+    } else {
+        rune::Shape::new()
+            .line([9.0, 3.5], [9.0, 14.5], 1.8, stroke, ink)
+            .line([4.5, 8.0], [9.0, 3.5], 1.8, stroke, ink)
+            .line([9.0, 3.5], [13.5, 8.0], 1.8, stroke, ink)
+    };
+    let size = 18.0;
+    let inset = (ACTION_HEIGHT - size) / 2.0;
+    rune::canvas(shape)
+        .key("draft-sheet-send-icon")
+        .pin(Some(inset), Some(inset), None, None)
+        .size(size, size)
+        .a11y_hidden()
 }
