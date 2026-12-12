@@ -88,7 +88,7 @@ async fn rex_feed(profile: SshProfile, identity: Identity, generation: u64, mana
                     Ok(sessions) => {
                         let completions = tracker.observe(&sessions, &managed.lock().unwrap());
                         if generation == GENERATION.load(Ordering::Relaxed) && ENABLED.load(Ordering::Relaxed) {
-                            for (id, title) in completions {
+                            if let Some((id, title)) = completions.into_iter().last() {
                                 deliver(json!({ "op": "post", "id": id, "title": title,
                                     "generation": generation }));
                             }
@@ -331,7 +331,9 @@ pub(crate) fn attention_feed(
                     deliver(json!({ "op": "post", "id": event.id, "title": title,
                         "generation": generation }));
                 }
-                for (agent, id) in completed {
+                if let Some((agent, id)) = completed.into_iter()
+                    .max_by_key(|(agent, _)| agent.phase_changed_at.unwrap_or(now))
+                {
                     let task: String = agent.title.chars().take(90).collect();
                     deliver(json!({ "op": "post", "id": id,
                         "title": format!("{} finished · {task}", agent.provider.name()),

@@ -18,6 +18,7 @@ internal object CollieNotificationDelivery {
     internal val idPattern = Regex("(?:[0-9a-fA-F]{32}|done-[0-9a-fA-F]{32}-[0-9]{1,20}|rex-done-[0-9a-fA-F-]{36}-[0-9a-fA-F]{16})")
     private val handler = Handler(Looper.getMainLooper())
     private val state = CollieAlertDeliveryState()
+    private var cleanedLegacyCompletions = false
 
     fun attach(owner: Any) = state.attach(owner)
     fun resume(owner: Any) = state.resume(owner)
@@ -27,6 +28,14 @@ internal object CollieNotificationDelivery {
     fun configure(context: Context, nextGeneration: Long, nextScope: String, enabled: Boolean): Boolean {
         val clearOld = state.configure(nextGeneration, nextScope, enabled) ?: return false
         if (clearOld) clear(context)
+        if (!cleanedLegacyCompletions) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.activeNotifications.filter {
+                it.notification.channelId == COMPLETIONS &&
+                    it.tag != CollieAlertDeliveryState.LATEST_COMPLETION
+            }.forEach { manager.cancel(it.tag, it.id) }
+            cleanedLegacyCompletions = true
+        }
         return true
     }
 
@@ -49,10 +58,10 @@ internal object CollieNotificationDelivery {
             val id = command.optString("id")
             if (!state.isCurrent(command.optLong("generation")) || !idPattern.matches(id)) return@post
             val manager = app.getSystemService(NotificationManager::class.java)
-            val completion = id.startsWith("done-") || id.startsWith("rex-done-")
+            val completion = CollieAlertDeliveryState.isCompletion(id)
             val channel = if (completion) COMPLETIONS else CHANNEL
             if (operation == "remove") {
-                manager.cancel(id, 1)
+                state.removeTag(id)?.let { manager.cancel(it, 1) }
             } else if (state.canPost(CollieAlertService.running, completion) && permission(manager)) {
                 val intent = Intent(app, CollieActivity::class.java)
                     .setData(Uri.parse("collie-alert://attention/$id"))
@@ -63,14 +72,22 @@ internal object CollieNotificationDelivery {
                     if (completion) NotificationChannel(COMPLETIONS, "Agent completions", NotificationManager.IMPORTANCE_HIGH)
                     else NotificationChannel(CHANNEL, "Agent activity", NotificationManager.IMPORTANCE_DEFAULT)
                 )
-                manager.notify(id, 1, Notification.Builder(app, channel)
+                val fullTitle = command.getString("title")
+                val title = if (completion) fullTitle.substringBefore(" · ") else fullTitle
+                val task = if (completion) fullTitle.substringAfter(" · ", "") else ""
+                val notification = Notification.Builder(app, channel)
                     .setSmallIcon(smallIcon(app))
                     .setOnlyAlertOnce(true)
-                    .setContentTitle(command.getString("title"))
+                    .setContentTitle(title)
                     .setContentIntent(pending)
                     .setAutoCancel(true)
                     .setVisibility(Notification.VISIBILITY_PRIVATE)
-                    .build())
+                if (task.isNotEmpty()) {
+                    notification.setContentText(task)
+                        .setStyle(Notification.BigTextStyle().bigText(task))
+                }
+                manager.notify(CollieAlertDeliveryState.notificationTag(id), 1, notification.build())
+                state.posted(id)
             }
         }
         return true

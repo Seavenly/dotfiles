@@ -13,6 +13,7 @@ use rune::{Align, Color, Cx, El, Key, KeyEvent, Mods, Side, Tx, col, el, row, te
 pub(crate) mod brand;
 pub(crate) mod question_details;
 mod draft_sheet;
+pub(crate) mod sheet_keys;
 mod terminal_close;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1103,7 +1104,8 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
                 || crate::review_ui::agent_picker_back(s, event, tx)
                 || crate::review_ui::questions_back(s, event, tx)
                 || (crate::system_back::is_back(event) && tx.focus_within("compact-composer")
-                    && close_expanded_terminal_draft(s, tx))
+                    && ((tx.focus_within("draft-sheet-dock") && sheet_keys::back(s, tx))
+                        || close_expanded_terminal_draft(s, tx)))
                 || crate::command_ui::leader::preview(s, event, tx)
         })
         .on_layout_tx(crate::command_ui::pane_sizes::layout)
@@ -2215,8 +2217,8 @@ pub(crate) fn compact_composer(
         navigation::command_handoff_pending(s)
     };
     let keys_open = s.compact_terminal_keys != TerminalKeys::Closed;
-    let stacked = phone_height.is_some() && !(inline_keys && keys_open) && !ready;
-    let expanded = stacked
+    let sheet = phone_height.is_some() && !ready;
+    let expanded = sheet
         && s.expanded_terminal_draft
             .as_ref()
             .is_some_and(|(draft_review, draft_target)| *draft_review == review && draft_target == target);
@@ -2269,7 +2271,6 @@ pub(crate) fn compact_composer(
     } else {
         "Send"
     };
-    let sheet = stacked && !keys_open;
     let send = button("compact-terminal-send", if sheet { "" } else { send_title }, submit.clone())
         // Let Rune finish an active composition on focus loss before submitting.
         .preserve_focus_on_press(ready || !draft.is_composing())
@@ -2384,8 +2385,9 @@ pub(crate) fn compact_composer(
         .child(el().size(34.0, 4.0).radius(2.0).fill(ink).a11y_hidden())
     });
     let key_toggle = button("compact-terminal-keys", if sheet { "" } else { "Keys" }, move |s, tx| {
-        if expanded {
-            close_expanded_terminal_draft(s, tx);
+        s.sheet_key_edit = sheet_keys::Editing::Off;
+        if sheet {
+            tx.animated();
         }
         s.compact_terminal_keys = match s.compact_terminal_keys {
             TerminalKeys::Closed => TerminalKeys::Basic,
@@ -2406,7 +2408,8 @@ pub(crate) fn compact_composer(
             .fill(rune::Color::TRANSPARENT)
             .child(text("⌨").font(font(17.0, 500.0)).color(color(theme::LINK)).a11y_hidden());
         draft_sheet::view(s, draft, phone_height.unwrap_or_default(), expanded, entry, handle,
-            draft_sheet::actions(keys, send))
+            draft_sheet::actions(keys, send),
+            keys_open.then(|| sheet_keys::bar(s, review)))
     } else {
         terminal_composer_row("compact-composer").h(if tight { 46.0 } else { 50.0 })
             .px(if tight { 4.0 } else { 6.0 })
@@ -2415,7 +2418,7 @@ pub(crate) fn compact_composer(
             .child(key_toggle)
             .child(send)
     };
-    let keys = keys_open.then(|| {
+    let keys = (keys_open && !sheet).then(|| {
         let plain = Mods::default();
         let shifted = Mods {
             shift: true,

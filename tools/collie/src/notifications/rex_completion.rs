@@ -88,13 +88,18 @@ impl Tracker {
                     } else {
                         format!("{provider} finished · {task}")
                     };
-                    completions.push((format!("rex-done-{id}-{}", &fingerprint[..16]), title));
+                    completions.push((
+                        status.updated_at.as_deref(),
+                        format!("rex-done-{id}-{}", &fingerprint[..16]),
+                        title,
+                    ));
                 }
                 current.insert(key, (status.state.clone(), status.updated_at.clone()));
             }
         }
         self.previous = current;
-        completions
+        completions.sort_by_key(|(updated_at, _, _)| *updated_at);
+        completions.into_iter().map(|(_, id, title)| (id, title)).collect()
     }
 }
 

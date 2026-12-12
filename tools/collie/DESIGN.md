@@ -73,6 +73,9 @@ Keep the control the same width so typing leaves its position steady.
 During Rex recovery, preserve the selected agent and editable text, and
 enable delivery when the live terminal route returns. Keep Keys and Send
 reachable while browsing the shortcut strip above the folded keyboard.
+The folded sheet keeps terminal shortcuts in one horizontally scrollable
+row. Put Reorder keys at its end and show movement controls directly above
+the row while editing.
 Give the folded composer one line and a full-width Expand draft handle.
 The handle slides the same draft over the terminal, leaving the terminal
 grid size steady. Keys and Send sit at the trailing edge of the bottom

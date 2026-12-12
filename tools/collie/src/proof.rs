@@ -1756,6 +1756,31 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "collapse-terminal-draft")?;
     ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == edited,
         "The handle should keep the same draft and focus after editing");
+    rt.set_viewport((412.0, 800.0), 1.0);
+    rt.set_keyboard_inset(440.0);
+    step(rt);
+    tap(rt, "expand-terminal-draft")?;
+    for _ in 0..18 { step(rt); }
+    tap(rt, "compact-terminal-keys")?;
+    for _ in 0..18 { step(rt); }
+    visible_controls(rt, &["collapse-terminal-draft", "compact-special-key/escape", "compact-keys-scroll"])?;
+    ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == edited,
+        "Opening keys should keep the expanded draft and its focus");
+    rt.update(|_, tx| {
+        tx.scroll_to_x("compact-keys-scroll", 1800.0);
+        tx.instant();
+    });
+    step(rt);
+    tap(rt, "reorder-sheet-keys")?;
+    tap(rt, "compact-special-key/z")?;
+    tap(rt, "sheet-key-first")?;
+    ensure!(rt.state.command.sheet_key_order().first().map(String::as_str) == Some("z"));
+    for _ in 0..18 { step(rt); }
+    screenshot(rt, &dir.join("folded-command-sheet-keys-reorder.png"))?;
+    tap(rt, "sheet-key-done")?;
+    visible_controls(rt, &["compact-special-key/z"])?;
+    ensure!(active_composer_text(&rt.state) == edited, "Reordering must leave the draft intact");
+    println!("PASS native Sheet Keys scroll, reorder, and keep the expanded draft");
     println!("PASS folded Command uses one bar, opens its switcher and drawers, and expands the draft over the terminal");
     Ok(())
 }

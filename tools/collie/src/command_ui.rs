@@ -122,6 +122,14 @@ pub(crate) fn recorder_failure(s: &State) -> Option<rune::El> {
 }
 
 impl CommandView {
+    pub(crate) fn sheet_key_order(&self) -> &[String] {
+        &self.preferences.sheet_key_order
+    }
+
+    pub(crate) fn save_sheet_key_order(s: &mut State, order: Vec<String>) {
+        Self::change(s, move |prefs| prefs.sheet_key_order.clone_from(&order));
+    }
+
     #[cfg(collie_webview)]
     pub(crate) fn terminal_prefix_enabled(&self) -> bool {
         self.preferences.terminal_leader

@@ -57,20 +57,22 @@ pub(super) fn view(
     field: El,
     handle: El,
     actions: El,
+    key_bar: Option<(El, f32)>,
 ) -> El {
     let terminal_height = (available_height - 47.0).max(COMPACT_HEIGHT);
     let fraction = if available_height < 460.0 { 0.93 } else { 0.85 };
+    let bar_height = key_bar.as_ref().map_or(0.0, |(_, height)| *height);
     let height = if expanded {
         (terminal_height * fraction).max(240.0).min(terminal_height)
     } else {
-        COMPACT_HEIGHT
+        (COMPACT_HEIGHT + bar_height).min(terminal_height)
     };
-    let body_height = height - HANDLE_HEIGHT - 6.0;
+    let body_height = (height - HANDLE_HEIGHT - bar_height - 6.0).max(1.0);
     let clearance = if expanded { footer_clearance(draft, s.draft_sheet_width) } else { 0.0 };
     let viewport = col()
         .key("compact-terminal-input-viewport")
         .min_w(0.0)
-        .h(if expanded { body_height - clearance } else { body_height })
+        .h((body_height - clearance).max(1.0))
         .scroll(ScrollSpec { stick_bottom: false })
         .scroll_margin(4.0)
         .clip_rounded(10.0)
@@ -104,6 +106,7 @@ pub(super) fn view(
         .child(
             col().w_full().instant_changes()
                 .child(handle.w_full().h(HANDLE_HEIGHT))
+                .children(key_bar.map(|(bar, _)| bar))
                 .child(body.key("draft-sheet-body").h(body_height).radius(11.0).fill(color(theme::FIELD))),
         );
     el().key("draft-sheet-dock").w_full().h(COMPACT_HEIGHT).child(sheet)

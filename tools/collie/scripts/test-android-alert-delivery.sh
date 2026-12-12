@@ -37,6 +37,14 @@ fun main() {
     state.detach(activity)
     check(!state.canPost(serviceRunning = true))
     check(state.configure(2, "first", true) == false) // Recreation keeps delivered alerts.
+    val firstTurn = "done-first-1"
+    val secondTurn = "rex-done-second"
+    check(CollieAlertDeliveryState.notificationTag(firstTurn) == CollieAlertDeliveryState.notificationTag(secondTurn))
+    check(CollieAlertDeliveryState.notificationTag("attention") == "attention")
+    state.posted(firstTurn)
+    state.posted(secondTurn)
+    check(state.removeTag(firstTurn) == null)
+    check(state.removeTag(secondTurn) == CollieAlertDeliveryState.LATEST_COMPLETION)
     state.pause(replacement)
     check(state.configure(3, "second", true) == true) // A new endpoint clears old alerts.
     check(state.configure(2, "first", true) == null)
@@ -46,7 +54,7 @@ fun main() {
     check(state.setEnabled(false))
     state.detach(replacement)
     check(!state.canPost(serviceRunning = true))
-    println("PASS queued Android alerts survive Activity teardown and respect endpoint, foreground, and disable state")
+    println("PASS queued Android alerts, latest completion replacement, and stale removal handling")
 }
 KOTLIN
 kotlinc android/CollieAlertDeliveryState.kt "$stage/AlertDeliveryTest.kt" -include-runtime -d "$stage/test.jar"

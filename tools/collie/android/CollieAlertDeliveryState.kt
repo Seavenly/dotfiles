@@ -7,6 +7,24 @@ internal class CollieAlertDeliveryState {
     private var generation = 0L
     private var scope: String? = null
     private var enabled = false
+    private var latestCompletion: String? = null
+
+    companion object {
+        const val LATEST_COMPLETION = "latest-completion"
+        fun isCompletion(id: String) = id.startsWith("done-") || id.startsWith("rex-done-")
+        fun notificationTag(id: String) = if (isCompletion(id)) LATEST_COMPLETION else id
+    }
+
+    fun posted(id: String) {
+        if (isCompletion(id)) latestCompletion = id
+    }
+
+    fun removeTag(id: String): String? {
+        if (!isCompletion(id)) return id
+        if (latestCompletion != id) return null
+        latestCompletion = null
+        return LATEST_COMPLETION
+    }
 
     fun attach(owner: Any) {
         activity = owner
@@ -31,12 +49,14 @@ internal class CollieAlertDeliveryState {
         val scopeChanged = scope != null && scope != nextScope
         generation = nextGeneration
         scope = nextScope
+        if (scopeChanged) latestCompletion = null
         return setEnabled(enabled) || scopeChanged
     }
 
     fun setEnabled(value: Boolean): Boolean {
         val clear = enabled && !value
         enabled = value
+        if (clear) latestCompletion = null
         return clear
     }
 

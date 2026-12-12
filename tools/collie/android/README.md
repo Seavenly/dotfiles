@@ -176,7 +176,9 @@ for Claude and Codex completions, agent requests, and ready waits. Completions
 have their own Android notification channel and can appear while Collie is open.
 Collie uses HQ turn hooks when available and falls back to Rex’s agent status
 for sessions started outside HQ. Tap a completion alert to open the agent’s
-terminal. Tap requests or waits to open their task in Activity.
+terminal. The latest completion replaces the previous card and shows its
+session name beneath the agent name. Updates to a visible completion card
+are quiet. Tap requests or waits to open their task in Activity.
 With system notifications allowed, Collie keeps listening after you leave the
 app, even if Android destroys the Activity while Collie stays in Recents. The
 background service shows a quiet ongoing notification while it listens. Both
@@ -191,10 +193,10 @@ Meeting recording and transcription use the optional macOS recorder.
 
 ## Verification
 
-The signed 0.2.199 ARM64 APK uses package ID `dev.collie.prototype` and the
+The signed 0.2.200 ARM64 APK uses package ID `dev.collie.prototype` and the
 existing Android signing certificate. Its SHA-256 is
-`f4491bd48b254cfd8030a373738e49926a1f37daa453c6b3db7c332c9c7af438`.
-To install manually, open the release page at `/install-0.2.199.html`
+`dd98bad5a579cd7ab89ee7c712260449ee63a285b7d38f513c6ef3645daf5110`.
+To install manually, open the release page at `/install-0.2.200.html`
 on the host’s loopback release service, forwarded over SSH on port `18766`.
 
 The folded UI uses the left sidebar to switch between Command, Today, Review,
@@ -204,6 +206,9 @@ Expanding slides the draft sheet over the terminal and preserves the terminal
 grid size, cursor, and selection. A short final visual line
 can share the bottom row with the controls, and writing a longer line moves
 the scroll viewport above them without changing the draft.
+Keys opens a horizontally scrollable row above the draft. At the end of
+the row, **Reorder keys** opens movement controls above the strip. Select a
+key, move it, and tap **Done**. Collie saves the order in the profile.
 Folded Command shows its workspace name and task or report title in a
 single top bar. Sessions and Details stay at its edges, and the page
 actions menu holds Find, Reload, and report tools. Returning to Command

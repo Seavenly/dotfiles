@@ -174,6 +174,8 @@ pub(super) struct Preferences {
     pub sidebar_width: u16,
     pub inspector_width: u16,
     pub terminal_font_size: u8,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sheet_key_order: Vec<String>,
     pub by_space: bool,
     pub fold_settled: bool,
     pub sidebar_archive_open: bool,
@@ -234,6 +236,7 @@ impl Default for Preferences {
             sidebar_width: super::pane_sizes::SIDEBAR_DEFAULT,
             inspector_width: super::pane_sizes::INSPECTOR_DEFAULT,
             terminal_font_size: crate::terminal::DEFAULT_FONT_SIZE,
+            sheet_key_order: Vec::new(),
             by_space: false,
             fold_settled: false,
             sidebar_archive_open: false,
