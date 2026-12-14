@@ -93,11 +93,80 @@ pub(crate) async fn connect_socket(
     Ok(socket)
 }
 
+/// Only a burst confined to one known terminal is safe to narrow.
+/// All other events keep the full refresh path. Never queue event payloads.
+#[derive(Default)]
+pub(crate) enum CatalogEvents {
+    #[default]
+    Quiet,
+    Terminal {
+        session: String,
+        block: String,
+    },
+    Other,
+}
+
+// Rex numbers events per control connection. A gap, duplicate, or missing
+// sequence makes the scope of the changes unknown until a fresh catalog.
+// Keep the expected sequence across reads, even when taking the changes.
+#[derive(Default)]
+struct EventStream {
+    next: Option<u64>,
+    changes: CatalogEvents,
+}
+
+impl EventStream {
+    fn observe(&mut self, frame: &Value) {
+        let seq = frame["seq"].as_u64();
+        if seq.is_none() || seq != self.next {
+            self.changes = CatalogEvents::Other;
+        } else {
+            self.changes.observe(&frame["payload"]);
+        }
+        self.next = seq.and_then(|n| n.checked_add(1));
+    }
+}
+
+impl CatalogEvents {
+    fn observe(&mut self, message: &Value) {
+        if matches!(self, Self::Other) {
+            return;
+        }
+        let session = &message["payload"];
+        let event = &session["event"];
+        let terminal = &event["payload"];
+        if message["type"] == "session_event"
+            && event["type"] == "block_event"
+            && terminal["creator_name"] == "com.superlogical.terminal"
+            && matches!(
+                terminal["name"].as_str(),
+                Some("title_changed" | "pwd_changed" | "program_status_changed")
+            )
+            && let Some(id) = session["session_id"].as_str()
+            && let Some(key) = terminal["block_id"].as_str()
+        {
+            match self {
+                Self::Quiet => {
+                    *self = Self::Terminal {
+                        session: id.into(),
+                        block: key.into(),
+                    };
+                    return;
+                }
+                Self::Terminal { session, block } if session == id && block == key => return,
+                _ => {}
+            }
+        }
+        *self = Self::Other;
+    }
+}
+
 /// Mutations and input wait for one reply at a time. The background catalog
 /// has a separate connection and batches only independent requests.
 pub struct Control {
     socket: Socket,
     next_id: u64,
+    events: EventStream,
     failure: Option<String>,
     pub version: String,
     pub api_revision: u64,
@@ -112,7 +181,7 @@ impl Control {
     pub(crate) async fn connect_endpoint(endpoint: &Endpoint, max_revision: u64) -> Result<Self> {
         tokio::time::timeout(Duration::from_secs(10), async {
             let socket = connect_socket(endpoint, "/api/control", "rex.control.v1").await?;
-            let mut client = Self { socket, next_id: 0, failure: None, version: String::new(), api_revision: 0, client_id: String::new() };
+            let mut client = Self { socket, next_id: 0, events: EventStream::default(), failure: None, version: String::new(), api_revision: 0, client_id: String::new() };
             client.socket.send(Message::text(json!({
                 "type":"hello", "api_revision":max_revision, "api_min_revision":19,
                 "client":{"kind":"app", "name":"Collie prototype", "version":crate::CLIENT_VERSION, "platform":std::env::consts::OS}
@@ -134,7 +203,13 @@ impl Control {
     async fn read(&mut self) -> Result<Value> {
         loop {
             match self.socket.next().await {
-                Some(Ok(Message::Text(s))) => return Ok(serde_json::from_str(&s)?),
+                Some(Ok(Message::Text(s))) => {
+                    let value: Value = serde_json::from_str(&s)?;
+                    if value["type"] == "event" {
+                        self.events.observe(&value);
+                    }
+                    return Ok(value);
+                }
                 Some(Ok(Message::Ping(_))) => self.socket.flush().await?,
                 Some(Ok(Message::Pong(_))) => {}
                 Some(Ok(Message::Close(_))) | None => bail!("Rex connection closed"),
@@ -142,6 +217,10 @@ impl Control {
                 Some(Err(e)) => return Err(e.into()),
             }
         }
+    }
+
+    pub(crate) fn take_events(&mut self) -> CatalogEvents {
+        std::mem::take(&mut self.events.changes)
     }
 
     /// Service WebSocket pings and unsolicited events between RPCs.
@@ -265,4 +344,68 @@ fn response_value(method: &str, mut reply: Value) -> Result<Value> {
         .get_mut("payload")
         .map(Value::take)
         .unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn terminal(session: &str, block: &str, name: &str) -> Value {
+        json!({"type":"session_event", "payload":{
+            "session_id":session, "event":{"type":"block_event", "payload":{
+                "creator_name":"com.superlogical.terminal", "block_id":block, "name":name
+            }}
+        }})
+    }
+
+    #[test]
+    fn a_missing_event_forces_a_full_read_even_after_taking_the_previous_changes() {
+        let event = terminal("a", "x", "program_status_changed");
+        let mut stream = EventStream::default();
+        stream.observe(&json!({"seq":1, "payload":event}));
+        assert!(matches!(
+            std::mem::take(&mut stream.changes),
+            CatalogEvents::Other
+        ));
+        stream.observe(&json!({"seq":2, "payload":event}));
+        assert!(matches!(
+            std::mem::take(&mut stream.changes),
+            CatalogEvents::Terminal { .. }
+        ));
+        // A different terminal may have changed in the missing frame.
+        stream.observe(&json!({"seq":4, "payload":event}));
+        stream.observe(&json!({"seq":5, "payload":event}));
+        assert!(matches!(
+            std::mem::take(&mut stream.changes),
+            CatalogEvents::Other
+        ));
+        stream.observe(&json!({"seq":6, "payload":event}));
+        assert!(matches!(
+            std::mem::take(&mut stream.changes),
+            CatalogEvents::Terminal { .. }
+        ));
+        stream.observe(&json!({"payload":event}));
+        assert!(matches!(stream.changes, CatalogEvents::Other));
+    }
+
+    #[test]
+    fn only_known_changes_to_a_single_terminal_can_skip_a_full_read() {
+        let status = terminal("a", "x", "program_status_changed");
+        for other in [
+            terminal("a", "y", "title_changed"),
+            terminal("b", "x", "title_changed"),
+            terminal("a", "x", "unknown"),
+            json!({"type":"session_event","payload":{"event":{"type":"ownership_changed"}}}),
+            json!({}),
+        ] {
+            let mut events = CatalogEvents::default();
+            events.observe(&status);
+            events.observe(&terminal("a", "x", "pwd_changed"));
+            events.observe(&terminal("a", "x", "title_changed"));
+            assert!(matches!(events, CatalogEvents::Terminal { .. }));
+            events.observe(&other);
+            events.observe(&status);
+            assert!(matches!(events, CatalogEvents::Other));
+        }
+    }
 }

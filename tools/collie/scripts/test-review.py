@@ -1800,7 +1800,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
     profile = ["--profile", "compact-review-fixture"] if compact else []
     subprocess.run([str(binary), *profile, "--proof", str(artifacts)], env=proof_env,
                    check=True, timeout=85 + soak)
-    if fullscreen or compact:
+    if fullscreen or compact or os.environ.get("COLLIE_TEST_REVIEW_READING"):
         return
     assert Path((root / "tuicr-cwd-2").read_text()).resolve() == (work / "src").resolve()
     assert Path((root / "tuicr-cwd-7").read_text()).resolve() == canonical.resolve()

@@ -5,6 +5,7 @@ use std::{
 
 use collie::{
     backend::{Session, Target, Window},
+    server_id::server_of,
     worker::{Command, Connection, LayoutChange},
 };
 use rune::{El, Key, KeyEvent, PopupItem, PopupMenu, Tx};
@@ -17,8 +18,55 @@ use crate::{
 
 const MOVE_TIMEOUT: Duration = Duration::from_secs(15);
 
+pub(in crate::command_ui) fn space_online(s: &State, session: &str) -> bool {
+    if crate::servers::multiple(s)
+        && let Some(worker) = &s.worker
+    {
+        worker
+            .server_status(server_of(session))
+            .is_some_and(|host| {
+                matches!(host.connection, Connection::Online(_))
+                    && host.catalog_loaded
+                    && host.catalog_error.is_none()
+            })
+    } else {
+        matches!(s.snapshot.connection, Connection::Online(_))
+    }
+}
+
+fn same_server_destination(source: &str, destination: &str) -> bool {
+    destination != source && server_of(destination) == server_of(source)
+}
+
+fn can_transfer_from(s: &State, source: &str) -> bool {
+    if s.today.open
+        || !s
+            .snapshot
+            .sessions
+            .iter()
+            .any(|space| same_server_destination(source, &space.session_id))
+    {
+        return false;
+    }
+    if crate::servers::multiple(s)
+        && let Some(worker) = &s.worker
+    {
+        worker.server_status(server_of(source)).is_some_and(|host| {
+            matches!(host.connection, Connection::Online(_))
+                && host.native_window_ops
+                && host.catalog_loaded
+                && host.catalog_error.is_none()
+        })
+    } else {
+        s.snapshot.native_window_ops
+    }
+}
+
 pub(in crate::command_ui) fn can_transfer(s: &State) -> bool {
-    s.snapshot.native_window_ops && s.snapshot.sessions.len() > 1 && !s.today.open
+    s.snapshot
+        .selected
+        .as_ref()
+        .is_some_and(|t| can_transfer_from(s, &t.session))
 }
 
 fn destinations(s: &State, source: &str) -> PopupMenu {
@@ -26,12 +74,15 @@ fn destinations(s: &State, source: &str) -> PopupMenu {
         s.snapshot
             .sessions
             .iter()
-            .filter(|space| space.session_id != source)
+            .filter(|space| same_server_destination(source, &space.session_id))
             .map(|space| PopupItem::new(format!("transfer/{}", space.session_id), &space.label)),
     )
 }
 
 pub(in crate::command_ui) fn open_transfer(s: &mut State, tx: &mut Tx) {
+    if !can_transfer(s) {
+        return;
+    }
     let Some(target) = s.snapshot.selected.as_ref() else {
         return;
     };
@@ -120,7 +171,7 @@ struct TabActions {
 impl TabActions {
     fn space<'a>(&self, s: &'a State) -> Option<&'a Session> {
         if self.epoch != s.snapshot.connection_epoch
-            || !matches!(s.snapshot.connection, Connection::Online(_))
+            || !space_online(s, &self.session)
             || self.all_shells != s.command.preferences.shell_tabs_all_spaces
         {
             return None;
@@ -194,7 +245,8 @@ impl TabActions {
                 })
         });
         if let Some(source) = source
-            && destination != self.session
+            && same_server_destination(&self.session, destination)
+            && can_transfer_from(s, &self.session)
             && s.snapshot
                 .sessions
                 .iter()
@@ -342,7 +394,7 @@ pub(super) fn bind(
                     PopupItem::new("move-right", later)
                         .enabled(ready && actions.position(s, Direction::Later).is_some()),
                 );
-            if can_transfer(s) {
+            if can_transfer_from(s, &actions.session) {
                 menu = menu
                     .separator()
                     .submenu("Move tab to Space", destinations(s, &actions.session));
@@ -360,4 +412,20 @@ pub(super) fn bind(
                 _ => (),
             });
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use collie::server_id::qualify;
+    #[test]
+    fn tab_transfers_stay_on_the_source_server() {
+        let remote = qualify("work", "one");
+        assert!(same_server_destination("one", "two"));
+        assert!(same_server_destination(&remote, &qualify("work", "two")));
+        assert!(!same_server_destination(&remote, &remote));
+        assert!(!same_server_destination(&remote, "two"));
+        assert!(!same_server_destination("two", &remote));
+        assert!(!same_server_destination(&remote, &qualify("other", "two")));
+    }
 }

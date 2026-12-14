@@ -70,7 +70,7 @@ pub(super) fn toggle_pinned(s: &mut State, block: &str, tx: &mut Tx) {
 
 /// Pins or unpins the task in `block`'s terminal, keeping the keyboard cursor on its row
 /// as the row moves into or out of Pinned.
-pub(super) fn set_pinned(s: &mut State, block: &str, pinned: bool, tx: &mut Tx) {
+pub(crate) fn set_pinned(s: &mut State, block: &str, pinned: bool, tx: &mut Tx) {
     reconcile(s);
     let id = active_order_id(s, block).to_owned();
     if s.command.preferences.pinned_tasks.contains(&id) == pinned {
@@ -112,6 +112,37 @@ pub(crate) fn reconcile(s: &mut State) {
     known.extend(s.attention.agents.iter().map(|agent| agent.id.as_str()));
 
     let prior = &s.command.preferences.task_order;
+    // Only a complete catalog and HQ read can prove that an owner's task is gone.
+    // Keep inactive keys in their existing positions until that host returns.
+    if crate::servers::multiple(s) {
+        let statuses = s
+            .worker
+            .as_ref()
+            .map(|w| w.server_statuses())
+            .unwrap_or_default();
+        for server in crate::servers::list(s) {
+            let ready = statuses.iter().any(|m| {
+                m.id == server.id
+                    && m.catalog_loaded
+                    && m.catalog_error.is_none()
+                    && matches!(m.connection, collie::worker::Connection::Online(_))
+            });
+            let hq_ready = !server.hq
+                || s.hq_worker.as_ref().is_some_and(|h| {
+                    h.last_read_for(&server.id).is_some()
+                        && h.error_for(&server.id).is_none()
+                        && h.archive_ready_for(&server.id)
+                });
+            if !ready || !hq_ready {
+                known.extend(
+                    prior
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|key| crate::server_id::server_of(key) == server.id),
+                );
+            }
+        }
+    }
     for key in prior {
         if s.archive.find_agent(key).is_some() {
             known.insert(key);
@@ -288,4 +319,13 @@ mod tests {
         );
         assert_eq!(order, ["block:new", "block:legacy", "claude", "codex"]);
     }
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn saved_pin(s: &State, id: &str) -> bool {
+    s.command
+        .preferences
+        .pinned_tasks
+        .iter()
+        .any(|key| key == id)
 }

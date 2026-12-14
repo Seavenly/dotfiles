@@ -54,6 +54,18 @@ pub(super) fn new_in_menu(s: &State) -> bool {
         && pane_sizes::terminal_toolbar_width(s) < 200.0
 }
 
+pub(crate) fn shared_size(s: &State) -> Option<String> {
+    let frame = s.snapshot.frame.as_ref()?;
+    (s.snapshot.terminal_owned_elsewhere && s.snapshot.selected.as_ref() == Some(&frame.target))
+        .then(|| format!("{}×{}", frame.columns, frame.height()))
+}
+
+pub(crate) fn resize_help(s: &State) -> String {
+    let current = shared_size(s).map_or(String::new(), |size| format!(" from {size}"));
+    let (columns, rows) = s.terminal_size;
+    format!("Resize the shared terminal{current} to {columns}×{rows} on all clients")
+}
+
 pub(crate) fn resize_here(s: &mut State, target: &Target, tx: &mut Tx) {
     if s.snapshot.selected.as_ref() != Some(target) || !s.snapshot.terminal_owned_elsewhere {
         return;
@@ -270,7 +282,7 @@ fn report_action(s: &State, target: &Target, height: f32) -> Option<El> {
     if crate::reports::published(s, target).is_some() {
         let owner = target.clone();
         return Some(with_availability(
-            menu_item("open-task-report", "Open task report", false, move |s, tx| {
+            menu_item("terminal-menu-report", "Open task report", false, move |s, tx| {
                 if expanded(s) && s.snapshot.selected.as_ref() == Some(&owner) {
                     reset(s);
                     crate::local_html::show_task(s, &owner);
@@ -327,6 +339,8 @@ pub(crate) fn popover(s: &State, touch: bool, folded: bool) -> Option<El> {
                 .h(height)
                 .help("New terminal in this space")
             }));
+        let menu = menu.children(folded.then(|| report_action(s, target, height)).flatten());
+        let menu = menu.children(crate::terminal::selection::touch_actions(s).into_iter().flatten());
         let menu = menu.child(
             menu_item("terminal-attach-file", "Attach file…", false, |s, tx| {
                 reset(s);
@@ -364,19 +378,18 @@ pub(crate) fn popover(s: &State, touch: bool, folded: bool) -> Option<El> {
             .h(height),
         );
         menu
-            .children(folded.then(|| report_action(s, target, height)).flatten())
             .children(
                 (s.snapshot.terminal_owned_elsewhere && (folded || layout_in_menu(s))).then(|| {
                     menu_item(
                         "take-control",
-                        "Resize terminal here",
+                        "Resize here",
                         false,
                         move |s, tx| {
                             resize_here(s, &resize, tx);
                         },
                     )
                     .h(height)
-                    .help("Resize this terminal for the Collie window")
+                    .help(resize_help(s))
                 }),
             )
             .children(current_directory(s).map(|directory| {

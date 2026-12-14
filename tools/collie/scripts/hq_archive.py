@@ -1,4 +1,5 @@
 """Archive paging, visibility and recorded Rex tab placement."""
+import json
 import re
 
 import hq_task_attention
@@ -6,6 +7,9 @@ import hq_task_attention
 RETENTION_SECONDS = 7 * 24 * 60 * 60
 MAX_BATCH = 100
 PAGE_SIZE = 256
+# Fewer round trips on a phone. Bound decoded JSON, even on a gzip connection.
+STABLE_PAGE_SIZE = 512
+PAGE_BYTES = 3 * 1024 * 1024
 
 
 def migrate(db):
@@ -82,6 +86,34 @@ def page_query(query):
         if not -(2 ** 63) <= before < 2 ** 63:
             raise ValueError("Choose a valid archive position.")
     return versions[0], before
+
+
+# Only omit defaults understood by a pages-v1 Agent reader. In particular,
+# starting is required even when false. Optional fields default to null.
+_PAGE_DEFAULTS = {
+    "archive_hidden": False, "archive_has_cleanup": False, "archive_can_cleanup": False,
+    "archive_old": False, "archive_cleaning": False, "background_viewer": False,
+    "outdated": False, "phase": "idle", "phase_revision": 0,
+    "recent_notes": [], "closed_requests": [],
+}
+
+
+def page_body(agents, waits, next_page):
+    keys = [agent["page_key"] for agent in agents]
+    rows = [{key: value for key, value in agent.items()
+             if key != "page_key" and value != _PAGE_DEFAULTS.get(key)}
+            for agent in agents]
+    while True:
+        body = json.dumps({"agents": rows, "waits": waits, "next": next_page}).encode("utf-8")
+        if len(body) <= PAGE_BYTES:
+            return body
+        if len(rows) <= 1:
+            raise ValueError("This archived task is too large to load.")
+        # Long standing updates can exceed the client limit even with few
+        # rows. Resume strictly below the last task actually included.
+        rows = rows[:len(rows) // 2]
+        next_page = keys[len(rows) - 1]
+        waits = {row["id"]: waits[row["id"]] for row in rows if row["id"] in waits}
 
 
 def waits(db, agents=None):

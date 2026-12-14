@@ -450,18 +450,16 @@ fn file_result(s: &State, file: usize, choice: Choice, active: bool, height: f32
                 .min_w(0.0)
                 .truncate_head()
                 .help_when_truncated(full_path)
-                .font(font(12.0, 500.0))
+                .font(crate::ui::type_scale::control())
                 .color(color(theme::TEXT)),
         )
         .children(super::diff::line_counts(patch))
 }
 
 fn option_row(title: &str, active: bool, choice: Choice, position: usize, height: f32) -> El {
-    row()
+    crate::ui::controls::list_item(row(), active, theme::CHROME)
         .role("option")
-        .focusable(true)
         .focus_selected(active)
-        .focus_ring(1.0, 0.0, color(theme::LINK))
         .press_on_return()
         .label(title)
         .w_full()
@@ -469,13 +467,6 @@ fn option_row(title: &str, active: bool, choice: Choice, position: usize, height
         .px(8.0)
         .gap(8.0)
         .items_center()
-        .radius(4.0)
-        .fill(if active {
-            color(theme::SELECTED)
-        } else {
-            Color::TRANSPARENT
-        })
-        .hover(color(theme::option_hover(active)))
         .child(el().w(2.0).h(17.0).radius(1.0).fill(if active {
             color(theme::ACCENT)
         } else {
@@ -504,7 +495,7 @@ fn result(s: &State, selection: usize, choice: Choice, active: bool, height: f32
         .child(label(range).color(color(theme::PROSE)).truncate())
         .children((!context.is_empty()).then(|| {
             text(context)
-                .font(font(12.0, 500.0).mono())
+                .font(crate::ui::type_scale::control().mono())
                 .color(color(theme::TEXT))
                 .grow(1.0)
                 .min_w(0.0)
@@ -572,8 +563,8 @@ pub(crate) fn view(
         title
     };
     let short = s.compact_layout && viewport_height <= 200.0;
-    let button_height: f32 = if touch || width < 520.0 { 44.0 } else { 28.0 };
-    let result_height = if touch { 44.0 } else { 32.0 };
+    let button_height: f32 = crate::ui::controls::target_size(touch || width < 520.0, 28.0);
+    let result_height = crate::ui::controls::target_size(touch, 32.0);
     let scopes = picker_scopes(s, scope, button_height);
     let title_in_header = missing_files.is_some() || scopes.is_none() || !s.compact_layout;
     let results = if let Some(paths) = missing_files {
@@ -625,7 +616,7 @@ pub(crate) fn view(
             .placeholder(prompt, color(theme::MUTED))
             .w_full()
             .min_w(0.0)
-            .h(if touch { 44.0 } else { 34.0 })
+            .h(crate::ui::controls::target_size(touch, 34.0))
             .on_edit(|s: &mut State| {
                 &mut s
                     .review
@@ -659,19 +650,12 @@ pub(crate) fn view(
         form_overlay("diff-file-picker-layer", bounds)
             .py(if short { 4.0 } else { 10.0 })
             .child(
-                col()
-                    .key("diff-file-picker-dialog")
+                crate::ui::controls::dialog("diff-file-picker-dialog", title, theme::CHROME)
                     .w_frac(0.93)
                     .max_w(540.0)
                     .h_full()
                     .max_h(height)
-                    .min_h(0.0)
-                    .radius(8.0)
-                    .role("dialog")
-                    .label(title)
                     .modal_tx(true, close)
-                    .fill(color(theme::CHROME))
-                    .border(1.0, color(theme::BORDER))
                     .child(
                         row()
                             .h(42.0_f32.max(button_height))
@@ -681,7 +665,7 @@ pub(crate) fn view(
                             .children(title_in_header.then(|| {
                                 text(title)
                                     .key("diff-file-picker-heading")
-                                    .font(font(15.0, 650.0))
+                                    .font(crate::ui::type_scale::heading())
                                     .color(color(theme::TEXT))
                                     .min_w(0.0)
                                     .truncate()

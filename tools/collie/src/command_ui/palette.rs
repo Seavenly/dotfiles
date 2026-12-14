@@ -6,13 +6,16 @@ use collie::{
 };
 use rune::{
     Chord, ChordKey, ChordMod, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text,
-    text_input,
 };
 
-use super::{Group, finder, leader, navigation::{self, SearchOrigin}, pane_sizes, rename, repositories, split};
+use super::{
+    Group, finder, leader,
+    navigation::{self, SearchOrigin},
+    pane_sizes, rename, repositories, split,
+};
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, font, label, search_overlay, terminal_for, theme_swatches},
+    ui::{chrome_button, color, divider, label, search_overlay, terminal_for, theme_swatches},
 };
 
 const INPUT: &str = "palette-query";
@@ -34,6 +37,7 @@ const CHORD: Chord = Chord::new(ChordKey::Char(if cfg!(target_os = "macos") {
 
 pub(super) struct Palette {
     query: TextEdit,
+    pub(super) task_query: TextEdit,
     active: Option<&'static str>,
     origin: SearchOrigin,
     visit: Visit,
@@ -203,9 +207,22 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
     let mut commands = workspace_commands(s, visit);
     commands.push(command(
         "interface-settings",
-        "Interface settings",
-        "appearance theme text size scale panel hints keyboard shortcuts",
+        "Settings",
+        "interface settings about collie notifications reduce motion appearance theme text size scale panel hints keyboard shortcuts data saver mobile network traffic bandwidth usage",
         super::shortcuts::open_settings,
+    ));
+    commands.push(command(
+        "connection",
+        "Servers",
+        "connection details server profile rex hq grid size reconnect version diagnostics",
+        crate::connection_ui::open,
+    ));
+    #[cfg(all(target_os = "android", feature = "android-client"))]
+    commands.push(command(
+        "check-updates",
+        "Check for updates",
+        "android download install upgrade version",
+        crate::connection_ui::check_updates,
     ));
     use crate::theme::Theme;
     commands.extend(Theme::ALL.map(|theme| {
@@ -231,6 +248,9 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
                 "theme-moshi",
                 "interface theme appearance colors moshi green dark",
             ),
+            Theme::Midnight => ("theme-midnight", "interface theme appearance colors midnight navy cyan dark"),
+            Theme::Ember => ("theme-ember", "interface theme appearance colors ember plum coral dark"),
+            Theme::Porcelain => ("theme-porcelain", "interface theme appearance colors porcelain cool blue light"),
             Theme::Kanagawa => (
                 "theme-kanagawa",
                 "interface theme appearance colors kanagawa wave dark",
@@ -259,14 +279,12 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
         "search live archived resume",
         finder::toggle,
     )];
-    if s.hq_expected() {
-        commands.push(command(
-            "agent-usage",
-            "Agent usage",
-            "Codex Claude quota limit reset",
-            crate::usage_ui::open,
-        ));
-    }
+    commands.push(command(
+        "agent-usage",
+        "Agent usage",
+        "Codex Claude quota limit reset",
+        crate::usage_ui::open,
+    ));
     if s.hq_worker.is_some()
         && visit.archive.as_ref().is_some_and(|(id, archived_at)| {
             crate::notifications::undo_identity(s) == Some((id, *archived_at))
@@ -927,6 +945,15 @@ fn relevance(command: Command, query: &str) -> Option<(u8, usize)> {
 }
 
 impl Palette {
+    pub(super) fn has_query(&self) -> bool {
+        !self.query.text.is_empty()
+    }
+
+    pub(super) fn search_task_query(&mut self) {
+        self.query = TextEdit::new(&self.task_query.text);
+        self.active = None;
+    }
+
     fn index(&self, options: &[Command]) -> Option<usize> {
         match self.active {
             Some(active) => options.iter().position(|command| command.id == active),
@@ -940,6 +967,22 @@ fn review_agent(s: &State) -> Option<(&Target, u64)> {
         .map(|route| (&route.target, route.serial))
 }
 
+fn tasks(s: &mut State, tx: &mut Tx) {
+    let Some(mut palette) = s.command.palette.take() else {
+        return;
+    };
+    let origin = palette.origin.clone();
+    let query = std::mem::replace(&mut palette.task_query, TextEdit::new(""));
+    finder::from_commands(s, tx, palette, origin, query);
+}
+
+pub(super) fn resume(s: &mut State, tx: &mut Tx, mut palette: Palette, query: TextEdit) {
+    palette.task_query = query;
+    s.command.palette = Some(palette);
+    tx.focus(INPUT, false);
+    tx.instant();
+}
+
 fn close(s: &mut State, tx: &mut Tx) {
     if let Some(palette) = s.command.palette.take() {
         #[cfg(collie_webview)]
@@ -949,7 +992,7 @@ fn close(s: &mut State, tx: &mut Tx) {
         if let SearchOrigin::Rune(Some((key, ring))) = palette.origin {
             tx.return_focus(key, ring);
         }
-        tx.instant();
+        tx.animated();
     }
 }
 
@@ -998,6 +1041,7 @@ pub(super) fn open(s: &mut State, tx: &mut Tx, origin: SearchOrigin) -> bool {
     let visit = Visit::capture(s, origin.key());
     s.command.palette = Some(Palette {
         query: TextEdit::new(""),
+        task_query: TextEdit::new(""),
         active: None,
         origin,
         visit,
@@ -1196,35 +1240,18 @@ fn result(
     current_appearance: bool,
     height: f32,
 ) -> El {
-    let row = row()
+    let row = crate::ui::controls::search_result(selected, height)
         .key(result_key(command.id))
-        .role("option")
         .label(if current_appearance {
             format!("{}, current theme", command.title)
         } else {
             command.title.to_owned()
         })
-        .focusable(true)
-        .focus_selected(selected)
-        .w_full()
-        .min_w(0.0)
-        .h(height)
-        .px(9.0)
-        .radius(5.0)
-        .gap(10.0)
-        .items_center()
-        .fill(color(if selected {
-            theme::SELECTED
-        } else {
-            theme::CHROME
-        }))
-        .hover(color(theme::option_hover(selected)))
-        .children(selected.then(crate::ui::selection_edge))
         .on_press_tx(move |s, tx| choose(s, command.id, tx))
         .child(
             text(command.title)
                 .key(format!("palette-title/{}", command.id))
-                .font(font(13.0, 550.0))
+                .font(crate::ui::type_scale::result_title())
                 .color(color(theme::TEXT))
                 .grow(1.0)
                 .min_w(0.0)
@@ -1239,7 +1266,7 @@ fn result(
                 .or(current_appearance.then_some(("Current", 290.0)))
                 .map(|(address, max_width)| {
                     text(address)
-                        .font(font(11.0, 500.0).mono())
+                        .font(crate::ui::type_scale::metadata().mono())
                         .color(color(theme::secondary_text(selected)))
                         .min_w(0.0)
                         .max_w(max_width)
@@ -1251,7 +1278,7 @@ fn result(
         row.shortcut_hint(&binding).child(
             text(&binding)
                 .key(format!("palette-hint/{}", command.id))
-                .font(font(11.0, 500.0))
+                .font(crate::ui::type_scale::metadata())
                 .color(color(theme::secondary_text(true)))
                 .a11y_hidden(),
         )
@@ -1262,47 +1289,37 @@ fn result(
 
 pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<El> {
     let palette = s.command.palette.as_ref()?;
-    let dialog_width = (width - 24.0).clamp(0.0, 540.0);
+    let dialog_width = (width - 24.0).clamp(0.0, 610.0);
     // A long link can give up space to the action that opens or copies it.
     let destination_width = (dialog_width - 210.0).clamp(0.0, 290.0);
     let options = matches(s, palette);
     let active = palette.index(&options);
     let row_height = if touch { 44.0 } else { ROW_HEIGHT };
-    let mut query = text_input(&palette.query, font(15.0, 500.0))
-        .key(INPUT)
-        .role("searchbox")
-        .label("Search commands")
-        .controls(RESULTS)
-        .single_line()
-        .h(if touch { 44.0 } else { 22.0 })
-        .align_y(rune::Align::Center)
-        .grow(1.0)
-        .min_w(0.0)
-        .color(color(theme::TEXT))
-        .placeholder("Search commands…", color(theme::MUTED))
-        .on_edit(|s: &mut State| &mut s.command.palette.as_mut().expect("palette is open").query)
-        .on_input_key(input_key)
-        .on_input_change(|s: &mut State, tx| {
-            if let Some(palette) = &mut s.command.palette {
-                palette.active = None;
-            }
-            tx.scroll_to_instant(RESULTS, 0.0, 0.0);
-        });
+    let mut query = crate::ui::controls::search_input(
+        &palette.query,
+        INPUT,
+        "Search commands",
+        RESULTS,
+        "Search commands…",
+    )
+    .on_edit(|s: &mut State| &mut s.command.palette.as_mut().expect("palette is open").query)
+    .on_input_key(input_key)
+    .on_input_change(|s: &mut State, tx| {
+        if let Some(palette) = &mut s.command.palette {
+            palette.active = None;
+        }
+        tx.scroll_to_instant(RESULTS, 0.0, 0.0);
+    });
     if let Some(active) = active {
         query = query.active_descendant(result_key(options[active].id));
     }
-    let search = row()
-        .w_full()
-        .h(if touch { 50.0 } else { 44.0 })
-        .px(14.0)
-        .gap(8.0)
-        .items_center()
-        .child(query)
-        .children(touch.then(|| {
-            chrome_button("palette-close", "Close", false, close)
-                .h(44.0)
-                .preserve_focus_on_press(true)
-        }));
+    let search = crate::ui::controls::search_bar(
+        query,
+        chrome_button("palette-tasks", "Tasks", false, tasks),
+        chrome_button("palette-close", "Close", false, close),
+        touch,
+        dialog_width,
+    );
     let origin_changed = !palette.visit.matches_view(s);
     let rows = ((height - if origin_changed { 224.0 } else { 188.0 }) / row_height).clamp(3.0, 8.0)
         as usize;
@@ -1338,17 +1355,10 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     Some(
         search_overlay("palette-overlay", bounds)
             .child(
-                col()
-                    .key("command-palette")
-                    .role("dialog")
-                    .label("Command palette")
+                crate::ui::controls::dialog("command-palette", "Command palette", theme::CHROME)
                     .modal_tx(true, close)
                     .w(dialog_width)
-                    .min_h(0.0)
                     .shrink()
-                    .radius(8.0)
-                    .border(1.0, color(theme::BORDER))
-                    .fill(color(theme::CHROME))
                     .child(search)
                     .child(divider())
                     .children(origin_changed.then(|| {

@@ -136,7 +136,9 @@ fn fold_in_landscape(rt: &mut Runtime<State>) -> [f32; 4] {
     let zoom = rt.zoom();
     rt.set_viewport((680.0 * zoom, 300.0 * zoom), 1.0);
     rt.set_display_features([rune::DisplayFeature::hinge(
-        [280.0, 0.0, 20.0, 300.0],
+        // The hinge and window use the same unzoomed window points.
+        // Keep the right pane at 380 layout points at every UI scale.
+        [280.0, 0.0, 20.0, 300.0].map(|point| point * zoom),
         rune::DisplayFeatureOrientation::Vertical,
         rune::DisplayFeatureState::Flat,
     )]);
@@ -351,6 +353,30 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
         ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0, "{key} needs a full touch target: {bounds:?}");
     }
     screenshot(rt, &dir.join("cleanup-confirm-step-touch.png"))?;
+    rt.set_display_features([]);
+    let scale = rt.zoom();
+    for (width, height) in [(320.0, 260.0), (256.0, 212.0)] {
+        rt.set_viewport((width * scale, height * scale), 1.0);
+        for _ in 0..5 {
+            step(rt);
+        }
+        screenshot(rt, &dir.join(format!("cleanup-confirm-{width}.png")))?;
+        controls_fit_window(rt, &decisions)?;
+        visible_controls(rt, &["cleanup-decision-scroll"])?;
+        let (steps, _) = rt.presented("cleanup-decision-scroll").context("Cleanup preview")?;
+        let title = rt.presented("cleanup-decision-title").context("Worktree name")?.0;
+        ensure!(title[0] >= steps[0] && title[0] + title[2] <= steps[0] + steps[2] + 0.5);
+        ensure!(rt.find("cleanup-confirm").is_none(), "The final action must wait for a decision");
+        ensure!(steps[3] >= 44.0, "Worktree cannot be reviewed at {width}: {steps:?}");
+    }
+    rt.update(|_, tx| tx.scroll_into_view_in("cleanup-decision-scroll", "cleanup-decision-warning"));
+    step(rt);
+    visible_controls(rt, &["cleanup-decision-warning"])?;
+    rt.update(|_, tx| tx.scroll_into_view_in("cleanup-decision-scroll", "cleanup-decision-detail"));
+    step(rt);
+    visible_controls(rt, &["cleanup-decision-detail"])?;
+    screenshot(rt, &dir.join("cleanup-confirm-warning.png"))?;
+    fold_in_landscape(rt);
     touch(rt, 202, "cleanup-step-keep")?;
     ensure!(rt.find("cleanup-step-include").is_none() && !has_label(rt, "Confirmed"));
     touch(rt, 203, &row)?;

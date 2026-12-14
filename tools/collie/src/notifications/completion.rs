@@ -3,7 +3,9 @@ use collie::hq::Agent;
 use collie::hq::AgentPhase;
 
 pub(super) fn agent_id(id: &str) -> Option<&str> {
-    let (agent, revision) = id.strip_prefix("done-")?.split_once('-')?;
+    let (agent, revision) = crate::server_id::local(id)
+        .strip_prefix("done-")?
+        .split_once('-')?;
     (agent.len() == 32
         && agent.bytes().all(|byte| byte.is_ascii_hexdigit())
         && revision.parse::<u64>().is_ok_and(|revision| revision > 0))
@@ -19,7 +21,11 @@ pub(super) struct Tracker {
 
 #[cfg(any(target_os = "android", test))]
 impl Tracker {
-    pub(super) fn observe<'a>(&mut self, agents: &'a [Agent], now: u64) -> Vec<(&'a Agent, String)> {
+    pub(super) fn observe<'a>(
+        &mut self,
+        agents: &'a [Agent],
+        now: u64,
+    ) -> Vec<(&'a Agent, String)> {
         let previous = self.previous.take();
         let mut current = std::collections::HashMap::with_capacity(agents.len());
         let mut completed = Vec::new();
@@ -28,9 +34,15 @@ impl Tracker {
         }) {
             let revision = agent.phase_revision;
             current.insert(agent.id.clone(), revision);
-            let Some(previous) = previous.as_ref() else { continue };
+            let Some(previous) = previous.as_ref() else {
+                continue;
+            };
             let changed = previous.get(&agent.id).map_or_else(
-                || agent.phase_changed_at.is_some_and(|at| at > self.last_observed),
+                || {
+                    agent
+                        .phase_changed_at
+                        .is_some_and(|at| at > self.last_observed)
+                },
                 |previous| revision > *previous,
             );
             if agent.phase == AgentPhase::Done && changed {
@@ -47,7 +59,11 @@ impl Tracker {
 }
 
 pub(super) fn matches(id: &str, agent: &Agent) -> bool {
-    agent.archived_at.is_none() && !agent.background_viewer && agent_id(id) == Some(&agent.id)
+    agent.archived_at.is_none()
+        && !agent.background_viewer
+        && agent_id(id).is_some_and(|local| {
+            crate::server_id::qualify(crate::server_id::server_of(id), local) == agent.id
+        })
 }
 
 #[cfg(test)]
@@ -59,13 +75,30 @@ mod tests {
             "id": id.repeat(32), "provider": provider, "phase": phase,
             "phase_revision": revision, "phase_changed_at": 10 + revision,
             "title": provider, "session": "s", "block": "b", "starting": false
-        })).unwrap()
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn completion_opens_only_on_the_originating_server() {
+        use crate::server_id::qualify;
+        let primary = agent("a", "codex", "done", 1);
+        let mut secondary = primary.clone();
+        secondary.id = qualify("work", &primary.id);
+        let id = format!("done-{}-1", primary.id);
+        let remote = qualify("work", &id);
+        assert!(matches(&remote, &secondary));
+        assert!(!matches(&remote, &primary));
+        assert!(!matches(&id, &secondary));
     }
 
     #[test]
     fn completion_alerts_seed_history_and_fire_once_per_turn_for_each_provider() {
         let mut tracker = Tracker::default();
-        let mut agents = [agent("a", "claude", "done", 1), agent("b", "codex", "working", 1)];
+        let mut agents = [
+            agent("a", "claude", "done", 1),
+            agent("b", "codex", "working", 1),
+        ];
         assert!(tracker.observe(&agents, 12).is_empty());
         agents[0].phase = AgentPhase::Working;
         agents[0].phase_revision = 2;

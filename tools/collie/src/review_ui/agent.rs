@@ -214,7 +214,7 @@ fn choices(candidates: &[Companion<'_>], current: Option<Companion<'_>>, touch: 
             .focus_selected(active)
             .focus_ring(1.0, -1.0, color(theme::LINK))
             .w_full()
-            .h(if touch { 44.0 } else { 26.0 })
+            .h(crate::ui::controls::target_size(touch, 26.0))
             .justify_start()
             .help(title)
         }))
@@ -236,7 +236,7 @@ pub(super) fn view(s: &State, layout: Option<CompactLayout>) -> El {
         let live = matches!(s.snapshot.connection, Connection::Online(_))
             && terminal_for(s, agent.target()).is_some();
         let picker_open = live && candidates.len() > 1 && s.review.show_agent_picker;
-        let action_height = if touch_entry && !tight { 44.0 } else { 27.0 };
+        let action_height = crate::ui::controls::target_size(touch_entry && !tight, 27.0);
         let native_patch = matches!(s.review.detail, Detail::Diff(_));
         let compact = short_landscape || (s.review.compact_patch && native_patch);
         let narrow_header = matches!(
@@ -330,7 +330,7 @@ pub(super) fn view(s: &State, layout: Option<CompactLayout>) -> El {
         .label("Open linked agent in Command")
         .help("Open this agent in Command");
         let open = if compact_command {
-            open.w(if touch_entry { 44.0 } else { 25.0 }).px(0.0)
+            open.w(crate::ui::controls::target_size(touch_entry, 25.0)).px(0.0)
         } else {
             open
         };
@@ -349,7 +349,7 @@ pub(super) fn view(s: &State, layout: Option<CompactLayout>) -> El {
                 terminal::review_agent(s, frame)
             })
         } else {
-            empty("Reconnecting to the linked terminal…")
+            crate::ui::controls::Feedback::Loading.panel("Reconnecting to the linked terminal…")
         };
         let content = col()
             .w_full()
@@ -359,7 +359,7 @@ pub(super) fn view(s: &State, layout: Option<CompactLayout>) -> El {
             .children(tracking_hint.filter(|_| !tight).map(|message| {
                 text(message)
                     .key("review-tracking-pending")
-                    .font(font(12.0, 500.0))
+                    .font(crate::ui::type_scale::control())
                     .color(color(theme::WORKING))
                     .padding(8.0)
                     .wrap()
@@ -375,16 +375,18 @@ pub(super) fn view(s: &State, layout: Option<CompactLayout>) -> El {
                     .map(|error| label(error).wrap().padding(7.0)),
             )
             .child(content)
-            .children(touch_entry.then(|| {
-                crate::ui::compact_composer(
+            .children(if touch_entry {
+                Some(crate::ui::compact_composer(
                     s,
                     true,
                     agent.target(),
                     short_landscape,
                     tight,
                     layout.and_then(|layout| layout.phone_height),
-                )
-            }));
+                ))
+            } else {
+                terminal::search::bar(s, Some(terminal::ReviewTerminal::Agent), None)
+            });
         return preview_card(
             "review-agent",
             title,
@@ -483,7 +485,8 @@ impl State {
             .iter()
             .chain(self.review.launch_receipt.iter())
         {
-            if self.review.selection_key() == Some(launch.key.as_str())
+            if collie::server_id::server_of(&launch.target.session) == self.review.preview_owner()
+                && self.review.selection_key() == Some(launch.key.as_str())
                 && agents.iter().all(|agent| agent.target() != &launch.target)
                 && let Some(terminal) = terminal_in(sessions, &launch.target)
             {

@@ -5,29 +5,49 @@ internal class CollieAlertDeliveryState {
     private var activity: Any? = null
     private var foreground: Any? = null
     private var generation = 0L
-    private var scope: String? = null
+    data class Feed(val generation: Long, val scope: String)
+    private var feeds: Map<String, Feed> = emptyMap()
     private var enabled = false
-    private var latestCompletion: String? = null
+    private val latestCompletion = mutableMapOf<String, String>()
 
     companion object {
         const val LATEST_COMPLETION = "latest-completion"
-        fun isCompletion(id: String) = id.startsWith("done-") || id.startsWith("rex-done-")
-        fun notificationTag(id: String) = if (isCompletion(id)) LATEST_COMPLETION else id
+        val idPattern = Regex("(?:~rx[.][A-Za-z0-9-]+~)?(?:[0-9a-fA-F]{32}|done-[0-9a-fA-F]{32}-[0-9]{1,20}|rex-done-[0-9a-fA-F-]{36}-[0-9a-fA-F]{16})")
+        private fun server(id: String) = if (id.startsWith("~rx.")) id.drop(4).substringBefore('~') else ""
+        fun isCompletion(id: String): Boolean {
+            val local = id.substringAfterLast('~')
+            return local.startsWith("done-") || local.startsWith("rex-done-")
+        }
+        fun notificationTag(id: String): String {
+            if (!isCompletion(id)) return id
+            val server = server(id)
+            return if (server.isEmpty()) LATEST_COMPLETION else "~rx.$server~$LATEST_COMPLETION"
+        }
     }
 
     fun posted(id: String) {
-        if (isCompletion(id)) latestCompletion = id
+        if (isCompletion(id)) latestCompletion[server(id)] = id
     }
 
     fun removeTag(id: String): String? {
         if (!isCompletion(id)) return id
-        if (latestCompletion != id) return null
-        latestCompletion = null
-        return LATEST_COMPLETION
+        if (latestCompletion[server(id)] != id) return null
+        latestCompletion.remove(server(id))
+        return notificationTag(id)
     }
 
     fun attach(owner: Any) {
         activity = owner
+    }
+
+    fun isOwner(owner: Any) = activity === owner
+
+    // A replacement Activity can resume before Rust has offered its
+    // connection. Keep an authorized service alive until that handoff.
+    fun serviceDemand(owner: Any, available: Boolean?, requested: Boolean, permitted: Boolean): Boolean? {
+        if (!isOwner(owner)) return null
+        if (!permitted) return false
+        return available?.let { it && requested }
     }
 
     fun resume(owner: Any) {
@@ -43,24 +63,27 @@ internal class CollieAlertDeliveryState {
         if (activity === owner) activity = null
     }
 
-    /** Returns whether to clear old alerts or null when this update is stale. */
-    fun configure(nextGeneration: Long, nextScope: String, enabled: Boolean): Boolean? {
-        if (nextGeneration < generation) return null
-        val scopeChanged = scope != null && scope != nextScope
+    // A delayed service callback may belong to a previous Activity, to a
+    // disconnected server, or to a different connection with the same ID.
+    fun configure(nextGeneration: Long, nextFeeds: Map<String, Feed>, enabled: Boolean): Boolean {
+        if (nextGeneration < generation) return false
         generation = nextGeneration
-        scope = nextScope
-        if (scopeChanged) latestCompletion = null
-        return setEnabled(enabled) || scopeChanged
+        latestCompletion.keys.removeAll { feeds[it]?.scope != nextFeeds[it]?.scope }
+        feeds = nextFeeds
+        setEnabled(enabled)
+        return true
     }
+
+    fun scope(id: String): String? = feeds[server(id)]?.scope
 
     fun setEnabled(value: Boolean): Boolean {
         val clear = enabled && !value
         enabled = value
-        if (clear) latestCompletion = null
+        if (clear) latestCompletion.clear()
         return clear
     }
 
-    fun isCurrent(atGeneration: Long): Boolean = generation != 0L && atGeneration == generation
+    fun isCurrent(atGeneration: Long, id: String): Boolean = feeds[server(id)]?.generation == atGeneration
 
     fun canPost(serviceRunning: Boolean, completion: Boolean = false): Boolean = enabled &&
         (completion || foreground == null) &&

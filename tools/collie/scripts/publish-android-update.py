@@ -3,20 +3,25 @@
 
 import argparse
 import fcntl
+import gzip
 import hashlib
+from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+from string import Template
 import subprocess
+import sys
 import tempfile
+import zlib
 
 
 MANIFEST = "collie-android-latest.json"
 MAX_BYTES = 128 * 1024 * 1024
 VERSION = r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}"
-RELEASE_FILE = re.compile(rf"collie-android-{VERSION}-arm64-v8a\.apk|install-{VERSION}\.html")
+RELEASE_FILE = re.compile(rf"collie-android-{VERSION}-arm64-v8a\.apk(?:\.gz)?|install-{VERSION}\.html")
 
 
 def digest(path):
@@ -37,23 +42,15 @@ def replace(path, write):
             interim.unlink(missing_ok=True)
 
 
-def write_preview(directory, version, filename):
-    head = f"""<!doctype html>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Collie {version} for Android</title>
-"""
-    install_page = directory / f"install-{version}.html"
-    install_html = (
-        f'{head}<h1>Collie {version} for Android</h1>\n'
-        f'<p><a href="{filename}" download>Download signed Android APK</a></p>\n'
-    )
-    index_html = (
-        f'{head}<h1>Collie Android</h1>\n'
-        f'<p><a href="{filename}" download>Download Collie {version} for Android</a></p>\n'
-    )
-    replace(install_page, lambda pending: pending.write(install_html.encode()))
-    replace(directory / "index.html", lambda pending: pending.write(index_html.encode()))
+def write_preview(directory, data, filename):
+    template = Template(Path(__file__).with_name("android-download.html").read_text())
+    page = template.substitute(
+        version=data["version"], filename=filename, code=data["versionCode"],
+        size=f'{data["bytes"] / 1_000_000:.1f} MB', sha256=data["sha256"], bytes=f'{data["bytes"]:,}',
+    ).encode()
+    install_page = directory / f'install-{data["version"]}.html'
+    replace(install_page, lambda pending: pending.write(page))
+    replace(directory / "index.html", lambda pending: pending.write(page))
     return install_page
 
 
@@ -67,10 +64,78 @@ def remove_old_releases(directory, current):
             path.unlink()
 
 
-def publish(apk, directory, tools, certificate):
+def write_compressed(apk, pending):
+    # Preserve the aligned, signed APK byte for byte for direct native loading.
+    with apk.open("rb") as source, gzip.GzipFile(
+        filename="", fileobj=pending, mode="wb", compresslevel=6, mtime=0,
+    ) as archive:
+        shutil.copyfileobj(source, archive)
+
+
+def verify_compressed(response, expected):
+    if response.status != 200 or response.length != expected["gzipBytes"]:
+        raise ValueError("Invalid compressed APK response")
+    sha = hashlib.sha256()
+    remaining = expected["bytes"]
+    try:
+        with gzip.GzipFile(fileobj=response, mode="rb") as archive:
+            while chunk := archive.read(65536):
+                remaining -= len(chunk)
+                if remaining < 0:
+                    raise ValueError("Oversized compressed APK")
+                sha.update(chunk)
+    except (OSError, EOFError, zlib.error) as error:
+        raise ValueError("Could not decode compressed APK") from error
+    if remaining or sha.hexdigest() != expected["sha256"]:
+        raise ValueError("Served compressed APK does not match the signed build")
+
+
+def verify_served(expected, port=18766, prefix=""):
+    """Check the VM end of the phone's SSH forward, including the actual APK."""
+    connection = HTTPConnection("127.0.0.1", port, timeout=15)
+    try:
+        connection.request("GET", f"{prefix}/{MANIFEST}")
+        with connection.getresponse() as response:
+            raw = response.read(8193)
+            if response.status != 200 or len(raw) > 8192 or json.loads(raw) != expected:
+                raise ValueError("Served manifest does not match the published build")
+        apk = f"{prefix}/collie-android-{expected['version']}-arm64-v8a.apk"
+        connection.request("GET", apk)
+        with connection.getresponse() as response:
+            if response.status != 200 or response.length != expected["bytes"] or (
+                hashlib.file_digest(response, "sha256").hexdigest() != expected["sha256"]
+            ):
+                raise ValueError("Served APK does not match the signed build")
+        if "gzipBytes" in expected:
+            connection.request("GET", apk + ".gz")
+            with connection.getresponse() as response:
+                verify_compressed(response, expected)
+    finally:
+        connection.close()
+
+
+def verify_visuals(version):
+    """Check the same shared UI on the release host before replacing any feed files."""
+    root = Path(__file__).resolve().parents[1]
+    state = Path.home() / ".local/state/collie/android-visuals"
+    baseline = state / "reviewed"
+    if not (baseline / "manifest.json").is_file():
+        raise ValueError(f"Missing reviewed visual baseline at {baseline}. See android/README.md.")
+    # The Android target cache can live on a different volume from the desktop client.
+    target = Path(os.environ.get("COLLIE_DESKTOP_TARGET_DIR", root / "target")).resolve()
+    subprocess.run(["rustup", "run", "1.99.1", "cargo", "build", "--locked", "--bin", "collie",
+                    "--target-dir", target], cwd=root, check=True)
+    report = state / f"comparison-{version}.html"
+    subprocess.run([sys.executable, root / "scripts/component-gallery.py",
+                    target / "debug/collie", report, "--screens", "--baseline", baseline],
+                   cwd=root, check=True)
+
+
+def publish(apk, directory, tools, certificate, *, live=False, app=False):
     badging = subprocess.check_output([tools / "aapt2", "dump", "badging", apk], text=True)
+    identifier = "io.github.seavenly.collie" if app else "dev.collie.prototype"
     package = re.search(
-        r"^package: name='dev\.collie\.prototype' versionCode='([0-9]+)' "
+        rf"^package: name='{re.escape(identifier)}' versionCode='([0-9]+)' "
         rf"versionName='({VERSION})'",
         badging,
     )
@@ -86,6 +151,13 @@ def publish(apk, directory, tools, certificate):
         raise ValueError("APK signing certificate does not match the expected certificate")
     subprocess.run([tools / "zipalign", "-c", "-P", "16", "4", apk], check=True)
     sha = digest(apk)
+    if live:
+        verify_visuals(version)
+        if digest(apk) != sha:
+            raise ValueError("APK changed during visual checks. Retry with the verified artifact.")
+    if app:
+        directory = directory / "app"
+        directory.mkdir(exist_ok=True)
     destination = directory / f"collie-android-{version}-arm64-v8a.apk"
     manifest = directory / MANIFEST
     with (directory / ".collie-update.lock").open("a") as lock:
@@ -102,21 +174,42 @@ def publish(apk, directory, tools, certificate):
         else:
             with apk.open("rb") as source:
                 replace(destination, lambda pending: shutil.copyfileobj(source, pending))
-        install_page = write_preview(directory, version, destination.name)
         data = {"version": version, "versionCode": code, "bytes": destination.stat().st_size, "sha256": sha}
+        compact = directory / (destination.name + ".gz")
+        replace(compact, lambda pending: write_compressed(destination, pending))
+        install_page = write_preview(directory, data, destination.name)
+        current = {destination, install_page}
+        if compact.stat().st_size < data["bytes"]:
+            data["gzipBytes"] = compact.stat().st_size
+            current.add(compact)
         replace(manifest, lambda pending: pending.write((json.dumps(data) + "\n").encode()))
-        remove_old_releases(directory, {destination, install_page})
+        if live:
+            verify_served(data, prefix="/app" if app else "")
+            print(f"Verified Check for updates over loopback: {version} (code {code})")
+        remove_old_releases(directory, current)
     return destination
 
 
 if __name__ == "__main__":
     arguments = argparse.ArgumentParser(description=__doc__)
     arguments.add_argument("apk", type=Path)
-    arguments.add_argument("feed_directory", type=Path)
+    arguments.add_argument("feed_directory", type=Path, nargs="?")
+    arguments.add_argument("--app", action="store_true", help="Publish the new package in the separate app/ feed")
+    arguments.add_argument("--live", action="store_true",
+                           help="Publish to the VM update service and verify its HTTP responses")
     arguments.add_argument("--build-tools", required=True, type=Path)
-    arguments.add_argument("--certificate-sha256", required=True)
+    arguments.add_argument("--certificate-sha256")
     args = arguments.parse_args()
     try:
-        print(publish(args.apk, args.feed_directory, args.build_tools, args.certificate_sha256))
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        if args.live:
+            if args.feed_directory or args.certificate_sha256:
+                arguments.error("--live uses the VM feed directory and pinned signing certificate")
+            args.feed_directory = Path.home() / ".local/share/collie/android-releases"
+            pin = Path.home() / ".config/collie/android-signing.sha256"
+            args.certificate_sha256 = pin.read_text().strip()
+        elif not args.feed_directory or not args.certificate_sha256:
+            arguments.error("provide --live or both feed_directory and --certificate-sha256")
+        print(publish(args.apk, args.feed_directory, args.build_tools, args.certificate_sha256,
+                      live=args.live, app=args.app))
+    except (OSError, ValueError, HTTPException, subprocess.CalledProcessError) as error:
         arguments.exit(1, f"{error}\n")

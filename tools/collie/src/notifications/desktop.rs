@@ -58,8 +58,7 @@ extern "C" fn event(identifier: *const c_char, status: c_int) {
         // The native delegate lends a terminated string only for this call.
         let identifier = unsafe { CStr::from_ptr(identifier) };
         if let Ok(id) = identifier.to_str()
-            && id.len() == 32
-            && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+            && super::valid_event_id(id)
         {
             inbox.activation = Some(id.to_owned());
         }
@@ -84,7 +83,7 @@ pub(crate) fn setup(wake: Waker) {
     }
 }
 
-pub(super) fn controls(s: &State) -> Option<El> {
+pub(crate) fn controls(s: &State) -> Option<El> {
     let enabled = s.command.desktop_alerts();
     let help = match s.desktop_alerts.permission {
         Permission::Unavailable => return None,

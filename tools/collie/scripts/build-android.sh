@@ -4,8 +4,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+LAUNCHER=CollieStart
+APP_ID=io.github.seavenly.collie
+FEED=(--app)
 ABI=arm64-v8a
 INSTALL=0
+PUBLISH=0
 PROFILE=dev
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -13,10 +17,18 @@ while [[ $# -gt 0 ]]; do
       ABI="${2:?Expected arm64-v8a or x86_64 after --abi.}"
       shift
       ;;
+    --legacy-bridge)
+      APP_ID=dev.collie.prototype
+      LAUNCHER=CollieActivity
+      FEED=()
+      ;;
     --install) INSTALL=1 ;;
     --release) PROFILE=release ;;
+    --publish) PUBLISH=1; PROFILE=release ;;
     -h|--help)
-      echo "Usage: $0 [--abi arm64-v8a|x86_64] [--release] [--install]"
+      echo "Usage: $0 [--abi arm64-v8a|x86_64] [--release] [--install] [--publish] [--legacy-bridge]"
+      echo "--publish builds an optimized ARM64 APK and verifies it on the live Check for updates feed."
+      echo "--legacy-bridge targets the old package and feed for one-time migration."
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -24,11 +36,20 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
+if [[ -n "${COLLIE_FIREBASE_CONFIG:-}" && "$APP_ID" == dev.collie.prototype ]]; then
+  echo "Unset COLLIE_FIREBASE_CONFIG for the legacy migration bridge." >&2
+  exit 2
+fi
 case "$ABI" in
   arm64-v8a) TARGET=aarch64-linux-android ;;
   x86_64) TARGET=x86_64-linux-android ;;
   *) echo "Unsupported Android ABI: $ABI" >&2; exit 2 ;;
 esac
+
+if [[ "$PUBLISH" -eq 1 && "$ABI" != arm64-v8a ]]; then
+  echo "Only ARM64 builds can be published to Check for updates." >&2
+  exit 2
+fi
 
 case "$(uname -s)" in
   Linux) NDK_HOST=linux-x86_64 ;;
@@ -100,6 +121,8 @@ python3 .deps/rune/scripts/check_android_so.py --so "$SO" --clang "$CLANG" \
   --require-symbol JNI_OnLoad \
   --require-symbol Java_dev_collie_prototype_CollieActivity_setPrivateDirectory \
   --require-symbol Java_dev_collie_prototype_CollieActivity_setSystemBackDispatching \
+  --require-symbol Java_dev_collie_prototype_CollieActivity_setActivityVisible \
+  --require-symbol Java_dev_collie_prototype_CollieActivity_setReducedMotion \
   --require-symbol Java_dev_collie_prototype_CollieActivity_detachCollieHost \
   --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieWebEvent \
   --require-symbol Java_dev_collie_prototype_CollieActivity_onCollieWebCover \
@@ -111,6 +134,11 @@ python3 .deps/rune/scripts/check_android_so.py --so "$SO" --clang "$CLANG" \
   --require-symbol Java_dev_collie_prototype_CollieAlertService_attachCollieAlertService \
   --require-symbol Java_dev_collie_prototype_CollieAlertService_detachCollieAlertService
 
+if [[ -n "${COLLIE_FIREBASE_CONFIG:-}" ]]; then
+  python3 scripts/prepare-android-push.py "$STAGE/push" "$COLLIE_FIREBASE_CONFIG" "$APP_ID" "$SO" "$ABI"
+  ANDROID_HOME="$SDK" gradle -p "$STAGE/push" --no-daemon --max-workers=2 assembleRelease
+  cp "$STAGE/push/build/outputs/apk/release/"*-unsigned.apk "$STAGE/unaligned.apk"
+else
 python3 scripts/prepare-android-webkit.py "$CARGO_TARGET_DIR/android-webkit" "$STAGE/webkit"
 "$KOTLINC" -cp "$ANDROID_JAR:$STAGE/webkit/webkit.jar:$STAGE/webkit/core.jar" -jvm-target 11 -d "$STAGE/classes.jar" \
   .deps/rune/crates/rune/android/src/main/java/dev/rune/*.kt android/*.kt
@@ -120,7 +148,12 @@ python3 scripts/prepare-android-webkit.py "$CARGO_TARGET_DIR/android-webkit" "$S
 cp assets/icon.png "$STAGE/res/mipmap-nodpi/collie.png"
 cp android/res/drawable/collie_status.xml "$STAGE/res/drawable/"
 "$SDK_BUILD/aapt2" compile --dir "$STAGE/res" -o "$STAGE/resources.zip"
-"$SDK_BUILD/aapt2" link -I "$ANDROID_JAR" --manifest android/AndroidManifest.xml \
+manifest=android/AndroidManifest.xml
+if [[ "$APP_ID" == dev.collie.prototype ]]; then
+  python3 scripts/prepare-android-bridge.py "$manifest" "$STAGE/AndroidManifest.xml"
+  manifest="$STAGE/AndroidManifest.xml"
+fi
+"$SDK_BUILD/aapt2" link -I "$ANDROID_JAR" --manifest "$manifest" \
   -o "$STAGE/unaligned.apk" "$STAGE/resources.zip"
 python3 - "$STAGE" "$SO" "$ABI" <<'PY'
 from pathlib import Path
@@ -135,6 +168,7 @@ with ZipFile(stage / "unaligned.apk", "a") as apk:
     apk.write(stage / "webkit" / "LICENSE.txt", "META-INF/Collie-AndroidX-LICENSE.txt", ZIP_DEFLATED)
     apk.write(library, f"lib/{abi}/libcollie.so", ZIP_STORED)
 PY
+fi
 rm "$SO"
 "$SDK_BUILD/zipalign" -f -P 16 4 "$STAGE/unaligned.apk" "$STAGE/aligned.apk"
 rm "$STAGE/unaligned.apk"
@@ -156,6 +190,9 @@ if [[ ! -f "$KEYSTORE" ]]; then
 fi
 
 APK="$OUT/collie-android-$ABI.apk"
+if [[ "$APP_ID" != dev.collie.prototype ]]; then
+  APK="$OUT/$APP_ID-$ABI.apk"
+fi
 "$SDK_BUILD/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
   --v4-signing-enabled false --out "$STAGE/collie.apk" "$STAGE/aligned.apk"
 "$SDK_BUILD/apksigner" verify "$STAGE/collie.apk"
@@ -163,7 +200,13 @@ APK="$OUT/collie-android-$ABI.apk"
 mv "$STAGE/collie.apk" "$APK"
 echo "Built APK: $APK"
 
+if [[ "$PUBLISH" -eq 1 ]]; then
+  python3 scripts/publish-android-update.py "$APK" "${FEED[@]}" --live --build-tools "$SDK_BUILD"
+elif [[ "$ABI" == arm64-v8a ]]; then
+  echo "Local build only. Check for updates is unchanged. Use --publish on the VM for an app update."
+fi
+
 if [[ "$INSTALL" -eq 1 ]]; then
   "$SDK/platform-tools/adb" install -r "$APK"
-  "$SDK/platform-tools/adb" shell am start -n dev.collie.prototype/.CollieActivity
+  "$SDK/platform-tools/adb" shell am start -n "$APP_ID/dev.collie.prototype.$LAUNCHER"
 fi

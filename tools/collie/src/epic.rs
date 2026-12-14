@@ -210,6 +210,17 @@ pub struct Worker {
     updates: mpsc::Receiver<Update>,
 }
 
+impl Entry {
+    fn qualify_holder(&mut self, client: &Client) {
+        if let Some(holder) = &mut self.holder {
+            holder.target = client.qualify_target(holder.target.clone());
+            if let Some(agent) = &mut holder.agent {
+                *agent = crate::server_id::qualify(&client.server, agent);
+            }
+        }
+    }
+}
+
 impl Worker {
     pub(crate) fn start(client: Client, wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
         let (list, list_reads) = mpsc::sync_channel(1);
@@ -224,6 +235,12 @@ impl Worker {
             .spawn(move || {
                 while list_reads.recv().is_ok() {
                     let result = read(&index_client, "/v1/epics", None, false)
+                        .map(|mut index: Index| {
+                            for entry in &mut index.entries {
+                                entry.qualify_holder(&index_client);
+                            }
+                            index
+                        })
                         .map_err(|error| error.to_string());
                     if index_send.send(Update::Index(result)).is_err() {
                         break;
@@ -244,7 +261,10 @@ impl Worker {
                         Some(&desired.key),
                         desired.force,
                     )
-                    .map(Box::new)
+                    .map(|mut model: Model| {
+                        model.entry.qualify_holder(&client);
+                        Box::new(model)
+                    })
                     .map_err(|error| error.to_string());
                     if send
                         .send(Update::Detail {

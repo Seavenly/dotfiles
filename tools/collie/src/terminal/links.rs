@@ -7,11 +7,10 @@ use super::{
 };
 use crate::{State, command_ui::navigation};
 
-pub(super) const LOCAL_FILE_LINKS: bool = !cfg!(target_os = "android");
 const REMOTE_FILE: &str = "This file path is on Rex. Copy the link address to use it there.";
 
-pub(super) fn can_open_on_client(link: &WebLink) -> bool {
-    LOCAL_FILE_LINKS || !link.is_file()
+pub(super) fn can_open_on_client(s: &State, target: &collie::backend::Target, link: &WebLink) -> bool {
+    !link.is_file() || crate::reports::local_files(s, &target.session)
 }
 
 pub(crate) struct Visit {
@@ -42,7 +41,7 @@ impl Visit {
     }
 
     pub(crate) fn can_open(&self, s: &State) -> bool {
-        can_open_on_client(&self.link)
+        can_open_on_client(s, self.terminal.target(), &self.link)
             && (self.link.opens_outside() || context_menu::can_preview(s, &self.terminal))
     }
 
@@ -87,7 +86,7 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     let Some(visit) = tx.focused().and_then(|focus| Visit::capture(s, focus)) else {
         return;
     };
-    if !can_open_on_client(&visit.link) {
+    if !can_open_on_client(s, visit.terminal.target(), &visit.link) {
         navigation::set_feedback(s, REMOTE_FILE.into(), tx);
         return;
     }
@@ -100,7 +99,7 @@ pub(super) fn open_default(
     link: &WebLink,
     tx: &mut Tx,
 ) -> bool {
-    if !can_open_on_client(link) || !terminal.current(s) {
+    if !can_open_on_client(s, terminal.target(), link) || !terminal.current(s) {
         return false;
     }
     #[cfg(collie_webview)]
@@ -129,7 +128,7 @@ pub(super) fn open_default(
 /// Open a link outside Collie: a web page in the system browser, and a file, which the
 /// browser opener refuses, in its default app, so a page that needs scripts can run them.
 pub(crate) fn open_outside(link: &WebLink, tx: &mut Tx) -> Result<(), String> {
-    if !can_open_on_client(link) {
+    if cfg!(target_os = "android") && link.is_file() {
         return Err(REMOTE_FILE.into());
     }
     match link.file_path() {

@@ -4,7 +4,11 @@ use crate::{
     command_ui::{CommandView, navigation::FocusOrigin},
     pane_resize::{self, Edge, Limits, PaneSize},
     theme,
-    ui::{chrome_button, color, font, label, terminal_for},
+    ui::{
+        chrome_button, color,
+        controls::{pane_tab, target_size},
+        font, label, terminal_for,
+    },
 };
 use collie::{
     backend::Target,
@@ -13,7 +17,7 @@ use collie::{
         SourceKind,
     },
 };
-use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 pub(crate) const DEFAULT_RAIL_WIDTH: u16 = 560;
@@ -85,9 +89,11 @@ pub(super) struct Today {
     request: u64,
     selected: Option<String>,
     updates_open: Option<String>,
+    more_open: Option<String>,
     show_skim: bool,
     show_history: bool,
     triage_hint: triage_panel::HintFocus,
+    keyboard_driven: bool,
     source_request: u64,
     source: Option<SourceView>,
     editor_request: u64,
@@ -294,15 +300,16 @@ impl State {
             return true;
         }
         if self.today.source.is_some() {
-            self.today.close_source(tx);
+            self.today.close_source(tx, self.compact_layout);
             return true;
         }
-        false
+        self.today.close_more(tx)
     }
 
     pub(super) fn hide_today(&mut self) {
         self.terminal_drag = None;
         self.today.open = false;
+        self.today.more_open = None;
         self.today.brief_actions_open = false;
         self.today.rail.cancel();
         self.today.triage_size.cancel();
@@ -324,7 +331,11 @@ impl State {
                 self.compact_today_terminal = false;
             }
         }
-        let mut changed = decision_toast::expire(self);
+        let mut changed = decision_toast::expire(self, tx);
+        if self.today.open && self.compact_layout {
+            let keyboard = tx.focus_visible();
+            changed |= std::mem::replace(&mut self.today.keyboard_driven, keyboard) != keyboard;
+        }
         let hint = tx
             .focused()
             .filter(|_| self.heading_focus == Some(crate::journal::Panel::Triage))
@@ -371,6 +382,7 @@ impl State {
                         self.today.source = None;
                         self.today.show_history = false;
                         self.today.updates_open = None;
+                        self.today.more_open = None;
                         self.today.editing = None;
                         self.today.terminal_focus = None;
                         self.today.undo_offer = None;
@@ -419,7 +431,7 @@ impl State {
                             .get(index)
                             .or_else(|| next.last())
                             .map(|item| item.id.clone());
-                        if focus_follows_selection {
+                        if focus_follows_selection && tx.focus_visible() {
                             self.today.focus_selected(tx);
                         } else {
                             self.today.reveal_selected(tx);
@@ -520,16 +532,19 @@ impl State {
             return true;
         }
         let is_notes = |directory: &str| std::path::Path::new(directory).starts_with(root);
+        let primary = crate::servers::primary(self);
         let anchor = self
             .snapshot
             .selected
             .as_ref()
+            .filter(|target| collie::server_id::server_of(&target.session) == primary)
             .filter(|target| self.working_directory(target).is_some_and(is_notes))
             .cloned()
             .or_else(|| {
                 self.snapshot
                     .sessions
                     .iter()
+                    .filter(|space| collie::server_id::server_of(&space.session_id) == primary)
                     .filter(|space| space.label.eq_ignore_ascii_case("notes"))
                     .find_map(|space| {
                         space
@@ -625,7 +640,8 @@ impl State {
         self.pending_resume = None;
         self.today.editing = None;
         self.today.terminal_focus = None;
-        let local = mapped.and_then(|id| self.tracked_agent(id));
+        let primary = crate::servers::primary(self);
+        let local = mapped.and_then(|id| self.tracked_agent(&collie::server_id::qualify(primary, id)));
         if let Some(target) = local
             .filter(|agent| {
                 agent.archived_at.is_none() && terminal_for(self, &agent.target).is_some()
@@ -655,7 +671,7 @@ impl State {
         match worker.open_conversation(
             conversation.clone(),
             reference.label.clone(),
-            self.snapshot.selected.clone(),
+            self.snapshot.selected.clone().filter(|target| collie::server_id::server_of(&target.session) == primary),
         ) {
             Ok(reply) => {
                 self.today.error = None;
@@ -733,7 +749,8 @@ impl State {
             .map(|target| target.session.clone())
             .or_else(|| {
                 self.snapshot.sessions.iter().find_map(|space| {
-                    (space.label.eq_ignore_ascii_case("notes")
+                    (collie::server_id::server_of(&space.session_id) == crate::servers::primary(self)
+                        && space.label.eq_ignore_ascii_case("notes")
                         && space.blocks.iter().any(|block| block.cwd == cwd))
                     .then(|| space.session_id.clone())
                 })
@@ -742,6 +759,7 @@ impl State {
         let prompt = triage_prompt(item);
         let cwd = cwd.to_owned();
         self.begin_launch_from(None, tx);
+        self.launch.server = crate::servers::primary(self).to_owned();
         self.launch.from_triage = true;
         self.launch.session = session;
         self.launch.title = TextEdit::new(title);
@@ -826,7 +844,7 @@ impl Today {
         }
     }
 
-    fn close_source(&mut self, tx: &mut Tx) {
+    fn close_source(&mut self, tx: &mut Tx, compact: bool) {
         let origin = self.source.take();
         self.reading_pane = ReadingPane::Triage;
         let key = origin
@@ -834,6 +852,10 @@ impl Today {
             .map(|source| source.return_to)
             .or_else(|| self.selected.as_ref().map(|id| format!("triage/{id}")));
         if let Some(key) = &key {
+            // A source can open in a docked pane and return after folding the phone.
+            if compact && (key.ends_with("/source") || key.ends_with("/inbox-line")) {
+                self.more_open = self.selected.clone();
+            }
             tx.scroll_into_view_in("today-triage-scroll", key);
         }
         tx.focus_when_shown(key.as_deref().unwrap_or("today-triage"), tx.by_keys());
@@ -1131,7 +1153,7 @@ fn heading(title: &str) -> El {
 
 fn panel_heading(s: &State, title: &str, panel: crate::journal::Panel) -> El {
     text(title)
-        .font(font(15.5, 650.0))
+        .font(crate::ui::type_scale::heading())
         .color(crate::ui::heading_color(s, panel))
 }
 
@@ -1147,11 +1169,9 @@ fn copy(content: &str) -> El {
 }
 
 fn warning(content: &str) -> El {
-    text(content)
-        .font(font(12.0, 500.0))
-        .wrap()
-        .color(color(theme::WORKING))
+    crate::ui::controls::Feedback::Warning.text(content).wrap()
 }
+
 fn scroll(key: &str, content: El) -> El {
     col()
         .key(key)
@@ -1165,14 +1185,17 @@ fn scroll(key: &str, content: El) -> El {
         .scroll_margin(10.0)
         .child(content)
 }
-fn surface() -> El {
+// On a cover display a 44pt header also holds the touch targets. Trade
+// padding for that extra height so all three reading panes start together.
+fn surface(compact: bool) -> El {
     col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(6.0)
+        .gap(if compact { 1.0 } else { 6.0 })
         .px(12.0)
-        .py(8.0)
+        .pt(if compact { 2.0 } else { 8.0 })
+        .pb(8.0)
 }
 
 fn can_open(s: &State, reference: &Reference) -> bool {
@@ -1184,7 +1207,7 @@ fn can_open(s: &State, reference: &Reference) -> bool {
     }
 }
 
-fn refs(s: &State, key: &str, refs: &[Reference]) -> Option<El> {
+fn refs(s: &State, key: &str, refs: &[Reference], touch: bool) -> Option<El> {
     if refs.is_empty() {
         return None;
     }
@@ -1202,7 +1225,7 @@ fn refs(s: &State, key: &str, refs: &[Reference]) -> Option<El> {
                     .role("button")
                     .label(format!("{kind} {}", reference.label))
                     .focusable(true)
-                    .h(23.0)
+                    .h(target_size(touch, 23.0))
                     .px(7.0)
                     .gap(5.0)
                     .center()
@@ -1214,16 +1237,16 @@ fn refs(s: &State, key: &str, refs: &[Reference]) -> Option<El> {
                         "brief-link",
                         move |s: &mut State, tx: &mut Tx| s.today_ref(&reference, &focus, tx),
                     ))
-                    .child(text(kind).font(font(11.0, 650.0)).color(color(tint)))
+                    .child(text(kind).font(crate::ui::type_scale::caption()).color(color(tint)))
                     .child(
                         text(&title)
-                            .font(font(12.0, 500.0))
+                            .font(crate::ui::type_scale::control())
                             .color(color(theme::PROSE))
                             .truncate(),
                     ),
             );
         } else {
-            links = links.child(label(format!("{title} · unavailable")).font(font(11.0, 500.0)));
+            links = links.child(label(format!("{title} · unavailable")).font(crate::ui::type_scale::metadata()));
         }
     }
     Some(links)
@@ -1243,7 +1266,10 @@ fn reference_kind(reference: &Reference) -> (&'static str, theme::Role) {
     }
 }
 
-fn source_panel(s: &State, source: &SourceView) -> El {
+fn source_panel(s: &State, source: &SourceView, touch: bool, width: f32) -> El {
+    // Keep both actions beside the title above the IME. Long captions can
+    // otherwise wrap onto three lines and consume the entire reading area.
+    let condensed = touch && width < 380.0;
     let inbox = source.kind == SourceKind::InboxLine;
     let (title, loading) = if inbox {
         ("Inbox context", "Reading the inbox line…")
@@ -1251,8 +1277,8 @@ fn source_panel(s: &State, source: &SourceView) -> El {
         ("Source note", "Reading source note…")
     };
     let mut body = match &source.result {
-        None => label(loading).role("status"),
-        Some(Err(error)) => warning(error),
+        None => crate::ui::controls::Feedback::Loading.row(loading),
+        Some(Err(error)) => crate::ui::controls::Feedback::Error.row(error),
         Some(Ok(note)) => {
             let content = if let Some(context) = &note.inbox {
                 inbox_excerpt(context)
@@ -1275,7 +1301,7 @@ fn source_panel(s: &State, source: &SourceView) -> El {
         .as_ref()
         .is_some_and(|snapshot| snapshot.notes_editor)
         && matches!(source.result, Some(Ok(_)));
-    surface()
+    surface(s.compact_layout)
         .key("today-source")
         .focusable(true)
         .on_key(|s: &mut State, event, tx| {
@@ -1292,7 +1318,7 @@ fn source_panel(s: &State, source: &SourceView) -> El {
                 return true;
             }
             if event.key == Key::Escape {
-                s.today.close_source(tx);
+                s.today.close_source(tx, s.compact_layout);
                 true
             } else {
                 false
@@ -1301,12 +1327,20 @@ fn source_panel(s: &State, source: &SourceView) -> El {
         .child(
             row()
                 .w_full()
-                .gap(8.0)
+                .gap(if condensed { 4.0 } else { 8.0 })
                 .items_center()
                 .child(
-                    heading(title).color(crate::ui::heading_color(s, crate::journal::Panel::Brief)),
+                    heading(if touch && width < 248.0 {
+                        if inbox { "Inbox" } else { "Note" }
+                    } else {
+                        title
+                    })
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate()
+                    .label(title)
+                    .color(crate::ui::heading_color(s, crate::journal::Panel::Brief)),
                 )
-                .child(el().grow(1.0))
                 .children(edit.then(|| {
                     let item = source.item.clone();
                     let label = if s.today.editing.is_some() {
@@ -1314,25 +1348,40 @@ fn source_panel(s: &State, source: &SourceView) -> El {
                     } else {
                         "Edit in terminal"
                     };
-                    chrome_button("today-source-edit", label, false, move |s, _| {
-                        let source = if inbox {
-                            EditorSource::Inbox { item: item.clone() }
-                        } else {
-                            EditorSource::Linked { item: item.clone() }
-                        };
-                        s.edit_notes(source);
-                    })
-                    .press_on_return()
+                    chrome_button(
+                        "today-source-edit",
+                        if condensed { "Edit" } else { label },
+                        false,
+                        move |s, _| {
+                            let source = if inbox {
+                                EditorSource::Inbox { item: item.clone() }
+                            } else {
+                                EditorSource::Linked { item: item.clone() }
+                            };
+                            s.edit_notes(source);
+                        },
+                    )
+                    .label(label)
+                    .help(label)
+                    .min_w(target_size(touch, 0.0))
+                    .h(target_size(touch, 28.0))
                     .disabled(s.today.editing.is_some() || s.today.worker.is_none())
                 }))
                 .child(
-                    chrome_button("today-source-back", "Back to triage", false, |s, tx| {
-                        s.today.close_source(tx)
-                    })
-                    .press_on_return()
+                    chrome_button(
+                        "today-source-back",
+                        if condensed { "Back" } else { "Back to triage" },
+                        false,
+                        |s, tx| s.today.close_source(tx, s.compact_layout),
+                    )
+                    .label("Back to triage")
+                    .help("Back to triage")
+                    .min_w(target_size(touch, 0.0))
+                    .h(target_size(touch, 28.0))
                     .shortcut_hint("Escape"),
                 ),
         )
+        .children(s.compact_layout.then(crate::ui::divider))
         .child(scroll("today-source-scroll", body))
 }
 
@@ -1476,26 +1525,100 @@ fn triage_divider() -> El {
         })
 }
 
+fn open_mobile_pane(s: &mut State, reading: Option<ReadingPane>, tx: &mut Tx) {
+    crate::ui::Drawer::dismiss_sidebar(s);
+    s.compact_today_terminal = reading.is_none();
+    if let Some(pane) = reading {
+        s.today.reading_pane = pane;
+        tx.focus_when_shown(pane.focus_key(&s.today), tx.by_keys());
+        if pane == ReadingPane::Triage {
+            s.today.reveal_selected(tx);
+        }
+    } else {
+        tx.focus_when_shown("terminal", tx.by_keys());
+    }
+}
+
+fn mobile_pane(s: &State, key: &str, caption: &str, pane: Option<ReadingPane>) -> El {
+    let selected = (!s.compact_today_terminal).then_some(s.today.reading_pane);
+    pane_tab(key, caption, pane == selected, move |s, tx| {
+        open_mobile_pane(s, pane, tx)
+    })
+}
+
+// Use the existing toolbar height on the cover display. Keep each target
+// fixed as the triage count changes or a confirmation arrives.
+pub(super) fn mobile_tabs(s: &State, width: f32) -> El {
+    const BRIEF: &str = "today-cover-brief";
+    const TRIAGE: &str = "today-cover-triage";
+    const TERMINAL: &str = "today-cover-terminal";
+    // On a 360pt phone, keep the direct terminal tab by giving the
+    // count to the accessible label and the Triage heading.
+    let terminal = width >= 360.0;
+    let show_count = width >= 320.0 && (!terminal || width >= 390.0);
+    let terminal_width = if show_count { 66.0 } else { 58.0 };
+    let mut keys = vec![BRIEF, TRIAGE];
+    if terminal {
+        keys.push(TERMINAL);
+    }
+    let count = s
+        .today
+        .triage()
+        .map(|triage| triage.items.len() + triage.brief.len());
+    let caption = count
+        .filter(|&n| n > 0 && show_count)
+        .map_or_else(|| "Triage".to_owned(), |n| format!("Triage {n}"));
+    let triage_width = if show_count { 66.0 } else { 46.0 };
+    crate::ui::compact_pane_tabs("today-cover-tabs", "Today panes", keys, false)
+        .px(0.0)
+        .gap(2.0)
+        .w(46.0 + triage_width + if terminal { 2.0 + terminal_width } else { 0.0 })
+        .child(
+            mobile_pane(s, BRIEF, "Brief", Some(ReadingPane::Brief))
+                .px(2.0)
+                .w(44.0),
+        )
+        .child(
+            mobile_pane(s, TRIAGE, &caption, Some(ReadingPane::Triage))
+                .px(2.0)
+                .w(triage_width)
+                .label(count.map_or_else(
+                    || "Triage".to_owned(),
+                    |n| format!("Triage, {n} to look at"),
+                )),
+        )
+        .children(terminal.then(|| {
+            mobile_pane(s, TERMINAL, "Terminal", None)
+                .px(2.0)
+                .w(terminal_width)
+        }))
+}
+
 pub(super) fn mobile_sidebar(s: &State) -> El {
-    let showing_terminal = s.compact_today_terminal;
-    let pane = |key, caption, reading| {
-        chrome_button(key, caption, !showing_terminal && s.today.reading_pane == reading,
-            move |s, tx| {
-                crate::ui::Drawer::dismiss_sidebar(s);
-                s.compact_today_terminal = false;
-                s.today.reading_pane = reading;
-                tx.focus_when_shown(reading.focus_key(&s.today), tx.by_keys());
-            },
-        ).w_full().h(44.0).press_on_return()
-    };
-    col().key("mobile-today-sidebar").w_full().padding(8.0).gap(4.0)
-        .child(pane("compact-today-brief", "Brief", ReadingPane::Brief))
-        .child(pane("compact-today-triage", "Triage", ReadingPane::Triage))
-        .child(chrome_button("compact-today-terminal", "Terminal", showing_terminal, |s, tx| {
-            crate::ui::Drawer::dismiss_sidebar(s);
-            s.compact_today_terminal = true;
-            tx.focus_when_shown("terminal", tx.by_keys());
-        }).w_full().h(44.0).press_on_return())
+    crate::ui::compact_pane_tabs(
+        "mobile-today-sidebar",
+        "Today panes",
+        vec![
+            "compact-today-brief",
+            "compact-today-triage",
+            "compact-today-terminal",
+        ],
+        true,
+    )
+    .w_full()
+    .padding(8.0)
+    .gap(4.0)
+    .child(mobile_pane(s, "compact-today-brief", "Brief", Some(ReadingPane::Brief)).w_full())
+    .child(
+        mobile_pane(
+            s,
+            "compact-today-triage",
+            "Triage",
+            Some(ReadingPane::Triage),
+        )
+        .w_full(),
+    )
+    .child(mobile_pane(s, "compact-today-terminal", "Terminal", None).w_full())
 }
 
 pub(super) fn view(
@@ -1539,17 +1662,26 @@ pub(super) fn view(
     } else {
         rail_width
     };
+    // On the cover display, reserve footer space for keyboard hints only
+    // while the keyboard is driving focus. Touch actions remain available.
+    let show_hints = !mobile_navigation || s.today.keyboard_driven;
     let brief = ReadingPane::Brief.track_focus(crate::ui::workspace_pane(
-        brief_panel::view(s, pane_width, touch_controls)
+        brief_panel::view(s, pane_width, touch_controls, show_hints)
             .fill(color(theme::PANEL))
             .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
     ));
+    // The saved split still reflects the previous frame while the keyboard opens.
+    let scroll_footer = if single_reading || sideways {
+        height <= crate::ui::SHORT_WORKSPACE_HEIGHT
+    } else {
+        triage_height(s) < 210.0
+    };
     let triage = ReadingPane::Triage.track_focus(crate::ui::workspace_pane(
         col()
             .key("today-triage-pane")
             .min_w(0.0)
             .min_h(0.0)
-            .child(triage_panel::view(s, pane_width, touch_controls))
+            .child(triage_panel::view(s, pane_width, touch_controls, scroll_footer, show_hints))
             .padding(1.0)
             .fill(color(theme::PANEL))
             .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
@@ -1593,7 +1725,7 @@ pub(super) fn view(
             short_landscape,
         )
             .child(
-                crate::ui::chrome_button(
+                pane_tab(
                     "compact-today-brief",
                     "Brief",
                     showing_brief,
@@ -1601,25 +1733,17 @@ pub(super) fn view(
                         s.compact_today_terminal = false;
                         s.today.reading_pane = ReadingPane::Brief;
                     },
-                )
-                .h(44.0)
-                .role("tab")
-                .focus_selected(showing_brief)
-                .press_on_return(),
+                ),
             )
             .children(single_reading.then(|| {
                 let selected = !showing_terminal && s.today.reading_pane == ReadingPane::Triage;
-                chrome_button("compact-today-triage", "Triage", selected, |s, _| {
+                pane_tab("compact-today-triage", "Triage", selected, |s, _| {
                     s.compact_today_terminal = false;
                     s.today.reading_pane = ReadingPane::Triage;
                 })
-                .h(44.0)
-                .role("tab")
-                .focus_selected(selected)
-                .press_on_return()
             }))
             .child(
-                crate::ui::chrome_button(
+                pane_tab(
                     "compact-today-terminal",
                     "Terminal",
                     showing_terminal,
@@ -1627,11 +1751,7 @@ pub(super) fn view(
                         s.compact_today_terminal = true;
                         tx.focus_when_shown("terminal", false);
                     },
-                )
-                .h(44.0)
-                .role("tab")
-                .focus_selected(showing_terminal)
-                .press_on_return(),
+                ),
             );
         let content = if showing_terminal {
             terminal

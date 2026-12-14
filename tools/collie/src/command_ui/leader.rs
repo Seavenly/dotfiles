@@ -742,16 +742,14 @@ pub(crate) fn hint(s: &State, width: f32) -> Option<El> {
 
 pub(super) fn setting(s: &State) -> El {
     let enabled = s.command.preferences.terminal_leader;
-    crate::ui::chrome_button(
+    crate::ui::controls::setting_switch(
         "terminal-prefix-toggle",
-        if enabled { "Ctrl-A prefix on" } else { "Ctrl-A prefix off" },
+        "Ctrl-A prefix",
         enabled,
         move |s, _| {
             cancel(s);
             CommandView::change(s, move |prefs| prefs.terminal_leader = !enabled);
         },
     )
-    .press_on_return()
-    .checked(enabled)
     .help("Use Ctrl-A as a shortcut prefix inside a Rex terminal. Press Ctrl-A twice to send it to the terminal.")
 }

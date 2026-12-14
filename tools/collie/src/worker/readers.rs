@@ -1,7 +1,10 @@
 //! Read-only connections keep terminal output and metadata off the input lane.
-use super::{SearchAction, SelectionAction, ViewportChange, Wake};
+use super::{
+    SearchAction, SelectionAction, ViewportChange, Wake,
+    catalog::{self, Read},
+};
 use crate::{
-    backend::{Backend, Session, Target},
+    backend::{Backend, Session, Target, catalog::Reader},
     protocol::Endpoint,
     terminal_screen::{TerminalFrame, TerminalScreen},
     terminal_stream::TerminalStream,
@@ -14,7 +17,7 @@ use tokio::{
     time::Instant,
 };
 
-type Catalog = Option<(u64, Result<Arc<[Session]>, String>)>;
+type Catalog = Option<(u64, Read, Result<Arc<[Session]>, String>)>;
 type Preview = Option<(u64, Result<TerminalFrame, String>)>;
 
 const OUTPUT_FRAME_INTERVAL: Duration = Duration::from_millis(16);
@@ -202,14 +205,30 @@ async fn catalog_loop(
     let mut backend = None;
     let initial_retry = Duration::from_millis(450);
     let mut retry = initial_retry;
-    loop {
-        let epoch = *requests.borrow_and_update();
+    #[cfg(all(target_os = "android", collie_webview))]
+    let mut interest = crate::android_host::catalog_interest();
+    #[cfg(not(all(target_os = "android", collie_webview)))]
+    let (_foreground, mut interest) = watch::channel(crate::polling::Interest {
+        visible: true,
+        alerts: false,
+    });
+    let mut delay = Duration::ZERO;
+    while let Some(scope) = catalog::next(&mut requests, &mut interest, delay).await {
+        // Do not consume a mutation arriving after the timer won the race.
+        // Leaving it unseen lets the cancellation branch below supersede us.
+        let epoch = *requests.borrow();
         let result = tokio::select! {
             result = async {
                 if backend.is_none() {
-                    backend = Some(Backend::connect_endpoint(&endpoint).await?);
+                    backend = Some(Reader::new(Backend::connect_endpoint(&endpoint).await?));
                 }
-                backend.as_mut().expect("connected catalog").catalog().await
+                let reader = backend.as_mut().expect("connected catalog");
+                let read = if !cfg!(target_os = "android") && scope == Read::Poll {
+                    Read::Workspace
+                } else {
+                    scope
+                };
+                reader.read(read).await
             } => result,
             changed = requests.changed() => {
                 if changed.is_err() {
@@ -218,28 +237,26 @@ async fn catalog_loop(
                 // A mutation has superseded this read. The abandoned socket
                 // could still contain replies from the cancelled request.
                 backend = None;
+                // changed() consumed the request. Preserve the full refresh
+                // even if the Activity stopped during the cancelled read.
+                requests.mark_changed();
                 continue;
             }
         }
-        .map(Arc::from)
         .map_err(|e: anyhow::Error| format!("{e:#}"));
         let failed = result.is_err();
-        if output.send(Some((epoch, result))).is_err() {
+        if output.send(Some((epoch, scope, result))).is_err() {
             return;
         }
-        let delay = if failed {
+        delay = if failed {
             backend = None;
             let delay = retry;
             retry = (retry * 2).min(Duration::from_secs(8));
             delay
         } else {
             retry = initial_retry;
-            Duration::from_secs(2)
+            crate::polling::current().catalog()
         };
-        tokio::select! {
-            _=tokio::time::sleep(delay)=>{},
-            changed=requests.changed()=>if changed.is_err() {return;},
-        }
     }
 }
 

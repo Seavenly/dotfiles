@@ -32,7 +32,7 @@ impl Bookmark {
         if self.target != binding.target {
             return None;
         }
-        collie::report_link::ReportLink::parse(&self.address).filter(|link| link.id == binding.id)
+        collie::report_link::ReportLink::parse(&self.address).filter(|link| link.id == collie::server_id::local(&binding.id))
     }
 }
 
@@ -53,6 +53,14 @@ pub(super) enum PatchWorkspace {
     Command,
     Today,
     Review,
+}
+
+/// A remote absolute path must never resolve to a same-named client file.
+/// Report URLs are portable and are resolved separately against their owner.
+pub(crate) fn local_files(s: &State, id: &str) -> bool {
+    !cfg!(target_os = "android")
+        && crate::servers::config(s, collie::server_id::server_of(id))
+            .is_ok_and(|config| config.host.is_empty())
 }
 
 pub(super) fn published<'a>(s: &'a State, target: &Target) -> Option<&'a Report> {
@@ -83,13 +91,37 @@ pub(super) fn sole_linked_review<'a>(s: &'a State, owner: &str) -> Option<&'a st
     reviews.all(|key| key == review).then_some(review)
 }
 
+// Portable links carry only the host's report ID. Never guess between two
+// servers publishing the same report, even when one is temporarily offline.
+#[cfg(any(collie_webview, test))]
+fn unique_report<'a>(reports: &'a [Report], id: &str) -> Option<&'a Report> {
+    let mut matches = reports.iter().filter(|report| collie::server_id::local(&report.id) == id);
+    let report = matches.next()?;
+    matches.next().is_none().then_some(report)
+}
+
+#[cfg(collie_webview)]
+pub(super) fn resolve_link(s: &State, id: &str) -> Option<Binding> {
+    let report = unique_report(&s.attention.reports, id)?;
+    let target = live_report_target(s, &report.id)?;
+    Some(Binding { target: target.clone(), id: report.id.clone() })
+}
+
 #[cfg(collie_webview)]
 pub(super) fn live_report_target<'a>(s: &'a State, id: &str) -> Option<&'a Target> {
     if s.hq_worker.is_none()
         || s.hq_error.is_some()
         || !s.attention_loaded
-        || !matches!(s.snapshot.connection, Connection::Online(_))
+        || (!crate::servers::multiple(s) && !matches!(s.snapshot.connection, Connection::Online(_)))
     {
+        return None;
+    }
+    let owner = collie::server_id::server_of(id);
+    if crate::servers::multiple(s) && !crate::servers::ready(s, owner) {
+        return None;
+    }
+    let worker = s.hq_worker.as_ref()?;
+    if !worker.has_server(owner) || worker.error_for(owner).is_some() {
         return None;
     }
     let target = &s
@@ -130,6 +162,10 @@ impl Source {
         let Some(worker) = &s.hq_worker else {
             return Self::Offline;
         };
+        let owner = collie::server_id::server_of(id);
+        if !worker.has_server(owner) || worker.error_for(owner).is_some() {
+            return Self::Offline;
+        }
         let Some(report) = published(s, target).filter(|report| report.id == id) else {
             return Self::Missing;
         };
@@ -979,5 +1015,31 @@ mod tests {
                 .is_none()
             );
         }
+    }
+}
+
+#[test]
+fn portable_report_links_require_unique_owners() {
+    let id = "b".repeat(48);
+    let report = |server: &str| Report {
+        target: Target {
+            session: collie::server_id::qualify(server, "s"),
+            block: collie::server_id::qualify(server, "b"),
+        },
+        id: collie::server_id::qualify(server, &id),
+        modified: None,
+        revision: None,
+    };
+    let reports = [report("lab"), report("")];
+    assert!(unique_report(&reports, &id).is_none());
+    let lab = unique_report(&reports[..1], &id).unwrap();
+    assert_eq!(lab.id, reports[0].id);
+    let bookmark = Bookmark {
+        target: lab.target.clone(), address: format!("collie://report/{id}"),
+        section: None, reading: None,
+    };
+    for item in &reports {
+        let binding = Binding { target: item.target.clone(), id: item.id.clone() };
+        assert_eq!(bookmark.link_for(&binding).is_some(), item == lab);
     }
 }

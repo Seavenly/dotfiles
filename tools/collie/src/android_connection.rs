@@ -3,21 +3,27 @@ use crate::{
     Snapshot, State, Worker,
     android_credentials::Credential,
     android_ssh::{HqForward, Identity, SshProfile, private_directory, verify_connection},
-    notifications::system::BackgroundConnection,
+    notifications::system::{self, BackgroundConnection, Connections},
+    servers::{self, Config},
     theme,
     ui::{button, color, divider, font, primary_button},
 };
 use anyhow::{Context, Result, ensure};
 use rune::{Align, El, ScrollSpec, TextEdit, Tx, Waker, col, row, text, text_input};
-use std::sync::{Arc, mpsc::{self, Receiver, TryRecvError}};
+use std::sync::{
+    Arc,
+    mpsc::{self, Receiver, TryRecvError},
+};
 
 pub(crate) struct ConnectionView {
     pub editing: bool,
     profile: Option<ServerProfile>,
     pending: Option<ConnectionCheck>,
-    background_connection: Option<Arc<BackgroundConnection>>,
+    connections: Arc<Connections>,
+    joining: bool,
+    checked_hq: Option<HqForward>,
     update_forward: Option<HqForward>,
-    identity: Option<Identity>,
+    pub(crate) identity: Option<Identity>,
     wake: Option<Waker>,
     host: TextEdit,
     port: TextEdit,
@@ -54,7 +60,9 @@ impl Default for ConnectionView {
             editing: true,
             profile: None,
             pending: None,
-            background_connection: None,
+            connections: Arc::default(),
+            joining: false,
+            checked_hq: None,
             update_forward: None,
             identity: None,
             wake: None,
@@ -106,7 +114,7 @@ fn start(
     checked_hq: Option<HqForward>,
 ) -> Result<()> {
     let cold_start = restore && s.android.profile.is_none();
-    let identity = s.android.identity.clone().context("SSH key unavailable")?;
+
     let wake = s
         .android
         .wake
@@ -117,7 +125,7 @@ fn start(
     let scope = blake3::hash(&serde_json::to_vec(&profile.rex)?)
         .to_hex()
         .to_string();
-    let alert_scope = blake3::hash(&serde_json::to_vec(&profile)?).to_hex().to_string();
+
     if !restore {
         s.notification_activation = None;
         if s.android.profile.is_some() {
@@ -136,71 +144,51 @@ fn start(
     s.terminal_resize = None;
     crate::command_ui::companion::reset_reader(s);
     let selected = crate::command_ui::CommandView::restore_connection_state(s, scope, cold_start);
+    let home = Config {
+        name: profile.rex.host.clone(),
+        host: profile.rex.host.clone(),
+        user: profile.rex.user.clone(),
+        port: profile.rex.port.to_string(),
+        socket: profile.rex.socket.clone(),
+        fingerprint: profile.rex.fingerprint.clone(),
+        hq_port: profile
+            .hq
+            .as_ref()
+            .map(|hq| hq.port.to_string())
+            .unwrap_or_default(),
+        ..Config::default()
+    };
+    servers::init(s, wake.clone(), home);
+    let selected = selected
+        .filter(|target| servers::is_enabled(s, crate::server_id::server_of(&target.session)));
     s.snapshot = Snapshot {
         selected: selected.clone(),
         ..Snapshot::default()
     };
-    let rex_wake = wake.clone();
-    s.worker = Some(Worker::start_ssh(
-        profile.rex.clone(),
-        identity.clone(),
-        selected,
-        move || rex_wake(),
-    ));
-    s.hq_worker = None;
-    s.command.stop_hq_readers();
-    s.review.replace_reader(None);
-    s.epic.replace_reader(None);
-    s.today.replace_worker(None);
-    s.hq_error = None;
-    s.last_hq_read = None;
-    s.attention_loaded = false;
-    s.attention = crate::hq::Attention::default();
-    s.archive = Default::default();
-    s.archive_loaded = None;
-    s.archive_error = None;
+    s.worker = Some(Worker::empty(move || wake(), selected));
     s.archive_undo = None;
-    s.android.background_connection = None;
-    let alerts_enabled = s.command.desktop_alerts();
-    let (alert_generation, managed, observe) = crate::notifications::system::attention_feed(alerts_enabled);
-    let mut hq_connection = None;
-    if let Some(hq) = &profile.hq {
-        let connection = (|| {
-            let forward = match checked_hq {
-                Some(forward) => forward,
-                None => HqForward::start(profile.rex.clone(), identity.clone(), hq.port)
-                    .context("Open the Collie HQ forward")?,
-            };
-            let hq_wake = wake.clone();
-            let worker = crate::hq::Worker::start_with_token(
-                &forward.origin,
-                &hq.token,
-                move || hq_wake(),
-                observe,
-            )?;
-            hq_connection = Some((worker.clone(), forward));
-            Ok(Some(worker))
-        })();
-        crate::setup_hq(s, connection, wake);
-    } else {
-        crate::setup_hq(s, Ok(None), wake);
+    if s.android
+        .profile
+        .as_ref()
+        .is_some_and(|old| old.rex != profile.rex)
+    {
+        s.android.update_forward = None;
+    }
+    s.android.profile = Some(profile);
+    s.android.checked_hq = checked_hq;
+    // Hand the service the complete set at once. During Activity recreation
+    // it can keep the old lease until every enabled endpoint is registered.
+    s.android.connections = Arc::default();
+    s.android.joining = true;
+    servers::join_saved(s);
+    s.android.joining = false;
+    s.android.checked_hq = None;
+    sync_alerts(s);
+    if s.hq_worker.is_none() {
         s.today.open = false;
         s.review.open = false;
         s.epic.open = false;
     }
-    s.android.background_connection = Some(Arc::new(BackgroundConnection::start(
-        hq_connection, profile.rex.clone(), identity, alert_generation, managed,
-    )?));
-    crate::notifications::system::configure(
-        alert_generation,
-        alerts_enabled,
-        &alert_scope,
-        s.android.background_connection.as_ref(),
-    );
-    if s.android.profile.as_ref().is_some_and(|old| old.rex != profile.rex) {
-        s.android.update_forward = None;
-    }
-    s.android.profile = Some(profile);
     s.android.editing = false;
     s.android.notice.clear();
     if s.html.open() {
@@ -210,13 +198,122 @@ fn start(
     Ok(())
 }
 
+fn sync_alerts(s: &State) {
+    if !s.android.joining {
+        system::configure(s.command.desktop_alerts(), &s.android.connections);
+    }
+}
+
+pub(crate) fn attach(
+    s: &mut State,
+    id: &str,
+    config: &Config,
+) -> Result<Option<crate::hq::Worker>> {
+    let profile = if id.is_empty() {
+        s.android.profile.clone().context("No saved Rex profile")?
+    } else {
+        ServerProfile {
+            rex: SshProfile {
+                host: config.host.clone(),
+                port: config.port.parse().context("Invalid SSH port")?,
+                user: config.user.clone(),
+                socket: config.socket.clone(),
+                fingerprint: config.fingerprint.clone(),
+            },
+            hq: if config.hq_port.is_empty() {
+                None
+            } else {
+                Some(HqProfile {
+                    port: config.hq_port.parse().context("Invalid HQ port")?,
+                    token: config.hq_token.clone(),
+                })
+            },
+        }
+    };
+    let identity = s.android.identity.clone().context("SSH key unavailable")?;
+    let wake = s
+        .android
+        .wake
+        .clone()
+        .context("The client is still starting")?;
+    let scope = blake3::hash(&serde_json::to_vec(&profile)?)
+        .to_hex()
+        .to_string();
+    let worker = s.worker.as_ref().context("Rex unavailable")?;
+    worker.add_ssh(id, profile.rex.clone(), identity.clone(), None)?;
+    let catalog = worker
+        .alert_catalog_for(id)
+        .context("Rex server was disconnected")?;
+    let (generation, managed, observe) = system::attention_feed();
+    let mut connection = None;
+    let result = (|| -> Result<Option<crate::hq::Worker>> {
+        let Some(hq) = &profile.hq else {
+            return Ok(None);
+        };
+        let forward = if id.is_empty()
+            && let Some(forward) = s.android.checked_hq.take()
+        {
+            forward
+        } else {
+            HqForward::start(profile.rex.clone(), identity.clone(), hq.port)
+                .context("Open the Collie HQ forward")?
+        };
+        let reader = crate::hq::Worker::start_with_token(
+            &forward.origin,
+            &hq.token,
+            move || wake(),
+            observe,
+        )?;
+        connection = Some((reader.clone(), forward));
+        Ok(Some(reader))
+    })();
+    // A failed HQ setup must not disable this server's Rex-only alerts.
+    let background = BackgroundConnection::start(
+        connection,
+        profile.rex,
+        identity,
+        generation,
+        managed,
+        catalog,
+        scope,
+    )?;
+    Arc::make_mut(&mut s.android.connections).insert(id.into(), Arc::new(background));
+    sync_alerts(s);
+    result
+}
+
+pub(crate) fn detach(s: &mut State, id: &str) {
+    if id.is_empty() {
+        s.android.update_forward = None;
+    }
+    if s.notification_activation
+        .as_ref()
+        .is_some_and(|(key, _)| crate::server_id::server_of(key) == id)
+    {
+        s.notification_activation = None;
+    }
+    Arc::make_mut(&mut s.android.connections).remove(id);
+    sync_alerts(s);
+}
+
 pub(crate) fn check_for_updates(s: &mut State) -> Result<()> {
     if s.android.update_forward.is_none() {
-        let profile = s.android.rex_profile().context("Connect to Rex before checking for updates")?;
-        let identity = s.android.identity.clone().context("SSH identity unavailable")?;
+        let profile = s
+            .android
+            .rex_profile()
+            .context("Connect to Rex before checking for updates")?;
+        let identity = s
+            .android
+            .identity
+            .clone()
+            .context("SSH identity unavailable")?;
         s.android.update_forward = Some(HqForward::start(profile.clone(), identity, 18766)?);
     }
-    let forward = s.android.update_forward.as_ref().context("Update connection unavailable")?;
+    let forward = s
+        .android
+        .update_forward
+        .as_ref()
+        .context("Update connection unavailable")?;
     ensure!(
         crate::android_host::dispatch("checkCollieUpdates", &forward.origin)?,
         "Android is not ready to check for updates"
@@ -337,6 +434,11 @@ fn connect(s: &mut State) {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    if crate::android_host::take_resume()
+        && let Some(hq) = &s.hq_worker
+    {
+        hq.resume_attention();
+    }
     let Some(check) = s.android.pending.take() else {
         return false;
     };
@@ -367,6 +469,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             s.hide_report();
         }
         start(s, check.profile, restore, checked_hq)?;
+        crate::connection_ui::close(s);
         if s.html.open() {
             crate::local_html::focus_returned_report(s, tx);
         }
@@ -399,7 +502,9 @@ pub(crate) fn cancel_edit(s: &mut State, tx: &mut Tx) -> bool {
     s.android.load_form(&profile);
     s.android.notice.clear();
     s.android.editing = false;
-    if s.html.open() {
+    if s.connection_details.open {
+        tx.focus_when_shown("connection-edit-server", tx.by_keys());
+    } else if s.html.open() {
         crate::local_html::sync_cover(s);
         crate::local_html::focus_returned_report(s, tx);
     }
@@ -422,7 +527,7 @@ pub(crate) fn view(s: &State) -> El {
         .w_full()
         .max_w(500.0)
         .gap(12.0)
-        .child(heading("Connect to Rex"))
+        .child(heading(if s.android.profile.is_some() { "Edit connection" } else { "Connect to Rex" }))
         .child(note(
             "Connect NetBird, then enter your server’s SSH details.",
         ))

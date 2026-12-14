@@ -11,7 +11,10 @@ use tokio::sync::oneshot::{self, error::TryRecvError};
 use super::attention::{OUTER_SCROLL, card};
 use crate::{
     State, theme,
-    ui::{chrome_button, color, font, form_field, label, primary_button, with_availability},
+    ui::{
+        chrome_button, color, controls::target_size, danger_button, font, form_field, label,
+        primary_button, with_availability,
+    },
 };
 
 pub(super) const LINK: &str = "task-links";
@@ -32,8 +35,15 @@ struct Draft {
     agent: String,
     url: TextEdit,
     label: TextEdit,
-    pending: Option<oneshot::Receiver<Result<(), String>>>,
+    pending: Option<Pending>,
+    confirming: Option<TaskLink>,
     error: Option<String>,
+}
+
+struct Pending {
+    reply: oneshot::Receiver<Result<(), String>>,
+    // Removing a saved link must leave an unrelated draft intact.
+    submitted: Option<(String, String)>,
 }
 
 impl Draft {
@@ -43,6 +53,7 @@ impl Draft {
             url: TextEdit::new(""),
             label: TextEdit::new(""),
             pending: None,
+            confirming: None,
             error: None,
         }
     }
@@ -100,6 +111,9 @@ fn typing(key: &'static str) -> impl Fn(&mut State, bool, &mut Tx) + 'static {
     move |s: &mut State, focused, _| {
         let links = &mut s.command.inspector.links;
         if focused {
+            if let Some(draft) = &mut links.draft {
+                draft.confirming = None;
+            }
             links.typing = Some(key);
         } else if links.typing == Some(key) {
             links.typing = None;
@@ -139,7 +153,7 @@ fn save(s: &mut State) {
     let (Some(draft), Some(worker)) = (&mut s.command.inspector.links.draft, &s.hq_worker) else {
         return;
     };
-    if draft.pending.is_some() {
+    if draft.pending.is_some() || draft.url.text.trim().is_empty() {
         return;
     }
     let (reply, response) = oneshot::channel();
@@ -149,7 +163,11 @@ fn save(s: &mut State) {
     };
     draft.error = match worker.change_task_link(&draft.agent, change, reply) {
         Ok(()) => {
-            draft.pending = Some(response);
+            draft.confirming = None;
+            draft.pending = Some(Pending {
+                reply: response,
+                submitted: Some((draft.url.text.clone(), draft.label.text.clone())),
+            });
             None
         }
         Err(error) => Some(error.to_string()),
@@ -157,9 +175,7 @@ fn save(s: &mut State) {
 }
 
 fn remove(s: &mut State, agent: &str, link: &str) {
-    let links = &mut s.command.inspector.links;
-    let draft = links.draft.get_or_insert_with(|| Draft::new(agent));
-    let Some(worker) = &s.hq_worker else {
+    let (Some(draft), Some(worker)) = (&mut s.command.inspector.links.draft, &s.hq_worker) else {
         return;
     };
     if draft.agent != agent || draft.pending.is_some() {
@@ -171,7 +187,11 @@ fn remove(s: &mut State, agent: &str, link: &str) {
     };
     draft.error = match worker.change_task_link(agent, change, reply) {
         Ok(()) => {
-            draft.pending = Some(response);
+            draft.confirming = None;
+            draft.pending = Some(Pending {
+                reply: response,
+                submitted: None,
+            });
             None
         }
         Err(error) => Some(error.to_string()),
@@ -186,16 +206,22 @@ pub(crate) fn poll(s: &mut State) -> bool {
     let Some(pending) = &mut draft.pending else {
         return false;
     };
-    let result = match pending.try_recv() {
+    let result = match pending.reply.try_recv() {
         Ok(result) => result,
         Err(TryRecvError::Empty) => return false,
         Err(TryRecvError::Closed) => Err("The connection closed before HQ could answer.".into()),
     };
+    let clear = pending
+        .submitted
+        .as_ref()
+        .is_some_and(|(url, label)| *url == draft.url.text && *label == draft.label.text);
     draft.pending = None;
     match result {
         Ok(()) => {
-            draft.url = TextEdit::new("");
-            draft.label = TextEdit::new("");
+            if clear {
+                draft.url = TextEdit::new("");
+                draft.label = TextEdit::new("");
+            }
             draft.error = None;
         }
         Err(error) => draft.error = Some(error),
@@ -203,82 +229,165 @@ pub(crate) fn poll(s: &mut State) -> bool {
     true
 }
 
-fn entry(s: &State, link: &TaskLink) -> El {
+/// A saved page and a saved URL share a title, destination and actions.
+/// Touch keeps the full title above a persistent row of controls.
+pub(super) fn resource(
+    key: String,
+    title: &str,
+    detail: &str,
+    address: &str,
+    touch: bool,
+    open: impl Fn(&mut State, &mut Tx) + 'static,
+    actions: impl IntoIterator<Item = El>,
+) -> El {
+    let title_text = text(title)
+        .font(if touch {
+            font(13.0, 500.0)
+        } else {
+            font(12.0, 400.0)
+        })
+        .color(color(theme::LINK));
+    let detail = label(detail);
+    let link = col()
+        .key(format!("{key}/open"))
+        .min_w(0.0)
+        .gap(if touch { 3.0 } else { 1.0 })
+        .role("link")
+        .label(title)
+        .help(address)
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(1.0, 3.0, color(theme::LINK))
+        .on_press_tx(open);
+    let actions = row()
+        .items_center()
+        .children(actions.into_iter().map(|button| {
+            if touch {
+                button
+                    .h(44.0)
+                    .min_w(44.0)
+                    .px(10.0)
+                    .border(1.0, color(theme::BORDER))
+            } else {
+                button.h(20.0).px(5.0)
+            }
+        }));
+    if touch {
+        // A fold or a new confirmation can move an entire action row.
+        // Its hit targets must always follow the current layout.
+        col()
+            .instant_changes()
+            .key(key)
+            .w_full()
+            .min_w(0.0)
+            .gap(4.0)
+            .child(
+                link.w_full()
+                    .min_h(44.0)
+                    .justify_center()
+                    .child(title_text.wrap_anywhere())
+                    .child(detail.wrap_anywhere()),
+            )
+            .child(actions.w_full().flex_wrap().gap(8.0))
+    } else {
+        row()
+            .key(key)
+            .w_full()
+            .min_w(0.0)
+            .gap(6.0)
+            .items_center()
+            .hover_group()
+            .child(
+                link.grow(1.0)
+                    .child(title_text.truncate())
+                    .child(detail.truncate()),
+            )
+            .child(actions.gap(2.0).group_opacity(0.0, 1.0))
+    }
+}
+
+fn entry(link: &TaskLink, draft: Option<&Draft>, online: bool, touch: bool) -> El {
     let url = link.url.clone();
     let copied = link.url.clone();
-    let agent = link.agent.clone();
-    let id = link.id.clone();
-    let host = url::host(&link.url);
-    let actions = row()
-        .gap(2.0)
-        .items_center()
-        .group_opacity(0.0, 1.0)
-        .child(
-            chrome_button(
-                &format!("task-link-copy/{}", link.id),
-                "Copy",
-                false,
-                move |_, tx| {
-                    tx.copy(copied.clone());
-                    tx.announce("Link copied", rune::LiveRegion::Polite);
-                },
-            )
-            .h(20.0)
-            .px(5.0)
-            .label("Copy link address"),
-        )
-        .child(with_availability(
-            chrome_button(
-                &format!("task-link-remove/{}", link.id),
-                "Remove",
-                false,
-                move |s, _| {
-                    remove(s, &agent, &id);
-                },
-            )
-            .h(20.0)
-            .px(5.0)
+    let selected = link.clone();
+    let available = online && draft.is_some_and(|d| d.pending.is_none());
+    let confirming = touch && draft.and_then(|d| d.confirming.as_ref()) == Some(link);
+    let copy = chrome_button(
+        &format!("task-link-copy/{}", link.id),
+        if touch { "Copy link" } else { "Copy" },
+        false,
+        move |s, tx| {
+            tx.copy(copied.clone());
+            crate::command_ui::navigation::set_confirmation(s, "Copied", "Link copied", tx);
+        },
+    )
+    .label("Copy link address");
+    let return_key = format!("task-link-remove/{}", link.id);
+    let remove_link = if confirming {
+        chrome_button("task-link-cancel", "Cancel", false, move |s, tx| {
+            if let Some(draft) = &mut s.command.inspector.links.draft {
+                draft.confirming = None;
+            }
+            tx.focus_when_shown(&return_key, tx.by_keys());
+        })
+    } else {
+        with_availability(
+            chrome_button(&return_key, "Remove", false, move |s, tx| {
+                if !touch {
+                    remove(s, &selected.agent, &selected.id);
+                } else if let Some(draft) = &mut s.command.inspector.links.draft
+                    && draft.agent == selected.agent
+                    && draft.pending.is_none()
+                {
+                    draft.confirming = Some(selected.clone());
+                    tx.focus_when_shown("task-link-cancel", tx.by_keys());
+                }
+            })
             .label("Remove link from this task"),
-            s.hq_worker.is_some(),
-        ));
-    row()
-        .key(format!("task-link/{}", link.id))
-        .w_full()
-        .min_w(0.0)
-        .gap(6.0)
-        .items_center()
-        .hover_group()
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(1.0)
-                .role("link")
-                .label(&link.title)
-                .help(&link.url)
-                .focusable(true)
-                .focus_ring(1.0, 3.0, color(theme::LINK))
-                .on_press_tx(crate::journal::press(
-                    "task-link-open",
-                    move |s: &mut State, tx| {
-                        if let Err(error) = tx.open_url(&url) {
-                            crate::command_ui::navigation::set_feedback(s, error.to_string(), tx);
-                        }
-                    },
-                ))
-                .child(
-                    text(&link.title)
-                        .font(font(12.0, 400.0))
-                        .color(color(theme::LINK))
-                        .truncate(),
-                )
-                .child(label(host).truncate()),
+            available,
         )
-        .child(actions)
+    };
+    // Keep Remove and Cancel at the same width. Otherwise Cancel can fit
+    // one line earlier, moving the confirmation under a repeated tap.
+    let remove_link = if touch {
+        remove_link.w(72.0)
+    } else {
+        remove_link
+    };
+    let entry = resource(
+        format!("task-link/{}", link.id),
+        &link.title,
+        url::host(&link.url),
+        &link.url,
+        touch,
+        crate::journal::press("task-link-open", move |s, tx| {
+            if let Err(error) = tx.open_url(&url) {
+                crate::command_ui::navigation::set_feedback(s, error.to_string(), tx);
+            }
+        }),
+        [copy, remove_link],
+    );
+    if !confirming {
+        return entry;
+    }
+    let selected = link.clone();
+    entry.child(with_availability(
+        danger_button("task-link-confirm", "Remove from task", move |s, _| {
+            let draft = s.command.inspector.links.draft.as_ref();
+            if draft.and_then(|d| d.confirming.as_ref()) == Some(&selected)
+                && s.attention.task_links.contains(&selected)
+            {
+                remove(s, &selected.agent, &selected.id);
+            }
+        })
+        .w_full()
+        .h(44.0),
+        available,
+    ))
 }
 
 /// The open list for the task: its links, then a field to paste another.
-pub(super) fn body(s: &State, agent: &Agent) -> Option<El> {
+pub(super) fn body(s: &State, agent: &Agent, touch: bool) -> Option<El> {
     if !open(s, agent) {
         return None;
     }
@@ -290,9 +399,28 @@ pub(super) fn body(s: &State, agent: &Agent) -> Option<El> {
         .as_ref()
         .filter(|draft| draft.agent == agent.id);
     let mut list = col().key(LIST).w_full().min_w(0.0).gap(10.0);
-    list = list.children(of_agent(s, &agent.id).map(|link| entry(s, link)));
+    list = list.children(
+        of_agent(s, &agent.id).map(|link| entry(link, draft, s.hq_worker.is_some(), touch)),
+    );
     if let Some(draft) = draft {
-        let saving = draft.pending.is_some();
+        let saving = draft
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.submitted.is_some());
+        let title = if saving {
+            "Adding…"
+        } else if touch {
+            "Add link"
+        } else {
+            "Add"
+        };
+        let add = primary_button("task-link-add", title, |s, _| save(s));
+        let field = form_field(&draft.label);
+        let (line, field, add) = if touch {
+            (col(), field.w_full(), add.w_full().h(44.0))
+        } else {
+            (row().items_center(), field.grow(1.0), add)
+        };
         let keys = |s: &mut State, event: &rune::KeyEvent, tx: &mut Tx| match event.key {
             Key::Enter => {
                 save(s);
@@ -313,10 +441,18 @@ pub(super) fn body(s: &State, agent: &Agent) -> Option<El> {
                 .gap(6.0)
                 .child(
                     form_field(&draft.url)
+                        .h(target_size(touch, 34.0))
                         .key(URL_FIELD)
                         .w_full()
                         .label("Link to keep with this task")
-                        .placeholder("Paste a Slack thread or other link", color(theme::MUTED))
+                        .placeholder(
+                            if touch {
+                                "Paste a link"
+                            } else {
+                                "Paste a Slack thread or other link"
+                            },
+                            color(theme::MUTED),
+                        )
                         .on_edit(|s: &mut State| {
                             &mut s
                                 .command
@@ -331,15 +467,13 @@ pub(super) fn body(s: &State, agent: &Agent) -> Option<El> {
                         .on_focus_change(typing(URL_FIELD)),
                 )
                 .child(
-                    row()
-                        .w_full()
+                    line.w_full()
                         .min_w(0.0)
                         .gap(6.0)
-                        .items_center()
                         .child(
-                            form_field(&draft.label)
+                            field
+                                .h(target_size(touch, 34.0))
                                 .key(LABEL_FIELD)
-                                .grow(1.0)
                                 .min_w(0.0)
                                 .label("Label for the link")
                                 .placeholder("Label (optional)", color(theme::MUTED))
@@ -357,15 +491,10 @@ pub(super) fn body(s: &State, agent: &Agent) -> Option<El> {
                                 .on_focus_change(typing(LABEL_FIELD)),
                         )
                         .child(with_availability(
-                            primary_button(
-                                "task-link-add",
-                                if saving { "Adding…" } else { "Add" },
-                                |s, _| {
-                                    save(s);
-                                },
-                            )
-                            .h(30.0),
-                            s.hq_worker.is_some() && !saving && !draft.url.text.trim().is_empty(),
+                            add,
+                            s.hq_worker.is_some()
+                                && draft.pending.is_none()
+                                && !draft.url.text.trim().is_empty(),
                         )),
                 )
                 .children(draft.error.as_ref().map(|error| {
@@ -385,5 +514,91 @@ mod url {
     pub(super) fn host(url: &str) -> &str {
         let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
         rest.split(['/', '?', '#']).next().unwrap_or(rest)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_receipt_clears_only_the_link_it_added() {
+        let mut s = crate::init();
+        for (submitted, clear) in [
+            (None, false),
+            (Some("earlier"), false),
+            (Some("draft"), true),
+        ] {
+            let mut draft = Draft::new("task");
+            draft.url = TextEdit::new("https://example.org");
+            draft.label = TextEdit::new("draft");
+            let (reply, response) = oneshot::channel();
+            draft.pending = Some(Pending {
+                reply: response,
+                submitted: submitted.map(|label| (draft.url.text.clone(), label.to_string())),
+            });
+            s.command.inspector.links.draft = Some(draft);
+            reply.send(Ok(())).unwrap();
+            assert!(poll(&mut s));
+            let draft = s.command.inspector.links.draft.as_ref().unwrap();
+            assert_eq!(draft.url.text.is_empty(), clear);
+            assert_eq!(draft.label.text.is_empty(), clear);
+        }
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn touch_removal_requires_a_separate_target_and_desktop_copy_accepts_return() {
+        use crate::proof::{return_on, step, tap};
+        use rune::{Env, Runtime};
+        let mut state = crate::init();
+        state.command.inspector.links.draft = Some(Draft::new("task"));
+        state.attention.task_links.push(TaskLink {
+            agent: "task".into(),
+            id: "doc".into(),
+            url: "https://example.org".into(),
+            title: "Project notes".into(),
+        });
+        let mut rt = Runtime::new(
+            state,
+            |s, cx| {
+                let draft = s.command.inspector.links.draft.as_ref();
+                col().w_full().child(entry(
+                    &s.attention.task_links[0],
+                    draft,
+                    true,
+                    cx.window_size().0 < 300.0,
+                ))
+            },
+            (176.0, 300.0),
+            Env::new(true, 1.0),
+        );
+        rune::render::cpu_boot::attach_text(&mut rt.text.atlas);
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        for width in [142.0, 176.0, 294.0] {
+            rt.set_viewport((width, 300.0), 1.0);
+            step(&mut rt);
+            let key = "task-link-remove/doc";
+            let (x, y) = rt.find(key).unwrap();
+            tap(&mut rt, key).unwrap();
+            let confirm = rt.presented("task-link-confirm").unwrap().0;
+            assert!(
+                confirm[3] >= 44.0 && confirm[1] > y,
+                "Unsafe confirmation at width {width}, y {y}, bounds {confirm:?}"
+            );
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            step(&mut rt);
+            assert!(rt.find("task-link-confirm").is_none());
+            assert_eq!(rt.state.attention.task_links.len(), 1);
+        }
+        rt.set_viewport((320.0, 300.0), 1.0);
+        step(&mut rt);
+        rt.frame(1.0);
+        let copy = "task-link-copy/doc";
+        assert_eq!(rt.presented(copy).unwrap().0[3], 20.0);
+        return_on(&mut rt, copy).unwrap();
+        assert_eq!(clipboard.text().unwrap().as_str(), "https://example.org");
     }
 }

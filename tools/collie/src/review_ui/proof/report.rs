@@ -1282,7 +1282,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             );
             rt.set_viewport((560.0, 620.0), 1.0);
             step(rt);
-            tap(rt, "connection-details")?;
+            crate::proof::open_diagnostics(rt)?;
             let dialog = rt
                 .elements()
                 .into_iter()
@@ -1305,8 +1305,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 ],
             )?;
             screenshot(rt, &dir.join("connection-dialog-narrow-125.png"))?;
-            rt.key(Key::Escape.into());
-            step(rt);
+            tap(rt, "connection-close")?;
             ensure!(!rt.state.connection_details.open && rt.state.review.highlight == line);
             rt.key(crate::proof::app_chord('/'));
             step(rt);
@@ -1369,6 +1368,11 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             ensure!(
                 rt.find("local-diff-file-other").is_none(),
                 "Report patch scope controls should stay in Patch options"
+            );
+            crate::proof::visible_controls(rt, &["review-detail-title", "review-detail-counts", "review-message"])?;
+            ensure!(
+                rt.find("diff-patch-summary").is_none(),
+                "A single-file heading should keep counts and the moved-line warning without repeating the path"
             );
             screenshot(rt, &dir.join("report-worktree-agent-laptop-125.png"))?;
             tap(rt, "diff-options")?;
@@ -1564,6 +1568,12 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         if provider == "CODEX" {
             screenshot(rt, &dir.join("review-paste-ready-125.png"))?;
         }
+        rt.update(|s, tx| crate::command_ui::navigation::set_confirmation(s, "Copied", "Path copied", tx));
+        step(rt);
+        ensure!(
+            rt.find("review-agent-handoff-ready").is_some(),
+            "An unrelated confirmation must not hide the unsent prompt"
+        );
         let interaction = rt.state.terminal_interaction_revision;
         rt.repeat_key(Key::Enter.into());
         rt.repeat_key(shortcut);
@@ -2839,6 +2849,12 @@ fn prove_command_report_handoff(
     ensure!(
         !echoed(&rt.state),
         "Preparing a comment should wait for Return"
+    );
+    rt.update(|s, tx| crate::command_ui::navigation::set_confirmation(s, "Copied", "Path copied", tx));
+    step(rt);
+    ensure!(
+        rt.find("command-handoff-ready").is_some(),
+        "An unrelated confirmation must not hide the unsent prompt"
     );
     rt.key(Key::Enter.into());
     wait(rt, echoed)?;

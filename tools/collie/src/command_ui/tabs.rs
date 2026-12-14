@@ -256,12 +256,14 @@ fn item(s: &State, tab: WindowTab<'_>, key: &str, index: usize, all_shells: bool
         tab.title.to_owned()
     };
     let target = tab.target.id();
+    let server = crate::servers::label(s, &target);
     let space = tab.target.space;
     let title = if all_shells {
         format!("{} · {}", tab.title, space.label)
     } else {
         tab.title.to_owned()
     };
+    let title = super::task_row::with_server(&title, server);
     let directory = tab.target.folder();
     let tooltip = if directory.is_empty() {
         title.clone()
@@ -277,7 +279,7 @@ fn item(s: &State, tab: WindowTab<'_>, key: &str, index: usize, all_shells: bool
     let mut element = row()
         .key(key)
         .role("tab")
-        .label(name)
+        .label(super::task_row::with_server(&name, server))
         .help(tooltip)
         .focusable(true)
         .focus_selected(current)
@@ -313,6 +315,7 @@ fn item(s: &State, tab: WindowTab<'_>, key: &str, index: usize, all_shells: bool
                 .min_w(0.0)
                 .truncate(),
         )
+        .children(server.filter(|_| all_shells).map(|name| super::task_row::server_badge(name, true)))
         .children(zoomed.then(|| {
             text("Z")
                 .key("shell-tab-zoom")
@@ -357,6 +360,7 @@ pub(crate) fn view(
     if tabs.is_empty() {
         return (None, tools);
     }
+    let agent_active = !tabs.iter().any(|tab| tab.target.is_current(s));
     let keys: Vec<_> = tabs.iter().map(WindowTab::key).collect();
     let geometry = drag::Strip::new(s, &tabs);
     let mut items = row().h_full().px(7.0).gap(3.0).items_center();
@@ -386,6 +390,13 @@ pub(crate) fn view(
         .w_full()
         .min_w(0.0)
         .fill(color(theme::CHROME))
+        .children(agent_active.then(|| {
+            row()
+                .h_full()
+                .items_center()
+                .px(9.0)
+                .child(crate::ui::label("Shells"))
+        }))
         .child(
             row()
                 .key(scroll)

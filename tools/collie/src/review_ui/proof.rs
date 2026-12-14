@@ -3,6 +3,7 @@ use super::{Detail, Layout, TUICR_INPUT, diff_key, file_key};
 
 mod draft_library;
 mod patch_lanes;
+mod patch_reading;
 mod report;
 use crate::{
     State,
@@ -2104,6 +2105,9 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             Theme::Rex,
             Theme::Moshi,
             Theme::Kanagawa,
+            Theme::Midnight,
+            Theme::Ember,
+            Theme::Porcelain,
             Theme::Paper,
         ] {
             change_theme(rt, theme.key(), theme)?;
@@ -2260,6 +2264,8 @@ fn prove_paper_layout(rt: &mut Runtime<State>, pr: &str, dir: &Path) -> Result<(
     ensure!(rt.find("review-description").is_some());
     screenshot(rt, &dir.join("theme-paper-overview-125.png"))?;
     crate::proof::return_on(rt, "connection-details")?;
+    crate::proof::return_on(rt, "server-settings/")?;
+    crate::proof::return_on(rt, "server-diagnostics")?;
     crate::proof::visible_controls(
         rt,
         &[
@@ -2268,10 +2274,12 @@ fn prove_paper_layout(rt: &mut Runtime<State>, pr: &str, dir: &Path) -> Result<(
             "connection-close",
         ],
     )?;
-    ensure!(crate::proof::focused(rt, "connection-close"));
+    ensure!(crate::proof::focused(rt, "server-back"));
     screenshot(rt, &dir.join("theme-paper-dialog-125.png"))?;
-    rt.key(Key::Escape.into());
-    step(rt);
+    for _ in 0..3 {
+        rt.key(Key::Escape.into());
+        step(rt);
+    }
     ensure!(crate::proof::focused(rt, "connection-details"));
     crate::proof::laptop_scale(rt, false);
     rt.set_viewport(viewport, 1.0);
@@ -5625,7 +5633,7 @@ fn prove_hidden_command_output(
         "Background PTY output rebuilt or displaced the active Review"
     );
     screenshot(rt, &dir.join("review-while-command-is-streaming.png"))?;
-    tap(rt, "connection-details")?;
+    crate::proof::open_diagnostics(rt)?;
     let frame = rt.state.snapshot.frame.as_ref().context("Command grid")?;
     let columns = frame.columns + 1;
     let rows = frame.height();
@@ -10749,6 +10757,9 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         |s| matches!(&s.review.detail, Detail::Diff(diff) if diff.files.len() == 5),
     )
     .context("Shift-D should open the selected PR's native diff from the queue")?;
+    if std::env::var_os("COLLIE_TEST_REVIEW_READING").is_some() {
+        return patch_reading::run(rt, dir);
+    }
     if std::env::var_os("COLLIE_TEST_REVIEW_COMPACT").is_some() {
         rt.set_viewport((390.0, 800.0), 1.0);
         step(rt);
@@ -12784,7 +12795,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         rt.state.review.requested_tuicr.as_ref() == Some(&local),
         "local review moved when returning to Review"
     );
-    tap(rt, "connection-details")?;
+    crate::proof::open_diagnostics(rt)?;
     let revision = rt.state.revision;
     let (x, y) = rt
         .find("connection-reconnect")

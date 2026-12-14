@@ -3,8 +3,34 @@ use crate::backend::{Session, Target};
 #[cfg(any(target_os = "android", test))]
 use std::collections::{HashMap, HashSet};
 
+#[cfg(any(target_os = "android", test))]
+use std::sync::Arc;
+
+#[cfg(any(target_os = "android", test))]
+pub(super) async fn next_catalog(
+    catalog: &mut tokio::sync::watch::Receiver<Arc<[Session]>>,
+    fallback_active: bool,
+) -> Option<Arc<[Session]>> {
+    if fallback_active {
+        if !catalog.has_changed().ok()? {
+            return None;
+        }
+    } else {
+        tokio::time::timeout(
+            crate::polling::current().fallback_deadline(),
+            catalog.changed(),
+        )
+        .await
+        .ok()?
+        .ok()?;
+    }
+    Some(catalog.borrow_and_update().clone())
+}
+
 pub(super) fn block_id(id: &str) -> Option<&str> {
-    let (block, revision) = id.strip_prefix("rex-done-")?.rsplit_once('-')?;
+    let (block, revision) = crate::server_id::local(id)
+        .strip_prefix("rex-done-")?
+        .rsplit_once('-')?;
     (is_uuid(block) && revision.len() == 16 && revision.bytes().all(|b| b.is_ascii_hexdigit()))
         .then_some(block)
 }
@@ -21,7 +47,10 @@ fn is_uuid(value: &str) -> bool {
 }
 
 pub(super) fn target(sessions: &[Session], id: &str) -> Option<Target> {
-    let block = format!("block:{}", block_id(id)?);
+    let block = crate::server_id::qualify(
+        crate::server_id::server_of(id),
+        &format!("block:{}", block_id(id)?),
+    );
     let session = sessions.iter().find(|session| {
         session
             .blocks
@@ -99,7 +128,10 @@ impl Tracker {
         }
         self.previous = current;
         completions.sort_by_key(|(updated_at, _, _)| *updated_at);
-        completions.into_iter().map(|(_, id, title)| (id, title)).collect()
+        completions
+            .into_iter()
+            .map(|(_, id, title)| (id, title))
+            .collect()
     }
 }
 
@@ -118,6 +150,46 @@ mod tests {
             }]
         }]))
         .unwrap()
+    }
+
+    #[test]
+    fn matching_rex_ids_on_two_servers_route_to_distinct_terminals() {
+        use crate::server_id::qualify;
+        let mut sessions = catalog("codex", "done", "01");
+        let mut remote = sessions[0].clone();
+        remote.session_id = qualify("work", &remote.session_id);
+        remote.blocks[0].block_id = qualify("work", &remote.blocks[0].block_id);
+        let id = "rex-done-1f07a259-39d5-48a4-abdd-730d599a1c80-aabbccddeeff0011";
+        let remote_id = qualify("work", id);
+        assert!(target(&sessions, &remote_id).is_none());
+        sessions.push(remote);
+        assert_eq!(
+            target(&sessions, &remote_id).unwrap().session,
+            sessions[1].session_id
+        );
+        assert_eq!(
+            target(&sessions, id).unwrap().session,
+            sessions[0].session_id
+        );
+    }
+
+    #[tokio::test]
+    async fn alerts_share_fresh_foreground_reads_and_fall_back_after_teardown() {
+        let (tx, mut rx) = tokio::sync::watch::channel(Arc::default());
+        let sessions: Arc<[Session]> = catalog("codex", "working", "01").into();
+        tx.send(sessions.clone()).unwrap();
+        assert!(Arc::ptr_eq(
+            &next_catalog(&mut rx, false).await.unwrap(),
+            &sessions
+        ));
+        assert!(next_catalog(&mut rx, true).await.is_none());
+        tx.send(sessions.clone()).unwrap();
+        assert!(Arc::ptr_eq(
+            &next_catalog(&mut rx, true).await.unwrap(),
+            &sessions
+        ));
+        drop(tx);
+        assert!(next_catalog(&mut rx, false).await.is_none());
     }
 
     #[test]

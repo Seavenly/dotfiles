@@ -38,13 +38,7 @@ const FULL_SIDEBAR_MIN: f32 = 170.0;
 const NEW: &str = "sidebar-new";
 const OPTIONS: &str = "sidebar-options";
 
-pub(super) fn touch_target(touch: bool, size: f32) -> f32 {
-    if touch {
-        size.max(44.0)
-    } else {
-        size
-    }
-}
+pub(super) use crate::ui::controls::target_size as touch_target;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Menu {
@@ -99,7 +93,7 @@ pub(super) fn new_control(s: &State, touch: bool) -> El {
     })
     .press_on_return()
     .h(touch_target(touch, 28.0))
-    .label("New space or agent")
+    .label("New space, agent or shell")
     .expanded(open)
 }
 
@@ -119,6 +113,7 @@ pub(super) fn options_button(s: &State, touch: bool) -> El {
     .press_on_return()
     .size(touch_target(touch, 28.0), touch_target(touch, 28.0))
     .px(4.0)
+    .min_w(touch_target(s.compact_layout, 28.0))
     .label("Sidebar options")
     .expanded(open)
 }
@@ -153,7 +148,7 @@ pub(crate) fn menu(s: &State, touch: bool) -> Option<El> {
 }
 
 fn creation_menu(s: &State, touch: bool) -> El {
-    anchored_menu("sidebar-new-menu", "New space or agent", NEW)
+    anchored_menu("sidebar-new-menu", "New space, agent or shell", NEW)
         .anchored(NEW, Side::Top, Align::Start, 4.0)
         .modal_tx(true, close_menu)
         .w(190.0)
@@ -180,6 +175,15 @@ fn creation_menu(s: &State, touch: bool) -> El {
             }),
             s.hq_worker.is_some(),
         ))
+        .child(
+            menu_item("new-shell", "New shell…", false, |s, tx| {
+                reset_menu(s);
+                s.begin_shell_launch(tx);
+            })
+            .press_on_return()
+            .min_h(touch_target(touch, 0.0))
+            .help("Choose a folder and space for a shell"),
+        )
 }
 
 pub(super) fn can_group(s: &State) -> bool {
@@ -243,8 +247,8 @@ pub(super) fn set_space_folded(s: &mut State, space: &str, folded: bool) {
     });
 }
 
-pub(super) fn with_archive(s: &State, touch: bool, live: El) -> El {
-    col().w_full().child(live).children(archive::view(s, touch))
+pub(super) fn with_archive(s: &State, width: f32, touch: bool, live: El) -> El {
+    col().w_full().child(live).children(archive::view(s, width, touch))
 }
 
 pub(super) fn wanted_archive_height(s: &State, touch: bool) -> f32 {
@@ -271,16 +275,18 @@ pub(super) fn space_avatar(label: &str) -> El {
         .next()
         .map_or_else(|| "·".to_owned(), |letter| letter.to_uppercase().collect());
     let index = label.bytes().fold(0, u8::wrapping_add) as usize % 4;
-    let accent = ["#456766", "#515f86", "#72596d", "#535f49"][index];
+    let accent = [theme::PINE, theme::INFO, theme::IRIS, theme::GREEN][index];
+    let fill = color(theme::CHROME).mix(color(accent), 0.22);
+    let ink = crate::ui::readable_ink(color(theme::TEXT), fill, 4.5);
     row()
         .size(20.0, 20.0)
         .radius(5.0)
         .center()
-        .fill(color(accent))
+        .fill(fill)
         .child(
             text(initial)
                 .font(font(pt(11.0), 500.0))
-                .color(color("#f4f6fb")),
+                .color(ink),
         )
 }
 
@@ -369,7 +375,9 @@ pub(super) fn compact(
     sidebar_width: f32,
     touch: bool,
 ) -> Option<El> {
-    if sidebar_width >= FULL_SIDEBAR_MIN {
+    // Only a docked desktop sidebar can be expanded. A narrow drawer
+    // still needs the New menu, space controls and archived tasks.
+    if s.compact_layout || sidebar_width >= FULL_SIDEBAR_MIN {
         return None;
     }
     let header_height = touch_target(touch, 28.0);
@@ -414,10 +422,13 @@ pub(super) fn compact(
             )
             .children(status.map(dot));
         if let Some(target) = catalog.space_target(s, space, tabs) {
+            let server = crate::servers::label(s, &target);
+            let title = task_row::with_server(&space.label, server);
             card = card
+                .children(server.map(|name| task_row::server_badge(name, true)))
                 .role("button")
-                .label(&space.label)
-                .help(&space.label)
+                .label(&title)
+                .help(title)
                 .focusable(true)
                 .focus_ring(1.0, 0.0, color(theme::LINK))
                 .on_press_tx(crate::journal::press(
@@ -563,10 +574,11 @@ pub(super) fn compact(
 }
 
 pub(super) fn window_rows(list: El, key: &str, count: usize, estimate: f32) -> El {
+    // Preserve identity as rows cross the virtualization threshold and
+    // the archive appears alongside live agents.
+    let list = list.key(key);
     if count > WINDOW_LIMIT {
-        list.key(key)
-            .growth(GrowthSpec::default())
-            .virtualize(estimate)
+        list.growth(GrowthSpec::default()).virtualize(estimate)
     } else {
         list
     }
@@ -592,7 +604,7 @@ pub(super) fn reveal(key: &str, tx: &mut Tx) {
 }
 
 pub(super) fn layout(s: &mut State, [_, _, width, height]: [f32; 4], tx: &mut Tx) {
-    if s.command.sidebar_menu.is_some() && width < FULL_SIDEBAR_MIN {
+    if !s.compact_layout && s.command.sidebar_menu.is_some() && width < FULL_SIDEBAR_MIN {
         reset_menu(s);
     }
     if (height - s.command.sidebar_height).abs() >= 0.5 {
@@ -616,7 +628,7 @@ pub(super) fn spaces_height(
     let space_row = touch_target(touch, SPACE_ROW);
     let shell_row = touch_target(touch, SHELL_ROW);
     let agent_row = touch_target(touch, order::ROW_HEIGHT);
-    let footer = touch_target(touch, FOOTER);
+    let footer = touch_target(touch || s.compact_layout, FOOTER);
     let available = (s.command.sidebar_height - footer - 2.0).max(260.0);
     let wanted_spaces = header
         + INSET * 2.0
@@ -1247,6 +1259,7 @@ pub(super) fn includes_focus(key: &str) -> bool {
                 | "group-agents"
                 | "show-repos"
                 | "new-agent"
+                | "new-shell"
                 | NEW
                 | "new-session"
                 | "resize-sidebar"

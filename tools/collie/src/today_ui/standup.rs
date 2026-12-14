@@ -37,12 +37,12 @@ impl View {
     pub(super) fn feedback(&self) -> impl Iterator<Item = El> + '_ {
         self.error
             .as_deref()
-            .map(|error| warning(error).key("today-standup-error"))
+            .map(|error| crate::ui::controls::Feedback::Error.row(error).key("today-standup-error"))
             .into_iter()
             .chain(
                 self.starting
                     .as_ref()
-                    .map(|_| label("Starting the standup agent…").key("today-standup-starting")),
+                    .map(|_| crate::ui::controls::Feedback::Loading.row("Starting the standup agent…").key("today-standup-starting")),
             )
     }
 
@@ -160,7 +160,7 @@ impl State {
     }
 }
 
-pub(super) fn panel(snapshot: &today::Snapshot, run: &today::BriefRun) -> Option<El> {
+pub(super) fn panel(snapshot: &today::Snapshot, run: &today::BriefRun, touch: bool) -> Option<El> {
     let writing = is_running(run);
     let has_file = snapshot
         .brief
@@ -196,7 +196,7 @@ pub(super) fn panel(snapshot: &today::Snapshot, run: &today::BriefRun) -> Option
                     s.generate_brief(tx);
                 })
                 .press_on_return()
-                .h(27.0),
+                .h(crate::ui::controls::target_size(touch, 27.0)),
             ),
         );
     }

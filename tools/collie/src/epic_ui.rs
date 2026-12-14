@@ -25,8 +25,9 @@ use crate::{
     review_ui::TodayReviewVisit,
     theme,
     ui::{
-        anchored_menu, chrome_button, color, divider, font, label, menu_item, terminal_for,
-        with_availability,
+        anchored_menu, chrome_button, color,
+        controls::{pane_tab, target_size},
+        divider, font, label, menu_item, terminal_for, with_availability,
     },
 };
 
@@ -920,7 +921,7 @@ fn pane_title(s: &State, title: &str, panel: crate::journal::Panel) -> El {
         .fill(color(theme::CHROME))
         .child(
             text(title)
-                .font(font(13.0, 650.0))
+                .font(crate::ui::type_scale::section())
                 .color(crate::ui::heading_color(s, panel)),
         )
 }
@@ -1000,12 +1001,7 @@ fn graph_hints(s: &State, compact: bool) -> Option<El> {
         }
     }
     // Says what d does now: elsewhere "Done" marks an item done.
-    let completed = if s.command.epic_hide_done() {
-        "Show completed"
-    } else {
-        "Hide completed"
-    };
-    hints.extend([("D", completed), ("G", "Refresh")]);
+    hints.extend([("D", completed_action(s)), ("G", "Refresh")]);
     crate::ui::key_hints(
         s,
         "epic-key-hints",
@@ -1020,6 +1016,11 @@ fn graph_feedback(s: &State, model: &Model, compact: bool) -> Option<El> {
     } else if let Some(error) = &s.epic.detail_error {
         ("Refresh failed", error.clone(), theme::WORKING)
     } else if s.epic.pending || model.sources_pending {
+        // The Refresh button carries this status on a narrow graph. Keep
+        // the epic title legible while background evidence arrives.
+        if s.epic.graph_width < 340.0 {
+            return None;
+        }
         (
             "Refreshing evidence…",
             "Reading current tracker and pull request evidence".into(),
@@ -1040,7 +1041,7 @@ fn graph_feedback(s: &State, model: &Model, compact: bool) -> Option<El> {
     )
 }
 
-fn graph_driver(s: &State, model: &Model, compact: bool) -> Option<El> {
+fn graph_driver(s: &State, model: &Model, compact: bool, touch: bool) -> Option<El> {
     if !s.command.epic_hide_story() && selected_story(s).is_some() {
         return None;
     }
@@ -1053,7 +1054,7 @@ fn graph_driver(s: &State, model: &Model, compact: bool) -> Option<El> {
             s.open_holder(&id, tx);
         })
         .press_on_return()
-        .h(27.0)
+        .h(target_size(touch, 27.0))
         .max_w(if compact { 152.0 } else { 220.0 })
         .min_w(0.0)
         .label(format!("Open {provider} driver {}", agent.title))
@@ -1106,7 +1107,7 @@ pub(crate) fn take_menu_focus_trigger(s: &mut State) -> Option<&'static str> {
     std::mem::take(&mut s.epic.panels_open).then_some(PANELS)
 }
 
-pub(super) fn panels_menu(s: &State) -> Option<El> {
+pub(super) fn panels_menu(s: &State, touch: bool) -> Option<El> {
     if !s.epic.open || s.compact_layout || !s.epic.panels_open || s.show_notifications {
         return None;
     }
@@ -1123,6 +1124,7 @@ pub(super) fn panels_menu(s: &State) -> Option<El> {
             .child(
                 menu_item(index_key, index_label, false, State::toggle_epic_index)
                     .press_on_return()
+                    .h(target_size(touch, 28.0))
                     .help("Toggle the epic list (E)"),
             )
             .child(with_availability(
@@ -1133,19 +1135,98 @@ pub(super) fn panels_menu(s: &State) -> Option<El> {
                     State::toggle_epic_story,
                 )
                 .press_on_return()
+                .h(target_size(touch, 28.0))
                 .help("Toggle the selected story pane (I)"),
                 story_action.is_some(),
             )),
     )
 }
 
-fn graph_status(s: &State, model: &Model, compact: bool) -> El {
+fn completed_action(s: &State) -> &'static str {
+    if s.command.epic_hide_done() {
+        "Show completed"
+    } else {
+        "Hide completed"
+    }
+}
+
+/// Use the same graph commands as D and G, including focus restoration.
+/// On touch devices the controls replace the keyboard hints below the graph.
+fn graph_actions(s: &State, touch: bool, beside_progress: bool) -> El {
+    let size = target_size(touch, 25.0);
+    let hidden = s.command.epic_hide_done();
+    let completed = completed_action(s);
+    let width = s.epic.graph_width;
+    let locate = width >= if beside_progress { 540.0 } else { 272.0 };
+    let icon_only = width < if beside_progress { 400.0 } else { 190.0 };
+    let connected = s.epic.worker.is_some();
+    let reading = width < 340.0
+        && (s.epic.pending || s.epic.model().is_some_and(|model| model.sources_pending));
+    let refresh = match (icon_only, reading) {
+        (true, true) => "…",
+        (true, false) => "↻",
+        (false, true) => "Updating",
+        (false, false) => "Refresh",
+    };
+    row()
+        .key("epic-graph-actions")
+        .items_center()
+        .gap(4.0)
+        .child(
+            chrome_button(
+                "epic-filter-done",
+                completed,
+                hidden,
+                State::toggle_epic_done,
+            )
+            .h(size)
+            .shortcut_hint("D in graph")
+            .help(format!("{completed} stories (D)")),
+        )
+        .children(s.epic.selected.as_ref().filter(|_| locate).map(|key| {
+            let caption = if width >= 335.0 {
+                format!("Locate {key}")
+            } else {
+                "Locate".into()
+            };
+            chrome_button("epic-locate", &caption, false, |s, tx| {
+                if let Some(key) = &s.epic.selected {
+                    reveal_story(tx, key);
+                    tx.focus(FOCUS, false);
+                }
+            })
+            .h(size)
+            .max_w(128.0)
+            .label(format!("Locate selected story {key}"))
+            .help(format!("Scroll to {key}"))
+        }))
+        .child(
+            chrome_button("epic-refresh", refresh, false, State::refresh_epic_evidence)
+                .h(size)
+                .w(if icon_only { size } else { 66.0 })
+                .px(4.0)
+                .disabled(!connected)
+                .shortcut_hint("G in graph")
+                .label(if reading {
+                    "Refreshing epic evidence"
+                } else {
+                    "Refresh epic evidence"
+                })
+                .help(if connected {
+                    "Refresh epic evidence (G)"
+                } else {
+                    "Connect to Collie HQ to refresh"
+                }),
+        )
+}
+
+fn graph_status(s: &State, model: &Model, compact: bool, touch: bool, short: bool) -> El {
     let key_tone = crate::ui::heading_color(s, crate::journal::Panel::Graph);
     let mut header = col()
         .w_full()
         .child(
             row()
-                .h(36.0)
+                .h(target_size(touch, 36.0))
                 .w_full()
                 .items_center()
                 .gap(8.0)
@@ -1153,7 +1234,7 @@ fn graph_status(s: &State, model: &Model, compact: bool) -> El {
                 .fill(color(theme::CHROME))
                 .child(
                     text(&model.entry.key)
-                        .font(font(12.0, 650.0).mono())
+                        .font(crate::ui::type_scale::emphasis().mono())
                         .color(key_tone),
                 )
                 .child(
@@ -1166,10 +1247,13 @@ fn graph_status(s: &State, model: &Model, compact: bool) -> El {
                         .grow(1.0),
                 )
                 .children(graph_feedback(s, model, compact))
-                .children(graph_driver(s, model, compact)),
+                .children(graph_driver(s, model, compact, touch)),
         )
         .child(divider())
-        .child(graph::progress(model));
+        .child(graph::progress(
+            model,
+            (!touch || short).then(|| graph_actions(s, touch, true)),
+        ));
     if model.cycle {
         header = header.child(
             label("Some stories have circular dependencies")
@@ -1181,7 +1265,29 @@ fn graph_status(s: &State, model: &Model, compact: bool) -> El {
     header
 }
 
-fn graph_pane(s: &State, compact: bool) -> El {
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum GraphLayout {
+    Full,
+    Landscape,
+    Keyboard,
+}
+
+impl GraphLayout {
+    pub(super) fn fit(width: f32, height: f32, short: bool, mobile_navigation: bool) -> Self {
+        // In the mobile drawer, wait for the keyboard to finish closing
+        // before restoring the graph chrome, even after choosing a result.
+        if short && mobile_navigation {
+            Self::Keyboard
+        } else if short || (width >= 420.0 && height <= 340.0) {
+            Self::Landscape
+        } else {
+            Self::Full
+        }
+    }
+}
+
+fn graph_pane(s: &State, compact: bool, touch: bool, layout: GraphLayout) -> El {
+    let short = layout != GraphLayout::Full;
     let model = s.epic.model();
     let hide_done = s.command.epic_hide_done();
     let large = model.is_some_and(|model| model.stories.len() > graph::VIRTUALIZE_ABOVE);
@@ -1192,8 +1298,9 @@ fn graph_pane(s: &State, compact: bool) -> El {
         .min_w(0.0)
         .min_h(0.0)
         .fill(color(theme::PANEL));
-    if let Some(model) = model {
-        pane = pane.child(graph_status(s, model, compact));
+    let behind_drawer = layout == GraphLayout::Keyboard || (short && s.compact_drawer.is_some());
+    if !behind_drawer && let Some(model) = model {
+        pane = pane.child(graph_status(s, model, compact, touch, short).key("epic-graph-header"));
     }
     let mut body = col()
         .key(FOCUS)
@@ -1221,7 +1328,8 @@ fn graph_pane(s: &State, compact: bool) -> El {
             }
         })
         .scroll_xy()
-        .scroll_edge_fade(13.0);
+        .scroll_margin(16.0)
+        .scroll_edge_fade(if short { 5.0 } else { 13.0 });
     if let Some(model) = model {
         let visible = graph::waves(model, hide_done);
         if visible.is_empty() {
@@ -1249,16 +1357,28 @@ fn graph_pane(s: &State, compact: bool) -> El {
             .index_error
             .as_deref()
             .filter(|_| s.epic.chosen.is_none()));
+        use crate::ui::controls::Feedback;
         let explanation = if let Some(error) = error {
-            error
+            Feedback::Error.row(error)
         } else if s.epic.index.is_some() && s.epic.entries().is_empty() {
-            "Epic looks for recent epic-flow runs on the Rex host."
+            Feedback::Empty.row("Epic looks for recent epic-flow runs on the Rex host.")
+        } else if s.epic.worker.is_none() {
+            Feedback::Empty
+                .row("Connect to Collie HQ to view the epic graph.")
+                .key("epic-graph-offline")
         } else {
-            "Reading epic evidence…"
+            Feedback::Loading.row("Reading epic evidence…")
         };
-        body = body.child(label(explanation).padding(16.0).wrap());
+        body = body.child(explanation.padding(16.0));
     }
     pane = pane.child(body);
+    // Keep the selected card mounted behind a compact search drawer without
+    // pushing status and footer controls beyond the hinge or keyboard.
+    if behind_drawer {
+        return pane;
+    }
+    let has_edges = model.is_some_and(|model| !model.edges.is_empty());
+    let mut blockers = None;
     if let Some(model) = model {
         let outside: Vec<_> = model
             .outside
@@ -1267,36 +1387,63 @@ fn graph_pane(s: &State, compact: bool) -> El {
             .map(|entry| entry.key.as_str())
             .collect();
         if !outside.is_empty() {
-            let blockers = format!("Waiting on other epics · {}", outside.join(", "));
-            pane = pane.child(
-                label(&blockers)
-                    .font(font(11.0, 500.0))
+            let message = format!("Waiting on other epics · {}", outside.join(", "));
+            blockers = Some(
+                label(&message)
+                    .key("epic-graph-blockers")
+                    .font(crate::ui::type_scale::metadata())
                     .px(10.0)
                     .py(4.0)
                     .truncate()
-                    .help_when_truncated(blockers),
+                    .help_when_truncated(message),
             );
         }
     }
-    let has_edges = model.is_some_and(|model| !model.edges.is_empty());
-    let legend_inline = s.epic.graph_width >= if compact { 370.0 } else { 680.0 };
+    if short {
+        // Landscape uses the desktop progress toolbar. Keep the legend and
+        // outside dependencies on one line so the first card stays readable.
+        return pane.child(
+            row()
+                .key("epic-landscape-legend")
+                .w_full()
+                .items_center()
+                .children(has_edges.then(|| graph::legend().pl(8.0)))
+                .children(blockers.map(|label| label.min_w(0.0).grow(1.0))),
+        );
+    }
+    pane = pane.children(blockers);
+    let actions = touch && model.is_some();
+    let legend_width = if actions {
+        476.0
+    } else if compact {
+        370.0
+    } else {
+        680.0
+    };
+    let legend_inline = s.epic.graph_width >= legend_width;
     if has_edges && !legend_inline {
         pane = pane.child(graph::legend().px(10.0).pb(5.0));
     }
-    if !(s.command.panel_hints() || has_edges && legend_inline) {
+    if !(actions || s.command.panel_hints() || has_edges && legend_inline) {
         return pane;
     }
-    pane = pane.child(divider());
+    pane = pane.child(divider().key("epic-graph-divider"));
     pane.child(
         row()
+            .key("epic-graph-footer")
             .w_full()
-            .h(34.0)
-            .px(8.0)
-            .gap(8.0)
+            .h(target_size(actions, 34.0))
+            .px(if actions { 4.0 } else { 8.0 })
+            .gap(4.0)
             .items_center()
             .children((has_edges && legend_inline).then(graph::legend))
             .child(el().grow(1.0))
-            .children(graph_hints(s, compact)),
+            .children(if actions {
+                Some(graph_actions(s, true, false))
+            } else {
+                graph_hints(s, compact)
+            })
+            .children((actions && !legend_inline).then(|| el().grow(1.0))),
     )
 }
 
@@ -1308,8 +1455,13 @@ pub(crate) enum CompactPane {
     Story,
 }
 
-pub(super) fn mobile_sidebar(s: &State) -> El {
-    index::view(s, Rc::new(Catalog::new(s).agent_badges(s)), false, false, true)
+pub(super) fn mobile_sidebar(s: &State, width: f32, tight: bool) -> El {
+    index::view(
+        s,
+        Rc::new(Catalog::new(s).agent_badges(s)),
+        index::Layout::Drawer { width, tight },
+        true,
+    )
 }
 
 pub(super) fn view(
@@ -1317,9 +1469,10 @@ pub(super) fn view(
     compact: bool,
     touch_layout: bool,
     touch_controls: bool,
-    short_landscape: bool,
+    layout: GraphLayout,
     mobile_navigation: bool,
 ) -> El {
+    let short_landscape = layout != GraphLayout::Full;
     let detail = s.epic.model().zip(selected_story(s));
     let story_width = if compact { 224 } else { 320 };
     let badges = Rc::new(Catalog::new(s).agent_badges(s));
@@ -1330,38 +1483,44 @@ pub(super) fn view(
             s.compact_epic_pane
         };
         let tab = |id: &'static str, title, pane| {
-            chrome_button(id, title, active == pane, move |s, _| {
+            pane_tab(id, title, active == pane, move |s, _| {
                 s.compact_epic_pane = pane
             })
-            .h(44.0)
-            .role("tab")
-            .focus_selected(active == pane)
-            .press_on_return()
         };
-        let mut keys = if mobile_navigation { vec![GRAPH_TAB] } else { vec![INDEX_TAB, GRAPH_TAB] };
+        let mut keys = if mobile_navigation {
+            vec![GRAPH_TAB]
+        } else {
+            vec![INDEX_TAB, GRAPH_TAB]
+        };
         keys.extend(detail.is_some().then_some(STORY_TAB));
-        let control = crate::ui::compact_pane_tabs(
-            "compact-epic-tabs",
-            "Epic panes",
-            keys,
-            short_landscape,
-        )
-        .children((!mobile_navigation).then(|| tab(INDEX_TAB, "Epics", CompactPane::Index)))
-        .child(tab(GRAPH_TAB, "Graph", CompactPane::Graph))
-        .children(
-            detail
-                .is_some()
-                .then(|| tab(STORY_TAB, "Story", CompactPane::Story)),
-        );
+        let control =
+            crate::ui::compact_pane_tabs("compact-epic-tabs", "Epic panes", keys, short_landscape)
+                .children((!mobile_navigation).then(|| tab(INDEX_TAB, "Epics", CompactPane::Index)))
+                .child(tab(GRAPH_TAB, "Graph", CompactPane::Graph))
+                .children(
+                    detail
+                        .is_some()
+                        .then(|| tab(STORY_TAB, "Story", CompactPane::Story)),
+                );
         let content = match (active, detail) {
-            (CompactPane::Index, _) if mobile_navigation && s.compact_drawer == Some(crate::ui::Drawer::Sessions) => el(),
-            (CompactPane::Index, _) => {
-                index::view(s, badges, false, !short_landscape, touch_controls).w_full()
+            (CompactPane::Index, _)
+                if mobile_navigation && s.compact_drawer == Some(crate::ui::Drawer::Sessions) =>
+            {
+                el()
             }
+            (CompactPane::Index, _) => index::view(
+                s,
+                badges,
+                index::Layout::Tab {
+                    short: short_landscape,
+                },
+                touch_controls,
+            )
+            .w_full(),
             (CompactPane::Story, Some((model, selected))) => {
-                story::view(s, model, selected, &badges).w_full()
+                story::view(s, model, selected, &badges, touch_controls).w_full()
             }
-            _ => graph_pane(s, true),
+            _ => graph_pane(s, true, touch_controls, layout),
         };
         return crate::ui::compact_pane_layout(
             control,
@@ -1387,21 +1546,26 @@ pub(super) fn view(
         let width = index::width(s, limits);
         body = body
             .child(crate::ui::workspace_pane(
-                index::view(s, Rc::clone(&badges), width < 168.0, true, touch_controls)
-                    .w(width)
-                    .padding(1.0)
-                    .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
+                index::view(
+                    s,
+                    Rc::clone(&badges),
+                    index::Layout::Docked { width },
+                    touch_controls,
+                )
+                .w(width)
+                .padding(1.0)
+                .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
             ))
             .child(index::divider_handle(limits));
     }
     body = body.child(crate::ui::workspace_pane(
-        graph_pane(s, compact)
+        graph_pane(s, compact, touch_controls, GraphLayout::Full)
             .padding(1.0)
             .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),
     ));
     if let Some((model, story)) = detail {
         body = body.child(el().w(5.0)).child(crate::ui::workspace_pane(
-            story::view(s, model, story, &badges)
+            story::view(s, model, story, &badges, touch_controls)
                 .w(f32::from(story_width))
                 .padding(1.0)
                 .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS)),

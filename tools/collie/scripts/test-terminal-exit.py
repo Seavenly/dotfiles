@@ -5,6 +5,7 @@ import json
 import fcntl
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -17,7 +18,7 @@ from terminal_mouse_fixture import write_receiver
 
 FLOATING_PROOFS = {"floating", "floating-controls", "floating-move", "floating-geometry", "floating-navigation"}
 CAPTURE_PROOFS = FLOATING_PROOFS | {
-    "search", "wheel", "wheel-momentum", "touch-latency", "touch-history-flick", "cursor", "split", "split-wheel-momentum", "font", "palette", "panels", "profiles",
+    "unfold", "search", "wheel", "wheel-momentum", "touch-latency", "touch-history-flick", "cursor", "split", "split-wheel-momentum", "font", "palette", "panels", "profiles",
     "tab-scope", "leader", "shift-enter", "menu", "ime", "ui-scale", "workspace", "shared", "menu-overlays",
     "empty", "first-space",
 }
@@ -316,7 +317,7 @@ os.read(0, 4096)
                 ]))
                 env.update(COLLIE_TERMINAL_INPUT_PROOF=mode, COLLIE_UPLOAD_FIXTURE=str(picked),
                            COLLIE_UPLOAD_RECEIPT=str(receipt))
-            elif mode in ("wheel", "wheel-momentum", "touch-latency", "touch-history-flick", "focus", "shared", "full-screen", "mouse-tracking", "copy", "render-cost", "paced-echo", "pan", "search", "cursor", "font", "palette", "menu-overlays"):
+            elif mode in ("wheel", "wheel-momentum", "touch-latency", "touch-history-flick", "focus", "shared", "full-screen", "mouse-tracking", "copy", "render-cost", "paced-echo", "pan", "unfold", "search", "cursor", "font", "palette", "menu-overlays"):
                 if mode in ("full-screen", "mouse-tracking"):
                     flags = "\\033[?1000h\\033[?1006h" if mode == "mouse-tracking" else "\\033[?1007h"
                     terminal("Input fixture", f'stty raw -echo; printf "\\033[?1049h{flags}TERMINAL_INPUT_READY"; '
@@ -328,6 +329,23 @@ os.read(0, 4096)
                              'geometry=$(stty size); columns=${geometry#* }; '
                              'printf "%0*dwrapped\\n" "$columns" 0; '
                              'exec /bin/cat')
+                elif mode == "unfold":
+                    program = r"""import os, signal
+def draw(*args):
+    cols, rows = os.get_terminal_size()
+    with open("grid.log", "a") as log:
+        print(cols, rows, file=log)
+    ruler = "-" * (cols - 1) + "|"
+    print(f"\033[2J\033[HTERMINAL_INPUT_READY\r\n{cols} x {rows}\r\n{ruler}\033[{rows};1H{ruler}\033[H", end="", flush=True)
+signal.signal(signal.SIGWINCH, draw)
+draw()
+while True:
+    signal.pause()
+"""
+                    workspace = root / "Workspace"
+                    workspace.mkdir()
+                    terminal("Grid", f"cd {shlex.quote(str(workspace))} && stty raw -echo && exec " +
+                             shlex.join([sys.executable, "-c", program]))
                 elif mode == "pan":
                     terminal("Input fixture", 'stty raw -echo; printf "\\033[?1049h\\033[2JTERMINAL_INPUT_READY"; '
                              'od -An -t x1 -N1 >/dev/null; printf "\\033[53;145HLIVE_EDGE"; '
@@ -366,7 +384,7 @@ while key := os.read(0, 1):
                     terminal("Menu focus fixture", 'echo MENU_FOCUS_READY; stty raw -echo; exec /bin/cat')
                 elif mode == "palette":
                     terminal("Palette fixture",
-                             'stty raw -echo; printf "DEFAULT_COLORS\r\n\033[48;2;0;0;0mEXPLICIT_BLACK\033[0m"; '
+                             'stty raw -echo; printf "DEFAULT_COLORS\r\n\033[48;2;0;0;0mEXPLICIT_BLACK\033[0m\r\n\033[32mDone\033[0m  \033[34mAgent\033[0m  \033[31mError\033[0m  \033[7mSelected\033[0m"; '
                              'od -An -t x1 -N1 >/dev/null; printf "\033]11;rgb:16/23/29\007\r\nPROGRAM_BACKGROUND"; '
                              'od -An -t x1 -N1 >/dev/null; printf "\033]111\007\r\nRESET_COLORS"; exec /bin/cat')
                 elif mode == "wheel-momentum":
@@ -463,11 +481,38 @@ while key := os.read(0, 1):
                 subprocess.run(proof_command, env=dict(env, COLLIE_REOPEN_TERMINAL_DRAFTS="1"),
                                timeout=15, check=True)
                 return
-            result = subprocess.run(proof_command, env=env, timeout=35)
+            if mode == "search":
+                # Exercise the Android sheet and system Back with the same live scrollback.
+                subprocess.run([str(binary), "--profile", "phone-find", "--proof", str(proof / "android")],
+                               env=dict(env, COLLIE_TERMINAL_INPUT_PROOF="search-phone"),
+                               timeout=30, check=True)
+            result = subprocess.run(proof_command, env=env, timeout=35,
+                                    stdout=subprocess.PIPE if mode == "unfold" else None, text=True)
+            if result.stdout:
+                print(result.stdout, end="")
             if result.returncode:
                 rpc("server.version", {})
                 print("The disposable Rex control API remains available after the UI failure.", flush=True)
             result.check_returncode()
+            if mode == "unfold":
+                # A settled screenshot misses an intermediate SIGWINCH that
+                # reflows the live shell with the previous display's sidebar.
+                # Opening the keyboard can also change rows without a reflow.
+                def changes(columns):
+                    result = []
+                    for value in columns:
+                        if not result or value != result[-1]:
+                            result.append(value)
+                    return result
+
+                settled = changes(re.findall(r"^\S+ grid \((\d+),", result.stdout, re.MULTILINE))
+                sizes = (workspace / "grid.log").read_text().splitlines()
+                received = changes(size.split()[0] for size in sizes)
+                # Ignore the initial shell and the previous owner's preview.
+                assert settled and settled[0] in received, (received, settled)
+                actual = received[received.index(settled[0]):]
+                assert actual == settled, f"Unexpected live terminal reflow: {actual}, expected {settled}"
+                print("PASS live terminal columns", " → ".join(actual))
             if mode == "file-upload":
                 args = shlex.split(receipt.read_text())
                 assert len(args) == 1, args

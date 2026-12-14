@@ -39,6 +39,7 @@ pub struct TerminalFrame {
     pub target: Target,
     pub columns: u16,
     pub background: RgbColor,
+    pub themed_background: bool,
     pub rows: Arc<[Arc<FrameRow>]>,
     pub cursor: Option<FrameCursor>,
     pub reading_history: bool,
@@ -76,6 +77,7 @@ pub struct FrameCursor {
     pub y: u16,
     pub width: u16,
     pub color: RgbColor,
+    pub themed: bool,
     pub style: CursorVisualStyle,
     pub blinking: bool,
 }
@@ -371,11 +373,43 @@ fn file_name(url: &str) -> Option<&str> {
     file_location(url)?.rsplit('/').next()
 }
 
+// Retain VT color intent alongside resolved RGB. The UI theme belongs to
+// the viewing client and may change without another byte arriving from Rex.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorRole {
+    Foreground,
+    Background,
+    Ansi(u8),
+    Explicit,
+}
+
+static STOCK_PALETTE: std::sync::OnceLock<[RgbColor; 256]> = std::sync::OnceLock::new();
+
+fn follows_theme(colors: &Colors) -> bool {
+    colors.background == DEFAULT_BACKGROUND && colors.foreground == DEFAULT_FOREGROUND
+}
+
+fn color_role(source: StyleColor, default: ColorRole, colors: &Colors) -> ColorRole {
+    if !follows_theme(colors) {
+        return ColorRole::Explicit;
+    }
+    match source {
+        StyleColor::None => default,
+        StyleColor::Palette(index) if index.0 < 16 && STOCK_PALETTE.get().is_some_and(|stock| {
+            let i = usize::from(index.0);
+            stock[i] == colors.palette[i]
+        }) => ColorRole::Ansi(index.0),
+        _ => ColorRole::Explicit,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cell {
     pub text: String,
     pub width: u8,
     pub foreground: RgbColor,
+    pub foreground_role: ColorRole,
+    pub background_role: ColorRole,
     pub background: RgbColor,
     pub bold: bool,
     pub italic: bool,
@@ -427,6 +461,9 @@ impl TerminalScreen {
     }
 
     fn new(mut terminal: Terminal, nonce: u64) -> Result<Self> {
+        if STOCK_PALETTE.get().is_none() {
+            let _ = STOCK_PALETTE.set(terminal.default_color_palette()?.0);
+        }
         if terminal.default_bg_color()?.is_none() {
             terminal.set_default_bg_color(Some(DEFAULT_BACKGROUND))?;
         }
@@ -704,6 +741,7 @@ impl TerminalScreen {
                 x,
                 y: point.y,
                 width,
+                themed: palette.cursor.is_none() && follows_theme(&palette),
                 color: palette.cursor.unwrap_or(palette.foreground),
                 style: caret.visual_style,
                 blinking: caret.blinking,
@@ -722,6 +760,7 @@ impl TerminalScreen {
             target: target.clone(),
             columns,
             background: palette.background,
+            themed_background: follows_theme(&palette),
             rows: self.last_rows.clone(),
             cursor,
             reading_history: !self.terminal.is_viewport_active()?,
@@ -808,15 +847,22 @@ fn painted_cell(
         StyleColor::Palette(index) => palette.palette[usize::from(index.0)],
         StyleColor::Rgb(rgb) => rgb,
     };
+    let mut foreground_role = color_role(style.fg_color, ColorRole::Foreground, palette);
+    // Erased cells can carry a fill independently of the text style.
+    let fallback = if background.is_some() { ColorRole::Explicit } else { ColorRole::Background };
+    let mut background_role = color_role(style.bg_color, fallback, palette);
     let mut background = background.unwrap_or(palette.background);
     if style.inverse {
         std::mem::swap(&mut foreground, &mut background);
+        std::mem::swap(&mut foreground_role, &mut background_role);
     }
     Cell {
         text,
         width,
         foreground,
         background,
+        foreground_role,
+        background_role,
         bold: style.bold,
         italic: style.italic,
         underline: linked || style.underline != Underline::None,
@@ -1340,6 +1386,9 @@ mod tests {
             (rgb(1, 2, 3), rgb(170, 187, 204))
         );
         assert!(inverse.italic);
+        assert!(!frame.themed_background);
+        assert_eq!(plain.foreground_role, ColorRole::Explicit);
+        assert_eq!(plain.background_role, ColorRole::Explicit);
         let erased = &frame.rows[1].cells[0];
         assert!(erased.text.is_empty());
         assert_eq!(erased.background, rgb(12, 13, 14));
@@ -1377,6 +1426,8 @@ mod tests {
                 b: 0x80
             }
         );
+        assert_eq!(edited.rows[0].cells[0].foreground_role, ColorRole::Ansi(1));
+        assert_eq!(recolored.rows[0].cells[0].foreground_role, ColorRole::Explicit);
         assert!(!Arc::ptr_eq(&edited.rows[0], &recolored.rows[0]));
         let still = screen.frame(&target)?;
         assert!(Arc::ptr_eq(&recolored.rows, &still.rows));

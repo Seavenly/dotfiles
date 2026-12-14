@@ -1,8 +1,14 @@
 # Collie on Android
 
+See [the staged package migration and push setup](PUSH.md) for the new Android application ID.
+
 Android runs the same Collie views, Rex worker, and HQ workflows as desktop.
 A compact window uses drawers and full-width workspaces. Unfolded windows
-can show multiple panes. Hardware keyboards use the shared Collie shortcuts.
+can show multiple panes. In unfolded Command, tap **Details** at the top
+right, then **Usage** in the panel header for account limits. Tap **Details**
+again to give the space back to the terminal. Hardware keyboards use the
+shared Collie shortcuts.
+See [desktop and Android parity](PARITY.md) for workflow differences and checks.
 On a narrow screen, swipe inward near the top of the Command terminal to
 open Sessions from the left or Details from the right. Android’s Back gesture
 is available along the rest of the edge. Swipe vertically in the terminal
@@ -10,12 +16,23 @@ to read its scrollback. In Command, the text moves with your finger between
 rows. A quick flick coasts and slows to a stop. A vertical swipe also
 scrolls the read-only output in a pinned or split preview. Android Back
 returns through the current workspace.
-In folded Command, tap the current title to switch tasks or shells. Open
-Sessions for Today, Review, or Epic. Terminal actions holds **New terminal**
-and **Open task report**, and Details holds the connection and notifications.
-The agent's status icon sits beside its title. Sessions and Details slide
-in from their edges, with a Close button in each drawer's header. Spaces
-and Agents use desktop row spacing and can be collapsed independently.
+
+In folded Command, tap the current title to switch tasks or shells. Its
+second line shows the agent's state and space. Open **Sessions** for Today,
+Review, or Epic. When a task publishes a report, tap **Report** beside the
+title. The ellipsis opens **Terminal actions**, including **New terminal**
+and **Open task report**.
+
+**Details** holds the connection, notifications, and task inspector. When
+there are questions or approvals, their count replaces the Details icon.
+Tap the count to open Activity on the oldest request across all tasks.
+Tap another task's question to preview it in place. **Copy** copies the
+question and choices. **Open terminal** or **Open prompt** switches to the
+owner. Dismissing an approval leaves permission pending.
+
+Drag either drawer in from its edge. Drag the drawer header back toward
+that edge, tap Close, or tap the dimmed area to dismiss it. Spaces and Agents
+can be collapsed independently.
 Hold a Space, agent task, or terminal tab for its contextual actions. Agent tasks
 offer Rename and Pin, plus wait actions when HQ is connected.
 To capture a scroll problem, open **Terminal actions > Record scroll trace**
@@ -23,13 +40,26 @@ and reproduce it within 15 seconds. Then choose **Attach scroll trace** and
 press **Enter** after Rex pastes the path. The trace records touch timing,
 movement, and terminal scroll state. It excludes terminal output and typed
 text, and stays in memory until you choose to attach it.
+When the phone folds or unfolds, the active terminal requests the space
+available between the panels. This works before typing into a restored
+preview. With a short keyboard viewport the shell actions move inline.
 When you return to Collie and another client owns a narrower or wider
-Rex grid, Collie sizes that shared terminal to the phone. The toolbar’s
-**Fit** action can resize it again if another client takes over.
+Rex grid, Collie sizes that shared terminal to the phone. If another client
+takes over, the header shows the shared dimensions. **Resize here** changes
+the grid for everyone viewing that terminal. Find it under **Terminal actions**
+when **Report** is in the toolbar.
 Escape from a hardware keyboard or the **Keys** menu goes to the terminal during
-normal typing. To copy output, hold the terminal and choose **Select text**.
-Drag across the text, then tap **Copy**. **Cancel**, Escape, or Android Back
-returns to terminal input.
+normal typing. To copy part of the output, choose **Select text** from
+**Terminal actions** or hold the terminal to open its menu. Drag across
+the text, then tap **Copy**. **Cancel**, Escape, or Android Back returns
+to terminal input. To copy without dragging, choose **Copy terminal screen**.
+It copies the current Rex grid, joins soft wraps and leaves out surrounding
+scrollback. The same command is available in Review's terminal menu.
+Choose **Find output** in **Terminal actions** to search scrollback. The
+search field replaces the composer while you search. Tap **↑** to jump to
+an older match or **↓** to return to a newer one. Tap **Done** to get your
+draft back. Each terminal remembers its own last query while the app runs.
+
 Pinch with two fingers to resize terminal text in Command, Today, or Review.
 Collie applies the new terminal dimensions when you lift your fingers.
 Tap the terminal to type directly into the active program. Use the composer
@@ -47,10 +77,15 @@ is saved when the keyboard commits it.
 The composer clears a submitted draft after Rex acknowledges both paste and
 Enter. If delivery is uncertain, Collie keeps the text. Check the terminal
 before retrying.
-The folded composer grows as a message wraps. Use **Expand draft** for a
-full-width Android text editor with **Send** below it. **Done** or Back keeps
-the draft and returns it to the inline composer. Return inserts a new line.
-The expanded editor uses Android’s caret, selection, and keyboard editing.
+The cover and inner displays share the same composer, keyboard icon and
+Send button. Tap the handle or drag up to expand
+the draft over the terminal. Return inserts a new line. Back, tapping the
+handle, or dragging down restores the inline composer with the same caret
+and draft. The terminal grid stays the same size throughout.
+If you unfold with the editor expanded, Return still inserts a line break.
+Use the arrow to send. Key reordering also stays active across a fold.
+While you reorder Keys above a tall keyboard, the editor and Send can share
+a row again. Tap **Done** to restore the handle if space runs out.
 In Review’s tuicr pane, tap **Aa** to compose text. **Paste** inserts it in
 the terminal. Use the separate **Enter** key when tuicr calls for Return.
 In Command, open **Terminal actions** and choose **Attach file** to send a
@@ -98,22 +133,44 @@ For a local diff opened from a report, **Resume patch** in **Details > Git**
 restores its filters when the checkout, Git scope, and report's Rex task match.
 Android Keystore protects the saved server profile and SSH identity.
 On upgrade, Collie protects the existing credentials in place and keeps the
-same public key. Open the connection status button and choose **Server
-settings** to edit the saved connection. Collie checks the new Rex and HQ
+same public key. In **Settings** → **Servers**, choose the original server
+and tap **Edit connection**. Collie checks the new Rex and HQ
 settings before replacing the saved connection. **Back** discards the edits.
 
-Open **Details**, tap the connection status, then
-choose **Check for updates**. Collie fetches releases from the VM’s
+Open the left sidebar in Command and choose **Settings** → **About Collie**
+→ **Check for updates** on either display. You can also search **Commands**
+for **Check for updates**. On versions through 0.2.210, use the connection
+indicator in the top bar or the server icon in **Details** instead.
+Collie fetches releases from the VM’s
 loopback preview service over its saved SSH connection through NetBird.
 Android asks for permission to install from Collie the first time and asks
 for approval on each install. The update must use the same package ID and
 signing certificate as the installed app.
-The centered update dialog shows the download percentage, then verifies
-the APK and prepares Android’s installer.
+Starting with 0.2.206, Collie shows the transfer size before you approve
+a download. It uses the smaller compressed file when the feed offers one.
+Cancel or press Back to stop the update before Android’s installer opens.
+A pending network read can take until the next chunk or timeout to stop.
+Older clients and browser downloads use the original APK, including when
+upgrading from 0.2.205 to 0.2.206.
 
-Open **Details → Usage** for the connected host’s Codex and Claude
-account limits. Desktop users can open **Agent usage** from the command
-palette. The bar shows the percentage used. Its tick marks how much of
+To see Codex and Claude account limits, open **Command**. On the inner
+display tap **Details** beside **Sessions** at the far right of the top
+bar. Tap **Usage** directly below it in the panel. On the cover, open
+the right drawer and tap **Usage**. Starting with 0.2.208, Usage stays
+visible on a terminal-only connection and offers **Servers**
+when HQ is unavailable.
+
+On 0.2.205 the unfolded panel has no Usage button. Tap the magnifying
+glass beside **Connected**, choose **Commands**, then **Agent usage**.
+Desktop users can use the same command. If a task search has no results,
+**Search commands** keeps the words you typed. For network traffic use
+[Measure a session](#measure-a-session).
+
+Each active window shows the percentage used and left, a countdown and
+the reset date and time. Times use the device time zone when available.
+A UTC label identifies the fallback. When a reset passes, tap **Refresh**
+to request a more recent limit. The countdown updates locally.
+The bar shows the percentage used. Its tick marks how much of
 the quota window has elapsed, so you can see how usage compares with an
 even pace. The tick appears on active windows with a known duration and reset.
 
@@ -124,13 +181,8 @@ status line. Collie shows the quota from the next normal Claude Code turn
 that reports one. The setup command preserves an existing status-line
 command and supplies the Collie recorder command for integrating it.
 
-On the VM, `scripts/collie-android-apk-preview.service` serves
-`~/.local/share/collie/android-releases` on `127.0.0.1:18766`.
-Publish future signed ARM64 builds to that directory with
-`python3 scripts/publish-android-update.py APK PREVIEW_DIR --build-tools BUILD_TOOLS --certificate-sha256 SIGNING_CERT_SHA256`.
-The publisher verifies the signed APK, updates the feed and preview pages,
-and removes superseded versioned builds. The preview home page always
-links to the current signed release.
+See [Publish an Android update](#publish-an-android-update) to make a new
+build available through **Check for updates**.
 
 Tap a public HTTP or HTTPS link in a terminal to open Android's browser.
 Loopback links and HQ-published reports open in Collie's Browser. The
@@ -160,7 +212,7 @@ return to the page. In a narrow report, tap **Page actions** for secondary
 controls such as **Sections** and **Drafts**. Back closes Page actions and
 leaves the report open. On the narrowest screens, **Find in page** is also in
 Page actions. To open the command palette, tap the main magnifying
-glass, then **Commands**. Choose **Interface settings** to change the theme,
+glass, then **Commands**. Choose **Settings** to change the theme,
 interface size, and shortcut preferences.
 With a hardware keyboard, **Ctrl+Shift+Space** opens the command palette,
 **Ctrl+F** finds text in the report, and **Ctrl+R** reloads it. While the page
@@ -171,19 +223,36 @@ To check the Browser without HQ,
 choose **Open local HTML** in the command palette, then
 **Open example**. You can also open or share a local HTML file to **Collie**
 from Android Files, even before configuring a Rex connection.
+
+In **Notifications**, tap the magnifier or press **/** to search titles,
+messages and sources. The search runs on notifications already loaded.
+**History** includes dismissed items. **Done** clears the query. Bulk
+dismissal stays unavailable while the search field is open.
+
 Enable **Phone alerts** in the attention menu to receive system notifications
 for Claude and Codex completions, agent requests, and ready waits. Completions
 have their own Android notification channel and can appear while Collie is open.
-Collie uses HQ turn hooks when available and falls back to Rex’s agent status
-for sessions started outside HQ. Tap a completion alert to open the agent’s
+HQ publishes completions reported through turn hooks. With the live listener,
+Collie also checks Rex’s agent status for sessions started outside HQ. Tap a completion alert to open the agent’s
 terminal. The latest completion replaces the previous card and shows its
 session name beneath the agent name. Updates to a visible completion card
 are quiet. Tap requests or waits to open their task in Activity.
-With system notifications allowed, Collie keeps listening after you leave the
-app, even if Android destroys the Activity while Collie stays in Recents. The
-background service shows a quiet ongoing notification while it listens. Both
-kinds of notifications use the monochrome Collie icon. Turn off **Phone
-alerts** or remove Collie from Recents to stop the background connection.
+
+In a [push-enabled build](PUSH.md), granting notification permission lets
+Collie register with each connected HQ. Once all accept, Android receives
+encrypted events without an ongoing listener notification. Push delivery
+can continue after swiping Collie out of Recents. Turn off **Phone alerts**
+to stop receiving them. A force-stopped app must be reopened.
+
+If a server lacks push support or registration fails, Collie keeps the live
+listener while the app is in Recents. Android shows an ongoing notification
+for that service. You can stop the listener by removing Collie from Recents.
+
+When an established Rex connection drops, Collie retries immediately once
+per 15 seconds and uses backoff for repeated failures. It never replays
+uncertain terminal input. Connection details show the last interruption
+category and a count for the lifetime of that server worker. Adjacent resize
+events for the same terminal and visit share one pending command.
 
 When the HQ SSH connection stops responding, Collie opens a replacement
 connection and retries establishing the forward before sending the request.
@@ -191,13 +260,119 @@ Reports and alerts keep using the same local HQ address across reconnects.
 
 Meeting recording and transcription use the optional macOS recorder.
 
+## Connect another server
+
+Choose **Settings** → **Servers**. The server icon in **Details** and the
+connection indicator on the inner display open this same list.
+Tap **Add server**. Copy the phone's public key to the new host's authorized
+keys using the same setup procedure as for your first connection. Enter a
+name, host, SSH user and port, verified SHA256 host fingerprint and absolute
+Rex socket path. To use HQ, supply that host's HQ port and token together.
+The additional settings are encrypted with Android Keystore. A blank token
+on an edit keeps the current token when the HQ port stays the same.
+
+Tap a server to see its controls. **Edit connection** changes the original SSH
+configuration. **Connection details** shows diagnostics for that server.
+**Disconnect** persists even when you quit Collie or switch networks. The other hosts keep working.
+The app retries connections interrupted by loss of coverage. Disconnect
+unused servers to stop their background traffic. **Check for updates** still
+uses your original server. [Multi-server workflows](../README.md#connect-several-rex-servers)
+cover the unified list, task routing and primary HQ.
+
+## Mobile data
+
+Android prefers delayed SSH compression (`zlib@openssh.com`) after
+authentication. Hosts without that option continue with uncompressed SSH.
+The same behavior applies over Wi-Fi and mobile networks, including NetBird.
+The client still receives active terminal output. Already-compressed files,
+images and APKs may see little reduction.
+
+On Rex API revision 24, the Android client checks the session list on
+each timer tick. The same connection receives events from attached sessions.
+When a continuous sequence of title, directory or status events identifies
+one known terminal, Collie rereads that session. The same rule applies when
+the alert service owns the connection. Changes to the session list, missed
+event numbers, ownership changes and updates spanning multiple terminals
+trigger a full read. Older API revisions always read the full list.
+
+A full read is due after ten seconds, or thirty with Data saver. A targeted
+read does not restart this timer. Changes without events can remain unseen
+until the next poll after that threshold, plus network or scheduling delays.
+Explicit actions, resume and reconnect always request fresh details.
+
+With the window visible, the alert service reuses the session list that
+Collie already loads. When Android stops the Activity, Collie pauses
+automatic workspace, Review and Today refreshes. If Phone alerts are off,
+it also pauses the HQ attention feed. Explicit requests still work and
+the active terminal stream can still transfer output. Returning to the app
+wakes the session reader and requests a conditional HQ attention refresh.
+Rex workers waiting to retry skip their remaining delay (up to 12 seconds).
+Healthy terminals keep their streams, and deliberately disconnected servers
+stay disconnected. This does not cancel an SSH handshake or replay input.
+Network recovery and authentication can still take time.
+
+When encrypted push is active, the hidden window pauses the live alert
+reader. When the live listener is active instead, a hidden window checks HQ for requests and waits every four seconds. Rex checks retain
+block metadata, titles and statuses while skipping window layouts, working
+directories and process lookups. Denying permission pauses these background
+checks and keeps the saved preference. Requests already underway may finish.
+The alert service can start its own reader if the shared reader disappears
+or stalls for a full session interval plus three seconds. Fresh shared data
+releases that fallback connection. The service never uses a partial list to
+change your selection or rearrange the workspace.
+
+On a matching HQ host, unchanged attention, Review and Today feeds can
+answer with a short HTTP response. The server still checks the current
+data on each request. An updated question, review, brief or clock minute
+returns the complete response. Older hosts still return the full snapshot.
+A failed read forces a fresh copy before the client reuses the result.
+
+With a matching HQ update, Collie can also reuse unchanged pages of the
+task archive after edits and retry interrupted reads. Large JSON snapshots
+can use gzip. Upgrading only the app keeps compatibility with older hosts.
+The [verification notes](../VERIFICATION.md) include measured transfer
+sizes for a large test archive.
+
+For an on-device comparison, start after installing the update. Compare equal
+periods with the same sessions and notification settings on mobile data.
+Measure quiet foreground use, screen-off use and active output separately.
+Check Android's data counters for Collie and the VPN, allowing for overlap.
+For repeatable fixture measurements see the
+[transfer benchmarks](../README.md#transfer-benchmarks).
+
+### Data saver
+
+In **Settings**, turn on **Data saver** for the current profile to
+reduce passive reads on all networks. Session checks run every six seconds
+instead of two. Attention checks slow from one to three seconds in the
+foreground and from four to twelve seconds in the background with alerts
+enabled. Automatic Review queue checks slow from two to six seconds.
+Checks for linked pull requests in the sidebar slow from twelve to thirty
+seconds. Today checks every thirty seconds instead of fifteen.
+Keystrokes, terminal output and explicit requests stay live. Large reports, downloads and noisy terminals can still
+use substantial data.
+
+### Measure a session
+
+When Android provides counters, **Settings** shows Collie's sent
+and received bytes since the device restarted. Tap **Start**, close settings
+and work normally. Open settings again or tap **Refresh** to see the change
+and elapsed time. **Clear** forgets the starting point. The measurement
+stays in memory and ends when Android recreates the Activity, the app
+restarts or the counters reset.
+
+These counters include all networks and all profiles on this device.
+For a cellular-only total, use Android's per-app mobile data screen.
+Collie samples the counters locally on demand without background polling.
+
 ## Verification
 
-The signed 0.2.200 ARM64 APK uses package ID `dev.collie.prototype` and the
-existing Android signing certificate. Its SHA-256 is
-`dd98bad5a579cd7ab89ee7c712260449ee63a285b7d38f513c6ef3645daf5110`.
-To install manually, open the release page at `/install-0.2.200.html`
-on the host’s loopback release service, forwarded over SSH on port `18766`.
+The signed 0.2.211 ARM64 APK (code 213) uses package ID
+`dev.collie.prototype` and the same signing certificate as 0.2.210.
+The VM served the new manifest and APK with SHA-256
+`237b578722a0ed656a2de95c3db0fd1750eb4d002d8c9e110fafb62f5332a807`.
+For manual installation, open the service home page over the SSH forward
+on port `18766` for the current signed release.
 
 The folded UI uses the left sidebar to switch between Command, Today, Review,
 and Epic. The sidebar also carries the current workspace’s navigation. The
@@ -209,9 +384,9 @@ the scroll viewport above them without changing the draft.
 Keys opens a horizontally scrollable row above the draft. At the end of
 the row, **Reorder keys** opens movement controls above the strip. Select a
 key, move it, and tap **Done**. Collie saves the order in the profile.
-Folded Command shows its workspace name and task or report title in a
-single top bar. Sessions and Details stay at its edges, and the page
-actions menu holds Find, Reload, and report tools. Returning to Command
+Folded Command puts the current task or report title in a single top bar.
+The request count opens Details when an agent needs you. In a report,
+the page actions menu holds Find, Reload, and report tools. Returning to Command
 from another workspace or the report viewer gives the focused terminal a
 new chance to fit the shared Rex grid.
 
@@ -878,6 +1053,7 @@ without an emulator.
 ```sh
 ./scripts/test-android-alert-delivery.sh
 ./scripts/test-android-update.sh
+python3 scripts/test-android-feed.py
 ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
 ```
 
@@ -890,8 +1066,16 @@ ANDROID_HOME=/path/to/android/sdk ./scripts/test-android-webview.sh
 2. In Command, swipe open Sessions and Details, scroll terminal history, and
    try both the phone keyboard and a hardware keyboard. Fold, unfold, and
    rotate with a draft open. Check the selected terminal, draft, and touch
-   targets near the hinge. Change the theme and interface size in Settings
-   and confirm they carry across the workspaces.
+   targets near the hinge. The editor, handle, Keys and Send should keep
+   their appearance on both displays.
+   With no other client sizing the terminal, unfold an idle shell before
+   typing. Open **Connected** and check **Grid**. Open **Details** at
+   the top right, then **Usage** in its header. Repeat with the keyboard
+   visible. Closing Details should restore the original column count at
+   the same orientation and keyboard height. A terminal program can wrap
+   text earlier than the grid edge, so compare the reported size too.
+   Change the theme and interface size in Settings and confirm they
+   carry across the workspaces.
    At 125%, check that the folded screen shows all four workspace tabs and
    keeps the terminal composer above the keyboard. With a pending request
    and a report, check that New terminal is still reachable. Open
@@ -938,6 +1122,81 @@ A separate cold launch of 0.2.159 displayed the seeded Codex draft in the
 native accessibility tree. The emulator timed out before confirming the
 Sessions switch. Physical-device acceptance for the ARM64 APK is pending.
 
+## Publish an Android update
+
+For a new version intended for the phone, use the VM with the
+[Android toolchain](#build) configured. Increment both `versionName` and
+`versionCode` in `android/AndroidManifest.xml`. Android offers an update
+only when the feed code exceeds the installed code. From `tools/collie` run
+
+```sh
+./scripts/build-android.sh --publish
+```
+
+The default package is `io.github.seavenly.collie`. Its update feed lives under
+`/app/`. Set `COLLIE_FIREBASE_CONFIG` for push-enabled releases. Omitting it
+builds the same app with the live listener. For the one-time upgrade of the
+old installation, follow [the bridge instructions](PUSH.md) first.
+
+This builds an optimized ARM64 APK, checks the package, signing certificate
+and alignment, then updates the preview and feed. Look for **Verified Check
+for updates over loopback** with the new version and code. This confirms
+that the service returned the expected manifest and the exact signed APK
+through both supported download paths. The publisher keeps the original
+APK for browsers and older apps. It also creates an `.apk.gz` file and adds
+`gzipBytes` to the manifest when that file is smaller. The app decompresses
+the stream under the APK size limit and checks the original length, SHA-256,
+package, version and signer before handing it to Android.
+Local builds, including `--release` and `--install`, leave the feed unchanged.
+
+A still image can miss a jump during a transition or a stale terminal grid.
+For changes to Command, run the [foldable checks](PARITY.md#verification-boundary)
+with a fresh desktop build before publishing. The checks use disposable Rex
+sessions and save captures for review.
+
+Live publication also builds the shared desktop UI with Rust 1.99.1 and checks
+its CPU renders against the reviewed gallery before touching the feed. Set
+`COLLIE_DESKTOP_TARGET_DIR` to reuse a desktop Cargo cache. The comparison
+is saved under `~/.local/state/collie/android-visuals/comparison-VERSION.html`.
+A missing baseline or a changed, missing or added frame stops publication.
+For first setup or an intentional change, inspect the comparison if present,
+then generate and inspect the candidate gallery on the release host.
+
+```sh
+state="$HOME/.local/state/collie/android-visuals"
+target="${COLLIE_DESKTOP_TARGET_DIR:-$PWD/target}"
+mkdir -p "$state"
+rustup run 1.99.1 cargo build --locked --bin collie --target-dir "$target"
+python3 scripts/component-gallery.py "$target/debug/collie" "$state/gallery.html" --screens --record "$state/candidate"
+```
+
+After visual review, archive any existing `reviewed` directory under a unique
+name, rename `candidate` to `reviewed` in the same directory and repeat
+`--publish`. These images cover the shared UI. Check Android host behavior
+separately using [the parity matrix](PARITY.md).
+
+The VM uses `scripts/collie-android-apk-preview.service` to serve
+`~/.local/share/collie/android-releases` at `127.0.0.1:18766`. Keep
+`COLLIE_ANDROID_KEYSTORE` pointed at the original signing key. On initial
+setup, save the trusted certificate's lowercase SHA-256 hex digest in
+`~/.config/collie/android-signing.sha256`. Obtain this from a known good
+installed release using `apksigner verify --print-certs`. Never replace the
+pin just to make a mismatched build pass.
+
+If the signed APK already exists or verification failed after publication,
+check the service and retry with the **same file**. Set `APK` to its path.
+
+```sh
+systemctl --user status collie-android-apk-preview.service
+python3 scripts/publish-android-update.py "$APK" --app --live \
+  --build-tools "$ANDROID_HOME/build-tools/35.0.0"
+```
+
+The publisher rejects downgrades and conflicting builds with the same code.
+Successful publication removes superseded APKs, compressed copies and versioned install pages.
+Confirm that **Check for updates** offers the new version in
+**Settings** → **About Collie** on both displays and through **Commands**.
+
 ## Build
 
 Use Rust 1.99.1, Zig 0.17, Android SDK platform 35, build-tools 35.0.0,
@@ -951,7 +1210,7 @@ rustup target add --toolchain 1.99.1 aarch64-linux-android
 ```
 
 Set `ANDROID_HOME` to the SDK directory. The APK lands in
-`target/android/collie-android-arm64-v8a.apk`, or the corresponding directory
+`target/android/io.github.seavenly.collie-arm64-v8a.apk`, or the corresponding directory
 under `CARGO_TARGET_DIR`. If the Cargo cache is on a quota-limited filesystem,
 set `COLLIE_ANDROID_OUTPUT_DIR` to build the APK on another volume while reusing
 that cache and its signing identity. With Android Platform Tools installed, pass
@@ -959,9 +1218,9 @@ that cache and its signing identity. With Android Platform Tools installed, pass
 Use `--release` to build an optimized APK with the same signing identity.
 
 Set `COLLIE_ANDROID_KEYSTORE` to keep the debug signing identity separately
-from the build cache. Keep using that identity for upgrades. The package ID
-continues to be `dev.collie.prototype` so existing installs retain their local
-settings and SSH key.
+from the build cache. Keep using that identity for upgrades. The old ID
+`dev.collie.prototype` is reserved for the migration bridge. Use the same
+signer for both packages so they can authenticate each other.
 
 For visual checks on a headless emulator, capture the emulator's framebuffer
 directly if Android's `screencap` returns a black or stale frame. Use the serial

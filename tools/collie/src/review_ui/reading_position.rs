@@ -36,7 +36,7 @@ impl Bookmark {
             && let Some(range) = &entry.pinned_range
         {
             return Some(Self {
-                key: entry.slug.clone(),
+                key: review.hosted_key(&entry.slug).into_owned(),
                 native,
                 position: Position::capture(review),
                 pinned: Some(range.clone()),
@@ -50,7 +50,7 @@ impl Bookmark {
             });
         }
         Some(Self {
-            key: review.selection_key()?.to_owned(),
+            key: review.hosted_key(review.selection_key()?).into_owned(),
             native,
             position: Position::capture(review),
             pinned: None,
@@ -121,6 +121,10 @@ pub(crate) struct GitPatch {
 }
 
 impl GitPatch {
+    pub(crate) fn server(&self) -> &str {
+        crate::server_id::server_of(&self.target.session)
+    }
+
     pub(crate) fn capture(review: &ReviewState) -> Option<Self> {
         let Selection::Local {
             target,

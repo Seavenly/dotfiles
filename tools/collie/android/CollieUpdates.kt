@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.text.format.Formatter
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -26,7 +27,7 @@ import java.net.URI
 import java.lang.ref.WeakReference
 
 internal class CollieUpdates(private val activity: Activity) {
-    private var working = false
+    private var active: UpdateProgress? = null
     private var afterPermission: (() -> Unit)? = null
 
     fun resume() {
@@ -38,7 +39,33 @@ internal class CollieUpdates(private val activity: Activity) {
 
     fun pause() = CollieUpdateReceiver.pause(activity)
 
+    fun destroy() {
+        afterPermission = null
+        active?.cancel()
+        active = null
+    }
+
+    // Only the signed bridge may offer a side-by-side install. No server field
+    // can choose the destination package or weaken checks for ordinary updates.
+    private val migrating = activity.packageName == LEGACY
+
     fun check(origin: String) {
+        if (migrating) {
+            val pm = activity.packageManager
+            val launch = pm.getLaunchIntentForPackage(CURRENT)
+            if (launch != null) {
+                if (pm.checkSignatures(LEGACY, CURRENT) != PackageManager.SIGNATURE_MATCH) {
+                    dialog("Can’t move settings", "The other app has a different signing certificate.")
+                    return
+                }
+                AlertDialog.Builder(activity)
+                    .setTitle("Collie is installed")
+                    .setMessage("Open Collie to check your servers and get future updates.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Open Collie") { _, _ -> activity.startActivity(launch) }.show()
+                return
+            }
+        }
         run("Checking for updates…", {
             val parsed = URI(origin)
             require(parsed.scheme == "http" && parsed.host == "127.0.0.1" &&
@@ -57,16 +84,27 @@ internal class CollieUpdates(private val activity: Activity) {
                 require(length <= 8192) { "The release feed is too large." }
                 val json = JSONObject(String(raw, 0, length, Charsets.UTF_8))
                 CollieRelease(json.getString("version"), json.getLong("versionCode"),
-                    json.getLong("bytes"), json.getString("sha256"))
+                    json.getLong("bytes"), json.getString("sha256"),
+                    if (json.has("gzipBytes")) json.getLong("gzipBytes") else null)
             }
         }) { release ->
-            val current = version(installed())
-            if (release.code <= current) {
-                dialog("Collie is up to date", "You’re running ${installed().versionName}.")
+            val current = installed()
+            if (migrating && release.eligible(current.packageName, version(current))) {
+                val size = Formatter.formatFileSize(activity, release.downloadBytes)
+                AlertDialog.Builder(activity)
+                    .setTitle("Move to Collie")
+                    .setMessage("Install Collie ($size) alongside Collie Classic. Open Collie to copy your servers, SSH key and preferences. Keep Classic until you’ve checked your connections.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Download and install") { _, _ ->
+                        requestInstall { download(URI(origin), release) }
+                    }.show()
+            } else if (!release.eligible(current.packageName, version(current))) {
+                dialog("Collie is up to date", "You’re running ${current.versionName}.")
             } else {
+                val size = Formatter.formatFileSize(activity, release.downloadBytes)
                 AlertDialog.Builder(activity)
                     .setTitle("Collie ${release.version} is available")
-                    .setMessage("Download the signed update and open the Android installer.")
+                    .setMessage("You’re running ${current.versionName}. Download $size and open the Android installer for approval?")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Download and install") { _, _ ->
                         requestInstall { download(URI(origin), release) }
@@ -97,19 +135,20 @@ internal class CollieUpdates(private val activity: Activity) {
     }
 
     private fun download(origin: URI, release: CollieRelease) {
-        run("Downloading Collie ${release.version}…", { report ->
+        val message = "Downloading Collie ${release.version}…"
+        run(message, { report ->
             val apk = File.createTempFile("collie-update-", ".apk", activity.cacheDir)
             try {
                 request(origin, release.path) { connection ->
+                    if (release.gzipBytes != null) {
+                        require(connection.contentLengthLong == release.downloadBytes) {
+                            "The compressed download size does not match the release."
+                        }
+                    }
                     connection.inputStream.use { input ->
                         apk.outputStream().buffered().use { output ->
-                            var reported = -1
                             release.verifyAndCopy(input, output) { copied ->
-                                val percent = (100 * copied / release.bytes).toInt()
-                                if (percent != reported) {
-                                    reported = percent
-                                    report("Downloading Collie ${release.version}…", percent)
-                                }
+                                report(message, (100 * copied / release.bytes).toInt())
                             }
                         }
                     }
@@ -158,9 +197,9 @@ internal class CollieUpdates(private val activity: Activity) {
         val current = installed()
         val candidate = activity.packageManager.getPackageArchiveInfo(apk.absolutePath, signingFlags())
             ?: error("Android couldn’t read the downloaded APK.")
-        require(candidate.packageName == activity.packageName &&
+        require(candidate.packageName == CURRENT &&
             candidate.versionName == release.version && version(candidate) == release.code &&
-            version(candidate) > version(current)) { "The APK is not a newer Collie release." }
+            release.eligible(current.packageName, version(current))) { "The APK does not match this Collie release." }
         val installedSigners = signers(current)
         require(!installedSigners.isNullOrEmpty() && signers(candidate) == installedSigners) {
             "The APK is signed with a different certificate."
@@ -170,7 +209,7 @@ internal class CollieUpdates(private val activity: Activity) {
     private fun prepareInstaller(apk: File): Int {
         val installer = activity.packageManager.packageInstaller
         val parameters = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(activity.packageName)
+            setAppPackageName(CURRENT)
             setSize(apk.length())
             if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
         }
@@ -190,7 +229,9 @@ internal class CollieUpdates(private val activity: Activity) {
     }
 
     private fun <T> request(origin: URI, path: String, read: (HttpURLConnection) -> T): T {
-        val connection = origin.resolve(path).toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection
+        val connection = origin.resolve("/app" + path).toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection
+        // A .gz file is the payload. Avoid a second layer of HTTP compression.
+        connection.setRequestProperty("Accept-Encoding", "identity")
         connection.instanceFollowRedirects = false
         connection.connectTimeout = 10_000
         connection.readTimeout = 20_000
@@ -211,25 +252,33 @@ internal class CollieUpdates(private val activity: Activity) {
         message: String, work: ((String, Int?) -> Unit) -> T,
         discard: (T) -> Unit = {}, finish: (T) -> Unit,
     ) {
-        if (working || activity.isDestroyed || activity.isFinishing) return
-        working = true
+        if (active?.showing == true || activity.isDestroyed || activity.isFinishing) return
         val progress = UpdateProgress(activity, message)
+        active = progress
+        val attempt = progress.attempt
         Thread({
             val result = runCatching {
+                attempt.checkActive()
+                var lastPercent: Int? = null
                 work { stage, percent ->
-                    activity.runOnUiThread {
-                        if (!activity.isDestroyed && !activity.isFinishing) progress.show(stage, percent)
+                    attempt.checkActive()
+                    if (percent == null || percent != lastPercent) {
+                        lastPercent = percent
+                        activity.runOnUiThread {
+                            if (progress.showing && !activity.isDestroyed && !activity.isFinishing) {
+                                progress.show(stage, percent)
+                            }
+                        }
                     }
                 }
             }
             activity.runOnUiThread {
-                working = false
-                if (activity.isDestroyed || activity.isFinishing) {
-                    result.onSuccess(discard)
-                    return@runOnUiThread
-                }
+                if (active === progress) active = null
+                if (!progress.showing || activity.isDestroyed || activity.isFinishing) attempt.cancel()
                 progress.dismiss()
-                result.fold(finish) { dialog("Update unavailable", it.message ?: "Try checking for updates again.") }
+                attempt.complete(result, discard) { completed ->
+                    completed.fold(finish) { dialog("Update unavailable", it.message ?: "Try checking for updates again.") }
+                }
             }
         }, "collie-update").start()
     }
@@ -245,6 +294,8 @@ private class UpdateProgress(activity: Activity, initialMessage: String) {
         isIndeterminate = true
     }
     private val dialog: AlertDialog
+    val attempt = UpdateAttempt()
+    val showing get() = !attempt.cancelled && dialog.isShowing
 
     init {
         val density = activity.resources.displayMetrics.density
@@ -261,8 +312,10 @@ private class UpdateProgress(activity: Activity, initialMessage: String) {
         show(initialMessage, null)
         dialog = AlertDialog.Builder(activity)
             .setView(panel)
-            .setCancelable(false)
+            .setNegativeButton("Cancel") { _, _ -> attempt.cancel() }
+            .setOnCancelListener { attempt.cancel() }
             .create()
+        dialog.setCanceledOnTouchOutside(false)
         dialog.show()
         dialog.window?.setGravity(Gravity.CENTER)
     }
@@ -271,6 +324,11 @@ private class UpdateProgress(activity: Activity, initialMessage: String) {
         text.text = if (percent == null) message else "$message $percent%"
         bar.isIndeterminate = percent == null
         if (percent != null) bar.setProgress(percent, true)
+    }
+
+    fun cancel() {
+        attempt.cancel()
+        dismiss()
     }
 
     fun dismiss() = dialog.dismiss()

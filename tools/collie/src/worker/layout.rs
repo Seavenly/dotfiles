@@ -100,6 +100,7 @@ pub(super) enum Job {
         reply: oneshot::Sender<Result<(), String>>,
     },
     TransferTab {
+        server: String,
         source: Target,
         window: String,
         destination: String,
@@ -147,12 +148,16 @@ impl Job {
                 finish(reply, result, refresh_catalog)
             }
             Self::TransferTab {
+                server,
                 source,
                 window,
                 destination,
                 reply,
             } => {
-                let result = client.transfer_window(&source, &window, destination).await;
+                let result = client
+                    .transfer_window(&source, &window, destination)
+                    .await
+                    .map(|target| super::routing::qualify_target(&server, target));
                 finish(reply, result, refresh_catalog)
             }
         }

@@ -1,6 +1,6 @@
 use collie::{
     backend::{LabelTarget, Target},
-    worker::{Command, Connection},
+    worker::Command,
 };
 use rune::{El, Key, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
 use tokio::sync::oneshot;
@@ -136,6 +136,18 @@ fn open(s: &mut State, tx: &mut Tx, subject: Subject, name: String) {
 }
 
 fn save(s: &mut State, _: &mut Tx) {
+    let ready = s
+        .command
+        .rename
+        .as_ref()
+        .is_some_and(|editor| match &editor.subject {
+            Subject::Agent(_) => true,
+            Subject::Rex(
+                LabelTarget::Session(session)
+                | LabelTarget::Window { session, .. }
+                | LabelTarget::Block(Target { session, .. }),
+            ) => super::tabs::actions::space_online(s, session),
+        });
     let Some(editor) = &mut s.command.rename else {
         return;
     };
@@ -155,7 +167,7 @@ fn save(s: &mut State, _: &mut Tx) {
         let epoch = s.snapshot.connection_epoch;
         s.worker
             .as_ref()
-            .filter(|_| matches!(s.snapshot.connection, Connection::Online(_)))
+            .filter(|_| ready)
             .ok_or_else(|| "Reconnect to Rex to save the name.".to_owned())
             .and_then(|worker| {
                 worker
@@ -298,20 +310,17 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             )
             .child(primary_button("rename-save", "Save", save).h(primary_height))
     };
-    let dialog = col()
-        .key("rename-dialog")
+    let dialog = crate::ui::controls::dialog("rename-dialog", title, theme::CHROME)
         .w((width - 24.0).clamp(0.0, 388.0))
         .max_h((height - 16.0).max(0.0))
-        .min_h(0.0)
-        .radius(9.0)
-        .role("dialog")
-        .label(title)
         .modal(!busy, close)
-        .border(1.0, color(theme::BORDER))
-        .fill(color(theme::CHROME))
         .child(form.shrink().min_h(0.0).scroll(ScrollSpec::default()))
         .child(divider())
-        .child(actions.padding(if short { 6.0 } else { 9.0 }).shrink_by(0.0));
+        .child(
+            actions
+                .padding(if short { 6.0 } else { 9.0 })
+                .shrink_by(0.0),
+        );
     let dialog = if let Some(trigger) = editor.menu_trigger {
         dialog.focus_return(trigger)
     } else {

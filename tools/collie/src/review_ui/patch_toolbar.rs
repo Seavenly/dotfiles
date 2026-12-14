@@ -69,6 +69,9 @@ pub(super) fn toggle_options(s: &mut State, tx: &mut Tx, from_patch: bool) {
     s.review.patch_options_group = None;
     s.review.patch_options_filter = None;
     if s.review.patch_options_open {
+        if s.compact_layout && s.patch_search_visible() {
+            s.review.close_find(tx, false);
+        }
         s.review.patch_options_from_patch = from_patch;
         tx.focus_when_shown("diff-file-picker", from_patch || tx.by_keys());
     } else {
@@ -171,21 +174,22 @@ pub(crate) fn find_in_patch(s: &mut State, tx: &mut Tx) {
     }
 }
 
-pub(super) fn view(s: &State, touch_controls: bool, compact_report_tools: bool) -> El {
+// Always leave enough room for the title and the options trigger. Linked
+// reports and focused hunks have dedicated scope controls in the same space.
+pub(super) fn reading_actions(s: &State, touch: bool) -> (bool, bool) {
     let r = &s.review;
-    let options = r.patch_options_open;
-    let height = if touch_controls {
-        TOUCH_ROW_HEIGHT
-    } else if r.compact_patch {
-        24.0
+    if r.file().is_none() || r.report_origin.is_some() || r.hunk_focus.is_some() || r.is_local_diff() {
+        return (false, false);
+    }
+    let width = r.patch_width();
+    if touch {
+        (width >= 285.0, width >= 372.0)
     } else {
-        28.0
-    };
-    let caption = if r.compact_patch {
-        "Options"
-    } else {
-        "Patch options"
-    };
+        (width >= 480.0, width >= 560.0)
+    }
+}
+
+pub(super) fn options_button(options: bool, caption: &str, height: f32) -> El {
     let trigger = chrome_button(OPTIONS, caption, options, |s, tx| {
         toggle_options(s, tx, false);
     })
@@ -202,11 +206,30 @@ pub(super) fn view(s: &State, touch_controls: bool, compact_report_tools: bool) 
     .shortcut_hint("o in diff")
     .expanded(options)
     .on_key(dismiss_options);
-    let trigger = if options {
+    if options {
         trigger
     } else {
         trigger.help("Navigate the patch, change the display, or switch views")
+    }
+}
+
+pub(super) fn view(s: &State, touch_controls: bool, compact_report_tools: bool) -> El {
+    let r = &s.review;
+    let options = r.patch_options_open;
+    let height = if touch_controls {
+        TOUCH_ROW_HEIGHT
+    } else if r.compact_patch {
+        24.0
+    } else {
+        28.0
     };
+    let (show_find, show_wrap) = reading_actions(s, touch_controls);
+    let caption = if r.compact_patch || (touch_controls && show_find) {
+        "Options"
+    } else {
+        "Patch options"
+    };
+    let trigger = options_button(options, caption, height);
     row()
         .key("review-patch-toolbar")
         .min_w(0.0)
@@ -214,6 +237,26 @@ pub(super) fn view(s: &State, touch_controls: bool, compact_report_tools: bool) 
         .gap(4.0)
         .children(local_comments::button(r, touch_controls))
         .children(report_scope_button(r, height, compact_report_tools))
+        .children(show_wrap.then(|| {
+            chrome_button("diff-wrap-toggle", "Wrap", r.display.wrap_lines, toggle_wrap)
+                .h(height)
+                .min_w(height)
+                .checked(r.display.wrap_lines)
+                .label("Wrap lines")
+                .help("Wrap long lines")
+                .shortcut_hint("w in diff")
+                .preserve_focus_on_press(true)
+        }))
+        .children(show_find.then(|| {
+            chrome_button("diff-find-toggle", "", r.finder.open, find_in_patch)
+                .size(height, height)
+                .px(0.0)
+                .label("Find in patch")
+                .help("Find in patch")
+                .shortcut_hint(format!("{}F", crate::command_ui::navigation::PRIMARY))
+                .expanded(r.finder.open)
+                .child(crate::ui::search_icon())
+        }))
         .child(trigger)
 }
 

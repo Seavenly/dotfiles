@@ -440,7 +440,7 @@ fn filter_field(value: &TextEdit, selected: Option<usize>, touch: bool) -> El {
         .controls(LIST)
         .placeholder("Filter drafts…", color(theme::MUTED))
         .w_full()
-        .h(if touch { 44.0 } else { 32.0 })
+        .h(crate::ui::controls::target_size(touch, 32.0))
         .px(9.0)
         .py(7.0)
         .fill(color(theme::FIELD))

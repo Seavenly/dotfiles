@@ -483,20 +483,13 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     Some(
         form_overlay("wait-overlay", bounds)
             .child(
-                col()
-                    .key("wait-dialog")
+                crate::ui::controls::dialog("wait-dialog", title, theme::PANEL)
                     .w((width - 32.0).clamp(0.0, 520.0))
                     .max_h((height - 24.0).max(0.0))
-                    .min_h(0.0)
-                    .role("dialog")
-                    .label(title)
                     .modal_tx(s.wait_pending.is_none(), cancel)
                     .on_key(|s, event, tx| {
                         event.mods != Default::default() && form_key(s, event, tx)
                     })
-                    .radius(9.0)
-                    .border(1.0, color(theme::BORDER))
-                    .fill(color(theme::PANEL))
                     .child(header)
                     .child(divider())
                     .child(fields)

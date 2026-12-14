@@ -38,11 +38,11 @@ struct Token {
 impl Token {
     fn span(self) -> Span {
         let ink = match self.ink {
-            Ink::Comment => theme::PROSE,
-            Ink::String => theme::DONE,
-            Ink::Literal => theme::WORKING,
-            Ink::Keyword => theme::LINK,
-            Ink::Name => theme::INFO,
+            Ink::Comment => theme::SYNTAX_COMMENT,
+            Ink::String => theme::SYNTAX_STRING,
+            Ink::Literal => theme::SYNTAX_LITERAL,
+            Ink::Keyword => theme::SYNTAX_KEYWORD,
+            Ink::Name => theme::SYNTAX_NAME,
         };
         Span::new(self.start.into(), self.end.into()).color(color(ink))
     }

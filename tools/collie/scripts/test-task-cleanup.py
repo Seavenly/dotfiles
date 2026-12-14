@@ -491,14 +491,25 @@ main()
     assert len(rex_call("session.list_blocks", {"session_id": session})["blocks"]) == 2
     (linked / "private.env").unlink()
 
+    if binary:
+        # Drive the extra confirmation deterministically. An isolated PID
+        # namespace can inspect every process, so that alone need not trigger it.
+        background.write_text(json.dumps([{"kind": "background", "cwd": None}]))
     fresh = preview(primary, codex)
     if binary:
+        worktree, = steps(fresh, "worktree")
+        assert worktree["available"] and worktree["confirmation"], fresh
         fixture = {"target": address(primary), "other": address(sibling), "agent": codex,
                    "changed_file": str(linked / "private.env"),
-                   "confirmations": [index for index, row in enumerate(fresh["steps"]) if row["confirmation"]]}
+                   # The touch check opens the worktree, then the keyboard
+                   # check confirms each optional step individually.
+                   "confirmations": [fresh["steps"].index(worktree)] + [
+                       index for index, row in enumerate(fresh["steps"])
+                       if row["confirmation"] and row["kind"] != "worktree"]}
         subprocess.run([binary, "--proof", output], check=True, timeout=55,
                        env=dict(env, COLLIE_HQ_URL=endpoint, COLLIE_HQ_TOKEN_FILE=str(token_file),
                                 COLLIE_TASK_CLEANUP_PROOF=json.dumps(fixture)))
+        background.write_text("[]")
     else:
         request["receipt"] = fresh["receipt"]
         with ThreadPoolExecutor(max_workers=2) as pool:

@@ -423,88 +423,123 @@ pub(super) fn search_panel(r: &ReviewState, touch: bool) -> El {
         "Find in this file"
     };
     let status = r.finder.status(r);
-    let button_height = if touch { 44.0 } else { 28.0 };
-    row()
-        .w_full()
-        .items_center()
-        .gap(6.0)
-        .px(10.0)
-        .py(5.0)
-        .fill(color(theme::CHROME))
-        .child(
-            form_field(&r.finder.edit)
-                .key(FIND)
-                .h(if touch { 44.0 } else { 34.0 })
-                .label(scope)
-                .placeholder(scope, color(theme::MUTED))
-                .grow(1.0)
-                .min_w(0.0)
-                .on_edit(|s: &mut State| &mut s.review.finder.edit)
-                .on_input_paste(|s: &mut State, clipboard, _| {
-                    let source = clipboard.text();
-                    if !source.contains('\t') {
-                        return false;
-                    }
-                    // Let a pasted code line keep tabs in the single-line field.
-                    let query: String = source
-                        .chars()
-                        .filter(|&ch| {
-                            ch == '\t'
-                                || (!ch.is_control() && !matches!(ch, '\u{2028}' | '\u{2029}'))
-                        })
-                        .collect();
-                    s.review.finder.edit.insert(&query);
-                    true
-                })
-                .on_input_key(|s: &mut State, event, tx| {
-                    if repeat_key(s, event, tx) {
-                        return true;
-                    }
-                    match event.key {
-                        Key::Enter => s.review.find_in_diff(event.mods.shift, tx),
-                        Key::Escape => s.review.close_find(tx, true),
-                        _ => return false,
-                    }
-                    true
-                }),
-        )
-        .children((!focused).then(|| {
-            let (current, other, short) = if r.finder.all_files {
-                (files, "This file", if linked { "Linked" } else { "All" })
-            } else {
-                ("This file", files, "File")
-            };
-            let title = if touch { short } else { current };
-            let button = chrome_button("diff-find-scope", title, r.finder.all_files, |s, tx| {
-                s.review.switch_search_scope(tx)
-            })
-            .label(format!("Search scope. {current}"))
-            .help(format!("Switch search scope to {other}"))
-            .checked(r.finder.all_files)
-            .press_on_return();
-            if touch {
-                button.h(button_height).min_w(44.0).px(6.0)
-            } else {
-                button
+    let button_height = crate::ui::controls::target_size(touch, 28.0);
+    let input = form_field(&r.finder.edit)
+        .key(FIND)
+        .h(crate::ui::controls::target_size(touch, 34.0))
+        .label(scope)
+        .placeholder(scope, color(theme::MUTED))
+        .grow(1.0)
+        .min_w(0.0)
+        .on_edit(|s: &mut State| &mut s.review.finder.edit)
+        .on_input_paste(|s: &mut State, clipboard, _| {
+            let source = clipboard.text();
+            if !source.contains('\t') {
+                return false;
             }
-        }))
-        .child(
-            label(&status)
-                .key("diff-find-status")
-                .role("status")
-                .font(font(11.5, 500.0))
-                .w(if touch { 64.0 } else { 72.0 })
-                .help(format!(
-                    "{status} · Return searches or visits the next match"
-                ))
-                .truncate(),
-        )
-        .child(
-            row()
-                .gap(3.0)
-                .child(match_button(true, button_height))
-                .child(match_button(false, button_height)),
-        )
+            // Let a pasted code line keep tabs in the single-line field.
+            let query: String = source
+                .chars()
+                .filter(|&ch| {
+                    ch == '\t' || (!ch.is_control() && !matches!(ch, '\u{2028}' | '\u{2029}'))
+                })
+                .collect();
+            s.review.finder.edit.insert(&query);
+            true
+        })
+        .on_input_key(|s: &mut State, event, tx| {
+            if repeat_key(s, event, tx) {
+                return true;
+            }
+            match event.key {
+                Key::Enter => s.review.find_in_diff(event.mods.shift, tx),
+                Key::Escape => s.review.close_find(tx, true),
+                _ => return false,
+            }
+            true
+        });
+    let scope_button = (!focused).then(|| {
+        let (current, other, short) = if r.finder.all_files {
+            (files, "This file", if linked { "Linked" } else { "All" })
+        } else {
+            ("This file", files, "File")
+        };
+        let title = if touch && r.patch_width() < super::COMPACT_SUMMARY_WIDTH {
+            short
+        } else {
+            current
+        };
+        let button = chrome_button("diff-find-scope", title, r.finder.all_files, |s, tx| {
+            s.review.switch_search_scope(tx)
+        })
+        .label(format!("Search scope. {current}"))
+        .help(format!("Switch search scope to {other}"))
+        .checked(r.finder.all_files)
+        .border(1.0, color(theme::BORDER))
+        .press_on_return();
+        if touch {
+            button.h(button_height).min_w(44.0).px(6.0)
+        } else {
+            button.px(4.0)
+        }
+    });
+    let status = label(&status)
+        .key("diff-find-status")
+        .role("status")
+        .font(font(11.5, 500.0))
+        .help(format!(
+            "{status} · Return searches or visits the next match"
+        ))
+        .truncate();
+    let close = chrome_button("diff-find-close", "×", false, |s, tx| {
+        s.review.close_find(tx, true);
+    })
+    .label("Close patch search")
+    .help("Close patch search")
+    .shortcut_hint("Escape")
+    .px(0.0)
+    .size(button_height, button_height);
+    let matches = row()
+        .gap(if touch { 0.0 } else { 3.0 })
+        .child(match_button(true, button_height))
+        .child(match_button(false, button_height));
+    // A fold and the pane rail can leave just 200 points for the whole search bar.
+    // Keep the editor and all actions reachable without horizontal scrolling.
+    let panel = if touch {
+        rune::col()
+            .child(row().w_full().items_center().child(input).child(close))
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .gap(4.0)
+                    .children(scope_button)
+                    .child(status.grow(1.0).min_w(0.0))
+                    .child(matches),
+            )
+    } else {
+        row()
+            .items_center()
+            .gap(3.0)
+            .py(5.0)
+            .child(input)
+            .children(scope_button)
+            .child(status.w(68.0))
+            .child(matches)
+            .child(close)
+    };
+    panel
+        .w_full()
+        .px(4.0)
+        .fill(color(theme::CHROME))
+        .on_key(|s: &mut State, event, tx| {
+            if event.key == Key::Escape && event.mods == Default::default() {
+                s.review.close_find(tx, true);
+                true
+            } else {
+                false
+            }
+        })
 }
 
 pub(super) fn repeat_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -540,6 +575,7 @@ fn match_button(previous: bool, size: f32) -> El {
     .label(name)
     .help(name)
     .shortcut_hint(shortcut)
+    .preserve_focus_on_press(true)
     .press_on_return()
 }
 

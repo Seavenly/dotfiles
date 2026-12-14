@@ -282,7 +282,12 @@ fn prove_outside_dependency(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+mod phone;
+
 pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    if std::env::var("COLLIE_EPIC_PROOF").as_deref() == Ok("phone") {
+        return phone::run(rt, dir);
+    }
     if std::env::var("COLLIE_EPIC_PROOF").as_deref() == Ok("scale") {
         return prove_graph_scale(rt, dir);
     }
@@ -652,6 +657,10 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     ensure!(crate::proof::focused(rt, "epic-story-scroll"));
     screenshot(rt, &dir.join("epic-phone-story-navigation.png"))?;
+    for key in ["epic-open-agent", "epic-open-older-request"] {
+        let (bounds, _) = rt.presented(key).with_context(|| format!("Story action {key}"))?;
+        ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0, "{key}: {bounds:?}");
+    }
     ensure!(
         rt.find("epic-panels").is_none()
             && docked

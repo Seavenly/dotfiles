@@ -6,7 +6,7 @@ default-run = "collie"
 
 [features]
 default = ["desktop"]
-desktop = ["client"]
+desktop = ["client", "rune/accessibility"]
 client = ["dep:image", "dep:pulldown-cmark", "dep:rune", "dep:rune-kit", "dep:syntect", "dep:tempfile", "dep:time", "dep:uuid"]
 android-client = ["client", "dep:jni", "dep:rand", "dep:russh", "rune/accessibility"]
 
@@ -24,7 +24,7 @@ serde_json = "1"
 syntect = { version = "=5.3.0", optional = true, default-features = false, features = ["default-syntaxes", "regex-fancy"] }
 tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros", "io-util", "fs"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
-ureq = { version = "3.5.2", default-features = false, features = ["json"] }
+ureq = { version = "3.5.2", default-features = false, features = ["json", "gzip"] }
 vt100 = "0.16"
 rune = { path = ".deps/rune/crates/rune", optional = true, default-features = false, features = ["embedded-fonts", "metal-backend", "png", "tooling"] }
 # Markdown for PR descriptions in Review.
@@ -34,7 +34,7 @@ time = { version = "=0.3.55", features = ["formatting", "local-offset", "parsing
 unicode-segmentation = "1.13.3"
 uuid = { version = "1.29", optional = true, features = ["v4"] }
 rand = { version = "0.10", optional = true }
-russh = { version = "=0.66.1", optional = true, default-features = false, features = ["ring"] }
+russh = { version = "=0.66.1", optional = true, default-features = false, features = ["ring", "flate2"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "0.21", optional = true }

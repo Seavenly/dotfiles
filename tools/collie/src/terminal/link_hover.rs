@@ -70,7 +70,7 @@ fn track(
                 (event.x / cells.width) as u16,
                 (event.y / cells.height) as usize,
             )?;
-            if !super::links::can_open_on_client(&link) {
+            if !super::links::can_open_on_client(s, terminal.target(), &link) {
                 return None;
             }
             let mouse = frame.wheel == WheelBehavior::Mouse && !frame.reading_history;

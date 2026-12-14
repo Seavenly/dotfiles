@@ -12,14 +12,17 @@ use crate::{
     command_ui::{AgentBadge, CommandView, match_words},
     pane_resize::{self, Edge, Limits},
     theme,
-    ui::{color, divider, font, form_field, label, relative_age, unix_time},
+    ui::{chrome_button, color, divider, font, form_field, label, relative_age, unix_time},
 };
 
 pub(super) const INPUT: &str = "epic-index-search";
 const SCROLL: &str = "epic-index-list";
 
 pub(super) fn owns_focus(key: &str) -> bool {
-    matches!(key, INPUT | SCROLL | "resize-epic-index") || key.starts_with("epic-entry/")
+    matches!(
+        key,
+        INPUT | SCROLL | "epic-index-clear" | "resize-epic-index"
+    ) || key.starts_with("epic-entry/")
 }
 
 pub(super) fn limits(compact: bool, story_width: u16) -> Limits {
@@ -167,19 +170,41 @@ fn search_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Layout {
+    Docked { width: f32 },
+    Tab { short: bool },
+    Drawer { width: f32, tight: bool },
+}
+
+impl Layout {
+    fn narrow(self) -> bool {
+        match self {
+            Self::Docked { width } | Self::Drawer { width, .. } => width < 168.0,
+            Self::Tab { .. } => false,
+        }
+    }
+
+    fn tight(self) -> bool {
+        matches!(self, Self::Drawer { tight: true, .. })
+    }
+}
+
 fn card(
     s: &State,
     badges: &HashMap<Target, AgentBadge>,
     entry: &Entry,
-    narrow: bool,
+    layout: Layout,
     previewed: bool,
 ) -> El {
+    let narrow = layout.narrow();
     let current = Some(&entry.key) == s.epic.chosen.as_ref();
     let emphasized = current || previewed;
     let metadata = color(theme::secondary_text(emphasized));
     let title = title(&s.epic, entry);
     let title_text = || {
         text(title)
+            .key(format!("epic-list-title/{}", entry.key))
             .font(font(12.0, if current { 600.0 } else { 500.0 }))
             .color(if current {
                 color(theme::TEXT)
@@ -192,7 +217,7 @@ fn card(
     };
     let key_text = text(&entry.key)
         .key(format!("epic-list-key/{}", entry.key))
-        .font(font(11.0, 650.0).mono())
+        .font(crate::ui::type_scale::caption().mono())
         .color(color(theme::LINK))
         .truncate()
         .help_when_truncated(&entry.key);
@@ -212,22 +237,20 @@ fn card(
     let age = relative_age(entry.updated, unix_time());
     let driver = live_driver(s, entry);
     let asks = driver.map_or(0, |agent| holder_questions(s, agent).count());
-    col()
+    crate::ui::controls::list_item(col(), emphasized, theme::PANEL)
         .key(key_for(&entry.key))
         .w_full()
         .gap(4.0)
         .px(7.0)
-        .py(6.0)
+        .py(if layout.tight() { 3.0 } else { 6.0 })
         .role("option")
         .label(if current {
             format!("{title} · Current epic")
         } else {
             title.to_owned()
         })
-        .focusable(true)
         .focus_selected(previewed)
-        .focus_ring(1.0, 0.0, color(theme::LINK))
-        .radius(4.0)
+        .children(current.then(crate::ui::selection_edge))
         .border(
             1.0,
             if previewed {
@@ -236,16 +259,6 @@ fn card(
                 rune::Color::TRANSPARENT
             },
         )
-        .fill(color(if emphasized {
-            theme::SELECTED
-        } else {
-            theme::PANEL
-        }))
-        .hover(color(if emphasized {
-            theme::SELECTED
-        } else {
-            theme::CHROME
-        }))
         .press_on_return()
         .on_press_tx(crate::journal::press(
             "epic-choice",
@@ -288,8 +301,11 @@ fn card(
                     .fill(color(theme::LINK))
             }))
         })
-        .child(
+        // A narrow drawer needs a second line for the title. While typing,
+        // reserve that line for the match instead of its timestamp.
+        .children((!narrow || !layout.tight()).then(|| {
             row()
+                .key(format!("epic-list-metadata/{}", entry.key))
                 .w_full()
                 .h(15.0)
                 .gap(5.0)
@@ -305,7 +321,7 @@ fn card(
                     || el().grow(1.0),
                     |agent| {
                         label(&agent.title)
-                            .font(font(11.0, 500.0))
+                            .font(crate::ui::type_scale::metadata())
                             .color(metadata)
                             .truncate()
                             .grow(1.0)
@@ -332,19 +348,29 @@ fn card(
                         .font(font(10.5, 500.0).mono())
                         .color(metadata)
                         .help(help)
-                })),
-        )
+                }))
+        }))
 }
 
 pub(super) fn view(
     s: &State,
     badges: Rc<HashMap<Target, AgentBadge>>,
-    narrow: bool,
-    show_heading: bool,
+    layout: Layout,
     touch: bool,
 ) -> El {
-    let cards = col().w_full().gap(2.0).px(5.0).py(6.0);
+    let show_heading = matches!(layout, Layout::Docked { .. } | Layout::Tab { short: false });
+    let tight = layout.tight();
+    let pad = if tight { 2.0 } else { 6.0 };
+    let cards = col().w_full().gap(2.0).px(5.0).py(pad);
     let entries = matches(&s.epic);
+    let filtered = !s.epic.search.text.text.is_empty();
+    let total = s.epic.entries().len();
+    let heading = if filtered {
+        format!("Epics · {}/{total}", entries.len())
+    } else {
+        format!("Epics · {total}")
+    };
+    let size = crate::ui::controls::target_size(touch, 27.0);
     let selected = highlighted(&s.epic.search, &entries);
     let mut query = form_field(&s.epic.search.text)
         .key(INPUT)
@@ -353,7 +379,7 @@ pub(super) fn view(
         .label("Find an epic")
         .controls(SCROLL)
         .placeholder("Find an epic…", color(theme::MUTED))
-        .h(if touch { 44.0 } else { 27.0 })
+        .h(size)
         .on_edit(|s: &mut State| &mut s.epic.search.text)
         .on_input_change(|s: &mut State, tx| {
             s.epic.search.cursor = None;
@@ -370,30 +396,39 @@ pub(super) fn view(
             .growth(GrowthSpec::default())
             .virtual_rows(
                 indices.len(),
-                if narrow { 69.0 } else { 52.0 },
+                if tight {
+                    46.0
+                } else if layout.narrow() {
+                    69.0
+                } else {
+                    52.0
+                },
                 move |s: &State, row| key_for(&s.epic.entries()[keys[row]].key).into(),
                 move |s: &State, row| {
                     card(
                         s,
                         &badges,
                         &s.epic.entries()[indices[row]],
-                        narrow,
+                        layout,
                         selected == Some(row),
                     )
                 },
             )
             .virtual_overscan(1.0, 0.5)
     } else if s.epic.index.is_some() || s.epic.index_error.is_none() {
-        cards.child(
-            label(if s.epic.index.is_none() {
-                "Reading runs…"
-            } else if s.epic.entries().is_empty() {
-                "No active epic-flow runs"
-            } else {
-                "No matching epics"
-            })
-            .wrap(),
-        )
+        use crate::ui::controls::Feedback;
+        let message = if s.epic.index.is_none() && s.epic.worker.is_none() {
+            Feedback::Empty
+                .row("Connect to Collie HQ to see runs.")
+                .key("epic-index-offline")
+        } else if s.epic.index.is_none() {
+            Feedback::Loading.row("Reading runs…")
+        } else if s.epic.entries().is_empty() {
+            Feedback::Empty.row("No active epic-flow runs")
+        } else {
+            Feedback::Empty.row("No matching epics")
+        };
+        cards.child(message)
     } else {
         cards
     };
@@ -403,13 +438,28 @@ pub(super) fn view(
         .min_h(0.0)
         .fill(color(theme::PANEL))
         .children(show_heading.then(|| {
-            pane_title(
-                s,
-                &format!("Epics · {}", s.epic.entries().len()),
-                crate::journal::Panel::Sidebar,
-            )
+            pane_title(s, &heading, crate::journal::Panel::Sidebar).key("epic-index-heading")
         }))
-        .child(col().px(8.0).py(6.0).child(query))
+        .child(
+            row()
+                .key("epic-index-filter")
+                .px(8.0)
+                .py(pad)
+                .gap(3.0)
+                .child(query.grow(1.0).min_w(0.0))
+                .children(filtered.then(|| {
+                    chrome_button("epic-index-clear", "×", false, |s, tx| {
+                        clear_search(s, tx, false);
+                        focus_search(tx);
+                    })
+                    .size(size, size)
+                    // Escape already clears the query. Keep Tab on the first result.
+                    .tab_index(-1)
+                    .preserve_focus_on_press(true)
+                    .label("Clear epic search")
+                    .help("Clear epic search")
+                })),
+        )
         .children(s.epic.index_error.as_deref().map(|error| {
             label("Run list delayed")
                 .key("epic-index-status")

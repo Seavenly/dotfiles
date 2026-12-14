@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Collie $version for Android</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --base: #15141f;
+    --surface: #242336;
+    --text: #f0effc;
+    --soft: #c7c4db;
+    --accent: #c9b7ff;
+    --border: #414055;
+  }
+  * { box-sizing: border-box }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100svh;
+    padding: 16px;
+    background: var(--base);
+    color: var(--soft);
+    display: grid;
+    place-items: start center;
+    padding-top: clamp(16px, 14svh, 160px);
+    font: 16px/1.55 system-ui, sans-serif;
+  }
+  main {
+    width: min(100%, 26rem);
+    min-width: 0;
+    padding: clamp(16px, 6vw, 32px);
+    border-radius: 18px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    overflow-wrap: anywhere;
+  }
+  small { font-weight: 600; color: var(--accent); letter-spacing: .04em }
+  h1 {
+    font-size: clamp(1.75rem, 8vw, 2.25rem);
+    line-height: 1.1;
+    letter-spacing: -.045em;
+    margin: 12px 0;
+    color: var(--text);
+  }
+  p { margin: 8px 0 }
+  a {
+    display: block;
+    background: var(--accent);
+    color: var(--base);
+    padding: 13px 12px;
+    text-align: center;
+    text-decoration: none;
+    font-weight: 650;
+    margin: 24px 0 16px;
+    border-radius: 10px;
+  }
+  a:hover { background: #ded2ff }
+  a:active { background: #b29ae8 }
+  a:focus-visible, summary:focus-visible { outline: 2px solid var(--text); outline-offset: 4px }
+  aside { font-size: .92rem }
+  details { border-top: 1px solid var(--border); margin-top: 20px; font-size: .875rem }
+  summary { padding: 14px 0; color: var(--text); cursor: pointer }
+  code { display: block; font-size: .85rem; line-height: 1.65; user-select: all }
+</style>
+<main>
+  <small>Android · ARM64</small>
+  <h1>Collie $version</h1>
+  <p>Signed APK · $size</p>
+  <a href="$filename" download>Download APK</a>
+  <aside>In Collie, tap <strong>Connected</strong> in the top bar or the connection icon in <strong>Details</strong>.
+    Choose <strong>Check for updates</strong>.</aside>
+  <details>
+    <summary>Verify the download</summary>
+    <p>SHA-256</p>
+    <code>$sha256</code>
+    <p>Version code $code · $bytes bytes</p>
+  </details>
+</main>
+</html>

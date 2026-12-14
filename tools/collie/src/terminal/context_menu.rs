@@ -24,6 +24,7 @@ pub(super) fn open(s: &mut State, press: PointerPress, web_link: Option<WebLink>
         selected,
         frame.reading_history,
         web_link.as_ref(),
+        &visit.target,
         cfg!(collie_webview),
     );
     menu = menu.item(PopupItem::new("attach-file", "Attach file…"));
@@ -43,6 +44,7 @@ pub(super) fn open(s: &mut State, press: PointerPress, web_link: Option<WebLink>
         }
         match picked {
             Some("copy") => copy_selection(s, visit),
+            Some("copy-screen") => selection::copy_screen(s, &RoutedTerminal::Main(visit), tx),
             Some("select-text") => selection::begin_touch(s, RoutedTerminal::Main(visit), tx),
             Some("paste") => {
                 tx.focus("terminal", false);
@@ -62,7 +64,7 @@ pub(super) fn open(s: &mut State, press: PointerPress, web_link: Option<WebLink>
                 }
             }
             _ => {
-                if let Err(error) = link_action(picked, web_link, tx) {
+                if let Err(error) = link_action(s, &visit.target, picked, web_link, tx) {
                     crate::command_ui::navigation::set_feedback(s, error, tx);
                 }
             }
@@ -75,10 +77,12 @@ fn items(
     selected: bool,
     history: bool,
     web_link: Option<&WebLink>,
+    target: &collie::backend::Target,
     preview: bool,
 ) -> PopupMenu {
     let mut menu = PopupMenu::new()
         .item(PopupItem::new("copy", "Copy selection").enabled(selected))
+        .item(PopupItem::new("copy-screen", "Copy terminal screen"))
         .item(PopupItem::new("paste", "Paste"));
     if s.compact_layout || cfg!(target_os = "android") {
         menu = menu.item(PopupItem::new("select-text", "Select text"));
@@ -91,7 +95,7 @@ fn items(
         menu = menu.item(PopupItem::new("live", "Back to live"));
     }
     if let Some(link) = web_link {
-        menu = link_items(menu, link, preview, super::links::LOCAL_FILE_LINKS);
+        menu = link_items(menu, link, preview, super::links::can_open_on_client(s, target, link));
     }
     menu
 }
@@ -126,12 +130,17 @@ const REVEAL: &str = if cfg!(target_os = "macos") {
     "Show in folder"
 };
 
-fn link_action(action: Option<&str>, link: Option<WebLink>, tx: &mut Tx) -> Result<(), String> {
+fn link_action(s: &State, target: &collie::backend::Target, action: Option<&str>, link: Option<WebLink>, tx: &mut Tx) -> Result<(), String> {
+    if action != Some("copy-link")
+        && link.as_ref().is_some_and(|link| !super::links::can_open_on_client(s, target, link))
+    {
+        return Ok(());
+    }
     match (action, link) {
         (Some("open-link"), Some(link)) if link.opens_outside() => {
             super::links::open_outside(&link, tx)
         }
-        (Some("reveal-link"), Some(link)) if super::links::can_open_on_client(&link) => {
+        (Some("reveal-link"), Some(link)) => {
             match link.file_path() {
                 Some(path) => tx.reveal_path(path).map_err(|error| error.to_string()),
                 None => Ok(()),
@@ -152,7 +161,7 @@ pub(super) fn open_in_collie(
     link: &WebLink,
     tx: &mut Tx,
 ) {
-    if !terminal.current(s) || !can_preview(s, terminal) || !super::links::can_open_on_client(link) {
+    if !terminal.current(s) || !can_preview(s, terminal) || !super::links::can_open_on_client(s, terminal.target(), link) {
         return;
     }
     let target = terminal.target().clone();
@@ -163,19 +172,21 @@ pub(super) fn open_in_collie(
             );
             return;
         };
-        Some(report.id.clone())
+        Some(collie::server_id::local(&report.id).to_owned())
     } else {
         None
     };
     let report = report_id.as_deref()
         .and_then(|id| collie::report_link::ReportLink::new(id, None))
         .or_else(|| link.report());
+    let owner = collie::server_id::server_of(&target.session);
+    let report = report.map(|link| (link, collie::server_id::qualify(owner, link.id)));
     if terminal.preview() == Some(ReviewTerminal::Agent)
-        && let Some(report) = report
+        && let Some((report, id)) = &report
     {
         let binding = crate::reports::Binding {
             target,
-            id: report.id.into(),
+            id: id.clone(),
         };
         if s.show_report_in_review(binding.clone(), tx) {
             crate::local_html::revisit_report_location(
@@ -190,11 +201,11 @@ pub(super) fn open_in_collie(
     if s.snapshot.selected.as_ref() != Some(&target) {
         return;
     }
-    if let Some(report) = report {
-        crate::local_html::show_linked_report(s, &target, report.id);
+    if let Some((report, id)) = report {
+        crate::local_html::show_linked_report(s, &target, &id);
         let binding = crate::reports::Binding {
             target,
-            id: report.id.into(),
+            id,
         };
         crate::local_html::revisit_report_location(s, &binding, report.page, report.section, None);
     } else {
@@ -230,6 +241,7 @@ pub(super) fn review(
         selected,
         frame.reading_history,
         link.as_ref(),
+        target.target(),
         can_preview(s, &target),
     );
     let visit = visit.clone();
@@ -240,6 +252,7 @@ pub(super) fn review(
         }
         match picked {
             Some("select-text") => selection::begin_touch(s, target, tx),
+            Some("copy-screen") => selection::copy_screen(s, &target, tx),
             Some("copy") => {
                 tx.focus(visit.focus(), false);
                 selection::copy_review(s, visit.kind());
@@ -258,7 +271,7 @@ pub(super) fn review(
                 }
             }
             _ => {
-                if let Err(error) = link_action(picked, link, tx) {
+                if let Err(error) = link_action(s, target.target(), picked, link, tx) {
                     s.notice = error;
                 }
             }

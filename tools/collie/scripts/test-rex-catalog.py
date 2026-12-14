@@ -9,7 +9,7 @@ import tempfile
 import time
 
 
-def prove(binary, delay, limit):
+def prove(binary, delay, limit, typing=False):
     rex = shutil.which("rex")
     assert rex, "Rex is required for this proof"
     with tempfile.TemporaryDirectory(prefix="collie-catalog-proof-") as directory:
@@ -33,6 +33,8 @@ def prove(binary, delay, limit):
                 payload = {"label": f"Catalog fixture {index}", "initial_windows": [{"layout": layout}]}
                 subprocess.run([rex, "--server", str(socket), "api", "call", "session.create", "-"],
                                input=json.dumps(payload), text=True, check=True, stdout=subprocess.DEVNULL)
+            if typing:
+                subprocess.run([str(binary), str(socket), str(delay)], check=True, timeout=60)
             command = [str(binary), "--catalog", str(socket), "48", str(delay)]
             if limit is not None:
                 command.append(str(limit))
@@ -48,5 +50,7 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("--delay", type=int, default=8)
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--typing", action="store_true",
+                        help="also measure ordered typing and recovery on the disposable server")
     options = parser.parse_args()
-    prove(options.binary.resolve(), options.delay, options.limit)
+    prove(options.binary.resolve(), options.delay, options.limit, options.typing)

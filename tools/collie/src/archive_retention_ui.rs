@@ -283,17 +283,10 @@ pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
     Some(
         form_overlay("archive-retention-overlay", bounds)
             .child(
-                col()
-                    .key("archive-retention-dialog")
-                    .role("dialog")
-                    .label(title)
+                crate::ui::controls::dialog("archive-retention-dialog", title, theme::PANEL)
                     .modal_tx(!busy, close)
                     .w((width - 28.0).clamp(0.0, 520.0))
                     .max_h((height - 28.0).clamp(0.0, 400.0))
-                    .min_h(0.0)
-                    .radius(9.0)
-                    .border(1.0, color(theme::BORDER))
-                    .fill(color(theme::PANEL))
                     .children(heading)
                     .children(content)
                     .child(divider())

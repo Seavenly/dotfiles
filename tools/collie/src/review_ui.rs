@@ -32,6 +32,7 @@ pub(super) mod proof;
 mod questions;
 mod queue;
 mod reading_position;
+mod server_focus;
 mod report_scope;
 use report_scope::{DisplayRow, HunkFocus, PatchRows, ReportFile, ReportFiles};
 mod sizing;
@@ -343,6 +344,8 @@ struct PreviewRequests {
 pub struct ReviewState {
     authoring: authoring::Lookup,
     pub worker: Option<Worker>,
+    primary: String,
+    server_visit: Option<server_focus::Visit>,
     pub open: bool,
     feed: Feed,
     feed_received: bool,
@@ -479,6 +482,8 @@ impl Default for ReviewState {
         Self {
             authoring: authoring::Lookup::default(),
             worker: None,
+            primary: String::new(),
+            server_visit: None,
             open: false,
             feed: Feed::default(),
             feed_received: false,
@@ -660,9 +665,18 @@ impl ReviewState {
         self.syntax.poll(active)
     }
 
+    pub(crate) fn refresh_members(&mut self, hq: &collie::hq::Worker) {
+        if let Some(reader) = &self.worker {
+            reader.refresh_members(hq);
+        }
+    }
+
     pub(super) fn replace_reader(&mut self, worker: Option<Worker>) {
         local_comments::interrupted(self);
         self.gaps.interrupted();
+        if let Some(connected) = &worker {
+            self.primary = connected.primary_server().to_owned();
+        }
         self.worker = worker;
         self.feed_interval = None;
         if self.pending && self.worker.is_none() {
@@ -1028,9 +1042,19 @@ impl ReviewState {
         matches!(self.selection, Some(Selection::Report(_)))
     }
 
+    // Keep hosted navigation and notes local to their originating Review feed.
+    // Local patches and reports already carry their terminal's qualified ID.
+    fn hosted_key<'a>(&self, key: &'a str) -> Cow<'a, str> {
+        if self.primary.is_empty() {
+            Cow::Borrowed(key)
+        } else {
+            Cow::Owned(collie::server_id::qualify(&self.primary, key))
+        }
+    }
+
     fn draft_scope(&self) -> Option<drafts::Scope<'_>> {
         if let Some(key) = self.selection_key() {
-            return Some(drafts::Scope::new(Cow::Borrowed(key), None));
+            return Some(drafts::Scope::new(self.hosted_key(key), None));
         }
         match self.selection.as_ref()? {
             #[cfg(collie_webview)]
@@ -1052,10 +1076,10 @@ impl ReviewState {
             Selection::Worktree(slug) => {
                 let pinned = self.worktree()?.pinned_range.as_ref()?;
                 Some(drafts::Scope::new(
-                    Cow::Owned(format!(
+                    Cow::Owned(collie::server_id::qualify(&self.primary, &format!(
                         "review-worktree:{slug}:{}:{}",
                         pinned.base, pinned.head
-                    )),
+                    ))),
                     None,
                 ))
             }
@@ -1596,8 +1620,8 @@ impl ReviewState {
 }
 
 impl State {
-    #[cfg(target_os = "android")]
     pub(super) fn reset_review_connection(&mut self) {
+        self.release_review_server();
         self.review = ReviewState {
             syntax: std::mem::take(&mut self.review.syntax),
             patch_revision: self.review.patch_revision.wrapping_add(1),
@@ -1653,9 +1677,13 @@ impl State {
         {
             return;
         }
-        let Some(bookmark) = self.command.last_review().cloned() else {
+        let Some(mut bookmark) = self.command.last_review().cloned() else {
             return;
         };
+        if collie::server_id::server_of(&bookmark.key) != self.review.primary {
+            return;
+        }
+        bookmark.key = collie::server_id::local(&bookmark.key).to_owned();
         if let Some(pinned) = &bookmark.pinned {
             let Some(entry) = self
                 .review
@@ -1756,7 +1784,7 @@ impl State {
             return false;
         };
         if binding.target != bookmark.target
-            || binding.id != link.id
+            || collie::server_id::local(&binding.id) != link.id
             || !self.show_report_in_review(binding.clone(), tx)
         {
             return false;
@@ -1880,15 +1908,16 @@ impl State {
         false
     }
 
-    fn close_visible_patch_search(&mut self, tx: &mut Tx) -> bool {
-        if !self.review.finder.open
-            || !matches!(self.review.detail, Detail::Diff(_))
-            || !self.review_detail_visible()
-        {
-            return false;
-        }
+    pub(crate) fn patch_search_visible(&self) -> bool {
         #[cfg(collie_webview)]
         if self.html.in_review() {
+            return false;
+        }
+        self.review.open && self.review.finder.open && self.review.file().is_some() && self.review_detail_visible()
+    }
+
+    fn close_visible_patch_search(&mut self, tx: &mut Tx) -> bool {
+        if !self.patch_search_visible() {
             return false;
         }
         self.review.close_find(tx, true);
@@ -1930,6 +1959,7 @@ impl State {
         self.review.file_picker = None;
         self.review.file_picker_request = None;
         self.sync_review_previews();
+        self.release_review_server();
         tx.focus("show-review", false);
     }
 
@@ -2517,7 +2547,7 @@ impl State {
         if self.review.recent_visits.position(&selection).is_none()
             && let Some(position) = selection
                 .key()
-                .and_then(|key| self.command.review_positions().get(key))
+                .and_then(|key| self.command.review_positions().get(&self.review.hosted_key(key)))
                 .cloned()
         {
             self.review
@@ -2720,7 +2750,9 @@ impl State {
         let Some(Selection::Pull(key)) = self.review.selection.as_ref() else {
             return None;
         };
-        let agent = self.review_companion().filter(|candidate| match candidate {
+        let agent = self.review_companion()
+            .filter(|candidate| collie::server_id::server_of(&candidate.target().session) == self.review.primary)
+            .filter(|candidate| match candidate {
             agent::Companion::Tracked(agent) => self
                 .attention
                 .review_links
@@ -2995,7 +3027,8 @@ impl State {
             tx.focus("launch-name", false);
             return true;
         }
-        let (target, cwd) = match self.review_companion() {
+        let (target, cwd) = match self.review_companion()
+            .filter(|candidate| collie::server_id::server_of(&candidate.target().session) == self.review.primary) {
             Some(agent::Companion::Tracked(agent)) => {
                 (Some(agent.target.clone()), agent.cwd.clone())
             }
@@ -3009,6 +3042,7 @@ impl State {
         });
         self.launch.cwd = TextEdit::new(cwd);
         self.launch.new_session = true;
+        self.launch.server = crate::servers::primary(self).to_owned();
         self.launch.review = Some(pr);
         self.launch.review_depth = depth;
         self.launch.reuse_review = true;
@@ -3089,6 +3123,9 @@ impl State {
         follow: bool,
         tx: &mut Tx,
     ) {
+        if collie::server_id::server_of(&receipt.target.session) != self.review.primary {
+            return;
+        }
         let show =
             follow && self.can_show_launched_review(&receipt.key) && !self.review_overlay_open(tx);
         let target = receipt.target.clone();
@@ -3153,7 +3190,8 @@ impl State {
             .agents
             .iter()
             .filter(|agent| {
-                agent.archived_at.is_none()
+                collie::server_id::server_of(&agent.id) == self.review.preview_owner()
+                    && agent.archived_at.is_none()
                     && crate::ui::terminal_in(sessions, &agent.target).is_some()
                     && (self.review.question_agent.as_deref() == Some(agent.id.as_str())
                         || (local_target == Some(&agent.target)
@@ -3202,8 +3240,14 @@ impl State {
         }
         // The notification workspace owns focus while it is visible. Keep the
         // same read-only stream there so closing it can restore agent focus.
+        // A different owner is a routing boundary, not queue backpressure.
+        // The new owner's snapshot will drive another sync after activation.
+        let active = (self.review.open && crate::servers::multiple(self))
+            .then(|| crate::servers::active(self));
+        let routed = |target: &Target| active.as_deref()
+            .is_none_or(|server| server_focus::matches(target, server));
         let wanted = if self.review.open && self.review.show_agent && online {
-            self.review_companion().map(agent::Companion::request)
+            self.review_companion().filter(|agent| routed(agent.target())).map(agent::Companion::request)
         } else {
             None
         };
@@ -3229,7 +3273,7 @@ impl State {
             self.review.preview_requests.agent_pending = true;
         }
         let tuicr = match &self.review.detail {
-            Detail::Tuicr(target) if self.review.open && online => Some(target.clone()),
+            Detail::Tuicr(target) if self.review.open && online && routed(target) => Some(target.clone()),
             _ => None,
         };
         if tuicr != self.review.requested_tuicr {
@@ -3293,6 +3337,10 @@ impl State {
     }
 
     pub(super) fn poll_review_previews(&mut self, tx: &mut Tx, refresh: bool) -> bool {
+        if self.follow_review_server() {
+            // Rex has invalidated the prior epoch and will wake us for a fresh one.
+            return true;
+        }
         if !refresh && self.review.preview_requests.retry_at.is_none() {
             return false;
         }
@@ -3694,7 +3742,7 @@ fn heading(value: &str) -> El {
 
 fn subhead(value: &str) -> El {
     text(value)
-        .font(font(12.0, 650.0))
+        .font(crate::ui::type_scale::emphasis())
         .color(color(theme::MUTED))
         .truncate()
 }
@@ -3712,18 +3760,7 @@ fn vertical_rule() -> El {
 }
 
 fn empty(message: &str) -> El {
-    col()
-        .grow(1.0)
-        .w_full()
-        .min_h(0.0)
-        .center()
-        .padding(18.0)
-        .child(
-            text(message)
-                .font(font(14.0, 500.0))
-                .color(color(theme::MUTED))
-                .wrap(),
-        )
+    crate::ui::controls::Feedback::Empty.panel(message)
 }
 
 fn preview_card(
@@ -3768,8 +3805,8 @@ fn terminal_content(
 ) -> El {
     match result {
         Some(Ok(frame)) if &frame.target == target => draw(frame),
-        Some(Err(error)) => empty(error),
-        _ => empty("Connecting to terminal…"),
+        Some(Err(error)) => crate::ui::controls::Feedback::Error.panel(error),
+        _ => crate::ui::controls::Feedback::Loading.panel("Connecting to terminal…"),
     }
 }
 
@@ -3803,7 +3840,15 @@ fn working_copy_scopes(
     choices
 }
 
-fn detail(s: &State, touch_layout: bool, touch_controls: bool, narrow_keyboard: bool) -> El {
+#[derive(Default)]
+struct PatchSpace {
+    narrow_keyboard: bool,
+    hide_summary: bool,
+    options_in_tabs: bool,
+}
+
+fn detail(s: &State, touch_layout: bool, touch_controls: bool, space: PatchSpace) -> El {
+    let narrow_keyboard = space.narrow_keyboard;
     let r = &s.review;
     if r.selection.is_none() {
         return empty("Select a pull request or a saved review.");
@@ -3818,7 +3863,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, narrow_keyboard: 
             false,
             !touch_layout && r.show_agent && s.pick_review_companion(&displayed_companions).is_some(),
             touch_controls,
-            false,
+            diff::Header::Standard,
         );
     }
     let has_companion = !displayed_companions.is_empty();
@@ -4052,19 +4097,21 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, narrow_keyboard: 
     if local_actions.is_none() {
         buttons = buttons.children(patch_tools.take());
     }
+    let heading_file = diff::heading_file(r, title).filter(|_| !compact_report_tools);
+    let mut caption = heading(title).key("review-detail-title");
+    if compact_patch {
+        caption = caption.help(format!("{title} · {meta}")).grow(1.0).min_w(0.0);
+    }
+    if let Some(file) = heading_file {
+        caption = diff::file_heading(r, file, caption);
+    }
     let identity = if compact_patch {
         row()
             .grow(1.0)
             .min_w(if touch_layout { 88.0 } else { 144.0 })
             .gap(8.0)
             .items_center()
-            .child(
-                heading(title)
-                    .key("review-detail-title")
-                    .help(format!("{title} · {meta}"))
-                    .grow(1.0)
-                    .min_w(0.0),
-            )
+            .child(caption)
             .children(key.filter(|key| *key != title).map(|key| {
                 let compact_reference = r.agent_split.viewport().is_some_and(|width| width < 360);
                 let caption = if compact_reference {
@@ -4075,7 +4122,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, narrow_keyboard: 
                 text(caption)
                     .key("review-detail-pr-reference")
                     .label(key)
-                    .font(font(11.0, 500.0).mono())
+                    .font(crate::ui::type_scale::metadata().mono())
                     .color(color(theme::MUTED))
                     .min_w(0.0)
                     .max_w(138.0)
@@ -4092,12 +4139,12 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, narrow_keyboard: 
     } else {
         col()
             .grow(1.0)
-            .min_w(200.0)
+            .min_w(if touch_layout && patch_loaded { 88.0 } else { 200.0 })
             .gap(3.0)
-            .child(heading(title).key("review-detail-title"))
+            .child(caption)
             .child(
                 text(&meta)
-                    .font(font(11.0, 500.0).mono())
+                    .font(crate::ui::type_scale::metadata().mono())
                     .color(color(theme::MUTED))
                     .truncate()
                     .help_when_truncated(&meta),
@@ -4150,7 +4197,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, narrow_keyboard: 
         header = header.child(
             text(message)
                 .key("review-message")
-                .font(font(12.0, 500.0))
+                .font(crate::ui::type_scale::control())
                 .color(color(theme::WORKING))
                 .wrap(),
         );
@@ -4158,10 +4205,17 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, narrow_keyboard: 
     let selection_actions = narrow_keyboard
         .then(|| diff::touch_selection_actions(s))
         .flatten();
-    let selection_in_header = selection_actions.is_some();
-    let header = match selection_actions {
-        Some(actions) => col().key("review-detail-heading").child(actions),
-        None => header,
+    let (header, content) = match selection_actions {
+        Some(actions) => (col().key("review-detail-heading").child(actions), diff::Header::Selection),
+        // While editing on a phone, give this row to Find. At keyboard height
+        // even the file footer would otherwise cover the active match.
+        None if space.options_in_tabs || (touch_layout && s.patch_search_visible()) => (
+            col().key("review-detail-heading").h(0.0),
+            if space.hide_summary { diff::Header::Minimal } else { diff::Header::Standard },
+        ),
+        None if space.hide_summary => (header, diff::Header::Minimal),
+        None if heading_file.is_some() => (header, diff::Header::File),
+        None => (header, diff::Header::Standard),
     };
     let body = workspace::view(
         s,
@@ -4169,7 +4223,7 @@ fn detail(s: &State, touch_layout: bool, touch_controls: bool, narrow_keyboard: 
         local.is_some(),
         linked,
         touch_controls,
-        selection_in_header,
+        content,
     );
     let detail = col()
         .key("review-detail")
@@ -4368,7 +4422,7 @@ fn compact_agent_context(s: &State) -> Option<El> {
                     .key("review-detail-pr-reference")
                     .label(key)
                     .help(key)
-                    .font(font(11.0, 500.0).mono())
+                    .font(crate::ui::type_scale::metadata().mono())
                     .color(color(theme::MUTED))
             })),
     )
@@ -4385,6 +4439,7 @@ pub fn view(
     touch_controls: bool,
     short_landscape: bool,
     mobile_navigation: bool,
+    tab_status: Option<El>,
 ) -> El {
     let mut layout = row()
         .key("review")
@@ -4408,6 +4463,17 @@ pub fn view(
         let active = s.compact_review_pane.resolve(selected, has_agent);
         let vertical_tabs =
             short_landscape && !crate::ui::pane_tabs_replace_header(short_landscape, width);
+        // The keyboard can leave room for only two navigation rows and
+        // the code itself. Keep Options beside the tabs in that case.
+        let two_bars = mobile_navigation && !vertical_tabs;
+        let available = height - if two_bars { 88.0 } else { 44.0 };
+        let searching = s.patch_search_visible();
+        let space = PatchSpace {
+            narrow_keyboard: short_landscape && width < 400.0,
+            hide_summary: short_landscape && (searching || available < 124.0),
+            options_in_tabs: short_landscape && two_bars && available < 80.0
+                && active == CompactPane::Detail && s.review.file().is_some() && !searching,
+        };
         let detail_caption = match s.review.detail {
             #[cfg(collie_webview)]
             _ if s.html.in_review() => "Report",
@@ -4416,7 +4482,7 @@ pub fn view(
             Detail::Overview => "Details",
         };
         let tab = |id: &'static str, title, pane| {
-            chrome_button(id, title, active == pane, move |s, tx| {
+            crate::ui::controls::pane_tab(id, title, active == pane, move |s, tx| {
                 s.compact_review_pane = pane;
                 if pane != CompactPane::Agent {
                     s.review.show_agent_picker = false;
@@ -4426,10 +4492,6 @@ pub fn view(
                 }
                 tx.instant();
             })
-            .h(44.0)
-            .role("tab")
-            .focus_selected(active == pane)
-            .press_on_return()
         };
         let mut keys = if mobile_navigation { Vec::new() } else { vec!["compact-review-queue"] };
         keys.extend(selected.then_some("compact-review-detail"));
@@ -4445,11 +4507,27 @@ pub fn view(
                 selected.then(|| tab("compact-review-detail", detail_caption, CompactPane::Detail)),
             )
             .children(has_agent.then(|| tab("compact-review-agent", "Agent", CompactPane::Agent)))
+            .children(tab_status)
             .children(
                 (active == CompactPane::Agent && !short_landscape)
                     .then(|| compact_agent_context(s))
                     .flatten(),
             );
+        // In a short phone window, navigation can already occupy an entire
+        // row above the tabs. Leave space for the result and Find's close button.
+        let controls = if !vertical_tabs
+            && short_landscape
+            && (mobile_navigation || height < 160.0)
+            && searching
+        {
+            el().key("compact-review-tabs").h(0.0)
+        } else if space.options_in_tabs {
+            row().w_full().items_center()
+                .child(controls.w(0.0).grow(1.0).min_w(0.0))
+                .child(patch_toolbar::options_button(s.review.patch_options_open, "Options", 44.0))
+        } else {
+            controls
+        };
         let pane = match active {
             CompactPane::Queue if mobile_navigation && s.compact_drawer == Some(crate::ui::Drawer::Sessions) => el(),
             CompactPane::Queue => queue::view(
@@ -4457,9 +4535,9 @@ pub fn view(
                 if vertical_tabs { width - crate::ui::COMPACT_PANE_NAV_WIDTH } else { width },
                 true,
                 short_landscape,
-            ),
+            ).w_full(),
             CompactPane::Detail => {
-                detail(s, true, touch_controls, short_landscape && width < 400.0)
+                detail(s, true, touch_controls, space)
             }
             CompactPane::Agent => col()
                 .w_full()
@@ -4494,5 +4572,5 @@ pub fn view(
             )))
             .child(sizing::handle());
     }
-    layout.child(crate::ui::workspace_pane(detail(s, false, touch_controls, false)))
+    layout.child(crate::ui::workspace_pane(detail(s, false, touch_controls, PatchSpace::default())))
 }

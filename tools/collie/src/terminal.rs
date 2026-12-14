@@ -22,6 +22,7 @@ pub(crate) mod cursor;
 pub(crate) mod font_zoom;
 pub(crate) mod file_upload;
 mod grid_rows;
+mod palette;
 pub(crate) mod ime;
 pub(crate) mod link_hover;
 pub(crate) mod links;
@@ -217,7 +218,7 @@ pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
         .min_w(0.0)
         .fill(s.snapshot.frame.as_ref().map_or_else(
             || color(crate::theme::PANEL),
-            |frame| terminal_color(frame.background),
+            |frame| palette::background(frame),
         ))
         .padding(padding)
         .focusable(true)
@@ -247,43 +248,45 @@ pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
     if s.today.open {
         surface = surface.focus_return("terminal");
     }
-    let outage = match &s.snapshot.connection {
-        _ if crate::connection_ui::reconnecting(s) => Some((
-            "Reconnecting to Rex…",
-            crate::theme::CHROME,
-            crate::theme::PROSE,
-            None,
-        )),
-        Connection::Offline(error) => Some((
-            "Connection unavailable",
-            crate::theme::ERROR_PANEL,
-            crate::theme::ERROR_TEXT,
-            Some(s.ssh_error.as_ref().unwrap_or(error)),
-        )),
-        _ => None,
-    };
-    if let Some((title, panel, tone, detail)) = outage {
-        surface = surface.clip_rounded(0.0).child(
+    // Keep the route to diagnostics in place while automatic retries cycle
+    // between Connecting and Offline. Long transport errors belong in the
+    // scrollable dialog, where they are selectable and can be copied.
+    if !matches!(s.snapshot.connection, Connection::Online(_)) {
+        use crate::ui::{button, controls::Feedback, type_scale};
+        let (title, feedback) = if !crate::connection_ui::active_enabled(s) {
+            ("Disconnected", Feedback::Empty)
+        } else if crate::connection_ui::reconnecting(s) {
+            ("Reconnecting to Rex…", Feedback::Loading)
+        } else if matches!(s.snapshot.connection, Connection::Offline(_)) {
+            ("Connection unavailable", Feedback::Error)
+        } else {
+            ("Connecting to Rex…", Feedback::Loading)
+        };
+        let button_title = "Servers";
+        surface = surface.clip_rounded(0.).child(
             col()
                 .key("terminal-connection-error")
-                .role("status")
                 .w_full()
-                .px(12.0)
-                .py(10.0)
-                .gap(5.0)
-                .radius(5.0)
-                .fill(color(panel))
+                .min_h(0.)
+                .grow(1.)
+                .center()
+                .gap(10.)
                 .child(
-                    text(title)
-                        .font(crate::ui::font(13.0, 600.0))
-                        .color(color(tone)),
+                    rune::row().gap(7.).items_center().role("status").label(title)
+                        .child(feedback.mark())
+                        .child(text(title).a11y_hidden().font(type_scale::section())
+                            .color(color(crate::theme::TEXT)).min_w(0.).wrap()),
                 )
-                .children(detail.map(|detail| {
-                    text(detail)
-                        .font(crate::ui::font(12.0, 400.0))
-                        .color(color(crate::theme::PROSE))
-                        .wrap()
-                })),
+                .child(
+                    button("terminal-connection-details", button_title, |s, tx| {
+                        if !matches!(s.snapshot.connection, Connection::Online(_)) {
+                            crate::connection_ui::open(s, tx);
+                        }
+                    })
+                    .press_on_return()
+                    .focus_ring(1., 0., color(crate::theme::LINK))
+                    .h(if s.compact_layout || cfg!(target_os = "android") { 44. } else { 32. }),
+                ),
         );
     } else if let Some(frame) = &s.snapshot.frame {
         surface =
@@ -425,7 +428,7 @@ pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
                     routes::RoutedTerminal::Main(visit),
                     history,
                     padding,
-                    terminal_color(frame.background),
+                    palette::background(frame),
                 )
             }));
     } else if let Some(error) = &s.snapshot.terminal_error {
@@ -480,8 +483,7 @@ fn empty_content(s: &State) -> Option<El> {
         .first()
         .filter(|_| s.snapshot.sessions.len() == 1);
     let title = match s.snapshot.connection {
-        Connection::Offline(_) => return None,
-        Connection::Connecting => "Connecting to Rex…",
+        Connection::Offline(_) | Connection::Connecting => return None,
         Connection::Online(_) if s.snapshot.catalog_error.is_some() => "Waiting for spaces…",
         Connection::Online(_) if !s.snapshot.catalog_loaded => "Loading spaces…",
         Connection::Online(_) if starting || s.snapshot.sessions.is_empty() => "No open terminals",
@@ -979,7 +981,7 @@ fn preview_window(
         });
     let mut viewport = col()
         .key(format!("{key}-viewport"))
-        .fill(terminal_color(frame.background))
+        .fill(palette::background(frame))
         .padding(PREVIEW_PADDING)
         .w_full()
         .grow(1.0)
@@ -1014,7 +1016,7 @@ fn preview_window(
                     routes::RoutedTerminal::Review(visit.clone()),
                     history,
                     PREVIEW_PADDING,
-                    terminal_color(frame.background),
+                    palette::background(frame),
                 )
             });
             content = link_hover::bind(
@@ -1142,7 +1144,6 @@ pub fn tuicr(s: &State, frame: &TerminalFrame) -> El {
         .min_h(0.0)
         .min_w(0.0)
         .child(terminal)
-        .children(search::preview_bar(s, ReviewTerminal::Tuicr))
 }
 
 pub fn review_agent(s: &State, frame: &TerminalFrame) -> El {
@@ -1205,7 +1206,6 @@ pub fn review_agent(s: &State, frame: &TerminalFrame) -> El {
         .min_h(0.0)
         .min_w(0.0)
         .child(terminal)
-        .children(search::preview_bar(s, ReviewTerminal::Agent))
 }
 
 pub(crate) fn tuicr_touch_visit(s: &State, target: &Target) -> Option<ReviewVisit> {

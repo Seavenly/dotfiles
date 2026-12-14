@@ -184,14 +184,16 @@ def permission_hook_guard(command, root, directory):
         'if [ -n "${REX_SESSION:-}" ]; then '
         f'if [ -f "$state/{directory}/${{REX_SESSION}}_$block" ]; then exec {command}; fi; '
         'else '
+        # In zsh an empty glob aborts the hook before the file check.
+        'if [ -n "${ZSH_VERSION:-}" ]; then setopt NULL_GLOB; fi; '
         f'for marker in "$state/{directory}/"session:*_"$block"; do '
         f'if [ -f "$marker" ]; then exec {command}; fi; done; fi'
     )
 
 
-def began(db, provider, conversation, address, turn=None):
+def began(db, provider, conversation, address, turn=None, prompt=None):
     identity = turn_key(turn)
-    return db.execute("""
+    started = db.execute("""
         INSERT INTO agent_activity (agent, phase, turn, revision, changed_at)
         SELECT id, 'working', ?, 1, ? FROM agent_sessions
         WHERE provider = ? AND agent_id = ? AND session = ? AND block = ? AND archived_at IS NULL
@@ -199,7 +201,19 @@ def began(db, provider, conversation, address, turn=None):
             revision = agent_activity.revision + 1, changed_at = excluded.changed_at
         WHERE agent_activity.turn IS NOT excluded.turn
             OR (excluded.turn IS NULL AND agent_activity.phase != 'working')
-    """, (identity, int(time.time()), provider, conversation, *address)).rowcount > 0
+        RETURNING agent, revision
+    """, (identity, int(time.time()), provider, conversation, *address)).fetchone()
+    if started is None:
+        return False
+    # Installed only on push hosts. Bind the excerpt to this turn's eventual
+    # completion revision, including when two turns finish in the same second.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='push_previews'").fetchone():
+        excerpt = " ".join(prompt[:1024].split())[:160] if isinstance(prompt, str) else ""
+        db.execute("INSERT OR REPLACE INTO push_previews VALUES(?,?,?,?,?)",
+                   (started["agent"], started["revision"] + 1, excerpt, "", int(time.time())))
+        db.execute("DELETE FROM push_previews WHERE rowid IN "
+                   "(SELECT rowid FROM push_previews ORDER BY rowid DESC LIMIT -1 OFFSET 60)")
+    return True
 
 
 def finished(db, provider, conversation, address, interrupted=False, turn=None, reply=None):
@@ -215,6 +229,9 @@ def finished(db, provider, conversation, address, interrupted=False, turn=None, 
     if finished_agent is None or interrupted:
         return None
     summary = reply_opening(reply)
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='push_previews'").fetchone():
+        db.execute("UPDATE push_previews SET reply=?, updated=? WHERE agent=? AND revision=?",
+                   (summary or "", now, finished_agent["agent"], finished_agent["revision"]))
     if summary is not None:
         db.execute("""
             INSERT INTO agent_last_reply (agent, summary, updated) VALUES (?, ?, ?)

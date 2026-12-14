@@ -1,5 +1,8 @@
 """Track root and delegated Codex turns across host restarts."""
 
+import json
+from uuid import UUID
+
 from hq_task_attention import lock
 
 
@@ -22,6 +25,37 @@ def migrate(db):
         WHERE sessions.provider = 'codex' AND activity.turn IS NOT NULL
     """)
     db.execute("PRAGMA user_version = 4")
+
+
+def returning_from_archived_fork(db, address, parent, config):
+    """A discarded Codex fork can return to its parent without a resume hook.
+
+    Called under the provider-event lock, only for a root prompt. Leave the
+    actual switch to registration after the turn replay check succeeds.
+    """
+    fork = db.execute("""
+        SELECT f.agent_id FROM agent_sessions f JOIN agent_sessions p
+          ON f.session = p.session AND f.block = p.block AND f.provider = p.provider
+        WHERE f.session = ? AND f.block = ? AND f.provider = 'codex'
+          AND f.archived_at IS NULL AND p.archived_at IS NOT NULL AND p.agent_id = ?
+          AND NOT f.background_viewer AND NOT p.background_viewer
+    """, (*address, parent)).fetchone()
+    if not fork:
+        return False
+    # Only read the metadata line. Never infer ownership from a missing file.
+    try:
+        child = str(UUID(fork[0]))
+        paths = (config / "archived_sessions").glob(f"rollout-*-{child}.jsonl")
+        path = next(paths, None)
+        if not path or next(paths, None) or path.is_symlink() or not path.is_file():
+            return False
+        with path.open("rb") as stream:
+            record = json.loads(stream.readline(1024 * 1024))
+        meta = record["payload"]
+        return (record["type"] == "session_meta" and meta["id"] == child
+                and meta["forked_from_id"] == parent)
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return False
 
 
 def begin(db, conversation, turn):
@@ -84,10 +118,11 @@ def prune_delegation(db, conversation, current_turn):
 # turn. Count it once, and as returned only after every observed turn ended.
 DELEGATION = """
     CASE WHEN a.provider = 'codex' AND a.archived_at IS NULL AND p.phase IN ('working', 'done') THEN (
-        SELECT json_object('started', count(*), 'returned', sum(returned))
+        SELECT json_object('started', count(*), 'returned', sum(returned),
+                           'children', json_group_array(json_object('id', child, 'returned', returned)))
         FROM (
-            SELECT min(returned) AS returned FROM codex_subagents
-            WHERE conversation = a.agent_id AND parent_turn = p.turn GROUP BY child
+            SELECT child, min(returned) AS returned FROM codex_subagents
+            WHERE conversation = a.agent_id AND parent_turn = p.turn GROUP BY child ORDER BY child
         ) HAVING count(*) > 0
     ) END
 """

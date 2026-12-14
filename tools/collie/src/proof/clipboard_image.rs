@@ -164,7 +164,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, raw: &str) -> Result<()
         rt.state.selection_request > 0,
         "The fixture must make explicit selections before reconnecting"
     );
-    tap(rt, "connection-details")?;
+    super::open_diagnostics(rt)?;
     tap(rt, "connection-reconnect")?;
     wait_through_reconnect(rt, |s| {
         s.snapshot.connection_epoch != epoch && terminal_has(s, &first, "INPUT_WHILE_UPLOADING")

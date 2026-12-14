@@ -1,5 +1,6 @@
 package dev.collie.prototype
 
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.graphics.Rect
 import android.net.Uri
@@ -28,7 +29,8 @@ class CollieActivity : RuneActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         System.loadLibrary(nativeLibraryName())
         alerts = CollieAlerts(this, ::onCollieAlertEvent)
-        setPrivateDirectory(noBackupFilesDir.absolutePath)
+        setPrivateDirectory(collieDirectory(this).absolutePath)
+        setReducedMotion(!ValueAnimator.areAnimatorsEnabled())
         super.onCreate(savedInstanceState)
         runeView.setOnTouchListener { _, event ->
             scrollGesture.observe(event)
@@ -100,10 +102,12 @@ class CollieActivity : RuneActivity() {
     override fun onStart() {
         super.onStart()
         activityStarted = true
+        setActivityVisible(true)
         web?.setActivityStarted(true)
     }
 
     override fun onResume() {
+        setReducedMotion(!ValueAnimator.areAnimatorsEnabled())
         super.onResume()
         alerts.resume()
         updates.resume()
@@ -124,12 +128,21 @@ class CollieActivity : RuneActivity() {
         scrollGesture.trace(value == "start")
     }
 
+    // Sample on demand when Settings opens or the user taps Start or Refresh.
+    fun collieNetworkBytes(): Long {
+        val uid = android.os.Process.myUid()
+        val received = android.net.TrafficStats.getUidRxBytes(uid)
+        val sent = android.net.TrafficStats.getUidTxBytes(uid)
+        return if (received < 0 || sent < 0) -1L else received + sent
+    }
+
     fun checkCollieUpdates(origin: String) {
         runOnUiThread { if (!isDestroyed && !isFinishing) updates.check(origin) }
     }
 
     override fun onStop() {
         activityStarted = false
+        setActivityVisible(false)
         web?.setActivityStarted(false)
         super.onStop()
     }
@@ -193,6 +206,7 @@ class CollieActivity : RuneActivity() {
         }
         systemBackCallback = null
         alerts.close()
+        updates.destroy()
         detachCollieHost()
         web?.clear()
         web = null
@@ -224,6 +238,8 @@ class CollieActivity : RuneActivity() {
     fun cryptCollieCredential(name: String, encrypt: Boolean, bytes: ByteArray): ByteArray =
         CollieCredentialCrypto.crypt(name, encrypt, bytes)
 
+    private external fun setActivityVisible(visible: Boolean)
+    private external fun setReducedMotion(reduced: Boolean)
     private external fun setSystemBackDispatching(active: Boolean)
     private external fun setPrivateDirectory(path: String)
     private external fun detachCollieHost()

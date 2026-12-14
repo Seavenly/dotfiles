@@ -4,13 +4,13 @@ use crate::{
     ui::{chrome_button, color, dot, font, label},
 };
 use collie::hq::Notification;
-use rune::{Color, Cx, El, Key, LineCap, Path, Shape, ScrollSpec, Tx, canvas, col, el, row, text};
+use rune::{Color, Cx, El, Key, LineCap, Path, ScrollSpec, Shape, Tx, canvas, col, el, row, text};
 
 #[cfg(all(target_os = "android", collie_webview))]
 pub(crate) mod android;
+mod archive;
 #[cfg(any(all(target_os = "android", collie_webview), test))]
 mod background_lease;
-mod archive;
 mod center;
 #[cfg(target_os = "macos")]
 pub(crate) mod desktop;
@@ -31,6 +31,16 @@ pub(crate) fn system_alert(event: &collie::hq::Notification) -> bool {
             || (event.source == "wait" && event.target.is_some()))
 }
 
+#[cfg(any(collie_webview, test))]
+fn valid_event_id(id: &str) -> bool {
+    let local = crate::server_id::local(id);
+    local.len() == 32
+        && local.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && crate::server_id::server_of(id)
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
 pub(crate) fn queue_activation(s: &mut State, tx: &mut Tx, id: String) {
     crate::command_ui::navigation::cancel_workspace_restore(s);
     let timeout = std::time::Duration::from_secs(15);
@@ -47,11 +57,30 @@ pub(crate) fn poll_activation(s: &mut State, tx: &mut Tx) -> bool {
     #[cfg(not(all(target_os = "android", feature = "android-client")))]
     let configuring = false;
     let from_rex = rex_completion::block_id(&id).is_some();
+    let owner = crate::server_id::server_of(&id);
+    let (online, hq_error) = if crate::servers::multiple(s)
+        && let Some(worker) = &s.worker
+    {
+        let online = worker.server_statuses().iter().any(|server| {
+            server.id == owner && matches!(server.connection, crate::worker::Connection::Online(_))
+        });
+        (
+            online,
+            s.hq_worker
+                .as_ref()
+                .is_none_or(|hq| !hq.has_server(owner) || hq.error_for(owner).is_some()),
+        )
+    } else {
+        (
+            matches!(s.snapshot.connection, crate::worker::Connection::Online(_)),
+            s.hq_error.is_some(),
+        )
+    };
     let blocked = configuring
         || crate::command_ui::workspace_dialog_open(s)
         || crate::review_ui::drafts::open(s)
-        || (!from_rex && (!s.attention_loaded || s.hq_error.is_some()))
-        || !matches!(s.snapshot.connection, crate::worker::Connection::Online(_));
+        || (!from_rex && (!s.attention_loaded || hq_error))
+        || !online;
     if blocked {
         s.notification_activation = Some((id, expires));
         return false;
@@ -260,7 +289,8 @@ pub(super) fn toasts(
     (width, height): (f32, f32),
     [_, right, bottom, _]: [f32; 4],
 ) -> Option<El> {
-    let today = crate::today_ui::undo_toast(s);
+    let touch = cfg!(target_os = "android") || s.compact_layout || cx.touch_controls();
+    let today = crate::today_ui::undo_toast(s, touch);
     if (s.toast_ids.is_empty()
         && !s.archive_undo.as_ref().is_some_and(ArchiveUndo::available)
         && today.is_none()
@@ -297,7 +327,9 @@ pub(super) fn toasts(
             Some(right + margin),
             Some(bottom + composer_height + vertical_margin),
         )
-        .scroll(ScrollSpec { stick_bottom: false });
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        });
     if !s.toast_ids.is_empty() {
         stack = stack.child(
             row().w_full().justify_end().child(
@@ -349,6 +381,23 @@ fn composer_height(cx: &Cx<State>) -> f32 {
 mod tests {
     use super::system_alert;
     use collie::{backend::Target, hq::Notification};
+
+    #[test]
+    fn event_activation_preserves_valid_server_ids_only() {
+        let id = "a".repeat(32);
+        assert!(super::valid_event_id(&id));
+        assert!(super::valid_event_id(&crate::server_id::qualify(
+            "office-1", &id
+        )));
+        for server in ["bad/name", "~rx.inject", "space key"] {
+            assert!(!super::valid_event_id(&crate::server_id::qualify(
+                server, &id
+            )));
+        }
+        assert!(!super::valid_event_id(&crate::server_id::qualify(
+            "office-1", "bad"
+        )));
+    }
 
     #[test]
     fn banners_are_for_unread_requests_and_ready_waits() {

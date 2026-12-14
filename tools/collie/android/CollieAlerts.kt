@@ -13,9 +13,17 @@ import org.json.JSONObject
 internal class CollieAlerts(private val activity: CollieActivity, private val emit: (String) -> Unit) {
     private val manager = activity.getSystemService(NotificationManager::class.java)
     private var enabled = false
-    private var available = false
+    private var available: Boolean? = null
     private var foreground = false
     private var serviceRequested = false
+
+    private var feeds = JSONObject()
+    private val push = ColliePush(activity, emit) { ready ->
+        if (CollieNotificationDelivery.isOwner(this)) {
+            emit(JSONObject().put("push", ready).toString())
+            syncBackgroundConnection()
+        }
+    }
 
     init {
         CollieNotificationDelivery.attach(this)
@@ -28,6 +36,7 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
 
     fun resume() {
         foreground = true
+        push.resume()
         CollieNotificationDelivery.resume(this)
         if (!CollieAlertService.running) serviceRequested = false
         status()
@@ -39,13 +48,15 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
     }
 
     fun close() {
+        push.close()
         CollieNotificationDelivery.detach(this)
     }
 
     private fun syncBackgroundConnection() {
-        val shouldRun = available && enabled && permission()
+        val shouldRun = CollieNotificationDelivery.serviceDemand(this, available, enabled, permission()) ?: return
+        push.sync(feeds, shouldRun)
         val service = Intent(activity, CollieAlertService::class.java)
-        if (!shouldRun) {
+        if (!shouldRun || push.ready) {
             if (serviceRequested || CollieAlertService.running) activity.stopService(service)
             if (serviceRequested) activity.cancelCollieAlertServiceStart()
             serviceRequested = false
@@ -86,6 +97,7 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
     }
 
     fun status() {
+        if (!CollieNotificationDelivery.isOwner(this)) return
         emit(JSONObject().put("permission", permission()).toString())
         syncBackgroundConnection()
     }
@@ -95,26 +107,35 @@ internal class CollieAlerts(private val activity: CollieActivity, private val em
         val id = uri.lastPathSegment ?: return
         if (uri.scheme != "collie-alert" || uri.host != "attention" ||
             !CollieNotificationDelivery.idPattern.matches(id)) return
-        emit(JSONObject().put("id", id).toString())
+        val event = JSONObject().put("id", id).put("scope", uri.getQueryParameter("scope"))
+        if (intent.action == CollieNotificationDelivery.REPLY && activity.packageName == CURRENT) {
+            android.app.RemoteInput.getResultsFromIntent(intent)
+                ?.getCharSequence(CollieNotificationDelivery.REPLY)?.toString()
+                ?.let { event.put("reply", it) }
+        }
+        emit(event.toString())
         intent.data = null
     }
 
     fun dispatch(raw: String) {
+        if (!CollieNotificationDelivery.isOwner(this)) return
         val command = JSONObject(raw)
         when (command.optString("op")) {
+            "pushResult" -> push.result(command)
             "request" -> request()
             "status" -> status()
             "enabled" -> {
                 enabled = command.getBoolean("value")
-                CollieNotificationDelivery.setEnabled(activity, enabled && available)
+                CollieNotificationDelivery.setEnabled(activity, enabled && available == true)
                 syncBackgroundConnection()
             }
             "reset" -> {
                 val enabled = command.getBoolean("enabled")
                 val available = command.getBoolean("available")
                 if (!CollieNotificationDelivery.configure(
-                        activity, command.getLong("generation"), command.getString("scope"), enabled && available,
+                        activity, command.getLong("generation"), command.getJSONObject("feeds"), enabled && available,
                     )) return
+                feeds = command.getJSONObject("feeds")
                 this.enabled = enabled
                 this.available = available
                 syncBackgroundConnection()

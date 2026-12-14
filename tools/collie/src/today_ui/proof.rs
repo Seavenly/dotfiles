@@ -130,7 +130,9 @@ pub(crate) fn archived(rt: &mut Runtime<State>) -> Result<()> {
                 .as_ref()
                 .is_some_and(|frame| frame.contents().contains("TODAY_CODEX_RESUMED"))
     })
-    .context("A brief session reference failed to resume the archived Codex conversation")
+    .with_context(|| {
+        format!("The archived Codex fixture did not resume. Today error {:?}", rt.state.today.error)
+    })
 }
 
 pub(crate) fn conversations(rt: &mut Runtime<State>, dir: &Path, ids: &str) -> Result<()> {
@@ -940,7 +942,11 @@ fn prove_triage_height(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     let focus = rt.elements().into_iter().find(|node| node.focused)
         .and_then(|node| node.key).context("Focused landscape triage action")?;
-    for key in [focus.as_str(), "today-previous", "today-brief-actions"] {
+    for key in [
+        focus.as_str(), "today-previous", "today-brief-actions",
+        "today-history", if rt.find("today-toast-undo").is_some() { "today-toast-undo" } else { "today-undo" },
+        "today-skim", "brief/did/0/ref/1",
+    ] {
         let (bounds, _) = rt.presented(key).with_context(|| format!("Today touch target {key}"))?;
         ensure!(
             bounds[2] >= 44.0 && bounds[3] >= 44.0,
@@ -954,10 +960,6 @@ fn prove_triage_height(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Shrinking Today for the keyboard should keep focus on the same triage action"
     );
     crate::proof::visible_controls(rt, &[&focus, "compact-today-triage", "compact-today-terminal"])?;
-    let ([_, toast_top, _, toast_height], _) = rt.presented("today-decision-toast")
-        .context("Undo toast in landscape")?;
-    ensure!(toast_top + toast_height <= 180.5, "The Undo toast is behind the keyboard");
-    crate::proof::visible_controls(rt, &["today-toast-undo", "today-toast-dismiss"])?;
     screenshot(rt, &dir.join("today-landscape-triage-above-keyboard.png"))?;
     rt.set_keyboard_inset(0.0);
     rt.set_viewport((1360.0, 840.0), 1.0);
@@ -1773,6 +1775,9 @@ fn prove_review_return(rt: &mut Runtime<State>, dir: &Path, date: &str) -> Resul
 }
 
 pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()> {
+    if item == "phone" {
+        return prove_phone(rt, dir);
+    }
     if let Some(date) = item.strip_prefix("review-return:") {
         return prove_review_return(rt, dir, date);
     }
@@ -2814,6 +2819,16 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
     ] {
         rt.set_viewport(size, 1.0);
         step(rt);
+        let more = format!("triage/{item}/more");
+        if size.0 == 390.0 {
+            ensure!(rt.find(&source_button).is_none(), "Source should be under More");
+            scroll_tap(rt, &more)?;
+            for action in [&source_button, &line_button, &draft_key] {
+                let (bounds, _) = rt.presented(action).with_context(|| format!("More action {action}"))?;
+                ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0, "{action}: {bounds:?}");
+            }
+            screenshot(rt, &dir.join("today-short-more.png"))?;
+        }
         scroll_tap(rt, &source_button)?;
         wait(rt, |s| {
             s.today
@@ -2835,6 +2850,12 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
                 && focused(rt, &source_button),
             "Back to triage should restore the exact source control at {size:?}"
         );
+        if size.0 == 390.0 {
+            rt.key(Key::Escape.into());
+            step(rt);
+            ensure!(focused(rt, &more) && rt.find(&source_button).is_none(),
+                "Escape should fold the actions and focus More");
+        }
     }
     rt.set_viewport(viewport, 1.0);
     step(rt);
@@ -2912,6 +2933,11 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
     rt.key(Key::Text("d".into()).into());
     step(rt);
     wait(rt, |s| triage_count(s, 1)).context("Marking the second item done")?;
+    // Inspect the five-second offer immediately, before the navigation and resize checks.
+    let viewport = rt.window_viewport();
+    prove_compact_undo(rt, dir)?;
+    rt.set_viewport(viewport, 1.0);
+    step(rt);
     let remaining = rt.state.today.visible_items();
     ensure!(
         remaining.iter().any(|entry| entry.id == item)
@@ -3148,6 +3174,65 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path, item: &str) -> Result<()>
         step(rt);
         soak(rt, duration)?;
     }
+    Ok(())
+}
+
+fn prove_compact_undo(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    use crate::proof::{focused, visible_controls};
+
+    for (width, height, inset, name) in [
+        (680., 360., 180., "today-landscape-undo"),
+        (320., 400., 0., "today-narrow-undo"),
+        (256., 400., 0., "today-small-undo"),
+    ] {
+        rt.set_viewport((width, height), 1.);
+        rt.set_keyboard_inset(inset);
+        step(rt);
+        let ([_, top, _, h], _) = rt.presented("today-decision-toast").context("Undo offer")?;
+        let ([_, list, _, _], _) = rt.presented("today-triage-scroll").context("Triage list")?;
+        ensure!(
+            top + h <= height - inset + 0.5,
+            "Undo is behind the keyboard"
+        );
+        ensure!(
+            top + h <= list + 0.5,
+            "Undo covers Triage rows at {width}pt"
+        );
+        let buttons = ["today-toast-undo", "today-toast-dismiss"];
+        for key in buttons {
+            let (bounds, _) = rt.presented(key).context("Touch Undo action")?;
+            ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0, "{key}: {bounds:?}");
+        }
+        visible_controls(rt, &buttons)?;
+        screenshot(rt, &dir.join(format!("{name}.png")))?;
+    }
+
+    // Switching out of Triage should move the same offer into the toast stack.
+    tap(rt, "compact-today-brief")?;
+    visible_controls(rt, &["today-toast-undo", "today-toast-dismiss"])?;
+    tap(rt, "compact-today-triage")?;
+    let row = format!(
+        "triage/{}",
+        rt.state.today.selected.as_deref().context("Next item")?
+    );
+    let list = rt
+        .presented("today-triage-scroll")
+        .context("List before dismissal")?
+        .0;
+    return_on(rt, "today-toast-dismiss")?;
+    ensure!(
+        focused(rt, &row),
+        "Dismissing Undo should focus the selected row"
+    );
+    ensure!(rt.find("today-toast-undo").is_none() && rt.find("today-undo").is_some());
+    ensure!(
+        rt.presented("today-triage-scroll")
+            .context("List after dismissal")?
+            .0
+            == list,
+        "Dismissing Undo moved the Triage list"
+    );
+    println!("PASS compact Undo leaves the list clear and returns keyboard focus on dismissal");
     Ok(())
 }
 
@@ -3607,6 +3692,241 @@ pub(crate) fn generate(rt: &mut Runtime<State>, dir: &Path, json: &str) -> Resul
     screenshot(rt, &dir.join("today-brief-published.png"))?;
     println!(
         "PASS Today starts a standup agent, routes a blocked run, and opens its atomically published brief"
+    );
+    Ok(())
+}
+
+
+fn prove_phone(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    use crate::proof::visible_controls;
+    let mut clock = 0.;
+    let mut press = |rt: &mut Runtime<State>, key: &str| -> Result<()> {
+        let (x, y) = rt
+            .find(key)
+            .with_context(|| format!("Missing Today control {key}"))?;
+        rt.touch(1, rune::TouchPhase::Started, x, y, clock);
+        step(rt);
+        rt.touch(1, rune::TouchPhase::Ended, x, y, clock + 0.06);
+        clock += 0.3;
+        for _ in 0..12 {
+            step(rt);
+        }
+        Ok(())
+    };
+    wait(rt, |s| {
+        s.today.worker.is_some() && s.snapshot.frame.is_some()
+    })?;
+    tap(rt, "show-today")?;
+    wait(rt, |s| brief_ready(s, Format::Json))?;
+    let triage = rt.state.today.triage().context("Today's triage")?;
+    let count = triage.items.len() + triage.brief.len();
+    let key = format!(
+        "triage/{}",
+        triage.items.first().context("First triage item")?.id
+    );
+    let last = format!(
+        "triage/{}",
+        triage.brief.last().context("Last triage item")?.id
+    );
+    let title = format!("{key}/title");
+    for width in [412, 320, 280, 360, 390] {
+        rt.set_viewport((width as f32, 800.), 1.);
+        screenshot(rt, &dir.join(format!("today-cover-brief-{width}.png")))?;
+        visible_controls(
+            rt,
+            &[
+                "today-cover-brief",
+                "today-cover-triage",
+                "mobile-sessions",
+                "mobile-details",
+                "show-finder",
+            ],
+        )?;
+        ensure!(
+            rt.elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("workspace-title") && !el.text_cut),
+            "Today title truncated at {width}"
+        );
+        let tree = rt.accessibility_json();
+        let tab =
+            crate::proof::accessibility_node(&tree, "today-cover-triage").context("Triage tab")?;
+        ensure!(tab["role"] == "tab" && tab["name"] == format!("Triage, {count} to look at"));
+        let before = rt.presented("today-cover-triage").unwrap().0;
+        rt.update(|s, tx| {
+            crate::command_ui::navigation::set_confirmation(s, "Copied", "Brief copied", tx)
+        });
+        for _ in 0..5 {
+            step(rt);
+        }
+        ensure!(rt.presented("today-cover-triage").unwrap().0 == before);
+        rt.update(|s, tx| {
+            crate::command_ui::navigation::poll_feedback(
+                s,
+                Instant::now() + Duration::from_secs(20),
+                tx,
+            );
+        });
+        press(rt, "today-cover-triage")?;
+        screenshot(rt, &dir.join(format!("today-cover-triage-{width}.png")))?;
+        ensure!(rt.find("today-triage-pane").is_some() && rt.find("today-brief").is_none());
+        ensure!(rt.find("today-key-hints").is_none());
+        let row = rt.presented(&key).context("Today row")?.0;
+        let text = rt.presented(&title).context("Today row title")?.0;
+        ensure!(
+            text[2] >= row[2] - 17. && row[3] >= 44.,
+            "Title must span the row on a touch display"
+        );
+        press(rt, &key)?;
+        screenshot(rt, &dir.join(format!("today-cover-selected-{width}.png")))?;
+        visible_controls(
+            rt,
+            &[
+                &format!("{key}/done"),
+                &format!("{key}/tomorrow"),
+                &format!("{key}/week"),
+            ],
+        )?;
+        press(rt, &key)?;
+        if width >= 360 {
+            visible_controls(rt, &["today-cover-terminal"])?;
+            ensure!(
+                rt.elements()
+                    .iter()
+                    .all(|el| !el.path.contains("today-cover-tabs") || !el.text_cut),
+                "A Today tab label was cut at {width}"
+            );
+            press(rt, "today-cover-terminal")?;
+            screenshot(rt, &dir.join(format!("today-cover-terminal-{width}.png")))?;
+            ensure!(rt.state.compact_today_terminal && rt.find("terminal-viewport").is_some());
+        }
+        press(rt, "today-cover-brief")?;
+        ensure!(rt.find("today-brief").is_some() && !rt.state.compact_today_terminal);
+        ensure!(rt.find("today-brief-key-hints").is_none());
+    }
+    for width in [520, 390, 350, 320, 280, 256, 205] {
+        rt.set_viewport((width as f32, 400.), 1.);
+        step(rt);
+        let previous = rt.presented("today-previous").context("Earlier brief")?.0;
+        press(rt, "today-previous")?;
+        wait(rt, |s| brief_ready(s, Format::Markdown))?;
+        screenshot(rt, &dir.join(format!("today-cover-earlier-{width}.png")))?;
+        let date = rt
+            .elements()
+            .into_iter()
+            .find(|el| el.key.as_deref() == Some("today-brief-date"))
+            .context("Date")?;
+        ensure!(!date.text_cut, "Historical date clipped at {width}");
+        visible_controls(
+            rt,
+            &[
+                "today-brief-date",
+                "today-current",
+                "today-previous",
+                "today-next",
+                "today-brief-actions",
+            ],
+        )?;
+        let after = rt.presented("today-previous").context("Previous date")?.0;
+        ensure!(
+            after == previous,
+            "Earlier moved under the finger at {width}: {previous:?} to {after:?}"
+        );
+        press(rt, "today-current")?;
+        wait(rt, |s| brief_ready(s, Format::Json))?;
+    }
+    rt.set_viewport((390., 800.), 1.);
+    step(rt);
+    press(rt, "today-cover-triage")?;
+    press(rt, &key)?;
+    press(rt, &format!("{key}/more"))?;
+    press(rt, &format!("{key}/source"))?;
+    wait(rt, |s| {
+        s.today
+            .source
+            .as_ref()
+            .is_some_and(|source| matches!(source.result, Some(Ok(_))))
+    })?;
+    for width in [390, 320, 280, 256, 205] {
+        rt.set_viewport((width as f32, 400.), 1.);
+        rt.set_keyboard_inset(220.);
+        screenshot(rt, &dir.join(format!("today-cover-source-{width}.png")))?;
+        visible_controls(rt, &["today-source-edit", "today-source-back"])?;
+        let body = rt
+            .presented("today-source-scroll")
+            .context("Note contents")?
+            .0;
+        ensure!(
+            body[3] >= 60. && body[1] + body[3] <= 180.5,
+            "Source note hidden above the keyboard at {width}: {body:?}"
+        );
+    }
+    rt.set_keyboard_inset(0.);
+    rt.set_viewport((390., 800.), 1.);
+    step(rt);
+    press(rt, "today-source-back")?;
+    press(rt, &key)?;
+    press(rt, "today-cover-brief")?;
+    rt.set_viewport((390., 430.), 1.);
+    step(rt);
+    press(rt, "today-cover-triage")?;
+    rt.update(|_, tx| tx.scroll_to_bottom_instant("today-triage-scroll"));
+    step(rt);
+    press(rt, &last)?;
+    screenshot(rt, &dir.join("today-cover-bottom-action.png"))?;
+    visible_controls(
+        rt,
+        &[&last, &format!("{last}/done"), &format!("{last}/week")],
+    )?;
+    press(rt, &format!("{last}/done"))?;
+    wait(rt, |s| {
+        !s.today.pending && s.today.triage().is_some_and(|t| t.brief.is_empty())
+    })?;
+    visible_controls(rt, &["today-toast-undo", "today-toast-dismiss"])?;
+    screenshot(rt, &dir.join("today-cover-undo.png"))?;
+    ensure!(
+        rt.find("today-undo").is_none(),
+        "Duplicate Undo on the cover"
+    );
+    ensure!(
+        rt.find("today-key-hints").is_none(),
+        "Touch Done switched to keyboard navigation"
+    );
+    press(rt, "today-toast-undo")?;
+    wait(rt, |s| {
+        !s.today.pending && s.today.triage().is_some_and(|t| t.brief.len() == 1)
+    })?;
+    ensure!(rt.find("today-toast-undo").is_none());
+    let done = format!("{last}/done");
+    rt.update(|_, tx| tx.scroll_into_view_in("today-triage-scroll", &done));
+    step(rt);
+    return_on(rt, &done)?;
+    wait(rt, |s| {
+        !s.today.pending && s.today.triage().is_some_and(|t| t.brief.is_empty())
+    })?;
+    return_on(rt, "today-toast-undo")?;
+    wait(rt, |s| {
+        !s.today.pending && s.today.triage().is_some_and(|t| t.brief.len() == 1)
+    })?;
+    screenshot(rt, &dir.join("today-cover-keyboard-undo.png"))?;
+    ensure!(
+        crate::proof::focused(rt, &last),
+        "Keyboard Undo must put the next shortcut on the restored item"
+    );
+    press(rt, "today-cover-brief")?;
+    press(rt, "today-cover-triage")?;
+    visible_controls(rt, &[&last])?;
+    ensure!(rt.find(&format!("{last}/done")).is_some());
+    rt.update(|_, tx| tx.focus("today-triage", true));
+    for _ in 0..4 {
+        step(rt);
+    }
+    ensure!(
+        rt.find("today-key-hints").is_some(),
+        "Hardware keyboard hints should return with keyboard focus"
+    );
+    println!(
+        "PASS folded Today switches reading panes in one tap, preserves the selected item and opens its terminal"
     );
     Ok(())
 }

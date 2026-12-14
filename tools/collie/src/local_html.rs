@@ -3,6 +3,7 @@
 use collie::{
     backend::Target,
     report_link::ReportLink,
+    server_id::{local, qualify, server_of},
     terminal_screen::WebLink,
     worker::{Connection, ReviewQuestionDestination},
 };
@@ -60,6 +61,7 @@ pub(super) struct View {
     caption_epoch: Option<u64>,
     page_caption: Option<String>,
     incoming_report: Option<String>,
+    link_deadline: Option<std::time::Instant>,
     /// The report location left open on each Command terminal during this connection.
     left_reports: HashMap<Target, reports::Bookmark>,
     /// The still of the page shown in its place while a dialog covers it.
@@ -652,7 +654,7 @@ fn selection_area(s: &State, rect: [f32; 4]) -> Option<[f32; 4]> {
 }
 
 fn report_page<'a>(binding: &Binding, url: &'a str) -> Option<&'a str> {
-    let prefix = format!("/reports/{}/", binding.id);
+    let prefix = format!("/reports/{}/", local(&binding.id));
     let (_, page) = url.split_once(&prefix)?;
     page.split(['?', '#'])
         .next()
@@ -690,8 +692,8 @@ fn report_bookmark(s: &State, placement: Placement) -> Option<reports::Bookmark>
     }
     let url = native::page_url();
     let page = url.as_deref().and_then(|url| report_page(binding, url));
-    let link = ReportLink::for_document(&binding.id, page)?;
-    let page = page.filter(|page| ReportLink::new(&binding.id, Some(page)).is_some());
+    let link = ReportLink::for_document(local(&binding.id), page)?;
+    let page = page.filter(|page| ReportLink::new(local(&binding.id), Some(page)).is_some());
     let section = page
         .and_then(|_| bookmarked_section(url.as_deref()))
         .map(str::to_owned);
@@ -728,12 +730,13 @@ pub(super) fn restore_command_bookmark(
     let Some(link) = ReportLink::parse(address) else {
         return false;
     };
+    let id = qualify(server_of(&target.session), link.id);
     if s.snapshot.selected.as_ref() != Some(target)
-        || reports::live_report_target(s, link.id) != Some(target)
+        || reports::live_report_target(s, &id) != Some(target)
     {
         return false;
     }
-    let binding = Binding { target: target.clone(), id: link.id.to_owned() };
+    let binding = Binding { target: target.clone(), id };
     show_bound_report(s, binding.clone(), Placement::Command);
     revisit_report_location(s, &binding, link.page, section.or(link.section), reading);
     focus_returned_report(s, tx);
@@ -762,7 +765,7 @@ pub(super) fn copy_link(s: &mut State, tx: &mut Tx) {
             let page = current_page
                 .as_ref()
                 .and_then(|url| report_page(&report.binding, url));
-            let id = &report.binding.id;
+            let id = local(&report.binding.id);
             if let Some(link) = ReportLink::for_document(id, page) {
                 let link = page
                     .filter(|page| ReportLink::new(id, Some(page)).is_some())
@@ -975,6 +978,7 @@ pub(super) fn show_linked_report(s: &mut State, target: &Target, id: &str) {
 pub(super) fn queue_report_link(s: &mut State, address: &str, tx: &mut Tx) {
     if ReportLink::parse(address).is_some() {
         s.html.incoming_report = Some(address.to_owned());
+        s.html.link_deadline = Some(std::time::Instant::now() + std::time::Duration::from_secs(15));
         poll_report_link(s, tx);
     } else {
         tx.live_only();
@@ -992,7 +996,19 @@ fn poll_report_link(s: &mut State, tx: &mut Tx) -> bool {
     if s.android.editing {
         return false;
     }
-    if !matches!(s.snapshot.connection, Connection::Online(_))
+    if crate::servers::multiple(s) {
+        if !crate::servers::portable_links_ready(s) {
+            let now = std::time::Instant::now();
+            if let Some(deadline) = s.html.link_deadline.filter(|deadline| *deadline > now) {
+                tx.wake_after(deadline - now);
+                return false;
+            }
+            s.html.incoming_report = None;
+            crate::command_ui::navigation::set_feedback(s,
+                "Could not verify the report owner. Reconnect or disconnect unavailable servers, then open the link again.".into(), tx);
+            return true;
+        }
+    } else if !matches!(s.snapshot.connection, Connection::Online(_))
         || !s.snapshot.catalog_loaded
         || s.snapshot.catalog_error.is_some()
         || s.hq_error.is_some()
@@ -1006,7 +1022,7 @@ fn poll_report_link(s: &mut State, tx: &mut Tx) -> bool {
         .take()
         .expect("Queued report address");
     let link = ReportLink::parse(&address).expect("Validated report address");
-    let Some(target) = reports::live_report_target(s, link.id).cloned() else {
+    let Some(binding) = reports::resolve_link(s, link.id) else {
         let message = if s.hq_expected() {
             "This report is unavailable in the current connection."
         } else {
@@ -1017,7 +1033,7 @@ fn poll_report_link(s: &mut State, tx: &mut Tx) -> bool {
     };
     s.show_command(tx);
     s.compact_drawer = None;
-    if !s.preview_terminal(&target, tx) {
+    if !s.preview_terminal(&binding.target, tx) {
         crate::command_ui::navigation::set_feedback(
             s,
             "Could not select this report’s Rex terminal.".into(),
@@ -1025,11 +1041,7 @@ fn poll_report_link(s: &mut State, tx: &mut Tx) -> bool {
         );
         return true;
     }
-    show_linked_report(s, &target, link.id);
-    let binding = Binding {
-        target,
-        id: link.id.into(),
-    };
+    show_linked_report(s, &binding.target, &binding.id);
     revisit_report_location(s, &binding, link.page, link.section, None);
     tx.focus_when_shown("show-terminal", false);
     true
@@ -1132,7 +1144,7 @@ pub(super) fn revisit_report_location(
     section: Option<&str>,
     reading: Option<&ReportReadingPosition>,
 ) {
-    let Some(link) = ReportLink::new(&binding.id, page) else {
+    let Some(link) = ReportLink::new(local(&binding.id), page) else {
         return;
     };
     let section_path = section.and_then(reports::report_section).map(|section| {
@@ -1643,7 +1655,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         let page = url
             .as_deref()
             .and_then(|url| report_page(&binding, url))
-            .and_then(|page| ReportLink::new(&binding.id, Some(page)))
+            .and_then(|page| ReportLink::new(local(&binding.id), Some(page)))
             .and_then(|link| link.page)
             .map(str::to_owned);
         let section = page.as_ref()

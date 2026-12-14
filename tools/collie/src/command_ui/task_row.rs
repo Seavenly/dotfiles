@@ -42,7 +42,7 @@ fn signal(tab: &Tab<'_>) -> Option<String> {
         return Some(tab.reason.to_string());
     }
     if tab.group == Some(Group::Working)
-        && let Some(delegation) = tab.agent?.delegation
+        && let Some(delegation) = &tab.agent?.delegation
         && delegation.started > 0
     {
         let started = delegation.started;
@@ -439,15 +439,6 @@ pub(super) fn marker(group: Option<Group>) -> &'static str {
 /// A working agent's mark turns, as Herdr's does: a faint ring with a quarter arc
 /// going round it, which reads as busy more clearly than a still glyph. Reduce
 /// Motion holds it still. Other groups keep their glyph, `glyph`.
-// One turn a second at an even speed. `LoopSpec::rotation` turns only icons, so the
-// arc turns on keyframes.
-const TURN: &[rune::Beat] = &[
-    rune::Beat::new(0.0).rotate(0.0),
-    rune::Beat::new(1.0)
-        .rotate(std::f32::consts::TAU)
-        .easing(rune::Easing::LINEAR),
-];
-
 pub(super) fn status_mark(tab: &Tab<'_>, tone: Color, diameter: f32, glyph: El) -> El {
     // Drawn shapes, not glyphs: a font sets each glyph at its own height in the line, so
     // ◆, ● and ○ never centred on the row's number beside them.
@@ -460,23 +451,12 @@ pub(super) fn status_mark(tab: &Tab<'_>, tone: Color, diameter: f32, glyph: El) 
     let dot = |size: f32| el().size(size, size).radius(size / 2.0);
     match tab.group {
         Some(Group::Working) => {
-            let ring = || el().size(diameter, diameter).radius(diameter / 2.0);
+            // A dot names subagents at work inside the same turning mark.
+            let watching = matches!(tab.background, Some(Background::Agents { .. }))
+                .then(|| dot(diameter * 0.26).fill(tone));
             box_()
                 .key(format!("task-working/{}", tab.block.block_id))
-                .child(
-                    ring().border(2.0, tone.alpha(0.3)).child(
-                        ring()
-                            .border_sides([2.0, 0.0, 0.0, 0.0], tone)
-                            .sequence(rune::Sequence::new(TURN).repeating())
-                            // Subagents at work, not the agent itself: the turning ring
-                            // round a dot, as a task watching something has a still one.
-                            .center()
-                            .children(
-                                matches!(tab.background, Some(Background::Agents { .. }))
-                                    .then(|| dot(diameter * 0.26).fill(tone)),
-                            ),
-                    ),
-                )
+                .child(crate::ui::controls::activity_ring(diameter, tone, watching))
         }
         // A diamond painted as a polygon: turning a square 45° needs a GPU layer, which
         // the headless renderer the proofs draw with can't paint.
@@ -559,6 +539,23 @@ fn state_color(tab: &Tab<'_>, current: bool, fallback: theme::Role) -> Color {
     }
 }
 
+pub(super) fn server_badge(name: &str, compact: bool) -> El {
+    text(name)
+        .font(font(pt(if compact { 9. } else { 9.5 }), 500.))
+        .color(color(theme::MUTED))
+        .min_w(0.)
+        .max_w(if compact { 54. } else { 64. })
+        .truncate()
+        .help(name)
+}
+
+pub(super) fn with_server(title: &str, server: Option<&str>) -> String {
+    match server {
+        Some(name) => format!("{title} · {name}"),
+        None => title.to_owned(),
+    }
+}
+
 pub(super) fn compact(
     s: &State,
     tab: &Tab<'_>,
@@ -569,6 +566,8 @@ pub(super) fn compact(
     let target = tab.id();
     let current = tab.is_current(s);
     let title = description(tab, signal(tab).as_deref(), pull_ref(&tab.pulls).as_ref());
+    let server = crate::servers::label(s, &target);
+    let title = with_server(&title, server);
     let cue = question_cue(&target, tab, pt(9.5));
     let request = tab
         .questions
@@ -644,6 +643,9 @@ pub(super) fn compact(
                     .font(font(pt(9.0), 500.0).mono())
                     .color(color(theme::secondary_text(current)))
                 }))
+                .children(server.map(|name| {
+                    server_badge(name, true).key(format!("task-server/{}", tab.block.block_id))
+                }))
                 .children(request)
                 .children(tab.review_pr.filter(|_| show_review_label).map(|key| {
                     text("Review")
@@ -693,6 +695,10 @@ pub(super) fn view(
     .w(MARK_WIDTH);
     let pull = pull_ref(&tab.pulls);
     let detail = description(tab, signal.as_deref(), pull.as_ref());
+    let server = crate::servers::label(s, &target);
+    let badge = || server.map(|name| {
+        server_badge(name, sidebar_width < 220.).key(format!("task-server/{target_id}"))
+    });
     let title = text(row_title)
         .key(format!("task-title/{target_id}"))
         .w_full()
@@ -711,6 +717,7 @@ pub(super) fn view(
         .gap(5.0)
         .items_center()
         .child(title.w(0.0).grow(1.0))
+        .children((tab.group.is_none() || !second_line(tab)).then(badge).flatten())
         .children(shortcut.filter(|_| tab.group.is_none()).map(number));
     let mut indicator = Some(indicator);
     if tab.group.is_some() {
@@ -882,18 +889,17 @@ pub(super) fn view(
                     .w_full()
                     .min_w(0.0)
                     .pl(NUMBER_WIDTH + MARK_WIDTH + 10.0)
+                    .items_center()
+                    .gap(4.)
                     .child(status)
+                    .children(badge())
             }));
     }
     let mut card = row()
         .key(format!("block/{}", target.block))
         .role("button")
-        .label(row_title)
-        .help(if tab.group.is_none() {
-            row_title.to_owned()
-        } else {
-            detail
-        })
+        .label(with_server(row_title, server))
+        .help(with_server(if tab.group.is_none() { row_title } else { &detail }, server))
         .focusable(true)
         .focus_ring(1.0, 0.0, color(theme::LINK))
         .on_press_tx(crate::journal::press("sidebar-task", {

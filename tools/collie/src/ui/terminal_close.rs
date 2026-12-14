@@ -28,7 +28,7 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
         ),
         (true, None) => {
             let pane = command_ui::split::selected_in_group(s, &target);
-            let undoable = s.native_close_available();
+            let undoable = s.native_close_for(&target);
             let noun = if pane { "pane" } else { "terminal" };
             let title = if undoable {
                 format!("Close this {noun}?")
@@ -140,17 +140,10 @@ pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch:
     Some(
         form_overlay("terminal-close-overlay", bounds)
             .child(
-                col()
-                    .key("terminal-close-dialog")
-                    .role("dialog")
-                    .label(title)
+                super::controls::dialog("terminal-close-dialog", title, theme::PANEL)
                     .modal_tx(true, State::cancel_terminal_close)
                     .w((width - 24.0).clamp(0.0, 495.0))
                     .max_h((height - 24.0).clamp(0.0, 408.0))
-                    .min_h(0.0)
-                    .radius(9.0)
-                    .border(1.0, color(theme::BORDER))
-                    .fill(color(theme::PANEL))
                     .child(body)
                     .child(divider())
                     .child(actions),

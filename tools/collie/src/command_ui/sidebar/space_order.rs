@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use collie::worker::{Command, Connection};
+use collie::{server_id::server_of, worker::Command};
 use rune::{El, Key, LiveRegion, PopupItem, PopupMenu, Tx};
 use tokio::sync::oneshot;
 
@@ -23,7 +23,7 @@ struct SpaceRow {
 impl SpaceRow {
     fn current(&self, s: &State) -> bool {
         self.epoch == s.snapshot.connection_epoch
-            && matches!(s.snapshot.connection, Connection::Online(_))
+            && crate::command_ui::tabs::actions::space_online(s, &self.session)
     }
 
     fn neighbors(&self, s: &State) -> (Option<String>, Option<String>) {
@@ -32,7 +32,10 @@ impl SpaceRow {
         let mut ids = catalog
             .spaces
             .iter()
-            .filter(|(space, tabs)| catalog.space_target(s, space, tabs).is_some())
+            .filter(|(space, tabs)| {
+                server_of(&space.session_id) == server_of(&self.session)
+                    && catalog.space_target(s, space, tabs).is_some()
+            })
             .map(|(space, _)| &space.session_id);
         while let Some(id) = ids.next() {
             if id == &self.session {

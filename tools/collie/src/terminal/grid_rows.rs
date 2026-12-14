@@ -5,13 +5,15 @@ use collie::terminal_screen::{FrameCursor, FrameRow, ScrollBuffer, TerminalFrame
 use ghostty_vt::render::CursorVisualStyle;
 use rune::{Color, GridRow, Span, TextStyle};
 
-use super::{color, style, terminal_color};
+use super::{color, palette, style};
+use crate::theme;
 
 #[derive(Default)]
 pub(super) struct RowCache(RefCell<CachedRows>);
 
 #[derive(Default)]
 struct CachedRows {
+    theme: theme::Theme,
     size: u8,
     top: usize,
     rows: Vec<ShapedRow>,
@@ -36,11 +38,21 @@ impl ShapedRow {
     }
 }
 
+impl CachedRows {
+    fn prepare(&mut self, size: u8) {
+        let theme = theme::active();
+        if self.size != size || self.theme != theme {
+            *self = Self { size, theme, ..Self::default() };
+        }
+    }
+}
+
 impl RowCache {
     pub(super) fn scroll_buffer(
         &self, buffer: &ScrollBuffer, size: u8,
     ) -> (Vec<Rc<GridRow>>, Vec<Rc<GridRow>>) {
         let mut cached = self.0.borrow_mut();
+        cached.prepare(size);
         let prior = std::mem::take(&mut cached.scroll_buffer);
         let mut shape_rows = |source: &[Arc<FrameRow>]| {
             source.iter().map(|row| {
@@ -63,11 +75,7 @@ impl RowCache {
         size: u8,
     ) -> Vec<Rc<GridRow>> {
         let mut cached = self.0.borrow_mut();
-        if cached.size != size {
-            cached.rows.clear();
-            cached.scroll_buffer.clear();
-            cached.size = size;
-        }
+        cached.prepare(size);
         let top = frame.scrollback.map_or(0, |history| history.top);
         let prior_top = std::mem::replace(&mut cached.top, top);
         let distance = top.abs_diff(prior_top);
@@ -143,18 +151,18 @@ fn shape(
     found: Option<&RangeInclusive<u16>>,
     style: TextStyle,
 ) -> GridRow {
-    let selection_bg = color("#3b5879");
-    let selection_fg = color("#f4f7fc");
-    let match_bg = color("#eabd83");
-    let match_fg = color("#242132");
+    let palette = palette::Palette::active();
+    let selection_bg = color(theme::TERMINAL_SELECTION);
+    let selection_fg = color(theme::TEXT);
+    let match_bg = color(theme::WORKING);
+    let match_fg = color(theme::PANEL);
     let mut line = String::new();
     let mut ink_runs: Vec<(usize, usize, Ink)> = Vec::new();
     let mut fills: Vec<(u16, u16, Color)> = Vec::new();
     let mut special = Vec::new();
     for (x, cell) in row.cells.iter().enumerate() {
         let x = x as u16;
-        let mut foreground = terminal_color(cell.foreground);
-        let mut background = terminal_color(cell.background);
+        let (mut foreground, mut background) = palette.cell(cell);
         if row
             .selected
             .as_ref()
@@ -169,7 +177,10 @@ fn shape(
             cursor.filter(|cursor| (cursor.x..cursor.x + cursor.width).contains(&x))
         {
             foreground = background;
-            background = terminal_color(cursor.color);
+            background = palette::cursor(cursor);
+            if cursor.themed {
+                background = crate::ui::readable_ink(background, foreground, 4.5);
+            }
         }
         if let Some((_, end, color)) = fills.last_mut()
             && *color == background
@@ -229,6 +240,35 @@ mod tests {
         backend::Target,
         terminal_screen::{Scrollback, TerminalScreen},
     };
+
+    #[test]
+    fn theme_change_repaints_an_idle_terminal() -> anyhow::Result<()> {
+        use crate::theme::{self, Theme};
+        let original = theme::active();
+        let target = Target { session: "s".into(), block: "b".into() };
+        let frame = TerminalScreen::from_vt(&target, 16, 3, b"Agent\x1b[31m error\x1b[0m")?;
+        let cache = RowCache::default();
+        theme::install(Theme::Moon);
+        let buffer = ScrollBuffer { before: frame.rows.clone(), after: Arc::from([]) };
+        let before = cache.rows(&frame, None, None, 14);
+        let (prior_history, _) = cache.scroll_buffer(&buffer, 14);
+        let moon = palette::Palette::active();
+        theme::install(Theme::Paper);
+        let (history, _) = cache.scroll_buffer(&buffer, 14);
+        let after = cache.rows(&frame, None, None, 14);
+        let paper = palette::Palette::active();
+        let cells = &frame.rows[0].cells;
+        let expected = (color(theme::TEXT), color(theme::PANEL));
+        let unchanged = cache.rows(&frame, None, None, 14);
+        theme::install(original);
+        assert_eq!(paper.cell(&cells[0]), expected);
+        assert_ne!(moon.cell(&cells[0]), paper.cell(&cells[0]));
+        assert_ne!(moon.cell(&cells[6]).0, paper.cell(&cells[6]).0);
+        assert!(!Rc::ptr_eq(&prior_history[0], &history[0]));
+        assert!(!Rc::ptr_eq(&before[0], &after[0]), "theme switch reused Moon ink on Paper");
+        assert!(Rc::ptr_eq(&after[0], &unchanged[0]));
+        Ok(())
+    }
 
     #[test]
     fn scrolling_reuses_shaped_rows_except_where_the_cursor_changed() -> anyhow::Result<()> {

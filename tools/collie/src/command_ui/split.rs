@@ -5,7 +5,7 @@ use collie::{
     terminal_screen::WheelBehavior,
     worker::{Command, Connection, MAX_PASSIVE_PANES, PassiveTerminal, ShellPlace},
 };
-use rune::{Color, El, Key, KeyEvent, Tx, WheelEvent, col, row, text};
+use rune::{El, Key, KeyEvent, Tx, WheelEvent, col, row, text};
 
 use super::{Catalog, Tab, tab_name};
 use crate::{
@@ -729,7 +729,7 @@ fn place_floating(s: &State, id: &str, bounds: [f32; 4], focused: bool, content:
                         } else {
                             theme::SELECTED
                         }))
-                        .shadow(4.0, 14.0, Color::BLACK.alpha(0.45))
+                        .shadow(4.0, 14.0, color(theme::SCRIM).alpha(0.45))
                         .child(content.clip_rounded(4.0))
                         .children(
                             layers::geometry::controls(s, id, bounds)

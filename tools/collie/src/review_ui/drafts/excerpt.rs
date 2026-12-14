@@ -84,9 +84,9 @@ impl Excerpt {
     pub(in crate::review_ui) fn context(&self, anchor: &Anchor) -> String {
         let source = match self {
             Self::Code { .. } => {
-                pull_url(&anchor.pr).unwrap_or_else(|| "Local Git patch".to_owned())
+                pull_url(collie::server_id::local(&anchor.pr)).unwrap_or_else(|| "Local Git patch".to_owned())
             }
-            Self::Report { id, .. } => ReportLink::for_document(id, Some(&anchor.path))
+            Self::Report { id, .. } => ReportLink::for_document(collie::server_id::local(id), Some(&anchor.path))
                 .map_or_else(|| "Task report".to_owned(), ReportLink::address),
         };
         format!("{source}\n{}\n\n{}", self.location(anchor), self.text())

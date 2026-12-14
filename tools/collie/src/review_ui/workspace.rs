@@ -13,7 +13,7 @@ pub(super) fn view(
     local: bool,
     linked: bool,
     touch_controls: bool,
-    selection_in_header: bool,
+    header: diff::Header,
 ) -> El {
     let r = &s.review;
     let body = col().grow(1.0).min_h(0.0).min_w(0.0);
@@ -31,7 +31,7 @@ pub(super) fn view(
         Detail::Diff(diff) => patch_panes(
             s,
             body,
-            diff::view(s, diff, touch_controls, selection_in_header),
+            diff::view(s, diff, touch_controls, header),
             linked,
         ),
         Detail::Tuicr(target) => {
@@ -127,11 +127,11 @@ fn horizontal() -> El {
 fn overview_panes(s: &State, key: Option<&str>, local: bool, linked: bool) -> El {
     let r = &s.review;
     if local {
-        return empty(if r.pending {
-            "Reading the local patch…"
+        return if r.pending {
+            crate::ui::controls::Feedback::Loading.panel("Reading the local patch…")
         } else {
-            "Refresh to read local changes."
-        });
+            empty("Refresh to read local changes.")
+        };
     }
     let Some(key) = key else {
         return if r.show_agent {

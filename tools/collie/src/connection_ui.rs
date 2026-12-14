@@ -1,27 +1,58 @@
+mod form;
+mod manager;
+#[cfg(feature = "desktop")]
+pub(crate) mod proof;
+
 use collie::worker::{Command, Connection};
-use rune::{El, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, Tx, col, el, row, text};
 
 use crate::{
-    State, theme,
-    ui::{
-        chrome_button, color, divider, dot, font, form_overlay, label, primary_button, relative_age,
-        unix_time,
-    },
+    State, servers, theme,
+    ui::{color, dot, font, label, relative_age, unix_time},
 };
 
 #[derive(Default)]
 pub(super) struct View {
     pub open: bool,
     copied: bool,
+    from_settings: bool,
+    device: Option<DeviceActions>,
+    page: manager::Page,
+    form: Option<Box<form::Form>>,
+    error: Option<String>,
+}
+
+struct DeviceActions {
+    update: fn(&mut State, &mut Tx),
+    server: fn(&mut State, &mut Tx),
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn preview_device_actions(s: &mut State) {
+    assert!(s.demo && s.connection_details.open);
+    s.connection_details.device = Some(DeviceActions {
+        update: |_, _| panic!("Unexpected install request in layout check"),
+        server: |_, _| panic!("Unexpected profile edit in layout check"),
+    });
+}
+
+pub(crate) fn active_enabled(s: &State) -> bool {
+    if servers::multiple(s) {
+        servers::is_enabled(s, &servers::active(s))
+    } else {
+        servers::is_enabled(s, "")
+    }
 }
 
 pub(crate) fn reconnecting(s: &State) -> bool {
     !matches!(s.snapshot.connection, Connection::Online(_))
+        && active_enabled(s)
         && (s.snapshot.cached_sessions.is_some() || !s.snapshot.sessions.is_empty())
 }
 
 fn status(s: &State) -> (&'static str, &'static str) {
     match &s.snapshot.connection {
+        _ if !active_enabled(s) => ("Disconnected", "idle"),
         _ if reconnecting(s) => ("Reconnecting", "working"),
         Connection::Connecting => ("Connecting", "working"),
         Connection::Online(_) if s.demo => ("Demo", "idle"),
@@ -31,6 +62,7 @@ fn status(s: &State) -> (&'static str, &'static str) {
         Connection::Online(_) if s.snapshot.cached_sessions.is_some() => {
             ("Loading spaces", "working")
         }
+        Connection::Online(_) if servers::multiple(s) => ("Connected", "done"),
         Connection::Online(_) if !s.hq_expected() => ("Terminal only", "done"),
         Connection::Online(_) if s.hq_error.is_some() => ("HQ recovering", "working"),
         Connection::Online(_)
@@ -46,31 +78,97 @@ fn status(s: &State) -> (&'static str, &'static str) {
     }
 }
 
-fn open(s: &mut State, tx: &mut Tx) {
+pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     s.take_active_menu_trigger();
     s.connection_details = View {
         open: true,
-        copied: false,
+        page: manager::Page::List,
+        #[cfg(all(target_os = "android", feature = "android-client"))]
+        device: Some(DeviceActions {
+            update: check_updates,
+            // The Android editor replaces the whole workspace. Keep this page
+            // mounted in state so Back returns to the original server.
+            server: |s, _| crate::android_connection::edit(s),
+        }),
+        #[cfg(not(all(target_os = "android", feature = "android-client")))]
+        device: None,
+        ..View::default()
     };
     #[cfg(collie_webview)]
     crate::local_html::sync_cover(s);
     tx.focus("connection-close", tx.by_keys());
 }
 
-fn close(s: &mut State) {
+pub(crate) fn from_settings(s: &mut State, tx: &mut Tx, about: bool) {
+    crate::command_ui::shortcuts::toggle(s, tx);
+    open(s, tx);
+    s.connection_details.from_settings = true;
+    if about {
+        s.connection_details.page = manager::Page::About;
+    }
+}
+
+pub(crate) fn close(s: &mut State) {
     s.connection_details = View::default();
     #[cfg(collie_webview)]
     crate::local_html::sync_cover(s);
 }
 
+// Show the server and its status together wherever the text label will not fit.
+fn server_icon(tone: &str) -> El {
+    let ink = color(theme::MUTED);
+    let rack = |top| {
+        el().pin(Some(0.), Some(top), None, None)
+            .size(16., 7.)
+            .radius(2.)
+            .border(1.25, ink)
+            .child(
+                el().pin(Some(3.), Some(2.5), None, None)
+                    .size(2., 2.)
+                    .radius(1.)
+                    .fill(ink),
+            )
+    };
+    el().key("connection-glyph")
+        .size(18., 18.)
+        .a11y_hidden()
+        .child(rack(1.))
+        .child(rack(9.))
+        .child(
+            el().pin(None, None, Some(0.), Some(0.))
+                .size(9., 9.)
+                .radius(4.5)
+                .fill(color(theme::CHROME))
+                .center()
+                .child(dot(tone)),
+        )
+}
+
 pub(super) fn status_button(s: &State, compact: bool, icon_only: bool) -> El {
-    let (state, tone) = status(s);
-    let help =
-        hq_read_detail(s).map_or_else(|| state.to_owned(), |detail| format!("{state} · {detail}"));
+    let counts = servers::counts(s);
+    let (state, tone, help) = if let Some((online, total)) = counts {
+        let tone = if online == total {
+            "done"
+        } else if online == 0 {
+            "error"
+        } else {
+            "working"
+        };
+        (
+            format!("{online}/{total} online"),
+            tone,
+            format!("{online} of {total} servers online. Open Servers"),
+        )
+    } else {
+        let (state, tone) = status(s);
+        let help = hq_read_detail(s, &servers::active(s))
+            .map_or_else(|| state.to_owned(), |detail| format!("{state} · {detail}"));
+        (state.to_owned(), tone, help)
+    };
     let button = row()
         .key("connection-details")
         .role("button")
-        .label(format!("{state}. Open Rex and HQ connection details"))
+        .label(format!("{state}. Open Servers"))
         .help(help)
         .focusable(true)
         .h(32.0)
@@ -89,7 +187,20 @@ pub(super) fn status_button(s: &State, compact: bool, icon_only: bool) -> El {
         .on_press_tx(crate::journal::press("connection-details", open))
         .press_on_return()
         .focus_ring(1.0, -1.0, color(theme::LINK))
-        .child(dot(tone));
+        .child(if icon_only {
+            if let Some((online, total)) = counts.filter(|(_, total)| *total < 10) {
+                col().items_center().gap(1.).child(server_icon(tone)).child(
+                    text(format!("{online}/{total}"))
+                        .key("connection-status-text")
+                        .font(font(10., 550.))
+                        .color(color(theme::MUTED)),
+                )
+            } else {
+                server_icon(tone)
+            }
+        } else {
+            dot(tone)
+        });
     if icon_only {
         button.justify_center()
     } else {
@@ -102,8 +213,17 @@ pub(super) fn status_button(s: &State, compact: bool, icon_only: bool) -> El {
     }
 }
 
-pub(super) fn reconnect(s: &mut State, _: &mut Tx) {
+pub(super) fn reconnect(s: &mut State, tx: &mut Tx) {
     s.terminal_resize = None;
+    if servers::multiple(s) {
+        let id = servers::active(s);
+        if let Err(err) = servers::reconnect(s, &id) {
+            manager::error(s, err, tx);
+        } else {
+            s.connection_details.error = None;
+        }
+        return;
+    }
     if let Some(tunnel) = &mut s.bundle_tunnel {
         tunnel.retry_now();
     }
@@ -112,24 +232,77 @@ pub(super) fn reconnect(s: &mut State, _: &mut Tx) {
     }
 }
 
-fn fields(s: &State) -> Vec<(&'static str, String)> {
+fn fields(s: &State, server_id: &str) -> Vec<(&'static str, String)> {
     let mut fields = vec![("Collie", crate::CLIENT_VERSION.into())];
-    if let Some(profile) = &s.profile {
+    let current = server_id == servers::active(s);
+    if servers::multiple(s) {
+        if let Some(name) = servers::name(s, server_id) {
+            fields.push(("Rex server", name.into()));
+        }
+        if let Some(primary) = servers::list(s).iter().find(|item| item.primary && item.hq) {
+            fields.push(("Today & Review", primary.name.clone()));
+        }
+    }
+    if server_id.is_empty()
+        && let Some(profile) = &s.profile
+    {
         fields.push(("Profile", profile.clone()));
     }
-    match &s.snapshot.connection {
-        Connection::Online(version) if !s.demo => fields.push(("Rex", version.clone())),
-        Connection::Offline(error) => {
-            fields.push(("Error", s.ssh_error.as_ref().unwrap_or(error).clone()))
+    let other = (!current)
+        .then(|| s.worker.as_ref()?.server_status(server_id))
+        .flatten();
+    let connection = if current {
+        Some(&s.snapshot.connection)
+    } else {
+        other.as_ref().map(|m| &m.connection)
+    };
+    if let Some(connection) = connection {
+        match connection {
+            Connection::Online(version) if !s.demo => fields.push(("Rex", version.clone())),
+            Connection::Offline(error) if servers::is_enabled(s, server_id) => {
+                let message = if server_id.is_empty() {
+                    s.ssh_error.as_ref().unwrap_or(error)
+                } else {
+                    error
+                };
+                fields.push(("Error", message.clone()))
+            }
+            _ => {}
         }
-        _ => {}
+        if let Some((reason, age, count)) = s.worker.as_ref().and_then(|w| w.last_drop(server_id)) {
+            let age = if age.as_secs() < 60 {
+                "just now".to_string()
+            } else {
+                format!("{} min ago", age.as_secs() / 60)
+            };
+            fields.push(("Last interruption", format!("{reason} · {age} · {count} total")));
+        }
+        let catalog = if current {
+            s.snapshot.catalog_error.as_ref()
+        } else {
+            other.as_ref().and_then(|m| m.catalog_error.as_ref())
+        };
+        if let Some(error) = catalog
+            && matches!(connection, Connection::Online(_))
+        {
+            fields.push(("Catalog", format!("Retrying session list · {error}")));
+        }
     }
-    if let Some(error) = &s.snapshot.catalog_error
-        && matches!(s.snapshot.connection, Connection::Online(_))
-    {
-        fields.push(("Catalog", format!("Retrying session list · {error}")));
-    }
-    if let Some(socket) = collie::legacy::var("COLLIE_SOCKET") {
+    if !server_id.is_empty() {
+        if let Ok(config) = servers::config(s, server_id) {
+            if config.host.is_empty() {
+                fields.push(("Rex socket", config.socket));
+            } else {
+                let host = if config.user.is_empty() {
+                    config.host
+                } else {
+                    format!("{}@{} · port {}", config.user, config.host, config.port)
+                };
+                fields.push(("SSH destination", host));
+                fields.push(("Host Rex socket", config.socket));
+            }
+        }
+    } else if let Some(socket) = collie::legacy::var("COLLIE_SOCKET") {
         fields.push(("Rex socket", socket));
     } else if let Some(bundle) = &s.bundle {
         if let Some((host, socket)) = bundle.ssh_destination() {
@@ -149,7 +322,26 @@ fn fields(s: &State) -> Vec<(&'static str, String)> {
         }
     }
     if !s.demo {
-        let hq = if let Some(error) = &s.hq_error {
+        let hq = if servers::multiple(s) {
+            match &s.hq_worker {
+                Some(worker) if worker.has_server(server_id) => {
+                    worker.error_for(server_id).unwrap_or_else(|| {
+                        if worker.last_read_for(server_id).is_some() {
+                            "Connected".into()
+                        } else {
+                            "Connecting".into()
+                        }
+                    })
+                }
+                _ if servers::list(s)
+                    .iter()
+                    .any(|item| item.id == server_id && item.hq) =>
+                {
+                    "Unavailable".into()
+                }
+                _ => "Terminal only".into(),
+            }
+        } else if let Some(error) = &s.hq_error {
             error.clone()
         } else if s.hq_worker.is_some() && s.attention_loaded {
             "Connected".into()
@@ -163,16 +355,23 @@ fn fields(s: &State) -> Vec<(&'static str, String)> {
             "Terminal only".into()
         };
         fields.push(("HQ", hq));
-        if let Some(read) = hq_read_detail(s) {
+        if let Some(read) = hq_read_detail(s, server_id) {
             fields.push(("Attention", read));
         }
-        if let Some(error) = &s.archive_error {
-            fields.push(("Archive", error.clone()));
+        let archive_error = if servers::multiple(s) {
+            s.hq_worker
+                .as_ref()
+                .and_then(|worker| worker.archive_error_for(server_id))
+        } else {
+            s.archive_error.clone()
+        };
+        if let Some(error) = archive_error {
+            fields.push(("Archive", error));
         }
     }
-    if let Some(target) = &s.snapshot.selected {
-        fields.push(("Session", target.session.clone()));
-        fields.push(("Terminal", target.block.clone()));
+    if current && let Some(target) = &s.snapshot.selected {
+        fields.push(("Session", collie::server_id::local(&target.session).into()));
+        fields.push(("Terminal", collie::server_id::local(&target.block).into()));
         if let Some(frame) = &s.snapshot.frame {
             let owner = if s.snapshot.terminal_owned_elsewhere {
                 "size managed by another client"
@@ -190,9 +389,18 @@ fn fields(s: &State) -> Vec<(&'static str, String)> {
     fields
 }
 
-fn hq_read_detail(s: &State) -> Option<String> {
-    let age = relative_age(s.last_attention_read()?, unix_time())?;
-    let status = if s.hq_error.is_some() {
+fn hq_read_detail(s: &State, server_id: &str) -> Option<String> {
+    let (read, stale) = if servers::multiple(s) {
+        let worker = s.hq_worker.as_ref()?;
+        (
+            worker.last_read_for(server_id)?,
+            worker.error_for(server_id).is_some(),
+        )
+    } else {
+        (s.last_attention_read()?, s.hq_error.is_some())
+    };
+    let age = relative_age(read, unix_time())?;
+    let status = if stale {
         "Cached attention"
     } else {
         "Last read"
@@ -201,8 +409,18 @@ fn hq_read_detail(s: &State) -> Option<String> {
 }
 
 fn copy(s: &mut State, tx: &mut Tx) {
-    let fields = fields(s);
-    let (state, _) = status(s);
+    let manager::Page::Details(id) = &s.connection_details.page else {
+        return;
+    };
+    let fields = fields(s, id);
+    let state = if *id == servers::active(s) {
+        status(s).0
+    } else {
+        servers::list(s)
+            .iter()
+            .find(|m| m.id == *id)
+            .map_or("Unavailable", |m| manager::status(m).0)
+    };
     let mut summary = vec![format!("Rex connection · {state}")];
     summary.extend(
         fields
@@ -214,148 +432,47 @@ fn copy(s: &mut State, tx: &mut Tx) {
     tx.announce("Connection details copied", rune::LiveRegion::Polite);
 }
 
-pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4]) -> Option<El> {
-    if !s.connection_details.open {
-        return None;
+#[cfg(all(target_os = "android", feature = "android-client"))]
+pub(crate) fn check_updates(s: &mut State, tx: &mut Tx) {
+    close(s);
+    if let Err(error) = crate::android_connection::check_for_updates(s) {
+        crate::command_ui::navigation::set_feedback(s, error.to_string(), tx);
     }
-    let (state, tone) = status(s);
-    let touch = cfg!(target_os = "android") || s.compact_layout;
-    let short = touch && height <= 240.0;
-    let label_width = if touch {
-        (width * 0.26).clamp(70.0, 115.0)
-    } else {
-        115.0
-    };
-    let action_min_height = if touch { 44.0 } else { 0.0 };
-    let mut facts = col().w_full().gap(11.0).padding(15.0);
-    for (name, value) in fields(s) {
-        facts = facts.child(
+}
+
+pub(super) fn dialog(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
+    s.connection_details
+        .open
+        .then(|| manager::dialog(s, bounds, touch || s.compact_layout))
+}
+
+fn diagnostics(s: &State, id: &str, width: f32) -> El {
+    let narrow = width < 310.;
+    let label_width = (width * 0.26).clamp(70., 115.);
+    let mut facts = col().w_full().gap(11.);
+    for (name, value) in fields(s, id) {
+        let key = label(name);
+        let value = text(value)
+            .font(font(12.0, 450.0))
+            .color(color(theme::TEXT))
+            .min_w(0.0)
+            .wrap_anywhere()
+            .selectable(true);
+        let field = if narrow {
+            col().gap(3.).child(key).child(value.w_full())
+        } else {
             row()
-                .w_full()
-                .gap(10.0)
+                .gap(10.)
                 .items_start()
-                .child(label(name).w(label_width).truncate())
-                .child(
-                    text(value)
-                        .font(font(12.0, 450.0))
-                        .color(color(theme::TEXT))
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .wrap()
-                        .selectable(true),
-                ),
-        );
+                .child(key.w(label_width).truncate())
+                .child(value.grow(1.))
+        };
+        let field = if name == "Error" {
+            field.padding(8.).radius(5.).fill(color(theme::ERROR_PANEL))
+        } else {
+            field
+        };
+        facts = facts.child(field.key(format!("connection-field/{name}")).w_full());
     }
-    #[cfg(all(target_os = "android", feature = "android-client"))]
-    let facts = facts.child(
-        chrome_button(
-            "connection-edit-server",
-            "Server settings",
-            false,
-            |s, _| {
-                crate::android_connection::edit(s);
-                close(s);
-            },
-        )
-        .h(44.0)
-        .press_on_return(),
-    )
-    .child(
-        chrome_button("connection-check-updates", "Check for updates", false, |s, tx| {
-            close(s);
-            if let Err(error) = crate::android_connection::check_for_updates(s) {
-                crate::command_ui::navigation::set_feedback(s, error.to_string(), tx);
-            }
-        })
-        .h(44.0)
-        .press_on_return(),
-    );
-    let actions = row()
-        .w_full()
-        .px(if touch { 8.0 } else { 12.0 })
-        .py(if short { 6.0 } else { 12.0 })
-        .gap(7.0)
-        .justify_between()
-        .child(
-            chrome_button(
-                "connection-copy",
-                if s.connection_details.copied {
-                    "Copied"
-                } else if touch && width < 310.0 {
-                    "Copy"
-                } else {
-                    "Copy details"
-                },
-                false,
-                copy,
-            )
-            .min_h(action_min_height)
-            .press_on_return()
-            .label(if s.connection_details.copied {
-                "Connection details copied"
-            } else {
-                "Copy details"
-            }),
-        )
-        .children((!touch).then(|| el().grow(1.0)))
-        .children((!s.demo).then(|| {
-            let reconnect = if matches!(s.snapshot.connection, Connection::Offline(_)) {
-                primary_button("connection-reconnect", "Reconnect", reconnect)
-            } else {
-                chrome_button("connection-reconnect", "Reconnect", false, reconnect)
-                    .press_on_return()
-            };
-            reconnect.min_h(action_min_height)
-        }))
-        .child(
-            chrome_button("connection-close", "Close", false, |s, _| close(s))
-                .min_h(action_min_height)
-                .press_on_return(),
-        );
-    Some(
-        form_overlay("connection-overlay", bounds)
-            .child(
-                col()
-                    .key("connection-dialog")
-                    .role("dialog")
-                    .label("Rex connection")
-                    .modal(true, close)
-                    .w((width - 24.0).clamp(0.0, 495.0))
-                    .max_h((height - 24.0).clamp(0.0, 500.0))
-                    .min_h(0.0)
-                    .radius(9.0)
-                    .border(1.0, color(theme::BORDER))
-                    .fill(color(theme::PANEL))
-                    .child(
-                        row()
-                            .w_full()
-                            .padding(if short { 10.0 } else { 15.0 })
-                            .gap(8.0)
-                            .items_center()
-                            .child(
-                                text("Rex connection")
-                                    .font(font(17.0, 650.0))
-                                    .color(color(theme::TEXT))
-                                    .truncate(),
-                            )
-                            .child(el().grow(1.0))
-                            .child(dot(tone))
-                            .child(label(state)),
-                    )
-                    .child(divider())
-                    .child(
-                        col()
-                            .w_full()
-                            .min_h(0.0)
-                            .max_h(333.0)
-                            .shrink()
-                            .scroll(ScrollSpec {
-                                stick_bottom: false,
-                            })
-                            .child(facts),
-                    )
-                    .child(divider())
-                    .child(actions),
-            ),
-    )
+    facts
 }

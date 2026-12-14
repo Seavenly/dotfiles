@@ -150,6 +150,12 @@ async fn authenticated(profile: &SshProfile, identity: &Identity) -> Result<SshC
     let config = Arc::new(client::Config {
         preferred: Preferred {
             key: Cow::Borrowed(&[Algorithm::Ed25519]),
+            // russh calls delayed zlib@openssh.com ZLIB_LEGACY. Do not
+            // negotiate classic zlib, which starts before authentication.
+            compression: Cow::Borrowed(&[
+                russh::compression::ZLIB_LEGACY,
+                russh::compression::NONE,
+            ]),
             ..Preferred::default()
         },
         keepalive_interval: Some(Duration::from_secs(10)),
@@ -412,15 +418,158 @@ mod tests {
             }
             reply.accept().await;
             tokio::spawn(async move {
-                let mut stream = channel.into_stream();
-                let mut message = [0; 4];
-                if stream.read_exact(&mut message).await.is_ok() {
-                    let _ = stream.write_all(&message).await;
-                    let _ = stream.shutdown().await;
-                }
+                let (mut reader, mut writer) = tokio::io::split(channel.into_stream());
+                let _ = tokio::io::copy(&mut reader, &mut writer).await;
             });
             Ok(())
         }
+    }
+
+    #[test]
+    fn shutting_down_a_worker_drops_live_ssh_channels_inside_tokio() -> Result<()> {
+        use std::{cell::Cell, rc::Rc};
+
+        // A task panic can be swallowed on cancellation. Record the actual
+        // context available to russh's channel close even if that happens.
+        struct CheckClose(Rc<Cell<Option<bool>>>);
+        impl Drop for CheckClose {
+            fn drop(&mut self) {
+                self.0
+                    .set(Some(tokio::runtime::Handle::try_current().is_ok()));
+            }
+        }
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let closed = Rc::new(Cell::new(None));
+        crate::worker::run_local(&runtime, async {
+            let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            let profile = SshProfile {
+                host: "127.0.0.1".into(),
+                port: listener.local_addr()?.port(),
+                user: "fixture".into(),
+                socket: "/unused.sock".into(),
+                fingerprint: key.public_key().fingerprint(HashAlg::Sha256).to_string(),
+            };
+            let config = Arc::new(server::Config {
+                keys: vec![key],
+                ..Default::default()
+            });
+            let mut server = HqServer {
+                authenticated: Arc::new(AtomicUsize::new(1)),
+                first: false,
+                forwarded: 0,
+            };
+            tokio::spawn(async move { server.run_on_socket(config, &listener).await });
+            let ssh = authenticated(&profile, &Identity::generate()?).await?;
+            let channel = ssh
+                .handle
+                .channel_open_direct_tcpip("127.0.0.1", 8765, "127.0.0.1", 1234)
+                .await?;
+            let stream = channel.into_stream();
+            let probe = CheckClose(closed.clone());
+            let (started, ready) = tokio::sync::oneshot::channel();
+            let reader = tokio::task::spawn_local(async move {
+                let _stream = stream;
+                let _probe = probe;
+                let _ = started.send(());
+                std::future::pending::<()>().await;
+            });
+            ready.await?;
+            // PreviewReader::drop aborts its task on Activity teardown. No
+            // extra poll is guaranteed between this call and worker exit.
+            reader.abort();
+            Ok::<_, anyhow::Error>(())
+        })?;
+        assert_eq!(closed.get(), Some(true));
+        Ok(())
+    }
+
+    // Count encrypted bytes on a real socket, not the length of pre-SSH JSON.
+    // The same message is also echoed with a peer that only supports "none".
+    async fn traffic(compression: russh::compression::Name) -> Result<usize> {
+        use tokio::net::{TcpListener, TcpStream};
+        let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)?;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let upstream = listener.local_addr()?;
+        let relay = TcpListener::bind("127.0.0.1:0").await?;
+        let profile = SshProfile {
+            host: "127.0.0.1".into(),
+            port: relay.local_addr()?.port(),
+            user: "fixture".into(),
+            socket: "/unused.sock".into(),
+            fingerprint: key.public_key().fingerprint(HashAlg::Sha256).to_string(),
+        };
+        let config = Arc::new(server::Config {
+            keys: vec![key],
+            preferred: Preferred {
+                compression: Cow::Owned(vec![compression, russh::compression::NONE]),
+                ..Preferred::default()
+            },
+            ..server::Config::default()
+        });
+        let mut server = HqServer {
+            authenticated: Arc::new(AtomicUsize::new(1)),
+            first: false,
+            forwarded: 0,
+        };
+        let service = tokio::spawn(async move { server.run_on_socket(config, &listener).await });
+        let bytes = Arc::new(AtomicUsize::new(0));
+        let counter = bytes.clone();
+        let proxy = tokio::spawn(async move {
+            let (mut peer, _) = relay.accept().await?;
+            let mut remote = TcpStream::connect(upstream).await?;
+            let (mut phone_rx, mut phone_tx) = peer.split();
+            let (mut host_rx, mut host_tx) = remote.split();
+            tokio::select! {
+                result = tokio::io::copy(&mut phone_rx, &mut host_tx) => result.map(|_| ()),
+                result = async {
+                    let mut buf = [0; 16384];
+                    loop {
+                        let n = host_rx.read(&mut buf).await?;
+                        if n == 0 { return Ok(()); }
+                        counter.fetch_add(n, Ordering::Relaxed);
+                        phone_tx.write_all(&buf[..n]).await?;
+                    }
+                } => result,
+            }
+        });
+        let forward = HqForward::start(profile, Identity::generate()?, 8765)?;
+        let mut stream = TcpStream::connect(forward.origin.trim_start_matches("http://")).await?;
+        let records = (0..100)
+            .map(|n| format!(r#"{{"id":{n},"state":"running","name":"Terminal {n}","status":"waiting for input"}}"#))
+            .collect::<Vec<_>>().join(",");
+        let mut echo = vec![0; records.len() + 4];
+        for i in 0..=10 {
+            let message = format!("[{},{}]", i % 2, records);
+            stream.write_all(message.as_bytes()).await?;
+            stream.read_exact(&mut echo).await?;
+            assert_eq!(echo, message.as_bytes());
+            if i == 0 {
+                bytes.store(0, Ordering::Relaxed);
+            }
+        }
+        let received = bytes.load(Ordering::Relaxed);
+        proxy.abort();
+        service.abort();
+        Ok(received)
+    }
+
+    #[tokio::test]
+    async fn repeated_feed_uses_less_mobile_data_and_round_trips() -> Result<()> {
+        let (plain, compressed) = tokio::time::timeout(Duration::from_secs(10), async {
+            let plain = traffic(russh::compression::NONE).await?;
+            let compressed = traffic(russh::compression::ZLIB_LEGACY).await?;
+            Ok::<_, anyhow::Error>((plain, compressed))
+        })
+        .await??;
+        println!(
+            "Encrypted downstream bytes, 10 synthetic snapshots: {plain} plain, {compressed} delayed zlib"
+        );
+        assert!(compressed < plain / 2);
+        Ok(())
     }
 
     #[tokio::test]

@@ -18,6 +18,7 @@ mod proof;
 mod report_keyboard;
 mod reports;
 mod review_ui;
+mod servers;
 mod system_back;
 mod task_cleanup_ui;
 mod terminal;
@@ -71,6 +72,7 @@ pub struct State {
     focused_input: Option<(u64, u64)>,
     hq_worker: Option<hq::Worker>,
     bundle: Option<bundle::Bundle>,
+    servers: servers::Manager,
     bundle_tunnel: Option<bundle::Tunnel>,
     ssh_error: Option<String>,
     connection_details: connection_ui::View,
@@ -118,6 +120,7 @@ pub struct State {
     show_notifications: bool,
     show_dismissed: bool,
     notification_needs_you: bool,
+    notification_search: Option<rune::TextEdit>,
     notification_return_focus: Option<String>,
     notification_activation: Option<(String, Instant)>,
     relative_age_minute: Option<u64>,
@@ -148,6 +151,7 @@ pub struct State {
     clipboard_image: terminal::clipboard_image::Paste,
     file_upload: terminal::file_upload::Upload,
     compact_drawer: Option<ui::Drawer>,
+    drawer_drag: Option<(ui::Drawer, f32)>,
     compact_drafts: HashMap<Target, TextEdit>,
     compact_review_drafts: HashMap<Target, TextEdit>,
     compact_submissions: Vec<terminal::composer::Submission>,
@@ -156,6 +160,7 @@ pub struct State {
     foreground_fit: Option<(u64, u64)>,
     expanded_terminal_draft: Option<(bool, Target)>,
     draft_sheet_width: f32,
+    draft_drag: f32,
     compact_layout: bool,
     compact_review_pane: review_ui::CompactPane,
     compact_today_terminal: bool,
@@ -225,7 +230,9 @@ impl PendingTerminal {
 }
 
 struct LaunchDraft {
+    server: String,
     open: bool,
+    discard_focus: Option<String>,
     pending: bool,
     focus_origin: Option<command_ui::navigation::FocusOrigin>,
     submit_focus: Option<(String, bool)>,
@@ -289,7 +296,9 @@ impl PendingWait {
 impl Default for LaunchDraft {
     fn default() -> Self {
         Self {
+            server: String::new(),
             open: false,
+            discard_focus: None,
             pending: false,
             focus_origin: None,
             submit_focus: None,
@@ -400,7 +409,11 @@ impl State {
             || self.terminal_content_bounds.is_none()
             || !terminal::can_input(self)
             || !command_ui::showing_shell_workspace(self)
-            || !terminal::shared_grid_needs_fit(self)
+            || self.snapshot.interactive
+            || self.snapshot.frame.as_ref().is_none_or(|frame| {
+                Some(&frame.target) != self.snapshot.selected.as_ref()
+                    || (frame.columns, frame.height()) == self.terminal_size
+            })
         {
             return false;
         }
@@ -408,11 +421,27 @@ impl State {
         if self.foreground_fit == Some(visit) {
             return false;
         }
-        let Some(target) = self.snapshot.selected.clone() else { return false };
+        let Some(target) = self.snapshot.selected.clone() else {
+            return false;
+        };
         let (cols, rows) = self.terminal_size;
-        if self.send(Command::TakeTerminalSize {
-            target: target.clone(), cols, rows, selection: visit.1,
-        }) {
+        // A restored Android preview can be unowned after the Activity
+        // changes screens. Obtain a normal lease before following layout
+        // changes. Never take an intervening owner's lease on this path.
+        let resize = if self.snapshot.terminal_owned_elsewhere {
+            if !terminal::shared_grid_needs_fit(self) {
+                return false;
+            }
+            Command::TakeTerminalSize {
+                target: target.clone(),
+                cols,
+                rows,
+                selection: visit.1,
+            }
+        } else {
+            Command::RequestTerminalSize(target.clone(), cols, rows, visit.0)
+        };
+        if self.send(resize) {
             self.foreground_fit = Some(visit);
             self.terminal_resize = Some(TerminalResize::Queued(target, cols, rows));
         } else {
@@ -449,7 +478,15 @@ impl State {
         match self
             .worker
             .as_ref()
-            .map(|w| w.send_for(self.snapshot.connection_epoch, command))
+            .map(|w| {
+                // A navigation action can restore the previous server and select a
+                // terminal in the same event. Only Select carries its own destination.
+                if matches!(&command, Command::Select(..)) {
+                    w.send(command)
+                } else {
+                    w.send_for(self.snapshot.connection_epoch, command)
+                }
+            })
         {
             Some(Ok(())) => {
                 if terminal_input {
@@ -661,9 +698,10 @@ impl State {
             selection: self.selection_request,
             today: self.today.open,
         });
-        if self.attention.exact_terminal_close {
+        if self.hq_worker.as_ref().map_or(self.attention.exact_terminal_close,
+            |h| h.exact_terminal_close_for(server_id::server_of(&target.session))) {
             if let Some(worker) = &self.hq_worker {
-                let native_undo = owner.is_none() && self.native_close_available();
+                let native_undo = owner.is_none() && self.native_close_for(target);
                 match worker.close_terminal(target, owner, native_undo) {
                     Ok(reply) => {
                         self.notice.clear();
@@ -685,7 +723,7 @@ impl State {
                 return;
             }
         }
-        let action = if owner.is_none() && self.native_close_available() {
+        let action = if owner.is_none() && self.native_close_for(target) {
             Command::CloseWithUndo(target.clone())
         } else {
             Command::Close(target.clone())
@@ -695,12 +733,21 @@ impl State {
         }
     }
 
-    fn native_close_available(&self) -> bool {
-        self.snapshot.native_window_ops
-            && (!self.hq_expected()
-                || (self.hq_worker.is_some()
-                    && self.attention.exact_terminal_close
-                    && self.attention.terminal_close_preflight))
+    fn native_close_for(&self, target: &Target) -> bool {
+        let id = server_id::server_of(&target.session);
+        let capable = if servers::multiple(self) {
+            self.worker.as_ref().is_some_and(|w| w.server_statuses().iter().any(|m|
+                m.id == id && m.native_window_ops && matches!(m.connection, Connection::Online(_))))
+        } else {
+            self.snapshot.native_window_ops
+        };
+        let expected = if servers::multiple(self) {
+            servers::list(self).iter().any(|m| m.id == id && m.hq)
+        } else {
+            self.hq_expected()
+        };
+        capable && (!expected || self.hq_worker.as_ref().is_some_and(|h|
+            h.exact_terminal_close_for(id) && h.terminal_close_preflight_for(id)))
     }
 
     fn finish_terminal_close(
@@ -766,11 +813,15 @@ impl State {
         follow: bool,
         action: impl FnOnce(oneshot::Sender<Result<Target, String>>) -> Command,
     ) {
-        if !self.snapshot.native_window_ops || self.native_terminal_open.is_some() {
+        if self.native_terminal_open.is_some() {
             return;
         }
         let (reply, response) = oneshot::channel();
-        if self.send(action(reply)) {
+        let command = action(reply);
+        if !self.snapshot.native_window_ops && !matches!(command, Command::TransferWindow { .. }) {
+            return;
+        }
+        if self.send(command) {
             self.native_terminal_open = Some(PendingNativeOpen {
                 response,
                 epoch: self.snapshot.connection_epoch,
@@ -851,7 +902,7 @@ impl State {
     fn exact_shell_directory(&self, cwd: Option<String>) -> ShellDirectory {
         ShellDirectory::Exact {
             cwd,
-            check: self.hq_worker.as_ref().map(hq::Worker::folder_check),
+            check: self.hq_worker.as_ref().and_then(|hq| hq.folder_check_for(&servers::active(self))),
         }
     }
 
@@ -980,6 +1031,7 @@ impl State {
 
     fn open_terminal(&mut self, target: &Target, tx: &mut Tx) {
         self.expanded_terminal_draft = None;
+        self.draft_drag = 0.0;
         ui::Drawer::dismiss(self);
         if command_ui::split::layers::restore_terminal(self, target, tx) {
             return;
@@ -1019,6 +1071,7 @@ impl State {
 
     fn show_command(&mut self, tx: &mut Tx) {
         self.expanded_terminal_draft = None;
+        self.draft_drag = 0.0;
         self.take_active_menu_trigger();
         self.epic.open = false;
         if self.review.open {
@@ -1090,6 +1143,8 @@ impl State {
             .and_then(|target| self.working_directory(target))
             .unwrap_or("");
         self.launch = LaunchDraft {
+            server: target.map(|t| server_id::server_of(&t.session).to_owned())
+                .unwrap_or_else(|| servers::active(self)),
             open: true,
             provider: self.command.launch_provider(),
             shell,
@@ -1165,7 +1220,7 @@ impl State {
                     == Some(cwd.as_str()))
             .then(|| "Notes".into())
         });
-        match worker.launch(hq::Launch {
+        match worker.launch_on(&self.launch.server, hq::Launch {
             provider: self.launch.provider,
             session,
             split_anchor,
@@ -1194,6 +1249,10 @@ impl State {
     }
 
     fn submit_shell_launch(&mut self, split_anchor: Option<Target>, tx: &mut Tx) {
+        if self.launch.server != servers::active(self) {
+            self.launch.show_error("Select the destination server before opening a terminal.", tx);
+            return;
+        }
         let cwd = self.launch.cwd.text.trim();
         if !cwd.is_empty() && (!cwd.starts_with('/') || cwd.contains('\0')) {
             self.launch
@@ -1428,8 +1487,9 @@ impl State {
     }
 
     fn archive_loading(&self) -> bool {
-        self.attention.archive_version.is_some()
-            && self.archive_loaded != self.attention.archive_version
+        (self.attention.archive_version.is_some()
+            && self.archive_loaded != self.attention.archive_version)
+            || (servers::multiple(self) && self.hq_worker.as_ref().is_some_and(hq::Worker::archive_loading))
     }
 
     fn update_attention(&mut self, mut attention: hq::Attention, tx: &mut Tx) {
@@ -1503,6 +1563,7 @@ impl State {
         }
         self.attention_loaded = true;
         self.attention = attention;
+        command_ui::inspector::refreshed(self);
         review_ui::sync_question_focus(self, tx);
     }
 
@@ -1532,6 +1593,7 @@ impl State {
 
     fn set_notification_center_open(&mut self, open: bool) {
         self.show_notifications = open;
+        self.notification_search = None;
         #[cfg(collie_webview)]
         local_html::sync_cover(self);
     }
@@ -1586,6 +1648,7 @@ fn init() -> State {
         focused_input: None,
         hq_worker: None,
         bundle,
+        servers: Default::default(),
         bundle_tunnel: None,
         ssh_error: None,
         connection_details: connection_ui::View::default(),
@@ -1629,6 +1692,7 @@ fn init() -> State {
         show_notifications: false,
         show_dismissed: false,
         notification_needs_you: false,
+        notification_search: None,
         notification_return_focus: None,
         notification_activation: None,
         relative_age_minute: None,
@@ -1661,6 +1725,7 @@ fn init() -> State {
         clipboard_image: terminal::clipboard_image::Paste::default(),
         file_upload: Default::default(),
         compact_drawer: None,
+        drawer_drag: None,
         compact_drafts: HashMap::new(),
         compact_review_drafts: HashMap::new(),
         compact_submissions: Vec::new(),
@@ -1669,6 +1734,7 @@ fn init() -> State {
         foreground_fit: None,
         expanded_terminal_draft: None,
         draft_sheet_width: 0.0,
+        draft_drag: 0.0,
         compact_layout: false,
         compact_review_pane: review_ui::CompactPane::Queue,
         compact_today_terminal: false,
@@ -1717,7 +1783,7 @@ fn setup(s: &mut State, waker: Waker) {
         return;
     }
     #[cfg(not(all(target_os = "android", feature = "android-client")))]
-    setup_desktop_connection(s, waker);
+    servers::setup_desktop(s, waker);
 }
 
 #[cfg(not(all(target_os = "android", feature = "android-client")))]
@@ -1758,25 +1824,29 @@ fn setup_desktop_connection(s: &mut State, waker: Waker) {
 }
 
 fn start_rex(s: &mut State, socket: String, wake: Waker) {
-    s.snapshot.connection = Connection::Connecting;
-    s.worker = Some(Worker::start_for(
-        socket,
-        s.command.last_target(),
-        move || wake(),
-    ));
+    if s.worker.as_ref().is_none_or(|w| w.active_server().is_empty()) {
+        s.snapshot.connection = Connection::Connecting;
+    }
+    if let Some(worker) = &s.worker {
+        if let Err(error) = worker.add_unix("", socket, None) {
+            s.ssh_error = Some(error.to_string());
+        }
+    } else {
+        s.worker = Some(Worker::start_for(socket, s.command.last_target(), move || wake()));
+    }
 }
 
 fn setup_hq(s: &mut State, result: anyhow::Result<Option<hq::Worker>>, waker: Waker) {
     match result {
+        Ok(worker) => servers::home_hq(s, worker, waker),
+        Err(error) => s.hq_error = Some(error.to_string()),
+    }
+}
+
+fn install_hq(s: &mut State, result: anyhow::Result<Option<hq::Worker>>, waker: Waker) {
+    match result {
         Ok(worker) => {
-            let clock_waker = waker.clone();
-            s.wait_clock.set_reader(
-                worker
-                    .as_ref()
-                    .and_then(|hq| hq.wait_clock(move || clock_waker()).ok()),
-            );
-            if let Some(hq) = &worker {
-                s.command.start_hq_readers(hq, waker.clone());
+            if let Some(hq) = &worker && hq.has_server(hq.primary_server()) {
                 let review_waker = waker.clone();
                 match hq.review(move || review_waker()) {
                     Ok(review) => s.review.replace_reader(Some(review)),
@@ -1798,6 +1868,7 @@ fn setup_hq(s: &mut State, result: anyhow::Result<Option<hq::Worker>>, waker: Wa
                 }
             }
             s.hq_worker = worker;
+            servers::sync_readers(s);
         }
         Err(error) => s.hq_error = Some(error.to_string()),
     }
@@ -1807,7 +1878,8 @@ fn poll_bundle_tunnel(s: &mut State, tx: &mut Tx) -> bool {
     let Some(tunnel) = &mut s.bundle_tunnel else {
         return false;
     };
-    let rex_online = matches!(s.snapshot.connection, Connection::Online(_));
+    let home = s.worker.as_ref().and_then(|w| w.server_statuses().into_iter().find(|m| m.id.is_empty()));
+    let rex_online = home.as_ref().is_some_and(|m| matches!(m.connection, Connection::Online(_)));
     let Some(update) = tunnel.poll(rex_online, tx) else {
         return false;
     };
@@ -1818,7 +1890,7 @@ fn poll_bundle_tunnel(s: &mut State, tx: &mut Tx) -> bool {
         bundle::Update::Ready(hq) => {
             if direct {
                 s.ssh_error = None;
-                if s.worker.is_none() {
+                if home.is_none() {
                     first_socket = tunnel
                         .socket()
                         .map(|socket| (socket.to_owned(), tunnel.wake.clone()));
@@ -1853,7 +1925,11 @@ fn poll_bundle_tunnel(s: &mut State, tx: &mut Tx) -> bool {
                 .as_ref()
                 .and_then(hq::Worker::last_read)
                 .or(s.last_hq_read);
-            s.hq_worker = None;
+            let wake = tunnel.wake.clone();
+            servers::home_hq(s, None, wake);
+            if servers::multiple(s) {
+                return true;
+            }
             if let Some(draft) = &mut s.link_draft {
                 draft.interrupted();
             }
@@ -1888,8 +1964,8 @@ fn poll_bundle_tunnel(s: &mut State, tx: &mut Tx) -> bool {
     }
     if let Some((socket, wake)) = first_socket {
         start_rex(s, socket, wake);
-    } else if reconnect {
-        s.send(Command::Reconnect);
+    } else if reconnect && let Some(w) = &s.worker {
+        let _ = w.reconnect_server("");
     }
     true
 }
@@ -1968,13 +2044,19 @@ fn apply_rex_snapshot(s: &mut State, mut snapshot: Snapshot, tx: &mut Tx) -> boo
                         .any(|block| block.block_id == target.block)
             })
         };
+        // An incomplete or disconnected catalog says nothing about deleted terminals.
+        let statuses = s.worker.as_ref().map(Worker::server_statuses);
         let mut removed = Vec::new();
         for (review, drafts) in [
             (false, &mut s.compact_drafts),
             (true, &mut s.compact_review_drafts),
         ] {
             drafts.retain(|target, draft| {
-                let keep = live(target);
+                let keep = live(target) || statuses.as_ref().is_some_and(|members| {
+                    !members.iter().any(|m| m.id == server_id::server_of(&target.session)
+                        && m.catalog_loaded && m.catalog_error.is_none()
+                        && matches!(m.connection, Connection::Online(_)))
+                });
                 if !keep && !draft.text.is_empty() {
                     removed.push((review, target.clone()));
                 }
@@ -2046,7 +2128,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     {
         changed |= android_connection::poll(s, tx);
     }
-    changed |= command_ui::navigation::poll_feedback(s);
+    changed |= command_ui::navigation::poll_feedback(s, std::time::Instant::now(), tx);
     let mut reorder = false;
     if let Some(update) = s.worker.as_ref().and_then(|w| w.next_update(s.revision)) {
         s.revision = update.revision;
@@ -2065,6 +2147,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
             changed = true;
         }
     }
+    if servers::multiple(s) { servers::sync_readers(s); }
     changed |= s.retry_terminal_selection(tx);
     if cfg!(target_os = "android") {
         changed |= s.fit_on_focus(tx);
@@ -2073,6 +2156,7 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
     changed |= terminal::search::poll(s);
     changed |= terminal::composer::poll(s, tx);
     changed |= poll_bundle_tunnel(s, tx);
+    changed |= servers::poll(s, tx);
     if let Some(update) = s.hq_worker.as_ref().and_then(hq::Worker::take_update) {
         match update {
             Ok(attention) => {
@@ -2084,17 +2168,16 @@ fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
         }
         changed = true;
     }
-    if let Some(update) = s.hq_worker.as_ref().and_then(hq::Worker::take_archive)
-        && s.attention.archive_version.as_deref() == Some(update.version.as_str())
+    if let Some(update) = s
+        .hq_worker
+        .as_ref()
+        .and_then(|worker| worker.take_archive_for(s.attention.archive_version.as_deref()))
     {
         match update.result {
             Ok(archive) => {
                 if s.archive_loaded.as_ref() != Some(&update.version) {
-                    s.archive = Arc::new(
-                        archive
-                            .without_live_agents(&s.attention.agents)
-                            .unwrap_or(archive),
-                    );
+                    s.archive = archive.without_live_agents(&s.attention.agents)
+                        .map(Arc::new).unwrap_or(archive);
                 }
                 s.archive_loaded = Some(update.version);
                 s.archive_error = None;

@@ -43,7 +43,11 @@ pub struct Window {
 
 impl Worker {
     pub fn read_usage(&self) -> Result<mpsc::Receiver<Result<Snapshot, String>>> {
-        let client = self.client.clone();
+        self.read_usage_for(&self.primary)
+    }
+
+    pub fn read_usage_for(&self, server: &str) -> Result<mpsc::Receiver<Result<Snapshot, String>>> {
+        let client = self.client_for(server)?;
         let (send, reply) = mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("collie-usage".into())

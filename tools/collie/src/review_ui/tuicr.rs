@@ -206,9 +206,11 @@ pub(super) fn pane(s: &State, target: &Target) -> El {
     let terminal = terminal_content(preview.tuicr.as_ref(), target, |frame| {
         terminal::tuicr(s, frame)
     });
-    let touch_controls = terminal::selection::touch_bar(s, Some(terminal::ReviewTerminal::Tuicr))
+    let touch = s.compact_layout || cfg!(target_os = "android");
+    let controls = terminal::search::bar(s, Some(terminal::ReviewTerminal::Tuicr), touch.then_some(48.0))
+        .or_else(|| terminal::selection::touch_bar(s, Some(terminal::ReviewTerminal::Tuicr)))
         .or_else(|| {
-            if !s.compact_layout && !cfg!(target_os = "android") {
+            if !touch {
                 return None;
             }
             let visit = terminal::tuicr_touch_visit(s, target)?;
@@ -229,7 +231,7 @@ pub(super) fn pane(s: &State, target: &Target) -> El {
         super::subhead("tuicr").color(color(theme::TEXT)),
         Some(theme::DONE),
         bar,
-        content.child(terminal).children(touch_controls),
+        content.child(terminal).children(controls),
         false,
         false,
     )

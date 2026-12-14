@@ -1,0 +1,27 @@
+plugins {
+    id 'com.android.application' version '8.10.1'
+    id 'org.jetbrains.kotlin.android' version '2.1.21'
+}
+
+android {
+    namespace 'dev.collie.prototype'
+    compileSdk 36
+    defaultConfig {
+        applicationId providers.gradleProperty('collieId').get()
+        minSdk 26
+        targetSdk 35
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+    buildTypes.release { debuggable false }
+    packaging.jniLibs.keepDebugSymbols += '**/libcollie.so'
+    lint { checkReleaseBuilds false }
+}
+
+dependencies {
+    implementation 'com.google.firebase:firebase-messaging:25.0.1'
+    implementation 'androidx.webkit:webkit:1.16.0'
+}

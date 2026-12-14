@@ -12,7 +12,8 @@ use crate::{
     command_ui::{Catalog, CommandView, Tab, navigation, pane_sizes},
     theme,
     ui::{
-        chrome_button, color, font, label, relative_age, terminal_for, unix_time, with_availability,
+        chrome_button, color, controls::target_size, font, label, relative_age, terminal_for,
+        unix_time, with_availability,
     },
 };
 
@@ -127,7 +128,7 @@ fn waits_before_catch_up(s: &State, positions: &[usize]) -> usize {
     }
 }
 
-fn scope(s: &mut State, tx: &mut Tx, this_task: bool) {
+pub(super) fn scope(s: &mut State, tx: &mut Tx, this_task: bool) {
     if s.command.preferences.attention_this_task != this_task {
         CommandView::change(s, move |prefs| prefs.attention_this_task = this_task);
         s.command.inspector.expanded_question = None;
@@ -175,6 +176,11 @@ pub(super) fn move_focus(
     tx: &mut Tx,
     current: Option<&str>,
 ) -> bool {
+    // System Back returns to the drawer launcher. A hardware Escape still
+    // cycles panes, even when an Activity card owns focus.
+    if crate::system_back::is_back(event) && s.compact_drawer == Some(crate::ui::Drawer::Details) {
+        return false;
+    }
     if event.mods != Default::default() {
         return false;
     }
@@ -214,7 +220,7 @@ pub(super) fn move_focus(
         rows.extend(
             standing::entries(s)
                 .into_iter()
-                .map(|(_, agent, _)| FocusRow::Update(&agent.id)),
+                .map(|(_, agent)| FocusRow::Update(&agent.id)),
         );
         if !parked.is_empty() {
             rows.push(FocusRow::Disclosure(PARKED_TOGGLE));
@@ -240,7 +246,7 @@ pub(super) fn move_focus(
         Some(row) => {
             let key = row.key();
             s.command.inspector.expanded_question = None;
-            focus_row(tx, &key);
+            focus_row(tx, &key, true);
         }
         None => {}
     }
@@ -249,15 +255,22 @@ pub(super) fn move_focus(
 
 pub(super) fn reveal(s: &mut State, tx: &mut Tx, id: &str) {
     s.command.inspector.expanded_question = Some(id.to_owned());
-    focus_row(tx, &card_key(id));
+    // Tapping a preview keeps it focused for a paired keyboard without
+    // opening the shortcut strip or forcing a keyboard ring.
+    let drawer = s.compact_drawer == Some(crate::ui::Drawer::Details);
+    let ring = tx.by_keys() || !(drawer || tx.touch_tap());
+    // The new focus lands after layout. Set its cues on this frame as well
+    // so the old item's footer cannot flash during the handoff.
+    s.command.inspector.activity_hint = if ring { HintFocus::Request } else { HintFocus::Hidden };
+    focus_row(tx, &card_key(id), ring);
 }
 
 pub(super) fn reveal_wait(tx: &mut Tx, id: &str) {
-    focus_row(tx, &wait_key(id));
+    focus_row(tx, &wait_key(id), true);
 }
 
-fn focus_row(tx: &mut Tx, key: &str) {
-    tx.focus_when_shown(key, true);
+fn focus_row(tx: &mut Tx, key: &str, ring: bool) {
+    tx.focus_when_shown(key, ring);
     tx.scroll_into_view_in(OUTER_SCROLL, key);
 }
 
@@ -297,11 +310,15 @@ fn open_wait(s: &mut State, tx: &mut Tx, id: &str) {
 }
 
 fn open(s: &mut State, tx: &mut Tx, id: &str) {
+    let drawer = s.compact_drawer == Some(crate::ui::Drawer::Details);
     open_request_terminal(s, tx, id);
-    reveal(s, tx, id);
+    // A successful drawer jump already moved focus into the receiving terminal.
+    if !drawer || s.compact_drawer == Some(crate::ui::Drawer::Details) {
+        reveal(s, tx, id);
+    }
 }
 
-fn request_agent<'a>(s: &'a State, question: &Question) -> Option<&'a Agent> {
+pub(super) fn request_agent<'a>(s: &'a State, question: &Question) -> Option<&'a Agent> {
     let owner = question.agent.as_deref()?;
     s.attention.agents.iter().find(|agent| {
         agent.id == owner && agent.archived_at.is_none() && agent.target == question.target
@@ -322,6 +339,12 @@ fn open_request_terminal(s: &mut State, tx: &mut Tx, id: &str) {
         .map(|question| question.target.clone());
     if let Some(target) = target {
         s.open_terminal(&target, tx);
+        // An explicit prompt or terminal action outranks a saved report bookmark.
+        #[cfg(collie_webview)]
+        if s.html.open() && s.snapshot.selected.as_ref() == Some(&target) {
+            s.hide_report();
+            tx.focus_when_shown("terminal", false);
+        }
     }
 }
 
@@ -359,12 +382,11 @@ fn copy_request(s: &mut State, tx: &mut Tx, id: &str) {
         return;
     };
     tx.copy(crate::ui::question_details::clipboard_text(question));
-    tx.announce("Request copied", rune::LiveRegion::Polite);
-    navigation::set_feedback(s, "Request copied".into(), tx);
+    navigation::set_confirmation(s, "Request copied", "Request copied", tx);
 }
 
 fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx, id: &str) -> bool {
-    if event.mods != Default::default() {
+    if event.mods != Default::default() || tx.focused() == Some("attention-response") {
         return false;
     }
     let key = card_key(id);
@@ -460,6 +482,7 @@ fn question_card(
     now: u64,
     expanded: bool,
     number: Option<usize>,
+    touch: bool,
 ) -> El {
     let target = &question.target;
     let origin = terminal_for(s, target);
@@ -471,8 +494,15 @@ fn question_card(
     };
     let id = &question.id;
     let current = s.snapshot.selected.as_ref() == Some(target);
-    let name = origin_name(s, target, origin);
     let owner = request_agent(s, question);
+    // A live terminal may now belong to a different conversation.
+    let unavailable = question.agent.is_some() && owner.is_none();
+    let name = match owner {
+        Some(agent) => agent.title.as_str(),
+        None if unavailable => "Agent unavailable",
+        None => origin_name(s, target, origin),
+    };
+    let number = number.filter(|_| !unavailable);
     let provider = owner.filter(|_| approval).map(Agent::provider_name);
     let grouped_body = expanded
         && question.details.as_ref().is_some_and(|details| {
@@ -483,8 +513,10 @@ fn question_card(
             .font(font(10.5, 500.0).mono())
             .color(color(theme::MUTED))
     });
-    let show_name =
-        (number.is_none() || expanded && approval) && !s.command.preferences.attention_this_task;
+    let drawer = s.compact_drawer == Some(crate::ui::Drawer::Details);
+    let show_header = expanded || !current || unavailable || drawer;
+    let show_name = unavailable
+        || (!s.command.preferences.attention_this_task && (show_header || number.is_none()));
     let name_label = || {
         label(name)
             .key(format!("question-origin/{id}"))
@@ -514,7 +546,10 @@ fn question_card(
         .font(font(12.0, 500.0))
         .color(color(theme::TEXT))
         .wrap();
-    let mut actions = row().gap(2.0).min_w(0.0).items_center();
+    let mut actions = row()
+        .gap(if touch { 6.0 } else { 2.0 })
+        .min_w(0.0)
+        .items_center();
     let mut has_actions = false;
     if expanded && origin.is_some() && (question.agent.is_none() || owner.is_some()) {
         let terminal_action = if current {
@@ -530,7 +565,13 @@ fn question_card(
         } else {
             terminal_action.to_owned()
         };
-        let title = if approval { "Open prompt" } else { "Terminal" };
+        let title = if approval {
+            "Open prompt"
+        } else if current {
+            "Terminal"
+        } else {
+            "Open terminal"
+        };
         let request = id.clone();
         has_actions = true;
         actions = actions.child(
@@ -540,7 +581,7 @@ fn question_card(
             .press_on_return()
             .label(&accessible)
             .help(accessible)
-            .h(20.0)
+            .h(target_size(touch, 20.0))
             .px(5.0),
         );
     }
@@ -555,10 +596,103 @@ fn question_card(
                 move |s, tx| s.review_question(&question_id, tx),
             )
             .press_on_return()
-            .h(20.0)
+            .h(target_size(touch, 20.0))
             .px(5.0),
             s.review.worker.is_some(),
         ));
+    }
+    if expanded && super::response::eligible(s, question) {
+        actions = actions.child(super::response::button(question, touch));
+    }
+    if expanded
+        && !approval
+        && let Some(agent) = owner
+        && origin.is_some()
+    {
+        #[cfg(collie_webview)]
+        if let Some(report) = crate::reports::published(s, target) {
+            let target = target.clone();
+            let report_id = report.id.clone();
+            let owner = agent.id.clone();
+            actions = actions.child(
+                chrome_button(
+                    &format!("question-report/{id}"),
+                    "Report",
+                    false,
+                    move |s, tx| {
+                        if crate::reports::report_agent(s, &target) == Some(&owner)
+                            && crate::reports::published(s, &target)
+                                .is_some_and(|report| report.id == report_id)
+                            && s.hq_worker.is_some()
+                        {
+                            s.show_task(&target, tx);
+                            crate::local_html::show_linked_report(s, &target, &report_id);
+                            crate::local_html::focus_returned_report(s, tx);
+                        }
+                    },
+                )
+                .press_on_return()
+                .h(target_size(touch, 20.0))
+                .px(5.0),
+            );
+        }
+        if question.review.is_none()
+            && let Some(link) = agent.review_pr.as_ref().or_else(|| {
+                let mut links = s
+                    .attention
+                    .review_links
+                    .iter()
+                    .filter(|link| link.agent == agent.id);
+                let key = &links.next()?.key;
+                links.all(|link| link.key == *key).then_some(key)
+            })
+        {
+            let target = target.clone();
+            let owner = agent.id.clone();
+            let pr = link.clone();
+            actions = actions.child(with_availability(
+                chrome_button(
+                    &format!("question-changes/{id}"),
+                    "Changes",
+                    false,
+                    move |s, tx| {
+                        if s.active_terminal_agent(&target).is_some_and(|agent| {
+                            agent.id == owner
+                                && (agent.review_pr.as_ref() == Some(&pr)
+                                    || s.attention
+                                        .review_links
+                                        .iter()
+                                        .any(|link| link.agent == owner && link.key == pr))
+                        }) && terminal_for(s, &target).is_some()
+                        {
+                            s.open_review_for(pr.clone(), target.clone(), tx);
+                        }
+                    },
+                )
+                .press_on_return()
+                .help(link)
+                .h(target_size(touch, 20.0))
+                .px(5.0),
+                s.review.worker.is_some(),
+            ));
+        }
+    }
+    if expanded && touch && !approval {
+        let request = id.clone();
+        actions = actions.child(
+            chrome_button(
+                &format!("question-copy/{id}"),
+                "Copy",
+                false,
+                move |s, tx| {
+                    copy_request(s, tx, &request);
+                },
+            )
+            .label("Copy question and choices")
+            .h(44.0)
+            .min_w(44.0)
+            .px(5.0),
+        );
     }
     if expanded {
         let dismiss = id.clone();
@@ -578,14 +712,18 @@ fn question_card(
             )
             .press_on_return()
             .label(dismiss_label)
-            .help(dismiss_label)
-            .h(20.0)
+            .help(if approval {
+                "Dismiss this alert only. The permission request stays in the terminal."
+            } else {
+                dismiss_label
+            })
+            .h(target_size(touch, 20.0))
             .px(5.0),
             s.hq_worker.is_some(),
         ));
     }
     let actions = has_actions.then(|| actions.key(format!("question-actions/{id}")));
-    let (row_actions, header_actions) = if expanded {
+    let (row_actions, header_actions) = if expanded || touch {
         (actions.map(|row| row.w_full().flex_wrap()), None)
     } else {
         let header_actions = actions.map(|actions| {
@@ -599,24 +737,42 @@ fn question_card(
         (None, header_actions)
     };
     let mut content = col().w_full().min_w(0.0).gap(4.0);
-    if expanded {
+    // In All, the sidebar number is a shortcut, not a substitute for the other task's name.
+    if show_header {
         content = content
             .child(
                 header
                     .child(
                         text(category)
                             .key(format!("question-category/{id}"))
-                            .font(font(11.0, 500.0))
-                            .color(color(theme::MUTED)),
+                            .font(font(11.0, 550.0))
+                            .color(color(if approval {
+                                theme::WORKING
+                            } else {
+                                theme::MUTED
+                            })),
                     )
                     .child(if show_name {
                         name_label().grow(1.0)
                     } else {
                         el().grow(1.0)
                     })
-                    .children(age),
+                    .children(age)
+                    .children((touch && !expanded).then(|| {
+                        text("▸")
+                            .key(format!("question-expand/{id}"))
+                            .font(font(13.0, 550.0))
+                            .color(color(theme::MUTED))
+                    }))
+                    .children(header_actions),
             )
-            .children((!grouped_body).then_some(body));
+            .children((!grouped_body).then(|| {
+                if expanded {
+                    body
+                } else {
+                    body.key(format!("question-preview/{id}")).max_lines(2)
+                }
+            }));
     } else {
         let age = age
             .filter(|_| !narrow_activity(s))
@@ -644,7 +800,10 @@ fn question_card(
     if let Some(details) = &question.details {
         content = content.child(crate::ui::question_details::view(details, id, expanded));
     }
-    let content = content.children(row_actions);
+    let mut content = content.children(row_actions);
+    if expanded && !touch {
+        content = content.children(super::response::editor(s, question));
+    }
     let local = id.clone();
     let keyboard = id.clone();
     let source = number.map_or_else(
@@ -652,17 +811,31 @@ fn question_card(
         |number| format!("agent {number}, {name}"),
     );
     card(content)
+        .items_center()
+        .min_h(target_size(touch, 0.0))
         .key(card_key(id))
         .role("button")
+        .expanded(expanded)
         .label(format!("{category} from {source}. {}", question.body))
-        .help("Up or Down to move. Return to show the task. Y to copy. X to resolve or dismiss.")
+        .help(if touch && !expanded {
+            "Preview this request and its actions without switching tasks"
+        } else {
+            "Up or Down to move. Return to show the task. Y to copy. X to resolve or dismiss."
+        })
         .focus_ring(1.0, CARD_RING, color(theme::LINK))
         .focusable(true)
         .hover_group()
         .hover_motion(Anim::INSTANT, Anim::INSTANT)
         .on_press_tx(crate::journal::press(
             "question-card",
-            move |s: &mut State, tx| open(s, tx, &local),
+            move |s: &mut State, tx| {
+                // Browsing requests by touch must not acknowledge another agent's reply.
+                if s.compact_drawer == Some(crate::ui::Drawer::Details) || tx.touch_tap() {
+                    reveal(s, tx, &local);
+                } else {
+                    open(s, tx, &local);
+                }
+            },
         ))
         .on_key(move |s, event, tx| key(s, event, tx, &keyboard))
 }
@@ -725,7 +898,7 @@ fn repeats_timed_wait(wait: &Wait, result: &str) -> bool {
             })
 }
 
-fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
+fn wait_card(s: &State, wait: &Wait, now: u64, touch: bool) -> El {
     let target = &wait.target;
     let origin = terminal_for(s, target);
     let owner = s
@@ -833,7 +1006,7 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
                     move |s, tx| s.open_review_for(key.clone(), origin.clone(), tx),
                 )
                 .press_on_return()
-                .h(25.0)
+                .h(target_size(touch, 25.0))
                 .px(6.0),
                 s.review.worker.is_some(),
             ));
@@ -868,7 +1041,7 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
                 },
             )
             .press_on_return()
-            .h(25.0)
+            .h(target_size(touch, 25.0))
             .px(6.0)
             .label(format!("Open {title}"))
             .help(help),
@@ -887,7 +1060,7 @@ fn wait_card(s: &State, wait: &Wait, now: u64) -> El {
                 s.return_from_wait(&id, &target, tx)
             })
             .press_on_return()
-            .h(25.0)
+            .h(target_size(touch, 25.0))
             .px(6.0),
             s.hq_worker.is_some(),
         ));
@@ -943,8 +1116,8 @@ pub(super) fn scope_buttons(s: &State, compact: bool, touch: bool) -> El {
                 .on_key(|s, event, tx| move_focus(s, event, tx, None))
                 .label(if current { "This task" } else { "All tasks" })
                 .checked(active)
-                .h(if touch { 44.0 } else { 24.0 })
-                .min_w(if touch { 44.0 } else { 0.0 })
+                .h(target_size(touch, 24.0))
+                .min_w(target_size(touch, 0.0))
                 .px(6.0)
                 .disabled(current && s.snapshot.selected.is_none()),
         );
@@ -952,7 +1125,7 @@ pub(super) fn scope_buttons(s: &State, compact: bool, touch: bool) -> El {
     buttons
 }
 
-pub(super) fn view(s: &State, catalog: &Catalog<'_>) -> El {
+pub(super) fn view(s: &State, catalog: &Catalog<'_>, touch: bool) -> El {
     let this_task = s.command.preferences.attention_this_task;
     let now = unix_time();
     let mut panel = col().key("attention-queue").gap(6.0).w_full().min_w(0.0);
@@ -976,7 +1149,11 @@ pub(super) fn view(s: &State, catalog: &Catalog<'_>) -> El {
     let updates = (!this_task)
         .then(|| standing::other_tasks(s, now, &questions, &numbers))
         .flatten();
-    let has_activity = active.is_some() || updates.is_some();
+    let team = super::team::active(s, catalog);
+    let has_activity = active.is_some() || updates.is_some() || team.is_some();
+    if !this_task {
+        panel = panel.children(super::away::view(s, touch));
+    }
     if this_task {
         panel = panel.children(active.take());
     }
@@ -995,12 +1172,15 @@ pub(super) fn view(s: &State, catalog: &Catalog<'_>) -> El {
         );
     }
     if !questions.is_empty() {
-        panel = panel.child(super::section_heading(
-            "Waiting on you",
-            questions.len(),
-            theme::BLOCKED,
-            "Oldest requests first",
-        ));
+        panel = panel.child(
+            super::section_heading(
+                "Waiting on you",
+                questions.len(),
+                theme::BLOCKED,
+                "Oldest requests first",
+            )
+            .key("attention-requests-heading"),
+        );
         let current = s.snapshot.selected.as_ref();
         let requested = s.command.inspector.expanded_question.as_deref();
         let expand_all_for_task = this_task
@@ -1034,6 +1214,7 @@ pub(super) fn view(s: &State, catalog: &Catalog<'_>) -> El {
                             now,
                             expand_all_for_task || expanded.as_deref() == Some(item.id.as_str()),
                             shortcuts.get(&item.target).copied(),
+                            touch,
                         )
                     },
                 )
@@ -1057,13 +1238,15 @@ pub(super) fn view(s: &State, catalog: &Catalog<'_>) -> El {
                 ready,
                 now,
                 true,
+                touch,
             )
         }))
+        .children(team)
         .children(updates)
-        .children(parked_waits(s, parked, now))
+        .children(parked_waits(s, parked, now, touch))
 }
 
-fn parked_waits(s: &State, positions: &[usize], now: u64) -> Option<El> {
+fn parked_waits(s: &State, positions: &[usize], now: u64, touch: bool) -> Option<El> {
     if positions.is_empty() {
         return None;
     }
@@ -1081,7 +1264,7 @@ fn parked_waits(s: &State, positions: &[usize], now: u64) -> Option<El> {
             s.command.inspector.expanded_question = None;
         },
     )
-    .h(23.0)
+    .h(target_size(touch, 23.0))
     .px(5.0)
     .label(format!("Parked waits ({count})"))
     .help("Upcoming deadlines, then waits without a deadline");
@@ -1118,11 +1301,20 @@ fn parked_waits(s: &State, positions: &[usize], now: u64) -> Option<El> {
         positions,
         now,
         open,
+        touch,
     ))
 }
 
-fn wait_section(key: &'static str, heading: El, positions: &[usize], now: u64, open: bool) -> El {
+fn wait_section(
+    key: &'static str,
+    heading: El,
+    positions: &[usize],
+    now: u64,
+    open: bool,
+    touch: bool,
+) -> El {
     col()
+        .key(format!("{key}-section"))
         .w_full()
         .gap(8.0)
         .child(heading)
@@ -1149,7 +1341,9 @@ fn wait_section(key: &'static str, heading: El, positions: &[usize], now: u64, o
                             wait_key(&wait.id).into()
                         }
                     },
-                    move |s: &State, row| wait_card(s, &s.attention.waits[positions[row]], now),
+                    move |s: &State, row| {
+                        wait_card(s, &s.attention.waits[positions[row]], now, touch)
+                    },
                 )
                 .virtual_overscan(1.0, 0.6)
         }))

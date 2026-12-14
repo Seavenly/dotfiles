@@ -12,11 +12,12 @@ use super::{
     CellSize, ReviewTerminal, Surface, TerminalVisit, input_target,
     routes::{ReviewVisit, RoutedTerminal, visible_target},
 };
-use crate::{State, command_ui::leader};
+use crate::{State, command_ui::{leader, navigation, terminal_tools}};
 
 pub(crate) struct CopyRequest {
     visit: RoutedTerminal,
     reply: oneshot::Receiver<ClipboardText>,
+    touch: bool,
 }
 
 pub(crate) struct TouchSelection(RoutedTerminal);
@@ -31,6 +32,45 @@ impl TouchSelection {
     }
 }
 
+// Keep both touch actions scoped to the terminal that opened the menu.
+// Screen copy is a drag-free alternative, including for screen readers.
+pub(crate) fn touch_actions(s: &State) -> Option<[El; 2]> {
+    if !s.compact_layout && !cfg!(target_os = "android") {
+        return None;
+    }
+    let visit = RoutedTerminal::Main(TerminalVisit::capture(s, input_target(s)?));
+    let screen = visit.clone();
+    Some([
+        crate::ui::menu_item("terminal-select-text", "Select text", false, move |s, tx| {
+            terminal_tools::reset(s);
+            begin_touch(s, visit.clone(), tx);
+        }).h(44.0),
+        crate::ui::menu_item("terminal-copy-screen", "Copy terminal screen", false, move |s, tx| {
+            terminal_tools::reset(s);
+            copy_screen(s, &screen, tx);
+        }).h(44.0).help("Copy the current terminal grid without scrollback"),
+    ])
+}
+
+// Confirmation badges can shorten to “Copied”. Keep errors explicit.
+fn copy_problem(s: &mut State, message: &str, tx: &mut Tx) {
+    tx.announce(message, rune::LiveRegion::Polite);
+    navigation::set_feedback(s, message.to_owned(), tx);
+}
+
+pub(super) fn copy_screen(s: &mut State, screen: &RoutedTerminal, tx: &mut Tx) {
+    let Some(frame) = screen.frame(s) else { return };
+    let text = frame.logical_contents();
+    let text = text.trim_end_matches('\n');
+    if text.is_empty() {
+        copy_problem(s, "The terminal screen is empty", tx);
+    } else {
+        tx.copy(text.to_owned());
+        navigation::set_confirmation(s, "Copied", "Terminal screen copied", tx);
+    }
+    tx.focus_when_shown(screen.focus(), tx.by_keys());
+}
+
 pub(super) fn begin_touch(s: &mut State, terminal: RoutedTerminal, tx: &mut Tx) {
     let touch = TouchSelection(terminal);
     if !touch.current(s) || touch.0.frame(s).is_none() {
@@ -39,6 +79,8 @@ pub(super) fn begin_touch(s: &mut State, terminal: RoutedTerminal, tx: &mut Tx) 
     cancel_touch(s, tx, false);
     leader::cancel(s);
     s.terminal_font_pinch = None;
+    s.touch_scroll.reset();
+    tx.announce("Drag to select terminal text", rune::LiveRegion::Polite);
     s.send(
         touch
             .0
@@ -132,10 +174,12 @@ pub(crate) fn touch_bar(s: &State, preview: Option<ReviewTerminal>) -> Option<El
     if touch.0.preview() != preview || !touch.current(s) {
         return None;
     }
-    let selected = touch
-        .0
-        .frame(s)
-        .is_some_and(|frame| frame.rows.iter().any(|row| row.selected.is_some()));
+    let rows = touch.0.frame(s)?.rows.iter().filter(|row| row.selected.is_some()).count();
+    let hint = match rows {
+        0 => "Drag to select text".to_owned(),
+        1 => "Text selected".to_owned(),
+        n => format!("{n} rows selected"),
+    };
     use crate::{theme, ui};
     Some(
         row()
@@ -151,7 +195,9 @@ pub(crate) fn touch_bar(s: &State, preview: Option<ReviewTerminal>) -> Option<El
             .items_center()
             .fill(ui::color(theme::CHROME))
             .child(
-                ui::label("Drag to select text")
+                ui::label(&hint)
+                    .key("terminal-selection-status")
+                    .role("status")
                     .grow(1.0)
                     .min_w(0.0)
                     .truncate(),
@@ -163,8 +209,9 @@ pub(crate) fn touch_bar(s: &State, preview: Option<ReviewTerminal>) -> Option<El
                 .h(44.0),
             )
             .child(
-                ui::chrome_button("terminal-touch-copy", "Copy", selected, copy_touch)
-                    .disabled(!selected)
+                ui::primary_button("terminal-touch-copy", "Copy", copy_touch)
+                    .label("Copy terminal selection")
+                    .disabled(rows == 0)
                     .h(44.0),
             ),
     )
@@ -416,6 +463,7 @@ fn copy(s: &mut State, visit: RoutedTerminal) -> bool {
     let (reply, response) = oneshot::channel();
     if s.send(visit.selection(SelectionAction::Copy(reply))) {
         s.terminal_copy = Some(CopyRequest {
+            touch: touch_active(s, &visit),
             visit,
             reply: response,
         });
@@ -444,8 +492,18 @@ pub(crate) fn poll_copy(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     }
     match copy.reply.try_recv() {
-        Ok(Ok(Some(text))) => tx.copy(text),
-        Ok(Ok(None)) | Err(TryRecvError::Closed) => return false,
+        Ok(Ok(Some(text))) => {
+            tx.copy(text);
+            if copy.touch {
+                navigation::set_confirmation(s, "Copied", "Terminal selection copied", tx);
+            }
+        }
+        Ok(Ok(None)) | Err(TryRecvError::Closed) => {
+            if !copy.touch {
+                return false;
+            }
+            copy_problem(s, "Could not copy the terminal selection", tx);
+        }
         Ok(Err(error)) => s.notice = format!("Couldn't copy terminal selection: {error}"),
         Err(TryRecvError::Empty) => {
             s.terminal_copy = Some(copy);

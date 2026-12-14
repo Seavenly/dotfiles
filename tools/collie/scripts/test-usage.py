@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the local HQ usage route and the folded Collie usage dialog."""
+"""Verify the local HQ usage route and shared Collie usage dialog."""
 
 import json
 import os
@@ -15,6 +15,8 @@ from urllib.request import Request, urlopen
 
 def prove(root, binary, output):
     reset = int(time.time()) + 4 * 3600
+    expired = reset - 5 * 3600
+    weekly = reset + 6 * 86400 + 9 * 3600
     codex = root / "codex"
     codex.write_text(f"""#!{sys.executable}
 import json
@@ -28,6 +30,7 @@ read = json.loads(input())
 assert read["method"] == "account/rateLimits/read"
 print(json.dumps({{"id": read["id"], "result": {{"rateLimits": {{
     "primary": {{"usedPercent": 41, "windowDurationMins": 300, "resetsAt": {reset}}},
+    "secondary": {{"usedPercent": 99, "windowDurationMins": 10080, "resetsAt": {expired}}},
 }}}}}}), flush=True)
 """)
     codex.chmod(0o700)
@@ -38,7 +41,7 @@ print(json.dumps({{"id": read["id"], "result": {{"rateLimits": {{
     env = dict(
         os.environ, PATH=f"{root}:{os.environ['PATH']}", XDG_STATE_HOME=str(root / "state"),
         XDG_CONFIG_HOME=str(root / "config"), REX_SERVER=str(root / "unused-rex.sock"),
-        CLAUDE_CONFIG_DIR=str(config),
+        CLAUDE_CONFIG_DIR=str(config), COLLIE_HQ_STATE=str(root / "state" / "collie-hq"),
     )
     script = Path(__file__).with_name("hq-host.py")
     subprocess.run([sys.executable, str(script), "setup-claude-usage"], env=env, check=True)
@@ -47,6 +50,7 @@ print(json.dumps({{"id": read["id"], "result": {{"rateLimits": {{
     subprocess.run(shlex.split(settings["statusLine"]["command"]), check=True, text=True,
                    input=json.dumps({"session_id": "private-id", "rate_limits": {
                        "five_hour": {"used_percentage": 63, "resets_at": reset},
+                       "seven_day": {"used_percentage": 22, "resets_at": weekly},
                    }}))
     settings["statusLine"]["command"] = "existing-status-line"
     settings_file.write_text(json.dumps(settings))

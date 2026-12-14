@@ -8,7 +8,7 @@ use crate::{
     State,
     command_ui::AgentBadge,
     theme,
-    ui::{chrome_button, color, divider, font, label},
+    ui::{chrome_button, color, controls::target_size, divider, font, label},
 };
 use collie::{
     backend::Target,
@@ -35,6 +35,7 @@ pub(super) fn view(
     model: &Model,
     story: &Story,
     badges: &HashMap<Target, AgentBadge>,
+    touch: bool,
 ) -> El {
     let heading = row()
         .w_full()
@@ -42,12 +43,12 @@ pub(super) fn view(
         .items_start()
         .child(
             text(&story.key)
-                .font(font(11.0, 650.0).mono())
+                .font(crate::ui::type_scale::caption().mono())
                 .color(color(theme::LINK)),
         )
         .child(
             text(&story.title)
-                .font(font(14.0, 650.0))
+                .font(crate::ui::type_scale::title())
                 .color(color(theme::TEXT))
                 .grow(1.0)
                 .min_w(0.0)
@@ -60,16 +61,21 @@ pub(super) fn view(
         evidence.push_str(&format!(" · stacked on {base}"));
     }
     let mut body = col().w_full().gap(7.0).padding(11.0).child(
-        col().w_full().gap(4.0).child(heading).child(
-            text(evidence)
-                .key("epic-story-evidence")
-                .font(font(11.5, 550.0))
-                .color(graph::evidence_tone(story))
-                .wrap(),
-        ),
+        col()
+            .key("epic-story-summary")
+            .w_full()
+            .gap(4.0)
+            .child(heading)
+            .child(
+                text(evidence)
+                    .key("epic-story-evidence")
+                    .font(font(11.5, 550.0))
+                    .color(graph::evidence_tone(story))
+                    .wrap(),
+            ),
     );
     if let Some(key) = &story.pr_key {
-        body = body.child(pull_card(s, key, story.pr.as_ref(), &story.key));
+        body = body.child(pull_card(s, key, story.pr.as_ref(), &story.key, touch));
     }
     if let Some(agent) = live_driver(s, &model.entry) {
         let provider = agent.provider.name();
@@ -100,7 +106,7 @@ pub(super) fn view(
                 .press_on_return()
                 .grow(1.0)
                 .min_w(0.0)
-                .h(27.0)
+                .h(target_size(touch, 27.0))
                 .px(5.0)
                 .justify_start()
                 .label(format!("Open {provider} agent {title}"))
@@ -108,36 +114,39 @@ pub(super) fn view(
             );
         let requests: Vec<_> = holder_questions(s, agent).collect();
         let mut agent_block = col()
+            .key("epic-story-agent")
             .w_full()
             .gap(4.0)
             .child(label("Epic driver").font(font(11.0, 600.0)))
             .child(driver);
         if let Some((latest, earlier)) = requests.split_first() {
-            agent_block = agent_block.child(driver_question(latest, earlier, &agent.id));
+            agent_block = agent_block.child(driver_question(latest, earlier, &agent.id, touch));
         }
-        body = body.child(agent_block).child(divider());
+        body = body
+            .child(agent_block)
+            .child(divider().key("epic-story-agent-divider"));
     }
     if let Some((key, pull)) = story.pr_key.as_deref().zip(story.pr.as_ref()) {
-        body = body.children(pull_files(s, key, pull));
+        body = body.children(pull_files(s, key, pull, touch));
     }
     if !story.tracker_status.is_empty() {
         body = body.child(field("Jira", &story.tracker_status));
     }
     if let Some(url) = tracker_url(model, &story.key) {
         body = body.child(
-            row().child(
+            row().key("epic-story-tracker").child(
                 chrome_button("epic-open-tracker", "Open in Jira", false, move |s, tx| {
                     open(s, tx, &url)
                 })
                 .press_on_return()
-                .h(27.0),
+                .h(target_size(touch, 27.0)),
             ),
         );
     }
     if let Some(label) = &story.label {
         body = body.child(field("Assignment", label));
     }
-    body = body.children(dependencies(model, story));
+    body = body.children(dependencies(model, story, touch));
     if let Some(run) = &story.run {
         let total = if run.slices == 0 {
             "?".into()
@@ -153,7 +162,7 @@ pub(super) fn view(
         };
         body = body
             .child(field("Run", &progress))
-            .child(label(&run.id).truncate());
+            .child(label(&run.id).key("epic-story-run").truncate());
     }
     if let Some(slug) = &story.review_slug {
         let status = story
@@ -171,7 +180,7 @@ pub(super) fn view(
         body = body.child(field("Local review", &format!("{status} · {slug}")));
         if let Some((slug, range)) = story.local_review_target() {
             body = body.child(
-                row().child(
+                row().key("epic-story-review").child(
                     chrome_button(
                         "epic-open-local-review",
                         "Open local review",
@@ -183,7 +192,7 @@ pub(super) fn view(
                         },
                     )
                     .press_on_return()
-                    .h(27.0)
+                    .h(target_size(touch, 27.0))
                     .disabled(s.review.worker.is_none()),
                 ),
             );
@@ -193,7 +202,11 @@ pub(super) fn view(
         body = body.child(field("Needs you", &story.needs));
     }
     if !story.tracked {
-        body = body.child(label("No epic-flow run recorded for this story").wrap());
+        body = body.child(
+            label("No epic-flow run recorded for this story")
+                .key("epic-story-untracked")
+                .wrap(),
+        );
     }
     col()
         .key("epic-story-detail")
@@ -208,7 +221,7 @@ pub(super) fn view(
                         && story.pr_key.as_deref().and_then(pull_url).is_some())
                     .then(|| {
                         label("↵ GitHub")
-                            .font(font(11.0, 500.0))
+                            .font(crate::ui::type_scale::metadata())
                             .help("Return opens the selected pull request on GitHub")
                     }),
                 ),
@@ -244,7 +257,7 @@ pub(super) fn view(
         )
 }
 
-fn driver_question(question: &Question, earlier: &[&Question], agent: &str) -> El {
+fn driver_question(question: &Question, earlier: &[&Question], agent: &str, touch: bool) -> El {
     let (title, tone) = if question.kind == "approval" {
         ("Approval requested", theme::WORKING)
     } else {
@@ -264,7 +277,7 @@ fn driver_question(question: &Question, earlier: &[&Question], agent: &str) -> E
                 move |s, tx| s.open_holder_question(&agent, &id, tx),
             )
             .press_on_return()
-            .h(21.0)
+            .h(target_size(touch, 21.0))
             .px(5.0)
             .label(format!(
                 "Open the oldest of {count} driver requests in Command"
@@ -275,6 +288,8 @@ fn driver_question(question: &Question, earlier: &[&Question], agent: &str) -> E
     let id = question.id.clone();
     let key = format!("epic-open-request/{id}");
     let request = row()
+        .min_h(target_size(touch, 0.0))
+        .items_center()
         .key(key)
         .role("button")
         .label(format!("Open request in Command: {}", question.body))
@@ -288,7 +303,7 @@ fn driver_question(question: &Question, earlier: &[&Question], agent: &str) -> E
         }))
         .child(
             text(format!("{title} ›"))
-                .font(font(11.0, 650.0))
+                .font(crate::ui::type_scale::caption())
                 .color(color(tone))
                 .truncate(),
         );
@@ -313,7 +328,7 @@ fn driver_question(question: &Question, earlier: &[&Question], agent: &str) -> E
                 )
                 .child(
                     text(&question.body)
-                        .font(font(12.0, 500.0))
+                        .font(crate::ui::type_scale::control())
                         .color(color(theme::TEXT))
                         .wrap()
                         .max_lines(4)
@@ -323,7 +338,7 @@ fn driver_question(question: &Question, earlier: &[&Question], agent: &str) -> E
         )
 }
 
-fn dependencies(model: &Model, story: &Story) -> Option<El> {
+fn dependencies(model: &Model, story: &Story, touch: bool) -> Option<El> {
     if story.blockers.is_empty() && story.blocks.is_empty() {
         return None;
     }
@@ -345,7 +360,7 @@ fn dependencies(model: &Model, story: &Story) -> Option<El> {
                 let id = format!("epic-dependency/{relation}/{key}");
                 let key = key.clone();
                 items = items.child(
-                    dependency_link(&id, &action, move |s, tx| s.choose_story(&key, tx))
+                    dependency_link(&id, &action, touch, move |s, tx| s.choose_story(&key, tx))
                         .help(&target.title),
                 );
             } else if let Some(other) = model.outside.iter().find(|outside| &outside.key == key) {
@@ -358,17 +373,17 @@ fn dependencies(model: &Model, story: &Story) -> Option<El> {
                 };
                 let caption = format!("{relation} {key} · {status}");
                 items = items.child(if tracker_url(model, key).is_some() {
-                    outside_link(&story.key, key, &caption, &other.title)
+                    outside_link(&story.key, key, &caption, &other.title, touch)
                 } else {
                     label(format!("{caption} · outside this epic")).wrap()
                 });
             }
         }
     }
-    Some(items)
+    Some(items.key("epic-story-dependencies"))
 }
 
-fn outside_link(story: &str, dependency: &str, caption: &str, title: &str) -> El {
+fn outside_link(story: &str, dependency: &str, caption: &str, title: &str, touch: bool) -> El {
     let key = format!("epic-dependency/Outside/{dependency}");
     let action_label = format!("Open {dependency} in Jira");
     let help = if title.is_empty() {
@@ -395,28 +410,29 @@ fn outside_link(story: &str, dependency: &str, caption: &str, title: &str) -> El
             open(s, tx, &url);
         }
     };
-    dependency_link(&key, caption, open_issue)
+    dependency_link(&key, caption, touch, open_issue)
         .label(action_label)
         .help(help)
 }
 
-fn dependency_link(key: &str, caption: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
+fn dependency_link(key: &str, caption: &str, touch: bool, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     chrome_button(key, caption, false, action)
         .role("link")
         .press_on_return()
         .justify_start()
-        .h(25.0)
+        .h(target_size(touch, 25.0))
         .px(5.0)
 }
 
 fn field(name: &str, value: &str) -> El {
     row()
+        .key(format!("epic-story-field/{name}"))
         .w_full()
         .gap(7.0)
         .child(label(name).w(76.0).truncate())
         .child(
             text(value)
-                .font(font(11.0, 500.0))
+                .font(crate::ui::type_scale::metadata())
                 .color(color(theme::TEXT))
                 .grow(1.0)
                 .min_w(0.0)
@@ -472,7 +488,7 @@ fn fact(name: &str, value: &str, tone: theme::Role) -> El {
         .child(
             text(mark)
                 .w(12.0)
-                .font(font(11.0, 650.0).mono())
+                .font(crate::ui::type_scale::caption().mono())
                 .color(color(tone)),
         )
         .child(
@@ -512,7 +528,7 @@ fn patch_action(s: &State, pr: &str, action: StoryReviewAction, control: El) -> 
         }))
 }
 
-fn changed_file(s: &State, key: &str, file: &ChangedFile) -> El {
+fn changed_file(s: &State, key: &str, file: &ChangedFile, touch: bool) -> El {
     let path = file.path.clone();
     let short = path
         .rsplitn(3, '/')
@@ -526,7 +542,7 @@ fn changed_file(s: &State, key: &str, file: &ChangedFile) -> El {
         .key(id)
         .w_full()
         .min_w(0.0)
-        .h(20.0)
+        .h(target_size(touch, 20.0))
         .px(4.0)
         .gap(5.0)
         .items_center()
@@ -584,7 +600,7 @@ fn merge_fact(pull: &Pull) -> (&'static str, theme::Role) {
     }
 }
 
-fn pull_card(s: &State, key: &str, pull: Option<&Pull>, story: &str) -> El {
+fn pull_card(s: &State, key: &str, pull: Option<&Pull>, story: &str, touch: bool) -> El {
     let reference = key.to_owned();
     let mut card = col()
         .key("epic-pr-summary")
@@ -605,7 +621,7 @@ fn pull_card(s: &State, key: &str, pull: Option<&Pull>, story: &str) -> El {
             .items_center()
             .child(
                 text(format!("#{}", pull.number))
-                    .font(font(11.0, 650.0).mono())
+                    .font(crate::ui::type_scale::caption().mono())
                     .color(color(theme::INFO)),
             )
             .child(
@@ -691,7 +707,7 @@ fn pull_card(s: &State, key: &str, pull: Option<&Pull>, story: &str) -> El {
     } else {
         card = card.child(
             text(key)
-                .font(font(11.0, 650.0).mono())
+                .font(crate::ui::type_scale::caption().mono())
                 .color(color(theme::INFO))
                 .px(8.0)
                 .py(7.0)
@@ -700,6 +716,7 @@ fn pull_card(s: &State, key: &str, pull: Option<&Pull>, story: &str) -> El {
     }
     let mut actions = row()
         .w_full()
+        .flex_wrap()
         .gap(3.0)
         .px(3.0)
         .py(2.0)
@@ -709,7 +726,7 @@ fn pull_card(s: &State, key: &str, pull: Option<&Pull>, story: &str) -> El {
                 s.open_epic_pull(&reference, &StoryReviewAction::Pull, tx);
             })
             .press_on_return()
-            .h(24.0)
+            .h(target_size(touch, 24.0))
             .disabled(s.review.worker.is_none()),
         );
     if let Some(url) = pull_url(key) {
@@ -719,13 +736,13 @@ fn pull_card(s: &State, key: &str, pull: Option<&Pull>, story: &str) -> El {
             })
             .press_on_return()
             .label("Open this pull request on GitHub")
-            .h(24.0),
+            .h(target_size(touch, 24.0)),
         );
     }
     card.child(divider()).child(actions)
 }
 
-fn pull_files(s: &State, key: &str, pull: &Pull) -> Option<El> {
+fn pull_files(s: &State, key: &str, pull: &Pull, touch: bool) -> Option<El> {
     let more = more_files(pull);
     if pull.changed.is_empty() && more.is_none() {
         return None;
@@ -734,7 +751,7 @@ fn pull_files(s: &State, key: &str, pull: &Pull) -> Option<El> {
         col()
             .key("epic-pr-files")
             .w_full()
-            .children(pull.changed.iter().map(|file| changed_file(s, key, file)))
+            .children(pull.changed.iter().map(|file| changed_file(s, key, file, touch)))
             .children(more.map(|more| {
                 let noun = if more == 1 { "file" } else { "files" };
                 let caption = format!("Browse {more} more {noun}");
@@ -745,14 +762,14 @@ fn pull_files(s: &State, key: &str, pull: &Pull) -> Option<El> {
                     row()
                         .key(MORE_FILES)
                         .label(&caption)
-                        .h(22.0)
+                        .h(target_size(touch, 22.0))
                         .px(4.0)
                         .items_center()
                         .radius(4.0)
                         .hover(color(theme::SELECTED))
                         .child(
                             label(&caption)
-                                .font(font(11.0, 500.0))
+                                .font(crate::ui::type_scale::metadata())
                                 .color(color(theme::LINK))
                                 .truncate(),
                         ),

@@ -39,9 +39,10 @@ pub(super) const FILE_SCROLL: &str = "diff-file-scroll";
 pub(super) const REPORT_FILE_PICKER: &str = "report-patch-file-picker";
 const LINE_NUMBER_WIDTH: f32 = 49.0;
 const LINE_SIGN_WIDTH: f32 = 18.0;
+const COMPACT_SIGN_WIDTH: f32 = 14.0;
 const LINE_PADDING: f32 = 8.0;
 const LINE_RENDER_LIMIT: usize = 8192;
-const COMPACT_SUMMARY_WIDTH: f32 = 200.0;
+const COMPACT_SUMMARY_WIDTH: f32 = 280.0;
 
 pub(super) fn minimum_reading_width(split: bool) -> f32 {
     // A 13-point monospace glyph fits in an 8-point cell on our UI font stack.
@@ -70,19 +71,27 @@ pub(super) fn line_height(review: &ReviewState) -> f32 {
     }
 }
 
-fn line_number(number: Option<u32>, address: LineAddress, height: f32) -> El {
-    let gutter = row().w(LINE_NUMBER_WIDTH).h(height - 4.0).radius(3.0);
-    let Some(number) = number else {
-        return gutter;
-    };
-    address.bind(
-        number,
-        gutter.hover(color(theme::SELECTED)).child(
+fn number_cell(number: Option<u32>, height: f32, compact: bool) -> El {
+    let width = if compact { 44.0 } else { LINE_NUMBER_WIDTH };
+    row()
+        .w(width)
+        .h(height - 4.0)
+        .radius(3.0)
+        .center()
+        .children(number.map(|number| {
             text(number.to_string())
-                .font(crate::ui::mono())
-                .color(color(theme::PROSE)),
-        ),
-    )
+                .font(crate::ui::type_scale::control().mono())
+                .color(color(theme::MUTED))
+        }))
+}
+
+fn line_number(number: Option<u32>, address: LineAddress, height: f32, compact: bool) -> El {
+    let gutter = number_cell(number, height, compact);
+    if let Some(number) = number {
+        address.bind(number, gutter.hover(color(theme::SELECTED)))
+    } else {
+        gutter
+    }
 }
 
 /// How a line's text meets the edge of its row.
@@ -315,12 +324,17 @@ fn line_focus_indicator() -> El {
         .fill(color(theme::LINK))
 }
 
-fn sign(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Added => "+",
-        Kind::Removed => "−",
-        _ => "",
-    }
+fn sign(kind: Kind, compact: bool) -> El {
+    let (glyph, ink) = match kind {
+        Kind::Added => ("+", theme::SYNTAX_STRING),
+        Kind::Removed => ("−", theme::ERROR_TEXT),
+        _ => ("", theme::PROSE),
+    };
+    text(glyph)
+        .key("diff-line-sign")
+        .font(crate::ui::mono())
+        .color(color(ink))
+        .w(if compact { COMPACT_SIGN_WIDTH } else { LINE_SIGN_WIDTH })
 }
 
 fn split_cell(
@@ -362,14 +376,9 @@ fn split_cell(
             old_new(line, old),
             address.line(index, old),
             line_height(r),
+            false,
         ))
-        .child(
-            text(sign(line.kind))
-                .key("diff-line-sign")
-                .font(crate::ui::mono())
-                .color(color(theme::PROSE))
-                .w(LINE_SIGN_WIDTH),
-        )
+        .child(sign(line.kind, false))
         .child(code_cell(
             line,
             fit(r),
@@ -545,20 +554,17 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
             }),
         )
     } else {
+        // New and deleted files have only one side. On a phone the empty
+        // column would consume a quarter of the available code width.
+        let compact = s.compact_layout;
         let code = base
-            .child(line_number(line.old, address.line(i, true), line_height(r)))
-            .child(line_number(
-                line.new,
-                address.line(i, false),
-                line_height(r),
-            ))
-            .child(
-                text(sign(line.kind))
-                    .key("diff-line-sign")
-                    .font(crate::ui::mono())
-                    .color(color(theme::PROSE))
-                    .w(LINE_SIGN_WIDTH),
-            )
+            .children((!compact || file.status != Status::Added).then(|| {
+                line_number(line.old, address.line(i, true), line_height(r), compact)
+            }))
+            .children((!compact || file.status != Status::Deleted).then(|| {
+                line_number(line.new, address.line(i, false), line_height(r), compact)
+            }))
+            .child(sign(line.kind, compact))
             .child(code_cell(
                 line,
                 fit(r),
@@ -808,12 +814,8 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &De
     } else {
         theme::FIELD
     });
-    let gutter = |number: Option<u32>| {
-        text(number.map_or_else(String::new, |line| line.to_string()))
-            .font(crate::ui::mono())
-            .color(color(theme::PROSE))
-            .w(LINE_NUMBER_WIDTH)
-    };
+    let compact = s.compact_layout && !r.split();
+    let gutter = |number| number_cell(number, line_height(r), compact);
     let cell = |split: bool| {
         let cell = row()
             .min_h(line_height(r))
@@ -867,7 +869,7 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &De
             .label(format!("Edit draft for unchanged {side} line {number}")),
         )
     };
-    let sign = || el().w(LINE_SIGN_WIDTH);
+    let sign = || el().w(if compact { COMPACT_SIGN_WIDTH } else { LINE_SIGN_WIDTH });
     if r.split() {
         row()
             .w_full()
@@ -1021,7 +1023,7 @@ fn file_row(s: &State, index: usize, position: usize, threads: usize, show_count
         )
         .child(
             text(path.as_ref())
-                .font(font(12.0, 500.0))
+                .font(crate::ui::type_scale::control())
                 .color(color(theme::TEXT))
                 .spans(
                     parent_path_span(&path, 0, metadata)
@@ -1277,9 +1279,15 @@ fn path_caption(file: &FileDiff, basename_only: bool) -> El {
         .truncate_head()
 }
 
-fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff) -> El {
+fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff, touch: bool) -> El {
     let viewed = progress::current(s).is_some_and(|files| files.contains(&file.signature));
     let control = key.to_owned();
+    let box_size = if touch { 17.0 } else { 13.0 };
+    let width = crate::ui::controls::target_size(touch, 24.0);
+    let height = crate::ui::controls::target_size(
+        touch,
+        if s.review.compact_patch { 21.0 } else { 23.0 },
+    );
     row()
         .key(key)
         .role("checkbox")
@@ -1289,7 +1297,7 @@ fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff) -> El {
         .press_on_return()
         .focus_ring(1.0, 0.0, color(theme::LINK))
         .preserve_focus_on_press(true)
-        .size(24.0, if s.review.compact_patch { 21.0 } else { 23.0 })
+        .size(width, height)
         .center()
         .radius(4.0)
         .hover(color(theme::SELECTED))
@@ -1306,7 +1314,7 @@ fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff) -> El {
         })
         .child(
             row()
-                .size(13.0, 13.0)
+                .size(box_size, box_size)
                 .center()
                 .radius(3.0)
                 .border(1.0, color(if viewed { theme::DONE } else { theme::MUTED }))
@@ -1317,6 +1325,31 @@ fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff) -> El {
                         .a11y_hidden()
                 })),
         )
+}
+
+// A local patch often already names the only file in the detail heading.
+// Keep the secondary strip when it carries rename, scope, or picker information.
+pub(super) fn heading_file<'a>(r: &'a ReviewState, title: &str) -> Option<&'a FileDiff> {
+    let Detail::Diff(diff) = &r.detail else { return None };
+    let [file] = diff.files.as_slice() else { return None };
+    (r.is_local_diff()
+        && file.old_path.is_none()
+        && r.hunk_focus.is_none()
+        && r.scoped_report_files().is_none_or(|group| {
+            !group.has_missing_links() && !group.narrows(diff)
+        })
+        && escaped_path(&file.path) == title)
+        .then_some(file)
+}
+
+pub(super) fn file_heading(r: &ReviewState, file: &FileDiff, heading: El) -> El {
+    let title = row().min_w(0.0);
+    let title = if r.compact_patch { title.grow(1.0) } else { title.w_full() };
+    title
+        .gap(8.0)
+        .items_center()
+        .child(FileAddress::current(r).bind_caption(heading.truncate_head().grow(1.0).min_w(0.0)))
+        .children(line_counts(file).map(|counts| counts.key("review-detail-counts")))
 }
 
 pub(super) fn line_counts(file: &FileDiff) -> Option<El> {
@@ -1331,7 +1364,7 @@ pub(super) fn line_counts(file: &FileDiff) -> Option<El> {
     Some(label(counts).color(color(theme::PROSE)))
 }
 
-fn file_header(s: &State, index: usize) -> El {
+fn file_header(s: &State, index: usize, touch: bool) -> El {
     let r = &s.review;
     let file = r.patch_file(index).expect("stream header has a diff");
     if !r.has_continuous_files() {
@@ -1360,11 +1393,11 @@ fn file_header(s: &State, index: usize) -> El {
         .children(line_counts(file))
         .children(
             r.selection_key()
-                .map(|_| viewed_button(s, &format!("diff-file-viewed/{index}"), index, file)),
+                .map(|_| viewed_button(s, &format!("diff-file-viewed/{index}"), index, file, touch)),
         )
 }
 
-fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
+fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>, touch: bool) -> El {
     let r = &s.review;
     let revision = r.patch_revision;
     let gaps_revision = r.gaps.revision();
@@ -1433,7 +1466,11 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
                     tx.live_only();
                 } else {
                     s.review.patch_scroll_height = height;
-                    if !s.review.has_continuous_files() {
+                    if s.review.finder.open && tx.focused() == Some(FIND) {
+                        // Keyboard and hinge changes can hide the selected match
+                        // without changing its row or the expanded patch scope.
+                        s.review.reveal(tx);
+                    } else if !s.review.has_continuous_files() {
                         tx.live_only();
                     } else if previous == 0.0 || s.review.file_picker.is_some() {
                         // A short viewport can clamp the current file while the picker has focus.
@@ -1486,7 +1523,7 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
                         let marks = || &stored.as_ref().expect("row decorations").1;
                         let mut line_chars = 0;
                         let element = match row {
-                            None => file_header(s, file),
+                            None => file_header(s, file, touch),
                             Some(DisplayRow::Patch(index)) => {
                                 if sideways {
                                     line_chars =
@@ -1833,11 +1870,19 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool, selection_in_header: bool) -> El {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Header {
+    Standard,
+    File,
+    Selection,
+    Minimal,
+}
+
+pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool, header: Header) -> El {
     let r = &s.review;
     let Some(file) = r.file() else {
         if r.pending {
-            return empty("Refreshing patch…")
+            return crate::ui::controls::Feedback::Loading.panel("Refreshing patch…")
                 .key("diff-refresh-status")
                 .role("status");
         }
@@ -1857,7 +1902,7 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool, selection_in_he
                             text(message)
                                 .key("review-message")
                                 .role("status")
-                                .font(font(13.0, 500.0))
+                                .font(crate::ui::type_scale::body())
                                 .color(color(theme::WORKING))
                                 .wrap()
                         }))
@@ -1944,9 +1989,7 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool, selection_in_he
     let progress = (!show_file_rail)
         .then(|| file_progress(s, diff, touch_controls))
         .flatten();
-    let touch_progress = touch_controls
-        && progress.is_some()
-        && progress::file_count(s, diff) > 1;
+    let touch_progress = touch_controls && r.selection_key().is_some();
     let linked = (continuous
         && r.scoped_report_files().is_some()
         && picker.is_none()
@@ -1958,7 +2001,8 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool, selection_in_he
     let touch_linked_path = s.compact_layout && picker.is_some() && (!continuous || sticky_file);
     let compact_summary = touch_controls && r.patch_width() < COMPACT_SUMMARY_WIDTH;
     let status = [picker.filter(|_| !touch_linked_path), hunks, missing, linked, focused];
-    let show_summary = !selection_in_header
+    let selection_in_header = header == Header::Selection;
+    let show_summary = header == Header::Standard
         && (!continuous || sticky_file || status.iter().any(Option::is_some));
     let summary = show_summary.then(|| {
         row()
@@ -2019,7 +2063,7 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool, selection_in_he
             )
             .children(
                 (!continuous && r.hunk_focus.is_none() && r.selection_key().is_some())
-                    .then(|| viewed_button(s, "diff-mark-viewed", r.file, file)),
+                    .then(|| viewed_button(s, "diff-mark-viewed", r.file, file, touch_controls)),
             )
             .children(progress)
     });
@@ -2066,7 +2110,7 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool, selection_in_he
                 .on_key(patch_key),
         );
     } else {
-        detail = detail.child(divider()).child(patch_stream_view(s, stream));
+        detail = detail.child(divider()).child(patch_stream_view(s, stream, touch_controls));
     }
     if !selection_in_header && let Some(footer) = touch_selection_actions(s).or(footer) {
         detail = detail.child(divider()).child(footer);
@@ -2081,6 +2125,7 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool, selection_in_he
             let rail_before = s.review.show_file_rail();
             let split_before = s.review.split();
             let compact_before = s.review.patch_width() < COMPACT_SUMMARY_WIDTH;
+            let actions_before = super::patch_toolbar::reading_actions(s, touch_controls);
             let top = s.review.top_patch_line();
             let files_before = sizing::file_rail_width(&s.review);
             if !s.review.file_rail_size.layout(width) {
@@ -2111,8 +2156,8 @@ pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool, selection_in_he
                 } else {
                     s.review.reveal(tx);
                 }
-            } else if !touch_controls
-                || compact_before == (s.review.patch_width() < COMPACT_SUMMARY_WIDTH)
+            } else if actions_before == super::patch_toolbar::reading_actions(s, touch_controls)
+                && (!touch_controls || compact_before == (s.review.patch_width() < COMPACT_SUMMARY_WIDTH))
             {
                 tx.live_only();
             }

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.collie.prototype"
-    android:versionCode="202"
-    android:versionName="0.2.200">
+    package="io.github.seavenly.collie"
+    android:versionCode="217"
+    android:versionName="0.2.215">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -10,6 +10,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <uses-permission android:name="dev.collie.prototype.permission.MIGRATE" />
+    <queries>
+        <package android:name="dev.collie.prototype" />
+    </queries>
     <application
         android:allowBackup="false"
         android:extractNativeLibs="false"
@@ -18,9 +22,9 @@
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
         android:usesCleartextTraffic="true">
         <uses-library android:name="androidx.window.extensions" android:required="false" />
-        <receiver android:name=".CollieUpdateReceiver" android:exported="false" />
+        <receiver android:name="dev.collie.prototype.CollieUpdateReceiver" android:exported="false" />
         <service
-            android:name=".CollieAlertService"
+            android:name="dev.collie.prototype.CollieAlertService"
             android:exported="false"
             android:foregroundServiceType="specialUse"
             android:stopWithTask="true">
@@ -29,12 +33,16 @@
                 android:value="Keep the user-enabled remote agent alert connection active while the Collie task is in the background." />
         </service>
         <activity
-            android:name=".CollieActivity"
-            android:exported="true"
+            android:name="dev.collie.prototype.CollieActivity"
+            android:exported="false"
             android:enableOnBackInvokedCallback="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustNothing"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboard|keyboardHidden|navigation|density">
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboard|keyboardHidden|navigation|density" />
+        <activity
+            android:name="dev.collie.prototype.CollieStart"
+            android:exported="true"
+            android:noHistory="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

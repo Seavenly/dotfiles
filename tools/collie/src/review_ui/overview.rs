@@ -49,7 +49,7 @@ pub(super) fn view(r: &ReviewState, key: &str, launch_available: bool) -> El {
                 .child(
                     text(error)
                         .key("review-overview-error")
-                        .font(font(12.0, 500.0))
+                        .font(crate::ui::type_scale::control())
                         .color(color(theme::WORKING))
                         .wrap(),
                 )
@@ -644,7 +644,7 @@ fn note_view(note: &Note, location: Option<El>, header_action: Option<El>, unsee
         };
         heading = heading.child(
             text(badge)
-                .font(font(11.0, 650.0))
+                .font(crate::ui::type_scale::caption())
                 .color(color(theme::WORKING)),
         );
     }
@@ -688,7 +688,7 @@ fn review_summary(pr: &Overview, pull: Option<&Pull>) -> El {
     let (state, decision, tone) = review_state(pr, pull);
     let mut summary = action_row()
         .key("review-overview-summary")
-        .child(text(decision).font(font(13.0, 650.0)).color(color(tone)))
+        .child(text(decision).font(crate::ui::type_scale::section()).color(color(tone)))
         .child(label(format!("· {state}")))
         .child(label(format!(
             "· +{} −{} across {} files",
@@ -697,7 +697,7 @@ fn review_summary(pr: &Overview, pull: Option<&Pull>) -> El {
     if pr.mergeable == "CONFLICTING" {
         summary = summary.child(
             text("Conflicts with the base branch")
-                .font(font(12.0, 500.0))
+                .font(crate::ui::type_scale::control())
                 .color(color(theme::BLOCKED))
                 .wrap(),
         );
@@ -780,7 +780,7 @@ fn fact(name: &str, value: &str) -> El {
         .child(label(name).w(FACT_LABEL_WIDTH))
         .child(
             text(value)
-                .font(font(13.0, 500.0))
+                .font(crate::ui::type_scale::body())
                 .color(color(theme::TEXT))
                 .grow(1.0)
                 .min_w(0.0)
@@ -809,7 +809,7 @@ fn check_status(checks: &Checks) -> El {
     if !checks.failures.is_empty() {
         checks_view = checks_view.child(
             text(checks.failures.join(", "))
-                .font(font(12.0, 500.0))
+                .font(crate::ui::type_scale::control())
                 .color(color(theme::BLOCKED))
                 .pl(FACT_LABEL_WIDTH + FACT_GAP)
                 .wrap(),

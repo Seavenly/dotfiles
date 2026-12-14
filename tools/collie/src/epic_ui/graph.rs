@@ -137,7 +137,7 @@ pub(super) fn evidence_tone(story: &Story) -> Color {
     })
 }
 
-pub(super) fn progress(model: &Model) -> El {
+pub(super) fn progress(model: &Model, actions: Option<El>) -> El {
     let count = |status| super::count(model, status);
     let total = model.entry.total;
     let done = count(Status::Done);
@@ -173,7 +173,7 @@ pub(super) fn progress(model: &Model) -> El {
     let stuck = count(Status::Stuck);
     let summary_row = row()
         .key("epic-progress-summary")
-        .w_full()
+        .grow(1.0)
         .min_w(0.0)
         .items_center()
         .flex_wrap()
@@ -181,7 +181,7 @@ pub(super) fn progress(model: &Model) -> El {
         .py(6.0)
         .child(
             text(summary)
-                .font(font(12.0, 650.0))
+                .font(crate::ui::type_scale::emphasis())
                 .color(color(theme::TEXT)),
         )
         .children((needs_you > 0).then(|| {
@@ -200,7 +200,7 @@ pub(super) fn progress(model: &Model) -> El {
         .w_full()
         .px(12.0)
         .pb(5.0)
-        .child(summary_row)
+        .child(row().w_full().items_center().gap(4.0).child(summary_row).children(actions))
         .child(track)
 }
 
@@ -293,6 +293,7 @@ fn card(story: &Story, current: bool, focused: bool, [x, y]: [f32; 2], width: f3
             theme::BORDER
         }))
         .role("button")
+        .checked(current)
         .label(format!(
             "{} · {} · {}",
             story.key,
@@ -322,7 +323,7 @@ fn card(story: &Story, current: bool, focused: bool, [x, y]: [f32; 2], width: f3
                 )
                 .child(
                     text(mark(status))
-                        .font(font(11.0, 650.0))
+                        .font(crate::ui::type_scale::caption())
                         .color(tone(status))
                         .a11y_hidden(),
                 )

@@ -5,7 +5,7 @@ use std::{
 
 use collie::{
     backend::Target,
-    hq::{Agent, AgentPhase, Question, Standing, StandingSource},
+    hq::{Agent, AgentPhase, Question, StandingSource},
 };
 use rune::{El, GrowthSpec, Key, Tx, col, row, text};
 
@@ -20,8 +20,16 @@ use crate::{
 pub(super) const ACTIVE: &str = "task-standing";
 const ROW_HEIGHT: f32 = 44.0;
 
-fn updated(standing: &Standing, now: u64) -> Option<El> {
-    relative_age(standing.updated, now).map(|age| {
+fn changed(agent: &Agent) -> u64 {
+    let standing = agent.standing.as_ref().map_or(0, |item| item.updated);
+    if agent.phase == AgentPhase::Done {
+        return agent.phase_changed_at.unwrap_or_default().max(standing);
+    }
+    standing
+}
+
+fn updated(agent: &Agent, now: u64) -> Option<El> {
+    relative_age(changed(agent), now).map(|age| {
         text(age)
             .font(font(10.0, 500.0).mono())
             .color(color(theme::MUTED))
@@ -107,14 +115,21 @@ fn open(s: &mut State, tx: &mut Tx, id: &str) {
         .attention
         .agents
         .iter()
-        .find(|agent| agent.id == id && agent.archived_at.is_none() && agent.standing.is_some())
-        .map(|agent| agent.target.clone());
-    if let Some(target) = target
+        .find(|agent| {
+            agent.id == id
+                && agent.archived_at.is_none()
+                && (agent.standing.is_some() || agent.phase == AgentPhase::Done)
+        })
+        .map(|agent| (agent.target.clone(), agent.standing.is_some()));
+    if let Some((target, has_summary)) = target
         && terminal_for(s, &target).is_some()
     {
+        let drawer = s.compact_drawer.is_some();
         s.open_terminal(&target, tx);
-        tx.focus_when_shown(ACTIVE, true);
-        tx.scroll_into_view_in(OUTER_SCROLL, ACTIVE);
+        if has_summary && !drawer && s.snapshot.selected.as_ref() == Some(&target) {
+            tx.focus_when_shown(ACTIVE, true);
+            tx.scroll_into_view_in(OUTER_SCROLL, ACTIVE);
+        }
     }
 }
 
@@ -122,7 +137,11 @@ pub(super) fn entry_key(id: &str) -> String {
     format!("standing-agent/{id}")
 }
 
-fn entry(agent: &Agent, standing: &Standing, now: u64, asks: usize, number: Option<usize>) -> El {
+fn entry(agent: &Agent, now: u64, asks: usize, number: Option<usize>) -> El {
+    let summary = agent
+        .standing
+        .as_ref()
+        .map_or("New reply in terminal", |item| item.summary.as_str());
     let id = agent.id.clone();
     let keyboard = id.clone();
     let key = entry_key(&id);
@@ -169,9 +188,9 @@ fn entry(agent: &Agent, standing: &Standing, now: u64, asks: usize, number: Opti
                         if asks == 1 { "request" } else { "requests" }
                     ))
                 }))
-                .children(updated(standing, now)),
+                .children(updated(agent, now)),
         )
-        .child(label(standing.summary.lines().next().unwrap_or_default()).truncate())
+        .child(label(summary.lines().next().unwrap_or_default()).truncate())
         .fill(color(theme::PANEL))
         .radius(4.0)
         .padding(5.0)
@@ -179,7 +198,7 @@ fn entry(agent: &Agent, standing: &Standing, now: u64, asks: usize, number: Opti
         .h(ROW_HEIGHT)
         .role("button")
         .label(format!("Read task update for {}", agent.title))
-        .help(&standing.summary)
+        .help(summary)
         .hover(color(theme::SELECTED))
         .focusable(true)
         .focus_ring(1.0, 0.0, color(theme::LINK))
@@ -199,7 +218,7 @@ fn entry(agent: &Agent, standing: &Standing, now: u64, asks: usize, number: Opti
         })
 }
 
-pub(super) fn entries(s: &State) -> Vec<(usize, &Agent, &Standing)> {
+pub(super) fn entries(s: &State) -> Vec<(usize, &Agent)> {
     let live: HashSet<_> = s
         .snapshot
         .sessions
@@ -222,12 +241,14 @@ pub(super) fn entries(s: &State) -> Vec<(usize, &Agent, &Standing)> {
                 && s.snapshot.selected.as_ref() != Some(&agent.target)
                 && live.contains(&(agent.target.session.as_str(), agent.target.block.as_str()))
         })
-        .filter_map(|(position, agent)| Some((position, agent, agent.standing.as_ref()?)))
+        .filter(|(_, agent)| agent.phase == AgentPhase::Done || agent.standing.is_some())
         .collect();
-    items.sort_by(|(_, left, a), (_, right, b)| {
-        b.updated
-            .cmp(&a.updated)
-            .then_with(|| left.title.cmp(&right.title))
+    items.sort_by_key(|(_, agent)| {
+        (
+            agent.phase != AgentPhase::Done,
+            std::cmp::Reverse(changed(agent)),
+            agent.title.as_str(),
+        )
     });
     items
 }
@@ -253,7 +274,7 @@ pub(super) fn other_tasks(
     }
     let rows: Rc<[Row]> = items
         .into_iter()
-        .map(|(position, agent, _)| Row {
+        .map(|(position, agent)| Row {
             position,
             asks: asks.get(&agent.target).copied().unwrap_or(0),
             number: numbers.get(&agent.target).copied(),
@@ -269,7 +290,7 @@ pub(super) fn other_tasks(
             "Catch up",
             rows.len(),
             theme::MUTED,
-            "Newest task updates first",
+            "Unread replies first, then recent task updates",
         ))
         .child(
             col()
@@ -286,11 +307,7 @@ pub(super) fn other_tasks(
                     move |s: &State, row| {
                         let row = &rows[row];
                         let agent = &s.attention.agents[row.position];
-                        let standing = agent
-                            .standing
-                            .as_ref()
-                            .expect("Catch up row has a standing");
-                        entry(agent, standing, now, row.asks, row.number)
+                        entry(agent, now, row.asks, row.number)
                     },
                 )
                 .virtual_overscan(1.0, 0.6),

@@ -396,6 +396,9 @@ THEMES = [
     ("rex", "Rex Dark", "Neutral charcoal with a cool blue focus ring."),
     ("moshi", "Moshi Dark", "Nearly black surfaces, soft white text, and a green accent."),
     ("kanagawa", "Kanagawa Wave", "Ink-blue surfaces with warm ivory text and muted blue highlights."),
+    ("midnight", "Midnight", "Deep navy surfaces with luminous cyan controls."),
+    ("ember", "Ember", "Plum surfaces with coral accents and soft amber highlights."),
+    ("porcelain", "Porcelain", "Cool white surfaces, blue-grey text and teal controls."),
 ]
 
 

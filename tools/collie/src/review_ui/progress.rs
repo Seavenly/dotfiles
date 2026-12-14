@@ -178,7 +178,7 @@ impl Viewed {
 pub(super) fn current(s: &State) -> Option<&BTreeSet<String>> {
     s.review
         .selection_key()
-        .and_then(|key| s.command.viewed_review_files(key))
+        .and_then(|key| s.command.viewed_review_files(&s.review.hosted_key(key)))
 }
 
 pub(super) fn toggle(s: &mut State, index: usize) -> bool {
@@ -190,7 +190,8 @@ pub(super) fn toggle(s: &mut State, index: usize) -> bool {
     };
     let signature = file.signature.clone();
     let viewed = current(s).is_none_or(|files| !files.contains(&signature));
-    CommandView::mark_review_file(s, pr.to_owned(), signature, viewed);
+    let key = s.review.hosted_key(pr).into_owned();
+    CommandView::mark_review_file(s, key, signature, viewed);
     s.review.viewed_revision = s.review.viewed_revision.wrapping_add(1);
     true
 }

@@ -155,19 +155,38 @@ fn replacement_spans(before: &str, after: &str, whitespace: bool) -> Option<[Byt
     if before == after || before.len().max(after.len()) > MAX_INLINE_BYTES {
         return None;
     }
-    let prefix: usize = before
-        .graphemes(true)
-        .zip(after.graphemes(true))
-        .take_while(|(before, after)| before == after)
-        .map(|(before, _)| before.len())
-        .sum();
-    let suffix: usize = before[prefix..]
-        .graphemes(true)
-        .rev()
-        .zip(after[prefix..].graphemes(true).rev())
-        .take_while(|(before, after)| before == after)
-        .map(|(before, _)| before.len())
-        .sum();
+    // In ASCII, only CRLF can join multiple bytes into one grapheme.
+    // Keep Unicode segmentation for all other cases, including combining marks.
+    let simple = |s: &str| s.is_ascii() && !s.contains('\r');
+    let (prefix, suffix) = if simple(before) && simple(after) {
+        let prefix = before
+            .bytes()
+            .zip(after.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let suffix = before[prefix..]
+            .bytes()
+            .rev()
+            .zip(after[prefix..].bytes().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        (prefix, suffix)
+    } else {
+        let prefix: usize = before
+            .graphemes(true)
+            .zip(after.graphemes(true))
+            .take_while(|(before, after)| before == after)
+            .map(|(before, _)| before.len())
+            .sum();
+        let suffix: usize = before[prefix..]
+            .graphemes(true)
+            .rev()
+            .zip(after[prefix..].graphemes(true).rev())
+            .take_while(|(before, after)| before == after)
+            .map(|(before, _)| before.len())
+            .sum();
+        (prefix, suffix)
+    };
     let shared_text = before[..prefix]
         .chars()
         .chain(before[before.len() - suffix..].chars())
@@ -337,6 +356,10 @@ impl FileDiff {
                 best_rank = rank;
                 result = SnippetMatch::Unique(index);
             } else if rank == best_rank {
+                // No subsequent match can outrank two exact additions.
+                if rank == 0 {
+                    return SnippetMatch::Ambiguous;
+                }
                 result = SnippetMatch::Ambiguous;
             }
         }
@@ -497,6 +520,9 @@ fn patch_signature(patch: &str) -> String {
 }
 
 fn printable(value: &str) -> String {
+    if value.bytes().all(|byte| (b' '..=b'~').contains(&byte)) {
+        return value.to_owned();
+    }
     display(value, false)
 }
 
@@ -817,5 +843,44 @@ rename to "caf\303\251.txt"
         assert_eq!(printable("a\u{202e}b\n"), r"a\u{202e}b\n");
         assert_eq!(escaped_path("src/column\tfile"), r"src/column\tfile");
         assert_eq!(escaped_path("src/café"), "src/café");
+    }
+
+    #[test]
+    #[ignore = "explicit large patch performance check"]
+    fn large_patch_round_trip() {
+        use std::{fmt::Write, time::Instant};
+        let lines = 32_000;
+        let mut patch = format!(
+            "diff --git a/app.rs b/app.rs\n--- a/app.rs\n+++ b/app.rs\n@@ -1,{lines} +1,{lines} @@\n"
+        );
+        for (prefix, value) in [('-', "old"), ('+', "new")] {
+            for index in 0..lines {
+                writeln!(
+                    patch,
+                    "{prefix}let item_{index} = catalog.get(\"{value}\")?;"
+                )
+                .unwrap();
+            }
+        }
+        let mut times = Vec::new();
+        for _ in 0..7 {
+            let start = Instant::now();
+            let diff = Diff::parse(&patch).unwrap();
+            let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+            let file = &diff.files[0];
+            assert_eq!(file.added, lines);
+            assert_eq!(file.removed, lines);
+            let last = file
+                .find("let item_31999 = catalog.get(\"new\")?;")
+                .unwrap();
+            assert_eq!(file.row(last, true), lines);
+            assert!(file.lines[last].inline_change().is_some());
+            times.push(elapsed);
+        }
+        times.sort_by(f64::total_cmp);
+        println!(
+            "64,000 changed lines · median parse and index {:.2} ms · 7 passes",
+            times[3]
+        );
     }
 }

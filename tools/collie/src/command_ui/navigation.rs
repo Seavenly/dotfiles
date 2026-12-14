@@ -14,7 +14,7 @@ use crate::{
 
 mod history;
 pub(crate) use history::{History, Layout, observe};
-pub(super) use history::{previous_space, previous_view};
+pub(super) use history::{previous_space, previous_terminal, previous_view};
 
 /// A reading point belongs to one document revision. The pixel offset is exact at its original width.
 #[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -121,6 +121,14 @@ impl WorkspaceResume {
     }
 
     fn waiting_for_connection(&self, s: &State) -> bool {
+        if crate::servers::multiple(s) {
+            let owner = match self {
+                Self::CommandReport { target, .. } => crate::server_id::server_of(&target.session),
+                Self::Review { git: Some(patch), .. } => patch.server(),
+                _ => crate::servers::primary(s),
+            };
+            return crate::servers::is_enabled(s, owner) && !crate::servers::ready(s, owner);
+        }
         #[cfg(collie_webview)]
         if let Self::CommandReport { target, .. } = self {
             return crate::local_html::waiting_for_command_bookmark(s, target);
@@ -138,6 +146,7 @@ impl WorkspaceResume {
 
 pub(crate) fn prepare_workspace_restore(s: &mut State, resume: bool) {
     let saved = resume.then(|| s.command.navigation().workspace.clone()).flatten();
+    s.command.restore_deadline = None;
     s.command.restore_workspace = saved.as_ref().map(|_| s.terminal_interaction_revision);
     s.command.workspace_view = saved.or_else(|| WorkspaceResume::capture(s));
     s.command.review_checkpoint = None;
@@ -155,9 +164,18 @@ pub(crate) fn sync_workspace(s: &mut State, tx: &mut Tx) -> bool {
     if can_restore
         && let Some(saved) = s.command.navigation().workspace.clone()
     {
-        if super::workspace_overlay_open(s) || saved.waiting_for_connection(s) {
+        if super::workspace_overlay_open(s) {
             s.command.restore_workspace = Some(s.terminal_interaction_revision);
             return false;
+        }
+        if saved.waiting_for_connection(s) {
+            let now = Instant::now();
+            let deadline = *s.command.restore_deadline.get_or_insert(now + Duration::from_secs(15));
+            if now < deadline {
+                tx.wake_after(deadline - now);
+                s.command.restore_workspace = Some(s.terminal_interaction_revision);
+                return false;
+            }
         }
         if saved.open(s, tx) {
             return true;
@@ -367,8 +385,15 @@ enum FeedbackLocation {
     Confirmation(String),
     Terminal,
     TerminalFont(crate::terminal::font_zoom::Visit),
-    ReviewHandoff,
-    CommandHandoff,
+}
+
+impl FeedbackLocation {
+    fn animate_overlay(&self, tx: &mut Tx) {
+        // Unprompted updates otherwise mount and unmount immediately.
+        if matches!(self, Self::Overlay | Self::Epic) {
+            tx.animated();
+        }
+    }
 }
 
 pub(super) enum Handoff {
@@ -459,13 +484,7 @@ pub(crate) fn set_review_handoff(s: &mut State, route: ReviewAgentRoute, tx: &mu
         route,
         connection: s.snapshot.connection_epoch,
     });
-    tx.announce(REVIEW_HANDOFF_DETAILS, rune::LiveRegion::Polite);
-    publish_feedback(
-        s,
-        "Ready · Enter to send".into(),
-        FeedbackLocation::ReviewHandoff,
-        tx,
-    );
+    tx.announce(HANDOFF_DETAILS, rune::LiveRegion::Polite);
 }
 
 pub(crate) fn set_command_handoff(s: &mut State, target: Target, selection: u64, tx: &mut Tx) {
@@ -474,23 +493,12 @@ pub(crate) fn set_command_handoff(s: &mut State, target: Target, selection: u64,
         connection: s.snapshot.connection_epoch,
         selection,
     });
-    tx.announce(REVIEW_HANDOFF_DETAILS, rune::LiveRegion::Polite);
-    publish_feedback(
-        s,
-        "Ready · Enter to send".into(),
-        FeedbackLocation::CommandHandoff,
-        tx,
-    );
+    tx.announce(HANDOFF_DETAILS, rune::LiveRegion::Polite);
 }
 
 pub(crate) fn clear_review_editor_feedback(s: &mut State) {
     if s.command.feedback.as_ref().is_some_and(|feedback| {
-        matches!(
-            feedback.location,
-            FeedbackLocation::Confirmation(_)
-                | FeedbackLocation::ReviewHandoff
-                | FeedbackLocation::CommandHandoff
-        )
+        matches!(feedback.location, FeedbackLocation::Confirmation(_))
     }) {
         s.command.feedback = None;
     }
@@ -505,6 +513,7 @@ pub(super) fn set_scale_feedback(s: &mut State, percent: u8, tx: &mut Tx) {
 }
 
 fn publish_feedback(s: &mut State, message: String, location: FeedbackLocation, tx: &mut Tx) {
+    location.animate_overlay(tx);
     let duration = Duration::from_secs(3);
     s.command.feedback = Some(Feedback {
         message,
@@ -514,30 +523,41 @@ fn publish_feedback(s: &mut State, message: String, location: FeedbackLocation, 
     tx.wake_after(duration);
 }
 
-pub(crate) fn poll_feedback(s: &mut State) -> bool {
-    if s.command
-        .feedback
-        .as_ref()
-        .is_some_and(|feedback| Instant::now() >= feedback.until)
-    {
+/// End only the size confirmation after its proof. Unrelated messages still
+/// participate in subsequent captures, including their normal expiration.
+#[cfg(feature = "desktop")]
+pub(crate) fn clear_size_confirmation(s: &mut State) {
+    if s.command.feedback.as_ref().is_some_and(|feedback| {
+        matches!(feedback.location, FeedbackLocation::Header | FeedbackLocation::TerminalFont(_))
+    }) {
         s.command.feedback = None;
-        return true;
     }
-    false
+}
+
+pub(crate) fn poll_feedback(s: &mut State, now: Instant, tx: &mut Tx) -> bool {
+    let Some(expired) = s.command.feedback.take_if(|feedback| now >= feedback.until) else {
+        return false;
+    };
+    expired.location.animate_overlay(tx);
+    true
 }
 
 pub(crate) const HEADER_STATUS_SLOT: &str = "header-status-slot";
 
 pub(crate) fn header_confirmation<'a>(s: &'a State, cx: &mut Cx<State>) -> Option<&'a str> {
     let feedback = s.command.feedback.as_ref()?;
-    if !matches!(feedback.location, FeedbackLocation::Confirmation(_)) {
-        return None;
-    }
+    let copied = match feedback.location {
+        FeedbackLocation::Confirmation(_) => true,
+        // Scale changes are also announced. If the full percentage cannot
+        // fit, keep the slot clear without covering controls or the terminal.
+        FeedbackLocation::Header => false,
+        _ => return None,
+    };
     let width = cx.layout_with(HEADER_STATUS_SLOT, |rect| rect[2].floor())?;
     [
         Some(feedback.message.as_str()),
-        Some("Copied"),
-        s.compact_layout.then_some("✓"),
+        copied.then_some("Copied"),
+        (copied && s.compact_layout).then_some("✓"),
     ]
     .into_iter()
     .flatten()
@@ -551,6 +571,9 @@ pub(crate) fn feedback(s: &State, confirmation_in_header: bool) -> Option<El> {
     let feedback = s.command.feedback.as_ref()?;
     match &feedback.location {
         FeedbackLocation::Overlay => Some(overlay_message(&feedback.message)),
+        FeedbackLocation::Terminal if command_handoff_pending(s) => {
+            Some(overlay_message(&feedback.message))
+        }
         FeedbackLocation::Epic if s.epic.open => Some(overlay_message(&feedback.message)),
         FeedbackLocation::Confirmation(details) if !confirmation_in_header => {
             Some(overlay_message(details))
@@ -559,29 +582,66 @@ pub(crate) fn feedback(s: &State, confirmation_in_header: bool) -> Option<El> {
     }
 }
 
-pub(crate) fn overlay_message(message: &str) -> El {
-    status_overlay(
-        "navigation-feedback-overlay",
-        "navigation-feedback",
-        message,
-        theme::MUTED,
+/// A persistent warning can outlive its workspace. Defer it while a
+/// drawer is open and leave enough room to read it without a hover device.
+pub(crate) fn notice(s: &State, touch: bool) -> Option<El> {
+    if s.notice.is_empty() || s.compact_drawer.is_some() || s.drawer_drag.is_some() {
+        return None;
+    }
+    let expected = s.notice.clone();
+    let dismiss = (expected != crate::SELECTION_PENDING_STATUS).then(|| {
+        let size = crate::ui::controls::target_size(touch, 28.0);
+        crate::ui::chrome_button("notice-dismiss", "×", false, move |s, tx| {
+            if s.notice == expected {
+                s.notice.clear();
+                tx.animated();
+            }
+        })
+        .label("Dismiss message")
+        .help("Dismiss message")
+        .size(size, size)
+        .px(2.0)
+        .preserve_focus_on_press(true)
+    });
+    Some(
+        row()
+            .key("collie-notice-overlay")
+            .anchored("app-header", Side::Bottom, Align::Center, 6.0)
+            .w_full()
+            .items_center()
+            .pl(10.0)
+            .pr(if dismiss.is_some() { 3.0 } else { 10.0 })
+            .py(3.0)
+            .gap(6.0)
+            .radius(5.0)
+            .border(1.0, color(theme::BORDER))
+            .fill(color(theme::PANEL))
+            .child(
+                rune::col()
+                    .key("notice-scroll")
+                    .min_w(0.0)
+                    .grow(1.0)
+                    .max_h(if touch { 72.0 } else { 60.0 })
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .scroll_edge_fade(6.0)
+                    .child(
+                        label(&s.notice)
+                            .key("collie-notice")
+                            .role("status")
+                            .color(color(theme::WORKING))
+                            .py(6.0)
+                            .wrap_anywhere(),
+                    ),
+            )
+            .children(dismiss),
     )
 }
 
-pub(crate) fn notice(s: &State) -> Option<El> {
-    (!s.notice.is_empty()).then(|| {
-        status_overlay(
-            "collie-notice-overlay",
-            "collie-notice",
-            &s.notice,
-            theme::WORKING,
-        )
-    })
-}
-
-fn status_overlay(key: &str, text_key: &str, message: &str, tone: theme::Role) -> El {
-    row()
-        .key(key)
+pub(crate) fn overlay_message(message: &str) -> El {
+    rune::col()
+        .key("navigation-feedback-overlay")
         .anchored("app-header", Side::Bottom, Align::Center, 6.0)
         .max_w(420.0)
         .px(10.0)
@@ -591,8 +651,9 @@ fn status_overlay(key: &str, text_key: &str, message: &str, tone: theme::Role) -
         .fill(color(theme::PANEL))
         .child(
             label(message)
-                .key(text_key)
-                .color(color(tone))
+                .key("navigation-feedback")
+                .wrap_anywhere()
+                .color(color(theme::MUTED))
                 .role("status")
                 .min_w(0.0)
                 .help_when_truncated(message)
@@ -603,7 +664,7 @@ fn status_overlay(key: &str, text_key: &str, message: &str, tone: theme::Role) -
 pub(crate) fn header_feedback(s: &State, confirmation: Option<&str>) -> Option<El> {
     let feedback = s.command.feedback.as_ref()?;
     let (caption, details) = match &feedback.location {
-        FeedbackLocation::Header => (feedback.message.as_str(), None),
+        FeedbackLocation::Header => (confirmation?, None),
         FeedbackLocation::Confirmation(details) => (confirmation?, Some(details)),
         _ => return None,
     };
@@ -630,18 +691,10 @@ pub(crate) fn header_feedback(s: &State, confirmation: Option<&str>) -> Option<E
 }
 
 pub(crate) fn terminal_feedback(s: &State) -> Option<El> {
-    let feedback = s.command.feedback.as_ref()?;
-    if feedback.location == FeedbackLocation::CommandHandoff && command_handoff_pending(s) {
-        return Some(
-            label(&feedback.message)
-                .key("command-handoff-ready")
-                .role("status")
-                .label(REVIEW_HANDOFF_DETAILS)
-                .help(REVIEW_HANDOFF_DETAILS)
-                .min_w(0.0)
-                .truncate(),
-        );
+    if command_handoff_pending(s) {
+        return Some(handoff_hint("command-handoff-ready", s.compact_layout));
     }
+    let feedback = s.command.feedback.as_ref()?;
     (feedback.location == FeedbackLocation::Terminal).then(|| {
         label(&feedback.message)
             .key("navigation-feedback")
@@ -652,7 +705,7 @@ pub(crate) fn terminal_feedback(s: &State) -> Option<El> {
     })
 }
 
-const REVIEW_HANDOFF_DETAILS: &str =
+const HANDOFF_DETAILS: &str =
     "Draft ready in this agent terminal. Press Enter here to send.";
 
 pub(crate) fn command_handoff_pending(s: &State) -> bool {
@@ -663,42 +716,28 @@ pub(crate) fn review_handoff_pending(s: &State) -> bool {
     matches!(&s.command.pending_handoff, Some(handoff @ Handoff::Review { .. }) if handoff.current(s))
 }
 
-fn finish_handoff(s: &mut State, location: FeedbackLocation) -> bool {
-    s.command.pending_handoff = None;
-    if s.command
-        .feedback
-        .as_ref()
-        .is_some_and(|feedback| feedback.location == location)
-    {
-        s.command.feedback = None;
-        return true;
-    }
-    false
-}
-
 pub(crate) fn clear_command_handoff(s: &mut State) -> bool {
-    command_handoff_pending(s) && finish_handoff(s, FeedbackLocation::CommandHandoff)
+    command_handoff_pending(s) && s.command.pending_handoff.take().is_some()
 }
 
 pub(crate) fn clear_review_handoff(s: &mut State) -> bool {
-    review_handoff_pending(s) && finish_handoff(s, FeedbackLocation::ReviewHandoff)
+    review_handoff_pending(s) && s.command.pending_handoff.take().is_some()
+}
+
+// A prepared prompt belongs to its receiving terminal, independently of transient feedback.
+fn handoff_hint(key: &'static str, compact: bool) -> El {
+    label(if compact { "↵ Send" } else { "Unsent · Enter to send" })
+        .key(key)
+        .role("status")
+        .label(HANDOFF_DETAILS)
+        .help(HANDOFF_DETAILS)
+        .color(color(theme::PROSE))
+        .min_w(0.0)
+        .truncate()
 }
 
 pub(crate) fn review_handoff_hint(s: &State, compact: bool) -> Option<El> {
-    let hint = s.command.feedback.as_ref().filter(|feedback| {
-        feedback.location == FeedbackLocation::ReviewHandoff && review_handoff_pending(s)
-    })?;
-    let message = if compact { "↵ Send" } else { &hint.message };
-    Some(
-        label(message)
-            .key("review-agent-handoff-ready")
-            .role("status")
-            .label(REVIEW_HANDOFF_DETAILS)
-            .help(REVIEW_HANDOFF_DETAILS)
-            .color(color(theme::PROSE))
-            .min_w(0.0)
-            .truncate(),
-    )
+    review_handoff_pending(s).then(|| handoff_hint("review-agent-handoff-ready", compact))
 }
 
 pub(super) fn history_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {

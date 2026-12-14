@@ -165,6 +165,30 @@ impl Tunnel {
 }
 
 impl Bundle {
+    pub fn hq_port(&self) -> Option<u16> {
+        self.hq.as_ref().map(|hq| hq.port)
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub fn additional(base: Option<&Self>, config: &crate::servers::Config) -> Self {
+        Self {
+            demo: false,
+            socket: None,
+            ssh: Some(Ssh {
+                host: config.host.clone(),
+                socket: config.socket.clone(),
+                config: base.and_then(|b| b.ssh.as_ref()?.config.clone()),
+            }),
+            hq: config.hq_port.parse().ok().map(|port| Hq {
+                token: PathBuf::from(&config.token_file),
+                client: None,
+                port,
+            }),
+            resources: base.map(|b| b.resources.clone())
+                .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR"))),
+        }
+    }
+
     fn prepare_socket(&mut self) -> Result<Option<tempfile::TempDir>> {
         if self.ssh.is_none() {
             return Ok(None);

@@ -11,6 +11,9 @@ use rune::tok::TextStyle;
 use rune::{Align, Color, Cx, El, Key, KeyEvent, Mods, Side, Tx, col, el, row, text, text_input};
 
 pub(crate) mod brand;
+pub(crate) mod controls;
+pub(crate) mod motion;
+pub(crate) mod type_scale;
 pub(crate) mod question_details;
 mod draft_sheet;
 pub(crate) mod sheet_keys;
@@ -48,6 +51,7 @@ impl Drawer {
     }
 
     pub(crate) fn dismiss(s: &mut State) -> Option<(Self, bool)> {
+        s.drawer_drag = None;
         let drawer = s.compact_drawer.take()?;
         Some((drawer, drawer.close_menu(s)))
     }
@@ -58,6 +62,26 @@ impl Drawer {
             return true;
         }
         false
+    }
+
+    // Keep the gesture on the workspace until release. In particular, a
+    // cancelled peek must not move keyboard focus or close the active IME.
+    fn drag(self, s: &mut State, drag: &rune::Drag, tx: &mut Tx, closing: bool) {
+        let inward = if self == Self::Sessions { drag.dx } else { -drag.dx };
+        let travel = if closing { -inward } else { inward };
+        let enabled = if closing { s.compact_drawer == Some(self) } else { drawer_swipes_available(s) };
+        if drag.phase == rune::Phase::Up {
+            s.drawer_drag = None;
+            if !drag.cancelled() && travel > 48.0 && enabled {
+                self.toggle(s, tx);
+            }
+            tx.animated();
+        } else if drag.phase == rune::Phase::Move && enabled {
+            s.drawer_drag = Some((self, travel.max(0.0)));
+            tx.instant();
+        } else {
+            tx.live_only();
+        }
     }
 
     fn close_menu(self, s: &mut State) -> bool {
@@ -71,9 +95,16 @@ impl Drawer {
 
 const DRAWER_SWIPE_EDGE: f32 = 24.0;
 
+// Use the same release curve for the draft sheet and both drawers.
+fn panel_settle() -> rune::Curve {
+    motion::panel()
+}
+
 fn drawer_swipes_available(s: &State) -> bool {
     s.compact_drawer.is_none()
         && s.terminal_touch_selection.is_none()
+        && !command_sheet_open(s)
+        && s.sheet_key_edit == sheet_keys::Editing::Off
         && !s.today.open
         && crate::command_ui::showing_shell_workspace(s)
         && terminal_is_showing(s)
@@ -221,7 +252,8 @@ pub(super) fn heading_color(s: &State, panel: crate::journal::Panel) -> Color {
 
 pub(super) fn poll_age(s: &mut State, tx: &mut Tx) -> bool {
     let shown = if s.usage.is_some() {
-        true
+        // Usage schedules its own tick at the next provider reset boundary.
+        false
     } else if s.show_notifications {
         s.attention
             .notifications
@@ -260,7 +292,7 @@ pub(super) fn poll_age(s: &mut State, tx: &mut Tx) -> bool {
 }
 pub(super) fn label(content: impl Into<String>) -> El {
     text(content)
-        .font(font(12.0, 500.0))
+        .font(type_scale::control())
         .color(color(theme::MUTED))
 }
 
@@ -405,7 +437,7 @@ pub(super) fn key_hints(
                     .gap(4.0)
                     .child(chord(keys))
                     .children(
-                        (!caption.is_empty()).then(|| label(*caption).font(font(11.0, 500.0))),
+                        (!caption.is_empty()).then(|| label(*caption).font(type_scale::metadata())),
                     )
             }));
         row()
@@ -441,7 +473,8 @@ pub(super) fn workspace_pane(content: El) -> El {
 /// The panels sit `inset` in from every window edge, the same as the gap between two
 /// panels, so a frame of equal width goes all round the window, as in Herdr. A short
 /// window's hairline inset stays top and bottom only, leaving its width to the panels.
-fn inset_workspace(content: El, inset: f32) -> El {
+fn inset_workspace(content: El, key: &str, drawers: DrawerLayout) -> El {
+    let inset = drawers.inset;
     col()
         .key("workspace-inset")
         .w_full()
@@ -449,7 +482,7 @@ fn inset_workspace(content: El, inset: f32) -> El {
         .min_h(0.0)
         .py(inset)
         .px(if inset >= 1.0 { inset } else { 0.0 })
-        .child(content)
+        .child(motion::workspace(key, content, drawers.reduced_motion))
 }
 
 pub(crate) fn search_icon() -> El {
@@ -477,7 +510,7 @@ pub(super) fn button(key: &str, title: &str, action: impl Fn(&mut State, &mut Tx
         crate::journal::pressed(s, &control, tx);
         action(s, tx);
     };
-    row()
+    motion::press(row())
         .key(key)
         .role("button")
         .label(title)
@@ -491,7 +524,7 @@ pub(super) fn button(key: &str, title: &str, action: impl Fn(&mut State, &mut Tx
         .on_press_tx(action)
         .child(
             text(title)
-                .font(font(12.0, 500.0))
+                .font(type_scale::control())
                 .color(color(theme::TEXT))
                 .truncate(),
         )
@@ -503,7 +536,7 @@ fn filled_action(
     hover: theme::Role,
     action: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
-    button(key, title, action)
+    motion::action(button(key, title, action))
         .press_on_return()
         .h(30.0)
         .px(10.0)
@@ -595,23 +628,62 @@ fn popup_menu(s: &State, appearance: theme::Theme, touch: bool, [x, y, w, h]: [f
     layer
 }
 
-pub(super) fn search_overlay(key: &str, [left, top, width, height]: [f32; 4]) -> El {
+fn dialog_layer(key: &str, [left, top, width, height]: [f32; 4]) -> El {
     col()
         .key(key)
         .pin(Some(left), Some(top), None, None)
         .size(width, height)
-        .fill(Color::BLACK.alpha(0.54))
-        .pt((height * 0.1).clamp(16.0, 76.0))
+}
+
+pub(super) fn search_overlay(key: &str, bounds: [f32; 4]) -> El {
+    dialog_layer(key, bounds)
+        .pt((bounds[3] * 0.1).clamp(16.0, 76.0))
         .pb(8.0)
         .items_center()
 }
 
-pub(super) fn form_overlay(key: &str, [left, top, width, height]: [f32; 4]) -> El {
-    el().key(key)
-        .pin(Some(left), Some(top), None, None)
-        .size(width, height)
-        .fill(Color::BLACK.alpha(0.54))
-        .center()
+pub(super) fn form_overlay(key: &str, bounds: [f32; 4]) -> El {
+    dialog_layer(key, bounds).center()
+}
+
+// The dimmer belongs to the depth in the stack, not to the dialog. Keep it
+// mounted when switching between Tasks and Commands. Only this inert layer
+// fades, so an outgoing modal cannot retain input, focus or a stale hit area.
+fn backdrop(key: &str, bounds: [f32; 4], alpha: f32, reduced: bool) -> El {
+    let scrim = dialog_layer(key, bounds)
+        .a11y_hidden()
+        .inert()
+        .fill(color(theme::SCRIM).alpha(alpha));
+    if reduced { scrim } else { motion::feedback(scrim) }
+}
+
+fn dialog_layers(s: &State, bounds: [f32; 4], touch: bool, reduced: bool) -> Vec<El> {
+    const DIM: f32 = 0.54;
+    let mut layers = Vec::new();
+    let mut push = |dialog: Option<El>, alpha| {
+        if let Some(dialog) = dialog {
+            let key = format!("dialog-backdrop-{}", layers.len() / 2);
+            layers.push(backdrop(&key, bounds, alpha, reduced));
+            layers.push(dialog);
+        }
+    };
+    push(crate::command_ui::finder_view(s, bounds, touch), DIM);
+    push(crate::command_ui::palette::view(s, bounds, touch), DIM);
+    push(crate::command_ui::launch::view(s, bounds, touch), DIM);
+    push(crate::command_ui::repositories::view(s, bounds, touch), DIM);
+    push(crate::review_ui::files::view(s, bounds, touch), DIM);
+    if let Some((draft, dim)) = crate::review_ui::drafts::view(s, bounds, touch) {
+        push(Some(draft), dim);
+    }
+    push(crate::command_ui::rename::view(s, bounds, touch), DIM);
+    push(crate::wait_editor_ui::view(s, bounds, touch), DIM);
+    push(crate::command_ui::shortcuts::view(s, bounds, touch), DIM);
+    push(terminal_close::dialog(s, bounds, touch), DIM);
+    push(crate::connection_ui::dialog(s, bounds, touch), DIM);
+    push(crate::task_cleanup_ui::view(s, bounds, touch), DIM);
+    push(crate::archive_retention_ui::view(s, bounds, touch), DIM);
+    push(crate::usage_ui::view(s, bounds, touch), DIM);
+    layers
 }
 
 pub(super) fn menu_item(
@@ -714,10 +786,25 @@ pub(super) fn tight_terminal(short_landscape: bool, height: f32) -> bool {
     short_landscape && height < TIGHT_TERMINAL_HEIGHT
 }
 
+fn command_sheet_open(s: &State) -> bool {
+    s.expanded_terminal_draft.as_ref()
+        .is_some_and(|(review, target)| !review && s.snapshot.selected.as_ref() == Some(target))
+}
+
+pub(super) fn sheet_notice(s: &State) -> Option<&str> {
+    #[cfg(collie_webview)]
+    if s.html.open() {
+        return None;
+    }
+    (!s.notice.is_empty() && (command_sheet_open(s) || s.draft_drag < 0.0))
+        .then_some(s.notice.as_str())
+}
+
 fn work_column(
     s: &State,
     catalog: &crate::command_ui::Catalog<'_>,
     inline_shell_actions: Option<El>,
+    touch_entry: bool,
     short_landscape: bool,
     touch_controls: bool,
     height: f32,
@@ -747,11 +834,6 @@ fn work_column(
             .selected
             .as_ref()
             .is_some_and(|target| crate::terminal::composer::retry_needed(s, false, target));
-    let context = if retry {
-        terminal_retry_status(true)
-    } else {
-        crate::command_ui::terminal_context(s, catalog, touch_controls)
-    };
     let mut controls = row()
         .key(if folded { "app-header" } else { "terminal-context-toolbar" })
         .on_layout_tx(crate::command_ui::pane_sizes::layout_terminal_toolbar)
@@ -764,43 +846,48 @@ fn work_column(
     if folded {
         controls = controls
             .child(compact_drawer_button(s, Drawer::Sessions, "mobile-sessions", "Sessions", true))
-            .child(crate::command_ui::terminal_switcher(s, catalog, context));
-        if let Some(target) = s.snapshot.selected.as_ref() {
-            let shared_width = crate::terminal::shared_grid_needs_fit(s);
-            controls = controls
-                .children(crate::command_ui::inspector::terminal_requests(s, target, true)
-                    .map(|request| request.min_w(44.0).h(44.0)))
-                .children(shared_width.then(|| {
-                    let target = target.clone();
-                    chrome_button("resize-terminal-fit", "Fit", false, move |s, tx| {
-                        crate::command_ui::terminal_tools::resize_here(s, &target, tx);
-                    })
-                    .label("Fit terminal to this screen")
-                    .help("Resize the shared Rex terminal to fit this screen")
-                    .press_on_return()
-                    .size(44.0, 44.0)
-                }))
-                .child(crate::command_ui::terminal_tools::trigger(s, true).size(44.0, 44.0));
+            .child(crate::command_ui::terminal_switcher(s, catalog, retry));
+        let report = s.snapshot.selected.as_ref()
+            .is_some_and(|target| cfg!(collie_webview) && crate::reports::published(s, target).is_some());
+        // Keep the action menu and Details fixed as the report becomes available.
+        if !report && crate::terminal::shared_grid_needs_fit(s)
+            && let Some(target) = s.snapshot.selected.clone()
+        {
+            let help = crate::command_ui::terminal_tools::resize_help(s);
+            controls = controls.child(
+                chrome_button("resize-terminal-fit", "Resize here", false, move |s, tx| {
+                    crate::command_ui::terminal_tools::resize_here(s, &target, tx);
+                })
+                .label(&help).help(&help).px(4.0).h(44.0),
+            );
         }
-        controls = controls
-            .child(compact_drawer_button(s, Drawer::Details, "mobile-details", "Details", true));
     } else {
+        let context = if retry {
+            terminal_retry_status(true)
+        } else {
+            crate::command_ui::terminal_context(s, catalog)
+        };
         controls = controls.child(if narrow {
             context.clip_rounded(0.0)
         } else {
             context
         });
     }
-    if let Some(target) = s.snapshot.selected.clone().filter(|_| !folded) {
-        controls = controls.children(
-            crate::command_ui::inspector::terminal_requests(s, &target, narrow).map(action),
-        );
+    if let Some(target) = s.snapshot.selected.clone() {
+        if !folded {
+            controls = controls.children(
+                crate::command_ui::inspector::terminal_requests(s, &target, narrow).map(action),
+            );
+        }
         #[cfg(collie_webview)]
         if crate::reports::published(s, &target).is_some() {
             let owner = target.clone();
             controls = controls.child(with_availability(
                 action(
                     chrome_button("open-task-report", "Report", false, move |s, tx| {
+                        if s.snapshot.selected.as_ref() != Some(&owner) {
+                            return;
+                        }
                         crate::local_html::show_task(s, &owner);
                         if tx.by_keys() && s.html.open() {
                             crate::local_html::focus_returned_report(s, tx);
@@ -809,17 +896,24 @@ fn work_column(
                     .label("Open task report")
                     .help("Open the selected task’s report")
                     .press_on_return()
-                    .px(if narrow { 4.0 } else { 8.0 })
-                    .h(26.0),
+                    .px(if narrow || folded { 4.0 } else { 8.0 })
+                    .h(if folded { 44.0 } else { 26.0 }),
                 ),
                 s.hq_worker.is_some(),
             ));
         }
-        let layout_in_menu = crate::command_ui::terminal_tools::layout_in_menu(s);
+        let layout_in_menu = folded || crate::command_ui::terminal_tools::layout_in_menu(s);
         if !layout_in_menu {
             controls = controls.children(crate::command_ui::split::restore_control(s).map(action));
         }
-        controls = controls.child(action(crate::command_ui::terminal_tools::trigger(s, false)));
+        if folded {
+            let details = crate::command_ui::inspector::folded_requests(s).unwrap_or_else(|| {
+                compact_drawer_button(s, Drawer::Details, "mobile-details", "Details", true)
+            });
+            controls = controls.child(details);
+        }
+        let trigger = crate::command_ui::terminal_tools::trigger(s, folded);
+        controls = controls.child(if folded { trigger.size(44.0, 44.0) } else { action(trigger) });
         if !layout_in_menu {
             controls = controls.children(crate::command_ui::split::layers::trigger(s).map(action));
         }
@@ -830,7 +924,7 @@ fn work_column(
                     crate::command_ui::terminal_tools::resize_here(s, &take, tx);
                 })
                 .press_on_return()
-                .help("Resize this terminal for the Collie window")
+                .help(crate::command_ui::terminal_tools::resize_help(s))
                 .h(26.0),
             ));
         }
@@ -846,25 +940,33 @@ fn work_column(
         catalog,
         crate::terminal::view(s, short_landscape || folded, tight),
     );
-    let sheet_open = folded && s.expanded_terminal_draft.as_ref()
-        .is_some_and(|(review, target)| !review && s.snapshot.selected.as_ref() == Some(target));
+    let sheet_open = folded && command_sheet_open(s);
     center
         .child(if sheet_open { terminal.opacity(0.5) } else { terminal })
-        .children(terminal_footer(s, short_landscape || folded))
+        .children(terminal_footer(s, short_landscape || folded, touch_controls, touch_entry))
 }
 
-fn terminal_footer(s: &State, short_landscape: bool) -> Option<El> {
+fn terminal_footer(s: &State, short_landscape: bool, touch: bool, touch_entry: bool) -> Option<El> {
     use crate::terminal::search;
 
-    if let Some(bar) = search::bar(s) {
-        return Some(bar);
+    if search::in_command(s) {
+        // Find owns the input slot. A second Scrollback row would hide
+        // the highlighted line on short screens.
+        return if touch_entry {
+            None
+        } else {
+            search::bar(s, None, touch.then_some(48.0))
+        };
     }
     let frame = s.snapshot.frame.as_ref();
     let reading_history = frame.is_some_and(|frame| frame.reading_history);
+    let shared;
     let status = if reading_history {
         Some("Scrollback")
     } else if s.snapshot.terminal_owned_elsewhere {
-        Some("Size managed by another Rex client")
+        shared = crate::command_ui::terminal_tools::shared_size(s)
+            .map_or_else(|| "Shared terminal".to_owned(), |size| format!("Shared {size}"));
+        Some(shared.as_str())
     } else if frame.is_none()
         && s.snapshot.selected.is_some()
         && matches!(s.snapshot.connection, Connection::Online(_))
@@ -875,7 +977,9 @@ fn terminal_footer(s: &State, short_landscape: bool) -> Option<El> {
         None
     };
     let feedback = crate::command_ui::navigation::terminal_feedback(s);
-    if short_landscape && !reading_history && feedback.is_none() {
+    // Touch Find already owns the composer slot. Only the desktop layout
+    // needs a permanent empty footer to keep Find from resizing the PTY.
+    if feedback.is_none() && ((short_landscape && !reading_history) || (touch_entry && status.is_none())) {
         return None;
     }
     Some(row()
@@ -910,6 +1014,14 @@ fn terminal_footer(s: &State, short_landscape: bool) -> Option<El> {
         })))
 }
 
+// A cached catalog belongs to the reconnecting server only. Other live
+// servers must remain reachable from both the sidebar and the shell strip.
+fn cached_catalog(s: &State) -> Option<&[Session]> {
+    s.snapshot.cached_sessions.as_deref().filter(|_| {
+        !crate::servers::multiple(s) || s.snapshot.sessions.is_empty()
+    })
+}
+
 fn terminal_workspace(
     s: &State,
     session: Option<&Session>,
@@ -932,7 +1044,9 @@ fn terminal_workspace(
         s,
         tab_space,
         cached.unwrap_or(catalog),
-        !short_landscape && !folded,
+        // Collapse the strip without changing the column width when
+        // the inner display has little height above the keyboard.
+        !short_landscape && !folded && !(phone_composer && height <= 430.0),
         touch_controls,
         tall_terminal_toolbar(s, short_landscape, touch_controls, height),
     );
@@ -944,18 +1058,19 @@ fn terminal_workspace(
         inline_shell_actions = inline_shell_actions.map(El::inert);
     }
     // The tab strip can appear after the selected terminal is already receiving input.
+    #[cfg(collie_webview)]
+    let touch_entry = touch_entry && !s.html.open();
     let work = work_column(
         s,
         if folded { cached.unwrap_or(catalog) } else { catalog },
         inline_shell_actions,
+        touch_entry,
         short_landscape,
         touch_controls,
         height,
         folded,
     )
     .key("terminal-work-column");
-    #[cfg(collie_webview)]
-    let touch_entry = touch_entry && !s.html.open();
     let touch_target = s.snapshot.selected.as_ref().filter(|_| touch_entry);
     workspace_pane(
         col()
@@ -999,10 +1114,13 @@ fn terminal_workspace(
 }
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    #[cfg(all(target_os = "android", collie_webview))]
+    cx.reduced_motion(cx.system_reduced_motion() || crate::android_host::reduced_motion());
     view_for_device(s, cx, cfg!(target_os = "android"))
 }
 
 pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El {
+    if s.command.reduce_motion() { cx.reduced_motion(true); }
     let appearance = s.command.interface_theme();
     theme::install(appearance);
     let zoom = crate::command_ui::ui_scale::factor(s);
@@ -1051,7 +1169,7 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
             .keycaps(
                 color(theme::FIELD),
                 color(theme::PROSE),
-                font(11.0, 500.0).mono(),
+                type_scale::metadata().mono(),
                 false,
             ),
     );
@@ -1066,11 +1184,13 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
     };
     let confirmation = crate::command_ui::navigation::header_confirmation(s, cx);
     let keyboard_open = cx.keyboard_inset() > 0.0;
-    let compact = width < 720.0 || (keyboard_open && height <= SHORT_WORKSPACE_HEIGHT);
+    let compact = width < f32::from(crate::command_ui::pane_sizes::DOCK_WIDTH)
+        || (keyboard_open && height <= SHORT_WORKSPACE_HEIGHT);
     let touch_controls = compact || phone || cx.touch_controls();
     let folded = phone
         && compact
-        && (280.0..540.0).contains(&width)
+        && width >= 280.0
+        && (width < 540.0 || (keyboard_open && height <= SHORT_WORKSPACE_HEIGHT))
         && !s.today.open
         && !s.review.open
         && !s.epic.open
@@ -1089,15 +1209,22 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
     } else {
         None
     };
-    let view = app(
+    let view = motion::hover(app(
         s,
-        (width, height, keyboard_open, folded, phone),
+        (folded, phone),
         compact,
         touch_controls,
-        workspace_inset,
+        DrawerLayout {
+            width,
+            height,
+            inset: workspace_inset,
+            keyboard_open,
+            mobile_navigation: folded || (phone && compact && width < 540.0),
+            reduced_motion: cx.is_reduced_motion(),
+        },
         cx.titlebar_inset(),
         confirmation,
-    )
+    ))
         // Workspace controls can take these keys before the focused surface.
         .on_key_preview(|s: &mut State, event, tx| {
             crate::review_ui::patch_toolbar::android_back(s, event, tx)
@@ -1151,6 +1278,7 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
             }),
         )
         .on_window_focus(|s: &mut State, focused, tx| {
+            crate::command_ui::inspector::window_focus(s, focused);
             s.window_focused = Some(focused);
             if !focused {
                 s.foreground_fit = None;
@@ -1164,14 +1292,18 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
             }
         })
         .children(crate::notifications::toasts(s, cx, (width, height), insets))
-        .children(crate::notifications::center(s, content_bounds))
+        .children(crate::notifications::center(s, content_bounds, touch_controls).into_iter().flat_map(|center| [
+            backdrop("notification-backdrop", content_bounds, 0.54, cx.is_reduced_motion()),
+            center,
+        ]))
         .children(
             crate::command_ui::split::layers::restoring(s)
-                .or_else(|| crate::command_ui::navigation::notice(s))
+                .or_else(|| crate::command_ui::navigation::notice(s, touch_controls)
+                    .filter(|_| !folded || sheet_notice(s).is_none()))
                 .or_else(|| {
                     crate::command_ui::navigation::feedback(
                         s,
-                        confirmation.is_some() && feedback_anchor.is_none(),
+                        confirmation.is_some() && (feedback_anchor.is_none() || s.review.open || phone),
                     )
                 })
                 .or_else(|| {
@@ -1184,11 +1316,19 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
                         crate::command_ui::navigation::overlay_message("Saving image on Rex…")
                     })
                 })
-                .map(|overlay| match feedback_anchor {
-                    Some(tabs) => overlay
-                        .anchored_fit(tabs, Side::Bottom, Align::Center, 4.0)
-                        .anchored_in("workspace-inset"),
-                    None => overlay,
+                .map(|overlay| {
+                    let overlay = if cx.is_reduced_motion() {
+                        overlay
+                    } else {
+                        motion::feedback(overlay)
+                    };
+                    let overlay = overlay
+                        .max_w((width - 16.0).clamp(0.0, 420.0))
+                        .anchored_in("workspace-inset");
+                    match feedback_anchor {
+                        Some(tabs) => overlay.anchored_fit(tabs, Side::Bottom, Align::Center, 4.0),
+                        None => overlay,
+                    }
                 }),
         )
         .children(crate::command_ui::terminal_tools::popover(s, touch_controls, folded))
@@ -1200,20 +1340,7 @@ pub(super) fn view_for_device(s: &State, cx: &mut Cx<State>, phone: bool) -> El 
         .children(crate::review_ui::detail_tools::menu(s))
         .children(crate::today_ui::brief_actions_menu(s, touch_controls, height))
         .children(crate::command_ui::leader::hint(s, width))
-        .children(crate::command_ui::finder_view(s, content_bounds, touch_controls))
-        .children(crate::command_ui::palette::view(s, content_bounds, touch_controls))
-        .children(crate::command_ui::launch::view(s, content_bounds, touch_controls))
-        .children(crate::command_ui::repositories::view(s, content_bounds, touch_controls))
-        .children(crate::review_ui::files::view(s, content_bounds, touch_controls))
-        .children(crate::review_ui::drafts::view(s, content_bounds, touch_controls))
-        .children(crate::command_ui::rename::view(s, content_bounds, touch_controls))
-        .children(crate::wait_editor_ui::view(s, content_bounds, touch_controls))
-        .children(crate::command_ui::shortcuts::view(s, content_bounds))
-        .children(terminal_close::dialog(s, content_bounds, touch_controls))
-        .children(crate::connection_ui::dialog(s, content_bounds))
-        .children(crate::task_cleanup_ui::view(s, content_bounds, touch_controls))
-        .children(crate::archive_retention_ui::view(s, content_bounds, touch_controls))
-        .children(crate::usage_ui::view(s, content_bounds, touch_controls));
+        .children(dialog_layers(s, content_bounds, touch_controls, cx.is_reduced_motion()));
     let view = view.children(popup_menu(s, appearance, touch_controls, content_bounds));
     #[cfg(collie_webview)]
     let view = view.children(crate::local_html::cover_watch(s));
@@ -1363,15 +1490,39 @@ pub(super) fn compact_pane_layout(tabs: El, content: El, short_landscape: bool) 
     workspace.w_full().min_h(0.0)
 }
 
-fn workspace_tabs(s: &State, compact: bool, touch: bool, tight: bool) -> El {
-    let height = if touch { 44.0 } else { WORKSPACE_TAB_HEIGHT };
+#[derive(Clone, Copy, PartialEq)]
+enum TabSpace {
+    Regular,
+    Tight,
+    Paired,
+    Scroll,
+}
+
+impl TabSpace {
+    fn drawer(width: f32, height: f32) -> Self {
+        if width >= 255.0 {
+            Self::Regular
+        } else if width >= 208.0 {
+            Self::Tight
+        } else if height > SHORT_WORKSPACE_HEIGHT && width >= 132.0 {
+            Self::Paired
+        } else {
+            Self::Scroll
+        }
+    }
+}
+
+fn workspace_tabs(s: &State, compact: bool, touch: bool, space: TabSpace) -> El {
+    let tight = space != TabSpace::Regular;
+    let paired = space == TabSpace::Paired && s.hq_expected();
+    let height = controls::target_size(touch, WORKSPACE_TAB_HEIGHT);
     let tab = |key: &str, title: &str, current: bool, action: fn(&mut State, &mut Tx)| {
         let today = key == "show-today";
         let counts = s.attention.today_counts.as_ref().filter(|_| today);
         let pending = counts
             .filter(|data| data.error.is_none() && data.slice > 0)
             .map(|data| data.slice);
-        let mut control = col()
+        let mut control = motion::press(col())
             .key(key)
             .role("tab")
             .label(pending.map_or_else(
@@ -1402,6 +1553,7 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool, tight: bool) -> El {
                         11.0
                     })
                     .items_center()
+                    .justify_center()
                     .gap(4.0)
                     .child(
                         // As wide as the bold, selected label, so selecting a tab never
@@ -1428,18 +1580,13 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool, tight: bool) -> El {
                     })),
             )
             .child(
-                el().key(if current {
-                    "selected-underline"
-                } else {
-                    "inactive-underline"
-                })
-                .w_full()
-                .h(2.0)
-                .fill(if current {
-                    color(theme::ACCENT)
-                } else {
-                    Color::TRANSPARENT
-                }),
+                el().key(format!("{key}/underline"))
+                    .w_full()
+                    .h(2.0)
+                    .fill(color(theme::ACCENT))
+                    .animated_changes()
+                    .opacity(if current { 1.0 } else { 0.0 })
+                    .opacity_motion(motion::indicator(current)),
             );
         if let Some(counts) = counts {
             control = control.help(counts.error.clone().unwrap_or_else(|| {
@@ -1449,7 +1596,7 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool, tight: bool) -> El {
                 )
             }));
         }
-        control
+        if paired { control.w_frac(0.5) } else { control }
     };
     let command = !s.today.open && !s.review.open && !s.epic.open;
     let command_key = if s.today.open {
@@ -1466,7 +1613,13 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool, tight: bool) -> El {
         .role("tablist")
         .label("Workspaces")
         .focus_group()
-        .on_key(move |_: &mut State, event, tx| browse_tabs(&keys[..count], event, tx, None))
+        .on_key(move |_: &mut State, event, tx| {
+            if paired && matches!(event.key, Key::Up | Key::Down) {
+                let column = usize::from(matches!(tx.focused(), Some("show-today" | "show-epic")));
+                return browse_tabs(&[keys[column], keys[column + 2]], event, tx, None);
+            }
+            browse_tabs(&keys[..count], event, tx, (space == TabSpace::Scroll).then_some("workspace-tabs"))
+        })
         .h(height)
         .gap(if tight { 1.0 } else { 3.0 })
         .child(tab(
@@ -1500,7 +1653,25 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool, tight: bool) -> El {
                 s.show_epic(tx);
             }));
     }
-    tabs
+    // Keep labels and touch targets inside a narrow folded drawer. With
+    // the keyboard up, preserve a full row of content beneath the switcher.
+    if paired {
+        tabs.w_full().h(height * 2.0).gap(0.0).flex_wrap()
+    } else if space == TabSpace::Scroll {
+        tabs.w_full().scroll_x().scroll_edge_fade(8.0).scroll_margin(8.0)
+    } else {
+        tabs
+    }
+}
+
+#[derive(Clone, Copy)]
+struct DrawerLayout {
+    width: f32,
+    height: f32,
+    inset: f32,
+    keyboard_open: bool,
+    mobile_navigation: bool,
+    reduced_motion: bool,
 }
 
 /// The window's top row also holds the window buttons (`main`'s `Chrome` places them in
@@ -1508,16 +1679,16 @@ fn workspace_tabs(s: &State, compact: bool, touch: bool, tight: bool) -> El {
 /// it. `titlebar` is how far the buttons reach in from the leading edge: 0 in full screen.
 fn app(
     s: &State,
-    (width, height, keyboard_open, folded, phone): (f32, f32, bool, bool, bool),
+    (folded, phone): (bool, bool),
     touch_layout: bool,
     touch_controls: bool,
-    workspace_inset: f32,
+    drawers: DrawerLayout,
     titlebar: f32,
     confirmation: Option<&str>,
 ) -> El {
     // Review has no Sessions or Details drawer buttons in this row.
     let review = s.review.open && !s.today.open && !s.epic.open;
-    let mobile_navigation = phone && touch_layout && width < 540.0;
+    let DrawerLayout { width, height, keyboard_open, mobile_navigation, .. } = drawers;
     let short_review = review && height <= SHORT_WORKSPACE_HEIGHT;
     let inline_width = if review { 400.0 } else { 540.0 };
     let narrow_keyboard =
@@ -1529,7 +1700,13 @@ fn app(
     let short_landscape = landscape_header && height <= SHORT_WORKSPACE_HEIGHT;
     let short_dialog = touch_layout && height < 220.0
         && crate::command_ui::workspace_dialog_open(s);
-    let terminal_touch_entry = (cfg!(target_os = "android") || touch_layout) && !short_dialog;
+    let terminal_touch_entry = (phone || touch_layout) && !short_dialog;
+    // Unfolding mid-draft must not turn Return from a newline into Send,
+    // or turn a key being reordered into a live terminal keystroke.
+    // Below the single-bar breakpoint, the second header needs the
+    // height occupied by the sheet handle. Keep the inline keyboard.
+    let phone_composer = phone && (width >= 280.0
+        || command_sheet_open(s) || s.sheet_key_edit != sheet_keys::Editing::Off);
     let short_terminal = short_landscape || short_dialog;
     let compact_header = width
         < if cfg!(target_os = "macos") {
@@ -1537,7 +1714,7 @@ fn app(
         } else {
             960.0
         };
-    let narrow_header = width < 600.0;
+    let narrow_header = width < 600.0 || (touch_controls && width < 850.0);
     let online = matches!(s.snapshot.connection, Connection::Online(_));
     let padding = if compact_header { 10.0 } else { 12.0 };
     let header_action = |button: El| {
@@ -1560,7 +1737,7 @@ fn app(
         .children(s.logo.view())
         .children((!narrow_header).then(|| {
             text("Collie")
-                .font(font(14.0, 650.0))
+                .font(type_scale::title())
                 .color(color(theme::TEXT))
                 .pl(5.0)
         }));
@@ -1587,7 +1764,7 @@ fn app(
     }
     let header = header
         .child(el().w(if compact_header { 8.0 } else { 16.0 }))
-        .child(workspace_tabs(s, compact_header, touch_controls, false))
+        .child(workspace_tabs(s, compact_header, touch_controls, TabSpace::Regular))
         .child(header_status(s, confirmation))
         .child(header_action(crate::connection_ui::status_button(
             s,
@@ -1609,14 +1786,18 @@ fn app(
         let header = if touch_layout {
             header
         } else {
-            header.child(crate::epic_ui::panels_button(s))
+            header.child(header_action(crate::epic_ui::panels_button(s)))
         };
         return workspace_page(
             s, Some(header),
-            crate::epic_ui::view(s, compact_header, touch_layout, touch_controls, short_landscape, mobile_navigation),
-            width, workspace_inset, mobile_navigation,
+            crate::epic_ui::view(
+                s, compact_header, touch_layout, touch_controls,
+                crate::epic_ui::GraphLayout::fit(width, height, short_landscape, mobile_navigation),
+                mobile_navigation,
+            ),
+            drawers,
         )
-            .children(crate::epic_ui::panels_menu(s));
+            .children(crate::epic_ui::panels_menu(s, touch_controls));
     }
     if s.today.open {
         let model = crate::command_ui::Catalog::new(s);
@@ -1632,7 +1813,7 @@ fn app(
                     None,
                     terminal_touch_entry,
                     touch_controls,
-                    (short_terminal, height, false, mobile_navigation),
+                    (short_terminal, height, false, phone_composer),
                 ),
                 touch_layout,
                 touch_controls,
@@ -1640,7 +1821,7 @@ fn app(
                 (width, height),
                 mobile_navigation,
             ),
-            width, workspace_inset, mobile_navigation,
+            drawers,
         );
     }
     let header = if touch_layout {
@@ -1649,19 +1830,27 @@ fn app(
         crate::review_ui::toolbar(s, header)
     };
     if s.review.open {
+        // At high zoom two rows of Find controls and a code row must still
+        // fit above the IME. Close or Back restores both navigation surfaces.
+        let hide_for_find = keyboard_open && height < 160.0 && s.patch_search_visible();
         return workspace_page(
-            s, (mobile_navigation || !panes_in_header).then_some(header),
-            crate::review_ui::view(s, (width, height), touch_layout, touch_controls, short_landscape, mobile_navigation),
-            width, workspace_inset, mobile_navigation,
+            s, ((mobile_navigation || !panes_in_header) && !hide_for_find).then_some(header),
+            crate::review_ui::view(
+                s,
+                (width, height),
+                touch_layout,
+                touch_controls,
+                short_landscape,
+                mobile_navigation,
+                (panes_in_header && !mobile_navigation).then(|| header_status(s, confirmation).h(44.0)),
+            ),
+            drawers,
         );
     }
 
     let selected = selected_terminal(s);
     let model = crate::command_ui::Catalog::new(s);
-    let cached = s
-        .snapshot
-        .cached_sessions
-        .as_ref()
+    let cached = cached_catalog(s)
         .map(|sessions| crate::command_ui::Catalog::from_sessions(s, sessions));
     let header = if touch_layout {
         header
@@ -1670,8 +1859,8 @@ fn app(
     } else {
         use crate::command_ui::{pane_sizes::Pane, panel_button};
         header
-            .child(header_action(panel_button(s, Pane::Sidebar)))
-            .child(header_action(panel_button(s, Pane::Inspector)))
+            .child(header_action(panel_button(s, Pane::Sidebar, touch_controls && width >= 900.0)))
+            .child(header_action(panel_button(s, Pane::Inspector, touch_controls)))
     };
     let center = terminal_workspace(
         s,
@@ -1680,7 +1869,7 @@ fn app(
         cached.as_ref(),
         terminal_touch_entry,
         touch_controls,
-        (short_terminal, height, folded, mobile_navigation),
+        (short_terminal, height, folded, phone_composer),
     );
     let sidebar_touch_targets = touch_controls && !phone && !touch_layout;
     let sidebar = |width| {
@@ -1700,26 +1889,22 @@ fn app(
             .fill(color(theme::CANVAS))
             .children((!folded).then_some(header))
             .child(inset_workspace(
-                touch_workspace(s, center, "command-workspace", width, workspace_inset, mobile_navigation),
-                workspace_inset,
+                touch_workspace(s, center, "command-workspace", drawers),
+                "command-content", drawers,
             ));
     }
+    let (sidebar_width, inspector_width) = crate::command_ui::pane_sizes::layout_widths(s, width);
     let mut workspace = row()
         .key("command-workspace")
         .grow(1.0)
         .w_full()
         .min_h(0.0)
-        .children(s.command.sidebar_visible().then(|| {
-            sidebar(crate::command_ui::pane_sizes::width(
-                s,
-                crate::command_ui::pane_sizes::Pane::Sidebar,
-            ))
-        }))
-        .children(s.command.sidebar_visible().then(|| {
+        .children((sidebar_width > 0.0).then(|| sidebar(sidebar_width)))
+        .children((sidebar_width > 0.0).then(|| {
             crate::command_ui::pane_sizes::handle(crate::command_ui::pane_sizes::Pane::Sidebar)
         }))
         .child(center);
-    if s.command.inspector() {
+    if inspector_width > 0.0 {
         workspace = workspace
             .child(crate::command_ui::pane_sizes::handle(
                 crate::command_ui::pane_sizes::Pane::Inspector,
@@ -1728,10 +1913,8 @@ fn app(
                 s,
                 &model,
                 online,
-                crate::command_ui::pane_sizes::width(
-                    s,
-                    crate::command_ui::pane_sizes::Pane::Inspector,
-                ),
+                inspector_width,
+                height,
                 touch_controls,
             )));
     }
@@ -1742,22 +1925,27 @@ fn app(
         .h_full()
         .fill(color(theme::CANVAS))
         .child(header)
-        .child(inset_workspace(workspace, workspace_inset))
+        .child(inset_workspace(workspace, "command-content", drawers))
 }
 
 fn workspace_page(
     s: &State,
     header: Option<El>,
     content: El,
-    width: f32,
-    inset: f32,
-    mobile_navigation: bool,
+    drawers: DrawerLayout,
 ) -> El {
     let root = col().key("root").instant_changes().w_full().h_full().fill(color(theme::CANVAS));
-    let content = inset_workspace(content, inset);
-    if mobile_navigation {
+    let page = if s.epic.open {
+        "epic-content"
+    } else if s.today.open {
+        "today-content"
+    } else {
+        "review-content"
+    };
+    let content = inset_workspace(content, page, drawers);
+    if drawers.mobile_navigation {
         let page = col().w_full().min_h(0.0).grow(1.0).children(header).child(content);
-        root.child(touch_workspace(s, page, "mobile-navigation-workspace", width, 0.0, true))
+        root.child(touch_workspace(s, page, "mobile-navigation-workspace", DrawerLayout { inset: 0.0, ..drawers }))
     } else {
         root.children(header).child(content)
     }
@@ -1767,12 +1955,12 @@ fn touch_workspace(
     s: &State,
     center: El,
     key: &str,
-    width: f32,
-    workspace_inset: f32,
-    navigation_in_drawer: bool,
+    drawers: DrawerLayout,
 ) -> El {
+    let DrawerLayout { width, height, inset: workspace_inset, keyboard_open, mobile_navigation: navigation_in_drawer, reduced_motion } = drawers;
     let online = matches!(s.snapshot.connection, Connection::Online(_));
-    let drawer = s.compact_drawer.map(|drawer| {
+    let peek = s.drawer_drag.filter(|_| drawer_swipes_available(s));
+    let drawer = s.compact_drawer.or(peek.map(|(side, _)| side)).map(|drawer| {
         let close_size = 44.0;
         let inset = if workspace_inset >= 1.0 { 2.0 * workspace_inset } else { 0.0 };
         let connection_in_drawer =
@@ -1784,12 +1972,15 @@ fn touch_workspace(
             Drawer::Sessions => (near, far),
             Drawer::Details => (far, near),
         };
+        // A folded pane above the keyboard needs room for a full search
+        // result. The workspace switcher returns as soon as the IME closes.
+        let tight_epic_search = s.epic.open && keyboard_open && height < 224.0;
         let panel = match drawer {
-            Drawer::Sessions if navigation_in_drawer && s.epic.open => crate::epic_ui::mobile_sidebar(s),
+            Drawer::Sessions if navigation_in_drawer && s.epic.open => crate::epic_ui::mobile_sidebar(s, width, tight_epic_search),
             Drawer::Sessions if navigation_in_drawer && s.today.open => crate::today_ui::mobile_sidebar(s),
             Drawer::Sessions if navigation_in_drawer && s.review.open => crate::review_ui::mobile_sidebar(s, width),
             Drawer::Sessions => {
-                let cached = s.snapshot.cached_sessions.as_ref();
+                let cached = cached_catalog(s);
                 let model = cached.map_or_else(
                     || crate::command_ui::Catalog::new(s),
                     |sessions| crate::command_ui::Catalog::from_sessions(s, sessions),
@@ -1798,10 +1989,15 @@ fn touch_workspace(
                 workspace_pane(if cached.is_some() { sidebar.inert() } else { sidebar })
             }
             Drawer::Details => workspace_pane(crate::command_ui::inspector::view(
-                s, &crate::command_ui::Catalog::new(s), online, width, true,
+                s, &crate::command_ui::Catalog::new(s), online, width, height, true,
             )),
         };
-        let (left, right) = edges(Some(0.0), None);
+        let visible = match s.drawer_drag {
+            Some((side, travel)) if side == drawer && peek.is_some() => travel.min(width),
+            Some((side, travel)) if side == drawer => (width - travel).max(0.0),
+            _ => width,
+        };
+        let (left, right) = edges(Some(visible - width), None);
         let (title, caption) = match drawer {
             Drawer::Sessions if navigation_in_drawer && s.epic.open => ("Epics", "Close epic index"),
             Drawer::Sessions if navigation_in_drawer && s.today.open => ("Today", "Close Today sidebar"),
@@ -1809,24 +2005,41 @@ fn touch_workspace(
             Drawer::Sessions => ("Sessions", "Close Sessions"),
             Drawer::Details => ("Details", "Close Details"),
         };
+        // Keep Close outside the scroll area even when a hinge and interface
+        // scaling leave fewer than four touch targets across the drawer.
+        let usage = drawer == Drawer::Details;
+        let actions = [connection_in_drawer, notifications_in_drawer, usage]
+            .into_iter().filter(|show| *show).count();
+        let tight = width < 116.0 + 48.0 * actions as f32;
         let header = row()
             .key("compact-drawer-header")
+            // Keep list and inspector gestures local. The header yields to
+            // its inner toolbar scroller on particularly narrow screens.
+            .claims_drag_axis(true)
+            .on_drag(move |s: &mut State, drag, tx| drawer.drag(s, drag, tx, true))
             .w_full()
             .h(close_size)
-            .gap(4.0)
-            .pl(12.0)
-            .pr(4.0)
+            .gap(if tight { 0.0 } else { 4.0 })
+            .pl(if tight { 0.0 } else { 12.0 })
+            .pr(if tight { 0.0 } else { 4.0 })
             .items_center()
             .fill(color(theme::CHROME))
-            .child(label(title).grow(1.0).min_w(0.0).truncate())
-            .children((drawer == Drawer::Details && s.hq_expected()).then(|| {
-                chrome_button("show-agent-usage", "Usage", false, crate::usage_ui::open)
-                    .h(close_size).min_w(close_size)
+            .children((!tight || actions == 0).then(|| label(title).key("compact-drawer-title").grow(1.0).min_w(0.0).truncate()))
+            .children((actions > 0).then(|| {
+                let tools = row().key("compact-drawer-tools").items_center()
+                    .children(connection_in_drawer.then(|| {
+                        crate::connection_ui::status_button(s, true, true).size(44.0, 44.0)
+                    }))
+                    .children(notifications_in_drawer.then(|| crate::notifications::toolbar(s, true)).flatten())
+                    .children(usage.then(|| {
+                        crate::usage_ui::button().h(close_size).min_w(close_size)
+                    }));
+                if tight {
+                    tools.grow(1.0).min_w(0.0).w(0.0).scroll_x()
+                } else {
+                    tools.gap(4.0)
+                }
             }))
-            .children(connection_in_drawer.then(|| {
-                crate::connection_ui::status_button(s, true, true).size(44.0, 44.0)
-            }))
-            .children(notifications_in_drawer.then(|| crate::notifications::toolbar(s, true)).flatten())
             .child(
                 chrome_button("close-compact-drawer", "×", false, move |s, tx| {
                     drawer.toggle(s, tx)
@@ -1835,24 +2048,33 @@ fn touch_workspace(
                 .label(caption)
                 .help(caption),
             );
-        let slide = if drawer == Drawer::Sessions { -width } else { width };
+        let edge = if drawer == Drawer::Sessions { -1.0 } else { 1.0 };
+        let slide = edge * visible;
+        // Rune otherwise reduces a slide to an in-place crossfade, leaving
+        // both the outgoing drawer and incoming workspace text readable.
+        let (settle, leave): (rune::Anim, rune::Anim) = if reduced_motion {
+            (rune::Anim::INSTANT, rune::Anim::INSTANT)
+        } else {
+            (
+                panel_settle().into(),
+                motion::panel_exit().into(),
+            )
+        };
         let panel = col()
             .key("compact-drawer")
             .pin(left, Some(0.0), right, Some(0.0))
             .w(width)
             .fill(color(theme::PANEL))
             .animated_changes()
-            .transition(rune::Transition::offset(slide, 0.0))
-            .transition_motion(
-                rune::Curve::tween(0.22, rune::Easing::EASE_OUT),
-                rune::Curve::tween(0.18, rune::Easing::EASE_IN),
-            )
+            .frame_motion(settle)
+            .transition(rune::Transition::offset(slide, 0.0).fade_last(0.01))
+            .transition_motion(settle, leave)
             .child(
                 col().w_full().grow(1.0).min_h(0.0).instant_changes()
                     .child(header)
                     .child(divider())
-                    .children((navigation_in_drawer && drawer == Drawer::Sessions)
-                        .then(|| workspace_tabs(s, true, true, width < 255.0)))
+                    .children((navigation_in_drawer && drawer == Drawer::Sessions && !tight_epic_search)
+                        .then(|| workspace_tabs(s, true, true, TabSpace::drawer(width, height))))
                     .child(panel.w_full().grow(1.0).min_h(0.0)),
             );
         let scrim = el()
@@ -1860,22 +2082,28 @@ fn touch_workspace(
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
             .a11y_hidden()
             .inert()
-            .fill(Color::BLACK.alpha(0.48))
+            .fill(color(theme::SCRIM).alpha(0.48))
             .animated_changes()
+            .opacity(visible / width.max(1.0))
+            .opacity_motion(settle)
             .transition(rune::Transition::opacity())
-            .transition_motion(
-                rune::Curve::tween(0.22, rune::Easing::EASE_OUT),
-                rune::Curve::tween(0.18, rune::Easing::EASE_IN),
-            );
+            .transition_motion(settle, leave);
         let (left, right) = edges(Some(width), Some(0.0));
         let dismiss = el()
             .key("compact-drawer-dismiss")
             .pin(left, Some(0.0), right, Some(0.0))
             .a11y_hidden()
             .on_press_tx(move |s: &mut State, tx| drawer.toggle(s, tx));
-        [scrim, dismiss, panel]
+        if peek.is_some() {
+            [scrim, dismiss.inert(), panel.inert().a11y_hidden()]
+        } else {
+            // Leaving a focused workspace heading can trigger an instant poll
+            // in the same frame as the tap. Keep only the entrance animated.
+            // A drag peek above must still track the finger immediately.
+            [scrim.enter_in_instant(), dismiss, panel.enter_in_instant()]
+        }
     });
-    let center = if drawer.is_some() {
+    let center = if s.compact_drawer.is_some() {
         center.inert()
     } else {
         center
@@ -1894,18 +2122,10 @@ fn touch_workspace(
     if drawer_swipes_available(s) {
         let workspace = workspace
             .on_edge_drag(rune::SwipeEdge::Left, DRAWER_SWIPE_EDGE, |s, drag, tx| {
-                if drag.phase == rune::Phase::Up && !drag.cancelled() && drag.dx > 48.0 {
-                    Drawer::Sessions.toggle(s, tx);
-                } else {
-                    tx.live_only();
-                }
+                Drawer::Sessions.drag(s, drag, tx, false)
             })
             .on_edge_drag(rune::SwipeEdge::Right, DRAWER_SWIPE_EDGE, |s, drag, tx| {
-                if drag.phase == rune::Phase::Up && !drag.cancelled() && drag.dx < -48.0 {
-                    Drawer::Details.toggle(s, tx);
-                } else {
-                    tx.live_only();
-                }
+                Drawer::Details.drag(s, drag, tx, false)
             });
         #[cfg(target_os = "android")]
         let workspace = workspace.child(
@@ -1988,7 +2208,9 @@ fn compact_header_view(
             icon_drawers,
         ));
     }
-    if mobile_navigation || (narrow_keyboard && !command) {
+    // A hinge and 125% scaling can leave room for just the three
+    // navigation targets. The terminal context still shows the task.
+    if (mobile_navigation && (!command || width >= 224.0)) || (narrow_keyboard && !command) {
         let workspace = if s.epic.open {
             "Epic"
         } else if s.today.open {
@@ -1998,7 +2220,17 @@ fn compact_header_view(
         } else {
             "Command"
         };
-        navigation = navigation.child(workspace_title(workspace).px(8.0));
+        let today_tabs = mobile_navigation && s.today.open && width >= 280.0;
+        let padding = if today_tabs && width < 320.0 {
+            navigation = navigation.gap(1.0);
+            0.0
+        } else {
+            8.0
+        };
+        navigation = navigation.child(workspace_title(workspace).px(padding));
+        if today_tabs {
+            navigation = navigation.child(crate::today_ui::mobile_tabs(s, width));
+        }
     }
     navigation = navigation
         .child(header_status(s, confirmation))
@@ -2027,7 +2259,7 @@ fn compact_header_view(
             icon_drawers,
         ));
     }
-    let tabs = || workspace_tabs(s, true, true, width < 280.0);
+    let tabs = || workspace_tabs(s, true, true, if width < 280.0 { TabSpace::Tight } else { TabSpace::Regular });
     let header = match (narrow_keyboard || mobile_navigation, single_row) {
         (true, _) => navigation,
         (false, true) => row()
@@ -2059,7 +2291,12 @@ pub(super) fn compact_drawer_button(
     .min_w(44.0)
     .label(caption)
     .expanded(shown);
-    if icon_only {
+    if icon_only && drawer == Drawer::Sessions {
+        let lines = [3.0, 8.0, 13.0].into_iter().fold(rune::Shape::new(), |shape, y| {
+            shape.line([1.0, y], [15.0, y], 1.5, rune::LineCap::Round, color(theme::TEXT))
+        });
+        drawer_button.w(44.0).help(caption).child(rune::canvas(lines).size(16.0, 16.0))
+    } else if icon_only {
         crate::command_ui::panel_icon(drawer_button, drawer == Drawer::Sessions, shown)
             .w(44.0)
             .help(caption)
@@ -2180,6 +2417,7 @@ pub(crate) fn close_expanded_terminal_draft(s: &mut State, tx: &mut Tx) -> bool 
     if s.expanded_terminal_draft.take().is_none() {
         return false;
     }
+    s.draft_drag = 0.0;
     if tx.focused() != Some("compact-terminal-input") {
         tx.focus_when_shown("compact-terminal-input", tx.by_keys());
     }
@@ -2197,10 +2435,10 @@ pub(crate) fn compact_composer(
 ) -> El {
     use crate::{command_ui::navigation, terminal};
 
-    const INLINE_HEIGHT: f32 = 48.0;
-    if let Some(bar) =
-        terminal::selection::touch_bar(s, review.then_some(terminal::ReviewTerminal::Agent))
-    {
+    // Reserve the same input row before and after inline shortcuts open.
+    let input_height = if tight { 46.0 } else if inline_keys { 48.0 } else { 50.0 };
+    let preview = review.then_some(terminal::ReviewTerminal::Agent);
+    if let Some(bar) = terminal::selection::touch_bar(s, preview) {
         return bar;
     }
 
@@ -2218,6 +2456,10 @@ pub(crate) fn compact_composer(
     };
     let keys_open = s.compact_terminal_keys != TerminalKeys::Closed;
     let sheet = phone_height.is_some() && !ready;
+    let height = if sheet { draft_sheet::COMPACT_HEIGHT } else { input_height };
+    if let Some(bar) = terminal::search::bar(s, preview, Some(height)) {
+        return bar;
+    }
     let expanded = sheet
         && s.expanded_terminal_draft
             .as_ref()
@@ -2255,7 +2497,11 @@ pub(crate) fn compact_composer(
     let sending = !ready && terminal::composer::sending(s, review, target);
     let retry = terminal::composer::retry_needed(s, review, target);
     let empty = draft.text.is_empty() && !draft.is_composing();
-    let compact_actions = tight && keys_open;
+    // The smallest split panes can leave a one-character-wide text box
+    // between two labeled actions. Reuse the folded controls at full size.
+    let inline_icons = tight && !ready && !review && crate::command_ui::terminal_tools::narrow_touch_toolbar(s);
+    let icons = sheet || inline_icons;
+    let compact_actions = icons || (tight && keys_open);
     let send_title = if ready && compact_actions {
         "Send"
     } else if ready {
@@ -2271,7 +2517,7 @@ pub(crate) fn compact_composer(
     } else {
         "Send"
     };
-    let send = button("compact-terminal-send", if sheet { "" } else { send_title }, submit.clone())
+    let send = button("compact-terminal-send", if icons { "" } else { send_title }, submit.clone())
         // Let Rune finish an active composition on focus loss before submitting.
         .preserve_focus_on_press(ready || !draft.is_composing())
         .press_on_return()
@@ -2296,7 +2542,7 @@ pub(crate) fn compact_composer(
     } else {
         send
     };
-    let send = if sheet {
+    let send = if icons {
         let name = if retry { "Retry unconfirmed send" } else if sending { "Sending to terminal" }
             else if empty && !expanded { "Enter in terminal" } else { "Send draft" };
         let icon = if sending || retry {
@@ -2305,7 +2551,7 @@ pub(crate) fn compact_composer(
         } else {
             draft_sheet::send_icon(empty && !expanded)
         };
-        send.label(name).radius(9.0).fill(color(theme::LINK)).hover(color(theme::LINK))
+        send.label(name).px(0.0).radius(9.0).fill(color(theme::LINK)).hover(color(theme::LINK))
             .child(icon)
     } else {
         send
@@ -2337,6 +2583,7 @@ pub(crate) fn compact_composer(
                 }
             },
         );
+        let field = if inline_icons && !sheet { field.px(4.0) } else { field };
         if expanded {
             field.align_y(Align::Start)
         } else if sheet {
@@ -2369,11 +2616,20 @@ pub(crate) fn compact_composer(
         let on_press = toggle.clone();
         chrome_button(key, "", false, on_press)
         .claims_drag_axis(false)
-        .on_drag(move |s, drag, tx| {
-            if drag.phase == rune::Phase::Up && !drag.cancelled()
-                && (if expanded { drag.dy > 18.0 } else { drag.dy < -18.0 })
-            {
-                toggle(s, tx);
+        .on_drag(move |s: &mut State, drag, tx| {
+            match drag.phase {
+                rune::Phase::Move => {
+                    s.draft_drag = drag.dy;
+                    tx.instant();
+                }
+                rune::Phase::Up => {
+                    s.draft_drag = 0.0;
+                    if !drag.cancelled() && (if expanded { drag.dy > 18.0 } else { drag.dy < -18.0 }) {
+                        toggle(s, tx);
+                    }
+                    tx.animated();
+                }
+                rune::Phase::Down => tx.live_only(),
             }
         })
         .label(label)
@@ -2384,7 +2640,7 @@ pub(crate) fn compact_composer(
         .h(44.0)
         .child(el().size(34.0, 4.0).radius(2.0).fill(ink).a11y_hidden())
     });
-    let key_toggle = button("compact-terminal-keys", if sheet { "" } else { "Keys" }, move |s, tx| {
+    let key_toggle = button("compact-terminal-keys", if icons { "" } else { "Keys" }, move |s, tx| {
         s.sheet_key_edit = sheet_keys::Editing::Off;
         if sheet {
             tx.animated();
@@ -2398,20 +2654,21 @@ pub(crate) fn compact_composer(
     .press_on_return()
     .expanded(keys_open)
     .h(44.0);
-    let key_toggle = if compact_actions {
+    let key_toggle = if icons {
+        key_toggle.label("Terminal keys").help("Terminal keys")
+            .w(44.0).px(0.0).fill(rune::Color::TRANSPARENT)
+            .child(text("⌨").font(font(17.0, 500.0)).color(color(theme::LINK)).a11y_hidden())
+    } else if compact_actions {
         key_toggle.w(44.0).px(4.0)
     } else {
         key_toggle
     };
     let input = if let Some(handle) = expand {
-        let keys = key_toggle.label("Terminal keys").help("Terminal keys")
-            .fill(rune::Color::TRANSPARENT)
-            .child(text("⌨").font(font(17.0, 500.0)).color(color(theme::LINK)).a11y_hidden());
         draft_sheet::view(s, draft, phone_height.unwrap_or_default(), expanded, entry, handle,
-            draft_sheet::actions(keys, send),
-            keys_open.then(|| sheet_keys::bar(s, review)))
+            draft_sheet::actions(key_toggle, send),
+            |space| keys_open.then(|| sheet_keys::bar(s, review, space)))
     } else {
-        terminal_composer_row("compact-composer").h(if tight { 46.0 } else { 50.0 })
+        terminal_composer_row("compact-composer").h(input_height)
             .px(if tight { 4.0 } else { 6.0 })
             .gap(if tight { 4.0 } else { 6.0 })
             .child(entry)
@@ -2515,7 +2772,7 @@ pub(crate) fn compact_composer(
                 true
             });
         let panel = if inline_keys {
-            panel.h(INLINE_HEIGHT).items_center()
+            panel.h(input_height).items_center()
         } else {
             panel.w_full().flex_wrap()
         };
@@ -2578,7 +2835,7 @@ pub(crate) fn compact_composer(
     });
     let deck = match keys {
         Some(keys) if inline_keys => row()
-            .h(INLINE_HEIGHT)
+            .h(input_height)
             .items_center()
             .child(
                 row()
@@ -2598,7 +2855,7 @@ pub(crate) fn compact_composer(
                     .min_w(0.0)
                     .shrink()
                     .gap(4.0)
-                    .h(INLINE_HEIGHT),
+                    .h(input_height),
             ),
         keys => col().children(keys).child(input),
     };

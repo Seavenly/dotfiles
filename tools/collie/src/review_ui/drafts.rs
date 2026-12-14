@@ -6,7 +6,7 @@ use collie::{
     worker::{Command, ReviewAgentRoute, ReviewQuestionDestination},
 };
 use rune::{
-    Color, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, auto_grow, col, el, row, text, text_input,
+    El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, auto_grow, col, el, row, text, text_input,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
@@ -817,7 +817,7 @@ pub(super) fn inline(draft: &Preview, old: bool, line: u32) -> El {
                     .child(
                         text(&draft.body)
                             .key(format!("diff-inline-draft/{side}/{line}"))
-                            .font(font(12.0, 500.0))
+                            .font(crate::ui::type_scale::control())
                             .color(color(theme::TEXT))
                             .wrap()
                             .max_lines(3)
@@ -2390,7 +2390,7 @@ fn draft_input(value: &TextEdit, preparing: bool, placeholder: &str, rows: (usiz
     .radius(5.0)
 }
 
-pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<(El, f32)> {
     let panel = s.review.draft_panel.as_ref()?;
     let in_place = in_place(s, panel);
     let quote_position = in_place.flatten().and_then(|area| near_quote(area, bounds));
@@ -2468,7 +2468,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                 content = content
                     .child(
                         text(draft_preview(&line.text, 240))
-                            .font(font(12.0, 500.0).mono())
+                            .font(crate::ui::type_scale::control().mono())
                             .color(color(theme::TEXT))
                             .wrap(),
                     )
@@ -2589,7 +2589,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                     let preview = text(draft_preview(code, 220))
                         .key("review-draft-quote")
                         .w_full()
-                        .font(font(12.0, 500.0).mono())
+                        .font(crate::ui::type_scale::control().mono())
                         .color(color(theme::MUTED))
                         .wrap();
                     if short_question {
@@ -2743,9 +2743,8 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
             body
         }
     };
-    let overlay = form_overlay("review-draft-overlay", bounds)
-        .fill(Color::BLACK.alpha(if in_place.is_some() { 0.2 } else { 0.56 }));
-    let dialog = col().key("review-draft-dialog");
+    let overlay = form_overlay("review-draft-overlay", bounds);
+    let dialog = crate::ui::controls::dialog("review-draft-dialog", title, theme::CHROME);
     // Over a report, the page stays in view around the comment, which sits by its quote.
     let (overlay, dialog) = if let Some(position) = quote_position {
         (
@@ -2766,16 +2765,10 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                 .max_h((height - 2.0 * inset).max(0.0)),
         )
     };
-    Some(
+    Some((
         overlay.child(
             dialog
-                .min_h(0.0)
-                .role("dialog")
-                .label(title)
                 .modal_tx(dismiss_on_click, close)
-                .radius(10.0)
-                .border(1.0, color(theme::BORDER))
-                .fill(color(theme::CHROME))
                 .children((!compact && !short_question).then(|| {
                     col()
                         .key("review-draft-heading")
@@ -2823,7 +2816,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                 .children(panel.close_notice.then(|| {
                     text(SAVE_BEFORE_CLOSE)
                         .key("review-draft-close-notice")
-                        .font(font(12.0, 500.0))
+                        .font(crate::ui::type_scale::control())
                         .color(color(theme::WORKING))
                         .wrap()
                         .px(14.0)
@@ -2835,7 +2828,7 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                     text(message)
                         .key(key)
                         .role(role)
-                        .font(font(12.0, 500.0))
+                        .font(crate::ui::type_scale::control())
                         .color(color(tone))
                         .w_full()
                         .min_w(0.0)
@@ -2880,7 +2873,8 @@ pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: b
                         )
                 }),
         ),
-    )
+        if in_place.is_some() { 0.2 } else { 0.56 },
+    ))
 }
 #[cfg(test)]
 mod tests {
@@ -2910,6 +2904,21 @@ mod tests {
         assert!(near_quote([50.0, 45.0, 140.0, 18.0], bounds).is_none());
         assert!(near_quote([350.0, 280.0, 140.0, 40.0], bounds).is_none());
         assert!(near_quote([350.0, 146.0, 140.0, 18.0], bounds).is_none());
+    }
+
+    #[test]
+    fn identical_pull_requests_keep_independent_drafts_per_primary() {
+        use crate::review_ui::{ReviewState, Selection};
+        let mut review = ReviewState {
+            selection: Some(Selection::Pull("org/project#2".into())),
+            ..ReviewState::default()
+        };
+        let original = review.draft_scope().unwrap().key.into_owned();
+        assert_eq!(original, "org/project#2");
+        review.primary = "lab".into();
+        let second = review.draft_scope().unwrap();
+        assert!(!second.contains(&original));
+        assert_eq!(collie::server_id::local(&second.key), original);
     }
 
     #[test]

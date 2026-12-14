@@ -123,7 +123,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, directory: &Path, fixture: &str) ->
     ensure!(deliver(rt, Ime::Commit("🙂".into())));
     wait(rt, |_| read(&second) == "仮名🙂".as_bytes())?;
     let epoch = rt.state.snapshot.connection_epoch;
-    tap(rt, "connection-details")?;
+    super::open_diagnostics(rt)?;
     tap(rt, "connection-reconnect")?;
     wait_through_reconnect(rt, |s| {
         s.snapshot.connection_epoch != epoch

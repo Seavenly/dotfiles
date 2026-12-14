@@ -72,6 +72,12 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resul
     })
     .context("Copy selection from the context menu")?;
 
+    open(rt, (x, y))?;
+    rt.resolve_popup(Some("copy-screen"))?;
+    wait(rt, |_| clipboard.text().is_some_and(|text| text.contains("Review 日本")
+        && text.contains("MENU_SOURCE_READY") && !text.contains("MENU_OTHER_READY")))
+        .context("Copy terminal screen should include Unicode and exclude other terminals")?;
+
     // The pointer is on the second cell of the wide 日 glyph.
     let link = (grid[0] + 8.3 * cell, y + 2.0 * crate::terminal::CELL_H);
     open(rt, link)?;
@@ -270,6 +276,9 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resul
             .is_some_and(|frame| frame.rows.iter().any(|row| row.selected.is_some()))
     })?;
     screenshot(rt, &dir.join("terminal-touch-selection.png"))?;
+    let tree = rt.accessibility_json();
+    let copy = super::accessibility_node(&tree, "terminal-touch-copy").context("Copy selection")?;
+    ensure!(copy["name"] == "Copy terminal selection", "Accessible Copy action: {copy}");
     let (x_copy, y_copy) = rt.find("terminal-touch-copy").context("Copy action")?;
     rt.touch(8, rune::TouchPhase::Started, x_copy, y_copy, 3.0);
     rt.touch(8, rune::TouchPhase::Ended, x_copy, y_copy, 3.05);
@@ -294,6 +303,29 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resul
         "Android Back should exit selection and restore the input deck"
     );
 
+    tap(rt, "terminal-actions")?;
+    super::visible_controls(rt, &["terminal-select-text", "terminal-copy-screen"])?;
+    screenshot(rt, &dir.join("terminal-copy-actions.png"))?;
+    tap(rt, "terminal-select-text")?;
+    ensure!(rt.find("terminal-touch-selection").is_some());
+    // Horizontal selection at the terminal edge must not open a drawer.
+    let left = grid[0] + 1.0;
+    rt.touch(12, rune::TouchPhase::Started, left, y, 4.8);
+    rt.touch(12, rune::TouchPhase::Moved, left + 100.0, y, 4.85);
+    step(rt);
+    ensure!(rt.state.drawer_drag.is_none() && rt.state.compact_drawer.is_none());
+    rt.touch(12, rune::TouchPhase::Cancelled, left + 100.0, y, 4.9);
+    step(rt);
+    tap(rt, "terminal-touch-cancel")?;
+    tap(rt, "terminal-actions")?;
+    let expected = rt.state.snapshot.frame.as_ref().context("Active terminal")?.logical_contents();
+    tap(rt, "terminal-copy-screen")?;
+    ensure!(clipboard.text().as_deref().map(String::as_str) == Some(expected.trim_end_matches('\n'))
+        && expected.contains("MENU_SOURCE_READY") && !expected.contains("MENU_OTHER_READY"),
+        "Copy terminal screen should include only the selected terminal grid");
+    screenshot(rt, &dir.join("terminal-copy-confirmation.png"))?;
+    ensure!(super::focused(rt, "terminal"));
+    println!("PASS terminal actions expose selection and drag-free copy scoped to the live grid");
     tap(rt, "terminal")?;
     let (x, y) = rt.find("show-finder").context("Compact Search button")?;
     rt.touch(10, rune::TouchPhase::Started, x, y, 5.0);

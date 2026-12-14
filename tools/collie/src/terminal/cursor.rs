@@ -159,7 +159,7 @@ pub(super) fn styled(cursor: FrameCursor, cells: super::CellSize, first_row: usi
     let x = f32::from(cursor.x) * cells.width;
     let y = usize::from(cursor.y).checked_sub(first_row)? as f32 * cells.height;
     let width = f32::from(cursor.width) * cells.width;
-    let color = super::terminal_color(cursor.color);
+    let color = super::palette::cursor(cursor);
     let rect = el().key("terminal-cursor-shape");
     match cursor.style {
         CursorVisualStyle::Bar => Some(rect.absolute(x, y).size(2.0, cells.height).fill(color)),

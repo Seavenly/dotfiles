@@ -2,9 +2,15 @@
 //! This verifies the UI on GPU-less servers; the Mac acceptance run remains separate.
 mod branch_review;
 mod clipboard_image;
+mod composer_motion;
+mod drawer_motion;
+mod status_motion;
+mod finder_return;
 mod floating;
+mod gallery;
 mod lazygit;
 mod native_windows;
+mod performance;
 mod provider_pair;
 #[cfg(target_os = "macos")]
 mod recorder;
@@ -13,6 +19,8 @@ mod space_order;
 mod task_cleanup;
 pub(super) mod terminal_ime;
 mod terminal_menu;
+mod mobile;
+mod multi_server;
 
 use crate::{State, init, poll, setup, ui};
 use anyhow::{Context, Result, ensure};
@@ -138,6 +146,12 @@ pub(super) fn same_folder(a: &str, b: &str) -> bool {
     let resolve = |path: &str| std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
     resolve(a) == resolve(b)
 }
+pub(super) fn open_diagnostics(rt: &mut Runtime<State>) -> Result<()> {
+    tap(rt, "connection-details")?;
+    tap(rt, "server-settings/")?;
+    tap(rt, "server-diagnostics")
+}
+
 pub(super) fn tap(rt: &mut Runtime<State>, key: &str) -> Result<()> {
     let (x, y) = rt
         .find(key)
@@ -371,10 +385,12 @@ pub(super) fn capture_presented(rt: &mut Runtime<State>, path: &Path) -> Result<
 }
 
 pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
+    let started = Instant::now();
     std::fs::create_dir_all(dir)?;
     let mut state = if profile.is_some()
         || std::env::var_os("COLLIE_PANELS_PROOF").is_some()
         || std::env::var_os("COLLIE_UI_SCALE_PROOF").is_some()
+        || std::env::var_os("COLLIE_MULTI_SERVER_PROOF").is_some()
         || std::env::var_os("COLLIE_JOURNAL_PROOF").is_some()
         || std::env::var_os("COLLIE_TAB_SCOPE_PROOF").is_some()
         || std::env::var_os("COLLIE_REPO_PROOF").is_some()
@@ -388,28 +404,58 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         init()
     };
     let demo = state.demo;
+    if demo && std::env::var_os("COLLIE_COMPONENT_PROOF").is_some() {
+        return gallery::run(dir);
+    }
     if std::env::var_os("COLLIE_REX_AGENT_CONTEXT_RENAME_PROOF").is_some() {
         return prove_rex_agent_context_rename(state);
+    }
+    if demo && std::env::var_os("COLLIE_COMPOSER_MOTION_PROOF").is_some() {
+        return composer_motion::run(state, dir);
+    }
+    if demo && std::env::var_os("COLLIE_SERVER_UI_PROOF").is_some() {
+        return crate::connection_ui::proof::run(state, dir);
+    }
+    if demo && std::env::var_os("COLLIE_STATUS_MOTION_PROOF").is_some() {
+        return status_motion::run(state, dir);
+    }
+    if demo && std::env::var_os("COLLIE_DRAWER_MOTION_PROOF").is_some() {
+        return drawer_motion::run(state, dir);
     }
     if demo && std::env::var_os("COLLIE_DRAWER_MENU_PROOF").is_some() {
         return prove_drawer_menu(state, dir);
     }
     let folded_demo = demo && std::env::var_os("COLLIE_FOLDED_TERMINAL_PROOF").is_some();
-    let folded_terminal = folded_demo
+    let finder_return = demo && std::env::var_os("COLLIE_FINDER_RETURN_PROOF").is_some();
+    let folded_terminal = folded_demo || finder_return
         || std::env::var_os("COLLIE_FOLDED_COMPOSER_RECEIPTS_PROOF").is_some()
         || matches!(
             std::env::var("COLLIE_TERMINAL_INPUT_PROOF").as_deref(),
             Ok(
-                "pan" | "touch-latency" | "touch-mouse" | "touch-flick"
-                    | "touch-flick-reverse" | "touch-transcript-flick" | "touch-history-flick" | "file-upload"
+                "pan" | "unfold" | "touch-latency" | "touch-mouse" | "touch-flick"
+                    | "touch-flick-reverse" | "touch-transcript-flick" | "touch-history-flick" | "file-upload" | "search-phone"
             )
         );
     setup(&mut state, Arc::new(|| {}));
     PROOF_VIEW_BUILDS.set(std::env::var_os("COLLIE_TEST_PREVIEW_RESIZE").map(|_| 0));
+    let adaptive_phone = std::env::var_os("COLLIE_TEST_REVIEW_READING").is_some()
+        || [
+            "COLLIE_EPIC_PROOF",
+            "COLLIE_TODAY_PROOF",
+            "COLLIE_TEST_ARCHIVE_RESUME_FOCUS",
+        ]
+        .iter()
+        .any(|name| std::env::var(name).as_deref() == Ok("phone"));
     let view: fn(&State, &mut rune::Cx<State>) -> rune::El = if folded_terminal {
         |s, cx| {
             cx.reduced_motion(true);
             ui::view_for_device(s, cx, true).on_paste(crate::terminal::paste_text)
+        }
+    } else if adaptive_phone {
+        |s, cx| {
+            cx.reduced_motion(true);
+            let phone = cx.window_size().0 < 750.0;
+            ui::view_for_device(s, cx, phone).on_paste(crate::terminal::paste_text)
         }
     } else {
         |s, cx| {
@@ -437,6 +483,15 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     cpu_boot::attach_text(&mut rt.text.atlas);
     rt.set_srgb_blend(true);
     if demo {
+        if std::env::var_os("COLLIE_PERFORMANCE_PROOF").is_some() {
+            return performance::run(&mut rt, dir, started);
+        }
+        if std::env::var_os("COLLIE_STATES_PROOF").is_some() {
+            return performance::states(&mut rt, dir);
+        }
+        if finder_return {
+            return finder_return::run(&mut rt, dir);
+        }
         if folded_demo {
             if std::env::var_os("COLLIE_USAGE_UI_PROOF").is_some() {
                 return prove_agent_usage(&mut rt, dir);
@@ -449,6 +504,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         screenshot(&mut rt, &dir.join("demo.png"))?;
         println!("PASS: demo UI laid out and CPU-rendered using Rune");
         return Ok(());
+    }
+    if let Ok(phase) = std::env::var("COLLIE_MULTI_SERVER_PROOF") {
+        return multi_server::run(&mut rt, dir, &phase);
     }
     if let Ok(mode) = std::env::var("COLLIE_BUNDLE_SSH_PROOF") {
         return prove_ssh_bundle(&mut rt, dir, &mode);
@@ -846,8 +904,8 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
         if mode == "shift-enter" {
             return prove_shift_enter(&mut rt, dir);
         }
-        if mode == "search" {
-            return prove_terminal_search(&mut rt, dir);
+        if mode == "search" || mode == "search-phone" {
+            return prove_terminal_search(&mut rt, dir, folded_terminal);
         }
         if mode == "menu-overlays" {
             wait(&mut rt, |s| {
@@ -1282,7 +1340,7 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
             rt.state.confirm_close.is_none(),
             "Cancel did not dismiss confirmation"
         );
-        tap(&mut rt, "connection-details")?;
+        open_diagnostics(&mut rt)?;
         tap(&mut rt, "connection-reconnect")?;
         tap(&mut rt, "connection-close")?;
         wait(&mut rt, |s| {
@@ -1509,18 +1567,57 @@ fn prove_drawer_menu(state: State, dir: &Path) -> Result<()> {
     capture_still(&mut rt, "agent-context-menu.png")?;
     android_back(&mut rt);
     ensure!(rt.state.compact_drawer == Some(ui::Drawer::Sessions) && rt.state.popup_menu.is_none());
+    // Capture real motion with the CPU renderer, which cannot rasterize the
+    // working agent's rotating arc. Let the demo agent finish before closing.
+    let sessions = rt.state.snapshot.sessions.clone();
+    rt.update(|s, tx| {
+        Arc::make_mut(&mut s.snapshot.sessions)[0].blocks[0].statuses[0].state = "done".into();
+        tx.instant();
+    });
+    for _ in 0..18 { step(&mut rt); }
+    let (x, y) = rt.find("compact-drawer-header").context("Sessions header")?;
+    rt.touch(3, rune::TouchPhase::Started, x, y, 2.0);
+    rt.touch(3, rune::TouchPhase::Moved, x - 96.0, y, 2.08);
+    step(&mut rt);
+    let partial = rt.presented("compact-drawer").context("Dragging Sessions")?.0;
+    ensure!((open[0] - partial[0] - 96.0).abs() < 1.0,
+        "Sessions should follow the finger on the way out: {partial:?}");
+    screenshot(&mut rt, &dir.join("sessions-drawer-drag.png"))?;
+    rt.touch(3, rune::TouchPhase::Cancelled, x - 96.0, y, 2.09);
+    for _ in 0..20 { step(&mut rt); }
+    ensure!(rt.presented("compact-drawer").context("Cancelled dismissal")?.0 == open);
     tap(&mut rt, "close-compact-drawer")?;
+    screenshot(&mut rt, &dir.join("sessions-drawer-closing.png"))?;
+    let exiting = rt.elements().into_iter().find(|e| {
+        e.key.as_deref() == Some("compact-drawer") && e.exiting
+    }).context("Sessions should travel back to its edge")?;
+    ensure!(exiting.opacity > 0.99 && exiting.rect[0] < open[0],
+        "The closing drawer should stay opaque while moving: {:?}, {}", exiting.rect, exiting.opacity);
     for _ in 0..20 { step(&mut rt); }
     ensure!(rt.find("compact-drawer").is_none());
 
+    rt.update(|s, tx| {
+        s.snapshot.sessions = sessions;
+        tx.instant();
+    });
+    step(&mut rt);
     tap(&mut rt, "mobile-details")?;
     let opening = rt.presented("compact-drawer").context("Details entering")?.0;
     for _ in 0..20 { step(&mut rt); }
     let open = rt.presented("compact-drawer").context("Details open")?.0;
     ensure!(opening[0] > open[0] + 12.0, "Details should slide in from the right: {opening:?} -> {open:?}");
     capture_still(&mut rt, "details-drawer.png")?;
-    tap(&mut rt, "close-compact-drawer")?;
+    let (x, y) = (open[0] + 32.0, open[1] + 22.0);
+    rt.touch(4, rune::TouchPhase::Started, x, y, 3.0);
+    rt.touch(4, rune::TouchPhase::Moved, x + 84.0, y, 3.08);
+    step(&mut rt);
+    let partial = rt.presented("compact-drawer").context("Dragging Details")?.0;
+    ensure!((partial[0] - open[0] - 84.0).abs() < 1.0,
+        "Details should follow the finger on the way out: {partial:?}");
+    rt.touch(4, rune::TouchPhase::Ended, x + 84.0, y, 3.09);
     for _ in 0..20 { step(&mut rt); }
+    ensure!(rt.state.compact_drawer.is_none() && rt.find("compact-drawer").is_none(),
+        "Dragging the Details header outward should dismiss the drawer");
     rt.set_viewport((1100.0, 800.0), 1.0);
     step(&mut rt);
     if rt.find("expand-sidebar").is_some() {
@@ -1549,6 +1646,8 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     tap(rt, "mobile-details")?;
     tap(rt, "show-agent-usage")?;
+    let loading = rt.presented("usage-close").context("Usage loading action")?.0;
+    capture_presented(rt, &dir.join("folded-usage-loading.png"))?;
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         step(rt);
@@ -1561,10 +1660,51 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         std::thread::sleep(Duration::from_millis(20));
     }
     screenshot(rt, &dir.join("folded-agent-usage.png"))?;
+    let loaded = rt.presented("usage-close").context("Usage close action")?.0;
+    ensure!(loading == loaded, "Usage controls moved on load: {loading:?} -> {loaded:?}");
+    let usage = rt.accessibility_json().to_string();
+    ensure!(!usage.contains("99% used"), "An expired window still looks active");
+    for expected in ["59% left", "Reset passed", "6d 13h", "Resets in"] {
+        ensure!(usage.contains(expected), "Missing usage detail {expected}");
+    }
+    rt.set_viewport((195.0, 460.0), 1.0);
+    step(rt);
+    visible_controls(rt, &["usage-refresh", "usage-close"])?;
+    screenshot(rt, &dir.join("narrow-agent-usage.png"))?;
+    rt.set_viewport((280.0, 460.0), 1.0);
+    rt.set_keyboard_inset(212.0);
+    step(rt);
+    visible_controls(rt, &["usage-refresh", "usage-close"])?;
+    screenshot(rt, &dir.join("short-agent-usage.png"))?;
+    let close = rt.presented("usage-close").context("Short usage action")?.0;
+    tap(rt, "usage-refresh")?;
+    step(rt);
+    ensure!(rt.presented("usage-close").is_some_and(|(r, _)| r == close),
+        "Refresh moved the action above the keyboard");
+    rt.set_keyboard_inset(0.0);
+    rt.set_viewport((412.0, 800.0), 1.0);
+    step(rt);
     tap(rt, "usage-close")?;
     visible_controls(rt, &["show-agent-usage"])?;
     ensure!(rt.find("usage-dialog").is_none());
     android_back(rt);
+    rt.set_viewport((932.0, 650.0), 1.0);
+    step(rt);
+    if !rt.state.command.inspector() {
+        tap(rt, "toggle-inspector")?;
+    }
+    visible_controls(rt, &["show-agent-usage", "toggle-inspector"])?;
+    screenshot(rt, &dir.join("unfolded-details.png"))?;
+    tap(rt, "show-agent-usage")?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !rt.accessibility_json().to_string().contains("63% used") {
+        ensure!(Instant::now() < deadline, "Missing unfolded Usage");
+        step(rt);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    screenshot(rt, &dir.join("unfolded-agent-usage.png"))?;
+    tap(rt, "usage-close")?;
+    visible_controls(rt, &["show-agent-usage"])?;
     rt.set_viewport((1280.0, 800.0), 1.0);
     step(rt);
     rt.key(palette_chord());
@@ -1574,7 +1714,7 @@ fn prove_agent_usage(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     tap(rt, "palette-command/agent-usage")?;
     step(rt);
     visible_controls(rt, &["usage-close"])?;
-    println!("PASS Agent usage opens from folded Details and the desktop command palette");
+    println!("PASS Agent usage opens from folded and docked Details and the desktop command palette");
     Ok(())
 }
 
@@ -1583,6 +1723,107 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_viewport((412.0, 800.0), 1.0);
     screenshot(rt, &dir.join("folded-command.png"))?;
     visible_controls(rt, &["mobile-sessions", "workspace-title", "show-finder", "terminal-actions", "mobile-details"])?;
+    let selected = rt.state.snapshot.selected.clone();
+    let loaded = rt.state.attention_loaded;
+    rt.update(|s, _| s.attention_loaded = true);
+    rt.window_focus(true);
+    step(rt);
+    rt.window_focus(false);
+    step(rt);
+    rt.update(|s, _| {
+        s.attention.questions.push(collie::hq::Question {
+            id: "other-task".into(),
+            target: collie::backend::Target {
+                session: "session:demo".into(),
+                block: "block:review".into(),
+            },
+            agent: None,
+            body: "Ready for review?".into(),
+            created: 0,
+            kind: "question".into(),
+            review: None,
+            details: None,
+        });
+    });
+    rt.window_focus(true);
+    step(rt);
+    tap(rt, "show-finder")?;
+    tap(rt, "finder-inbox")?;
+    visible_controls(rt, &["finder-result/block:review", "finder-input"])?;
+    ensure!(rt.state.snapshot.selected == selected, "Filtering the inbox opened the task");
+    rt.paste("Ready for review");
+    step(rt);
+    visible_controls(rt, &["finder-result/block:review"])?;
+    screenshot(rt, &dir.join("folded-finder-inbox.png"))?;
+    tap(rt, "finder-close")?;
+    screenshot(rt, &dir.join("folded-all-requests.png"))?;
+    visible_controls(rt, &["all-task-request-count", "terminal-task-title"])?;
+    tap(rt, "mobile-details")?;
+    for _ in 0..18 { step(rt); }
+    screenshot(rt, &dir.join("folded-away.png"))?;
+    visible_controls(rt, &["question-card/other-task", "question-origin/other-task", "attention-away-summary"])?;
+    tap(rt, "attention-away-clear")?;
+    ensure!(rt.find("attention-away").is_none() && rt.state.attention.questions.len() == 1,
+        "Clearing a catch-up summary must preserve pending work");
+    rt.update(|s, _| s.attention_loaded = loaded);
+    ensure!(rt.state.snapshot.selected == selected, "Opening requests changed the active terminal");
+    rt.update(|s, _| {
+        let mut local = s.attention.questions[0].clone();
+        local.id = "current-task".into();
+        local.target = selected.clone().unwrap();
+        local.body = "Keep the current layout?".into();
+        s.attention.questions.push(local);
+    });
+    step(rt);
+    tap(rt, "question-preview/current-task")?;
+    visible_controls(rt, &["question-origin/other-task", "question-preview/other-task"])?;
+    ensure!(rt.find("attention-key-hints").is_none(),
+        "A tap to preview must not summon the keyboard shortcut strip");
+    rt.key(Key::Down.into());
+    step(rt);
+    ensure!(focused(rt, "question-card/other-task") && rt.find("attention-key-hints").is_some(),
+        "A keyboard user must be able to move from a touch preview and see shortcuts, focus {:?}, hints {:?}",
+        rt.elements().iter().find(|node| node.focused).map(|node| (&node.key, node.focus_visible)),
+        rt.find("attention-key-hints"));
+    screenshot(rt, &dir.join("folded-request-keyboard.png"))?;
+    rt.key(Key::Up.into());
+    step(rt);
+    ensure!(focused(rt, "question-card/current-task"));
+    tap(rt, "question-preview/other-task")?;
+    ensure!(rt.find("attention-key-hints").is_none() && focused(rt, "question-card/other-task"),
+        "Touch should reclaim the shortcut space without discarding focus");
+    visible_controls(rt, &["question-expand/current-task"])?;
+    visible_controls(rt, &["question-go/other-task", "question-copy/other-task"])?;
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    screenshot(rt, &dir.join("folded-request-preview.png"))?;
+    tap(rt, "question-copy/other-task")?;
+    ensure!(
+        clipboard.text().as_deref().map(String::as_str) == Some("Ready for review?")
+            && rt.state.snapshot.selected == selected
+            && rt.state.compact_drawer == Some(crate::ui::Drawer::Details)
+            && rt.state.attention.questions.len() == 2,
+        "Preview and Copy must leave both requests pending and keep the original terminal"
+    );
+    android_back(rt);
+    ensure!(rt.state.compact_drawer.is_none() && focused(rt, "mobile-details"),
+        "Back from a request should close Details and restore its launcher");
+    rt.update(|s, _| {
+        s.attention.questions.clear();
+        crate::command_ui::navigation::clear_review_editor_feedback(s);
+    });
+    for _ in 0..18 { step(rt); }
+    rt.touch(101, rune::TouchPhase::Started, 8.0, 160.0, 0.0);
+    rt.touch(101, rune::TouchPhase::Moved, 94.0, 162.0, 0.02);
+    step(rt);
+    screenshot(rt, &dir.join("folded-drawer-peek.png"))?;
+    let peek = rt.presented("compact-drawer").context("Partial drawer")?.0;
+    ensure!(rt.state.compact_drawer.is_none() && (60.0..120.0).contains(&(peek[0] + peek[2])),
+        "Drawer should track the finger before release: {peek:?}");
+    rt.touch(101, rune::TouchPhase::Cancelled, 94.0, 162.0, 0.04);
+    for _ in 0..18 { step(rt); }
+    ensure!(rt.find("compact-drawer").is_none() && rt.state.drawer_drag.is_none(),
+        "Cancelled edge drag must leave the terminal in place");
     let header = rt.presented("app-header").context("Folded toolbar")?.0;
     let terminal = rt.presented("terminal-viewport").context("Folded terminal")?.0;
     ensure!(
@@ -1599,11 +1840,24 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     });
     screenshot(rt, &dir.join("folded-command-shared-grid.png"))?;
     visible_controls(rt, &["resize-terminal-fit", "terminal-actions", "mobile-details"])?;
+    let tree = rt.accessibility_json();
+    ensure!(accessibility_node(&tree, "show-finder")
+        .and_then(|node| node["name"].as_str())
+        .is_some_and(|name| name.contains("Shared terminal size 45×30")),
+        "The task switcher should expose the shared terminal dimensions");
     rt.update(|s, _| s.snapshot.terminal_owned_elsewhere = false);
     tap(rt, "mobile-sessions")?;
     visible_controls(rt, &["show-today", "show-review", "show-epic"])?;
     screenshot(rt, &dir.join("folded-command-sessions.png"))?;
-    android_back(rt);
+    let (x, y) = rt.find("compact-drawer-header").context("Folded drawer header")?;
+    rt.touch(104, rune::TouchPhase::Started, x, y, 0.2);
+    rt.touch(104, rune::TouchPhase::Moved, x - 92.0, y, 0.28);
+    step(rt);
+    rt.touch(104, rune::TouchPhase::Ended, x - 92.0, y, 0.3);
+    step(rt);
+    ensure!(rt.state.compact_drawer.is_none() && focused(rt, "mobile-sessions")
+        && rt.elements().iter().all(|e| e.key.as_deref() != Some("compact-drawer")),
+        "Reduced motion should dismiss immediately and restore the Sessions launcher");
     for (key, page) in [
         ("show-today", "today"),
         ("show-review", "review"),
@@ -1622,6 +1876,17 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "block/block:demo"
         };
         visible_controls(rt, &["workspace-tabs", key, contextual])?;
+        if rt.state.today.open {
+            let tree = rt.accessibility_json();
+            let selected = accessibility_node(&tree, "compact-today-triage")
+                .context("Missing Triage drawer tab")?;
+            ensure!(
+                selected["role"] == "tab"
+                    && selected["states"].as_array()
+                        .is_some_and(|states| states.iter().any(|state| state == "selected")),
+                "The drawer should expose Triage as the selected pane: {selected}"
+            );
+        }
         screenshot(rt, &dir.join(format!("folded-drawer-before-{page}.png")))?;
         tap(rt, key)?;
         ensure!(
@@ -1637,6 +1902,8 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         visible_controls(rt, &["mobile-sessions", "workspace-title"])?;
         ensure!(rt.find("epic-back").is_none(), "Workspace headers use the same navigation controls");
         screenshot(rt, &dir.join(format!("folded-navigation-{page}.png")))?;
+        ensure!(!rt.elements().iter().any(|el| el.key.as_deref() == Some("compact-drawer") && el.opacity > 0.0),
+            "Reduced Motion should remove the drawer without blending it over {page}");
         if page == "today" {
             tap(rt, "mobile-sessions")?;
             tap(rt, "compact-today-triage")?;
@@ -1672,6 +1939,17 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     let caret = active_composer_draft(&rt.state).context("Draft caret")?.focus;
     let terminal_before_sheet = rt.presented("terminal-viewport").context("Terminal before expanding")?.0;
+    let (x, y) = rt.find("expand-terminal-draft").context("Handle")?;
+    rt.touch(102, rune::TouchPhase::Started, x, y, 1.0);
+    rt.touch(102, rune::TouchPhase::Moved, x, y - 74.0, 1.03);
+    step(rt);
+    screenshot(rt, &dir.join("folded-draft-drag.png"))?;
+    let partial = rt.presented("expand-terminal-draft").context("Moving handle")?.0;
+    ensure!((handle[1] - partial[1] - 74.0).abs() < 2.0, "Sheet did not follow the drag: {partial:?}");
+    ensure!(rt.presented("terminal-viewport").context("Terminal during drag")?.0 == terminal_before_sheet);
+    rt.touch(102, rune::TouchPhase::Cancelled, x, y - 74.0, 1.06);
+    for _ in 0..18 { step(rt); }
+    ensure!(rt.presented("expand-terminal-draft").context("Handle after cancellation")?.0 == handle);
     tap(rt, "expand-terminal-draft")?;
     for _ in 0..18 { step(rt); }
     screenshot(rt, &dir.join("folded-command-expanded.png"))?;
@@ -1708,8 +1986,24 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     visible_controls(rt, &["expand-terminal-draft", "compact-terminal-keys", "compact-terminal-send"])?;
     tap(rt, "expand-terminal-draft")?;
     for _ in 0..18 { step(rt); }
+    rt.update(|s, _| {
+        s.notice = "Could not save the terminal selection. The connection will retry.".into();
+    });
     screenshot(rt, &dir.join("folded-command-expanded-short.png"))?;
     visible_controls(rt, &["collapse-terminal-draft", "compact-terminal-send"])?;
+    let notice = rt.presented("collie-notice").context("Notice during draft editing")?.0;
+    let handle = rt.presented("collapse-terminal-draft").context("Expanded draft handle")?.0;
+    ensure!(notice[1] + notice[3] <= handle[1] + 0.5,
+        "A notice must leave the handle clear: {notice:?}, {handle:?}");
+    let y = notice[1] + notice[3] / 2.0;
+    rt.touch(103, rune::TouchPhase::Started, notice[0] + 120.0, y, 2.0);
+    rt.touch(103, rune::TouchPhase::Moved, notice[0] + 20.0, y, 2.12);
+    rt.touch(103, rune::TouchPhase::Ended, notice[0] + 20.0, y, 2.17);
+    for _ in 0..4 { step(rt); }
+    let scrolled = rt.presented("collie-notice").context("Scrolled notice")?.0;
+    ensure!(scrolled[0] < notice[0] - 12.0 && rt.find("finder-input").is_none(),
+        "A long notice must scroll without opening Finder: {notice:?}, {scrolled:?}");
+    rt.update(|s, _| s.notice.clear());
     let footer = rt.presented("compact-composer-actions").context("Draft actions")?.0;
     let set_draft = |rt: &mut Runtime<State>, last: &str| {
         let text = format!("First line\nSecond line\nThird line\nFourth line\n{last}");
@@ -1777,9 +2071,39 @@ fn prove_folded_terminal(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(rt.state.command.sheet_key_order().first().map(String::as_str) == Some("z"));
     for _ in 0..18 { step(rt); }
     screenshot(rt, &dir.join("folded-command-sheet-keys-reorder.png"))?;
+    rt.set_viewport((1000.0, 800.0), 1.0);
+    rt.set_keyboard_inset(240.0);
+    step(rt);
+    visible_controls(rt, &["sheet-key-first", "sheet-key-done", "collapse-terminal-draft"])?;
+    ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == edited,
+        "Unfolding while reordering must keep keys in edit mode");
+    rt.set_viewport((412.0, 800.0), 1.0);
+    let caret = active_composer_draft(&rt.state).context("Caret while reordering")?.focus;
+    let mut previous: Option<(f32, f32)> = None;
+    for inset in [340.0, 341.0, 480.0, 535.0, 590.0, 620.0, 560.0, 440.0] {
+        rt.set_keyboard_inset(inset);
+        step(rt);
+        let sheet = rt.presented("compact-composer").context("Moving sheet")?.0;
+        if let Some((old_inset, old_height)) = previous {
+            ensure!((sheet[3] - old_height).abs() <= (inset - old_inset).abs() + 1.0,
+                "Sheet height should follow keyboard travel: {old_height} -> {} at {inset}", sheet[3]);
+        }
+        previous = Some((inset, sheet[3]));
+        if inset == 620.0 {
+            screenshot(rt, &dir.join("folded-keys-short.png"))?;
+        }
+        let send = rt.presented("compact-terminal-send").context("Send while reordering")?.0;
+        let editor = rt.presented(field).context("Draft while reordering")?.0;
+        ensure!(send[1] + send[3] <= 800.5 - inset && send[3] >= 44.0 && editor[3] >= 44.0,
+            "Keep Send and the editor above keyboard inset {inset}: {send:?}, {editor:?}");
+        ensure!(focused(rt, "compact-terminal-input") && active_composer_text(&rt.state) == edited
+            && active_composer_draft(&rt.state).is_some_and(|draft| draft.focus == caret),
+            "Resizing while reordering should preserve draft, focus and caret");
+    }
     tap(rt, "sheet-key-done")?;
     visible_controls(rt, &["compact-special-key/z"])?;
     ensure!(active_composer_text(&rt.state) == edited, "Reordering must leave the draft intact");
+    mobile::continuity(rt, dir)?;
     println!("PASS native Sheet Keys scroll, reorder, and keep the expanded draft");
     println!("PASS folded Command uses one bar, opens its switcher and drawers, and expands the draft over the terminal");
     Ok(())
@@ -1960,7 +2284,11 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_keyboard_inset(0.0);
     rt.set_safe_area([0.0; 4]);
     laptop_scale(rt, false);
-    rt.update(|s, _| s.last_hq_read = last_hq_read);
+    // Keep the reset confirmation out of later scenes regardless of CPU speed.
+    rt.update(|s, _| {
+        s.last_hq_read = last_hq_read;
+        crate::command_ui::navigation::clear_size_confirmation(s);
+    });
     rt.set_viewport((320.0, 680.0), 1.0);
     let toast_id = "compact-alert";
     let alert = collie::hq::Notification {
@@ -2100,9 +2428,11 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "block/block:demo",
         "collapse-spaces",
         "sidebar-options",
-        "new-session",
     ];
     visible_controls(rt, &session_controls)?;
+    visible_controls(rt, &["new-session"])?;
+    let (create, _) = rt.presented("new-session").context("New space action")?;
+    ensure!(create[2] >= 44.0 && create[3] >= 44.0, "New space needs a full touch target: {create:?}");
     for key in session_controls {
         let (bounds, _) = rt.presented(key).with_context(|| format!("Sessions control {key}"))?;
         ensure!(
@@ -2382,7 +2712,10 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         x >= left && y >= top && x + w <= left + width && y + h <= top + height,
         "The text-size confirmation should stay within the terminal"
     );
-    rt.update(|s, _| crate::command_ui::CommandView::save_terminal_font_size(s, original_font));
+    rt.update(|s, _| {
+        crate::command_ui::CommandView::save_terminal_font_size(s, original_font);
+        crate::command_ui::navigation::clear_size_confirmation(s);
+    });
     let docked_panels = (
         rt.state.command.sidebar_visible(),
         rt.state.command.inspector(),
@@ -2661,6 +2994,12 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             "{key} needs a full touch target above the keyboard: {bounds:?}");
     }
     capture(rt, &dir.join("palette-fold-keyboard.png"))?;
+    tap(rt, "palette-tasks")?;
+    ensure!(focused(rt, "finder-input"));
+    ensure!(accessibility_node(&rt.accessibility_json(), "finder-input").unwrap()["value"] == "Claude");
+    tap(rt, "finder-commands")?;
+    ensure!(focused(rt, "palette-query"));
+    ensure!(accessibility_node(&rt.accessibility_json(), "palette-query").unwrap()["value"] == "search archived");
     rt.key(Key::Enter.into());
     for _ in 0..3 {
         step(rt);
@@ -2678,9 +3017,11 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     step(rt);
     within_active_pane(rt, "shortcuts-dialog", 300.0)?;
     ensure!(focused(rt, "shortcut-filter"));
+    capture(rt, &dir.join("shortcuts-search-touch.png"))?;
     tap(rt, "shortcut-settings")?;
     within_active_pane(rt, "shortcuts-dialog", 300.0)?;
-    visible_controls(rt, &["shortcut-filter", "close-shortcuts", "shortcut-settings"])?;
+    ensure!(rt.find("shortcut-filter").is_none());
+    visible_controls(rt, &["shortcut-theme", "close-shortcuts", "shortcut-settings"])?;
     capture(rt, &dir.join("shortcuts-fold-keyboard.png"))?;
     let saved_theme = rt.state.command.interface_theme();
     return_on(rt, "shortcut-theme")?;
@@ -2689,11 +3030,11 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(bounds[3] >= 44.0, "Theme choices need full touch targets, got {bounds:?}");
     rt.update(|_, tx| tx.scroll_to_bottom("shortcut-theme-menu"));
     step(rt);
-    visible_controls(rt, &["shortcut-theme/kanagawa"])?;
+    visible_controls(rt, &["shortcut-theme/porcelain"])?;
     capture(rt, &dir.join("shortcuts-fold-theme-menu.png"))?;
-    tap(rt, "shortcut-theme/kanagawa")?;
+    tap(rt, "shortcut-theme/porcelain")?;
     ensure!(
-        rt.state.command.interface_theme() == crate::theme::Theme::Kanagawa
+        rt.state.command.interface_theme() == crate::theme::Theme::Porcelain
             && rt.find("shortcut-theme-menu").is_none()
             && focused(rt, "shortcut-theme"),
         "Selecting a theme in a short window should return focus to its control"
@@ -2729,12 +3070,36 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     ensure!(crate::command_ui::ui_scale::factor(&rt.state) > scale);
     tap(rt, "ui-scale-down")?;
     ensure!(crate::command_ui::ui_scale::factor(&rt.state) == scale);
+    rt.update(|s, _| crate::command_ui::navigation::clear_size_confirmation(s));
     capture(rt, &dir.join("settings-from-touch-palette.png"))?;
+    rt.set_keyboard_inset(0.0);
+    step(rt);
+    visible_controls(rt, &["data-saver"])?;
+    tap(rt, "data-saver")?;
+    ensure!(rt.state.command.data_saver(), "Data saver did not switch on");
+    ensure!(rt.find("data-refresh").is_none(), "Unsupported counters must stay hidden");
+    rt.update(|s, _| crate::command_ui::traffic::fixture(s, 128_600_000, 120));
+    step(rt);
+    visible_controls(rt, &["data-measure", "data-refresh"])?;
+    tap(rt, "data-measure")?;
+    tap(rt, "close-shortcuts")?;
+    rt.update(|s, _| crate::command_ui::traffic::fixture(s, 129_000_000, 330));
+    rt.key(app_chord('/'));
+    step(rt);
+    tap(rt, "shortcut-settings")?;
+    tap(rt, "data-refresh")?;
+    ensure!(rt.elements().iter().any(|node| node.key.as_deref() == Some("data-change")
+        && node.text.as_deref() == Some("400.0 KB in 3m 30s")), "Traffic mark did not survive dismissal");
+    capture(rt, &dir.join("settings-data-saver.png"))?;
+    tap(rt, "data-measure")?;
+    ensure!(!rt.elements().iter().any(|node| node.text.as_deref() == Some("400.0 KB in 3m 30s")));
+    tap(rt, "data-saver")?;
+    ensure!(!rt.state.command.data_saver(), "Data saver did not switch off");
     rt.set_keyboard_inset(620.0);
     step(rt);
     within_active_pane(rt, "shortcuts-dialog", 180.0)?;
     visible_controls(rt, &["close-shortcuts", "shortcut-theme", "ui-scale-up"])?;
-    rt.update(|_, tx| tx.scroll_to_bottom("shortcut-settings-controls"));
+    rt.update(|_, tx| tx.scroll_into_view_in("shortcut-settings-controls", "panel-key-hints"));
     step(rt);
     visible_controls(rt, &["panel-key-hints"])?;
     capture(rt, &dir.join("settings-above-short-keyboard.png"))?;
@@ -2773,7 +3138,7 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         s.last_hq_read = None;
         s.attention.notifications.retain(|event| event.id != toast_id);
     });
-    tap(rt, "connection-details")?;
+    open_diagnostics(rt)?;
     within_active_pane(rt, "connection-dialog", 300.0)?;
     visible_controls(rt, &["connection-copy", "connection-close"])?;
     capture(rt, &dir.join("connection-fold-keyboard.png"))?;
@@ -3042,12 +3407,20 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_display_features([]);
     rt.set_keyboard_inset(0.0);
     laptop_scale(rt, false);
+    rt.update(|s, _| crate::command_ui::navigation::clear_size_confirmation(s));
     rt.set_viewport((390.0, 800.0), 1.0);
-    rt.update(|s, _| {
-        s.today.open = false;
-        s.review.open = true;
-    });
+    rt.update(|s, tx| s.show_review(tx));
+    for _ in 0..16 {
+        step(rt);
+    }
     capture(rt, &dir.join("review-phone.png"))?;
+    visible_controls(rt, &["review-queue-offline"])?;
+    let tree = rt.accessibility_json();
+    let refresh = accessibility_node(&tree, "review-refresh").context("Offline refresh")?;
+    ensure!(
+        refresh["states"].as_array().is_some_and(|states| states.iter().any(|state| state == "disabled")),
+        "Offline Refresh offers an action that cannot run. {refresh}"
+    );
     ensure!(rt.find("review-queue-heading").is_some() && rt.find("review-detail").is_none());
     rt.set_viewport((320.0, 680.0), 1.0);
     step(rt);
@@ -3168,13 +3541,18 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         sessions_back && details_back && review_back,
         "Android Back should dismiss Sessions ({sessions_back}) and Details ({details_back}) and leave the Review queue ({review_back})"
     );
-    rt.update(|s, _| {
-        s.review.open = false;
-        s.epic.open = true;
+    rt.update(|s, tx| {
+        s.last_hq_read = Some(0);
+        s.show_epic(tx);
     });
+    for _ in 0..16 {
+        step(rt);
+    }
     capture(rt, &dir.join("epic-phone-index.png"))?;
+    visible_controls(rt, &["epic-index-offline"])?;
     tap(rt, "compact-epic-graph")?;
     capture(rt, &dir.join("epic-phone-graph.png"))?;
+    visible_controls(rt, &["epic-graph-offline"])?;
     ensure!(rt.find("compact-epic-tabs").is_some());
     rt.key(app_chord('\\'));
     step(rt);
@@ -3371,11 +3749,11 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
     let prior_epoch = rt.state.snapshot.connection_epoch;
     let fault = root.join("catalog-fault");
     std::fs::write(&fault, if compact { "reconnect-offline" } else { mode })?;
-    tap(rt, "connection-details")?;
+    open_diagnostics(rt)?;
     rt.update(|_, tx| tx.focus("connection-reconnect", true));
     step(rt);
     rt.key(Key::Enter.into());
-    rt.key(Key::Escape.into());
+    tap(rt, "connection-close")?;
     if compact {
         wait(rt, |s| {
             matches!(s.snapshot.connection, Connection::Offline(_))
@@ -3419,7 +3797,7 @@ fn prove_reconnecting_sidebar(rt: &mut Runtime<State>, dir: &Path, mode: &str) -
         );
         let clipboard = rune::clipboard::memory();
         rt.use_clipboard(&clipboard);
-        tap(rt, "connection-details")?;
+        open_diagnostics(rt)?;
         tap(rt, "connection-copy")?;
         ensure!(
             clipboard.text().as_ref().is_some_and(|text| text.contains(&error)),
@@ -3795,7 +4173,7 @@ fn prove_catalog_recovery(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Re
     rt.paste("DURING_CATALOG_FAILURE\r\n");
     wait(rt, |s| contains(s, "DURING_CATALOG_FAILURE"))
         .context("The healthy input connection stopped accepting input")?;
-    tap(rt, "connection-details")?;
+    open_diagnostics(rt)?;
     screenshot(rt, &dir.join(format!("catalog-{mode}.png")))?;
     tap(rt, "connection-close")?;
     if rt.find("rename-space").is_none() {
@@ -4038,6 +4416,12 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
             rune::DisplayFeatureState::Flat,
         )]);
         screenshot(rt, &dir.join("phone-composer-terminal-menu-folded.png"))?;
+        let slot = rt.presented(crate::command_ui::navigation::HEADER_STATUS_SLOT)
+            .context("Hinge header status slot")?.0;
+        ensure!(slot[2] < 32.0 && !rt.elements().iter().any(|node| node.key.as_deref() == Some("navigation-feedback")),
+            "A percentage badge cannot fit the narrow hinge header: {slot:?}");
+        let entry = rt.presented("compact-terminal-input-viewport").context("Hinge composer")?.0;
+        ensure!(entry[2] >= 44.0, "The hinge composer needs a full-width touch target: {entry:?}");
         visible_controls(rt, &["mobile-sessions", "show-finder", "mobile-details"])?;
         tap(rt, "compact-terminal-keys")?;
         visible_controls(rt, &["compact-terminal-keys", "compact-terminal-send"])?;
@@ -4122,7 +4506,8 @@ fn prove_phone_composer_receipts(rt: &mut Runtime<State>, dir: &Path, reopened: 
         let tree = rt.accessibility_json();
         let send_button = accessibility_node(&tree, "compact-terminal-send").context("Draft Send action")?;
         ensure!(
-            send_button["name"] == "Send" && (action[2] - action_width).abs() <= 0.5,
+            send_button["name"] == if rt.find("draft-sheet-dock").is_some() { "Send draft" } else { "Send" }
+                && (action[2] - action_width).abs() <= 0.5,
             "Typing should turn Enter into Send in the same space: {send_button}"
         );
         if draft.contains('\n') {
@@ -4579,7 +4964,7 @@ fn prove_restore_focus_after_input(rt: &mut Runtime<State>, dir: &Path) -> Resul
     std::fs::remove_file(root.join("layer-reply-release"))?;
     let epoch = rt.state.snapshot.connection_epoch;
     request(rt)?;
-    tap(rt, "connection-details")?;
+    open_diagnostics(rt)?;
     tap(rt, "connection-reconnect")?;
     wait_for(rt, Duration::from_secs(3), true, |s| {
         s.snapshot.connection_epoch != epoch
@@ -4800,7 +5185,7 @@ fn prove_split_focus_after_input(rt: &mut Runtime<State>, dir: &Path) -> Result<
     std::fs::write(root.join("catalog-fault"), "split-input")?;
     tap_terminal_action(rt, "split-right")?;
     wait(rt, |_| root.join("split-reply-held").is_file())?;
-    tap(rt, "connection-details")?;
+    open_diagnostics(rt)?;
     tap(rt, "connection-reconnect")?;
     wait_for(rt, Duration::from_secs(3), true, |s| {
         s.snapshot.connection_epoch != epoch
@@ -5330,7 +5715,7 @@ fn prove_connection_details(rt: &mut Runtime<State>, dir: &Path, hq: bool) -> Re
             "A deliberately terminal-only profile should identify itself"
         );
     }
-    tap(rt, "connection-details")?;
+    open_diagnostics(rt)?;
     ensure!(
         rt.find("connection-dialog").is_some(),
         "Connection details did not open"
@@ -5466,21 +5851,18 @@ fn prove_agent_delegation(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
     }
     let fixture: Fixture = serde_json::from_str(fixture)?;
     let target = &fixture.target;
-    let current = |expected: Option<collie::hq::Delegation>| {
+    let current = |expected: Option<(u32, u32)>| {
         move |s: &State| {
             s.attention.agents.iter().any(|agent| {
                 agent.target == *target
                     && agent.phase == collie::hq::AgentPhase::Working
-                    && agent.delegation == expected
+                    && agent.delegation.as_ref().map(|d| (d.started, d.returned)) == expected
             })
         }
     };
     wait(
         rt,
-        current(Some(collie::hq::Delegation {
-            started: 2,
-            returned: 0,
-        })),
+        current(Some((2, 0))),
     )?;
     rt.update(|s, tx| s.open_terminal(target, tx));
     wait(rt, |s| {
@@ -5504,11 +5886,15 @@ fn prove_agent_delegation(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
     std::fs::write(fixture.gate.with_extension("started"), "")?;
     wait(
         rt,
-        current(Some(collie::hq::Delegation {
-            started: 2,
-            returned: 1,
-        })),
+        current(Some((2, 1))),
     )?;
+    ensure!(
+        rt.state.attention.agents.iter().any(|agent| {
+            &agent.target == target && agent.delegation.as_ref().is_some_and(|d| {
+                d.children.len() == 2 && d.children.iter().filter(|child| child.returned == 1).count() == 1
+            })
+        }), "Missing child identities or individual return status"
+    );
     screenshot(rt, &dir.join("command-codex-delegation-125.png"))?;
     let current_row = rt
         .elements()
@@ -5520,10 +5906,19 @@ fn prove_agent_delegation(rt: &mut Runtime<State>, dir: &Path, fixture: &str) ->
         current_row.map(|row| (row.text, row.rect, row.text_size, row.text_cut))
     );
     visible_controls(rt, &[&key])?;
+    rt.set_viewport((1420.0, 800.0), 1.0);
+    for _ in 0..18 { step(rt); }
+    if !rt.state.command.inspector() {
+        tap(rt, "toggle-inspector")?;
+    }
+    for _ in 0..18 { step(rt); }
+    screenshot(rt, &dir.join("command-codex-children-125.png"))?;
+    visible_controls(rt, &["attention-team", "attention-child/0", "attention-child/1"])?;
     std::fs::write(fixture.gate.with_extension("returned"), "")?;
     wait(rt, current(None))?;
     ensure!(
-        !shows(rt, "1/2 agents back") && rt.state.snapshot.selected.as_ref() == Some(target),
+        !shows(rt, "1/2 agents back") && rt.find("attention-team").is_none()
+            && rt.state.snapshot.selected.as_ref() == Some(target),
         "A new root turn should reset delegation without switching terminals"
     );
     println!(
@@ -9453,7 +9848,7 @@ fn prove_splits(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()
         split_geometry(rt) == geometry,
         "Opening Close should preserve all split pane geometry"
     );
-    let expected_prompt = if rt.state.native_close_available() {
+    let expected_prompt = if rt.state.snapshot.selected.as_ref().is_some_and(|target| rt.state.native_close_for(target)) {
         "Close this pane?"
     } else {
         "Close this pane and its running process?"
@@ -10608,6 +11003,8 @@ fn prove_menu_overlays(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "Keyboard opening should show the initial Close focus"
     );
     screenshot(rt, &dir.join("connection-keyboard.png"))?;
+    return_on(rt, "server-settings/")?;
+    return_on(rt, "server-diagnostics")?;
     let mut backward: rune::KeyEvent = Key::Tab.into();
     backward.mods.shift = true;
     rt.key(backward.clone());
@@ -10622,6 +11019,7 @@ fn prove_menu_overlays(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .is_some_and(|text| text.contains("Collie:")),
         "Return on Copy details should copy the connection summary"
     );
+    rt.key(Key::Tab.into());
     rt.key(Key::Tab.into());
     rt.key(Key::Tab.into());
     step(rt);
@@ -10967,6 +11365,22 @@ fn prove_finder(
             .any(|element| element.focused && element.key.as_deref() == Some(key))
     };
     ensure!(focused(rt, "terminal"), "Tab did not focus the terminal");
+    for (target, keyboard) in [(first, true), (second, false)] {
+        rt.key(app_chord('k'));
+        step(rt);
+        let highlighted = search_highlight(rt, "finder-input", "finder-results")?;
+        let key = format!("finder-result/{}", target.block);
+        ensure!(highlighted.as_ref() == Some(&key), "Expected {key}, saw {highlighted:?}");
+        if keyboard {
+            rt.key(Key::Enter.into());
+            step(rt);
+        } else {
+            tap(rt, &key)?;
+        }
+        wait(rt, |s| s.snapshot.frame.as_ref().is_some_and(|frame| &frame.target == target))?;
+        ensure!(focused(rt, "terminal"), "Previous task lost terminal focus");
+    }
+    println!("PASS Finder returns to the last live terminal by keyboard and tap");
     if std::env::var_os("COLLIE_TEST_COMMAND_PALETTE").is_some() {
         prove_command_palette(rt, dir)?;
     }
@@ -11088,10 +11502,13 @@ fn prove_finder(
         "Finder rendered a result for text that matches no terminal"
     );
     ensure!(
-        search_highlight(rt, "finder-input", "finder-results")?.is_none()
-            && rt
-                .presented("finder-input")
-                .is_some_and(|(frame, _)| frame == query_frame),
+        search_highlight(rt, "finder-input", "finder-results")?.as_deref()
+            == Some("finder-search-commands"),
+        "When tasks have no matches, only Search commands should be selected"
+    );
+    ensure!(
+        rt.presented("finder-input")
+            .is_some_and(|(frame, _)| frame == query_frame),
         "The Finder field should keep its position when there are no matches"
     );
     rt.key(Key::Escape.into());
@@ -11879,17 +12296,17 @@ fn prove_interface_size(rt: &mut Runtime<State>, dir: &Path, visit: &str) -> Res
         % themes.len()];
     let initial_option = format!("shortcut-theme/{}", initial_theme.key());
     let alternate_option = format!("shortcut-theme/{}", alternate.key());
+    tap(rt, "shortcut-settings")?;
     tap(rt, "shortcut-filter")?;
     rt.paste("terminal output");
     step(rt);
+    tap(rt, "shortcut-settings")?;
     return_on(rt, "shortcut-theme")?;
     ensure!(
         focused(rt, &initial_option),
         "The theme chooser should focus the saved theme"
     );
-    for theme in themes {
-        visible_controls(rt, &[&format!("shortcut-theme/{}", theme.key())])?;
-    }
+    visible_controls(rt, &[&initial_option])?;
     rt.pointer_move(0.0, 0.0);
     step(rt);
     screenshot(rt, &dir.join("shortcuts-theme-125.png"))?;
@@ -11906,36 +12323,38 @@ fn prove_interface_size(rt: &mut Runtime<State>, dir: &Path, visit: &str) -> Res
         "Escape should return to Theme without changing the profile"
     );
     return_on(rt, "shortcut-theme")?;
-    let kanagawa = "shortcut-theme/kanagawa";
-    for _ in 0..themes.len() {
-        if focused(rt, kanagawa) {
-            break;
+    for theme in themes.into_iter().skip_while(|t| *t != initial_theme) {
+        if theme != initial_theme {
+            rt.key(Key::Down.into());
+            step(rt);
         }
-        rt.key(Key::Down.into());
-        step(rt);
+        let option = format!("shortcut-theme/{}", theme.key());
+        ensure!(focused(rt, &option), "Arrow keys should reach {option}");
+        visible_controls(rt, &[&option])?;
     }
-    ensure!(
-        focused(rt, kanagawa),
-        "Arrow keys should reach Kanagawa Wave"
-    );
+    screenshot(rt, &dir.join("shortcuts-theme-end-125.png"))?;
     rt.key(Key::Enter.into());
     step(rt);
     ensure!(
         focused(rt, "shortcut-theme")
-            && rt.state.command.interface_theme() == crate::theme::Theme::Kanagawa
+            && rt.state.command.interface_theme() == crate::theme::Theme::Porcelain
             && rt.state.snapshot.selected.as_ref() == Some(&target),
         "Return should apply the theme and keep the same Settings and terminal"
     );
+    tap(rt, "shortcut-theme")?;
+    rt.update(|_, tx| tx.scroll_into_view_in("shortcut-theme-menu", &initial_option));
+    step(rt);
+    tap(rt, &initial_option)?;
+    ensure!(rt.state.command.interface_theme() == initial_theme);
+    tap(rt, "shortcut-settings")?;
     let a11y = rt.accessibility_json();
     let query = accessibility_node(&a11y, "shortcut-filter").context("Missing shortcut search")?;
     ensure!(
         query["value"] == "terminal output",
         "Changing theme should preserve the shortcut filter"
     );
-    tap(rt, "shortcut-theme")?;
-    tap(rt, &initial_option)?;
-    ensure!(rt.state.command.interface_theme() == initial_theme);
     tap(rt, "clear-shortcut-filter")?;
+    tap(rt, "shortcut-settings")?;
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(
@@ -11952,6 +12371,14 @@ fn prove_interface_size(rt: &mut Runtime<State>, dir: &Path, visit: &str) -> Res
         rt.find("shortcuts-dialog").is_none()
             && rt.state.snapshot.selected.as_ref() == Some(&target)
     );
+    // The badge lasts three real seconds. Theme changes and CPU captures
+    // can take longer, so exercise the shortcuts on the uncovered header.
+    rt.key(chord('-'));
+    step(rt);
+    ensure!((rt.zoom() - 1.20).abs() < 0.001);
+    rt.key(chord('='));
+    step(rt);
+    ensure!((rt.zoom() - 1.25).abs() < 0.001);
     let bounds = |key| rt.presented(key).map(|(rect, _)| rect);
     let feedback = bounds("navigation-feedback").context("Size feedback at 125 percent")?;
     let header = bounds("app-header").context("App header")?;
@@ -12887,6 +13314,23 @@ fn prove_terminal_palette(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     screenshot(rt, &dir.join("terminal-rune-defaults.png"))?;
 
     tap(rt, "terminal")?;
+    let initial_epoch = rt.state.snapshot.connection_epoch;
+    let initial_target = rt.state.snapshot.selected.clone();
+    for appearance in crate::theme::Theme::ALL {
+        rt.key(palette_chord());
+        step(rt);
+        rt.paste(format!("interface theme {}", appearance.key()));
+        step(rt);
+        rt.key(Key::Enter.into());
+        wait(rt, |s| s.command.interface_theme() == appearance)?;
+        ensure!(
+            focused(rt, "terminal")
+                && rt.state.snapshot.selected == initial_target
+                && rt.state.snapshot.connection_epoch == initial_epoch,
+            "Repainting an idle terminal must preserve focus and session"
+        );
+        screenshot(rt, &dir.join(format!("terminal-{}-default.png", appearance.key())))?;
+    }
     rt.key(Key::Text("a".into()).into());
     wait(rt, |s| {
         s.snapshot.frame.as_ref().is_some_and(|frame| {
@@ -13047,7 +13491,7 @@ fn prove_terminal_cursor(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn prove_terminal_search(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+fn prove_terminal_search(rt: &mut Runtime<State>, dir: &Path, phone: bool) -> Result<()> {
     fn found(s: &State, index: Option<usize>, count: usize, marker: &str) -> bool {
         s.snapshot.frame.as_ref().is_some_and(|frame| {
             frame.search.as_ref().is_some_and(|query| {
@@ -13102,6 +13546,114 @@ fn prove_terminal_search(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     .context("Search fixture banner")?;
     tap(rt, "terminal")?;
     wait(rt, |s| s.snapshot.interactive).context("Search fixture ownership")?;
+    let focus = |rt: &Runtime<State>, key: &str| {
+        rt.elements()
+            .iter()
+            .any(|element| element.focused && element.key.as_deref() == Some(key))
+    };
+    let check_touch = |rt: &mut Runtime<State>, dir: &Path| -> Result<()> {
+        let fixture = rt
+            .state
+            .snapshot
+            .selected
+            .clone()
+            .context("Missing terminal")?;
+        rt.set_touch_controls(true);
+        rt.set_viewport((360., 780.), 1.0);
+        step(rt);
+        let unsent = "Save this unsent reply";
+        tap(rt, "compact-terminal-input")?;
+        rt.ime(rune::Ime::Commit(unsent.into()));
+        step(rt);
+        tap_terminal_action(rt, "terminal-search-open")?;
+        rt.set_keyboard_inset(480.);
+        step(rt);
+        ensure!(focus(rt, "terminal-search-input"));
+        rt.ime(rune::Ime::Commit("needlecase".into()));
+        expect_match(rt, Some(0), 3, "NeedleCase 371")?;
+        // The proof's simulated mouse taps switched the primary pointer to hover.
+        rt.set_touch_controls(true);
+        let controls = [
+            "terminal-search-input",
+            "terminal-search-newer",
+            "terminal-search-older",
+            "terminal-search-close",
+        ];
+        let mut problems = Vec::new();
+        for (case, width, height) in [
+            ("phone", 360., 300.),
+            ("short", 320., 218.),
+            ("narrow", 256., 212.),
+            ("wide", 760., 340.),
+        ] {
+            rt.set_viewport((width, 780.), 1.);
+            rt.set_keyboard_inset(780. - height);
+            step(rt);
+            // A pre-resize result can still be present while Rex is
+            // reflowing. Check the match in the new grid.
+            wait(rt, |s| s.snapshot.frame.as_ref().is_some_and(|frame|
+                (frame.columns, frame.height()) == s.terminal_size
+            ) && found(s, Some(0), 3, "NeedleCase 371"))
+                .with_context(|| format!("Find after {case} resize"))?;
+            screenshot(rt, &dir.join(format!("find-{case}.png")))?;
+            visible_controls(rt, &["terminal-search-match"])?;
+            visible_controls(rt, &controls)?;
+            if rt.find("compact-terminal-input").is_some() {
+                problems.push(format!("{case} has two editors"));
+            }
+            for key in controls {
+                let (rect, _) = rt.presented(key).context("Find control")?;
+                if rect[2] < 44. || rect[3] < 44. || rect[1] + rect[3] > height + 0.5 {
+                    problems.push(format!("{case} {key} {rect:?}"));
+                }
+            }
+        }
+        rt.set_viewport((360.0, 780.0), 1.0);
+        rt.set_keyboard_inset(480.0);
+        step(rt);
+        expect_match(rt, Some(0), 3, "NeedleCase 371")?;
+        // Scrollback grows upward. Use the rendered arrows, not their keys,
+        // to check that their visible direction agrees with the jump.
+        let arrow = |rt: &mut Runtime<State>, glyph: &str| -> Result<()> {
+            let button = rt.elements().into_iter()
+                .find(|item| item.text.as_deref() == Some(glyph) && item.visible[2] > 0.0)
+                .context("Missing visible search arrow")?;
+            let [x, y, w, h] = button.visible;
+            rt.pointer_down(x + w / 2.0, y + h / 2.0);
+            rt.pointer_up(x + w / 2.0, y + h / 2.0);
+            step(rt);
+            Ok(())
+        };
+        arrow(rt, "↑")?;
+        expect_match(rt, Some(1), 3, "NeedleCase 190")?;
+        arrow(rt, "↓")?;
+        expect_match(rt, Some(0), 3, "NeedleCase 371")?;
+        ensure!(focus(rt, "terminal-search-input"));
+        if phone {
+            rt.set_keyboard_inset(0.0);
+            step(rt);
+            android_back(rt);
+        } else {
+            tap(rt, "terminal-search-close")?;
+        }
+        ensure!(
+            rt.find("compact-terminal-input").is_some()
+                && rt
+                    .state
+                    .compact_drafts
+                    .get(&fixture)
+                    .is_some_and(|draft| draft.text == unsent),
+            "Closing Find lost the unsent reply"
+        );
+        ensure!(problems.is_empty(), "{problems:#?}");
+        println!(
+            "PASS terminal touch Find keeps one editor, full targets, match controls and draft"
+        );
+        Ok(())
+    };
+    if phone {
+        return check_touch(rt, dir);
+    }
     let dimensions = rt.state.terminal_size;
     let viewport = |rt: &Runtime<State>| {
         rt.elements()
@@ -13116,11 +13668,6 @@ fn prove_terminal_search(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     rt.key(app_chord('f'));
     step(rt);
-    let focus = |rt: &Runtime<State>, key: &str| {
-        rt.elements()
-            .iter()
-            .any(|element| element.focused && element.key.as_deref() == Some(key))
-    };
     ensure!(
         focus(rt, "terminal-search-input"),
         "Find output did not focus the search field"
@@ -13149,15 +13696,21 @@ fn prove_terminal_search(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.key(Key::Tab.into());
     step(rt);
     ensure!(
-        focus(rt, "terminal-search-newer"),
-        "Tab should focus Newer match"
+        focus(rt, "terminal-search-older"),
+        "Tab should focus Older match"
     );
     rt.key(Key::Tab.into());
     step(rt);
     ensure!(
-        focus(rt, "terminal-search-older"),
-        "Tab should focus Older match"
+        focus(rt, "terminal-search-newer"),
+        "Tab should focus Newer match"
     );
+    rt.key(rune::KeyEvent {
+        key: Key::Tab,
+        mods: rune::Mods { shift: true, ..Default::default() },
+    });
+    step(rt);
+    ensure!(focus(rt, "terminal-search-older"));
     rt.key(Key::Enter.into());
     expect_match(rt, Some(1), 3, "NeedleCase 190")
         .context("Return should activate the focused Older match button")?;
@@ -13286,7 +13839,7 @@ fn prove_terminal_search(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     })?;
     rt.key(Key::Tab.into());
     step(rt);
-    ensure!(focus(rt, "terminal-search-newer"));
+    ensure!(focus(rt, "terminal-search-older"));
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(focus(rt, "terminal") && rt.find("terminal-search").is_none());
@@ -13303,6 +13856,9 @@ fn prove_terminal_search(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     println!(
         "PASS Find remembers separate queries for two Rex terminals and forgets a cleared query"
     );
+    rt.key(Key::Escape.into());
+    step(rt);
+    check_touch(rt, dir)?;
     println!(
         "PASS: search real Rex scrollback, wrap matches, find Unicode, and restore input without resizing or leaking queries"
     );
@@ -13778,7 +14334,7 @@ fn prove_terminal_pointer(rt: &mut Runtime<State>) -> Result<()> {
         "Dropping motion should keep the terminal layout stable"
     );
     println!("PASS a full worker queue still releases the mouse at the final cell");
-    tap(rt, "connection-details")?;
+    open_diagnostics(rt)?;
     tap(rt, "connection-reconnect")?;
     wait_through_reconnect(rt, |s| {
         s.snapshot.connection_epoch != epoch
@@ -13915,7 +14471,7 @@ fn prove_passive_momentum(
     };
     wheel(rt, 1.0, Began, false)?;
     let epoch = rt.state.snapshot.connection_epoch;
-    tap(rt, "connection-details")?;
+    open_diagnostics(rt)?;
     tap(rt, "connection-reconnect")?;
     tap(rt, "connection-close")?;
     wait_through_reconnect(rt, |s| {
@@ -14383,6 +14939,7 @@ fn prove_terminal_input(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Resu
     if mode == "paced-echo" {
         return measure_paced_echo(rt);
     }
+    if mode == "unfold" { return mobile::unfold(rt, dir); }
     if mode == "pan" {
         return prove_shared_viewport(rt);
     }
@@ -16306,6 +16863,8 @@ fn prove_catch_up_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> R
     Ok(())
 }
 
+mod launch_phone;
+
 fn prove_archive_resume_focus(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {
     #[derive(serde::Deserialize)]
     struct Fixture {
@@ -16328,6 +16887,9 @@ fn prove_archive_resume_focus(rt: &mut Runtime<State>, dir: &Path, fixture: &str
             && s.tracked_agent(&fixture.agent)
                 .is_some_and(|agent| agent.archived_at.is_some())
     })?;
+    if std::env::var("COLLIE_TEST_ARCHIVE_RESUME_FOCUS").as_deref() == Ok("phone") {
+        return launch_phone::run(rt, dir, &fixture.agent, &fixture.ready, &fixture.release);
+    }
     if fixture.go_to_today || fixture.find_output || fixture.search_archive || fixture.from_finder {
         rt.update(|s, tx| s.open_terminal(&fixture.keep, tx));
         wait(rt, |s| {
@@ -17181,7 +17743,7 @@ fn prove_attention_during_archive(
         "Escape did not leave Archive search with its cached result in place"
     );
     screenshot(rt, &dir.join("archive-cached-during-hq-recovery.png"))?;
-    tap(rt, "connection-details")?;
+    open_diagnostics(rt)?;
     ensure!(
         rt.elements()
             .iter()
@@ -17394,6 +17956,8 @@ fn prove_archive_scale(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Re
                 .is_some_and(|frame| frame.target == live)
             && s.archive.agents.len() >= count
     })?;
+    ensure!(rt.find("sidebar-archive-section").is_some() && rt.find("command-agent-rows").is_some(),
+        "Archived and live agent sections must keep separate identities");
     prove_finder_scale(rt, dir, last, count)?;
     prove_settled_keys(rt, dir)?;
     let focus = |rt: &Runtime<State>| {
@@ -19743,6 +20307,8 @@ fn prove_approval_action(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resul
     tap(rt, &format!("task-attention/{}", target.block))?;
     wait(rt, |s| s.snapshot.selected.as_ref() == Some(&target))?;
     visible_controls(rt, &[&body, &action, &dismiss])?;
+    ensure!(rt.find(&format!("question-reply/{id}")).is_none(),
+        "Permission prompts must never offer an inline reply");
     let expected = format!("Open {provider} prompt");
     let nodes = rt.elements();
     let element = |key: &str| nodes.iter().find(|node| node.key.as_deref() == Some(key));
@@ -20401,6 +20967,21 @@ fn prove_approval_preview(rt: &mut Runtime<State>, dir: &Path, id: &str) -> Resu
         }),
         "A narrow Inspector should show a readable countdown and keep the exact wall-clock deadline"
     );
+    rt.set_touch_controls(true);
+    step(rt);
+    for key in [&go, &dismiss, &sibling_card] {
+        let bounds = approval_layout(rt, key)?;
+        ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0, "{key}: {bounds:?}");
+    }
+    let needed = rune::text::measure("Agents", &[], crate::ui::font(12.0, 650.0), None).0;
+    ensure!(
+        rt.elements().iter().any(|node| node.path.contains("attention-heading/")
+            && node.text.as_deref() == Some("Agents") && node.visible[2] + 1.0 >= needed),
+        "The compact touch inspector should fit its Agents heading"
+    );
+    screenshot(rt, &dir.join("command-touch-requests-125.png"))?;
+    rt.set_touch_controls(false);
+    step(rt);
     tap(rt, &format!("question-card/{sibling}"))?;
     ensure!(
         visible(rt, &format!("question-go/{sibling}"))
@@ -20862,6 +21443,8 @@ fn prove_attention_options(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -
         clipboard.text().as_deref() == Some(&expected_manual),
         "Copy should include the exact context and recommendation for a handwritten ask"
     );
+    visible_controls(rt, &[&format!("question-advice/{claude}/0/0")])
+        .context("The recommendation should fit inside the request beside the option")?;
     screenshot(rt, &dir.join("command-task-questions.png"))?;
     tap(rt, "toggle-inspector")?;
     ensure!(
@@ -20873,6 +21456,7 @@ fn prove_attention_options(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -
     ensure!(
         rt.find(&card(codex)).is_some()
             && rt.find(&option(codex)).is_none()
+            && rt.find(&format!("question-origin/{codex}")).is_some()
             && rt.find(&format!("question-go/{codex}")).is_none()
             && rt.find(&format!("question-resolve/{codex}")).is_none(),
         "All tasks should show the other card's summary"
@@ -20888,6 +21472,7 @@ fn prove_attention_options(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -
     ensure!(
         focused(rt).as_deref() == Some(card(codex).as_str())
             && rt.find(&option(codex)).is_some()
+            && rt.find(&format!("question-origin/{codex}")).is_some()
             && rt.find(&format!("question-go/{codex}")).is_some()
             && rt.find(&option(manual)).is_none()
             && rt.find(&option(claude)).is_none()
@@ -20896,6 +21481,7 @@ fn prove_attention_options(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -
     );
     rt.key(Key::Text("y".into()).into());
     step(rt);
+    screenshot(rt, &dir.join("command-cross-task-preview.png"))?;
     let copied = clipboard.text().context("Copy the focused Codex request")?;
     let expected = [
         "Codex deployment strategy?",
@@ -20933,6 +21519,19 @@ fn prove_attention_options(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -
         focused(rt).as_deref() == Some(card(codex).as_str()),
         "Showing a task from a question must keep keyboard focus in the inspector"
     );
+    show(rt, &format!("question-reply/{codex}"))?;
+    ensure!(focused(rt).as_deref() == Some("attention-response"), "Reply should focus the draft");
+    rt.paste("Ready for the canary.");
+    step(rt);
+    ensure!(rt.state.compact_drafts.get(&second_target).is_some_and(|draft| draft.text == "Ready for the canary."),
+        "Reply edited a different terminal");
+    screenshot(rt, &dir.join("command-quick-response.png"))?;
+    tap(rt, "attention-send")?;
+    wait(rt, |s| s.compact_drafts.get(&second_target).is_some_and(|draft|draft.text.is_empty()))
+        .context("The exact fixture terminal must acknowledge the reply")?;
+    ensure!(rt.state.attention.questions.iter().any(|q| &q.id == codex),
+        "Sending a response must not resolve a request");
+    tap(rt, "attention-reply-close")?;
     rt.key(Key::Text("x".into()).into());
     wait(rt, |s| {
         s.attention.questions.iter().all(|item| &item.id != codex)

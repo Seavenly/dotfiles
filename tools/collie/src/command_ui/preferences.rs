@@ -222,6 +222,8 @@ pub(super) struct Preferences {
     pub interface_theme: crate::theme::Theme,
     pub usage_journal: bool,
     pub desktop_alerts: bool,
+    pub data_saver: bool,
+    pub reduce_motion: bool,
 }
 
 impl Default for Preferences {
@@ -275,6 +277,8 @@ impl Default for Preferences {
             interface_theme: crate::theme::Theme::default(),
             usage_journal: false,
             desktop_alerts: false,
+            data_saver: false,
+            reduce_motion: false,
         }
     }
 }

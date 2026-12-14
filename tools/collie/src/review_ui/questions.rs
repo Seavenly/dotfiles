@@ -5,7 +5,7 @@ use rune::{El, ScrollSpec, Tx, col, row, text};
 use super::{Detail, agent, subhead};
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, font},
+    ui::{chrome_button, color, divider},
 };
 
 pub(super) const QUESTION_LIST: &str = "review-question-list";
@@ -87,8 +87,8 @@ pub(super) fn toggle(s: &State, compact: bool, touch: bool) -> Option<El> {
             s.toggle_review_questions(tx);
         })
         .press_on_return()
-        .h(if touch { 44.0 } else { 27.0 })
-        .min_w(if touch { 44.0 } else { 0.0 })
+        .h(crate::ui::controls::target_size(touch, 27.0))
+        .min_w(crate::ui::controls::target_size(touch, 0.0))
         .label(&description)
         .help(help)
         .shortcut_hint("q in diff")
@@ -212,7 +212,7 @@ pub(super) fn view(s: &State) -> Option<El> {
             .gap(5.0)
             .child(
                 text(&question.body)
-                    .font(font(12.0, 500.0))
+                    .font(crate::ui::type_scale::control())
                     .color(color(theme::TEXT))
                     .wrap(),
             );

@@ -2,6 +2,7 @@
 """Store agent attention and serve selected reports from the Rex machine."""
 import argparse
 import fcntl
+import gzip
 import hashlib
 import hmac
 import json
@@ -575,8 +576,8 @@ def mark_review_seen(db, feed, key, clear):
     """, (key, cutoff, int(time.time())))
 
 
-def begin_agent_turn(db, provider, conversation, address, turn=None):
-    started = hq_activity.began(db, provider, conversation, address, turn)
+def begin_agent_turn(db, provider, conversation, address, turn=None, prompt=None):
+    started = hq_activity.began(db, provider, conversation, address, turn, prompt=prompt)
     if started:
         resolve_prompts(db, address, f"reply:{provider}:{conversation}:")
     return started
@@ -670,7 +671,7 @@ def claude_hook(db):
         if hq_claude_permissions.marker(root, address).is_file():
             hq_claude_permissions.clear(db, root, address, identity)
         if event == "UserPromptSubmit":
-            if begin_agent_turn(db, "claude", identity, address):
+            if begin_agent_turn(db, "claude", identity, address, prompt=payload.get("prompt")):
                 hq_activity.link_review_request(db, root, "claude", identity, address, payload.get("prompt"))
         else:
             finish_agent_turn(db, "claude", identity, address, interrupted=event == "SessionEnd",
@@ -796,7 +797,10 @@ def codex_hook(db, payload):
     address = terminal_address()
     root = workspace()
     if not hq_task_attention.provider_event(db, address, "codex", session_id):
-        return
+        if (event != "UserPromptSubmit" or child is not None or not hq_activity.turn_key(payload.get("turn_id"))
+                or not hq_codex_turns.returning_from_archived_fork(
+                    db, address, session_id, hq_conversations.config_dir("codex"))):
+            return
     hook_owner = ("codex", session_id)
     turn_id = payload.get("turn_id")
     turn = hq_activity.turn_key(turn_id)
@@ -818,7 +822,7 @@ def codex_hook(db, payload):
             register_agent(db, "codex", dict(payload, hook_event_name="SessionStart"))
         hq_titles.follow(db, "codex", session_id,
                          suggested=hq_titles.codex_name(hq_conversations.config_dir("codex"), session_id))
-        if begin_agent_turn(db, "codex", session_id, address, turn_id):
+        if begin_agent_turn(db, "codex", session_id, address, turn_id, prompt=payload.get("prompt")):
             hq_codex_turns.prune_delegation(db, session_id, turn)
             resolve_prompts(db, address, f"codex-async:{session_id}:")
             hq_codex_permissions.clear(db, root, address, session_id)
@@ -2701,16 +2705,17 @@ def claim_conversation(root, ticket):
                              None if background else provider)
 
 
-def agent_attention(db, inventory, now, *, live=False, archive=False, before=None):
+def agent_attention(db, inventory, now, *, live=False, archive=False, before=None, stable=False):
     age_limit = hq_archive.cutoff(now)
     params = [now - 30]
     if archive:
+        page_size = hq_archive.STABLE_PAGE_SIZE if stable else hq_archive.PAGE_SIZE
         selection = "WHERE a.archived_at IS NOT NULL"
         if before is not None:
             selection += " AND a.rowid < ?"
             params.append(before)
         selection += " ORDER BY a.rowid DESC LIMIT ?"
-        params.append(hq_archive.PAGE_SIZE + 1)
+        params.append(page_size + 1)
     elif live:
         selection = "WHERE a.archived_at IS NULL ORDER BY a.rowid DESC"
     else:
@@ -2764,9 +2769,17 @@ def agent_attention(db, inventory, now, *, live=False, archive=False, before=Non
         {selection}
     """, params).fetchall()
     next_page = None
-    if archive and len(rows) > hq_archive.PAGE_SIZE:
-        rows.pop()
-        next_page = rows[-1]["page_key"]
+    if archive and len(rows) > page_size:
+        extra = rows.pop()
+        if stable:
+            # Cut at the first aligned rowid above the overflow row. This keeps
+            # older dense pages stable across inserts and resumes, while still
+            # packing sparse ranges together. More than page_size distinct
+            # ids cannot fit in one range, so at least one row always remains.
+            next_page = (extra["page_key"] // page_size + 1) * page_size
+            rows = [row for row in rows if row["page_key"] >= next_page]
+        else:
+            next_page = rows[-1]["page_key"]
     running_claude = [
         row for row in rows if row["provider"] == "claude" and row["archived_at"] is None
     ]
@@ -2774,7 +2787,9 @@ def agent_attention(db, inventory, now, *, live=False, archive=False, before=Non
         inventory.current(viewer=any(row["background_viewer"] for row in running_claude))
         if running_claude else ()
     )
-    stamps = {provider: launch_stamp(provider) for provider in ("claude", "codex")}
+    # Only live processes can have outdated hooks. An archive may have
+    # many pages and no live processes at all.
+    stamps = {} if archive else {provider: launch_stamp(provider) for provider in ("claude", "codex")}
     agents = []
     for row in rows:
         archived = hq_archive.archived_at(row["archived_at"])
@@ -2789,7 +2804,8 @@ def agent_attention(db, inventory, now, *, live=False, archive=False, before=Non
                      recent_notes=json.loads(row["recent_notes"]),
                      closed_requests=json.loads(row["closed_requests"]))
         conversation = entry.pop("conversation")
-        entry.pop("page_key")
+        if not stable:
+            entry.pop("page_key")
         # Launched before HQ's hooks last changed: a restart picks up the current ones.
         stamp = entry.pop("launch_stamp")
         entry["outdated"] = (archived is None and not entry["background_viewer"]
@@ -2876,13 +2892,16 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/reports/"):
             self.serve_report(path)
         elif path == "/v1/attention" and self.authorized():
+            live = parse_qs(url.query).get("scope") == ["live"]
             self.server.review.tick()
             with open_db(self.server.root) as db:
                 self.refresh_archives(db)
                 db.execute("BEGIN")
-                data = attention(self.server.root, db, self.server.background,
-                                 live=parse_qs(url.query).get("scope") == ["live"])
-            self.send_json(data)
+                data = attention(self.server.root, db, self.server.background, live=live)
+            if live:
+                self.send_snapshot(data)
+            else:
+                self.send_json(data)
         elif path == "/v1/archive" and self.authorized():
             self.send_archive(parse_qs(url.query, keep_blank_values=True))
         elif path == "/v1/usage" and self.authorized():
@@ -3081,6 +3100,14 @@ class Handler(BaseHTTPRequestHandler):
         archive_visibility = re.fullmatch(r"/v1/agents/([0-9a-f]{32})/archive-visibility", path)
         link_route = re.fullmatch(r"/v1/agents/([0-9a-f]{32})/pulls", path)
         task_link_route = re.fullmatch(r"/v1/agents/([0-9a-f]{32})/links", path)
+        if path == "/v1/push/register" and self.server.push is not None:
+            try:
+                self.server.push.register(self.read_object())
+            except (ValueError, sqlite3.Error):
+                self.send_json({"message": "Invalid push registration"}, status=400)
+            else:
+                self.send_json({"registered": True})
+            return
         if path == "/v1/review/refresh":
             self.send_review_feed(refresh=True)
             return
@@ -3410,6 +3437,7 @@ class Handler(BaseHTTPRequestHandler):
     def send_archive(self, query):
         try:
             version, before = hq_archive.page_query(query)
+            stable = query.get("format") == ["pages-v1"]
         except ValueError as error:
             self.send_json({"message": str(error)}, status=400)
             return
@@ -3419,10 +3447,19 @@ class Handler(BaseHTTPRequestHandler):
             current = hq_archive.revision(db, now)
             if current == version:
                 agents, next_page = agent_attention(db, self.server.background, now,
-                                                    archive=True, before=before)
+                                                    archive=True, before=before, stable=stable)
                 waits = hq_archive.waits(db, (agent["id"] for agent in agents))
         if current != version:
             self.send_json({"message": "Archive changed while it was loading."}, status=409)
+        elif stable:
+            # Keep the verified global revision outside the page digest. A change
+            # on a different page must not invalidate this page's representation.
+            try:
+                body = hq_archive.page_body(agents, waits, next_page)
+            except ValueError as error:
+                self.send_json({"message": str(error)}, status=413)
+                return
+            self.send_snapshot_body(body, headers=(("X-Collie-Archive-Version", version),))
         else:
             self.send_json({"version": version, "agents": agents, "waits": waits, "next": next_page})
 
@@ -3435,7 +3472,7 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError, RecursionError, sqlite3.Error) as error:
             self.send_json({"message": str(error)}, status=409)
         else:
-            self.send_json(data)
+            self.send_snapshot(data)
 
     def save_clipboard_image(self):
         try:
@@ -3464,7 +3501,7 @@ class Handler(BaseHTTPRequestHandler):
         feed = self.server.review.feed(refresh=refresh)
         with open_db(self.server.root) as db:
             feed = decorate_review_state(db, feed)
-        self.send_json(feed)
+        self.send_snapshot(feed)
 
     def read_object(self):
         length = int(self.headers.get("Content-Length", 0))
@@ -3478,6 +3515,45 @@ class Handler(BaseHTTPRequestHandler):
     def authorized(self):
         actual = self.headers.get("Authorization", "").encode("utf-8")
         return hmac.compare_digest(actual, self.server.authorization)
+
+    def send_snapshot(self, value):
+        # Manual refresh and write receipts always include the full response.
+        if self.command != "GET":
+            self.send_json(value)
+            return
+        # The projection also depends on time, files and provider state. Hash exactly
+        # what we would send, after authorization and all normal refresh work.
+        self.send_snapshot_body(json.dumps(value).encode("utf-8"))
+
+    def send_snapshot_body(self, body, *, headers=()):
+        # Small updates already benefit from SSH's 32 KiB sliding window.
+        # Only opt in for larger snapshots, and never recompress on a 304.
+        compress = False
+        if len(body) >= 32 * 1024:
+            headers = (*headers, ("Vary", "Accept-Encoding"))
+            compress = any(coding.strip().lower() == "gzip"
+                           for header in self.headers.get_all("Accept-Encoding", [])
+                           for coding in header.split(","))
+        digest = hashlib.sha256(body).hexdigest()
+        opaque = f'"gzip-{digest}"' if compress else f'"{digest}"'
+        # Compressed bytes can vary between encoders for identical content.
+        tag = "W/" + opaque if compress else opaque
+        conditions = self.headers.get_all("If-None-Match", [])
+        wildcard = len(conditions) == 1 and conditions[0].strip() == "*"
+        if wildcard or any(part.strip() in (opaque, "W/" + opaque)
+                           for header in conditions for part in header.split(",")):
+            self.send_response(304)
+            for key, value in headers:
+                self.send_header(key, value)
+            self.send_header("ETag", tag)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        if compress:
+            body = gzip.compress(body, compresslevel=6, mtime=0)
+            headers = (*headers, ("Content-Encoding", "gzip"))
+        self.respond("application/json", len(body), headers=(("ETag", tag), *headers))
+        self.wfile.write(body)
 
     def send_json(self, value, status=200):
         body = json.dumps(value).encode("utf-8")
@@ -3572,6 +3648,13 @@ def serve(root, port):
 
     with Server(("127.0.0.1", port), Handler) as server:
         server.root = root
+        server.push = None
+        if os.environ.get("COLLIE_FCM_CREDENTIALS"):
+            try:
+                import hq_push
+                server.push = hq_push.start(root)
+            except Exception:
+                logging.error("Push unavailable. Check Firebase dependencies and service credentials.")
         server.clipboard_images = hq_clipboard.Images(root)
         server.authorization = f"Bearer {token}".encode("ascii")
         server.cleanup_secret = secrets.token_bytes(32)

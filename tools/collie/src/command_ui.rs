@@ -43,6 +43,7 @@ pub(crate) mod split;
 pub(crate) mod tabs;
 mod task_row;
 pub(crate) mod terminal_tools;
+pub(crate) mod traffic;
 pub(crate) mod ui_scale;
 pub(crate) mod worktrees;
 
@@ -62,6 +63,7 @@ pub(crate) struct CommandView {
     palette_activation: Option<palette::Activation>,
     worktree: worktrees::WorktreeView,
     shortcuts: Option<shortcuts::Dialog>,
+    traffic: traffic::Meter,
     shortcut_origin: Option<(String, bool)>,
     prefix: Option<leader::Prefix>,
     prefix_repeat: Option<leader::RepeatKey>,
@@ -80,6 +82,7 @@ pub(crate) struct CommandView {
     preferences: preferences::Preferences,
     connection_scope: Option<String>,
     restore_workspace: Option<u64>,
+    restore_deadline: Option<std::time::Instant>,
     workspace_view: Option<navigation::WorkspaceResume>,
     review_checkpoint: Option<std::time::Instant>,
     path: Option<std::path::PathBuf>,
@@ -122,6 +125,12 @@ pub(crate) fn recorder_failure(s: &State) -> Option<rune::El> {
 }
 
 impl CommandView {
+    pub(crate) fn reduce_motion(&self) -> bool { self.preferences.reduce_motion }
+
+    pub(crate) fn data_saver(&self) -> bool {
+        self.preferences.data_saver
+    }
+
     pub(crate) fn sheet_key_order(&self) -> &[String] {
         &self.preferences.sheet_key_order
     }
@@ -149,16 +158,16 @@ impl CommandView {
         self.prefix.is_some()
     }
 
-    pub(crate) fn start_hq_readers(&mut self, hq: &hq::Worker, wake: rune::Waker) {
+    pub(crate) fn start_hq_readers(&mut self, hq: Option<&hq::Worker>, server: &str, wake: rune::Waker) {
         let repo_wake = wake.clone();
-        self.repositories.worker = hq.repos(move || repo_wake()).ok();
-        self.worktree.set_reader(hq.worktree(move || wake()).ok());
+        self.repositories.bind(server, hq.and_then(|h| h.repos_for(server, move || repo_wake()).ok()));
+        self.worktree.set_reader(hq.and_then(|h| h.worktree_for(server, move || wake()).ok()));
     }
 
     pub(crate) fn stop_hq_readers(&mut self) {
         self.repositories.worker = None;
         self.worktree.set_reader(None);
-        self.inspector.pulls.interrupted();
+        self.inspector.disconnect();
     }
 
     pub(crate) fn load(&mut self, profile: Option<&str>) {
@@ -166,6 +175,8 @@ impl CommandView {
         if let Some(path) = &self.path {
             self.preferences = preferences::Preferences::read(path).unwrap_or_default();
         }
+        #[cfg(all(target_os = "android", collie_webview))]
+        crate::polling::set_saver(self.preferences.data_saver);
         self.inspector.panel = self.preferences.inspector_panel;
     }
 
@@ -244,10 +255,11 @@ impl CommandView {
             .repo_sessions
             .iter()
             .find(|(_, id)| id.as_str() == session)
-            .map(|(path, _)| path.as_str())
+            .map(|(path, _)| crate::server_id::local(path))
     }
 
     pub(crate) fn remember_workspace(s: &mut State, path: String, session: &str) {
+        let path = crate::server_id::qualify(crate::server_id::server_of(session), &path);
         let session = session.to_owned();
         Self::change(s, move |prefs| {
             prefs.record_repository(&path);
@@ -256,13 +268,13 @@ impl CommandView {
     }
 
     pub(crate) fn remember_repository(s: &mut State, path: &str) {
+        let path = crate::server_id::qualify(&crate::servers::active(s), path);
         if s.command
             .preferences
             .recent_repositories
             .first()
-            .is_none_or(|saved| saved != path)
+            .is_none_or(|saved| saved != &path)
         {
-            let path = path.to_owned();
             Self::change(s, move |prefs| prefs.record_repository(&path));
         }
     }
@@ -471,6 +483,7 @@ impl CommandView {
         }
         s.command.last_tab.clear();
         s.command.pane_history.clear();
+        s.command.history = Default::default();
         s.compact_submissions.clear();
         s.compact_drafts.clear();
         s.compact_review_drafts.clear();
@@ -1571,7 +1584,7 @@ pub(crate) fn vertical_rule() -> El {
     el().w(1.0).h_full().fill(color(crate::theme::BORDER))
 }
 
-pub(crate) fn panel_button(s: &State, pane: pane_sizes::Pane) -> El {
+pub(crate) fn panel_button(s: &State, pane: pane_sizes::Pane, caption: bool) -> El {
     use pane_sizes::Pane;
     let (key, name, shown) = match pane {
         Pane::Sidebar => (
@@ -1581,18 +1594,28 @@ pub(crate) fn panel_button(s: &State, pane: pane_sizes::Pane) -> El {
         ),
         Pane::Inspector => ("toggle-inspector", "inspector", s.command.inspector()),
     };
+    let title = if pane == Pane::Sidebar { "Sessions" } else { "Details" };
+    let name = if caption { title } else { name };
     let label = format!("{} {name}", if shown { "Hide" } else { "Show" });
-    let button = chrome_button(key, "", false, move |s, tx| {
+    let button = chrome_button(key, if caption { title } else { "" }, false, move |s, tx| {
         pane_sizes::toggle(s, pane, tx);
     })
     .press_on_return()
     .label(&label)
     .help(label)
     .expanded(shown);
-    panel_icon(button, pane == Pane::Sidebar, shown)
+    if caption {
+        button.gap(6.0).px(7.0).child(panel_glyph(pane == Pane::Sidebar, shown))
+    } else {
+        panel_icon(button, pane == Pane::Sidebar, shown)
+    }
 }
 
 pub(crate) fn panel_icon(button: El, left: bool, shown: bool) -> El {
+    button.w(30.0).px(4.0).child(panel_glyph(left, shown))
+}
+
+fn panel_glyph(left: bool, shown: bool) -> El {
     let rail = if left { 5.5 } else { 10.5 };
     let tone = color(if shown { theme::TEXT } else { theme::MUTED });
     let frame = [
@@ -1608,10 +1631,7 @@ pub(crate) fn panel_icon(button: El, left: bool, shown: bool) -> El {
             shape.line(pair[0], pair[1], 1.1, rune::LineCap::Round, tone)
         })
         .line([rail, 2.5], [rail, 12.5], 1.1, rune::LineCap::Round, tone);
-    button
-        .w(30.0)
-        .px(4.0)
-        .child(rune::canvas(icon).size(16.0, 15.0))
+    rune::canvas(icon).size(16.0, 15.0)
 }
 
 use sidebar::pt;
@@ -1656,6 +1676,9 @@ pub(crate) fn sidebar(
     let header_height = sidebar::touch_target(touch, sidebar::HEADER);
     let space_height = sidebar::touch_target(touch, sidebar::SPACE_ROW);
     let fold_width = sidebar::touch_target(touch, 22.0);
+    // Preserve the familiar live row density while giving the drawer's
+    // launch and resume actions full touch targets.
+    let touch_actions = touch || s.compact_layout;
     let mut spaces = col().w_full().gap(2.0);
     let mut space_rows = 0;
     let mut shell_rows = 0;
@@ -1733,9 +1756,11 @@ pub(crate) fn sidebar(
             space_row = space_row.child(label(plain.len().to_string()));
         }
         if let Some(target) = catalog.space_target(s, space, tabs) {
+            let server = crate::servers::label(s, &target);
+            space_row = space_row.children(server.map(|name| task_row::server_badge(name, false)));
             heading = heading
                 .role("button")
-                .label(&space.label)
+                .label(task_row::with_server(&space.label, server))
                 .focusable(true)
                 .on_press_tx(crate::journal::press(
                     "space-row",
@@ -1834,7 +1859,7 @@ pub(crate) fn sidebar(
             shell_rows,
             group_rows,
             ordinal,
-            sidebar::wanted_archive_height(s, touch),
+            sidebar::wanted_archive_height(s, touch_actions),
             touch,
         ))
     } else {
@@ -1888,7 +1913,8 @@ pub(crate) fn sidebar(
             sidebar::AGENTS,
             sidebar::with_archive(
                 s,
-                touch,
+                width,
+                touch_actions,
                 sidebar::window_rows(
                     agents,
                     "command-agent-rows",
@@ -1901,23 +1927,28 @@ pub(crate) fn sidebar(
 
     let central_creation =
         crate::terminal::shows_empty_workspace_action(s) && s.snapshot.sessions.len() != 1;
-    let actions = (!central_creation).then(|| {
+    let actions = {
         let actions = row()
             .key("command-sidebar-actions")
-            .h(sidebar::touch_target(touch, sidebar::FOOTER))
+            .h(sidebar::touch_target(touch_actions, sidebar::FOOTER))
             .px(10.0)
             .gap(6.0)
             .items_center();
         [
             divider().key("command-sidebar-actions-divider"),
-            actions.child(if online {
-                sidebar::new_control(s, touch)
+            actions.children((!central_creation).then(|| if online {
+                sidebar::new_control(s, touch_actions)
+            } else if crate::servers::multiple(s) || !crate::connection_ui::active_enabled(s) {
+                crate::ui::chrome_button("sidebar-servers", "Servers", false, crate::connection_ui::open)
+                    .label("Servers")
+                    .h(sidebar::touch_target(touch_actions, 32.))
             } else {
-                label("Waiting for Rex")
-            }),
+                label("Waiting for Rex").truncate().min_w(0.)
+            })).child(el().grow(1.)).child(crate::ui::chrome_button("sidebar-settings","Settings",false,shortcuts::open_settings)
+                 .h(sidebar::touch_target(touch_actions,28.)).px(5.)),
         ]
-    });
-    col()
+    };
+    let sidebar = col()
         .key("command-sidebar")
         .w(width)
         .h_full()
@@ -1936,7 +1967,15 @@ pub(crate) fn sidebar(
         )
         .children(((spaces_collapsed && !show_agents) || (show_agents && agents_collapsed))
             .then(|| el().grow(1.0)))
-        .children(actions.into_iter().flatten())
+        .children(actions);
+    if !s.compact_layout {
+        return sidebar;
+    }
+    // The keyboard belongs to the modal. Keep the obscured drawer's
+    // existing viewport so its scroll position survives dismissal.
+    let covered = s.launch.open || s.command.repositories.dialog.is_some();
+    let min_height = if covered { s.command.sidebar_height } else { 0.0 };
+    col().w_full().h_full().min_h(0.0).child(sidebar.min_h(min_height))
 }
 
 fn task_rows(
@@ -1990,26 +2029,42 @@ fn restoring_catalog(s: &State) -> bool {
         && matches!(s.snapshot.connection, collie::worker::Connection::Online(_))
 }
 
-pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>, show_status: bool) -> El {
+fn terminal_identity<'a>(tab: Option<&'a Tab<'_>>) -> &'a str {
+    match tab.map(|tab| (tab.provider, tab.title())) {
+        None => "Terminal",
+        Some((None, "shell")) => "Shell",
+        Some((_, title)) => title,
+    }
+}
+
+fn terminal_status_mark(tab: &Tab<'_>) -> Option<El> {
+    let group = tab.group?;
+    Some(task_row::status_mark(tab, color(group.tone()), 10.0, el())
+        .key("terminal-task-status")
+        .w(12.0)
+        .a11y_hidden())
+}
+
+fn terminal_server(s: &State) -> Option<&str> {
+    if !crate::servers::multiple(s) {
+        return None;
+    }
+    crate::servers::name(s, &crate::servers::active(s))
+}
+
+pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
     let mut details = row().grow(1.0).min_w(0.0).gap(8.0).items_center();
+    let server = terminal_server(s).map(|name| task_row::server_badge(name, false).key("terminal-server"));
     let Some(tab) = catalog.all().find(|tab| tab.is_current(s)) else {
-        return details.child(label("Terminal").key("terminal-task-title"));
+        return details.child(label("Terminal").key("terminal-task-title")).children(server);
     };
     let directory = tab.folder();
     let folder = Path::new(directory)
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or(directory);
-    let title = match (tab.provider, tab.title()) {
-        (None, "shell") => "Shell",
-        (_, title) => title,
-    };
-    details = details.children(tab.group.filter(|_| show_status).map(|group| {
-        task_row::status_mark(tab, color(group.tone()), 10.0, el())
-            .key("terminal-task-status")
-            .w(12.0)
-            .a11y_hidden()
-    })).child(
+    let title = terminal_identity(Some(tab));
+    details = details.children(terminal_status_mark(tab)).child(
         text(title)
             .key("terminal-task-title")
             .shrink()
@@ -2017,7 +2072,7 @@ pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>, show_status: bo
             .color(color(theme::TEXT))
             .truncate()
             .help_when_truncated(title),
-    );
+    ).children(server);
     if let Some(provider) = tab.provider {
         if !crate::ui::title_names_provider(title, provider.name()) {
             details = details.child(
@@ -2058,14 +2113,40 @@ pub(crate) fn finder_button() -> El {
         .child(crate::ui::search_icon())
 }
 
-pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, context: El) -> El {
+/// The folded title carries the destination even when a retry or shared-size
+/// warning takes over the quieter second line.
+pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, retry: bool) -> El {
     let tab = catalog.all().find(|tab| tab.is_current(s));
-    let title = tab.map_or("Terminal", |tab| tab.title());
-    let label = if let Some(group) = tab.and_then(|tab| tab.group) {
-        format!("{title}. {}. Switch tasks or terminals", group.name())
-    } else {
-        format!("{title}. Switch tasks or terminals")
+    let title = terminal_identity(tab);
+    let server = terminal_server(s);
+    let group = tab.and_then(|tab| tab.group);
+    let space = tab.map_or("", |tab| tab.space.label.as_str());
+    let state = group.map_or("", Group::name);
+    let shared = terminal_tools::shared_size(s);
+    let notice = crate::ui::sheet_notice(s);
+    let subtitle = match (notice, retry, shared.as_deref()) {
+        (Some(message), _, _) => row().w_full().items_center()
+            .scroll_x().scroll_edge_fade(10.0)
+            // Let the scroll view claim a swipe before a tap reaches Finder.
+            .child(text(message).key("collie-notice").role("status")
+                .on_background_press_tx(finder::toggle).preserve_focus_on_press(true)
+                .font(crate::ui::type_scale::metadata()).color(color(theme::WORKING))
+                .help(message)),
+        (_, true, _) => crate::ui::terminal_retry_status(true),
+        (_, _, Some(size)) => label(format!("Shared {size}")).truncate(),
+        _ if tab.is_none() && server.is_some() => label(server.unwrap_or_default())
+            .key("terminal-server").truncate().min_w(0.),
+        _ => row().w_full().gap(5.0).items_center()
+            .children(tab.and_then(terminal_status_mark))
+            .child(text(if group.is_some() { format!("{state} · {space}") } else { space.to_owned() })
+                .font(crate::ui::type_scale::metadata()).color(color(theme::MUTED)).truncate().min_w(0.0).grow(1.0))
+            .children(server.map(|name| task_row::server_badge(name, true).key("terminal-server"))),
     };
+    let shared = shared.map(|size| format!("Shared terminal size {size}"));
+    let retry = retry.then_some(crate::terminal::composer::RETRY_HELP);
+    let label = [title, server.unwrap_or_default(), state, space, notice.unwrap_or_default(), retry.unwrap_or_default(),
+        shared.as_deref().unwrap_or_default(), "Switch tasks or terminals"]
+        .into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(". ");
     chrome_button("show-finder", "", false, finder::toggle)
         .label(label)
         .help("Find tasks or terminals")
@@ -2074,16 +2155,15 @@ pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, context: El) -
         .grow(1.0)
         .min_w(0.0)
         .h(44.0)
-        .px(4.0)
-        .gap(4.0)
+        .px(2.0)
         .justify_start()
         .clip_rounded(0.0)
-        .child(
-            col().grow(1.0).min_w(0.0)
-                .child(crate::ui::workspace_title("Command"))
-                .child(context.grow(0.0)),
-        )
-        .child(text("▾").font(font(10.0, 550.0)).color(color(theme::MUTED)).a11y_hidden())
+        .child(col().grow(1.0).min_w(0.0)
+            .child(row().key("workspace-title").w_full().h(18.0).items_center().gap(4.0)
+                .child(text(title).key("terminal-task-title").font(crate::ui::type_scale::title())
+                    .color(color(theme::TEXT)).shrink().min_w(0.0).truncate().help_when_truncated(title))
+                .child(text("▾").font(font(10.0, 550.0)).color(color(theme::MUTED)).a11y_hidden()))
+            .child(subtitle.h(15.0)))
 }
 
 pub(crate) fn finder_view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {

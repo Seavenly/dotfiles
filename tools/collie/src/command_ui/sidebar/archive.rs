@@ -4,7 +4,7 @@ use super::{pt, touch_target};
 use collie::hq::Agent;
 use rune::{El, GrowthSpec, Tx, col, el, row, text};
 
-use super::{AGENTS, CommandView, GROUP_ROW, pane_sizes};
+use super::{AGENTS, CommandView, GROUP_ROW};
 use crate::command_ui::{
     Group, group_text,
     order::{GROUP_GAP, LINE_HEIGHT, ROW_GAP},
@@ -28,7 +28,10 @@ pub(super) fn wanted_height(s: &State, touch: bool) -> f32 {
     }
     let heading = GROUP_GAP + touch_target(touch, GROUP_ROW);
     if s.command.preferences.sidebar_archive_open {
-        heading + ROW_GAP + count as f32 * touch_target(touch, HEIGHT) + (count - 1) as f32 * ROW_GAP
+        heading
+            + ROW_GAP
+            + count as f32 * touch_target(touch, HEIGHT)
+            + (count - 1) as f32 * ROW_GAP
     } else {
         heading
     }
@@ -94,7 +97,35 @@ fn item(s: &State, agent: &Agent, now: u64, show_folder: bool, touch: bool) -> E
         .radius(5.0)
         .items_center()
         .hover(color(theme::CHROME))
-        .focus_ring(1.0, 0.0, color(theme::LINK))
+        .focus_ring(1.0, 0.0, color(theme::LINK));
+    let available = agent.archive_ready() && s.hq_worker.is_some();
+    if touch {
+        // A drawer can be narrower than the desktop rail. Put metadata below
+        // the title so similarly named tasks remain distinguishable.
+        let details = [Some(agent.provider_name()), note, age.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let content = col()
+            .min_w(0.0)
+            .grow(1.0)
+            .gap(2.0)
+            .child(
+                text(&agent.title)
+                    .font(font(pt(12.0), 500.0))
+                    .color(color(theme::TEXT))
+                    .truncate(),
+            )
+            .child(
+                text(&details)
+                    .font(font(pt(10.5), 400.0))
+                    .color(color(theme::MUTED))
+                    .truncate(),
+            );
+        return with_availability(control.child(content), available);
+    }
+    let control = control
         // The agent rows' columns: no number, the mark, the title, then the age.
         .child(el().w(NUMBER_WIDTH))
         .child(
@@ -127,10 +158,10 @@ fn item(s: &State, agent: &Agent, now: u64, show_folder: bool, touch: bool) -> E
                 .font(font(pt(10.0), 450.0).mono())
                 .color(color(theme::MUTED))
         })));
-    with_availability(control, agent.archive_ready() && s.hq_worker.is_some())
+    with_availability(control, available)
 }
 
-pub(super) fn view(s: &State, touch: bool) -> Option<El> {
+pub(super) fn view(s: &State, width: f32, touch: bool) -> Option<El> {
     let count = count(s);
     if count == 0 {
         return None;
@@ -151,10 +182,15 @@ pub(super) fn view(s: &State, touch: bool) -> Option<El> {
         "archive-toggle",
         move |s: &mut State, tx| set_open(s, !open, tx),
     ));
-    let mut section = col().w_full().gap(ROW_GAP).pt(GROUP_GAP).child(header);
+    let mut section = col()
+        .key("sidebar-archive-section")
+        .w_full()
+        .gap(ROW_GAP)
+        .pt(GROUP_GAP)
+        .child(header);
     if open {
         let now = unix_time();
-        let show_folder = pane_sizes::width(s, pane_sizes::Pane::Sidebar) >= 230.0;
+        let show_folder = width >= 230.0;
         let positions = Arc::clone(&s.archive.visible);
         let keys = Arc::clone(&positions);
         section = section.child(
@@ -168,7 +204,13 @@ pub(super) fn view(s: &State, touch: bool) -> Option<El> {
                     touch_target(touch, HEIGHT),
                     move |s: &State, row| format!("{ROW}{}", s.archive.agents[keys[row]].id).into(),
                     move |s: &State, row| {
-                        item(s, &s.archive.agents[positions[row]], now, show_folder, touch)
+                        item(
+                            s,
+                            &s.archive.agents[positions[row]],
+                            now,
+                            show_folder,
+                            touch,
+                        )
                     },
                 ),
         );

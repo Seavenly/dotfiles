@@ -3,7 +3,7 @@ use collie::{
     terminal_screen::{SearchUpdate, ViewportMatch},
     worker::{Connection, SearchAction, Snapshot},
 };
-use rune::{El, Key, KeyEvent, TextEdit, Tx, el, row, text, text_input};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, el, row, text};
 use std::collections::VecDeque;
 
 use super::{
@@ -72,6 +72,13 @@ fn focused_target<'a>(s: &'a State, key: &str) -> Option<&'a RoutedTerminal> {
         .as_ref()
         .filter(|edit| matches!(key, INPUT | NEWER | OLDER | DONE) && edit.target.current(s))
         .map(|edit| &edit.target)
+}
+
+pub(crate) fn in_command(s: &State) -> bool {
+    s.terminal_search
+        .edit
+        .as_ref()
+        .is_some_and(|edit| edit.target.preview().is_none())
 }
 
 pub(crate) fn focus_origin<'a>(s: &'a State, key: &str) -> Option<&'a str> {
@@ -281,77 +288,102 @@ pub(crate) fn reveal(s: &State, tx: &mut Tx) {
     }
 }
 
-pub(crate) fn bar(s: &State) -> Option<El> {
-    bar_in(s, None)
-}
-
-pub(super) fn preview_bar(s: &State, kind: ReviewTerminal) -> Option<El> {
-    bar_in(s, Some(kind))
-}
-
-fn bar_in(s: &State, preview: Option<ReviewTerminal>) -> Option<El> {
+/// Touch layouts put Find in the input deck. The desktop keeps its
+/// reserved footer, so opening Find does not resize a remote PTY.
+pub(crate) fn bar(
+    s: &State,
+    preview: Option<ReviewTerminal>,
+    touch_height: Option<f32>,
+) -> Option<El> {
+    let touch = touch_height.is_some();
     let edit = s
         .terminal_search
         .edit
         .as_ref()
         .filter(|edit| edit.target.preview() == preview)?;
     let result = update(s, edit).map(|update| update.result.as_ref());
-    let status = if edit.query.text.is_empty() {
-        String::new()
-    } else {
-        match result {
-            Some(Ok(result)) if result.pending => "Searching…".into(),
-            Some(Ok(result)) if result.count == 0 => "No matches".into(),
-            Some(Ok(result)) => result.index.map_or_else(
-                || format!("{} matches", result.count),
-                |index| format!("{} of {}", index + 1, result.count),
+    // Keep a complete accessible description even where only the
+    // counter fits between the phone field and the navigation buttons.
+    let (status, counter): (String, String) = match result {
+        _ if edit.query.text.is_empty() => (String::new(), String::new()),
+        Some(Err(_)) => ("Search unavailable".into(), "Error".into()),
+        Some(Ok(found)) if !found.pending => match found.index {
+            Some(index) => (
+                format!("{} of {}", index + 1, found.count),
+                format!("{}/{}", index + 1, found.count),
             ),
-            Some(Err(_)) => "Search unavailable".into(),
-            None => "Searching…".into(),
+            None if found.count == 0 => ("No matches".into(), "0".into()),
+            None => (format!("{} matches", found.count), found.count.to_string()),
+        },
+        _ => ("Searching…".into(), "…".into()),
+    };
+    let caption = if touch { counter } else { status.clone() };
+    let search = crate::ui::controls::search_input(
+        &edit.query,
+        INPUT,
+        "Find in terminal output",
+        edit.target.focus(),
+        if touch {
+            "Find…"
+        } else {
+            "Find in terminal output…"
+        },
+    )
+    .align_y(rune::Align::Center)
+    .px(7.0)
+    .h(crate::ui::controls::target_size(touch, 26.0))
+    .on_edit(|s: &mut State| {
+        &mut s
+            .terminal_search
+            .edit
+            .as_mut()
+            .expect("terminal search is open")
+            .query
+    })
+    .on_input_key(input_key);
+    let search = if touch {
+        search
+            .font(crate::ui::type_scale::body())
+            .min_w(44.0)
+            .radius(5.0)
+            .fill(color(theme::FIELD))
+            .border(1.0, color(theme::BORDER))
+            .focus_ring(1.0, -1.0, color(theme::LINK))
+    } else {
+        search.font(font(12.0, 500.0))
+    };
+    let action = |button: El| {
+        if touch {
+            button
+                .size(44.0, 44.0)
+                .px(2.0)
+                .preserve_focus_on_press(true)
+        } else {
+            button.h(25.0).px(8.0)
         }
     };
-    let search = text_input(&edit.query, font(12.0, 500.0))
-        .key(INPUT)
-        .role("searchbox")
-        .label("Find in terminal output")
-        .single_line()
-        .grow(1.0)
-        .min_w(0.0)
-        .px(7.0)
-        .h(26.0)
-        .color(color(theme::TEXT))
-        .placeholder("Find in terminal output…", color(theme::MUTED))
-        .on_edit(|s: &mut State| {
-            &mut s
-                .terminal_search
-                .edit
-                .as_mut()
-                .expect("terminal search is open")
-                .query
-        })
-        .on_input_key(input_key);
     let arrow = |key, title, name, direction| {
-        chrome_button(key, title, false, move |s, tx| {
-            navigate(s, direction, tx);
-            tx.focus(INPUT, false);
-        })
-        .press_on_return()
-        .label(name)
-        .h(25.0)
-        .px(8.0)
+        action(
+            chrome_button(key, title, false, move |s, tx| {
+                navigate(s, direction, tx);
+                tx.focus(INPUT, false);
+            })
+            .press_on_return()
+            .label(name),
+        )
     };
     Some(
         row()
             .key("terminal-search")
             .w_full()
-            .h(if preview.is_some() {
+            .h(touch_height.unwrap_or(if preview.is_some() {
                 33.0
             } else {
                 COMMAND_BAR_HEIGHT
-            })
+            }))
             .items_center()
-            .gap(6.0)
-            .px(8.0)
+            .gap(if touch { 3.0 } else { 6.0 })
+            .px(if touch { 5.0 } else { 8.0 })
             .fill(color(theme::PANEL))
             .on_key(|s, event, tx| {
                 if event.key == Key::Escape && event.mods == Default::default() {
@@ -363,20 +395,24 @@ fn bar_in(s: &State, preview: Option<ReviewTerminal>) -> Option<El> {
             })
             .child(search)
             .child(
-                text(status)
+                text(caption)
                     .key("terminal-search-status")
+                    .pl(if touch { 3.0 } else { 0.0 })
+                    .role("status")
+                    .label(&status)
+                    .help_when_truncated(&status)
+                    .shrink()
+                    .min_w(0.0)
                     .font(font(11.0, 500.0))
                     .color(color(theme::MUTED))
                     .truncate(),
             )
-            .child(arrow(NEWER, "↑", "Newer match", -1))
-            .child(arrow(OLDER, "↓", "Older match", 1))
-            .child(
+            .child(arrow(OLDER, "↑", "Older match", 1))
+            .child(arrow(NEWER, "↓", "Newer match", -1))
+            .child(action(
                 chrome_button(DONE, "Done", false, close)
                     .press_on_return()
-                    .shortcut_hint("Escape")
-                    .h(25.0)
-                    .px(8.0),
-            ),
+                    .shortcut_hint("Escape"),
+            )),
     )
 }

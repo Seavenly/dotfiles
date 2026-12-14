@@ -1,0 +1,457 @@
+//! Disposable, local Rex processes with explicitly configured cat terminals.
+use super::*;
+use crate::server_id::local;
+use std::{
+    fs,
+    process::{Child, Command as Process, Stdio},
+};
+use tokio::time::{sleep, timeout};
+
+struct Fixture {
+    process: Child,
+    _dir: tempfile::TempDir,
+    socket: String,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+impl Fixture {
+    async fn start(marker: &str) -> Result<(Self, Backend, Target)> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("rex.sock");
+        let socket = path
+            .to_str()
+            .context("non-UTF-8 test directory")?
+            .to_owned();
+        fs::write(dir.path().join("init.lua"), "")?;
+        let mut fixture = Self {
+            process: Process::new("rex")
+                .current_dir(dir.path())
+                .env("HOME", dir.path())
+                .env("SHELL", "/bin/sh")
+                .env("XDG_CONFIG_HOME", dir.path())
+                .args([
+                    "server",
+                    "run",
+                    "--listen",
+                    &format!("unix://{socket}"),
+                    "--state-dir",
+                    "state",
+                    "--config",
+                    "init.lua",
+                    "--restore=false",
+                ])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?,
+            socket,
+            _dir: dir,
+        };
+        while !path.exists() {
+            ensure!(fixture.process.try_wait()?.is_none(), "Rex fixture stopped");
+            sleep(Duration::from_millis(10)).await;
+        }
+        let mut client = Backend::connect(&fixture.socket).await?;
+        let created = client.control.call("session.create",json!({"initial_windows":[{"layout":{"block":{
+            "flavor":"com.superlogical.terminal.shell",
+            "options":{"shell":"none","command":["/bin/sh","-c","printf '%s' \"$1\"; exec /bin/cat","sh",marker],"cwd":fixture._dir.path()}
+        }}}]})).await?;
+        let target = Target {
+            session: created["session_id"].as_str().context("session ID")?.into(),
+            block: created["initial_windows"][0]["block_ids"][0]
+                .as_str()
+                .context("block ID")?
+                .into(),
+        };
+        client.attach(&target.session).await?;
+        Ok((fixture, client, target))
+    }
+}
+
+async fn wait(worker: &Worker, check: impl Fn(&Snapshot) -> bool) -> Result<Snapshot> {
+    let mut last = 0;
+    loop {
+        if let Some((revision, snapshot)) = worker.snapshot(last) {
+            last = revision;
+            if let Some(frame) = &snapshot.frame {
+                ensure!(Some(&frame.target) == snapshot.selected.as_ref());
+                ensure!(server_of(&frame.target.session) == worker.active_server());
+            }
+            if check(&snapshot) {
+                return Ok(snapshot);
+            }
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn shows(snapshot: &Snapshot, text: &str) -> bool {
+    snapshot
+        .frame
+        .as_ref()
+        .is_some_and(|frame| frame.contents().contains(text))
+}
+
+fn paste(text: &str) -> Value {
+    json!({"type":"paste","payload":{"text":text}})
+}
+
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
+async fn switching_servers_isolates_input_ownership_and_reconnects() -> Result<()> {
+    timeout(Duration::from_secs(20), async {
+        let (one, mut first, primary) = Fixture::start("PRIMARY").await?;
+        let (two, mut second, remote) = Fixture::start("SECONDARY").await?;
+        let secondary = routing::qualify_target("work", remote.clone());
+        let worker = Worker::start_for(one.socket.clone(), Some(secondary.clone()), || {});
+        wait(&worker, |s| s.sessions.len() == 1).await?;
+        assert!(!worker.accepting_commands());
+        assert_eq!(worker.active_server(), "work");
+        assert!(
+            worker
+                .servers
+                .lock()
+                .unwrap()
+                .find("")?
+                .shared
+                .lock()
+                .unwrap()
+                .snapshot
+                .frame
+                .is_none()
+        );
+
+        worker.add_unix("work", two.socket.clone(), None)?;
+        let initial = wait(&worker, |s| s.sessions.len() == 2 && shows(s, "SECONDARY")).await?;
+        assert_eq!(initial.selected.as_ref(), Some(&secondary));
+        assert_eq!(initial.sessions[0].session_id, primary.session);
+        assert_eq!(initial.sessions[1].session_id, secondary.session);
+        assert!(
+            initial.sessions[1].windows[0]
+                .tiled()
+                .unwrap()
+                .contains(&secondary.block)
+        );
+        let epoch = initial.connection_epoch;
+        let held = worker.reserve_for(epoch).context("cannot reserve input")?;
+        worker.send(Command::TakeTerminalSize {
+            target: secondary.clone(),
+            cols: 78,
+            rows: 24,
+            selection: initial.selection_ack,
+        })?;
+        wait(&worker, |s| s.interactive).await?;
+        assert!(second.catalog().await?[0].blocks[0].owner.is_some());
+
+        // The unfocused connection must keep its catalog current without
+        // changing the focused epoch or selected frame.
+        first
+            .set_label(&LabelTarget::Session(primary.session.clone()), "Renamed")
+            .await?;
+        wait(&worker, |s| {
+            s.sessions.iter().any(|row| row.label == "Renamed")
+                && s.connection_epoch == epoch
+                && shows(s, "SECONDARY")
+        })
+        .await?;
+        let (paste_reply, clipboard) = oneshot::channel();
+        worker.send(Command::Input(
+            secondary.clone(),
+            TerminalInput::Clipboard(clipboard),
+            epoch,
+            InputRequirement::Frame,
+        ))?;
+        worker.send_for(epoch, Command::Select(primary.clone(), 42))?;
+        let selected = wait(&worker, |s| s.selection_ack == 42 && shows(s, "PRIMARY")).await?;
+        assert_ne!(selected.connection_epoch, epoch);
+        assert!(
+            worker
+                .send_for(epoch, Command::Close(secondary.clone()))
+                .is_err()
+        );
+        assert!(
+            worker
+                .send(Command::TakeTerminalSize {
+                    target: secondary.clone(),
+                    cols: 88,
+                    rows: 27,
+                    selection: 0
+                })
+                .is_err()
+        );
+        assert!(
+            worker
+                .send(Command::ReviewAgent(Some(ReviewAgentRoute {
+                    target: secondary.clone(),
+                    serial: 3
+                })))
+                .is_err()
+        );
+        let (reply, receipt) = oneshot::channel();
+        worker.send(Command::SetLabel {
+            target: LabelTarget::Session(secondary.session.clone()),
+            label: "Unfocused".into(),
+            epoch: selected.connection_epoch,
+            reply,
+        })?;
+        receipt.await?.map_err(anyhow::Error::msg)?;
+        let renamed = wait(&worker, |s| {
+            s.sessions
+                .iter()
+                .any(|session| session.label == "Unfocused")
+        })
+        .await?;
+        assert!(shows(&renamed, "PRIMARY"));
+        assert_eq!(renamed.connection_epoch, selected.connection_epoch);
+        assert!(
+            worker
+                .send_for(epoch, Command::Select(secondary.clone(), 43))
+                .is_err()
+        );
+        assert_eq!(worker.active_server(), "");
+        while second.catalog().await?[0].blocks[0].owner.is_some() {
+            sleep(Duration::from_millis(10)).await;
+        }
+        assert!(paste_reply.send(paste("STALE_CLIPBOARD")).is_err());
+
+        worker.focus_server("work")?;
+        let returned = wait(&worker, |s| shows(s, "SECONDARY")).await?;
+        assert!(!returned.interactive);
+        assert_ne!(returned.connection_epoch, epoch);
+        held.send(Command::Close(secondary.clone()));
+        worker.send_for(
+            epoch,
+            Command::Input(
+                secondary.clone(),
+                paste("STALE_INPUT").into(),
+                epoch,
+                InputRequirement::Frame,
+            ),
+        )?;
+        worker.send(Command::Input(
+            secondary.clone(),
+            paste("CURRENT").into(),
+            returned.connection_epoch,
+            InputRequirement::Frame,
+        ))?;
+        let received = wait(&worker, |s| shows(s, "CURRENT")).await?;
+        assert!(!shows(&received, "STALE"));
+        assert!(!first.capture(&primary).await?.vt.contains("CURRENT"));
+
+        let (reply, receipt) = oneshot::channel();
+        worker.send(Command::SetLabel {
+            target: LabelTarget::Block(secondary.clone()),
+            label: "Work block".into(),
+            epoch: received.connection_epoch,
+            reply,
+        })?;
+        receipt.await?.map_err(anyhow::Error::msg)?;
+        assert_eq!(second.catalog().await?[0].blocks[0].label, "Work block");
+        let prior = worker.servers.lock().unwrap().find("")?.epoch();
+        worker.reconnect_server("")?;
+        wait(&worker, |s| {
+            worker.servers.lock().unwrap().find("").unwrap().epoch() != prior
+                && s.sessions.len() == 2
+                && s.connection_epoch == received.connection_epoch
+                && shows(s, "CURRENT")
+        })
+        .await?;
+        worker.send(Command::Close(primary.clone()))?;
+        let remaining = wait(&worker, |s| {
+            selection::locate(&s.sessions, &primary).is_none()
+        })
+        .await?;
+        assert_eq!(remaining.connection_epoch, received.connection_epoch);
+        assert!(shows(&remaining, "CURRENT"));
+        worker.remove_server("work")?;
+        let fallback = wait(&worker, |s| s.selected.is_none() && s.frame.is_none()).await?;
+        assert!(
+            fallback
+                .sessions
+                .iter()
+                .all(|s| server_of(&s.session_id).is_empty())
+        );
+        assert_eq!(worker.active_server(), "");
+        assert!(worker.send(Command::Select(secondary, 0)).is_err());
+        Ok(())
+    })
+    .await
+    .context("multi-server fixture timed out")?
+}
+
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
+async fn shell_creation_returns_a_qualified_address_on_secondary_only() -> Result<()> {
+    timeout(Duration::from_secs(15), async {
+        let (two, mut client, remote) = Fixture::start("WORK").await?;
+        let worker = Worker::empty(|| {}, None);
+        worker.add_unix("work", two.socket.clone(), None)?;
+        let initial = wait(&worker, |s| s.catalog_loaded && shows(s, "WORK")).await?;
+        let (reply, receipt) = oneshot::channel();
+        worker.send(Command::CreateShell {
+            place: ShellPlace::Session(initial.sessions[0].session_id.clone()),
+            directory: ShellDirectory::Exact {
+                cwd: None,
+                check: None,
+            },
+            epoch: initial.connection_epoch,
+            reply,
+        })?;
+        let target = receipt.await?.map_err(anyhow::Error::msg)?;
+        assert_eq!(target.session, initial.sessions[0].session_id);
+        assert_eq!(server_of(&target.block), "work");
+        assert_ne!(local(&target.block), remote.block);
+        assert!(
+            client.catalog().await?[0]
+                .blocks
+                .iter()
+                .any(|b| b.block_id == local(&target.block))
+        );
+        Ok(())
+    })
+    .await
+    .context("shell creation timed out")?
+}
+
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
+async fn resume_recovers_a_returning_socket_and_keeps_the_live_terminal() -> Result<()> {
+    timeout(Duration::from_secs(10), async {
+        let (one, _client, target) = Fixture::start("STILL_LIVE").await?;
+        let (two, _other, _) = Fixture::start("SECONDARY").await?;
+        let worker = Worker::start_for(one.socket.clone(), Some(target.clone()), || {});
+        let epoch = wait(&worker, |s| shows(s, "STILL_LIVE"))
+            .await?
+            .connection_epoch;
+        let link = two._dir.path().join("returning.sock");
+        worker.add_unix("work", link.to_string_lossy().into_owned(), None)?;
+        while !matches!(
+            worker.server_status("work").unwrap().connection,
+            Connection::Offline(_)
+        ) {
+            sleep(Duration::from_millis(5)).await;
+        }
+        std::os::unix::fs::symlink(&two.socket, &link)?;
+        let start = tokio::time::Instant::now();
+        resume_connections();
+        let restored = wait(&worker, |s| s.sessions.len() == 2).await?;
+        eprintln!("Resume to visible secondary catalog: {:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_millis(400));
+        assert_eq!(restored.connection_epoch, epoch);
+        assert_eq!(restored.selected, Some(target));
+        assert!(shows(&restored, "STILL_LIVE"));
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
+async fn foreground_transport_blip() -> Result<()> {
+    timeout(Duration::from_secs(8), async {
+        let (rex, _client, target) = Fixture::start("STAY_VISIBLE").await?;
+        let proxy = rex._dir.path().join("forward.sock");
+        let listener = tokio::net::UnixListener::bind(&proxy)?;
+        let (reset, mut cut) = oneshot::channel::<()>();
+        let socket = rex.socket.clone();
+        let relay = tokio::spawn(async move {
+            let mut links = JoinSet::new();
+            let mut reset_done = false;
+            loop {
+                tokio::select! {
+                    _ = &mut cut, if !reset_done => {
+                        links.abort_all();
+                        reset_done = true;
+                    }
+                    Ok((mut client, _)) = listener.accept() => {
+                        let mut upstream = tokio::net::UnixStream::connect(&socket).await.unwrap();
+                        links.spawn(async move {
+                            let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+                        });
+                    }
+                }
+            }
+        });
+        let worker = Worker::start_for(
+            proxy.to_string_lossy().into_owned(),
+            Some(target.clone()),
+            || {},
+        );
+        let epoch = wait(&worker, |s| shows(s, "STAY_VISIBLE"))
+            .await?
+            .connection_epoch;
+        let start = tokio::time::Instant::now();
+        reset.send(()).unwrap();
+        let restored = wait(&worker, |s| {
+            s.connection_epoch != epoch && shows(s, "STAY_VISIBLE")
+        })
+        .await?;
+        relay.abort();
+        assert_eq!(worker.last_drop("").map(|(_, _, count)| count), Some(1));
+        eprintln!("Transport reset to terminal: {:?}", start.elapsed());
+        assert_eq!(restored.selected, Some(target));
+        assert!(start.elapsed() < Duration::from_millis(400));
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn foreground_resize_burst() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("slow.sock");
+    let _listener = tokio::net::UnixListener::bind(&path)?;
+    let target = Target {
+        session: "s".into(),
+        block: "b".into(),
+    };
+    let worker = Worker::start_for(
+        path.to_string_lossy().into_owned(),
+        Some(target.clone()),
+        || {},
+    );
+    for cols in 80..240 {
+        worker.send(Command::Resize(target.clone(), cols, 30))?;
+    }
+    worker.send(Command::Select(target, 1))?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
+async fn foreground_size_handoff() -> Result<()> {
+    timeout(Duration::from_secs(8), async {
+        let (rex, mut other, target) = Fixture::start("SAME_SESSION").await?;
+        let worker = Worker::start_for(rex.socket.clone(), Some(target.clone()), || {});
+        let initial = wait(&worker, |s| shows(s, "SAME_SESSION")).await?;
+        worker.send(Command::TakeTerminalSize {
+            target: target.clone(),
+            cols: 80,
+            rows: 28,
+            selection: initial.selection_ack,
+        })?;
+        wait(&worker, |s| s.interactive).await?;
+        other.take_size(&target, 110, 40).await?;
+        worker.send(Command::Resize(target.clone(), 75, 24))?;
+        worker.send(Command::Select(target.clone(), 42))?;
+        let after = wait(&worker, |s| {
+            s.selection_ack == 42
+                || s.connection_epoch != initial.connection_epoch
+                || matches!(s.connection, Connection::Offline(_))
+        })
+        .await?;
+        assert!(
+            matches!(after.connection, Connection::Online(_)),
+            "{:?}",
+            after.connection
+        );
+        assert_eq!(after.connection_epoch, initial.connection_epoch);
+        Ok(())
+    })
+    .await?
+}
