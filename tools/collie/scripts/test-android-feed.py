@@ -19,6 +19,14 @@ spec.loader.exec_module(publisher)
 
 
 class FeedTest(unittest.TestCase):
+    def test_installer_permission_stops_publication(self):
+        badging = ("package: name='io.github.seavenly.collie' versionCode='218' "
+                   "versionName='0.2.216'\nnative-code: 'arm64-v8a'\n"
+                   "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'")
+        with patch.object(publisher.subprocess, "check_output", return_value=badging):
+            with self.assertRaisesRegex(ValueError, "installation privileges"):
+                publisher.publish(Path("unused.apk"), Path("."), Path("."), "abc", app=True)
+
     def test_new_package_never_replaces_legacy_feed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

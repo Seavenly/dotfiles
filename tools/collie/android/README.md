@@ -143,12 +143,16 @@ for **Check for updates**. On versions through 0.2.210, use the connection
 indicator in the top bar or the server icon in **Details** instead.
 Collie fetches releases from the VM’s
 loopback preview service over its saved SSH connection through NetBird.
-Android asks for permission to install from Collie the first time and asks
-for approval on each install. The update must use the same package ID and
-signing certificate as the installed app.
+Starting with 0.2.216, choose **Download**. Collie verifies the package ID,
+version, SHA-256 and signing certificate before opening the Android file
+picker. Save the APK to **Downloads** on your device. To install, open the
+saved APK in **Files** and follow Android’s prompts. Stop if Play Protect
+blocks it. Collie no longer requests permission to install packages.
+When upgrading from an earlier version, the older updater still controls
+that one download.
 Starting with 0.2.206, Collie shows the transfer size before you approve
 a download. It uses the smaller compressed file when the feed offers one.
-Cancel or press Back to stop the update before Android’s installer opens.
+Cancel or press Back to stop a download or dismiss the file picker.
 A pending network read can take until the next chunk or timeout to stop.
 Older clients and browser downloads use the original APK, including when
 upgrading from 0.2.205 to 0.2.206.
@@ -1146,7 +1150,7 @@ through both supported download paths. The publisher keeps the original
 APK for browsers and older apps. It also creates an `.apk.gz` file and adds
 `gzipBytes` to the manifest when that file is smaller. The app decompresses
 the stream under the APK size limit and checks the original length, SHA-256,
-package, version and signer before handing it to Android.
+package, version and signer before offering to save it.
 Local builds, including `--release` and `--install`, leave the feed unchanged.
 
 A still image can miss a jump during a transition or a stale terminal grid.
@@ -1176,9 +1180,10 @@ name, rename `candidate` to `reviewed` in the same directory and repeat
 separately using [the parity matrix](PARITY.md).
 
 The VM uses `scripts/collie-android-apk-preview.service` to serve
-`~/.local/share/collie/android-releases` at `127.0.0.1:18766`. Keep
-`COLLIE_ANDROID_KEYSTORE` pointed at the original signing key. On initial
-setup, save the trusted certificate's lowercase SHA-256 hex digest in
+`~/.local/share/collie/android-releases` at `127.0.0.1:18766`. The app’s Android
+network security configuration allows cleartext HTTP only for `127.0.0.1`,
+where the local SSH forward terminates. On initial setup, save the trusted
+certificate's lowercase SHA-256 hex digest in
 `~/.config/collie/android-signing.sha256`. Obtain this from a known good
 installed release using `apksigner verify --print-certs`. Never replace the
 pin just to make a mismatched build pass.
@@ -1215,10 +1220,27 @@ under `CARGO_TARGET_DIR`. If the Cargo cache is on a quota-limited filesystem,
 set `COLLIE_ANDROID_OUTPUT_DIR` to build the APK on another volume while reusing
 that cache and its signing identity. With Android Platform Tools installed, pass
 `--install` to install and start it on a phone attached to adb.
-Use `--release` to build an optimized APK with the same signing identity.
+Development builds create a separate key under the build cache. Use a
+disposable device or profile for those builds. They cannot upgrade an
+installed release.
 
-Set `COLLIE_ANDROID_KEYSTORE` to keep the debug signing identity separately
-from the build cache. Keep using that identity for upgrades. The old ID
+### Release signing
+
+Both `--release` and `--publish` require the pinned signing identity. They
+never create a replacement. Keep the single-key PKCS12 file at
+`~/.config/collie/android-signing/key.p12` and its single-line password in
+`~/.config/collie/android-signing/password`. Use a randomly generated
+password of at least 16 characters for both the store and the private key.
+Protect both files with mode 600 and the directory with mode 700. For
+external secret storage set `COLLIE_ANDROID_KEYSTORE` and
+`COLLIE_ANDROID_PASSWORD_FILE` to private files. Keep an encrypted backup
+off the build host and store its password separately.
+
+To migrate an existing signer, use `keytool -importkeystore` interactively
+with the existing source store and a new PKCS12 destination. Verify the
+new certificate against the original pin before retiring the old file.
+Run `scripts/test-android-signing.sh` to check the signing guards with a
+disposable identity. The old ID
 `dev.collie.prototype` is reserved for the migration bridge. Use the same
 signer for both packages so they can authenticate each other.
 

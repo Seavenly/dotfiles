@@ -35,6 +35,21 @@ fun main() {
     val compact = release.copy(gzipBytes = zipped.size.toLong())
     check(compact.path == release.path + ".gz")
     check(compact.downloadBytes == zipped.size.toLong() && release.downloadBytes == release.bytes)
+    val cached = java.io.File.createTempFile("collie-saved-", ".apk")
+    val update = VerifiedUpdate(cached, compact)
+    val saved = ByteArrayOutputStream()
+    cached.writeBytes(apk)
+    update.save { saved }
+    check(saved.toByteArray().contentEquals(apk) && !cached.exists())
+    cached.writeBytes(apk)
+    check(runCatching { update.save { null } }.isFailure && !cached.exists())
+    cached.writeBytes(apk.copyOf().apply { this[0] = 1 })
+    check(runCatching { update.save { ByteArrayOutputStream() } }.isFailure && !cached.exists())
+    cached.writeBytes(apk)
+    update.discard()
+    check(!cached.exists())
+    println("PASS saving verified APKs, detecting cache corruption and cleaning up after cancellation or failure")
+
     val expanded = ByteArrayOutputStream()
     progress.clear()
     compact.verifyAndCopy(zipped.inputStream(), expanded, progress::add)
@@ -62,16 +77,16 @@ fun main() {
     check(cancelled.exceptionOrNull() is java.util.concurrent.CancellationException)
     check(partial.size() < apk.size)
 
-    // The worker can have a PackageInstaller session ready while Cancel is
+    // The worker can have a verified download ready while Cancel is
     // waiting on the UI thread. It must discard it and leave a retry alone.
-    val installs = mutableListOf<Int>()
+    val saves = mutableListOf<Int>()
     val discarded = mutableListOf<Int>()
     val retry = UpdateAttempt()
-    attempt.complete(Result.success(12), discarded::add) { installs.add(it.getOrThrow()) }
+    attempt.complete(Result.success(12), discarded::add) { saves.add(it.getOrThrow()) }
     attempt.complete(Result.failure<Int>(Exception("late error")), discarded::add) { error("late UI") }
-    retry.complete(Result.success(13), discarded::add) { installs.add(it.getOrThrow()) }
-    check(installs == listOf(13) && discarded == listOf(12))
-    println("PASS cancellation stops the transfer and discards a prepared session without disturbing a retry")
+    retry.complete(Result.success(13), discarded::add) { saves.add(it.getOrThrow()) }
+    check(saves == listOf(13) && discarded == listOf(12))
+    println("PASS cancellation stops the transfer and discards a prepared file without disturbing a retry")
 
     val corrupt = apk.copyOf().apply { this[lastIndex] = 0 }
     for (invalid in listOf(corrupt, apk.dropLast(1).toByteArray(), apk + 0.toByte())) {

@@ -29,7 +29,7 @@ and a platform limitation each need a different explanation.
 | Navigate projects | Epic index, stories, graph and linked review | Epics drawer and focused story or graph | Requires HQ. Check touch panning and return to the same story from Review. |
 | Tune the interface | Settings, theme, scale and shortcut preferences | Shared settings plus Android system motion preference | Large text, cutouts, hinges, screen readers and reduced motion need native checks. |
 | Record a meeting | macOS recorder command with microphone permission and the local recorder installed | No meeting recorder | Platform-specific capability. The Android terminal scroll trace is a separate diagnostic. |
-| Update the client | Desktop installation workflow | Check for updates in Settings → About Collie or Commands, then approve Android installation | Separate installers and trust checks. Verify retention of settings when upgrading. |
+| Update the client | Desktop installation workflow | Check for updates in Settings → About Collie or Commands, then save the verified APK and open it in Files | Separate installers and trust checks. Verify retention of settings when upgrading. |
 
 ## Verification boundary
 

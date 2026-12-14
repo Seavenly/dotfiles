@@ -1,5 +1,6 @@
 package dev.collie.prototype
 
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
@@ -60,5 +61,23 @@ internal data class CollieRelease(
 
     companion object {
         const val MAX_BYTES = 128L * 1024 * 1024
+    }
+}
+
+// A download reaches the picker only after package and certificate checks.
+// The cache contains the uncompressed APK even for a compressed transfer.
+internal class VerifiedUpdate(private val apk: File, val release: CollieRelease) {
+    fun discard() { apk.delete() }
+
+    fun save(open: () -> OutputStream?) {
+        try {
+            check(apk.length() == release.bytes) { "The cached update is incomplete." }
+            apk.inputStream().use { input ->
+                val output = open() ?: error("Couldn’t write to the selected location.")
+                output.use { release.copy(gzipBytes = null).verifyAndCopy(input, it) {} }
+            }
+        } finally {
+            discard()
+        }
     }
 }

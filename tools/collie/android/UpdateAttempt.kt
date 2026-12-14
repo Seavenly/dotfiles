@@ -3,7 +3,7 @@ package dev.collie.prototype
 import java.util.concurrent.CancellationException
 
 // Each check or download owns its own cancellation flag. A later retry
-// cannot revive an earlier transfer or accept its installer session.
+// cannot revive an earlier transfer or save its temporary file.
 internal class UpdateAttempt {
     @Volatile var cancelled = false
         private set

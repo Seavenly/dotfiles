@@ -106,8 +106,7 @@ DEFAULT_OUT="$CARGO_TARGET_DIR/android"
 OUT="${COLLIE_ANDROID_OUTPUT_DIR:-$DEFAULT_OUT}"
 mkdir -p "$OUT"
 STAGE="$(mktemp -d "$OUT/package.XXXXXX")"
-KEY_STAGE=
-trap 'rm -rf "$STAGE"; if [[ -n "$KEY_STAGE" ]]; then rm -rf "$KEY_STAGE"; fi' EXIT
+trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/dex" "$STAGE/res/mipmap-nodpi" "$STAGE/res/drawable"
 
 SO="$STAGE/libcollie.so"
@@ -147,6 +146,7 @@ python3 scripts/prepare-android-webkit.py "$CARGO_TARGET_DIR/android-webkit" "$S
 
 cp assets/icon.png "$STAGE/res/mipmap-nodpi/collie.png"
 cp android/res/drawable/collie_status.xml "$STAGE/res/drawable/"
+cp -R android/res/xml "$STAGE/res/"
 "$SDK_BUILD/aapt2" compile --dir "$STAGE/res" -o "$STAGE/resources.zip"
 manifest=android/AndroidManifest.xml
 if [[ "$APP_ID" == dev.collie.prototype ]]; then
@@ -173,29 +173,12 @@ rm "$SO"
 "$SDK_BUILD/zipalign" -f -P 16 4 "$STAGE/unaligned.apk" "$STAGE/aligned.apk"
 rm "$STAGE/unaligned.apk"
 
-KEYSTORE="${COLLIE_ANDROID_KEYSTORE:-$DEFAULT_OUT/debug.keystore}"
-if [[ ! -f "$KEYSTORE" ]]; then
-  key_directory="$(dirname "$KEYSTORE")"
-  mkdir -p "$key_directory"
-  KEY_STAGE="$(mktemp -d "$key_directory/.debug-keystore.XXXXXX")"
-  (
-    umask 077
-    keytool -genkeypair -noprompt -keystore "$KEY_STAGE/debug.keystore" -storepass android -keypass android \
-      -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
-      -dname "CN=Collie Prototype Debug"
-  )
-  if ! ln "$KEY_STAGE/debug.keystore" "$KEYSTORE" && [[ ! -f "$KEYSTORE" ]]; then
-    exit 1
-  fi
-fi
-
 APK="$OUT/collie-android-$ABI.apk"
 if [[ "$APP_ID" != dev.collie.prototype ]]; then
   APK="$OUT/$APP_ID-$ABI.apk"
 fi
-"$SDK_BUILD/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
-  --v4-signing-enabled false --out "$STAGE/collie.apk" "$STAGE/aligned.apk"
-"$SDK_BUILD/apksigner" verify "$STAGE/collie.apk"
+python3 scripts/sign-android.py "$PROFILE" "$SDK_BUILD/apksigner" "$DEFAULT_OUT" \
+  "$STAGE/aligned.apk" "$STAGE/collie.apk"
 "$SDK_BUILD/zipalign" -c -P 16 4 "$STAGE/collie.apk"
 mv "$STAGE/collie.apk" "$APK"
 echo "Built APK: $APK"
