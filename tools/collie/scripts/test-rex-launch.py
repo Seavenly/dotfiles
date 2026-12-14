@@ -223,7 +223,9 @@ def prove_bundle(root, binary, rex, socket, token, port, sessions):
         plist = plistlib.load(metadata)
     assert plist["CFBundleExecutable"] == "collie"
     assert plist["CFBundleIconFile"] == "Collie"
-    icon = contents / "Resources/Collie.icns"
+    # Without them macOS refuses the recorder Collie starts instead of asking.
+    assert plist["NSMicrophoneUsageDescription"] and plist["NSAudioCaptureUsageDescription"]
+    icon =contents / "Resources/Collie.icns"
     assert icon.read_bytes() == (Path(__file__).parent.parent / "assets/Collie.icns").read_bytes()
     packaged = subprocess.check_output([contents / "MacOS/collie", "--version"],
                                        text=True, timeout=5).strip()

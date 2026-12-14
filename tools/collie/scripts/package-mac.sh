@@ -193,9 +193,11 @@ info = {
         "CFBundleURLSchemes": ["collie", "rune-rex"],
     }],
     "NSHighResolutionCapable": True,
-    # The meeting recorder Collie starts records as Collie, and macOS gives an app
-    # without this description silence instead of asking.
+    # The meeting recorder Collie starts records as Collie, and macOS refuses an app
+    # without these descriptions instead of asking: the microphone gives silence, and
+    # the call's audio is never recorded.
     "NSMicrophoneUsageDescription": "Collie records your meetings with the dotfiles recorder when you start it.",
+    "NSAudioCaptureUsageDescription": "Collie records what your call apps play, so a meeting's transcript includes everyone on the call.",
 }
 settings = {"demo": bool(demo)}
 if socket:
