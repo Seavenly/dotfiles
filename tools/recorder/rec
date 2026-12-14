@@ -21,7 +21,7 @@ CALLTAP="${REC_CALLTAP:-$CALLTAP_BUILT}"
 check_venv() {
     if [ ! -d "$VENV" ]; then
         fail "The recorder's Python environment is missing." \
-            "Run: $DOTFILES_ROOT/install --recorder"
+            "Run: $DOTFILES_ROOT/dotfiles install --recorder"
     fi
 }
 
