@@ -987,10 +987,26 @@ def register_agent(db, provider, payload, background_viewer=False):
                                payload.get("transcript_path"))
 
 
+# The agent harnesses come from mise. A standalone install (Claude's installer puts one in
+# ~/.local/bin) must not take their place unnoticed, and HQ's PATH, fixed when it started,
+# names the versioned install folders of that moment, so after an upgrade it would still
+# find the old version. mise's shim runs the version mise selects now.
+MISE_FIRST = frozenset(("claude", "codex"))
+
+
+def mise_shims():
+    data = os.environ.get("MISE_DATA_DIR") or Path(
+        os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "mise"
+    return Path(data) / "shims"
+
+
 def executable(name):
     prefix = Path.home()
-    for value in (shutil.which(name), prefix / ".local/bin" / name,
-                  prefix / ".local/share/mise/shims" / name):
+    shim = mise_shims() / name
+    candidates = (shutil.which(name), prefix / ".local/bin" / name, shim)
+    if name in MISE_FIRST:
+        candidates = (shim, *candidates[:2])
+    for value in candidates:
         if value and Path(value).is_file() and os.access(value, os.X_OK):
             return str(value)
     raise ValueError(f"{name} is unavailable on the Rex host.")
