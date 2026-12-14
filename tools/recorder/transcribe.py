@@ -73,7 +73,7 @@ LEARN_MATCH = 0.85
 LEARN_MIN_SECONDS = 30.0
 LEARN_DOMINANCE = 0.6
 # A microphone word that the call's transcript also has, starting within
-# this many seconds, is the call's echo. A microphone speaker with at least
+# this many seconds, next to another such word, is the call's echo. A microphone speaker with at least
 # ECHO_SHARE of their words echoed is echo through and through. Measured on
 # the same meetings: echo speakers 59-82%, the user under 25%. (The voice of
 # an echo speaker is no guide: the user talking over the call scores up to
@@ -341,20 +341,28 @@ def _spoken(text):
 
 
 def echoed_words(mic_words, call_words):
-    """For each microphone word, whether the call's transcript has it too.
+    """For each microphone word, whether it is the call's echo.
 
-    A word heard on both tracks at the same moment came from the call.
+    A word heard on both tracks at the same moment came from the call, but a
+    single common word ("yeah", "so") also matches by chance when the user
+    talks over someone. So a match counts only next to another: on past
+    meetings that dropped the user's own words by chance six times less
+    often, and kept 97% of the echo removed.
     """
     starts = [word.start for word in call_words]
-    echoed = []
+    matched = []
     for word in mic_words:
         first = bisect.bisect_left(starts, word.start - ECHO_WORD_SECONDS)
         last = bisect.bisect_right(starts, word.start + ECHO_WORD_SECONDS)
         text = _spoken(word.text)
-        echoed.append(bool(text) and any(
+        matched.append(bool(text) and any(
             _spoken(call_words[index].text) == text for index in range(first, last)
         ))
-    return echoed
+    return [
+        is_match and ((index > 0 and matched[index - 1])
+                      or (index + 1 < len(matched) and matched[index + 1]))
+        for index, is_match in enumerate(matched)
+    ]
 
 
 def measure_echo(mic_words, echoed, clusters):

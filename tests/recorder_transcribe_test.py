@@ -259,6 +259,13 @@ class MicSpeakerTest(unittest.TestCase):
         transcribe.measure_echo(mic, echoed, clusters)
         self.assertEqual((clusters["SPEAKER_00"].echoed, clusters["SPEAKER_01"].echoed), (1.0, 0.0))
 
+    def test_a_lone_common_word_that_matches_the_call_is_kept(self):
+        Word = transcribe.Word
+        call = [Word("yeah", 1.0, 1.2, 0), Word("totally", 1.2, 1.6, 0)]
+        mic = [Word("I", 0.6, 0.7, 0), Word("yeah", 1.1, 1.3, 0), Word("think", 1.3, 1.6, 0)]
+
+        self.assertEqual(transcribe.echoed_words(mic, call), [False, False, False])
+
     def test_talking_over_the_call_is_me_though_it_matches_nobody(self):
         mic = {"SPEAKER_00": cluster(400, ME_VOICE), "SPEAKER_01": cluster(50, ROBIN, during_call=0.6)}
 
