@@ -1,13 +1,13 @@
 use collie::{
     backend::{LabelTarget, Target},
-    worker::{Command, Connection},
+    worker::Command,
 };
-use rune::{Color, El, Key, TextEdit, Tx, col, el, row, text, text_input};
+use rune::{El, Key, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
 use tokio::sync::oneshot;
 
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, font, label, primary_button, terminal_for},
+    ui::{chrome_button, color, divider, font, form_overlay, label, primary_button, terminal_for},
 };
 
 const FIELD: &str = "rename-value";
@@ -93,6 +93,17 @@ pub(super) fn agent(s: &mut State, id: &str, tx: &mut Tx) {
     }
 }
 
+pub(super) fn task(s: &mut State, target: &Target, tx: &mut Tx) {
+    if let Some(id) = s
+        .active_terminal_agent(target)
+        .map(|agent| agent.id.clone())
+    {
+        agent(s, &id, tx);
+    } else {
+        terminal(s, target, tx);
+    }
+}
+
 pub(super) fn exact_terminal(s: &mut State, target: &Target, tx: &mut Tx) -> bool {
     if let Some(id) = s
         .active_terminal_agent(target)
@@ -125,6 +136,18 @@ fn open(s: &mut State, tx: &mut Tx, subject: Subject, name: String) {
 }
 
 fn save(s: &mut State, _: &mut Tx) {
+    let ready = s
+        .command
+        .rename
+        .as_ref()
+        .is_some_and(|editor| match &editor.subject {
+            Subject::Agent(_) => true,
+            Subject::Rex(
+                LabelTarget::Session(session)
+                | LabelTarget::Window { session, .. }
+                | LabelTarget::Block(Target { session, .. }),
+            ) => super::tabs::actions::space_online(s, session),
+        });
     let Some(editor) = &mut s.command.rename else {
         return;
     };
@@ -144,7 +167,7 @@ fn save(s: &mut State, _: &mut Tx) {
         let epoch = s.snapshot.connection_epoch;
         s.worker
             .as_ref()
-            .filter(|_| matches!(s.snapshot.connection, Connection::Online(_)))
+            .filter(|_| ready)
             .ok_or_else(|| "Reconnect to Rex to save the name.".to_owned())
             .and_then(|worker| {
                 worker
@@ -214,14 +237,15 @@ pub(crate) fn poll(s: &mut State) -> bool {
     true
 }
 
-pub(crate) fn view(s: &State) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<El> {
     let editor = s.command.rename.as_ref()?;
     let busy = editor.response.is_some();
     let title = editor.subject.title();
+    let short = height < 240.0;
     let mut form = col()
         .w_full()
-        .gap(12.0)
-        .padding(14.0)
+        .gap(if short { 8.0 } else { 12.0 })
+        .padding(if short { 9.0 } else { 14.0 })
         .child(
             text(title)
                 .font(font(16.0, 650.0))
@@ -233,7 +257,8 @@ pub(crate) fn view(s: &State) -> Option<El> {
                 .label(title)
                 .disabled(busy)
                 .single_line()
-                .h(36.0)
+                .align_y(rune::Align::Center)
+                .h(if touch { 44.0 } else { 36.0 })
                 .px(9.0)
                 .w_full()
                 .radius(5.0)
@@ -261,6 +286,8 @@ pub(crate) fn view(s: &State) -> Option<El> {
     if let Some(error) = &editor.error {
         form = form.child(label(error).wrap().color(color(theme::WORKING)));
     }
+    let secondary_height = if touch { 44.0 } else { 28.0 };
+    let primary_height = if touch { 44.0 } else { 30.0 };
     let actions = row().w_full().gap(6.0).items_center().child(el().grow(1.0));
     let actions = if busy {
         actions.child(label("Saving…"))
@@ -274,34 +301,30 @@ pub(crate) fn view(s: &State) -> Option<El> {
                     save(s, tx);
                 })
                 .press_on_return()
+                .h(secondary_height)
             }))
             .child(
-                chrome_button("rename-cancel", "Cancel", false, |s, _| close(s)).press_on_return(),
+                chrome_button("rename-cancel", "Cancel", false, |s, _| close(s))
+                    .press_on_return()
+                    .h(secondary_height),
             )
-            .child(primary_button("rename-save", "Save", save))
+            .child(primary_button("rename-save", "Save", save).h(primary_height))
     };
-    let dialog = col()
-        .key("rename-dialog")
-        .w(388.0)
-        .radius(9.0)
-        .role("dialog")
-        .label(title)
+    let dialog = crate::ui::controls::dialog("rename-dialog", title, theme::CHROME)
+        .w((width - 24.0).clamp(0.0, 388.0))
+        .max_h((height - 16.0).max(0.0))
         .modal(!busy, close)
-        .border(1.0, color(theme::BORDER))
-        .fill(color(theme::CHROME))
-        .child(form)
+        .child(form.shrink().min_h(0.0).scroll(ScrollSpec::default()))
         .child(divider())
-        .child(actions.padding(9.0));
+        .child(
+            actions
+                .padding(if short { 6.0 } else { 9.0 })
+                .shrink_by(0.0),
+        );
     let dialog = if let Some(trigger) = editor.menu_trigger {
         dialog.focus_return(trigger)
     } else {
         dialog
     };
-    Some(
-        el().key("rename-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.54))
-            .center()
-            .child(dialog),
-    )
+    Some(form_overlay("rename-overlay", bounds).child(dialog))
 }

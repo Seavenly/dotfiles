@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Collie · Component gallery</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f5f1;color:#232727;font:15px/1.5 system-ui,sans-serif}
+main{max-width:1040px;margin:auto;padding:clamp(16px,4vw,48px)}
+header,nav,footer,.line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.line,footer{justify-content:space-between}
+h1{font-size:clamp(24px,4vw,36px);letter-spacing:-.04em;font-weight:600;margin:0}
+small{color:#446359;text-transform:uppercase;font:600 12px monospace;letter-spacing:.12em}
+p,footer{color:#5c6260;font-size:14px}
+nav{margin:20px 0 12px;gap:6px}
+button,select{font:500 14px system-ui;background:#fff;color:inherit;min-height:44px;border:1px solid #d1d4cf;border-radius:10px;padding:0 12px;cursor:pointer;max-width:100%}
+button:hover{background:#e3ece8}
+button[aria-pressed=true]{color:white;background:#254d45;border-color:#254d45}
+:focus-visible{outline:3px solid #ac5425;outline-offset:2px}
+figure{display:grid;place-items:center;background:#e5e6e2;border-radius:16px;padding:clamp(6px,2vw,25px);margin:20px 0 14px}
+#stage{isolation:isolate;display:grid;max-width:100%;overflow:hidden;border-radius:7px;box-shadow:0 6px 18px #19282514}
+img{grid-area:1/1;max-width:100%;min-width:0}
+#zoom{min-width:70px}
+figure.actual{display:block;overflow:auto;overscroll-behavior-x:contain;max-height:max(180px,75vh)}
+figure.actual #stage{max-width:none;width:max-content;margin:auto}
+figure.actual img{max-width:none}
+#difference{mix-blend-mode:difference}
+footer{border-top:1px solid #d8dad6;padding-top:16px}
+#status{font-variant-numeric:tabular-nums}
+#mobile,#stepper{display:none}
+@media(max-width:540px){#mobile{display:inline-block}#themes{display:none}#guide{margin:10px 0}header{justify-content:start}header>div{width:100%}header select{width:100%}#stepper{display:flex;gap:6px;margin:12px 0}#stepper button{flex:1;min-width:44px}#stepper[hidden]{display:none}button,select{font-size:13px;padding:0 9px}nav{margin-top:12px}figure{margin-inline:-8px}}
+@media(prefers-color-scheme:dark){
+  body{background:#161b1b;color:#edf1ee;color-scheme:dark}
+  small{color:#8dd2bf}
+  p,footer{color:#bdc7c4;border-color:#36413e}
+  button,select{background:#242c2b;border-color:#465350}
+  button:hover,figure{background:#303c39}
+  button[aria-pressed=true]{background:#9ddcc9;color:#102923;border-color:#9ddcc9}
+  :focus-visible{outline-color:#fabf84}
+}
+</style>
+<main>
+<header>
+<div><small>Collie / Design system</small><h1>Component gallery</h1></div>
+<select id="layout" aria-label="Viewport and UI scale"></select>
+<select id="mobile" aria-label="Theme or screen"></select>
+</header>
+<nav id="stepper" aria-label="Browse this group">
+<button id="previous" aria-label="Previous view">← Prev</button>
+<button id="next" aria-label="Next view">Next →</button>
+</nav>
+<p id="guide">Save is pressed at 100%. Cancel has keyboard focus at 125%. Compare selection, disabled actions and feedback across themes.</p>
+<nav id="themes" aria-label="Theme or screen"></nav>
+<div class="line">
+<span id="status" aria-live="polite"></span>
+<button id="zoom" aria-controls="frame" aria-label="Show at original size">1:1</button>
+<select id="changes" aria-label="Review changes" hidden></select>
+<select id="comparison" aria-label="Compare renders" hidden>
+<option>Current</option><option>Baseline</option><option>Difference</option>
+</select>
+</div>
+<figure id="frame" aria-label="Gallery preview"><div id="stage"><img id="preview" alt=""><img id="difference" hidden alt=""></div></figure>
+<footer><span id="size"></span><span>Use ← and → to cycle views</span></footer>
+</main>
+<script>
+const frames=__FRAMES__;
+const get=id=>document.getElementById(id);
+const layout=get('layout'), themes=get('themes'), changes=get('changes'), comparison=get('comparison');
+const nameOf=f=>f.scene?f.layout:f.layout+' · '+f.zoom+'%';
+const title=f=>f.scene||f.theme;
+const mobile=get('mobile');
+const layouts=[...new Set(frames.map(nameOf))];
+for(const name of layouts) layout.add(new Option(name,name));
+const drift=frames.filter(f=>['Changed','Removed','Added'].includes(f.status));
+changes.hidden=!drift.length;
+changes.add(new Option(drift.length+' changes',''));
+for(const f of drift) changes.add(new Option(title(f)+' · '+nameOf(f),f.id));
+const guide=get('guide').textContent;
+let active;
+function show(f){
+  active=f;
+  setZoom(false);
+  const descriptions={
+    'Drawer Motion':'First tap after switching to Today. Each side should enter from the edge with no jump.',
+    'Composer Motion':'Five frames after toggling Keys. The editor and Send stay clear of the keyboard. Blank space marks the keyboard inset.'
+  };
+  get('guide').textContent=descriptions[f.layout]||(f.scene?'Native device simulations. Blank areas reserve space for the keyboard, hinge or display cutout.':guide);
+  layout.value=nameOf(f);
+  changes.value=drift.includes(f)?f.id:'';
+  const group=frames.filter(item=>nameOf(item)===layout.value);
+  if(themes.dataset.layout!==layout.value){
+    themes.dataset.layout=layout.value;
+    themes.replaceChildren();
+    mobile.replaceChildren();
+    for(const frame of group){
+      const button=document.createElement('button');
+      button.textContent=title(frame);
+      button.onclick=()=>show(frame);
+      themes.append(button);
+      mobile.add(new Option(title(frame),frame.id));
+    }
+  }
+  mobile.value=f.id;
+  get('stepper').hidden=group.length<2;
+  group.forEach((item,i)=>themes.children[i].setAttribute('aria-pressed',String(item===f)));
+  get('status').textContent=f.status+' · '+title(f)+' · '+(frames.indexOf(f)+1)+' / '+frames.length;
+  get('size').textContent=f.width+' × '+f.height+' px · '+nameOf(f);
+  comparison.hidden=!(f.before&&f.after);
+  comparison.selectedIndex=0;
+  render();
+}
+const frame=get('frame'), zoom=get('zoom');
+function setZoom(actual){
+  frame.classList.toggle('actual',actual);
+  if(actual)frame.tabIndex=0;
+  else frame.removeAttribute('tabindex');
+  frame.scrollTo(0,0);
+  zoom.textContent=actual?'Fit':'1:1';
+  zoom.setAttribute('aria-label',actual?'Fit to width':'Show at original size');
+}
+zoom.onclick=()=>setZoom(!frame.classList.contains('actual'));
+function render(){
+  const f=active;
+  get('preview').src=(comparison.selectedIndex===1?f.before:f.after)||f.before;
+  get('preview').alt=title(f)+' '+nameOf(f);
+  get('difference').hidden=comparison.selectedIndex!==2;
+  if(!get('difference').hidden)get('difference').src=f.before;
+}
+changes.onchange=()=>show(frames.find(f=>f.id===changes.value)||active);
+mobile.onchange=()=>show(frames.find(f=>f.id===mobile.value));
+comparison.onchange=render;
+layout.onchange=()=>{
+  const group=frames.filter(f=>nameOf(f)===layout.value);
+  show(group.find(f=>title(f)===title(active))||group[0]);
+};
+function cycle(direction,byKey){
+  const group=frames.filter(f=>nameOf(f)===layout.value);
+  const next=(group.indexOf(active)+direction+group.length)%group.length;
+  show(group[next]);
+  if(byKey && themes.getClientRects().length)themes.children[next].focus();
+}
+get('previous').onclick=()=>cycle(-1,false);
+get('next').onclick=()=>cycle(1,false);
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape' && frame.classList.contains('actual')){
+    setZoom(false);
+    zoom.focus({preventScroll:true});
+    return;
+  }
+  if(e.target===frame||e.target.tagName==='SELECT'||e.metaKey||e.ctrlKey||e.altKey)return;
+  if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
+  e.preventDefault();
+  cycle(e.key==='ArrowLeft'?-1:1,true);
+});
+show(drift[0]||frames[0]);
+</script>
+</html>

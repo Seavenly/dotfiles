@@ -42,7 +42,7 @@ fn signal(tab: &Tab<'_>) -> Option<String> {
         return Some(tab.reason.to_string());
     }
     if tab.group == Some(Group::Working)
-        && let Some(delegation) = tab.agent?.delegation
+        && let Some(delegation) = &tab.agent?.delegation
         && delegation.started > 0
     {
         let started = delegation.started;
@@ -195,24 +195,58 @@ fn pin_cue(s: &State, tab: &Tab<'_>, headed: bool, size: f32) -> Option<El> {
     })
 }
 
-/// A task row's right-click menu: pin it to the top of Agents, or unpin it.
-fn bind_pin_menu(card: El, s: &State, tab: &Tab<'_>) -> El {
+/// Agent actions for a right click, long press, or the keyboard context-menu key.
+fn bind_task_menu(card: El, s: &State, tab: &Tab<'_>) -> El {
     if tab.group.is_none() {
         return card;
     }
-    let block = tab.block.block_id.clone();
-    let pinned = tab.pinned(s);
-    card.on_secondary_press(move |_: &mut State, press, tx| {
-        let menu = PopupMenu::new().item(if pinned {
+    let target = tab.id();
+    let epoch = s.snapshot.connection_epoch;
+    card.on_secondary_press(move |s: &mut State, press, tx| {
+        let catalog = super::Catalog::new(s);
+        let Some(tab) = catalog.all().find(|tab| tab.space.session_id == target.session
+            && tab.block.block_id == target.block) else {
+            return;
+        };
+        let ready = matches!(s.snapshot.connection, collie::worker::Connection::Online(_));
+        let can_wait = ready && s.hq_worker.is_some() && s.wait_pending.is_none();
+        let mut menu = PopupMenu::new()
+            .item(PopupItem::new("rename-task", "Rename task…").enabled(ready))
+            .item(PopupItem::new("edit-task-wait", if tab.wait.is_some() { "Edit wait…" } else { "Set wait…" })
+                .enabled(can_wait));
+        if tab.wait.is_some() {
+            menu = menu.item(PopupItem::new("return-task-wait", "Return from wait").enabled(can_wait));
+        }
+        let menu = menu.separator().item(if tab.pinned(s) {
             PopupItem::new("unpin-task", "Unpin")
         } else {
             PopupItem::new("pin-task", "Pin to top")
         });
-        let block = block.clone();
-        tx.popup_menu(menu, press, move |s: &mut State, item, tx| match item {
-            Some("pin-task") => order::set_pinned(s, &block, true, tx),
-            Some("unpin-task") => order::set_pinned(s, &block, false, tx),
-            _ => (),
+        let target = target.clone();
+        let anchor = if s.compact_layout {
+            rune::PopupAnchor::from(format!("block/{}", target.block))
+        } else {
+            press.into()
+        };
+        tx.popup_menu(menu, anchor, move |s: &mut State, item, tx| {
+            if s.snapshot.connection_epoch != epoch || crate::ui::terminal_for(s, &target).is_none() {
+                return;
+            }
+            match item {
+                Some("rename-task") => super::rename::task(s, &target, tx),
+                Some("edit-task-wait") if s.hq_worker.is_some() => s.edit_wait(target, tx),
+                Some("return-task-wait") if s.hq_worker.is_some() => {
+                    if let Some(id) = s.attention.waits.iter()
+                        .find(|wait| wait.target == target && !wait.id.is_empty())
+                        .map(|wait| wait.id.clone())
+                    {
+                        s.return_from_wait(&id, &target, tx);
+                    }
+                }
+                Some("pin-task") => order::set_pinned(s, &target.block, true, tx),
+                Some("unpin-task") => order::set_pinned(s, &target.block, false, tx),
+                _ => (),
+            }
         });
     })
 }
@@ -405,16 +439,7 @@ pub(super) fn marker(group: Option<Group>) -> &'static str {
 /// A working agent's mark turns, as Herdr's does: a faint ring with a quarter arc
 /// going round it, which reads as busy more clearly than a still glyph. Reduce
 /// Motion holds it still. Other groups keep their glyph, `glyph`.
-// One turn a second at an even speed. `LoopSpec::rotation` turns only icons, so the
-// arc turns on keyframes.
-const TURN: &[rune::Beat] = &[
-    rune::Beat::new(0.0).rotate(0.0),
-    rune::Beat::new(1.0)
-        .rotate(std::f32::consts::TAU)
-        .easing(rune::Easing::LINEAR),
-];
-
-fn status_mark(tab: &Tab<'_>, tone: Color, diameter: f32, glyph: El) -> El {
+pub(super) fn status_mark(tab: &Tab<'_>, tone: Color, diameter: f32, glyph: El) -> El {
     // Drawn shapes, not glyphs: a font sets each glyph at its own height in the line, so
     // ◆, ● and ○ never centred on the row's number beside them.
     let box_ = || {
@@ -426,23 +451,12 @@ fn status_mark(tab: &Tab<'_>, tone: Color, diameter: f32, glyph: El) -> El {
     let dot = |size: f32| el().size(size, size).radius(size / 2.0);
     match tab.group {
         Some(Group::Working) => {
-            let ring = || el().size(diameter, diameter).radius(diameter / 2.0);
+            // A dot names subagents at work inside the same turning mark.
+            let watching = matches!(tab.background, Some(Background::Agents { .. }))
+                .then(|| dot(diameter * 0.26).fill(tone));
             box_()
                 .key(format!("task-working/{}", tab.block.block_id))
-                .child(
-                    ring().border(2.0, tone.alpha(0.3)).child(
-                        ring()
-                            .border_sides([2.0, 0.0, 0.0, 0.0], tone)
-                            .sequence(rune::Sequence::new(TURN).repeating())
-                            // Subagents at work, not the agent itself: the turning ring
-                            // round a dot, as a task watching something has a still one.
-                            .center()
-                            .children(
-                                matches!(tab.background, Some(Background::Agents { .. }))
-                                    .then(|| dot(diameter * 0.26).fill(tone)),
-                            ),
-                    ),
-                )
+                .child(crate::ui::controls::activity_ring(diameter, tone, watching))
         }
         // A diamond painted as a polygon: turning a square 45° needs a GPU layer, which
         // the headless renderer the proofs draw with can't paint.
@@ -525,15 +539,35 @@ fn state_color(tab: &Tab<'_>, current: bool, fallback: theme::Role) -> Color {
     }
 }
 
+pub(super) fn server_badge(name: &str, compact: bool) -> El {
+    text(name)
+        .font(font(pt(if compact { 9. } else { 9.5 }), 500.))
+        .color(color(theme::MUTED))
+        .min_w(0.)
+        .max_w(if compact { 54. } else { 64. })
+        .truncate()
+        .help(name)
+}
+
+pub(super) fn with_server(title: &str, server: Option<&str>) -> String {
+    match server {
+        Some(name) => format!("{title} · {name}"),
+        None => title.to_owned(),
+    }
+}
+
 pub(super) fn compact(
     s: &State,
     tab: &Tab<'_>,
     shortcut: Option<usize>,
     peers: Option<Rc<[String]>>,
+    touch: bool,
 ) -> El {
     let target = tab.id();
     let current = tab.is_current(s);
     let title = description(tab, signal(tab).as_deref(), pull_ref(&tab.pulls).as_ref());
+    let server = crate::servers::label(s, &target);
+    let title = with_server(&title, server);
     let cue = question_cue(&target, tab, pt(9.5));
     let request = tab
         .questions
@@ -552,7 +586,7 @@ pub(super) fn compact(
             move |s: &mut State, tx| sidebar::open_terminal(s, &target, tx),
         ))
         .w_full()
-        .h(sidebar::COMPACT_ROW)
+        .h(sidebar::touch_target(touch, sidebar::COMPACT_ROW))
         .px(6.0)
         .py(3.0)
         .gap(1.0)
@@ -609,6 +643,9 @@ pub(super) fn compact(
                     .font(font(pt(9.0), 500.0).mono())
                     .color(color(theme::secondary_text(current)))
                 }))
+                .children(server.map(|name| {
+                    server_badge(name, true).key(format!("task-server/{}", tab.block.block_id))
+                }))
                 .children(request)
                 .children(tab.review_pr.filter(|_| show_review_label).map(|key| {
                     text("Review")
@@ -624,7 +661,7 @@ pub(super) fn compact(
         let source = tab.block.block_id.clone();
         card = card.on_key(move |s, key, tx| order::key(s, &source, &peers, key, tx));
     }
-    bind_pin_menu(card, s, tab)
+    bind_task_menu(card, s, tab)
 }
 
 pub(super) fn view(
@@ -634,6 +671,7 @@ pub(super) fn view(
     shortcut: Option<usize>,
     row_title: &str,
     inline_pulls: bool,
+    touch: bool,
 ) -> El {
     let target = tab.id();
     let target_id = target.block.clone();
@@ -657,6 +695,10 @@ pub(super) fn view(
     .w(MARK_WIDTH);
     let pull = pull_ref(&tab.pulls);
     let detail = description(tab, signal.as_deref(), pull.as_ref());
+    let server = crate::servers::label(s, &target);
+    let badge = || server.map(|name| {
+        server_badge(name, sidebar_width < 220.).key(format!("task-server/{target_id}"))
+    });
     let title = text(row_title)
         .key(format!("task-title/{target_id}"))
         .w_full()
@@ -675,6 +717,7 @@ pub(super) fn view(
         .gap(5.0)
         .items_center()
         .child(title.w(0.0).grow(1.0))
+        .children((tab.group.is_none() || !second_line(tab)).then(badge).flatten())
         .children(shortcut.filter(|_| tab.group.is_none()).map(number));
     let mut indicator = Some(indicator);
     if tab.group.is_some() {
@@ -846,18 +889,17 @@ pub(super) fn view(
                     .w_full()
                     .min_w(0.0)
                     .pl(NUMBER_WIDTH + MARK_WIDTH + 10.0)
+                    .items_center()
+                    .gap(4.)
                     .child(status)
+                    .children(badge())
             }));
     }
     let mut card = row()
         .key(format!("block/{}", target.block))
         .role("button")
-        .label(row_title)
-        .help(if tab.group.is_none() {
-            row_title.to_owned()
-        } else {
-            detail
-        })
+        .label(with_server(row_title, server))
+        .help(with_server(if tab.group.is_none() { row_title } else { &detail }, server))
         .focusable(true)
         .focus_ring(1.0, 0.0, color(theme::LINK))
         .on_press_tx(crate::journal::press("sidebar-task", {
@@ -865,11 +907,14 @@ pub(super) fn view(
             move |s: &mut State, tx| sidebar::open_terminal(s, &target, tx)
         }))
         .w_full()
-        .h(if tab.group.is_some() {
-            height(tab)
-        } else {
-            sidebar::SHELL_ROW
-        })
+        .h(sidebar::touch_target(
+            touch,
+            if tab.group.is_some() {
+                height(tab)
+            } else {
+                sidebar::SHELL_ROW
+            },
+        ))
         .pl(if tab.group.is_none() { 28.0 } else { 4.0 })
         .pr(9.0)
         .gap(6.0)
@@ -906,7 +951,7 @@ pub(super) fn view(
     if let Some(peers) = peers {
         card = card.on_key(move |s, key, tx| order::key(s, &target_id, &peers, key, tx));
     }
-    bind_pin_menu(card, s, tab)
+    bind_task_menu(card, s, tab)
 }
 
 fn task_link(target: &Target, epic: Option<(&str, String)>, review: Option<&str>) -> Option<El> {

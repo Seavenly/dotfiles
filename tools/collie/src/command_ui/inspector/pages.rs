@@ -7,13 +7,10 @@
 use std::path::Path;
 
 use collie::hq::{Agent, TaskPage};
-use rune::{El, Tx, col, row, text};
+use rune::{El, Tx, col};
 
 use super::attention::OUTER_SCROLL;
-use crate::{
-    State, theme,
-    ui::{chrome_button, color, font, label},
-};
+use crate::{State, ui::chrome_button};
 
 pub(super) const PAGES: &str = "task-pages";
 const LIST: &str = "task-page-list";
@@ -67,7 +64,7 @@ pub(super) fn footer_link(s: &State, agent: &Agent) -> Option<El> {
 }
 
 /// The open list for the task: its pages, the newest first.
-pub(super) fn body(s: &State, agent: &Agent) -> Option<El> {
+pub(super) fn body(s: &State, agent: &Agent, touch: bool) -> Option<El> {
     if !open(s, agent) || !any(s, agent) {
         return None;
     }
@@ -76,12 +73,12 @@ pub(super) fn body(s: &State, agent: &Agent) -> Option<El> {
         col().key(LIST).w_full().min_w(0.0).gap(10.0).children(
             of_agent(s, &agent.id)
                 .enumerate()
-                .map(|(index, page)| entry(page, index, now)),
+                .map(|(index, page)| entry(page, index, now, touch)),
         ),
     )
 }
 
-fn entry(page: &TaskPage, index: usize, now: u64) -> El {
+fn entry(page: &TaskPage, index: usize, now: u64, touch: bool) -> El {
     let path = Path::new(&page.path);
     let name = path.file_name().map_or_else(
         || page.path.clone(),
@@ -93,66 +90,50 @@ fn entry(page: &TaskPage, index: usize, now: u64) -> El {
         .unwrap_or_default();
     let detail = match age(now, page.modified) {
         // The age first, since a long folder truncates.
+        Some(age) if place.is_empty() => age,
         Some(age) => format!("{age} · {place}"),
         None => place,
     };
     let shown = page.path.clone();
+    let agent = page.agent.clone();
     let copied = page.path.clone();
-    let actions = row().gap(2.0).items_center().group_opacity(0.0, 1.0).child(
-        chrome_button(
-            &format!("task-page-copy/{index}"),
-            "Copy",
-            false,
-            move |_, tx| {
-                tx.copy(copied.clone());
-                tx.announce("Page path copied", rune::LiveRegion::Polite);
-            },
-        )
-        .h(20.0)
-        .px(5.0)
-        .label("Copy the page's path"),
-    );
-    row()
-        .key(format!("task-page/{index}"))
-        .w_full()
-        .min_w(0.0)
-        .gap(6.0)
-        .items_center()
-        .hover_group()
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(1.0)
-                .role("link")
-                .label(&name)
-                .help(&page.path)
-                .focusable(true)
-                .focus_ring(1.0, 3.0, color(theme::LINK))
-                .on_press_tx(crate::journal::press(
-                    "task-page-open",
-                    move |s: &mut State, tx| show(s, &shown, tx),
-                ))
-                .child(
-                    text(&name)
-                        .font(font(12.0, 400.0))
-                        .color(color(theme::LINK))
-                        .truncate(),
-                )
-                .child(label(detail).truncate()),
-        )
-        .child(actions)
+    let copy = chrome_button(
+        &format!("task-page-copy/{index}"),
+        if touch { "Copy path" } else { "Copy" },
+        false,
+        move |s, tx| {
+            tx.copy(copied.clone());
+            crate::command_ui::navigation::set_confirmation(s, "Copied", "Page path copied", tx);
+        },
+    )
+    .label("Copy the page's path");
+    super::links::resource(
+        format!("task-page/{index}"),
+        &name,
+        &detail,
+        &page.path,
+        touch,
+        crate::journal::press("task-page-open", move |s, tx| show(s, &agent, &shown, touch, tx)),
+        [copy],
+    )
 }
 
 /// Opens the page in the Browser view, where a task report opens too.
-fn show(s: &mut State, path: &str, tx: &mut Tx) {
-    if !Path::new(path).is_file() {
-        let message = "This page isn't on this computer anymore.";
+fn show(s: &mut State, agent: &str, path: &str, touch: bool, tx: &mut Tx) {
+    let local = crate::reports::local_files(s, agent);
+    if !local || !Path::new(path).is_file() {
+        let message = if !local {
+            "This page is on the Rex host. Copy its path to open it there."
+        } else if touch {
+            "This page isn't on this device. Copy its path and try opening it on the host."
+        } else {
+            "This page isn't on this computer anymore."
+        };
         crate::command_ui::navigation::set_feedback(s, message.into(), tx);
         tx.announce(message, rune::LiveRegion::Polite);
         return;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if let Some(link) = collie::terminal_screen::WebLink::file(Path::new(path)) {
         crate::local_html::show_web(s, &link);
         tx.focus_when_shown("reload-html", tx.by_keys());
@@ -180,6 +161,9 @@ fn near_home(folder: &str) -> String {
 
 /// How long ago the page last changed, such as "5m ago".
 fn age(now: u64, modified: u64) -> Option<String> {
+    if modified == 0 {
+        return None;
+    }
     let elapsed = now.checked_sub(modified / 1000)?;
     Some(match elapsed {
         0..=59 => "Just now".into(),
@@ -198,6 +182,7 @@ mod tests {
         assert_eq!(age(1_000_120, 1_000_000_000).as_deref(), Some("2m ago"));
         assert_eq!(age(1_000_000, 1_000_000_000).as_deref(), Some("Just now"));
         assert_eq!(age(10, 20_000), None);
+        assert_eq!(age(1_000_000, 0), None);
         let home = std::env::var("HOME").unwrap_or_default();
         if !home.is_empty() {
             assert_eq!(

@@ -24,6 +24,8 @@ struct Fixture {
     claude: ProviderFixture,
     codex: ProviderFixture,
     hq_restart: Option<PathBuf>,
+    #[serde(default)]
+    compact: bool,
 }
 
 pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {
@@ -57,9 +59,14 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
         ask_id != approval_id,
         "Two providers shared the same request identity"
     );
-    laptop_scale(rt, true);
-    rt.set_viewport((1280.0, 800.0), 1.0);
+    if fixture.compact {
+        rt.set_viewport((390.0, 800.0), 1.0);
+    } else {
+        laptop_scale(rt, true);
+        rt.set_viewport((1280.0, 800.0), 1.0);
+    }
     step(rt);
+    open_sessions(rt)?;
     screenshot(rt, &dir.join("claude-codex-live-requests.png"))?;
     if let Some(root) = fixture.hq_restart {
         let epoch = rt.state.snapshot.connection_epoch;
@@ -105,10 +112,24 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     wait(rt, |s| {
         s.active_terminal_agent(&claude.target)
             .is_some_and(|agent| agent.phase == AgentPhase::Done)
+            && ask(s).is_none()
             && approval(s).as_deref() == Some(&approval_id)
     })
     .context("The Claude reply must be unread while Codex still needs approval")?;
+    open_sessions(rt)?;
+    screenshot(rt, &dir.join("claude-reply-before-codex-approval.png"))?;
     let entries = rt.elements();
+    let claude_signal = format!("task-attention/{}", claude.target.block);
+    ensure!(
+        entries.iter().any(|node| {
+            node.key.as_deref() == Some(&claude_signal)
+                && node.text.as_deref() == Some("New reply")
+                && node.visible[3] > 0.0
+        }),
+        "The Claude terminal should visibly show its own unread reply. Rex reports: {:?}, HQ closed requests: {:?}",
+        crate::ui::terminal_for(&rt.state, &claude.target).map(|block| &block.statuses),
+        rt.state.active_terminal_agent(&claude.target).map(|agent| &agent.closed_requests),
+    );
     let top = |caption: &str| {
         entries
             .iter()
@@ -121,7 +142,6 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
             .is_some_and(|(done, blocked)| done < blocked),
         "The sidebar should list unread replies before open approvals"
     );
-    screenshot(rt, &dir.join("claude-reply-before-codex-approval.png"))?;
     println!("PASS unread Claude replies appear above open Codex approvals in Command");
     answer(rt, &codex, &approval_id, "Yes, proceed", None)
         .context("Approving the live Codex command through Collie")?;
@@ -135,6 +155,7 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
         })
     })
     .context("HQ did not record the finished Codex turn and closed approval")?;
+    open_sessions(rt)?;
     let signal = format!("task-attention/{}", codex.target.block);
     let status = rt
         .elements()
@@ -147,9 +168,36 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
         "The completed Codex approval left the sidebar asking for input: {status}"
     );
     screenshot(rt, &dir.join("codex-after-approval.png"))?;
+    if fixture.compact {
+        press(rt, "close-compact-drawer")?;
+        press(rt, "mobile-details")?;
+    }
     inspect_completed_task(rt, dir, &codex.target)?;
+    if fixture.compact {
+        press(rt, "close-compact-drawer")?;
+        open_sessions(rt)?;
+    }
     preview_unread_reply(rt, dir, &claude)?;
     println!("PASS Collie answers Claude and approves Codex through two exact live Rex terminals");
+    Ok(())
+}
+
+fn press(rt: &mut Runtime<State>, key: &str) -> Result<()> {
+    if !rt.state.compact_layout {
+        return tap(rt, key);
+    }
+    let (x, y) = rt.find(key).with_context(|| format!("Missing touch control {key}"))?;
+    rt.touch(1, rune::TouchPhase::Started, x, y, 0.0);
+    rt.touch(1, rune::TouchPhase::Ended, x, y, 0.05);
+    step(rt);
+    Ok(())
+}
+
+fn open_sessions(rt: &mut Runtime<State>) -> Result<()> {
+    if rt.state.compact_layout && rt.state.compact_drawer != Some(crate::ui::Drawer::Sessions) {
+        press(rt, "mobile-sessions")?;
+        ensure!(rt.state.compact_drawer == Some(crate::ui::Drawer::Sessions));
+    }
     Ok(())
 }
 
@@ -178,18 +226,19 @@ fn preview_unread_reply(
     .context("Right did not show the actual Claude reply")?;
     let previous_read = rt.state.last_attention_read();
     wait(rt, |s| s.last_attention_read() > previous_read)?;
-    ensure!(
-        phase(&rt.state) == Some(AgentPhase::Done)
-            && rt
-                .elements()
-                .iter()
-                .any(|node| node.focused && node.key.as_deref() == Some(&row)),
-        "A sidebar preview cleared the unread reply or moved keyboard focus"
-    );
+    ensure!(phase(&rt.state) == Some(AgentPhase::Done), "Previewing cleared the unread reply");
+    if rt.state.compact_layout {
+        ensure!(
+            rt.state.compact_drawer == Some(crate::ui::Drawer::Sessions),
+            "Previewing should keep the compact Sessions drawer open"
+        );
+    }
+    ensure!(super::focused(rt, &row), "Previewing moved focus away from the session row");
     screenshot(rt, &dir.join("claude-unread-preview.png"))?;
     rt.key(Key::Enter.into());
     wait(rt, |s| phase(s) == Some(AgentPhase::Idle))
         .context("Entering the previewed agent did not acknowledge the reply")?;
+    ensure!(rt.state.compact_drawer.is_none() && super::focused(rt, "terminal"));
     println!("PASS previewing a real Claude reply keeps it unread until the terminal is focused");
     Ok(())
 }
@@ -215,7 +264,7 @@ fn inspect_completed_task(rt: &mut Runtime<State>, dir: &Path, target: &Target) 
     let details = "inspector-terminal-details";
     rt.update(|_, tx| tx.scroll_into_view_in("inspector-activity-scroll", details));
     step(rt);
-    tap(rt, details)?;
+    press(rt, details)?;
     rt.update(|_, tx| tx.scroll_into_view_in("inspector-activity-scroll", reports));
     step(rt);
     ensure!(
@@ -248,7 +297,11 @@ fn answer(
     } else {
         "task-questions"
     };
-    tap(rt, &format!("{cue}/{}", fixture.target.block))?;
+    open_sessions(rt)?;
+    press(rt, &format!("{cue}/{}", fixture.target.block))?;
+    if rt.state.compact_layout {
+        ensure!(rt.state.compact_drawer == Some(crate::ui::Drawer::Details));
+    }
     let showing = |s: &State, marker: &str| {
         s.snapshot.frame.as_ref().is_some_and(|frame| {
             frame.target == fixture.target && frame.contents().contains(marker)
@@ -259,14 +312,29 @@ fn answer(
     let action = format!("question-go/{id}");
     rt.update(|_, tx| tx.scroll_into_view_in("inspector-activity-scroll", &action));
     step(rt);
-    tap(rt, &action)?;
+    press(rt, &action)?;
     ensure!(
         rt.elements()
             .iter()
             .any(|node| node.focused && node.key.as_deref() == Some("terminal")),
         "The prompt action did not give keyboard focus to the selected terminal"
     );
-    rt.key(Key::Enter.into());
+    let draft = "Unsent composer note";
+    if rt.state.compact_layout {
+        ensure!(rt.state.compact_drawer.is_none());
+        press(rt, "compact-terminal-input")?;
+        rt.paste(draft);
+        step(rt);
+        match rt.state.compact_terminal_keys {
+            crate::ui::TerminalKeys::Closed => press(rt, "compact-terminal-keys")?,
+            crate::ui::TerminalKeys::Control => press(rt, "compact-terminal-control-keys")?,
+            crate::ui::TerminalKeys::Navigation => press(rt, "compact-terminal-navigation-keys")?,
+            crate::ui::TerminalKeys::Basic => {}
+        }
+        press(rt, "compact-special-key/enter")?;
+    } else {
+        rt.key(Key::Enter.into());
+    }
     wait(rt, |s| {
         let pending = |id| {
             s.attention
@@ -276,5 +344,13 @@ fn answer(
         };
         !pending(id) && still_pending.is_none_or(pending) && showing(s, &fixture.reply)
     })
-    .context("The provider did not complete the requested action on its own terminal")
+    .context("The provider did not complete the requested action on its own terminal")?;
+    if rt.state.compact_layout {
+        ensure!(
+            rt.state.compact_drafts.get(&fixture.target).is_some_and(|note| note.text == draft)
+                && !showing(&rt.state, draft),
+            "Touch Enter should keep the composer draft out of the provider prompt"
+        );
+    }
+    Ok(())
 }

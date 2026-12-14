@@ -10,7 +10,9 @@ use crate::{
 };
 use collie::review::{Action, AgentReview, FeedSource, Lane, Pull, pull_reference};
 use entry::{Entry, QueueSelection, RowTone};
-use rune::{El, GrowthSpec, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, memo, row, text};
+use rune::{
+    Align, El, GrowthSpec, Key, KeyEvent, ScrollSpec, Side, TextEdit, Tx, col, el, memo, row, text,
+};
 use std::{
     cell::{OnceCell, RefCell},
     cmp::Reverse,
@@ -238,14 +240,13 @@ struct CachedPull {
 #[derive(Hash, PartialEq, Eq)]
 struct PlanVersion {
     feed: u64,
-    refreshing: bool,
     filter: Filter,
     sort: Sort,
     show_snoozed: bool,
     show_held_by_bot: bool,
     author: Option<String>,
     query: Search,
-    has_reference: bool,
+    empty_message: Option<&'static str>,
 }
 
 struct Plan {
@@ -307,16 +308,16 @@ impl Plan {
 }
 
 fn projection(r: &ReviewState) -> Rc<Plan> {
+    let query = Search::new(&r.query.text);
     let version = PlanVersion {
         feed: r.feed_version,
-        refreshing: r.feed.refreshing,
         filter: r.filter,
         sort: r.sort,
         show_snoozed: r.show_snoozed,
         show_held_by_bot: r.show_held_by_bot,
         author: r.author_filter.clone(),
-        query: Search::new(&r.query.text),
-        has_reference: pull_reference(&r.query.text).is_some(),
+        empty_message: empty_message(r, &query),
+        query,
     };
     let mut cached = r.queue_cache.0.borrow_mut();
     if let Some(plan) = cached.plan.as_ref()
@@ -341,7 +342,7 @@ fn projection(r: &ReviewState) -> Rc<Plan> {
     } else {
         None
     };
-    let rows = plan(r, &version.query, version.has_reference, pulls);
+    let rows = plan(r, &version, pulls);
     let plan = Rc::new(Plan::new(version, rows));
     cached.plan = Some(Rc::clone(&plan));
     plan
@@ -416,6 +417,9 @@ pub(super) fn reveal_selected(s: &State, tx: &mut Tx) -> bool {
 }
 
 pub(super) fn focus(s: &mut State, tx: &mut Tx) {
+    if s.compact_layout {
+        s.compact_review_pane = super::CompactPane::Queue;
+    }
     if let Some(key) = selected_row(s) {
         reveal(tx, key, true);
     } else {
@@ -454,6 +458,9 @@ fn move_focus(s: &mut State, event: &KeyEvent, tx: &mut Tx, searching: bool) -> 
         s.review.query_open = false;
     }
     s.select_review(entry.selection.clone().into());
+    if s.compact_layout {
+        s.compact_review_pane = super::CompactPane::Queue;
+    }
     reveal(tx, entry.key.clone(), true);
     true
 }
@@ -474,7 +481,7 @@ impl QueueRow {
         }
     }
 
-    fn view(&self, s: &State) -> El {
+    fn view(&self, s: &State, touch: bool) -> El {
         match self {
             Self::Group(key, title, count) if key == "review-group/team" => {
                 let sort = s.review.sort;
@@ -499,7 +506,7 @@ impl QueueRow {
                         )
                         .label(format!("Sort Team pull requests. {}", sort.label()))
                         .help(format!("Sort Team pull requests · {}", sort.label()))
-                        .h(24.0)
+                        .h(crate::ui::controls::target_size(touch, 24.0))
                         .gap(4.0)
                         .expanded(s.review.picker == Some(Picker::Sort))
                         .press_on_return()
@@ -532,7 +539,7 @@ impl QueueRow {
                         .focusable(true)
                         .focus_ring(1.0, 0.0, color(theme::LINK))
                         .w_full()
-                        .h(31.0)
+                        .h(crate::ui::controls::target_size(touch, 31.0))
                         .px(4.0)
                         .radius(4.0)
                         .hover(color(theme::BORDER))
@@ -553,7 +560,7 @@ impl QueueRow {
                         .child(el().grow(1.0))
                         .child(
                             text(if shown { "▾" } else { "▸" })
-                                .font(font(11.0, 500.0))
+                                .font(crate::ui::type_scale::metadata())
                                 .color(color(theme::MUTED))
                                 .a11y_hidden(),
                         ),
@@ -575,9 +582,13 @@ impl QueueRow {
                 title,
                 count,
                 author,
-            } => team_group_view(s, key, title, *count, author.as_deref()),
+            } => team_group_view(s, key, title, *count, author.as_deref(), touch),
             Self::Review(entry) => entry.view(s),
-            Self::Message(value) => label(value).wrap().py(8.0),
+            Self::Message(value) => {
+                use crate::ui::controls::Feedback;
+                let kind = if s.review.feed_error.is_some() { Feedback::Error } else { Feedback::Empty };
+                kind.row(value).py(8.0)
+            }
         }
     }
 }
@@ -887,12 +898,8 @@ fn grouped_team_rows(
     }
 }
 
-fn plan(
-    r: &ReviewState,
-    search: &Search,
-    has_reference: bool,
-    pulls: Option<&PullCache>,
-) -> Vec<QueueRow> {
+fn plan(r: &ReviewState, version: &PlanVersion, pulls: Option<&PullCache>) -> Vec<QueueRow> {
+    let search = &version.query;
     let mut rows = Vec::new();
     let mut count = pulls.map_or(0, |cache| {
         pull_rows(r, search, cache, Lane::Team, &mut rows)
@@ -986,34 +993,51 @@ fn plan(
             }))
         }));
     }
-    let refreshing = match r.filter {
-        Filter::All => r.feed.refreshing,
-        Filter::Team | Filter::Mine => r.feed.refreshing_for(FeedSource::GitHub),
-        Filter::Agents => r.feed.refreshing_for(FeedSource::Agents),
-        Filter::Saved => r.feed.refreshing_for(FeedSource::Saved),
-    };
-    if count == 0 && !refreshing && !has_reference {
-        let message = if search.0.is_empty() && r.author_filter.is_none() {
-            match r.filter {
-                Filter::Agents => "No agent reviews yet.",
-                Filter::Saved => "No saved reviews yet.",
-                _ if r.feed.repositories.is_empty() => {
-                    "Add repositories to review.json to see pull requests."
-                }
-                _ => "No open pull requests in this scope.",
-            }
-        } else {
-            "No reviews match this view."
-        };
+    if count == 0 && let Some(message) = version.empty_message {
         rows.push(QueueRow::Message(message.into()));
     }
     rows
 }
 
-fn feed_list(s: &State, width: f32) -> El {
+fn empty_message(r: &ReviewState, search: &Search) -> Option<&'static str> {
+    let source = match r.filter {
+        Filter::All | Filter::Team | Filter::Mine => FeedSource::GitHub,
+        Filter::Agents => FeedSource::Agents,
+        Filter::Saved => FeedSource::Saved,
+    };
+    let refreshing = if r.filter == Filter::All {
+        r.feed.refreshing
+    } else {
+        r.feed.refreshing_for(source)
+    };
+    if refreshing || pull_reference(&r.query.text).is_some() {
+        return None;
+    }
+    if r.feed_error.is_some() {
+        return Some("Couldn’t load reviews from Collie HQ.");
+    }
+    if !r.feed_received || r.feed.errors_for(source).next().is_some() {
+        return None;
+    }
+    Some(if !search.0.is_empty() || r.author_filter.is_some() {
+        "No reviews match this view."
+    } else {
+        match r.filter {
+            Filter::Agents => "No agent reviews yet.",
+            Filter::Saved => "No saved reviews yet.",
+            _ if r.feed.repositories.is_empty() => {
+                "Add repositories to review.json on the Collie HQ host."
+            }
+            _ => "No open pull requests in this scope.",
+        }
+    })
+}
+
+fn feed_list(s: &State, width: f32, touch: bool) -> El {
     let layout = projection(&s.review);
     let row_layout = (
         &layout.version,
+        touch,
         width < entry::COMPACT_WIDTH,
         width < entry::AUTHOR_WIDTH,
         s.review.picker == Some(Picker::Sort),
@@ -1033,7 +1057,7 @@ fn feed_list(s: &State, width: f32) -> El {
                     layout.rows.len(),
                     54.0,
                     move |_: &State, i| keys.rows[i].key().to_owned().into(),
-                    move |s: &State, i| view.rows[i].view(s),
+                    move |s: &State, i| view.rows[i].view(s, touch),
                 )
                 .virtual_rows_version(row_layout)
         },
@@ -1088,16 +1112,19 @@ fn search_button_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 show_filter(s, tx);
                 return true;
             }
-            Key::Escape => return clear_filter(s, event, tx) || super::focus_next(s, tx),
+            Key::Escape => {
+                return clear_filter(s, event, tx)
+                    || (!crate::system_back::is_back(event) && super::focus_next(s, tx));
+            }
             _ => {}
         }
     }
     move_focus(s, event, tx, false)
 }
 
-fn search_input(r: &ReviewState) -> El {
+fn search_input(r: &ReviewState, touch: bool) -> El {
     form_field(&r.query)
-        .h(30.0)
+        .h(crate::ui::controls::target_size(touch, 30.0))
         .w_full()
         .min_w(0.0)
         .key(SEARCH)
@@ -1123,56 +1150,71 @@ fn search_input(r: &ReviewState) -> El {
         })
 }
 
-pub(super) fn view(s: &State) -> El {
+pub(super) fn view(s: &State, queue_width: f32, touch: bool, short_landscape: bool) -> El {
     let r = &s.review;
-    let queue_width = super::sizing::width(s);
     let compact = queue_width < entry::COMPACT_WIDTH;
+    let action_size = crate::ui::controls::target_size(touch, 25.0);
     let (_, scope) = r.filter.option();
     let scope_open = matches!(r.picker, Some(Picker::Scope { .. }));
+    let filtering = filter_visible(r);
+    let inline_filter = short_landscape && filtering;
+    let controls = row()
+        .items_center()
+        .gap(4.0)
+        .child(
+            text("Queue")
+                .key("review-queue-heading")
+                .label("Review queue")
+                .font(crate::ui::type_scale::heading())
+                .color(crate::ui::heading_color(s, crate::journal::Panel::Queue)),
+        )
+        .children((!inline_filter).then(|| el().grow(1.0)))
+        .child(
+            chrome_button(SCOPE_BUTTON, scope, scope_open, open_scope)
+                .label(format!("Review scope. {scope}"))
+                .expanded(scope_open)
+                .press_on_return()
+                .shortcut_hint("f from a review row")
+                .h(action_size)
+                .min_w(if touch { action_size } else { 0.0 })
+                .px(4.0)
+                .gap(3.0)
+                .child(text("▾").font(font(10.0, 500.0)).color(color(theme::MUTED))),
+        )
+        .child(
+            chrome_button(SEARCH_BUTTON, "", filtering, show_filter)
+                .size(action_size, action_size)
+                .px(4.0)
+                .label("Filter reviews or open a GitHub pull request")
+                .help("Filter reviews or paste a pull request link")
+                .expanded(filtering)
+                .shortcut_hint("/")
+                .press_on_return()
+                .on_key(search_button_key)
+                .child(search_icon()),
+        )
+        .child(refresh_control(
+            r,
+            compact,
+            queue_width < NARROW_WIDTH,
+            touch,
+        ));
+    let header_fields = if inline_filter {
+        row().items_center()
+    } else {
+        col()
+    };
     let mut header = col()
+        .key("review-queue-header")
         .px(if compact { 10.0 } else { 12.0 })
         .py(8.0)
         .gap(6.0)
-        .child(
-            row()
-                .items_center()
-                .gap(4.0)
-                .child(
-                    text("Queue")
-                        .key("review-queue-heading")
-                        .label("Review queue")
-                        .font(font(15.0, 650.0))
-                        .color(crate::ui::heading_color(s, crate::journal::Panel::Queue)),
-                )
-                .child(el().grow(1.0))
-                .child(
-                    chrome_button(SCOPE_BUTTON, scope, scope_open, open_scope)
-                        .label(format!("Review scope. {scope}"))
-                        .expanded(scope_open)
-                        .press_on_return()
-                        .shortcut_hint("f from a review row")
-                        .h(25.0)
-                        .px(4.0)
-                        .gap(3.0)
-                        .child(text("▾").font(font(10.0, 500.0)).color(color(theme::MUTED))),
-                )
-                .child(
-                    chrome_button(SEARCH_BUTTON, "", filter_visible(r), show_filter)
-                        .size(25.0, 25.0)
-                        .px(4.0)
-                        .label("Filter reviews or open a GitHub pull request")
-                        .help("Filter reviews or paste a pull request link")
-                        .expanded(filter_visible(r))
-                        .shortcut_hint("/")
-                        .press_on_return()
-                        .on_key(search_button_key)
-                        .child(search_icon()),
-                )
-                .child(refresh_control(r, compact, queue_width < NARROW_WIDTH)),
-        )
-        .children(filter_visible(r).then(|| search_input(r)))
+        .child(header_fields.key("review-queue-header-fields").gap(6.0).child(controls).children(filtering.then(|| {
+            let field = search_input(r, touch);
+            if inline_filter { field.w(0.0).grow(1.0) } else { field }
+        })))
         .children(pull_reference(&r.query.text).map(|key| {
-            row().w_full().child(chip(
+            row().key("review-queue-reference").w_full().child(chip(
                 "review-open-reference",
                 &format!("Open {key}"),
                 false,
@@ -1182,7 +1224,7 @@ pub(super) fn view(s: &State) -> El {
             ))
         }));
     if matches!(r.filter, Filter::All | Filter::Team) {
-        let mut options = row().min_w(0.0).flex_wrap().gap(6.0).items_center();
+        let mut options = row().key("review-queue-author-options").min_w(0.0).flex_wrap().gap(6.0).items_center();
         if let Some(author) = &r.author_filter {
             options = options.child(
                 chrome_button(
@@ -1203,15 +1245,26 @@ pub(super) fn view(s: &State) -> El {
         || !r.feed.pulls.is_empty()
         || !r.feed.agent_reviews.is_empty()
         || !r.feed.registry.is_empty();
-    let initial_error = !loaded
-        && r.github_feed_delayed()
-        && matches!(r.filter, Filter::All | Filter::Team | Filter::Mine);
-    let contents = col().w_full().children(initial_error.then(|| {
-        label("Couldn’t load GitHub reviews. Use Refresh to retry.")
-            .px(12.0)
-            .pt(10.0)
-            .wrap()
-    }));
+    // Keep cached rows readable during refresh. A local HQ error already
+    // occupies a message row and should never be described as a GitHub error.
+    let initial = if loaded || r.feed_error.is_some() {
+        None
+    } else if r.github_feed_delayed()
+        && matches!(r.filter, Filter::All | Filter::Team | Filter::Mine)
+    {
+        Some(crate::ui::controls::Feedback::Error
+            .row("Couldn’t load GitHub reviews. Use Refresh to retry."))
+    } else if !r.feed_received && pull_reference(&r.query.text).is_none() {
+        use crate::ui::controls::Feedback;
+        Some(if r.worker.is_some() {
+            Feedback::Loading.row("Loading reviews…").key("review-queue-loading")
+        } else {
+            Feedback::Empty.row("Connect to Collie HQ to see reviews.").key("review-queue-offline")
+        })
+    } else {
+        None
+    };
+    let contents = col().w_full().children(initial.map(|message| message.px(12.0).pt(10.0)));
     col()
         .key("review-queue")
         .w(queue_width)
@@ -1221,7 +1274,7 @@ pub(super) fn view(s: &State) -> El {
         .padding(1.0)
         .focus_within_ring(1.0, -1.0, color(theme::PANE_FOCUS))
         .child(header)
-        .child(divider())
+        .child(divider().key("review-queue-divider"))
         .child(
             col()
                 .key("review-list")
@@ -1233,9 +1286,9 @@ pub(super) fn view(s: &State) -> El {
                 })
                 .scroll_edge_fade(10.0)
                 .scroll_margin(10.0)
-                .child(contents.child(feed_list(s, queue_width))),
+                .child(contents.child(feed_list(s, queue_width, touch))),
         )
-        .children(footer(s))
+        .children(footer(s, short_landscape))
 }
 
 fn open_reference(s: &mut State, tx: &mut Tx) -> bool {
@@ -1244,6 +1297,7 @@ fn open_reference(s: &mut State, tx: &mut Tx) -> bool {
     };
     s.review.query = TextEdit::new("");
     s.review.query_open = false;
+    crate::ui::Drawer::dismiss_sidebar(s);
     s.open_review_pr(key, tx);
     tx.focus_when_shown(super::detail_tools::BUTTON, true);
     true
@@ -1269,7 +1323,7 @@ fn group(title: &str, (shown, total): (usize, usize)) -> El {
         )
 }
 
-fn team_group_view(s: &State, key: &str, title: &str, count: usize, author: Option<&str>) -> El {
+fn team_group_view(s: &State, key: &str, title: &str, count: usize, author: Option<&str>, touch: bool) -> El {
     let heading = if let Some(author) = author {
         let selected = s
             .review
@@ -1290,7 +1344,7 @@ fn team_group_view(s: &State, key: &str, title: &str, count: usize, author: Opti
         } else {
             format!("Filter Team PRs by {title}")
         })
-        .h(22.0)
+        .h(crate::ui::controls::target_size(touch, 22.0))
     } else {
         text(title)
             .font(font(11.0, 550.0).mono())
@@ -1423,7 +1477,7 @@ fn dismiss_picker(s: &mut State, tx: &mut Tx) {
     }
 }
 
-pub(crate) fn picker(s: &State) -> Option<El> {
+pub(crate) fn picker(s: &State, content_height: f32, touch: bool) -> Option<El> {
     let review = &s.review;
     let picker = review.picker.as_ref()?;
     if !review.open
@@ -1439,7 +1493,23 @@ pub(crate) fn picker(s: &State) -> Option<El> {
         Picker::Scope { .. } => ("review-scope-options", "Review scope"),
         Picker::Sort => ("review-sort-options", "Sort Team pull requests"),
     };
-    let menu = anchored_menu(key, heading, picker.button())
+    let menu = anchored_menu(key, heading, picker.button());
+    let menu = if touch {
+        let (side, align) = if content_height <= crate::ui::SHORT_WORKSPACE_HEIGHT {
+            (Side::Left, Align::Start)
+        } else {
+            (Side::Bottom, Align::End)
+        };
+        menu.anchored_fit(picker.button(), side, align, 4.0)
+            .anchored_in("review-queue")
+            .min_h(0.0)
+            .scroll(ScrollSpec { stick_bottom: false })
+            .scroll_edge_fade(8.0)
+    } else {
+        menu
+    };
+    let row_height = crate::ui::controls::target_size(touch, 28.0);
+    let menu = menu
         .modal_tx(true, dismiss_picker)
         .w(150.0);
     Some(match picker {
@@ -1455,6 +1525,7 @@ pub(crate) fn picker(s: &State) -> Option<El> {
                 }
                 close_picker(s, tx);
             })
+            .h(row_height)
             .focus_selected(selected)
         })),
         Picker::Sort => menu.children(Sort::ALL.map(|sort| {
@@ -1464,6 +1535,7 @@ pub(crate) fn picker(s: &State) -> Option<El> {
                 tx.scroll_to_y("review-list", 0.0);
                 close_picker(s, tx);
             })
+            .h(row_height)
             .focus_selected(selected)
         })),
     })
@@ -1502,7 +1574,9 @@ fn feed_status(r: &ReviewState) -> Option<(String, theme::Role)> {
             .refreshing_for(source)
             .then(|| ("Checking…".into(), theme::MUTED));
     }
-    Some(if r.github_feed_delayed() {
+    Some(if r.feed_error.is_some() {
+        ("HQ delayed".into(), theme::BLOCKED)
+    } else if r.github_feed_delayed() {
         ("GitHub delayed".into(), theme::BLOCKED)
     } else if r.feed.refreshing_for(FeedSource::GitHub) {
         ("Checking…".into(), theme::MUTED)
@@ -1521,6 +1595,8 @@ fn feed_status(r: &ReviewState) -> Option<(String, theme::Role)> {
             format!("Updated {age}")
         };
         (status, theme::MUTED)
+    } else if r.worker.is_none() && !r.feed_received {
+        ("Offline".into(), theme::MUTED)
     } else {
         ("Waiting for feed".into(), theme::MUTED)
     })
@@ -1541,9 +1617,10 @@ fn queue_freshness(r: &ReviewState, status: &str, tone: theme::Role) -> El {
     }
 }
 
-fn refresh_control(r: &ReviewState, compact: bool, narrow: bool) -> El {
+fn refresh_control(r: &ReviewState, compact: bool, narrow: bool, touch: bool) -> El {
     let status = feed_status(r);
-    let icon_only = narrow || (compact && status.is_none());
+    let icon_only = narrow || (compact && (touch || status.is_none()));
+    let min_width = crate::ui::controls::target_size(touch, 25.0);
     let mut control = row()
         .key("review-refresh")
         .role("button")
@@ -1552,19 +1629,23 @@ fn refresh_control(r: &ReviewState, compact: bool, narrow: bool) -> El {
         .focusable(true)
         .press_on_return()
         .focus_ring(1.0, 0.0, color(theme::LINK))
-        .w(if icon_only { 25.0 } else { 110.0 })
-        .min_w(25.0)
+        .w(if icon_only { min_width } else { 110.0 })
+        .min_w(min_width)
         .shrink()
-        .h(24.0)
+        .h(crate::ui::controls::target_size(touch, 24.0))
         .px(6.0)
         .gap(6.0)
         .items_center()
-        .justify_end()
         .radius(4.0)
         .hover(color(theme::BORDER))
         .on_press_tx(crate::journal::press("review-refresh", |s, _| {
             refresh(s);
         }));
+    control = if touch && icon_only {
+        control.justify_center()
+    } else {
+        control.justify_end()
+    };
     if icon_only {
         if let Some((status, tone)) = &status {
             let label = format!("Refresh review queue. {status}");
@@ -1585,9 +1666,16 @@ fn refresh_control(r: &ReviewState, compact: bool, narrow: bool) -> El {
         );
         control = control.child(label.min_w(0.0).shrink());
     }
+    if r.worker.is_none() {
+        control = control
+            .disabled(true)
+            .label("Refresh unavailable while disconnected")
+            .help("Connect to Collie HQ to refresh reviews.");
+    }
     control.child(
         text("↻")
             .font(font(13.0, 600.0))
+            .opacity(if r.worker.is_none() { 0.45 } else { 1.0 })
             .color(color(
                 status.as_ref().map_or(theme::MUTED, |(_, tone)| *tone),
             ))
@@ -1643,8 +1731,8 @@ fn contextual_hints(s: &State) -> Option<El> {
     crate::ui::key_hints(s, "review-key-hints", &commands, escape)
 }
 
-fn footer(s: &State) -> Option<El> {
-    let hints = contextual_hints(s);
+fn footer(s: &State, short_landscape: bool) -> Option<El> {
+    let hints = (!short_landscape).then(|| contextual_hints(s)).flatten();
     let github = !matches!(s.review.filter, Filter::Saved | Filter::Agents);
     let omitted = if github {
         s.review.feed.omitted_pulls
@@ -1666,6 +1754,7 @@ fn footer(s: &State) -> Option<El> {
     }
     Some(
         col()
+            .key("review-queue-footer")
             .px(12.0)
             .py(7.0)
             .gap(4.0)
@@ -1679,6 +1768,39 @@ fn footer(s: &State) -> Option<El> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_empty_queue_waits_for_hq_before_suggesting_repository_setup() {
+        let mut review = ReviewState::default();
+        let message = |review: &ReviewState| {
+            projection(review).rows.iter().find_map(|row| match row {
+                QueueRow::Message(message) => Some(message.clone()),
+                _ => None,
+            })
+        };
+        assert_eq!(message(&review), None);
+
+        review.feed_error = Some("Connection refused".into());
+        assert_eq!(
+            message(&review).as_deref(),
+            Some("Couldn’t load reviews from Collie HQ.")
+        );
+
+        review.feed_error = None;
+        review.feed_received = true;
+        assert_eq!(
+            message(&review).as_deref(),
+            Some("Add repositories to review.json on the Collie HQ host.")
+        );
+
+        review.filter = Filter::Agents;
+        assert_eq!(message(&review).as_deref(), Some("No agent reviews yet."));
+
+        review.feed.refreshing = true;
+        assert_eq!(message(&review), None);
+        review.feed.refreshing = false;
+        assert_eq!(message(&review).as_deref(), Some("No agent reviews yet."));
+    }
 
     #[test]
     fn keyboard_and_rendering_share_the_queue_until_its_data_or_filter_changes() {

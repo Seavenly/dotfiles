@@ -1,7 +1,7 @@
 use crate::{
     backend::{Axis, Backend, LabelTarget, Session, Target},
     hq::FolderCheck,
-    protocol::target_missing,
+    protocol::{Endpoint, target_missing},
     terminal_screen::{SelectionEvent, TerminalFrame},
 };
 use anyhow::{Context, Result};
@@ -15,15 +15,39 @@ use tokio::{
     sync::{Notify, mpsc, oneshot},
     task::JoinSet,
 };
+mod catalog;
 mod layout;
 mod panes;
 mod readers;
+mod routing;
 mod selection;
+mod servers;
+pub use servers::{ServerStatus, Worker};
+mod touch_wheel;
+#[cfg(feature = "client")]
+mod upload;
 pub use layout::Change as LayoutChange;
 use readers::{PreviewReader, Readers};
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 pub const MAX_PASSIVE_PANES: usize = 7;
+const COMMAND_CAPACITY: usize = 64;
+
+enum Source {
+    Unix(String),
+    #[cfg(feature = "android-client")]
+    Ssh(crate::android_ssh::SshProfile, crate::android_ssh::Identity),
+}
+
+impl Source {
+    async fn connect(&self) -> Result<Endpoint> {
+        match self {
+            Self::Unix(path) => Ok(Endpoint::Unix(path.clone())),
+            #[cfg(feature = "android-client")]
+            Self::Ssh(profile, identity) => crate::android_ssh::connect(profile, identity).await,
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Connection {
@@ -156,6 +180,13 @@ pub enum ShellDirectory {
 pub enum Command {
     Reconnect,
     Select(Target, u64),
+    #[cfg(feature = "client")]
+    UploadFile {
+        target: Target,
+        selection: u64,
+        file: rune::FileHandle,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
     TakeTerminalSize {
         target: Target,
         cols: u16,
@@ -192,6 +223,8 @@ pub enum Command {
     },
     Input(Target, TerminalInput, u64, InputRequirement),
     Resize(Target, u16, u16),
+    #[doc(hidden)]
+    QueuedResize(Target, Arc<Mutex<Option<(u16, u16)>>>),
     Layout(LayoutChange, oneshot::Sender<Result<u64, String>>),
     TerminalViewport {
         target: Target,
@@ -274,7 +307,12 @@ pub enum SearchAction {
 #[derive(Debug)]
 pub enum TerminalInput {
     Event(Value),
+    Submit(String, oneshot::Sender<bool>),
     Clipboard(oneshot::Receiver<serde_json::Value>),
+    TouchWheel {
+        cell: (u16, u16),
+        lines: isize,
+    },
     ScrollKeys {
         lines: isize,
         application_cursor: bool,
@@ -287,13 +325,13 @@ impl From<Value> for TerminalInput {
     }
 }
 
-pub struct Worker {
-    tx: mpsc::Sender<Envelope>,
-    shared: Arc<Mutex<Published>>,
-}
-
 #[derive(Default)]
 struct Published {
+    // Keep a bounded diagnosis across retries without persisting any RPC
+    // payloads, hostnames or terminal output.
+    last_drop: Option<(std::time::Instant, &'static str, u32)>,
+    #[cfg(all(target_os = "android", collie_webview))]
+    alert_catalog: tokio::sync::watch::Sender<Arc<[Session]>>,
     revision: u64,
     last_full_revision: u64,
     snapshot: Snapshot,
@@ -311,18 +349,23 @@ enum Change {
     TerminalOutput,
 }
 
+#[derive(Debug)]
 struct Envelope {
     epoch: u64,
     command: Command,
 }
 
 pub struct ReservedCommand {
+    server: String,
     epoch: u64,
     slot: mpsc::OwnedPermit<Envelope>,
 }
 
 impl ReservedCommand {
-    pub fn send(self, command: Command) {
+    pub fn send(self, mut command: Command) {
+        if routing::localize(&self.server, &mut command).is_err() {
+            return;
+        }
         self.slot.send(Envelope {
             epoch: self.epoch,
             command,
@@ -330,151 +373,173 @@ impl ReservedCommand {
     }
 }
 
-impl Worker {
-    pub fn start(socket: String, wake: impl Fn() + Send + Sync + 'static) -> Self {
-        Self::start_for(socket, None, wake)
+impl Published {
+    fn changed(&mut self, change: Change) {
+        self.revision += 1;
+        if matches!(change, Change::Full) {
+            self.last_full_revision = self.revision;
+        }
     }
+}
 
-    pub fn start_for(
-        socket: String,
-        selected: Option<Target>,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> Self {
-        let (tx, rx) = mpsc::channel(64);
-        let shared = Arc::new(Mutex::new(Published::default()));
-        let output = shared.clone();
-        std::thread::spawn(move || {
-            match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => tokio::task::LocalSet::new()
-                    .block_on(&rt, run(socket, rx, output, Arc::new(wake), selected)),
-                Err(e) => {
-                    let mut value = output.lock().unwrap();
-                    value.revision += 1;
-                    value.last_full_revision = value.revision;
-                    value.snapshot.connection = Connection::Offline(e.to_string());
-                    drop(value);
-                    wake();
-                }
-            }
-        });
-        Self { tx, shared }
-    }
-    pub fn send(&self, command: Command) -> Result<()> {
-        let epoch = self.shared.lock().unwrap().snapshot.connection_epoch;
-        self.send_for(epoch, command)
-    }
-
-    pub fn send_for(&self, epoch: u64, command: Command) -> Result<()> {
-        self.tx
-            .try_send(Envelope { epoch, command })
-            .map_err(|e| anyhow::anyhow!("Action was not sent: {e}"))
-    }
-
-    pub fn reserve_for(&self, epoch: u64) -> Option<ReservedCommand> {
-        let slot = self.tx.clone().try_reserve_owned().ok()?;
-        Some(ReservedCommand { epoch, slot })
-    }
-
-    pub fn accepting_commands(&self) -> bool {
-        !self.tx.is_closed()
-    }
-
-    pub fn snapshot(&self, last: u64) -> Option<(u64, Snapshot)> {
-        self.next_update(last)
-            .map(|update| (update.revision, update.snapshot))
-    }
-
-    pub fn next_update(&self, last: u64) -> Option<Update> {
-        let value = self.shared.lock().unwrap();
-        (value.revision != last).then(|| Update {
-            revision: value.revision,
-            only_terminal_output: value.last_full_revision <= last,
-            snapshot: value.snapshot.clone(),
-        })
+impl Snapshot {
+    fn clear_views(&mut self) {
+        self.interactive = false;
+        self.terminal_owned_elsewhere = false;
+        self.frame = None;
+        self.terminal_error = None;
+        self.companion = None;
+        self.split_panes.clear();
+        self.review = ReviewPreviews::default();
     }
 }
 
 fn publish(shared: &Mutex<Published>, snapshot: &Snapshot, wake: &Wake, change: Change) {
     let mut value = shared.lock().unwrap();
-    if value.snapshot == *snapshot {
+    // Focus changes immediately revoke the previous visit. A final in-flight
+    // frame must never restore a terminal or overwrite a newer selection.
+    if value.snapshot.connection_epoch != snapshot.connection_epoch || value.snapshot == *snapshot {
         return;
     }
-    value.revision += 1;
-    if matches!(change, Change::Full) {
-        value.last_full_revision = value.revision;
-    }
+    value.changed(change);
     value.snapshot = snapshot.clone();
     drop(value);
     wake();
 }
 
+pub(crate) fn run_local<T>(rt: &tokio::runtime::Runtime, worker: impl Future<Output = T>) -> T {
+    // Dropping the LocalSet cancels pending previews. Their SSH streams
+    // spawn a close message in Drop, so teardown must still be inside Tokio.
+    rt.block_on(async { tokio::task::LocalSet::new().run_until(worker).await })
+}
+
 async fn run(
-    socket: String,
+    source: Source,
     mut rx: mpsc::Receiver<Envelope>,
     shared: Arc<Mutex<Published>>,
     wake: Wake,
-    mut selected: Option<Target>,
+    server: &str,
+    mut focus: tokio::sync::watch::Receiver<bool>,
 ) {
-    let mut connection_epoch = 0u64;
     let first_retry = Duration::from_millis(450);
     let mut retry = first_retry;
-    let mut cached_sessions = None;
+    let mut fast_retry = None;
     loop {
-        connection_epoch = connection_epoch.wrapping_add(1);
-        let mut snapshot = Snapshot {
-            selected,
-            connection_epoch,
-            cached_sessions,
-            ..Snapshot::default()
-        };
-        publish(&shared, &snapshot, &wake, Change::Full);
         let started = tokio::time::Instant::now();
-        let result = connected(&socket, &mut rx, &mut snapshot, &shared, &wake).await;
-        selected = snapshot.selected.clone();
-        cached_sessions = if snapshot.sessions.is_empty() {
-            snapshot.cached_sessions.clone()
-        } else {
-            Some(Arc::clone(&snapshot.sessions))
-        };
+        let result = async {
+            let endpoint = source.connect().await?;
+            let mut readers = Readers::start(&endpoint,wake.clone());
+            loop {
+                let (mut state,active) = {
+                    let value = shared.lock().unwrap();
+                    (value.snapshot.clone(), *focus.borrow_and_update())
+                };
+                // Keep SSH and the catalog alive across visits. Cancel all
+                // pending terminal work and drop its control socket together
+                // so an interrupted request cannot leak into the next visit.
+                tokio::select! {
+                    biased;
+                    changed = focus.changed() => {
+                        if changed.is_err() {return Ok(false);}
+                        readers.preview.select(None);
+                    }
+                    result = connected(&endpoint,&mut rx,&mut state,&shared,&wake,&mut readers,server,active) => return result,
+                }
+            }
+        }.await;
         match result {
-            Ok(false) => return, // UI gone; dropping the connection releases ownership, never closes sessions.
+            Ok(false) => return,
             Ok(true) => retry = first_retry,
             Err(e) => {
-                snapshot.connection = Connection::Offline(format!("{e:#}"));
-                snapshot.interactive = false;
-                snapshot.terminal_owned_elsewhere = false;
-                snapshot.frame = None;
-                snapshot.companion = None;
-                snapshot.split_panes.clear();
-                snapshot.review = ReviewPreviews::default();
+                // Subscribe before publishing Offline, including a resume
+                // between the UI wake and the first poll of the retry timer.
+                let resumed = RESUMED.notified();
                 // No automatic replay of input or mutations after an uncertain result.
                 while rx.try_recv().is_ok() {}
-                publish(&shared, &snapshot, &wake, Change::Full);
+                let established = {
+                    let mut value = shared.lock().unwrap();
+                    let established = matches!(value.snapshot.connection, Connection::Online(_));
+                    if established {
+                        let reason = if e.is::<tokio::time::error::Elapsed>() {
+                            "Rex request timed out"
+                        } else if e.chain().any(|cause| cause.to_string() == "Rex control transport interrupted") {
+                            "Rex control stream interrupted"
+                        } else if e.is::<std::io::Error>() {
+                            "Transport I/O failed"
+                        } else {
+                            "Rex operation failed"
+                        };
+                        let count = value.last_drop.map_or(1, |(_, _, count)| count.saturating_add(1));
+                        value.last_drop = Some((std::time::Instant::now(), reason, count));
+                    }
+                    value.snapshot.connection = Connection::Offline(format!("{e:#}"));
+                    value.snapshot.clear_views();
+                    value.changed(Change::Full);
+                    established
+                };
+                wake();
                 if started.elapsed() >= Duration::from_secs(15) {
                     retry = first_retry;
                 }
-                match wait_to_reconnect(&mut rx, retry, &wake).await {
+                // One prompt retry after an established transport drops. A flapping
+                // server still backs off, even if each handshake briefly succeeds.
+                let immediate = established
+                    && fast_retry.is_none_or(|at: tokio::time::Instant| {
+                        at.elapsed() >= Duration::from_secs(15)
+                    });
+                let delay = if immediate {
+                    fast_retry = Some(tokio::time::Instant::now());
+                    Duration::ZERO
+                } else {
+                    retry
+                };
+                match wait_to_reconnect(&mut rx, delay, &wake, resumed).await {
+                    Some(false) if immediate => retry = first_retry,
                     Some(true) => retry = first_retry,
                     Some(false) => retry = (retry * 2).min(Duration::from_secs(12)),
                     None => return,
                 }
             }
         }
+        {
+            let mut value = shared.lock().unwrap();
+            let old = std::mem::take(&mut value.snapshot);
+            value.snapshot = Snapshot {
+                selected: old.selected,
+                connection_epoch: servers::fresh_epoch(),
+                cached_sessions: if old.sessions.is_empty() {
+                    old.cached_sessions
+                } else {
+                    Some(old.sessions)
+                },
+                ..Snapshot::default()
+            };
+            value.changed(Change::Full);
+        }
+        wake();
     }
+}
+
+static RESUMED: Notify = Notify::const_new();
+
+#[cfg(any(all(target_os = "android", collie_webview), test))]
+pub(crate) fn resume_connections() {
+    RESUMED.notify_waiters();
 }
 
 async fn wait_to_reconnect(
     rx: &mut mpsc::Receiver<Envelope>,
     delay: Duration,
     wake: &Wake,
+    resumed: impl std::future::Future<Output = ()>,
 ) -> Option<bool> {
     let delay = tokio::time::sleep(delay);
-    tokio::pin!(delay);
+    // Only workers currently backing off should retry. Never enqueue a
+    // reconnect command on a healthy server or retain it for a later failure.
+    tokio::pin!(delay, resumed);
     loop {
         tokio::select! {
+            _ = &mut resumed => return Some(true),
             _ = &mut delay => return Some(false),
             command = rx.recv() => match command {
                 Some(Envelope { command: Command::Reconnect, .. }) => return Some(true),
@@ -491,35 +556,40 @@ async fn wait_to_reconnect(
 }
 
 async fn connected(
-    socket: &str,
+    endpoint: &Endpoint,
     rx: &mut mpsc::Receiver<Envelope>,
     state: &mut Snapshot,
     shared: &Mutex<Published>,
     wake: &Wake,
+    readers: &mut Readers,
+    server: &str,
+    active: bool,
 ) -> Result<bool> {
-    let mut backend = Backend::connect(socket).await?;
+    let mut backend = Backend::connect_endpoint(endpoint).await?;
     state.connection = Connection::Online(backend.control.version.clone());
     state.native_window_ops = backend.control.api_revision >= 24;
-    let mut readers = Readers::start(socket, wake.clone());
-    let layout = layout::Worker::start(socket, readers.catalog_refresher(), wake.clone());
+    publish(shared, state, wake, Change::Full);
+    let layout = layout::Worker::start(endpoint, readers.catalog_refresher(), wake.clone());
     // The saved address can be verified by its stream while the independent
     // catalog reader loads all spaces and terminal metadata.
-    if state.selected.is_some() {
+    if active && state.selected.is_some() {
         readers.preview.select(state.selected.clone());
     }
-    let mut agent_preview = PreviewReader::start(socket, wake.clone());
-    let mut tuicr_preview = PreviewReader::start(socket, wake.clone());
-    let mut companion_preview = PreviewReader::start(socket, wake.clone());
+    let mut agent_preview = PreviewReader::start(endpoint, wake.clone());
+    let mut tuicr_preview = PreviewReader::start(endpoint, wake.clone());
+    let mut companion_preview = PreviewReader::start(endpoint, wake.clone());
     let mut companion_target = None;
     let pane_changed = Arc::new(Notify::new());
-    let mut pane_readers = panes::PaneReaders::new(socket, pane_changed.clone());
+    let mut pane_readers = panes::PaneReaders::new(endpoint, pane_changed.clone());
     let mut tuicr_target = None;
     let mut tuicr_controller = None::<Backend>;
     // Its own connection, so sizing the review agent never releases the Command terminal.
     let mut agent_controller = None::<Backend>;
     let mut tried_preview_again = false;
     let mut closed_active = None;
-    let mut shell_commands = JoinSet::new();
+    let mut shell_commands = JoinSet::<(_, Result<Target, String>)>::new();
+    let mut uploads = JoinSet::<()>::new();
+    let mut queued = None;
     loop {
         let mut change = Change::Full;
         tokio::select! {
@@ -529,14 +599,30 @@ async fn connected(
             completed = shell_commands.join_next(), if !shell_commands.is_empty() => {
                 match completed {
                     Some(Ok((reply, result))) => {
-                        finish_shell(&readers, wake, reply, result);
+                        finish_shell(readers, wake, reply, result.map(|t| routing::qualify_target(server,t)));
                     }
                     _ => wake(),
                 }
             }
-            command = rx.recv() => {
-                let Some(Envelope { epoch, command }) = command else { return Ok(false) };
-                if epoch != state.connection_epoch && !matches!(command, Command::Reconnect) {
+            _ = uploads.join_next(), if !uploads.is_empty() => {}
+            command = async {
+                match queued.take() {
+                    Some(command) => Some(command),
+                    None => rx.recv().await,
+                }
+            } => {
+                let Some(mut command) = command else { return Ok(false) };
+                queued = touch_wheel::coalesce(&mut command, rx);
+                let Envelope { epoch, command } = command;
+                let command = match command {
+                    Command::QueuedResize(target, pending) => {
+                        let Some((cols, rows)) = pending.lock().unwrap().take() else { continue };
+                        Command::Resize(target, cols, rows)
+                    }
+                    command => command,
+                };
+                if epoch != state.connection_epoch ||
+                    (!active && !matches!(command, Command::Reconnect) && routing::catalog_owner(&command).is_none()) {
                     if let Command::PrepareReviewQuestion { reply, .. } = command
                         && reply.send(Err("Rex reconnected before sending the question. Try again.")).is_ok()
                     {
@@ -546,6 +632,24 @@ async fn connected(
                 }
                 match command {
                     Command::Reconnect => return Ok(true),
+                    #[cfg(feature = "client")]
+                    Command::UploadFile { target, selection, file, reply }
+                        if state.selected.as_ref() == Some(&target) && state.selection_ack == selection =>
+                    {
+                        let endpoint = endpoint.clone();
+                        let wake = wake.clone();
+                        uploads.spawn_local(async move {
+                            let result = upload::to_terminal(endpoint, target, file)
+                                .await.map_err(|error| format!("{error:#}"));
+                            let _ = reply.send(result);
+                            wake();
+                        });
+                    }
+                    #[cfg(feature = "client")]
+                    Command::UploadFile { reply, .. } => {
+                        let _ = reply.send(Err("The destination terminal changed before upload started.".into()));
+                        wake();
+                    }
                     Command::Select(target, selection_ack) => {
                         backend.release().await?;
                         closed_active = None;
@@ -567,7 +671,7 @@ async fn connected(
                                 readers.refresh_catalog();
                             },
                             Err(error) if target_missing(&error) => {
-                                terminal_disconnected(state, &readers, &mut backend, format!("{error:#}")).await?;
+                                terminal_disconnected(state, readers, &mut backend, format!("{error:#}")).await?;
                             }
                             Err(error) => return Err(error),
                         }
@@ -581,23 +685,23 @@ async fn connected(
                                 readers.refresh_catalog();
                             }
                             Err(error) if target_missing(&error) => {
-                                terminal_disconnected(state, &readers, &mut backend, format!("{error:#}")).await?;
+                                terminal_disconnected(state, readers, &mut backend, format!("{error:#}")).await?;
                             }
                             Err(error) => return Err(error),
                         }
                     },
                     Command::CreateShell { place, directory, epoch, reply } => {
                         if state.connection_epoch != epoch {
-                            finish_shell(&readers, wake, reply,
+                            finish_shell(readers, wake, reply,
                                 Err("The Rex connection changed. Try opening the shell again.".into()));
                         } else {
                             // Shell creation can wait on directory checks and layout replies.
                             // Keep that work off the active terminal's ordered input connection.
-                            let socket = socket.to_owned();
+                            let endpoint = endpoint.clone();
                             let selected = state.selected.clone();
                             shell_commands.spawn(async move {
                                 let result = async {
-                                    let mut client = Backend::connect_for_shell_creation(&socket).await?;
+                                    let mut client = Backend::connect_for_shell_creation(&endpoint).await?;
                                     open_shell(&mut client, place, directory, selected.as_ref()).await
                                 }.await.map_err(|error| format!("{error:#}"));
                                 (reply, result)
@@ -633,12 +737,12 @@ async fn connected(
                         readers.refresh_catalog();
                     },
                     Command::UndoClose(reply) => {
-                        let result = backend.undo_close().await.map_err(|error| format!("{error:#}"));
+                        let result = backend.undo_close().await.map(|t| routing::qualify_target(server,t)).map_err(|error| format!("{error:#}"));
                         if result.is_ok() { readers.refresh_catalog(); }
                         if reply.send(result).is_ok() { wake(); }
                     },
                     Command::TransferWindow { source, window, destination, reply } => {
-                        layout.submit(layout::Job::TransferTab { source, window, destination, reply });
+                        layout.submit(layout::Job::TransferTab { source, window, destination, reply, server:server.to_owned() });
                     },
                     Command::MoveSession { session, neighbor, after, reply } => {
                         layout.submit(layout::Job::ReorderSpace { session, neighbor, after, reply });
@@ -663,12 +767,15 @@ async fn connected(
                     }
                     Command::Input(target, input, epoch, requirement)
                         if state.connection_epoch == epoch && state.selected.as_ref() == Some(&target)
+                            && (!matches!(input, TerminalInput::TouchWheel { .. })
+                                || state.frame.as_ref().is_some_and(|frame| frame.target == target
+                                    && frame.wheel == crate::terminal_screen::WheelBehavior::Mouse))
                             && match requirement {
                                 InputRequirement::Frame => state.frame.as_ref().is_some_and(|frame| frame.target == target),
                                 InputRequirement::Selection(serial) => state.selection_ack == serial && state.terminal_error.is_none(),
                             } => {
                         let result = readers.preview.with_live_frames(
-                            &target, deliver_input(&mut backend, &target, input), |frame| {
+                            &target, deliver_input(&mut backend, &target, input, wake), |frame| {
                                 tried_preview_again = false;
                                 let change = set_command_frame(state, frame);
                                 publish(shared, state, wake, change);
@@ -678,7 +785,7 @@ async fn connected(
                             Ok(true) => readers.preview.scroll_to_bottom(),
                             Ok(false) => {},
                             Err(error) if target_missing(&error) => {
-                                terminal_disconnected(state, &readers, &mut backend, format!("{error:#}")).await?;
+                                terminal_disconnected(state, readers, &mut backend, format!("{error:#}")).await?;
                             }
                             Err(error) => return Err(error),
                         }
@@ -688,7 +795,7 @@ async fn connected(
                             if !target_missing(&error) {
                                 return Err(error);
                             }
-                            terminal_disconnected(state, &readers, &mut backend, format!("{error:#}")).await?;
+                            terminal_disconnected(state, readers, &mut backend, format!("{error:#}")).await?;
                         }
                     },
                     Command::Layout(change, reply) => layout.submit(layout::Job::Revision(change, reply)),
@@ -721,7 +828,7 @@ async fn connected(
                     Command::ReviewAgentInput(visit, input)
                         if state.review.receives_agent_input(&visit) => {
                         let result = agent_preview.with_live_frames(
-                            &visit.target, deliver_input(&mut backend, &visit.target, input), |frame| {
+                            &visit.target, deliver_input(&mut backend, &visit.target, input, wake), |frame| {
                                 state.review.agent = Some(Ok(frame));
                                 publish(shared, state, wake, Change::Full);
                             },
@@ -771,7 +878,7 @@ async fn connected(
                         let result = async {
                             let mut connection = match agent_controller.take() {
                                 Some(connection) => connection,
-                                None => Backend::connect(socket).await?,
+                                None => Backend::connect_endpoint(endpoint).await?,
                             };
                             // Refused while another client holds the size; Review asks again later.
                             connection.request_size(&visit.target, cols, rows).await?;
@@ -811,7 +918,7 @@ async fn connected(
                         let result = async {
                             let mut connection = match tuicr_controller.take() {
                                 Some(connection) => connection,
-                                None => Backend::connect(socket).await?,
+                                None => Backend::connect_endpoint(endpoint).await?,
                             };
                             let owns_size = if take {
                                 connection.take_size(&target, cols, rows).await?;
@@ -835,7 +942,7 @@ async fn connected(
                         if tuicr_target.as_ref() == Some(&target)
                             && let Some(controller) = &mut tuicr_controller => {
                         let result = tuicr_preview.with_live_frames(
-                            &target, deliver_input(controller, &target, input), |frame| {
+                            &target, deliver_input(controller, &target, input, wake), |frame| {
                                 state.review.tuicr = Some(Ok(frame));
                                 publish(shared, state, wake, Change::Full);
                             },
@@ -878,7 +985,16 @@ async fn connected(
             changed=readers.catalog.changed()=> {
                 changed.context("Agent metadata reader stopped")?;
                 let update=readers.catalog.borrow_and_update().clone();
-                if let Some((epoch,result))=update && epoch==readers.catalog_epoch() {
+                if let Some((epoch,scope,result))=update && epoch==readers.catalog_epoch() {
+                    // Alert-only samples lack window layouts and working directories.
+                    // They must never replace workspace data or change terminal selection.
+                    if scope == catalog::Read::Alerts {
+                        #[cfg(all(target_os = "android", collie_webview))]
+                        if let Ok(sessions) = result {
+                            let _ = shared.lock().unwrap().alert_catalog.send(sessions);
+                        }
+                        continue;
+                    }
                     let sessions = match result {
                         Ok(sessions) => sessions,
                         Err(error) => {
@@ -889,6 +1005,8 @@ async fn connected(
                             continue;
                         }
                     };
+                    #[cfg(all(target_os = "android", collie_webview))]
+                    let _ = shared.lock().unwrap().alert_catalog.send(sessions.clone());
                     state.catalog_loaded = true;
                     state.catalog_error = None;
                     let exists = state.selected.as_ref().is_some_and(|target| selection::locate(&sessions, target).is_some());
@@ -901,11 +1019,11 @@ async fn connected(
                         state.terminal_owned_elsewhere = false;
                         state.terminal_error = None;
                         tried_preview_again = false;
-                        readers.preview.select(state.selected.clone());
-                    } else if state.terminal_error.is_some() && !tried_preview_again {
+                        if active {readers.preview.select(state.selected.clone());}
+                    } else if active && state.terminal_error.is_some() && !tried_preview_again {
                         tried_preview_again = true;
                         readers.preview.select(state.selected.clone());
-                    } else if readers.preview.epoch() == 0 {
+                    } else if active && readers.preview.epoch() == 0 {
                         readers.preview.select(state.selected.clone());
                     }
                     if state.sessions.as_ref() != sessions.as_ref() {
@@ -913,7 +1031,7 @@ async fn connected(
                     }
                     state.cached_sessions = None;
                     closed_active = None;
-                    if let Some(target) = &state.selected
+                    if active && let Some(target) = &state.selected
                         && let Some((_, block)) = selection::locate(&state.sessions, target)
                     {
                         state.terminal_owned_elsewhere = block.owner.as_ref()
@@ -924,7 +1042,7 @@ async fn connected(
                     }
                 }
             },
-            changed=readers.preview.frames.changed()=> {
+            changed=readers.preview.frames.changed(), if active => {
                 changed.context("Terminal screen reader stopped")?;
                 let update=readers.preview.frames.borrow_and_update().clone();
                 if let Some((epoch,result))=update && epoch==readers.preview.epoch() {
@@ -933,7 +1051,7 @@ async fn connected(
                             tried_preview_again = false;
                             change = set_command_frame(state, frame);
                         }
-                        Err(error) => terminal_disconnected(state, &readers, &mut backend, error).await?,
+                        Err(error) => terminal_disconnected(state, readers, &mut backend, error).await?,
                         _ => {},
                     }
                 }
@@ -1057,14 +1175,46 @@ async fn deliver_input(
     backend: &mut Backend,
     target: &Target,
     input: TerminalInput,
+    wake: &Wake,
 ) -> Result<bool> {
     match input {
         TerminalInput::Event(event) => backend.event(target, event).await.map(|_| true),
+        TerminalInput::Submit(text, reply) => {
+            let result = async {
+                if !text.is_empty() {
+                    backend
+                        .event(target, json!({"type": "paste", "payload": {"text": text}}))
+                        .await?;
+                }
+                backend
+                    .event(
+                        target,
+                        json!({
+                            "type": "key", "payload": {
+                                "key": "enter", "mods": "", "consumed_mods": "", "text": "\r",
+                                "unshifted_codepoint": 13, "composing": false, "action": "press"
+                            }
+                        }),
+                    )
+                    .await
+            }
+            .await;
+            if reply.send(result.is_ok()).is_ok() {
+                wake();
+            }
+            result.map(|_| true)
+        }
         TerminalInput::Clipboard(reply) => {
             let Ok(Ok(event)) = tokio::time::timeout(Duration::from_secs(1), reply).await else {
                 return Ok(false);
             };
             backend.event(target, event).await.map(|_| true)
+        }
+        TerminalInput::TouchWheel { cell, lines } => {
+            if lines == 0 {
+                return Ok(false);
+            }
+            backend.touch_wheel(target, cell, lines).await.map(|_| true)
         }
         TerminalInput::ScrollKeys {
             lines,
@@ -1118,4 +1268,45 @@ fn review_error(
     review.tuicr_interactive = false;
     review.tuicr_owns_size = false;
     review.tuicr_error = Some(format!("tuicr control stopped. {error:#}"));
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn foreground_wakes_offline_servers_without_saving_retries() {
+    let resume = Notify::new();
+    let wake: Wake = Arc::new(|| {});
+    let (tx, mut rx) = mpsc::channel(1);
+    let (_second, mut other) = mpsc::channel(1);
+    let delay = Duration::from_secs(12);
+    let first = wait_to_reconnect(&mut rx, delay, &wake, resume.notified());
+    let second = wait_to_reconnect(&mut other, delay, &wake, resume.notified());
+    tokio::pin!(first, second);
+    let soon = Duration::from_millis(80);
+    assert!(
+        tokio::time::timeout(soon, async {
+            tokio::select! { _ = &mut first => (), _ = &mut second => () }
+        })
+        .await
+        .is_err()
+    );
+    resume.notify_waiters();
+    let result = tokio::time::timeout(soon, async { tokio::join!(first, second) }).await;
+    assert_eq!(
+        result.expect("still waiting for background backoff"),
+        (Some(true), Some(true))
+    );
+
+    let (manual, mut next) = mpsc::channel(1);
+    let retry = wait_to_reconnect(&mut next, delay, &wake, resume.notified());
+    tokio::pin!(retry);
+    assert!(tokio::time::timeout(soon, &mut retry).await.is_err());
+    manual
+        .send(Envelope {
+            epoch: 1,
+            command: Command::Reconnect,
+        })
+        .await
+        .unwrap();
+    assert_eq!(retry.await, Some(true));
+    drop(tx);
 }

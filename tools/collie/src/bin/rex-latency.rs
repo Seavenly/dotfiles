@@ -2,12 +2,19 @@
 //! A disposable cat terminal avoids agents, shell startup, and command execution.
 use anyhow::{Context, Result, ensure};
 use collie::{
-    backend::{Backend, Target},
+    backend::{
+        Backend, Target,
+        catalog::{Read, Reader},
+    },
     worker::{Command, Connection, InputRequirement, Snapshot, Worker},
 };
 use serde_json::json;
 use std::{
     path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -16,6 +23,7 @@ use tokio::{
 };
 
 struct Proxy {
+    bytes: Arc<AtomicUsize>,
     path: PathBuf,
     task: tokio::task::JoinHandle<()>,
 }
@@ -29,6 +37,7 @@ async fn forward(
     mut read: impl AsyncRead + Unpin,
     mut write: impl AsyncWrite + Unpin,
     delay: Duration,
+    counter: &AtomicUsize,
 ) -> Result<()> {
     let mut bytes = vec![0; 131072];
     loop {
@@ -36,6 +45,7 @@ async fn forward(
         if n == 0 {
             return Ok(());
         }
+        counter.fetch_add(n, Ordering::Relaxed);
         tokio::time::sleep(delay).await;
         write.write_all(&bytes[..n]).await?;
     }
@@ -43,6 +53,8 @@ async fn forward(
 fn proxy(server: String, millis: u64) -> Result<Proxy> {
     let path = std::env::temp_dir().join(format!("collie-latency-{}.sock", std::process::id()));
     let listener = UnixListener::bind(&path)?;
+    let bytes = Arc::new(AtomicUsize::new(0));
+    let count = bytes.clone();
     let task = tokio::spawn(async move {
         let mut connections = tokio::task::JoinSet::new();
         loop {
@@ -50,12 +62,13 @@ fn proxy(server: String, millis: u64) -> Result<Proxy> {
                 accepted = listener.accept() => {
                     let Ok((client, _)) = accepted else { break };
                     let server = server.clone();
+                    let count = count.clone();
                     connections.spawn(async move {
                         if let Ok(server) = UnixStream::connect(server).await {
                             let (cr, cw) = client.into_split();
                             let (sr, sw) = server.into_split();
                             let delay = Duration::from_millis(millis);
-                            let _ = tokio::try_join!(forward(cr, sw, delay), forward(sr, cw, delay));
+                            let _ = tokio::try_join!(forward(cr, sw, delay, &count), forward(sr, cw, delay, &count));
                         }
                     });
                 }
@@ -63,7 +76,7 @@ fn proxy(server: String, millis: u64) -> Result<Proxy> {
             }
         }
     });
-    Ok(Proxy { path, task })
+    Ok(Proxy { path, task, bytes })
 }
 async fn wait(worker: &Worker, check: impl Fn(&Snapshot) -> bool) -> Result<Snapshot> {
     wait_until(worker, false, check).await
@@ -175,6 +188,67 @@ async fn main() -> Result<()> {
 }
 
 async fn measure_catalog(socket: &str, count: usize, delay: u64, limit: Option<f64>) -> Result<()> {
+    // Warm the same backend before counting one steady-state read. Isolate
+    // this socket from the interactive worker and its live terminal stream.
+    {
+        let probe = proxy(socket.into(), 0)?;
+        let mut reader = Backend::connect(&probe.path.to_string_lossy()).await?;
+        reader.catalog().await?;
+        probe.bytes.store(0, Ordering::Relaxed);
+        let full = reader.catalog().await?;
+        ensure!(full.len() == count, "Incomplete catalog");
+        let normal = probe.bytes.swap(0, Ordering::Relaxed);
+        let mut reader = Reader::new(reader);
+        let alerts = reader.read(Read::Alerts).await?;
+        let reduced = probe.bytes.swap(0, Ordering::Relaxed);
+        let quiet_alerts = reader.read(Read::Alerts).await?;
+        let alert_check = probe.bytes.swap(0, Ordering::Relaxed);
+        ensure!(
+            Arc::ptr_eq(&alerts, &quiet_alerts),
+            "Unchanged alert list was reloaded"
+        );
+        let workspace = reader.read(Read::Poll).await?;
+        ensure!(
+            workspace.as_ref() == full,
+            "A partial alert snapshot reached the workspace"
+        );
+        probe.bytes.store(0, Ordering::Relaxed);
+        let quiet = reader.read(Read::Poll).await?;
+        let idle = probe.bytes.swap(0, Ordering::Relaxed);
+        ensure!(
+            Arc::ptr_eq(&workspace, &quiet),
+            "Unchanged workspace was reloaded"
+        );
+        ensure!(
+            idle < normal && alert_check < reduced,
+            "Idle checks did not reduce traffic"
+        );
+        let explicit = reader.read(Read::Workspace).await?;
+        ensure!(
+            !Arc::ptr_eq(&quiet, &explicit),
+            "An explicit refresh reused a stale snapshot"
+        );
+        let names = |sessions: &[collie::backend::Session]| {
+            sessions
+                .iter()
+                .flat_map(|session| &session.blocks)
+                .map(|b| {
+                    (
+                        b.block_id.clone(),
+                        (b.display_name().to_owned(), b.statuses.clone()),
+                    )
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        ensure!(
+            names(&full) == names(&alerts),
+            "Missing completion metadata"
+        );
+        ensure!(reduced < normal, "Alert catalog did not reduce traffic");
+        println!(
+            "catalog-refresh: full={normal} idle={idle} alert-only={reduced} idle-alert={alert_check} bytes both directions before SSH"
+        );
+    }
     let link = proxy(socket.into(), delay)?;
     let start = Instant::now();
     let worker = Worker::start(link.path.to_string_lossy().into_owned(), || {});

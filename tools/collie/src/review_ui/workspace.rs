@@ -7,21 +7,33 @@ use crate::{
     ui::{color, divider},
 };
 
-pub(super) fn view(s: &State, key: Option<&str>, local: bool, linked: bool) -> El {
+pub(super) fn view(
+    s: &State,
+    key: Option<&str>,
+    local: bool,
+    linked: bool,
+    touch_controls: bool,
+    header: diff::Header,
+) -> El {
     let r = &s.review;
     let body = col().grow(1.0).min_h(0.0).min_w(0.0);
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.html.in_review() {
         return patch_panes(
             s,
             body,
-            crate::local_html::view(s).key("review-report-pane"),
+            crate::local_html::view(s, touch_controls).key("review-report-pane"),
             linked,
         );
     }
     match &r.detail {
         Detail::Overview => body.child(overview_panes(s, key, local, linked)),
-        Detail::Diff(diff) => patch_panes(s, body, diff::view(s, diff), linked),
+        Detail::Diff(diff) => patch_panes(
+            s,
+            body,
+            diff::view(s, diff, touch_controls, header),
+            linked,
+        ),
         Detail::Tuicr(target) => {
             let review = tuicr::pane(s, target);
             if linked {
@@ -39,7 +51,7 @@ pub(super) fn view(s: &State, key: Option<&str>, local: bool, linked: bool) -> E
                                 .child(review.w_full()),
                         )
                         .child(sizing::tuicr_handle())
-                        .child(agent::view(s)),
+                        .child(agent::view(s, None)),
                 )
             } else {
                 body.child(horizontal().child(review))
@@ -78,14 +90,14 @@ fn patch_panes(s: &State, body: El, patch: El, linked: bool) -> El {
                 .w(sizing::agent_width(s))
                 .h_full()
                 .min_h(0.0)
-                .child(agent::view(s).w_full().h(0.0))
+                .child(agent::view(s, None).w_full().h(0.0))
         } else {
             row()
                 .w_full()
                 .h(sizing::companion_height(s))
                 .min_h(0.0)
                 .shrink()
-                .child(agent::view(s))
+                .child(agent::view(s, None))
         };
         if let Some(view) = questions::view(s) {
             companion = if beside {
@@ -115,15 +127,15 @@ fn horizontal() -> El {
 fn overview_panes(s: &State, key: Option<&str>, local: bool, linked: bool) -> El {
     let r = &s.review;
     if local {
-        return empty(if r.pending {
-            "Reading the local patch…"
+        return if r.pending {
+            crate::ui::controls::Feedback::Loading.panel("Reading the local patch…")
         } else {
-            "Refresh to read local changes."
-        });
+            empty("Refresh to read local changes.")
+        };
     }
     let Some(key) = key else {
         return if r.show_agent {
-            horizontal().child(agent::view(s))
+            horizontal().child(agent::view(s, None))
         } else {
             empty("Open this saved review in tuicr.")
         };
@@ -140,7 +152,7 @@ fn overview_panes(s: &State, key: Option<&str>, local: bool, linked: bool) -> El
     if !linked {
         return horizontal().child(context());
     }
-    let primary = horizontal().child(agent::view(s));
+    let primary = horizontal().child(agent::view(s, None));
     if r.show_pr_context {
         primary.child(vertical_rule()).child(context().grow(0.65))
     } else {

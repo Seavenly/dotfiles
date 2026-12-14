@@ -85,7 +85,7 @@ pub(super) fn selection_report_href(
 
 fn patch_source(r: &ReviewState) -> Option<String> {
     match r.selection.as_ref()? {
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         Selection::Report(_) => None,
         Selection::Pull(key) | Selection::Saved { key, .. } => pull_url(key),
         Selection::Worktree(_) => {

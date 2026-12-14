@@ -8,7 +8,7 @@ use crate::{
     State,
     command_ui::match_words,
     theme,
-    ui::{browse_tabs, chrome_button, color, divider, font, form_field, label},
+    ui::{browse_tabs, chrome_button, color, divider, font, form_field, form_overlay, label},
 };
 
 const INPUT: &str = "diff-file-query";
@@ -110,8 +110,7 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) -> bool {
     if s.review.file_picker.is_some() {
         close(s, tx);
     } else {
-        #[cfg(target_os = "macos")]
-        s.show_review_diff(tx);
+        let revealed = super::patch_toolbar::reveal_patch(s, tx);
         let scope = if s.review.scoped_report_files().is_some_and(|group| {
             s.review.is_local_diff() || !group.indices.is_empty() || group.paths.len() > 1
         }) {
@@ -119,16 +118,18 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) -> bool {
         } else {
             Scope::Files
         };
-        show(s, tx, scope);
+        show(s, tx, scope, revealed);
     }
     true
 }
 
-fn show(s: &mut State, tx: &mut Tx, scope: Scope) {
+fn show(s: &mut State, tx: &mut Tx, scope: Scope, return_to_patch: bool) {
     let review = &mut s.review;
     let current = scope.current(review);
     let return_focus = if let Some(picker) = review.file_picker.take() {
         picker.return_focus
+    } else if return_to_patch {
+        None
     } else {
         tx.focused().map(|key| {
             let key = if key == "diff-file-picker" {
@@ -149,12 +150,18 @@ fn show(s: &mut State, tx: &mut Tx, scope: Scope) {
     if scope.only_missing(review).is_some() {
         tx.focus(CLOSE, tx.by_keys());
     } else {
-        tx.focus(INPUT, false);
+        // A touch can browse files first. Keep the keyboard when changing scope during a search.
+        let focus = if tx.touch_tap() && tx.focused() != Some(INPUT) {
+            CLOSE
+        } else {
+            INPUT
+        };
+        tx.focus(focus, false);
         tx.scroll_into_view_in(RESULTS, key(scope, current));
     }
 }
 
-fn scope_tab(scope: Scope, active: Scope) -> El {
+fn scope_tab(scope: Scope, active: Scope, button_height: f32) -> El {
     let name = match scope {
         Scope::Files => "Files",
         Scope::Report => "Linked",
@@ -166,9 +173,12 @@ fn scope_tab(scope: Scope, active: Scope) -> El {
             .as_ref()
             .is_some_and(|picker| picker.scope != scope)
         {
-            show(s, tx, scope);
+            show(s, tx, scope, false);
         }
     })
+    .h(button_height)
+    .min_w(button_height)
+    .preserve_focus_on_press(true)
     .role("tab")
     .focus_selected(scope == active)
     .press_on_return()
@@ -414,7 +424,7 @@ fn input(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn file_result(s: &State, file: usize, choice: Choice, active: bool) -> El {
+fn file_result(s: &State, file: usize, choice: Choice, active: bool, height: f32) -> El {
     let Detail::Diff(diff) = &s.review.detail else {
         return el();
     };
@@ -428,7 +438,7 @@ fn file_result(s: &State, file: usize, choice: Choice, active: bool) -> El {
         .filter(|&old| old != patch.path)
         .map(|old| format!("{} → {path}", escaped_path(old)));
     let full_path = full_path.as_deref().unwrap_or(path.as_ref());
-    option_row(full_path, active, choice, file)
+    option_row(full_path, active, choice, file, height)
         .child(
             label(patch.status.letter())
                 .font(font(11.0, 600.0).mono())
@@ -440,32 +450,23 @@ fn file_result(s: &State, file: usize, choice: Choice, active: bool) -> El {
                 .min_w(0.0)
                 .truncate_head()
                 .help_when_truncated(full_path)
-                .font(font(12.0, 500.0))
+                .font(crate::ui::type_scale::control())
                 .color(color(theme::TEXT)),
         )
         .children(super::diff::line_counts(patch))
 }
 
-fn option_row(title: &str, active: bool, choice: Choice, position: usize) -> El {
-    row()
+fn option_row(title: &str, active: bool, choice: Choice, position: usize, height: f32) -> El {
+    crate::ui::controls::list_item(row(), active, theme::CHROME)
         .role("option")
-        .focusable(true)
         .focus_selected(active)
-        .focus_ring(1.0, 0.0, color(theme::LINK))
         .press_on_return()
         .label(title)
         .w_full()
-        .h(32.0)
+        .h(height)
         .px(8.0)
         .gap(8.0)
         .items_center()
-        .radius(4.0)
-        .fill(if active {
-            color(theme::SELECTED)
-        } else {
-            Color::TRANSPARENT
-        })
-        .hover(color(theme::option_hover(active)))
         .child(el().w(2.0).h(17.0).radius(1.0).fill(if active {
             color(theme::ACCENT)
         } else {
@@ -476,9 +477,9 @@ fn option_row(title: &str, active: bool, choice: Choice, position: usize) -> El 
         }))
 }
 
-fn result(s: &State, selection: usize, choice: Choice, active: bool) -> El {
+fn result(s: &State, selection: usize, choice: Choice, active: bool, height: f32) -> El {
     if choice.scope != Scope::Hunks {
-        return file_result(s, selection, choice, active);
+        return file_result(s, selection, choice, active, height);
     }
     let Some(line) = s.review.file().and_then(|file| file.lines.get(selection)) else {
         return el();
@@ -490,11 +491,11 @@ fn result(s: &State, selection: usize, choice: Choice, active: bool) -> El {
         .unwrap_or((header, ""));
     let range = range.trim();
     let context = context.trim();
-    option_row(header, active, choice, selection)
+    option_row(header, active, choice, selection, height)
         .child(label(range).color(color(theme::PROSE)).truncate())
         .children((!context.is_empty()).then(|| {
             text(context)
-                .font(font(12.0, 500.0).mono())
+                .font(crate::ui::type_scale::control().mono())
                 .color(color(theme::TEXT))
                 .grow(1.0)
                 .min_w(0.0)
@@ -503,7 +504,11 @@ fn result(s: &State, selection: usize, choice: Choice, active: bool) -> El {
         }))
 }
 
-pub(crate) fn view(s: &State) -> Option<El> {
+pub(crate) fn view(
+    s: &State,
+    bounds @ [_, _, width, viewport_height]: [f32; 4],
+    touch: bool,
+) -> Option<El> {
     let ReviewState {
         file_picker: Some(picker),
         detail: Detail::Diff(diff),
@@ -557,6 +562,11 @@ pub(crate) fn view(s: &State) -> Option<El> {
     } else {
         title
     };
+    let short = s.compact_layout && viewport_height <= 200.0;
+    let button_height: f32 = crate::ui::controls::target_size(touch || width < 520.0, 28.0);
+    let result_height = crate::ui::controls::target_size(touch, 32.0);
+    let scopes = picker_scopes(s, scope, button_height);
+    let title_in_header = missing_files.is_some() || scopes.is_none() || !s.compact_layout;
     let results = if let Some(paths) = missing_files {
         col()
             .w_full()
@@ -578,20 +588,23 @@ pub(crate) fn view(s: &State) -> Option<El> {
         col()
             .w_full()
             .px(8.0)
-            .py(4.0)
+            .py(if short { 2.0 } else { 4.0 })
             .gap(3.0)
             .growth(GrowthSpec::default())
             .virtual_rows(
                 count,
-                32.0,
+                result_height,
                 move |_: &State, index| key(scope, keys[index]).into(),
-                move |s: &State, index| result(s, options[index], choice, index == active),
+                move |s: &State, index| {
+                    result(s, options[index], choice, index == active, result_height)
+                },
             )
             .virtual_rows_version((
                 choice.revision,
                 choice.file,
                 scope,
                 picker.query.text.clone(),
+                touch,
             ))
     };
     let search = missing_files.is_none().then(|| {
@@ -603,6 +616,7 @@ pub(crate) fn view(s: &State) -> Option<El> {
             .placeholder(prompt, color(theme::MUTED))
             .w_full()
             .min_w(0.0)
+            .h(crate::ui::controls::target_size(touch, 34.0))
             .on_edit(|s: &mut State| {
                 &mut s
                     .review
@@ -629,47 +643,51 @@ pub(crate) fn view(s: &State) -> Option<El> {
         }
     });
     let height = missing_files.map_or_else(
-        || 126.0 + 35.0 * count.clamp(1, 8) as f32,
+        || 126.0 + (result_height + 3.0) * count.clamp(1, 8) as f32,
         |paths| 92.0 + 20.0 * paths.len().min(8) as f32,
     );
     Some(
-        el().key("diff-file-picker-layer")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.55))
-            .py(10.0)
-            .center()
+        form_overlay("diff-file-picker-layer", bounds)
+            .py(if short { 4.0 } else { 10.0 })
             .child(
-                col()
-                    .key("diff-file-picker-dialog")
+                crate::ui::controls::dialog("diff-file-picker-dialog", title, theme::CHROME)
                     .w_frac(0.93)
                     .max_w(540.0)
                     .h_full()
                     .max_h(height)
-                    .min_h(0.0)
-                    .radius(8.0)
-                    .role("dialog")
-                    .label(title)
                     .modal_tx(true, close)
-                    .fill(color(theme::CHROME))
-                    .border(1.0, color(theme::BORDER))
                     .child(
                         row()
-                            .h(42.0)
+                            .h(42.0_f32.max(button_height))
                             .px(12.0)
                             .gap(8.0)
                             .items_center()
-                            .child(
+                            .children(title_in_header.then(|| {
                                 text(title)
-                                    .font(font(15.0, 650.0))
+                                    .key("diff-file-picker-heading")
+                                    .font(crate::ui::type_scale::heading())
                                     .color(color(theme::TEXT))
                                     .min_w(0.0)
                                     .truncate()
-                                    .grow(1.0),
-                            )
-                            .children(picker_scopes(s, scope))
-                            .child(chrome_button(CLOSE, "Close", false, close).press_on_return()),
+                                    .grow(1.0)
+                            }))
+                            .children(scopes)
+                            .children((!title_in_header).then(|| {
+                                el().key("diff-file-picker-scope-gap").grow(1.0)
+                            }))
+                            .child(
+                                chrome_button(CLOSE, "Close", false, close)
+                                    .h(button_height)
+                                    .min_w(44.0),
+                            ),
                     )
-                    .children(search.map(|search| col().w_full().px(10.0).pb(8.0).child(search)))
+                    .children(search.map(|search| {
+                        col()
+                            .w_full()
+                            .px(10.0)
+                            .pb(if short { 2.0 } else { 8.0 })
+                            .child(search)
+                    }))
                     .child(divider())
                     .child(
                         col()
@@ -727,8 +745,7 @@ pub(crate) fn view(s: &State) -> Option<El> {
                                     }),
                             )
                             .children(
-                                missing_files
-                                    .is_none()
+                                (missing_files.is_none() && (!touch || width >= 300.0))
                                     .then(|| label("↑ ↓ Select   ↵ Open").truncate()),
                             ),
                     ),
@@ -736,7 +753,7 @@ pub(crate) fn view(s: &State) -> Option<El> {
     )
 }
 
-fn picker_scopes(s: &State, scope: Scope) -> Option<El> {
+fn picker_scopes(s: &State, scope: Scope, button_height: f32) -> Option<El> {
     let show_hunks =
         scope == Scope::Hunks || s.review.file().is_some_and(|file| !file.hunks.is_empty());
     let show_report = s.review.report_files.is_some();
@@ -752,12 +769,17 @@ fn picker_scopes(s: &State, scope: Scope) -> Option<El> {
     (scopes.len() > 1).then(|| {
         let keys: Vec<_> = scopes.iter().copied().map(Scope::tab_key).collect();
         row()
+            .key("diff-file-picker-scopes")
             .role("tablist")
             .label("Change scope")
             .focus_group()
             .on_key(move |_: &mut State, event, tx| browse_tabs(&keys, event, tx, None))
             .gap(4.0)
-            .children(scopes.into_iter().map(|item| scope_tab(item, scope)))
+            .children(
+                scopes
+                    .into_iter()
+                    .map(|item| scope_tab(item, scope, button_height)),
+            )
     })
 }
 

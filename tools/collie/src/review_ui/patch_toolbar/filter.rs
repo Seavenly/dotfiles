@@ -11,12 +11,12 @@ use crate::{
 const INPUT: &str = "patch-options-query";
 const RESULTS: &str = "patch-options-matches";
 
-pub(super) fn trigger() -> El {
+pub(super) fn trigger(row_height: f32) -> El {
     chrome_button("patch-options-filter", "", false, open)
         .label("Filter patch actions")
         .shortcut_hint("/")
         .press_on_return()
-        .h(24.0)
+        .h(row_height)
         .px(5.0)
         .gap(4.0)
         .child(search_icon())
@@ -134,9 +134,10 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(super) fn view(filter: &Filter, menu: &super::Menu, height: f32) -> El {
+pub(super) fn view(filter: &Filter, menu: &super::Menu, height: f32, row_height: f32) -> El {
     let matches = matches(menu, &filter.query.text);
     let active = matches.get(filter.selected.min(matches.len().saturating_sub(1)));
+    let input_height = row_height.max(32.0);
     let mut input = text_input(&filter.query, font(13.0, 500.0))
         .key(INPUT)
         .label("Filter patch actions")
@@ -148,7 +149,7 @@ pub(super) fn view(filter: &Filter, menu: &super::Menu, height: f32) -> El {
         .fill(color(theme::FIELD))
         .radius(4.0)
         .w_full()
-        .h(32.0)
+        .h(input_height)
         .px(7.0)
         .on_edit(|s: &mut State| {
             &mut s
@@ -173,7 +174,9 @@ pub(super) fn view(filter: &Filter, menu: &super::Menu, height: f32) -> El {
         .role("listbox")
         .label("Matching patch actions")
         .w_full()
-        .max_h((height - 50.0).max(80.0))
+        .max_h((height - input_height - 18.0).max(0.0))
+        .min_h(0.0)
+        .shrink()
         .scroll(ScrollSpec {
             stick_bottom: false,
         });
@@ -184,7 +187,7 @@ pub(super) fn view(filter: &Filter, menu: &super::Menu, height: f32) -> El {
             let selected = active.is_some_and(|active| candidate.item.key == active.item.key);
             candidate
                 .item
-                .row(&result_key(candidate.item), &candidate.title)
+                .row(&result_key(candidate.item), &candidate.title, row_height)
                 .role("option")
                 .focusable(false)
                 .preserve_focus_on_press(true)
@@ -197,5 +200,11 @@ pub(super) fn view(filter: &Filter, menu: &super::Menu, height: f32) -> El {
                 .hover(color(theme::option_hover(selected)))
         }));
     }
-    col().w_full().gap(6.0).child(input).child(results)
+    col()
+        .w_full()
+        .min_h(0.0)
+        .shrink()
+        .gap(6.0)
+        .child(input)
+        .child(results)
 }

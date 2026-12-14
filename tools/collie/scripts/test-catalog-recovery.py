@@ -15,6 +15,10 @@ import threading
 import time
 
 
+COMPOSER_FIRST = "PHONE_SEND_FIRST"
+COMPOSER_UNCONFIRMED = "PHONE_SEND_UNCONFIRMED\n\n  Keep this indented line."
+
+
 def forward_output(upstream, client, allow):
     with contextlib.suppress(OSError):
         if allow is None:
@@ -74,6 +78,8 @@ class CatalogRelay(socketserver.StreamRequestHandler):
             except FileNotFoundError:
                 mode = ""
             if method == "server.version":
+                if mode == "reconnect-offline" and not version_seen:
+                    return None
                 if version_seen and mode == "probe-input" and (root / "catalog-interrupted").exists():
                     delayed_replies[value["id"]] = "health"
                 version_seen = True
@@ -130,6 +136,21 @@ class CatalogRelay(socketserver.StreamRequestHandler):
                 event = value.get("payload", {}).get("event", {})
                 if event.get("payload", {}).get("text") == "VISIBLE_BEFORE_INPUT_ACK":
                     delayed_replies[value["id"]] = "echo"
+            if method == "block.event" and mode == "composer-ack":
+                event = value.get("payload", {}).get("event", {})
+                payload = event.get("payload", {})
+                text = payload.get("text")
+                if event.get("type") == "paste" and text in (
+                    COMPOSER_FIRST, COMPOSER_UNCONFIRMED
+                ):
+                    with (root / "composer-requests").open("a") as requests:
+                        requests.write(json.dumps(text) + "\n")
+                    delayed_replies[value["id"]] = (
+                        "composer-sent" if text == COMPOSER_FIRST else "composer-dropped"
+                    )
+                if event.get("type") == "key" and payload.get("key") == "enter":
+                    with (root / "composer-requests").open("a") as requests:
+                        requests.write(json.dumps("enter") + "\n")
             return True
 
         def allow_response(value):
@@ -141,6 +162,9 @@ class CatalogRelay(socketserver.StreamRequestHandler):
                 operation = delayed_replies.pop(value["id"])
                 assert not value.get("error"), f"Rex {operation} operation failed: {value}"
                 if operation == "drop-created-shell":
+                    return None
+                if operation == "composer-dropped":
+                    (root / "composer-reply-dropped").touch()
                     return None
                 (root / f"{operation}-reply-held").touch()
                 deadline = time.monotonic() + 5
@@ -212,7 +236,7 @@ def prove(binary, proof, root, mode):
             opened = rpc("session.create", payload)
             backup = (rpc("session.create", {"label": "Other live fixture space",
                                            "initial_windows": [{"layout": terminal}]})
-                      if mode in ("reconnect-catalog", "reconnect-empty", "space-order-input",
+                      if mode in ("reconnect-catalog", "reconnect-empty", "space-order-input", "composer-ack",
                                   "transfer-input") else None)
             selections = [opened] + [
                 rpc("session.create", dict(payload, label=f"Selection fixture {index}"))
@@ -288,7 +312,30 @@ def prove(binary, proof, root, mode):
                             else:
                                 env["COLLIE_CATALOG_RELOCATION_ORIGIN"] = json.dumps(target)
                         app += ["--profile", "catalog-startup"]
-                    if mode == "live-relocated":
+                    if mode == "composer-ack":
+                        env["XDG_CONFIG_HOME"] = str(root / "app-config")
+                        settings = Path(env["XDG_CONFIG_HOME"]) / "collie"
+                        if sys.platform == "darwin":
+                            env["HOME"] = str(root / "app-home")
+                            settings = Path(env["HOME"]) / "Library/Application Support/Collie"
+                        app += ["--profile", "phone-composer"]
+                        subprocess.run(app, env=env, timeout=30, check=True)
+                        saved = json.loads((settings / "profiles/phone-composer/command.json").read_text())
+                        scope = "phone-composer-fixture"
+                        drafts = saved.get("terminal_drafts", {}).get(scope, [])
+                        assert len(drafts) == 1 and drafts[0]["text"] == COMPOSER_UNCONFIRMED, drafts
+                        assert drafts[0].get("send_unconfirmed"), drafts
+                        assert saved.get("connections", {}).get(scope, {}).get("last_target") == drafts[0]["target"]
+                        subprocess.run(app, env=dict(env, COLLIE_CATALOG_PROOF="composer-reopen"),
+                                       timeout=20, check=True)
+                        sent = [
+                            json.loads(line)
+                            for line in (root / "composer-requests").read_text().splitlines()
+                        ]
+                        assert sent == [
+                            COMPOSER_FIRST, "enter", COMPOSER_UNCONFIRMED
+                        ], "Collie changed the paste, repeated it, or sent Enter without acknowledgment"
+                    elif mode == "live-relocated":
                         with subprocess.Popen(app, env=env) as process:
                             try:
                                 deadline = time.monotonic() + 15
@@ -340,6 +387,6 @@ if __name__ == "__main__":
                     "startup-target", "startup-relocated", "live-relocated", "reconnect-catalog", "reconnect-empty",
                     "resize-retry", "probe-input", "new-space-input", "new-window-input", "select-retry",
                     "divider-input", "echo-before-ack", "tab-order-input", "space-order-input", "transfer-input",
-                    "mixed-layout-input")
+                    "mixed-layout-input", "composer-ack")
     with tempfile.TemporaryDirectory(prefix="collie-catalog-recovery-") as directory:
         prove(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(directory), mode)

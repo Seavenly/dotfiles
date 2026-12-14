@@ -257,6 +257,14 @@ elif (len(sys.argv) == 4 and sys.argv[1] == "pr" and sys.argv[3] == "--no-update
         print("\\x1b[?25h\\x1b[5 q", end="", flush=True)
     if number == "1":
         print("\\x1b]8;;https://example.test/collie-review\\x07Review fixture link\\x1b]8;;\\x07", flush=True)
+    if (root / "tuicr-touch-input").exists():
+        import tty
+        tty.setraw(sys.stdin.fileno())
+        print("TUICR_TOUCH_READY\\r", flush=True)
+        with (root / f"tuicr-touch-bytes-{number}").open("wb", buffering=0) as received:
+            while data := os.read(sys.stdin.fileno(), 1024):
+                received.write(data)
+        sys.exit(0)
     if os.environ.get("COLLIE_TEST_REVIEW_ROUTE_PRESSURE") == "resize-tuicr":
         import tty
         tty.setraw(sys.stdin.fileno())
@@ -1028,7 +1036,10 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                       f"echo {provider.upper()}_REVIEW_AGENT; stty -echo; exec /bin/cat")
         if route_pressure:
             script = f"echo {provider.upper()}_REVIEW_AGENT; stty raw -echo; exec /bin/cat"
-        if os.environ.get("COLLIE_TEST_REPORT_REVIEW_LINKS") or os.environ.get("COLLIE_TEST_REVIEW_QUESTION_OWNER"):
+        if any(os.environ.get(mode) for mode in (
+            "COLLIE_TEST_REPORT_REVIEW_LINKS", "COLLIE_TEST_REVIEW_QUESTION_OWNER",
+            "COLLIE_TEST_REVIEW_COMPACT",
+        )):
             script = f"echo {provider.upper()}_REVIEW_AGENT; stty -echo; exec /bin/cat"
         if scrollbar or review_cursor:
             history = f'printf "{provider} history %03d\\n" "$i";'
@@ -1118,6 +1129,47 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                      COLLIE_REVIEW_PROOF=f"{question},{wide_question}")
     if os.environ.get("COLLIE_TEST_LARGE_QUEUE") == "only":
         verify_large_queue(root, settings, binary, artifacts, proof_env)
+        return
+    if os.environ.get("COLLIE_TEST_REVIEW_PATCH_SCROLL"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
+        subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="patch-scroll"))
+        return
+    if os.environ.get("COLLIE_TEST_PHONE_WORKSPACE_RESUME"):
+        proof_env.pop("COLLIE_REVIEW_PROOF")
+        if sys.platform == "darwin":
+            settings = Path(env["HOME"]) / "Library" / "Application Support" / "Collie"
+        settings.mkdir(parents=True, exist_ok=True)
+        prefs = settings / "command.json"
+        claude, codex = first["claude"], first["codex"]
+        prefs.write_text(json.dumps({"last_epic": "legacy-epic", "last_target": claude, "pinned_terminal": codex}))
+        for phase in ("save", "reopen"):
+            subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=40,
+                           env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF=f"workspace-resume:{phase}",
+                                    COLLIE_PHONE_REX_TARGETS=json.dumps([claude, codex])))
+            if phase == "save":
+                saved = json.loads(prefs.read_text())
+                today = saved["connections"]["today-fixture"]
+                assert today["workspace"] == {
+                    "kind": "today", "day": "2026-01-28", "terminal": True, "pane": "triage",
+                }, today
+                assert today["last_epic"] == "legacy-epic" and today["last_target"] == claude, today
+                review = saved["connections"]["review-fixture"]
+                assert review["last_target"] == codex and review["pinned_terminal"] == claude, review
+                assert today["pinned_terminal"] == codex, today
+                saved["connections"]["upgrade-fixture"] = {"last_epic": "upgrade-epic"}
+                saved["connections"]["legacy-today-fixture"] = {
+                    "workspace": {"kind": "today", "day": None, "terminal": False},
+                }
+                saved["last_target"] = codex
+                saved["pinned_terminal"] = codex
+                prefs.write_text(json.dumps(saved))
+        return
+    if os.environ.get("COLLIE_TEST_REVIEW_TUICR_TOUCH"):
+        (root / "tuicr-touch-input").touch()
+        proof_env.pop("COLLIE_REVIEW_PROOF")
+        subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
+                       env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="tuicr-touch"))
         return
     if os.environ.get("COLLIE_TEST_REVIEW_SEARCH_COVERAGE"):
         (root / "limit-direct-search").touch()
@@ -1602,10 +1654,22 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                        env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF=f"agent-auto:{question}"),
                        check=True, timeout=35)
         return
-    if os.environ.get("COLLIE_TEST_REVIEW_AGENT_SWITCH") or os.environ.get("COLLIE_TEST_REVIEW_COMPACT_AGENT_BAR"):
+    if any(os.environ.get(mode) for mode in (
+        "COLLIE_TEST_REVIEW_AGENT_SWITCH", "COLLIE_TEST_REVIEW_COMPACT_AGENT_BAR",
+        "COLLIE_TEST_REVIEW_COMPOSER_DRAFTS",
+    )):
         proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
                        env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="agent-switch"))
+        if os.environ.get("COLLIE_TEST_REVIEW_COMPOSER_DRAFTS"):
+            if sys.platform == "darwin":
+                settings = Path(env["HOME"]) / "Library" / "Application Support" / "Collie"
+            saved = json.loads((settings / "command.json").read_text())
+            drafts = saved["terminal_drafts"]["phone-review-test"]
+            assert {(entry["review"], entry["text"]) for entry in drafts} == {
+                (True, "Draft for the Claude review"),
+                (True, "Draft for the Codex review\n\nPlease explain the error check."),
+            }, drafts
         return
     if os.environ.get("COLLIE_TEST_REVIEW_AGENT_SIDE"):
         proof_env.pop("COLLIE_REVIEW_PROOF")
@@ -1645,8 +1709,11 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         proof_env.pop("COLLIE_REVIEW_PROOF")
         subprocess.run([str(binary), "--proof", str(artifacts)], check=True, timeout=35,
                        env=dict(proof_env, COLLIE_REVIEW_RESTORE_PROOF="clipboard-image"))
-        stored = list((root / "hq" / "clipboard-images").glob("collie-image-*.png"))
-        assert len(stored) == 3 and all(path.read_bytes() == png for path in stored)
+        stored = [path.read_bytes() for path in (root / "hq" / "clipboard-images").glob("collie-image-*.png")]
+        assert len(stored) == 5 and stored.count(png) == 4
+        converted, = (data for data in stored if data != png)
+        assert converted[:8] == b"\x89PNG\r\n\x1a\n"
+        assert converted[16:24] == b"\x00\x00\x00\x01\x00\x00\x00\x02", "JPEG orientation was lost"
         return
     if os.environ.get("COLLIE_TEST_REVIEW_CARET"):
         proof_env.pop("COLLIE_REVIEW_PROOF")
@@ -1729,9 +1796,11 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         run_review_alerts(root, binary, artifacts, proof_env, request, restart_service)
         return
     soak = int(proof_env.get("COLLIE_REVIEW_SOAK_SECONDS", "0"))
-    subprocess.run([str(binary), "--proof", str(artifacts)], env=proof_env, check=True,
-                   timeout=85 + soak)
-    if fullscreen:
+    compact = os.environ.get("COLLIE_TEST_REVIEW_COMPACT")
+    profile = ["--profile", "compact-review-fixture"] if compact else []
+    subprocess.run([str(binary), *profile, "--proof", str(artifacts)], env=proof_env,
+                   check=True, timeout=85 + soak)
+    if fullscreen or compact or os.environ.get("COLLIE_TEST_REVIEW_READING"):
         return
     assert Path((root / "tuicr-cwd-2").read_text()).resolve() == (work / "src").resolve()
     assert Path((root / "tuicr-cwd-7").read_text()).resolve() == canonical.resolve()

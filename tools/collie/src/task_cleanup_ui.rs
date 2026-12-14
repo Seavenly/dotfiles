@@ -12,12 +12,12 @@ use collie::{
     },
     worker::{Connection, ShellPlace},
 };
-use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row, text};
 
 use crate::{
     State, theme,
     ui::{
-        chrome_button, color, danger_button, divider, font, label, primary_button,
+        chrome_button, color, danger_button, divider, font, form_overlay, label, primary_button,
         with_availability,
     },
 };
@@ -103,7 +103,7 @@ pub(crate) fn open_history(s: &mut State, id: &str, at: u64, tx: &mut Tx) {
     open_saved(s, id, agent.target.clone(), at, None, tx);
 }
 
-pub(crate) fn recovery_button(s: &State, agent: &collie::hq::Agent) -> Option<El> {
+pub(crate) fn recovery_button(s: &State, agent: &collie::hq::Agent, touch: bool) -> Option<El> {
     let entry = agent.cleanup_recovery.clone()?;
     if agent.archived_at == Some(entry.archived_at) && agent.archive_has_cleanup {
         return None;
@@ -116,7 +116,7 @@ pub(crate) fn recovery_button(s: &State, agent: &collie::hq::Agent) -> Option<El
             false,
             move |s, tx| open_recovery(s, &id, &entry, tx),
         )
-        .h(24.0),
+        .h(crate::ui::controls::target_size(touch, 24.0)),
         s.hq_worker.is_some(),
     ))
 }
@@ -577,20 +577,31 @@ fn toggle(dialog: &mut Dialog, index: usize) {
     }
 }
 
+fn decide_step(dialog: &mut Dialog, index: usize, include: bool, tx: &mut Tx) {
+    if dialog.armed != Some(index) {
+        return;
+    }
+    dialog.armed = None;
+    if include {
+        dialog.selected[index] = true;
+    }
+    let row = format!("cleanup-step/{index}");
+    tx.scroll_into_view_in(LIST, &row);
+    tx.focus_when_shown(row, tx.by_keys());
+    tx.instant();
+}
+
 fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(dialog) = &mut s.task_cleanup else {
         return false;
     };
-    if let Some(armed) = dialog.armed.take() {
+    if let Some(armed) = dialog.armed {
         let mut mods = event.mods;
         mods.shift = false;
-        if mods == Default::default()
+        let include = mods == Default::default()
             && matches!(&event.key, Key::Text(value) if value.eq_ignore_ascii_case("y"))
-            && !tx.key_repeat()
-        {
-            dialog.selected[armed] = true;
-        }
-        tx.instant();
+            && !tx.key_repeat();
+        decide_step(dialog, armed, include, tx);
         return true;
     }
     if event.mods != Default::default() {
@@ -659,6 +670,10 @@ fn open_worktree_folder(s: &mut State, folder: &str, tx: &mut Tx) {
         return;
     }
     let space = &dialog.address.target.session;
+    if crate::server_id::server_of(space) != crate::servers::active(s) {
+        s.notice = "Select the server that owns this folder before opening it.".into();
+        return;
+    }
     let place = if s
         .snapshot
         .sessions
@@ -832,11 +847,41 @@ fn step_row(dialog: &Dialog, step: &Step, index: usize, online: bool) -> El {
     element
 }
 
-pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
+// A decision applies to one step, never to the whole plan. Give its full
+// title and reasons their own scroll position. A long worktree path must
+// not compete with the two choices for space in the footer.
+fn step_decision(step: &Step) -> El {
+    col()
+        .w_full()
+        .gap(5.0)
+        .px(4.0)
+        .child(
+            text(&step.title)
+                .key("cleanup-decision-title")
+                .font(crate::ui::type_scale::emphasis())
+                .color(color(theme::TEXT))
+                .wrap_anywhere(),
+        )
+        .children((!step.reasons.is_empty()).then(|| {
+            label(step.reasons.join(" "))
+                .key("cleanup-decision-warning")
+                .color(color(theme::WORKING))
+                .wrap()
+        }))
+        .children((!step.detail.is_empty()).then(|| {
+            label(&step.detail).key("cleanup-decision-detail").wrap_anywhere()
+        }))
+}
+
+pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<El> {
     let dialog = s.task_cleanup.as_ref()?;
     let history = matches!(dialog.phase, Phase::History(_));
     let archived = dialog.address.archived_at.is_some();
-    let title = if history {
+    let touch_decision = if touch { dialog.armed } else { None };
+    let compact = touch && height <= 300.0;
+    let title = if touch_decision.is_some() {
+        "Include this step?"
+    } else if history {
         "Cleanup results"
     } else if archived {
         "Clean up archived worktree"
@@ -845,13 +890,21 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     };
     let busy = dialog.phase.busy();
     let finished = matches!(dialog.phase, Phase::Finished(_) | Phase::History(_));
-    let mut heading = col().w_full().gap(5.0).padding(15.0).child(
-        text(title)
-            .font(font(17.0, 650.0))
-            .color(color(theme::TEXT)),
-    );
+    let secondary_height = if touch { 44.0 } else { 28.0 };
+    let primary_height = if touch { 44.0 } else { 30.0 };
+    let mut heading = col().w_full().gap(5.0).px(12.0).py(if compact { 8.0 } else { 15.0 })
+        .child(text(title)
+            .font(font(if compact { 15.0 } else { 17.0 }, 650.0))
+            .color(color(theme::TEXT))
+            .wrap());
+    let mut steps = col().w_full().gap(2.0).padding(8.0);
     if let Some(plan) = &dialog.plan {
-        heading = heading.child(label(format!("{} · {}", plan.title, plan.space)).wrap());
+        let context = label(format!("{} · {}", plan.title, plan.space)).wrap();
+        if compact && touch_decision.is_none() {
+            steps = steps.child(context.px(8.0).pb(4.0));
+        } else if !compact {
+            heading = heading.child(context);
+        }
     }
     if dialog.older.is_some() || dialog.newer.is_some() {
         let mut results = row().gap(6.0).items_center();
@@ -883,11 +936,12 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         }
         heading = heading.child(results);
     }
-    let mut steps = col().w_full().gap(2.0).padding(8.0);
     let online = matches!(s.snapshot.connection, Connection::Online(_))
         && s.hq_worker.is_some()
         && dialog.epoch == s.snapshot.connection_epoch;
-    if let Some(plan) = &dialog.plan {
+    if let Some(index) = touch_decision {
+        steps = steps.child(step_decision(dialog.plan.as_ref()?.steps.get(index)?));
+    } else if let Some(plan) = &dialog.plan {
         for (index, step) in plan.steps.iter().enumerate() {
             steps = steps.child(step_row(dialog, step, index, online));
         }
@@ -907,6 +961,7 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         Phase::Finished(None) => Some("Done. See the kept worktree folders above."),
         Phase::History(Some(_)) => Some("Loading cleanup results…"),
         Phase::History(None) => None,
+        Phase::Review if touch_decision.is_some() => None,
         Phase::Review if dialog.armed.is_some() => Some("Press Y to confirm this step."),
         Phase::Review
             if archived
@@ -925,7 +980,8 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         .w_full()
         .min_w(0.0)
         .gap(8.0)
-        .padding(12.0)
+        .px(12.0)
+        .py(if compact { 6.0 } else { 12.0 })
         .items_center()
         .child(
             col()
@@ -939,70 +995,85 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                         .as_ref()
                         .map(|error| label(error).color(color(theme::WORKING)).wrap()),
                 ),
-        )
-        .children((!busy || dialog.error.is_some()).then(|| {
-            chrome_button(
-                CANCEL,
-                if finished || busy { "Close" } else { "Cancel" },
-                false,
-                restore_focus,
-            )
-            .press_on_return()
-        }))
-        .children(can_recheck(s, dialog).then(|| {
-            primary_button(
-                "cleanup-recheck-history",
-                "Recheck remaining work",
-                recheck_history,
-            )
-        }))
-        .children(
-            (matches!(dialog.phase, Phase::Review)
-                && dialog.error.is_some()
-                && s.hq_worker.is_some()
-                && current_target(s, dialog))
-            .then(|| primary_button("cleanup-refresh", "Check again", refresh)),
-        )
-        .children((!finished && !busy && dialog.error.is_none()).then(|| {
-            with_availability(
-                danger_button(
-                    "cleanup-confirm",
-                    if archived {
-                        "Run cleanup"
-                    } else {
-                        "Close task"
-                    },
-                    start,
-                ),
-                dialog.can_confirm(),
-            )
-        }));
-    Some(
-        el().key("cleanup-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.55))
-            .center()
+        );
+    let actions = if let Some(index) = touch_decision {
+        let decide = |include| {
+            move |s: &mut State, tx: &mut Tx| {
+                if let Some(dialog) = &mut s.task_cleanup {
+                    decide_step(dialog, index, include, tx);
+                }
+            }
+        };
+        actions
             .child(
-                col()
-                    .key("cleanup-dialog")
-                    .role("dialog")
-                    .label(title)
+                chrome_button("cleanup-step-keep", "Keep as is", false, decide(false))
+                    .h(secondary_height)
+                    .shortcut_hint("Escape"),
+            )
+            .child(
+                primary_button("cleanup-step-include", "Include step", decide(true))
+                    .h(primary_height)
+                    .shortcut_hint("Y"),
+            )
+    } else {
+        actions
+            .children((!busy || dialog.error.is_some()).then(|| {
+                chrome_button(
+                    CANCEL,
+                    if finished || busy { "Close" } else { "Cancel" },
+                    false,
+                    restore_focus,
+                )
+                .h(secondary_height)
+                .press_on_return()
+            }))
+            .children(can_recheck(s, dialog).then(|| {
+                primary_button(
+                    "cleanup-recheck-history",
+                    "Recheck remaining work",
+                    recheck_history,
+                )
+                .h(primary_height)
+            }))
+            .children(
+                (matches!(dialog.phase, Phase::Review)
+                    && dialog.error.is_some()
+                    && s.hq_worker.is_some()
+                    && current_target(s, dialog))
+                .then(|| primary_button("cleanup-refresh", "Check again", refresh).h(primary_height)),
+            )
+            .children((!finished && !busy && dialog.error.is_none()).then(|| {
+                with_availability(
+                    danger_button(
+                        "cleanup-confirm",
+                        if archived {
+                            "Run cleanup"
+                        } else {
+                            "Close task"
+                        },
+                        start,
+                    )
+                    .h(primary_height),
+                    dialog.can_confirm(),
+                )
+            }))
+    };
+    Some(
+        form_overlay("cleanup-overlay", bounds)
+            .child(
+                crate::ui::controls::dialog("cleanup-dialog", title, theme::PANEL)
                     .modal_tx(
                         (!busy || dialog.error.is_some()) && dialog.armed.is_none(),
                         restore_focus,
                     )
                     .on_key(key)
                     .w((width - 28.0).clamp(0.0, 560.0))
-                    .max_h((height - 28.0).clamp(0.0, 432.0))
-                    .min_h(0.0)
-                    .radius(9.0)
-                    .border(1.0, color(theme::BORDER))
-                    .fill(color(theme::PANEL))
+                    .max_h((height - if compact { 12.0 } else { 28.0 }).clamp(0.0, 432.0))
                     .child(heading)
                     .child(divider())
                     .child(
                         col()
-                            .key(LIST)
+                            .key(if touch_decision.is_some() { "cleanup-decision-scroll" } else { LIST })
                             .w_full()
                             .min_h(0.0)
                             .shrink()
@@ -1010,6 +1081,7 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                             .scroll(ScrollSpec {
                                 stick_bottom: false,
                             })
+                            .scroll_edge_fade(6.0)
                             .child(steps),
                     )
                     .child(divider())

@@ -314,6 +314,14 @@ static BOOL isAllowedPage(NSURL *url) {
     return report_html_path(components.percentEncodedPath.UTF8String, reportID.UTF8String);
 }
 
+static BOOL isInteractiveReportFrame(NSURL *url) {
+    return reportID && !browserView && [url.path hasSuffix:@".interactive.html"] && isAllowedPage(url);
+}
+
+static NSString *const reportDocumentPolicy =
+    @"default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+    @"font-src 'self'; base-uri 'none'; form-action 'none'";
+
 static void rememberBackPage(NSURL *url) {
     if (!backPages || !isAllowedPage(url) || [url isEqual:backPages.lastObject]) return;
     if (backPages.count == 64) [backPages removeObjectAtIndex:0];
@@ -468,13 +476,19 @@ static NSEvent *trackHover(NSEvent *event) {
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
 decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     NSURL *url = action.request.URL;
+    if (view == web && action.targetFrame && !action.targetFrame.isMainFrame &&
+        isInteractiveReportFrame(url) && [action.request.HTTPMethod isEqualToString:@"GET"]) {
+        decide(WKNavigationActionPolicyAllow);
+        return;
+    }
     // The frame request can still be about:blank after the report has finished.
     // Verify the displayed document and require the action to come from the main frame.
     BOOL clicked = view == web && !localView && visible && !covered && status == HTMLReady &&
         action.navigationType == WKNavigationTypeLinkActivated &&
         action.sourceFrame.isMainFrame && isAllowedPage(view.URL) && samePage(view.URL, page);
     BOOL newWindow = clicked && !action.targetFrame;
-    if (view != web || (!action.targetFrame.isMainFrame && !newWindow) || !isAllowedPage(url)) {
+    if (view != web || (!action.targetFrame.isMainFrame && !newWindow) ||
+        !isAllowedPage(url) || isInteractiveReportFrame(url)) {
         if (view == web && browserView && status == HTMLLoading && action.targetFrame.isMainFrame) {
             navigation = nil;
             present(HTMLFailed);
@@ -517,13 +531,33 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
     decide(WKNavigationActionPolicyAllow);
 }
 
+- (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
+preferences:(WKWebpagePreferences *)preferences
+decisionHandler:(void (^)(WKNavigationActionPolicy, WKWebpagePreferences *))decide {
+    if (action.targetFrame.isMainFrame) {
+        // The HQ response policy only permits authored JavaScript in sandboxed report frames.
+        preferences.allowsContentJavaScript = reportID != nil && !localView && !browserView;
+    }
+    [self webView:view decidePolicyForNavigationAction:action decisionHandler:^(WKNavigationActionPolicy policy) {
+        decide(policy, preferences);
+    }];
+}
+
 - (void)webView:(WKWebView *)view decidePolicyForNavigationResponse:(WKNavigationResponse *)response
 decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
+    NSHTTPURLResponse *http = [response.response isKindOfClass:NSHTTPURLResponse.class]
+        ? (NSHTTPURLResponse *)response.response : nil;
+    NSString *policy = reportID ? [http valueForHTTPHeaderField:@"Content-Security-Policy"] : nil;
     if (!response.isForMainFrame) {
-        decide(WKNavigationResponsePolicyAllow);
+        BOOL interactive = view == web && isInteractiveReportFrame(response.response.URL) &&
+            [response.response.MIMEType.lowercaseString isEqualToString:@"text/html"] &&
+            [policy isEqualToString:[reportDocumentPolicy stringByAppendingString:
+                @"; sandbox allow-scripts; script-src 'unsafe-inline'; frame-src 'none'"]];
+        decide(interactive ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
         return;
     }
     if (view != web || !isAllowedPage(response.response.URL) ||
+        isInteractiveReportFrame(response.response.URL) ||
         (!browserView && !samePage(response.response.URL, page))) {
         if (view == web && browserView && status == HTMLLoading) {
             navigation = nil;
@@ -533,11 +567,11 @@ decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
         return;
     }
     if (browserView) page = response.response.URL;
-    NSHTTPURLResponse *http = [response.response isKindOfClass:NSHTTPURLResponse.class]
-        ? (NSHTTPURLResponse *)response.response : nil;
     NSInteger code = http ? http.statusCode : 200;
     BOOL html = !reportID || [response.response.MIMEType.lowercaseString isEqualToString:@"text/html"];
-    if (code >= 400 || !response.canShowMIMEType || !html) {
+    BOOL reportPolicy = !reportID || [policy isEqualToString:reportDocumentPolicy] ||
+        [policy isEqualToString:[reportDocumentPolicy stringByAppendingString:@"; frame-src 'self'"]];
+    if (code >= 400 || !response.canShowMIMEType || !html || !reportPolicy) {
         navigation = nil;
         present(code == 404 || code == 410 ? HTMLMissing : HTMLFailed);
         decide(WKNavigationResponsePolicyCancel);
@@ -1095,16 +1129,34 @@ int collie_html_showing_subpage(void) {
 }
 
 int collie_html_visit_report_page(const char *value) {
-    if (!reportID || !document || !value || strpbrk(value, "?#")) return 0;
-    NSString *path = [NSString stringWithUTF8String:value];
-    if (!path.length) return 0;
+    if (!reportID || !document || !value) return 0;
+    NSString *location = [NSString stringWithUTF8String:value];
+    if (!location.length) return 0;
+    NSRange anchor = [location rangeOfString:@"#"];
+    NSString *path = anchor.location == NSNotFound ? location : [location substringToIndex:anchor.location];
+    NSString *fragment = anchor.location == NSNotFound ? nil : [location substringFromIndex:anchor.location + 1];
+    if ([path containsString:@"?"]) return 0;
+    if (fragment) {
+        NSString *decoded = fragment.stringByRemovingPercentEncoding;
+        if (!decoded.length || [fragment containsString:@"#"] ||
+            [decoded rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
+            [decoded hasPrefix:@"collie-review?"] || [decoded hasPrefix:@"rune-review?"]) return 0;
+    }
     NSString *encodedPath = [NSString stringWithFormat:@"/reports/%@/%@", reportID, path];
     if (!report_html_path(encodedPath.UTF8String, reportID.UTF8String)) return 0;
     NSString *address = [NSString stringWithFormat:@"http://127.0.0.1:%@%@", document.port, encodedPath];
+    if (fragment) address = [address stringByAppendingFormat:@"#%@", fragment];
     NSURL *destination = [NSURL URLWithString:address];
     if (!isAllowedPage(destination)) return 0;
-    if (samePage(page, destination)) return 1;
-    if (status == HTMLReady) rememberBackPage(web.URL);
+    NSURL *current = status == HTMLReady ? web.URL : page;
+    if (fragment ? [current isEqual:destination] : samePage(page, destination)) return 1;
+    if (fragment && status == HTMLReady && isAllowedPage(current) && samePage(current, destination)) {
+        page = destination;
+        [web callAsyncJavaScript:@"location.hash = fragment" arguments:@{@"fragment": fragment}
+            inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:nil];
+        return 1;
+    }
+    if (status == HTMLReady && !samePage(web.URL, destination)) rememberBackPage(web.URL);
     page = destination;
     if (configured) loadDocument();
     return 1;

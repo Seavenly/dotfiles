@@ -43,6 +43,7 @@ pub(crate) mod split;
 pub(crate) mod tabs;
 mod task_row;
 pub(crate) mod terminal_tools;
+pub(crate) mod traffic;
 pub(crate) mod ui_scale;
 pub(crate) mod worktrees;
 
@@ -62,6 +63,7 @@ pub(crate) struct CommandView {
     palette_activation: Option<palette::Activation>,
     worktree: worktrees::WorktreeView,
     shortcuts: Option<shortcuts::Dialog>,
+    traffic: traffic::Meter,
     shortcut_origin: Option<(String, bool)>,
     prefix: Option<leader::Prefix>,
     prefix_repeat: Option<leader::RepeatKey>,
@@ -78,6 +80,11 @@ pub(crate) struct CommandView {
     // The receiving visit remains guarded after the visible cue expires.
     pending_handoff: Option<navigation::Handoff>,
     preferences: preferences::Preferences,
+    connection_scope: Option<String>,
+    restore_workspace: Option<u64>,
+    restore_deadline: Option<std::time::Instant>,
+    workspace_view: Option<navigation::WorkspaceResume>,
+    review_checkpoint: Option<std::time::Instant>,
     path: Option<std::path::PathBuf>,
     settings: Option<preferences::Writer>,
     pub last_tab: HashMap<String, String>,
@@ -118,17 +125,31 @@ pub(crate) fn recorder_failure(s: &State) -> Option<rune::El> {
 }
 
 impl CommandView {
-    #[cfg(target_os = "macos")]
+    pub(crate) fn reduce_motion(&self) -> bool { self.preferences.reduce_motion }
+
+    pub(crate) fn data_saver(&self) -> bool {
+        self.preferences.data_saver
+    }
+
+    pub(crate) fn sheet_key_order(&self) -> &[String] {
+        &self.preferences.sheet_key_order
+    }
+
+    pub(crate) fn save_sheet_key_order(s: &mut State, order: Vec<String>) {
+        Self::change(s, move |prefs| prefs.sheet_key_order.clone_from(&order));
+    }
+
+    #[cfg(collie_webview)]
     pub(crate) fn terminal_prefix_enabled(&self) -> bool {
         self.preferences.terminal_leader
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn desktop_alerts(&self) -> bool {
         self.preferences.desktop_alerts
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn save_desktop_alerts(s: &mut State, enabled: bool) {
         Self::change(s, move |prefs| prefs.desktop_alerts = enabled);
     }
@@ -137,16 +158,16 @@ impl CommandView {
         self.prefix.is_some()
     }
 
-    pub(crate) fn start_hq_readers(&mut self, hq: &hq::Worker, wake: rune::Waker) {
+    pub(crate) fn start_hq_readers(&mut self, hq: Option<&hq::Worker>, server: &str, wake: rune::Waker) {
         let repo_wake = wake.clone();
-        self.repositories.worker = hq.repos(move || repo_wake()).ok();
-        self.worktree.set_reader(hq.worktree(move || wake()).ok());
+        self.repositories.bind(server, hq.and_then(|h| h.repos_for(server, move || repo_wake()).ok()));
+        self.worktree.set_reader(hq.and_then(|h| h.worktree_for(server, move || wake()).ok()));
     }
 
     pub(crate) fn stop_hq_readers(&mut self) {
         self.repositories.worker = None;
         self.worktree.set_reader(None);
-        self.inspector.pulls.interrupted();
+        self.inspector.disconnect();
     }
 
     pub(crate) fn load(&mut self, profile: Option<&str>) {
@@ -154,6 +175,8 @@ impl CommandView {
         if let Some(path) = &self.path {
             self.preferences = preferences::Preferences::read(path).unwrap_or_default();
         }
+        #[cfg(all(target_os = "android", collie_webview))]
+        crate::polling::set_saver(self.preferences.data_saver);
         self.inspector.panel = self.preferences.inspector_panel;
     }
 
@@ -224,7 +247,7 @@ impl CommandView {
     }
 
     pub(crate) fn last_target(&self) -> Option<Target> {
-        self.preferences.last_target.clone()
+        self.navigation().last_target.clone()
     }
 
     pub(crate) fn workspace_path(&self, session: &str) -> Option<&str> {
@@ -232,10 +255,11 @@ impl CommandView {
             .repo_sessions
             .iter()
             .find(|(_, id)| id.as_str() == session)
-            .map(|(path, _)| path.as_str())
+            .map(|(path, _)| crate::server_id::local(path))
     }
 
     pub(crate) fn remember_workspace(s: &mut State, path: String, session: &str) {
+        let path = crate::server_id::qualify(crate::server_id::server_of(session), &path);
         let session = session.to_owned();
         Self::change(s, move |prefs| {
             prefs.record_repository(&path);
@@ -244,13 +268,13 @@ impl CommandView {
     }
 
     pub(crate) fn remember_repository(s: &mut State, path: &str) {
+        let path = crate::server_id::qualify(&crate::servers::active(s), path);
         if s.command
             .preferences
             .recent_repositories
             .first()
-            .is_none_or(|saved| saved != path)
+            .is_none_or(|saved| saved != &path)
         {
-            let path = path.to_owned();
             Self::change(s, move |prefs| prefs.record_repository(&path));
         }
     }
@@ -277,13 +301,13 @@ impl CommandView {
                 panes.insert(0, target.block.clone());
             }
         }
-        if s.command.preferences.last_target.as_ref() == Some(&target) {
+        if s.command.navigation().last_target.as_ref() == Some(&target) {
             return;
         }
         s.command
             .last_tab
             .insert(target.session.clone(), target.block.clone());
-        Self::change(s, move |prefs| prefs.last_target = Some(target.clone()));
+        Self::change_navigation(s, move |navigation| navigation.last_target = Some(target.clone()));
     }
 
     fn pane_history(&self, window: &str) -> &[String] {
@@ -291,24 +315,24 @@ impl CommandView {
     }
 
     pub(crate) fn last_epic(&self) -> Option<&str> {
-        self.preferences.last_epic.as_deref()
+        self.navigation().last_epic.as_deref()
     }
 
     pub(crate) fn save_epic(s: &mut State, key: &str) {
         if s.command.last_epic() != Some(key) {
             let key = key.to_owned();
-            Self::change(s, move |prefs| prefs.last_epic = Some(key.clone()));
+            Self::change_navigation(s, move |prefs| prefs.last_epic = Some(key.clone()));
         }
     }
 
     pub(crate) fn last_epic_story(&self, epic: &str) -> Option<&str> {
-        self.preferences.epic_stories.get(epic).map(String::as_str)
+        self.navigation().epic_stories.get(epic).map(String::as_str)
     }
 
     pub(crate) fn save_epic_story(s: &mut State, epic: String, story: &str) {
         if s.command.last_epic_story(&epic) != Some(story) {
             let story = story.to_owned();
-            Self::change(s, move |prefs| {
+            Self::change_navigation(s, move |prefs| {
                 prefs.epic_stories.insert(epic.clone(), story.clone());
             });
         }
@@ -348,36 +372,36 @@ impl CommandView {
     }
 
     pub(crate) fn last_review(&self) -> Option<&crate::review_ui::Bookmark> {
-        self.preferences.last_review.as_ref()
+        self.navigation().last_review.as_ref()
     }
 
     pub(crate) fn review_positions(&self) -> &crate::review_ui::ReviewPositions {
-        &self.preferences.review_positions
+        &self.navigation().review_positions
     }
 
     pub(crate) fn save_review(s: &mut State, bookmark: crate::review_ui::Bookmark) {
         if s.command.last_review() != Some(&bookmark)
             || s.command.review_positions().needs_update(&bookmark)
         {
-            Self::change(s, move |prefs| {
+            Self::change_navigation(s, move |prefs| {
                 prefs.review_positions.remember(&bookmark);
                 prefs.last_review = Some(bookmark.clone());
             });
         }
     }
 
-    fn git_patch(
+    pub(crate) fn git_patch(
         &self,
         target: &Target,
         root: &str,
         owner: Option<&str>,
     ) -> Option<&crate::review_ui::GitBookmark> {
-        self.preferences.git_patch(target, root, owner)
+        self.navigation().review_records.git_patch(target, root, owner)
     }
 
     pub(crate) fn save_git_patch(s: &mut State, bookmark: crate::review_ui::GitBookmark) {
-        if s.command.preferences.git_patches.first() != Some(&bookmark) {
-            Self::change(s, move |prefs| prefs.remember_git_patch(bookmark.clone()));
+        if s.command.navigation().review_records.git_patches.first() != Some(&bookmark) {
+            Self::change_navigation(s, move |nav| nav.review_records.remember_git_patch(bookmark.clone()));
         }
     }
 
@@ -402,17 +426,143 @@ impl CommandView {
         &self,
         key: &str,
     ) -> Option<&std::collections::BTreeSet<String>> {
-        self.preferences.viewed_review_files.files(key)
+        self.navigation().review_records.viewed_review_files.files(key)
     }
 
     pub(crate) fn mark_review_file(s: &mut State, key: String, file: String, viewed: bool) {
-        Self::change(s, move |prefs| {
-            prefs.viewed_review_files.set(&key, &file, viewed)
+        Self::change_navigation(s, move |nav| {
+            nav.review_records.viewed_review_files.set(&key, &file, viewed)
         });
     }
 
     pub(crate) fn review_drafts(&self) -> &crate::review_ui::drafts::Notes {
-        &self.preferences.review_drafts
+        &self.navigation().review_records.review_drafts
+    }
+
+    pub(crate) fn review_editor_buffer(
+        &self,
+        anchor: &crate::review_ui::drafts::Anchor,
+    ) -> Option<&crate::review_ui::drafts::EditorBuffer> {
+        self.connection_scope.as_ref()?;
+        self.navigation()
+            .review_records
+            .review_editor_buffers
+            .iter()
+            .find(|buffer| &buffer.anchor == anchor)
+    }
+
+    pub(crate) fn write_review_editor_buffer(
+        s: &mut State,
+        anchor: crate::review_ui::drafts::Anchor,
+        buffer: Option<crate::review_ui::drafts::EditorBuffer>,
+    ) -> bool {
+        if s.command.connection_scope.is_none()
+            || s.command.review_editor_buffer(&anchor) == buffer.as_ref()
+        {
+            return true;
+        }
+        Self::change_review_records(s, preferences::EditKind::Draft, move |records| {
+            records.review_editor_buffers.retain(|old| old.anchor != anchor);
+            if let Some(buffer) = &buffer {
+                records.review_editor_buffers.push(buffer.clone());
+            }
+        })
+    }
+
+    pub(crate) fn restore_connection_state(
+        s: &mut State,
+        scope: String,
+        saved_profile: bool,
+    ) -> Option<Target> {
+        if saved_profile && s.command.preferences.needs_navigation_migration(&scope) {
+            let scope = scope.clone();
+            Self::change(s, move |prefs| prefs.migrate_navigation(&scope));
+        }
+        if s.command.connection_scope.as_deref() == Some(scope.as_str()) {
+            return s.command.last_target();
+        }
+        s.command.last_tab.clear();
+        s.command.pane_history.clear();
+        s.command.history = Default::default();
+        s.compact_submissions.clear();
+        s.compact_drafts.clear();
+        s.compact_review_drafts.clear();
+        if let Some(drafts) = s.command.preferences.terminal_drafts.get(&scope) {
+            for draft in drafts {
+                if draft.text.is_empty() {
+                    continue;
+                }
+                let surface = if draft.review {
+                    &mut s.compact_review_drafts
+                } else {
+                    &mut s.compact_drafts
+                };
+                surface.insert(draft.target.clone(), rune::TextEdit::new(&draft.text));
+            }
+        }
+        s.command.connection_scope = Some(scope);
+        s.command.last_target()
+    }
+
+    pub(crate) fn save_terminal_draft(s: &mut State, review: bool, target: &Target) {
+        let Some(scope) = s.command.connection_scope.clone() else {
+            return;
+        };
+        let drafts = if review {
+            &s.compact_review_drafts
+        } else {
+            &s.compact_drafts
+        };
+        let text = drafts.get(target).map_or("", |edit| edit.text.as_str());
+        let saved = s
+            .command
+            .saved_terminal_draft(review, target)
+            .map_or("", |entry| entry.text.as_str());
+        if text == saved {
+            return;
+        }
+        let draft = preferences::TerminalDraft {
+            target: target.clone(),
+            review,
+            text: text.to_owned(),
+            send_unconfirmed: false,
+        };
+        Self::change(s, move |prefs| prefs.set_terminal_draft(&scope, &draft));
+    }
+
+    pub(crate) fn mark_terminal_draft_unconfirmed(s: &mut State, review: bool, target: &Target) {
+        Self::save_terminal_draft(s, review, target);
+        let Some(scope) = s.command.connection_scope.clone() else {
+            return;
+        };
+        let Some(draft) = s
+            .command
+            .saved_terminal_draft(review, target)
+            .filter(|draft| !draft.send_unconfirmed)
+            .cloned()
+        else {
+            return;
+        };
+        Self::change(s, move |prefs| {
+            prefs.mark_terminal_send_unconfirmed(&scope, &draft)
+        });
+    }
+
+    pub(crate) fn terminal_draft_unconfirmed(&self, review: bool, target: &Target) -> bool {
+        self.saved_terminal_draft(review, target)
+            .is_some_and(|draft| draft.send_unconfirmed)
+    }
+
+    fn saved_terminal_draft(
+        &self,
+        review: bool,
+        target: &Target,
+    ) -> Option<&preferences::TerminalDraft> {
+        self.preferences
+            .terminal_drafts
+            .get(self.connection_scope.as_deref()?)?
+            .iter()
+            .find(|draft| draft.review == review && &draft.target == target)
     }
 
     pub(crate) fn write_review_draft(
@@ -426,8 +576,9 @@ impl CommandView {
         } else {
             preferences::EditKind::Draft
         };
-        Self::change_drafts(s, kind, move |prefs| {
-            prefs.review_drafts.set(&anchor, value.clone())
+        Self::change_review_records(s, kind, move |records| {
+            records.review_drafts.set(&anchor, value.clone());
+            records.review_editor_buffers.retain(|buffer| buffer.anchor != anchor);
         })
     }
 
@@ -439,9 +590,10 @@ impl CommandView {
             Option<crate::review_ui::drafts::Note>,
         )>,
     ) -> bool {
-        Self::change_drafts(s, preferences::EditKind::Draft, move |prefs| {
+        Self::change_review_records(s, preferences::EditKind::Draft, move |records| {
             for (anchor, value) in &changes {
-                prefs.review_drafts.set(anchor, value.clone());
+                records.review_drafts.set(anchor, value.clone());
+                records.review_editor_buffers.retain(|buffer| &buffer.anchor != anchor);
             }
         })
     }
@@ -454,8 +606,8 @@ impl CommandView {
         local_patch: Option<crate::review_ui::GitPatch>,
         source_context: Option<String>,
     ) -> bool {
-        Self::change_drafts(s, preferences::EditKind::Draft, move |prefs| {
-            prefs.review_drafts.relocate(
+        Self::change_review_records(s, preferences::EditKind::Draft, move |records| {
+            records.review_drafts.relocate(
                 &source,
                 &target,
                 fingerprint,
@@ -632,6 +784,21 @@ impl CommandView {
         Self::change(s, move |prefs| prefs.terminal_font_size = size);
     }
 
+    fn navigation(&self) -> &preferences::Navigation {
+        self.preferences
+            .navigation(self.connection_scope.as_deref())
+    }
+
+    fn change_navigation(
+        s: &mut State,
+        update: impl Fn(&mut preferences::Navigation) + Send + 'static,
+    ) {
+        let scope = s.command.connection_scope.clone();
+        Self::change(s, move |prefs| {
+            update(prefs.navigation_mut(scope.as_deref()))
+        });
+    }
+
     fn change(s: &mut State, update: impl Fn(&mut preferences::Preferences) + Send + 'static) {
         update(&mut s.command.preferences);
         if let Some(writer) = &s.command.settings
@@ -641,11 +808,15 @@ impl CommandView {
         }
     }
 
-    fn change_drafts(
+    fn change_review_records(
         s: &mut State,
         kind: preferences::EditKind,
-        update: impl Fn(&mut preferences::Preferences) + Clone + Send + 'static,
+        update: impl Fn(&mut preferences::ReviewRecords) + Clone + Send + 'static,
     ) -> bool {
+        let scope = s.command.connection_scope.clone();
+        let update = move |prefs: &mut preferences::Preferences| {
+            update(&mut prefs.navigation_mut(scope.as_deref()).review_records);
+        };
         if !s
             .command
             .settings
@@ -1372,42 +1543,48 @@ fn background_work<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> Option<Ba
 }
 
 fn task_activity<'a>(block: &'a Block, agent: Option<&hq::Agent>) -> &'a str {
-    let closed_approval = agent
-        .filter(|agent| agent.provider == Provider::Codex)
-        .into_iter()
-        .flat_map(|agent| &agent.closed_requests)
-        .filter(|request| request.kind == "approval")
-        .map(|request| request.resolved)
-        .max();
-    // HQ can observe a completed approval before the next Rex catalog read.
-    block.activity_matching(|status| !expired_codex_permission(status, closed_approval))
+    // HQ can close a request before Rex refreshes the catalog.
+    block.activity_matching(|status| !agent.is_some_and(|agent| closed_request_report(status, agent)))
 }
 
-fn expired_codex_permission(status: &ProgramStatus, closed: Option<u64>) -> bool {
-    status.application() == "codex"
-        && status.state == "blocked"
-        && status.kind == "permission"
-        && closed.is_some_and(|closed| {
-            status
-                .updated_at
-                .as_deref()
-                .and_then(|value| {
-                    time::OffsetDateTime::parse(
-                        value,
-                        &time::format_description::well_known::Rfc3339,
-                    )
-                    .ok()
-                    .and_then(|at| u64::try_from(at.unix_timestamp()).ok())
-                })
-                .is_some_and(|reported| reported <= closed)
+fn closed_request_report(status: &ProgramStatus, agent: &hq::Agent) -> bool {
+    if status.state != "blocked" {
+        return false;
+    }
+    let kind = match (agent.provider, status.application(), status.kind.as_str()) {
+        (Provider::Codex, "codex", "permission") => "approval",
+        (Provider::Claude, "claude" | "claude-code", "question") => "question",
+        _ => return false,
+    };
+    let Some(reported) = status
+        .updated_at
+        .as_deref()
+        .and_then(|value| {
+            time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
+                .ok()
+                .and_then(|at| u64::try_from(at.unix_timestamp()).ok())
         })
+    else {
+        return false;
+    };
+    agent.closed_requests.iter().any(|request| {
+        request.kind == kind
+            && reported <= request.resolved
+            && (kind == "approval"
+                || status.msg.strip_prefix("answer: ").is_some_and(|message| {
+                    message == request.body
+                        || message.rsplit_once(" (").is_some_and(|(question, options)| {
+                            question == request.body && options.ends_with(')')
+                        })
+                }))
+    })
 }
 
 pub(crate) fn vertical_rule() -> El {
     el().w(1.0).h_full().fill(color(crate::theme::BORDER))
 }
 
-pub(crate) fn panel_button(s: &State, pane: pane_sizes::Pane) -> El {
+pub(crate) fn panel_button(s: &State, pane: pane_sizes::Pane, caption: bool) -> El {
     use pane_sizes::Pane;
     let (key, name, shown) = match pane {
         Pane::Sidebar => (
@@ -1417,18 +1594,28 @@ pub(crate) fn panel_button(s: &State, pane: pane_sizes::Pane) -> El {
         ),
         Pane::Inspector => ("toggle-inspector", "inspector", s.command.inspector()),
     };
+    let title = if pane == Pane::Sidebar { "Sessions" } else { "Details" };
+    let name = if caption { title } else { name };
     let label = format!("{} {name}", if shown { "Hide" } else { "Show" });
-    let button = chrome_button(key, "", false, move |s, tx| {
+    let button = chrome_button(key, if caption { title } else { "" }, false, move |s, tx| {
         pane_sizes::toggle(s, pane, tx);
     })
     .press_on_return()
     .label(&label)
     .help(label)
     .expanded(shown);
-    panel_icon(button, pane == Pane::Sidebar, shown)
+    if caption {
+        button.gap(6.0).px(7.0).child(panel_glyph(pane == Pane::Sidebar, shown))
+    } else {
+        panel_icon(button, pane == Pane::Sidebar, shown)
+    }
 }
 
 pub(crate) fn panel_icon(button: El, left: bool, shown: bool) -> El {
+    button.w(30.0).px(4.0).child(panel_glyph(left, shown))
+}
+
+fn panel_glyph(left: bool, shown: bool) -> El {
     let rail = if left { 5.5 } else { 10.5 };
     let tone = color(if shown { theme::TEXT } else { theme::MUTED });
     let frame = [
@@ -1444,19 +1631,10 @@ pub(crate) fn panel_icon(button: El, left: bool, shown: bool) -> El {
             shape.line(pair[0], pair[1], 1.1, rune::LineCap::Round, tone)
         })
         .line([rail, 2.5], [rail, 12.5], 1.1, rune::LineCap::Round, tone);
-    button
-        .w(30.0)
-        .px(4.0)
-        .child(rune::canvas(icon).size(16.0, 15.0))
+    rune::canvas(icon).size(16.0, 15.0)
 }
 
 use sidebar::pt;
-
-fn section(title: &str) -> El {
-    text(title)
-        .font(font(pt(12.0), 500.0))
-        .color(color(theme::TEXT))
-}
 
 pub(in crate::command_ui) fn group_text(
     title: &str,
@@ -1485,10 +1663,22 @@ pub(in crate::command_ui) fn group_text(
         }))
 }
 
-pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
-    if let Some(rail) = sidebar::compact(s, catalog) {
+pub(crate) fn sidebar(
+    s: &State,
+    catalog: &Catalog<'_>,
+    online: bool,
+    width: f32,
+    touch: bool,
+) -> El {
+    if let Some(rail) = sidebar::compact(s, catalog, width, touch) {
         return rail;
     }
+    let header_height = sidebar::touch_target(touch, sidebar::HEADER);
+    let space_height = sidebar::touch_target(touch, sidebar::SPACE_ROW);
+    let fold_width = sidebar::touch_target(touch, 22.0);
+    // Preserve the familiar live row density while giving the drawer's
+    // launch and resume actions full touch targets.
+    let touch_actions = touch || s.compact_layout;
     let mut spaces = col().w_full().gap(2.0);
     let mut space_rows = 0;
     let mut shell_rows = 0;
@@ -1506,7 +1696,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
         let mut heading = row()
             .key(format!("space/{}", space.session_id))
             .help(&space.label)
-            .h(sidebar::SPACE_ROW)
+            .h(space_height)
             .w_full()
             .min_w(0.0)
             .gap(2.0)
@@ -1522,8 +1712,8 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
                     .expanded(!folded)
                     .focusable(true)
                     .press_on_return()
-                    .w(22.0)
-                    .h(sidebar::SPACE_ROW)
+                    .w(fold_width)
+                    .h(space_height)
                     .center()
                     .child(label(if folded { "▸" } else { "▾" }))
                     .on_press_tx(crate::journal::press(
@@ -1566,9 +1756,11 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
             space_row = space_row.child(label(plain.len().to_string()));
         }
         if let Some(target) = catalog.space_target(s, space, tabs) {
+            let server = crate::servers::label(s, &target);
+            space_row = space_row.children(server.map(|name| task_row::server_badge(name, false)));
             heading = heading
                 .role("button")
-                .label(&space.label)
+                .label(task_row::with_server(&space.label, server))
                 .focusable(true)
                 .on_press_tx(crate::journal::press(
                     "space-row",
@@ -1580,7 +1772,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
         if !folded {
             for tab in plain {
                 shell_rows += 1;
-                let element = task_row::view(s, tab.target, None, None, tab.title, false)
+                let element = task_row::view(s, tab.target, None, None, tab.title, false, touch)
                     .key(format!("block/{}", tab.anchor));
                 spaces = spaces.child(tab.sidebar_actions(element, s, space));
             }
@@ -1588,12 +1780,13 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
     }
 
     let mut agents = col().w_full().gap(order::ROW_GAP);
+    let agents_collapsed = s.command.preferences.agents_collapsed;
     let mut ordinal = 0;
     let sections = catalog.agent_sections(s);
     let group_rows = sections.len();
     let task_count: usize = sections.iter().map(|section| section.tabs.len()).sum();
     let show_agents = sidebar::show_agents(s, group_rows);
-    for (group, section) in sections.into_iter().enumerate() {
+    for (group, section) in sections.into_iter().filter(|_| !agents_collapsed).enumerate() {
         let heading = if section.foldable {
             let title = if section.folded {
                 "▸ Settled"
@@ -1602,6 +1795,7 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
             };
             group_text(title, Some(section.tabs.len()), section.tone)
                 .key(sidebar::SETTLED)
+                .h(sidebar::touch_target(touch, sidebar::GROUP_ROW))
                 .role("button")
                 .expanded(!section.folded)
                 .label(if section.folded {
@@ -1638,34 +1832,35 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
         }
         agents = agents.child(heading);
         if !section.folded {
-            agents = task_rows(s, agents, section.tabs, &mut ordinal);
+            agents = task_rows(s, agents, section.tabs, &mut ordinal, touch);
         }
     }
 
     let space_heading = row()
-        .h(sidebar::HEADER)
+        .h(header_height)
         .pl(9.0)
         .pr(14.0)
         .fill(color(theme::CHROME))
         .items_center()
-        .child(sidebar::spaces_disclosure(s, catalog.spaces.len(), false))
+        .child(sidebar::spaces_disclosure(s, catalog.spaces.len(), false, touch))
         .child(el().grow(1.0))
-        .children((online || show_agents).then(|| sidebar::options_button(s)));
+        .children((online || show_agents).then(|| sidebar::options_button(s, touch)));
     let spaces_pane = col()
         .key("command-spaces-pane")
         .w_full()
-        .min_h(sidebar::HEADER)
+        .min_h(header_height)
         .shrink();
     let spaces_pane = if spaces_collapsed {
-        spaces_pane.h(sidebar::HEADER)
+        spaces_pane.h(header_height)
     } else if show_agents {
         spaces_pane.h(sidebar::spaces_height(
-            s.command.sidebar_height,
+            s,
             space_rows,
             shell_rows,
             group_rows,
             ordinal,
-            sidebar::wanted_archive_height(s),
+            sidebar::wanted_archive_height(s, touch_actions),
+            touch,
         ))
     } else {
         spaces_pane.grow(1.0)
@@ -1695,63 +1890,67 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
                         spaces,
                         "command-space-rows",
                         space_rows + shell_rows,
-                        sidebar::SPACE_ROW,
+                        space_height,
                     )
                 },
             )
         }));
     let heading = row()
-        .h(sidebar::HEADER)
-        .px(14.0)
-        .gap(7.0)
+        .h(header_height)
+        .pl(9.0)
+        .pr(14.0)
         .fill(color(theme::CHROME))
         .items_center()
-        .child(section("Agents"))
-        .child(
-            text(task_count.to_string())
-                .font(font(pt(11.0), 500.0).mono())
-                .color(color(theme::MUTED)),
-        );
-    let agents = col()
+        .child(sidebar::agents_disclosure(s, task_count, false, touch));
+    let agents_pane = col()
         .key("command-agents-pane")
         .w_full()
-        .grow(1.0)
-        .min_h(sidebar::MIN_AGENT_PANE_HEIGHT)
-        .child(heading)
-        .child(sidebar::scroll(
+        .child(heading);
+    let agents = if agents_collapsed {
+        agents_pane.h(header_height)
+    } else {
+        agents_pane.grow(1.0).min_h(sidebar::MIN_AGENT_PANE_HEIGHT).child(sidebar::scroll(
             sidebar::AGENTS,
             sidebar::with_archive(
                 s,
+                width,
+                touch_actions,
                 sidebar::window_rows(
                     agents,
                     "command-agent-rows",
                     group_rows + ordinal,
-                    order::ROW_HEIGHT,
+                    sidebar::touch_target(touch, order::ROW_HEIGHT),
                 ),
             ),
-        ));
+        ))
+    };
 
     let central_creation =
         crate::terminal::shows_empty_workspace_action(s) && s.snapshot.sessions.len() != 1;
-    let actions = (!central_creation).then(|| {
+    let actions = {
         let actions = row()
             .key("command-sidebar-actions")
-            .h(sidebar::FOOTER)
+            .h(sidebar::touch_target(touch_actions, sidebar::FOOTER))
             .px(10.0)
             .gap(6.0)
             .items_center();
         [
             divider().key("command-sidebar-actions-divider"),
-            actions.child(if online {
-                sidebar::new_control(s)
+            actions.children((!central_creation).then(|| if online {
+                sidebar::new_control(s, touch_actions)
+            } else if crate::servers::multiple(s) || !crate::connection_ui::active_enabled(s) {
+                crate::ui::chrome_button("sidebar-servers", "Servers", false, crate::connection_ui::open)
+                    .label("Servers")
+                    .h(sidebar::touch_target(touch_actions, 32.))
             } else {
-                label("Waiting for Rex")
-            }),
+                label("Waiting for Rex").truncate().min_w(0.)
+            })).child(el().grow(1.)).child(crate::ui::chrome_button("sidebar-settings","Settings",false,shortcuts::open_settings)
+                 .h(sidebar::touch_target(touch_actions,28.)).px(5.)),
         ]
-    });
-    col()
+    };
+    let sidebar = col()
         .key("command-sidebar")
-        .w(pane_sizes::width(s, pane_sizes::Pane::Sidebar))
+        .w(width)
         .h_full()
         .min_h(0.0)
         .fill(color(crate::theme::PANEL))
@@ -1766,11 +1965,26 @@ pub(crate) fn sidebar(s: &State, catalog: &Catalog<'_>, online: bool) -> El {
                 .into_iter()
                 .flatten(),
         )
-        .children((spaces_collapsed && !show_agents).then(|| el().grow(1.0)))
-        .children(actions.into_iter().flatten())
+        .children(((spaces_collapsed && !show_agents) || (show_agents && agents_collapsed))
+            .then(|| el().grow(1.0)))
+        .children(actions);
+    if !s.compact_layout {
+        return sidebar;
+    }
+    // The keyboard belongs to the modal. Keep the obscured drawer's
+    // existing viewport so its scroll position survives dismissal.
+    let covered = s.launch.open || s.command.repositories.dialog.is_some();
+    let min_height = if covered { s.command.sidebar_height } else { 0.0 };
+    col().w_full().h_full().min_h(0.0).child(sidebar.min_h(min_height))
 }
 
-fn task_rows(s: &State, mut section: El, tabs: Vec<&Tab<'_>>, ordinal: &mut usize) -> El {
+fn task_rows(
+    s: &State,
+    mut section: El,
+    tabs: Vec<&Tab<'_>>,
+    ordinal: &mut usize,
+    touch: bool,
+) -> El {
     // The status view keeps timed waits in deadline order after manually ordered holds.
     let peers = order::Peers::new(s, &tabs);
     for tab in tabs {
@@ -1788,6 +2002,7 @@ fn task_rows(s: &State, mut section: El, tabs: Vec<&Tab<'_>>, ordinal: &mut usiz
             shortcut,
             tab.title(),
             inline_pulls.is_some(),
+            touch,
         );
         // The selected agent and the pull requests listed under it are one highlighted
         // block, so moving into one of its pull requests stays inside the task.
@@ -1814,21 +2029,42 @@ fn restoring_catalog(s: &State) -> bool {
         && matches!(s.snapshot.connection, collie::worker::Connection::Online(_))
 }
 
+fn terminal_identity<'a>(tab: Option<&'a Tab<'_>>) -> &'a str {
+    match tab.map(|tab| (tab.provider, tab.title())) {
+        None => "Terminal",
+        Some((None, "shell")) => "Shell",
+        Some((_, title)) => title,
+    }
+}
+
+fn terminal_status_mark(tab: &Tab<'_>) -> Option<El> {
+    let group = tab.group?;
+    Some(task_row::status_mark(tab, color(group.tone()), 10.0, el())
+        .key("terminal-task-status")
+        .w(12.0)
+        .a11y_hidden())
+}
+
+fn terminal_server(s: &State) -> Option<&str> {
+    if !crate::servers::multiple(s) {
+        return None;
+    }
+    crate::servers::name(s, &crate::servers::active(s))
+}
+
 pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
     let mut details = row().grow(1.0).min_w(0.0).gap(8.0).items_center();
+    let server = terminal_server(s).map(|name| task_row::server_badge(name, false).key("terminal-server"));
     let Some(tab) = catalog.all().find(|tab| tab.is_current(s)) else {
-        return details.child(label("Terminal").key("terminal-task-title"));
+        return details.child(label("Terminal").key("terminal-task-title")).children(server);
     };
     let directory = tab.folder();
     let folder = Path::new(directory)
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or(directory);
-    let title = match (tab.provider, tab.title()) {
-        (None, "shell") => "Shell",
-        (_, title) => title,
-    };
-    details = details.child(
+    let title = terminal_identity(Some(tab));
+    details = details.children(terminal_status_mark(tab)).child(
         text(title)
             .key("terminal-task-title")
             .shrink()
@@ -1836,7 +2072,7 @@ pub(crate) fn terminal_context(s: &State, catalog: &Catalog<'_>) -> El {
             .color(color(theme::TEXT))
             .truncate()
             .help_when_truncated(title),
-    );
+    ).children(server);
     if let Some(provider) = tab.provider {
         if !crate::ui::title_names_provider(title, provider.name()) {
             details = details.child(
@@ -1877,8 +2113,61 @@ pub(crate) fn finder_button() -> El {
         .child(crate::ui::search_icon())
 }
 
-pub(crate) fn finder_view(s: &State, width: f32, height: f32) -> Option<El> {
-    finder::view(s, width, height)
+/// The folded title carries the destination even when a retry or shared-size
+/// warning takes over the quieter second line.
+pub(crate) fn terminal_switcher(s: &State, catalog: &Catalog<'_>, retry: bool) -> El {
+    let tab = catalog.all().find(|tab| tab.is_current(s));
+    let title = terminal_identity(tab);
+    let server = terminal_server(s);
+    let group = tab.and_then(|tab| tab.group);
+    let space = tab.map_or("", |tab| tab.space.label.as_str());
+    let state = group.map_or("", Group::name);
+    let shared = terminal_tools::shared_size(s);
+    let notice = crate::ui::sheet_notice(s);
+    let subtitle = match (notice, retry, shared.as_deref()) {
+        (Some(message), _, _) => row().w_full().items_center()
+            .scroll_x().scroll_edge_fade(10.0)
+            // Let the scroll view claim a swipe before a tap reaches Finder.
+            .child(text(message).key("collie-notice").role("status")
+                .on_background_press_tx(finder::toggle).preserve_focus_on_press(true)
+                .font(crate::ui::type_scale::metadata()).color(color(theme::WORKING))
+                .help(message)),
+        (_, true, _) => crate::ui::terminal_retry_status(true),
+        (_, _, Some(size)) => label(format!("Shared {size}")).truncate(),
+        _ if tab.is_none() && server.is_some() => label(server.unwrap_or_default())
+            .key("terminal-server").truncate().min_w(0.),
+        _ => row().w_full().gap(5.0).items_center()
+            .children(tab.and_then(terminal_status_mark))
+            .child(text(if group.is_some() { format!("{state} · {space}") } else { space.to_owned() })
+                .font(crate::ui::type_scale::metadata()).color(color(theme::MUTED)).truncate().min_w(0.0).grow(1.0))
+            .children(server.map(|name| task_row::server_badge(name, true).key("terminal-server"))),
+    };
+    let shared = shared.map(|size| format!("Shared terminal size {size}"));
+    let retry = retry.then_some(crate::terminal::composer::RETRY_HELP);
+    let label = [title, server.unwrap_or_default(), state, space, notice.unwrap_or_default(), retry.unwrap_or_default(),
+        shared.as_deref().unwrap_or_default(), "Switch tasks or terminals"]
+        .into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(". ");
+    chrome_button("show-finder", "", false, finder::toggle)
+        .label(label)
+        .help("Find tasks or terminals")
+        .press_on_return()
+        .preserve_focus_on_press(true)
+        .grow(1.0)
+        .min_w(0.0)
+        .h(44.0)
+        .px(2.0)
+        .justify_start()
+        .clip_rounded(0.0)
+        .child(col().grow(1.0).min_w(0.0)
+            .child(row().key("workspace-title").w_full().h(18.0).items_center().gap(4.0)
+                .child(text(title).key("terminal-task-title").font(crate::ui::type_scale::title())
+                    .color(color(theme::TEXT)).shrink().min_w(0.0).truncate().help_when_truncated(title))
+                .child(text("▾").font(font(10.0, 550.0)).color(color(theme::MUTED)).a11y_hidden()))
+            .child(subtitle.h(15.0)))
+}
+
+pub(crate) fn finder_view(s: &State, bounds: [f32; 4], touch: bool) -> Option<El> {
+    finder::view(s, bounds, touch)
 }
 
 pub(crate) fn showing_shell_workspace(s: &State) -> bool {
@@ -1886,8 +2175,11 @@ pub(crate) fn showing_shell_workspace(s: &State) -> bool {
 }
 
 pub(crate) fn workspace_overlay_open(s: &State) -> bool {
-    s.show_notifications
-        || s.connection_details.open
+    s.show_notifications || workspace_dialog_open(s)
+}
+
+pub(crate) fn workspace_dialog_open(s: &State) -> bool {
+    s.connection_details.open
         || s.launch.open
         || s.command.palette.is_some()
         || s.command.shortcuts.is_some()
@@ -1898,6 +2190,7 @@ pub(crate) fn workspace_overlay_open(s: &State) -> bool {
         || s.confirm_close.is_some()
         || s.task_cleanup.is_some()
         || s.archive_retention.is_some()
+        || s.usage.is_some()
         || pulls::link_editor::editing(s)
         || inspector::links::editing(s)
         || crate::review_ui::drafts::library_open(s)
@@ -1913,6 +2206,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         || crate::review_ui::drafts::open(s)
         || s.task_cleanup.is_some()
         || s.archive_retention.is_some()
+        || s.usage.is_some()
     {
         return false;
     }
@@ -1933,7 +2227,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.command.palette.is_some() {
         return palette::key(s, event, tx);
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if crate::local_html::key(s, event, tx) {
         return true;
     }
@@ -2125,7 +2419,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if shortcuts::key(s, event, tx) || navigation::layout_key(s, event, tx) {
         return true;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if bracket == Some(false) && !workspace_overlay_open(s) && s.can_toggle_review_report() {
         if !tx.key_repeat() {
             s.toggle_review_report(tx);
@@ -2154,17 +2448,6 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             }
             return true;
         }
-    }
-    if event.is_command('e') && s.epic.worker.is_some() {
-        if !tx.key_repeat() {
-            s.set_notification_center_open(false);
-            if s.epic.open {
-                s.hide_epic(tx);
-            } else {
-                s.show_epic(tx);
-            }
-        }
-        return true;
     }
     if s.epic.open || s.review.open || s.show_notifications {
         return false;
@@ -2397,7 +2680,16 @@ mod tests {
     }
 
     #[test]
-    fn only_known_older_codex_permission_reports_are_superseded() {
+    fn only_known_closed_provider_requests_supersede_older_rex_reports() {
+        let mut codex = claude("done");
+        codex.provider = Provider::Codex;
+        codex.closed_requests.push(hq::ClosedRequest {
+            id: "approval".into(),
+            kind: "approval".into(),
+            body: "Approve Bash".into(),
+            resolved: 1,
+            answer: None,
+        });
         let mut report: ProgramStatus = serde_json::from_value(serde_json::json!({
             "state": "blocked",
             "kind": "permission",
@@ -2405,13 +2697,34 @@ mod tests {
             "updated_at": "1970-01-01T01:00:01.123456789+01:00",
         }))
         .unwrap();
-        assert!(expired_codex_permission(&report, Some(1)));
-        assert!(!expired_codex_permission(&report, Some(0)));
-        assert!(!expired_codex_permission(&report, None));
+        assert!(closed_request_report(&report, &codex));
+        codex.closed_requests[0].resolved = 0;
+        assert!(!closed_request_report(&report, &codex));
+        codex.closed_requests[0].resolved = 1;
         report.kind = "ask".into();
-        assert!(!expired_codex_permission(&report, Some(1)));
+        assert!(!closed_request_report(&report, &codex));
         report.kind = "permission".into();
         report.updated_at = None;
-        assert!(!expired_codex_permission(&report, Some(1)));
+        assert!(!closed_request_report(&report, &codex));
+
+        let mut claude = claude("done");
+        claude.closed_requests.push(hq::ClosedRequest {
+            id: "question".into(),
+            kind: "question".into(),
+            body: "Keep the patch?".into(),
+            resolved: 1,
+            answer: None,
+        });
+        report.effective_app = "claude-code".into();
+        report.kind = "question".into();
+        report.updated_at = Some("1970-01-01T00:00:01Z".into());
+        report.msg = "answer: Keep the patch? (Keep · Replace)".into();
+        assert!(closed_request_report(&report, &claude));
+        assert!(!closed_request_report(&report, &codex));
+        report.msg = "answer: Keep the new patch? (Keep · Replace)".into();
+        assert!(!closed_request_report(&report, &claude));
+        report.msg = "answer: Keep the patch? (Keep · Replace)".into();
+        report.updated_at = Some("1970-01-01T00:00:02Z".into());
+        assert!(!closed_request_report(&report, &claude));
     }
 }

@@ -4,21 +4,96 @@ use crate::{
     ui::{chrome_button, color, dot, font, label},
 };
 use collie::hq::Notification;
-use rune::{Color, El, Key, LineCap, Path, Shape, Tx, canvas, col, el, row, text};
+use rune::{Color, Cx, El, Key, LineCap, Path, ScrollSpec, Shape, Tx, canvas, col, el, row, text};
 
+#[cfg(all(target_os = "android", collie_webview))]
+pub(crate) mod android;
 mod archive;
+#[cfg(any(all(target_os = "android", collie_webview), test))]
+mod background_lease;
 mod center;
 #[cfg(target_os = "macos")]
 pub(crate) mod desktop;
+#[cfg(all(target_os = "android", collie_webview))]
+pub(crate) use android as system;
 pub(crate) use archive::{ArchiveUndo, poll as poll_archive, undo_archive, undo_identity};
 use center::open_toast;
 pub(super) use center::{focus_first, sync_focus, view as center};
+mod completion;
+mod rex_completion;
+#[cfg(target_os = "macos")]
+pub(crate) use desktop as system;
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(collie_webview, test))]
 pub(crate) fn system_alert(event: &collie::hq::Notification) -> bool {
     event.dismissed.is_none()
         && ((event.source == "agent" && event.question.is_some())
             || (event.source == "wait" && event.target.is_some()))
+}
+
+#[cfg(any(collie_webview, test))]
+fn valid_event_id(id: &str) -> bool {
+    let local = crate::server_id::local(id);
+    local.len() == 32
+        && local.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && crate::server_id::server_of(id)
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+pub(crate) fn queue_activation(s: &mut State, tx: &mut Tx, id: String) {
+    crate::command_ui::navigation::cancel_workspace_restore(s);
+    let timeout = std::time::Duration::from_secs(15);
+    s.notification_activation = Some((id, std::time::Instant::now() + timeout));
+    tx.wake_after(timeout);
+}
+
+pub(crate) fn poll_activation(s: &mut State, tx: &mut Tx) -> bool {
+    let Some((id, expires)) = s.notification_activation.take() else {
+        return false;
+    };
+    #[cfg(all(target_os = "android", feature = "android-client"))]
+    let configuring = s.android.editing;
+    #[cfg(not(all(target_os = "android", feature = "android-client")))]
+    let configuring = false;
+    let from_rex = rex_completion::block_id(&id).is_some();
+    let owner = crate::server_id::server_of(&id);
+    let (online, hq_error) = if crate::servers::multiple(s)
+        && let Some(worker) = &s.worker
+    {
+        let online = worker.server_statuses().iter().any(|server| {
+            server.id == owner && matches!(server.connection, crate::worker::Connection::Online(_))
+        });
+        (
+            online,
+            s.hq_worker
+                .as_ref()
+                .is_none_or(|hq| !hq.has_server(owner) || hq.error_for(owner).is_some()),
+        )
+    } else {
+        (
+            matches!(s.snapshot.connection, crate::worker::Connection::Online(_)),
+            s.hq_error.is_some(),
+        )
+    };
+    let blocked = configuring
+        || crate::command_ui::workspace_dialog_open(s)
+        || crate::review_ui::drafts::open(s)
+        || (!from_rex && (!s.attention_loaded || hq_error))
+        || !online;
+    if blocked {
+        s.notification_activation = Some((id, expires));
+        return false;
+    }
+    if center::open_activation(s, tx, &id) {
+        return true;
+    }
+    if std::time::Instant::now() >= expires {
+        center::show_activation_history(s, tx, &id);
+        return true;
+    }
+    s.notification_activation = Some((id, expires));
+    false
 }
 
 pub(crate) fn hide_toasts(s: &mut State) {
@@ -27,8 +102,12 @@ pub(crate) fn hide_toasts(s: &mut State) {
     crate::today_ui::dismiss_undo_toast(s);
 }
 
-pub(super) fn toolbar(s: &State) -> Option<El> {
-    if !s.hq_expected() {
+pub(super) fn toolbar(s: &State, compact: bool) -> Option<El> {
+    #[cfg(target_os = "android")]
+    let rex_alerts = s.android.rex_profile().is_some();
+    #[cfg(not(target_os = "android"))]
+    let rex_alerts = false;
+    if !s.hq_expected() && !rex_alerts {
         return None;
     }
     let unread = s
@@ -70,7 +149,7 @@ pub(super) fn toolbar(s: &State) -> Option<El> {
             .focusable(true)
             .press_on_return()
             .focus_ring(1.0, 0.0, color(theme::LINK))
-            .size(52.0, 28.0)
+            .size(52.0, if compact { 44.0 } else { 28.0 })
             .center()
             .gap(4.0)
             .radius(4.0)
@@ -125,6 +204,11 @@ fn toast(s: &State, event: &Notification) -> El {
     let open = move |s: &mut State, tx: &mut Tx| open_toast(s, tx, &open_id);
     let action = center::toast_action(s, event);
     let needs_you = center::agent_request(event);
+    let dismiss_size = if cfg!(target_os = "android") || s.compact_layout {
+        44.0
+    } else {
+        24.0
+    };
     row()
         .key(format!("toast/{id}"))
         .w_full()
@@ -192,16 +276,21 @@ fn toast(s: &State, event: &Notification) -> El {
             })
             .press_on_return()
             .preserve_focus_on_press(true)
-            .w(24.0)
-            .h(24.0)
+            .size(dismiss_size, dismiss_size)
             .px(0.0)
             .label("Dismiss notification")
             .help("Dismiss notification"),
         )
 }
 
-pub(super) fn toasts(s: &State) -> Option<El> {
-    let today = crate::today_ui::undo_toast(s);
+pub(super) fn toasts(
+    s: &State,
+    cx: &Cx<State>,
+    (width, height): (f32, f32),
+    [_, right, bottom, _]: [f32; 4],
+) -> Option<El> {
+    let touch = cfg!(target_os = "android") || s.compact_layout || cx.touch_controls();
+    let today = crate::today_ui::undo_toast(s, touch);
     if (s.toast_ids.is_empty()
         && !s.archive_undo.as_ref().is_some_and(ArchiveUndo::available)
         && today.is_none()
@@ -215,12 +304,32 @@ pub(super) fn toasts(s: &State) -> Option<El> {
     {
         return None;
     }
-    let mut stack =
-        col()
-            .key("notification-toasts")
-            .w(326.0)
-            .gap(8.0)
-            .pin(None, None, Some(22.0), Some(22.0));
+    let margin = if width < 370.0 { 12.0 } else { 22.0 };
+    let vertical_margin = if height <= 260.0 { 8.0 } else { margin };
+    let header_height = cx.layout_with("app-header", |rect| rect[3]).unwrap_or(0.0);
+    let composer_height = if cx.keyboard_inset() > 0.0 {
+        composer_height(cx)
+    } else {
+        0.0
+    };
+    let stack_height = height - header_height - composer_height - 2.0 * vertical_margin;
+    if stack_height <= 0.0 {
+        return None;
+    }
+    let mut stack = col()
+        .key("notification-toasts")
+        .w((width - 2.0 * margin).clamp(0.0, 326.0))
+        .max_h(stack_height)
+        .gap(8.0)
+        .pin(
+            None,
+            None,
+            Some(right + margin),
+            Some(bottom + composer_height + vertical_margin),
+        )
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        });
     if !s.toast_ids.is_empty() {
         stack = stack.child(
             row().w_full().justify_end().child(
@@ -229,6 +338,11 @@ pub(super) fn toasts(s: &State) -> Option<El> {
                     if tx.by_keys() {
                         tx.focus_when_shown("show-notifications", true);
                     }
+                })
+                .h(if cfg!(target_os = "android") || s.compact_layout {
+                    44.0
+                } else {
+                    28.0
                 })
                 .press_on_return()
                 .preserve_focus_on_press(true),
@@ -250,10 +364,40 @@ pub(super) fn toasts(s: &State) -> Option<El> {
     Some(stack)
 }
 
+fn composer_height(cx: &Cx<State>) -> f32 {
+    if let Some([_, top, _, height]) = cx.layout_with("compact-composer", |rect| rect) {
+        // In portrait the key panel sits above the composer. In short landscape
+        // it sits beside it, so both rows can share the same bottom clearance.
+        let keys_top = cx
+            .layout_with("compact-special-keys", |rect| rect[1])
+            .unwrap_or(top);
+        return height + (top - keys_top).max(0.0);
+    }
+    cx.layout_with("review-tuicr-composer", |rect| rect[3])
+        .unwrap_or(0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::system_alert;
     use collie::{backend::Target, hq::Notification};
+
+    #[test]
+    fn event_activation_preserves_valid_server_ids_only() {
+        let id = "a".repeat(32);
+        assert!(super::valid_event_id(&id));
+        assert!(super::valid_event_id(&crate::server_id::qualify(
+            "office-1", &id
+        )));
+        for server in ["bad/name", "~rx.inject", "space key"] {
+            assert!(!super::valid_event_id(&crate::server_id::qualify(
+                server, &id
+            )));
+        }
+        assert!(!super::valid_event_id(&crate::server_id::qualify(
+            "office-1", "bad"
+        )));
+    }
 
     #[test]
     fn banners_are_for_unread_requests_and_ready_waits() {

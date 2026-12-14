@@ -70,6 +70,9 @@ fn track(
                 (event.x / cells.width) as u16,
                 (event.y / cells.height) as usize,
             )?;
+            if !super::links::can_open_on_client(s, terminal.target(), &link) {
+                return None;
+            }
             let mouse = frame.wheel == WheelBehavior::Mouse && !frame.reading_history;
             Some(Over {
                 terminal: terminal.clone(),
@@ -102,4 +105,34 @@ pub(super) fn bind(s: &State, terminal: RoutedTerminal, cells: CellSize, grid: E
                 tx.live_only();
             }
         })
+}
+
+#[cfg(collie_webview)]
+pub(super) fn open_touch_link(
+    s: &mut State,
+    terminal: &RoutedTerminal,
+    cells: CellSize,
+    first_row: usize,
+    tx: &mut Tx,
+) -> bool {
+    if !tx.touch_tap() {
+        return false;
+    }
+    let Some(point) = tx
+        .press_point()
+        .filter(|point| point.x >= 0.0 && point.y >= 0.0)
+    else {
+        return false;
+    };
+    let Some(link) = terminal.frame(s).and_then(|frame| {
+        frame
+            .web_link_at(
+                (point.x / cells.width) as u16,
+                (point.y / cells.height) as usize + first_row,
+            )
+            .map(std::borrow::Cow::into_owned)
+    }) else {
+        return false;
+    };
+    super::links::open_default(s, terminal, &link, tx)
 }

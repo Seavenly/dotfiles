@@ -24,6 +24,10 @@ pub fn var(name: &str) -> Option<String> {
 /// Settings such as Command preferences: Application Support on a Mac,
 /// `LOCALAPPDATA` on Windows, `XDG_CONFIG_HOME` elsewhere.
 pub fn config_root() -> Option<PathBuf> {
+    #[cfg(all(target_os = "android", feature = "android-client"))]
+    if let Some(root) = crate::android_ssh::private_directory() {
+        return Some(root.join("config"));
+    }
     let (old, new) = if cfg!(target_os = "macos") {
         let support = home()?.join("Library/Application Support");
         (support.join("Rune Rex"), support.join("Collie"))
@@ -41,6 +45,10 @@ pub fn config_root() -> Option<PathBuf> {
 /// Local records such as the usage journal: Application Support on a Mac,
 /// `XDG_STATE_HOME` elsewhere.
 pub fn state_root() -> Option<PathBuf> {
+    #[cfg(all(target_os = "android", feature = "android-client"))]
+    if let Some(root) = crate::android_ssh::private_directory() {
+        return Some(root.join("state"));
+    }
     if cfg!(target_os = "macos") {
         return config_root();
     }

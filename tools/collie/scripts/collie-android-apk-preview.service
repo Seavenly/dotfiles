@@ -1,0 +1,11 @@
+[Unit]
+Description=Collie Android releases over SSH
+
+[Service]
+WorkingDirectory=%h/.local/share/collie/android-releases
+ExecStart=/usr/bin/python3 -m http.server --bind 127.0.0.1 18766
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=default.target

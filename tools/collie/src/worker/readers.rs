@@ -1,7 +1,11 @@
 //! Read-only connections keep terminal output and metadata off the input lane.
-use super::{SearchAction, SelectionAction, ViewportChange, Wake};
+use super::{
+    SearchAction, SelectionAction, ViewportChange, Wake,
+    catalog::{self, Read},
+};
 use crate::{
-    backend::{Backend, Session, Target},
+    backend::{Backend, Session, Target, catalog::Reader},
+    protocol::Endpoint,
     terminal_screen::{TerminalFrame, TerminalScreen},
     terminal_stream::TerminalStream,
 };
@@ -13,8 +17,11 @@ use tokio::{
     time::Instant,
 };
 
-type Catalog = Option<(u64, Result<Arc<[Session]>, String>)>;
+type Catalog = Option<(u64, Read, Result<Arc<[Session]>, String>)>;
 type Preview = Option<(u64, Result<TerminalFrame, String>)>;
+
+const OUTPUT_FRAME_INTERVAL: Duration = Duration::from_millis(16);
+const SCROLL_FRAME_INTERVAL: Duration = Duration::from_millis(2);
 
 #[derive(Clone, Default)]
 struct Request {
@@ -45,13 +52,13 @@ impl Drop for Readers {
     }
 }
 impl Readers {
-    pub fn start(socket: &str, wake: Wake) -> Self {
+    pub fn start(endpoint: &Endpoint, wake: Wake) -> Self {
         let (catalog_request, requests) = watch::channel(0);
         let (catalog_output, catalog) = watch::channel(None);
-        let catalog_task = tokio::spawn(catalog_loop(socket.into(), requests, catalog_output));
+        let catalog_task = tokio::spawn(catalog_loop(endpoint.clone(), requests, catalog_output));
         Self {
             catalog,
-            preview: PreviewReader::start(socket, wake),
+            preview: PreviewReader::start_with_scroll_edge(endpoint, wake, true),
             catalog_request,
             task: catalog_task,
         }
@@ -83,12 +90,22 @@ impl Drop for PreviewReader {
 }
 
 impl PreviewReader {
-    pub fn start(socket: &str, wake: Wake) -> Self {
+    pub fn start(endpoint: &Endpoint, wake: Wake) -> Self {
+        Self::start_with_scroll_edge(endpoint, wake, false)
+    }
+
+    fn start_with_scroll_edge(endpoint: &Endpoint, wake: Wake, scroll_edge: bool) -> Self {
         let (request, requests) = watch::channel(Request::default());
         let (output, frames) = watch::channel(None);
         let (selection, actions) = mpsc::channel(64);
-        let task =
-            tokio::task::spawn_local(preview_loop(socket.into(), requests, output, actions, wake));
+        let task = tokio::task::spawn_local(preview_loop(
+            endpoint.clone(),
+            requests,
+            output,
+            actions,
+            wake,
+            scroll_edge,
+        ));
         Self {
             frames,
             request,
@@ -181,21 +198,37 @@ impl PreviewReader {
 }
 
 async fn catalog_loop(
-    socket: String,
+    endpoint: Endpoint,
     mut requests: watch::Receiver<u64>,
     output: watch::Sender<Catalog>,
 ) {
     let mut backend = None;
     let initial_retry = Duration::from_millis(450);
     let mut retry = initial_retry;
-    loop {
-        let epoch = *requests.borrow_and_update();
+    #[cfg(all(target_os = "android", collie_webview))]
+    let mut interest = crate::android_host::catalog_interest();
+    #[cfg(not(all(target_os = "android", collie_webview)))]
+    let (_foreground, mut interest) = watch::channel(crate::polling::Interest {
+        visible: true,
+        alerts: false,
+    });
+    let mut delay = Duration::ZERO;
+    while let Some(scope) = catalog::next(&mut requests, &mut interest, delay).await {
+        // Do not consume a mutation arriving after the timer won the race.
+        // Leaving it unseen lets the cancellation branch below supersede us.
+        let epoch = *requests.borrow();
         let result = tokio::select! {
             result = async {
                 if backend.is_none() {
-                    backend = Some(Backend::connect(&socket).await?);
+                    backend = Some(Reader::new(Backend::connect_endpoint(&endpoint).await?));
                 }
-                backend.as_mut().expect("connected catalog").catalog().await
+                let reader = backend.as_mut().expect("connected catalog");
+                let read = if !cfg!(target_os = "android") && scope == Read::Poll {
+                    Read::Workspace
+                } else {
+                    scope
+                };
+                reader.read(read).await
             } => result,
             changed = requests.changed() => {
                 if changed.is_err() {
@@ -204,44 +237,43 @@ async fn catalog_loop(
                 // A mutation has superseded this read. The abandoned socket
                 // could still contain replies from the cancelled request.
                 backend = None;
+                // changed() consumed the request. Preserve the full refresh
+                // even if the Activity stopped during the cancelled read.
+                requests.mark_changed();
                 continue;
             }
         }
-        .map(Arc::from)
         .map_err(|e: anyhow::Error| format!("{e:#}"));
         let failed = result.is_err();
-        if output.send(Some((epoch, result))).is_err() {
+        if output.send(Some((epoch, scope, result))).is_err() {
             return;
         }
-        let delay = if failed {
+        delay = if failed {
             backend = None;
             let delay = retry;
             retry = (retry * 2).min(Duration::from_secs(8));
             delay
         } else {
             retry = initial_retry;
-            Duration::from_secs(2)
+            crate::polling::current().catalog()
         };
-        tokio::select! {
-            _=tokio::time::sleep(delay)=>{},
-            changed=requests.changed()=>if changed.is_err() {return;},
-        }
     }
 }
 
 async fn preview_loop(
-    socket: String,
+    endpoint: Endpoint,
     mut requests: watch::Receiver<Request>,
     output: watch::Sender<Preview>,
     mut actions: mpsc::Receiver<(u64, SelectionAction)>,
     wake: Wake,
+    scroll_edge: bool,
 ) {
     loop {
         let request = requests.borrow_and_update().clone();
         let mut selection = requests.clone();
         if let Some(target) = &request.target {
             let result = tokio::select! {
-                result = preview(&socket, &request, target, &mut requests, &output, &mut actions, &wake) => result,
+                result = preview(&endpoint, &request, target, &mut requests, &output, &mut actions, &wake, scroll_edge) => result,
                 _ = selection.wait_for(|next| next.epoch != request.epoch) => continue,
             };
             if let Err(error) = result
@@ -263,21 +295,23 @@ async fn preview_loop(
 }
 
 async fn preview(
-    socket: &str,
+    endpoint: &Endpoint,
     initial: &Request,
     target: &Target,
     requests: &mut watch::Receiver<Request>,
     output: &watch::Sender<Preview>,
     actions: &mut mpsc::Receiver<(u64, SelectionAction)>,
     wake: &Wake,
+    scroll_edge: bool,
 ) -> Result<()> {
-    let mut backend = Backend::connect(socket).await?;
-    let mut stream = TerminalStream::connect(socket, &mut backend, target).await?;
+    let mut backend = Backend::connect_endpoint(endpoint).await?;
+    let mut stream = TerminalStream::connect_endpoint(endpoint, &mut backend, target).await?;
     let mut screen = TerminalScreen::restore(stream.initial_snapshot().await?, stream.nonce)?;
+    screen.set_scroll_edge(scroll_edge);
     let mut last_request = initial.clone();
     let mut frame = screen.frame(target)?;
     output.send(Some((initial.epoch, Ok(frame.clone()))))?;
-    let mut next_frame = Instant::now() + Duration::from_millis(16);
+    let mut next_frame = Instant::now() + OUTPUT_FRAME_INTERVAL;
     let mut dirty = false;
     loop {
         tokio::select! {
@@ -291,10 +325,11 @@ async fn preview(
                 if request.epoch != initial.epoch {
                     return Ok(());
                 }
+                let mut scrolled = false;
                 let previous_scroll = if last_request.scroll_reset != request.scroll_reset {
                     if let Some(row) = request.scroll_row {
                         screen.scroll_to_row(row);
-                        dirty = true;
+                        scrolled = true;
                     } else {
                         // An ordinary key requests live output, even when the
                         // viewport is already there. Keep its frame interval
@@ -308,6 +343,12 @@ async fn preview(
                 let scroll = request.scroll.saturating_sub(previous_scroll);
                 if scroll != 0 {
                     screen.scroll(scroll);
+                    scrolled = true;
+                }
+                if scrolled {
+                    // Publish local viewport changes before the next display frame.
+                    // Leave a short window to combine batched touch samples.
+                    next_frame = next_frame.min(Instant::now() + SCROLL_FRAME_INTERVAL);
                     dirty = true;
                 }
                 let search_revision = |request: &Request| request.search.as_ref().map(|query| query.revision);
@@ -353,7 +394,7 @@ async fn preview(
                     frame = next;
                     output.send(Some((initial.epoch, Ok(frame.clone()))))?;
                 }
-                next_frame = Instant::now() + Duration::from_millis(16);
+                next_frame = Instant::now() + OUTPUT_FRAME_INTERVAL;
                 dirty = false;
             }
         }

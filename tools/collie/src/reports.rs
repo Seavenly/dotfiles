@@ -1,4 +1,4 @@
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use collie::{
@@ -13,6 +13,56 @@ use rune::Tx;
 
 use crate::State;
 
+#[cfg(any(collie_webview, test))]
+pub(super) use collie::report_link::report_section;
+
+#[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub(crate) struct Bookmark {
+    pub(crate) target: Target,
+    pub(crate) address: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) section: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reading: Option<crate::command_ui::navigation::ReportReadingPosition>,
+}
+
+#[cfg(any(collie_webview, test))]
+impl Bookmark {
+    pub(super) fn link_for(&self, binding: &Binding) -> Option<collie::report_link::ReportLink<'_>> {
+        if self.target != binding.target {
+            return None;
+        }
+        collie::report_link::ReportLink::parse(&self.address).filter(|link| link.id == collie::server_id::local(&binding.id))
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub(super) struct PatchReturn {
+    pub(super) workspace: PatchWorkspace,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) page: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) section: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) reading: Option<crate::command_ui::navigation::ReportReadingPosition>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum PatchWorkspace {
+    Command,
+    Today,
+    Review,
+}
+
+/// A remote absolute path must never resolve to a same-named client file.
+/// Report URLs are portable and are resolved separately against their owner.
+pub(crate) fn local_files(s: &State, id: &str) -> bool {
+    !cfg!(target_os = "android")
+        && crate::servers::config(s, collie::server_id::server_of(id))
+            .is_ok_and(|config| config.host.is_empty())
+}
+
 pub(super) fn published<'a>(s: &'a State, target: &Target) -> Option<&'a Report> {
     s.attention
         .reports
@@ -20,7 +70,7 @@ pub(super) fn published<'a>(s: &'a State, target: &Target) -> Option<&'a Report>
         .find(|report| &report.target == target)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(super) fn report_agent<'a>(s: &'a State, target: &Target) -> Option<&'a str> {
     let mut matching = s.attention.agents.iter().filter(|agent| {
         &agent.target == target && agent.archived_at.is_none() && !agent.background_viewer
@@ -29,7 +79,7 @@ pub(super) fn report_agent<'a>(s: &'a State, target: &Target) -> Option<&'a str>
     matching.next().is_none().then_some(owner)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(super) fn sole_linked_review<'a>(s: &'a State, owner: &str) -> Option<&'a str> {
     let mut reviews = s
         .attention
@@ -41,13 +91,37 @@ pub(super) fn sole_linked_review<'a>(s: &'a State, owner: &str) -> Option<&'a st
     reviews.all(|key| key == review).then_some(review)
 }
 
-#[cfg(target_os = "macos")]
+// Portable links carry only the host's report ID. Never guess between two
+// servers publishing the same report, even when one is temporarily offline.
+#[cfg(any(collie_webview, test))]
+fn unique_report<'a>(reports: &'a [Report], id: &str) -> Option<&'a Report> {
+    let mut matches = reports.iter().filter(|report| collie::server_id::local(&report.id) == id);
+    let report = matches.next()?;
+    matches.next().is_none().then_some(report)
+}
+
+#[cfg(collie_webview)]
+pub(super) fn resolve_link(s: &State, id: &str) -> Option<Binding> {
+    let report = unique_report(&s.attention.reports, id)?;
+    let target = live_report_target(s, &report.id)?;
+    Some(Binding { target: target.clone(), id: report.id.clone() })
+}
+
+#[cfg(collie_webview)]
 pub(super) fn live_report_target<'a>(s: &'a State, id: &str) -> Option<&'a Target> {
     if s.hq_worker.is_none()
         || s.hq_error.is_some()
         || !s.attention_loaded
-        || !matches!(s.snapshot.connection, Connection::Online(_))
+        || (!crate::servers::multiple(s) && !matches!(s.snapshot.connection, Connection::Online(_)))
     {
+        return None;
+    }
+    let owner = collie::server_id::server_of(id);
+    if crate::servers::multiple(s) && !crate::servers::ready(s, owner) {
+        return None;
+    }
+    let worker = s.hq_worker.as_ref()?;
+    if !worker.has_server(owner) || worker.error_for(owner).is_some() {
         return None;
     }
     let target = &s
@@ -60,7 +134,7 @@ pub(super) fn live_report_target<'a>(s: &'a State, id: &str) -> Option<&'a Targe
     Some(target)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(super) fn updated(modified: Option<u64>) -> Option<String> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
     let elapsed = now.saturating_sub(modified? / 1000);
@@ -88,6 +162,10 @@ impl Source {
         let Some(worker) = &s.hq_worker else {
             return Self::Offline;
         };
+        let owner = collie::server_id::server_of(id);
+        if !worker.has_server(owner) || worker.error_for(owner).is_some() {
+            return Self::Offline;
+        }
         let Some(report) = published(s, target).filter(|report| report.id == id) else {
             return Self::Missing;
         };
@@ -112,17 +190,30 @@ pub(super) struct Binding {
 }
 
 impl Binding {
+    pub(super) fn has_live_terminal(&self, s: &State) -> bool {
+        matches!(s.snapshot.connection, Connection::Online(_))
+            && crate::ui::terminal_for(s, &self.target).is_some()
+    }
+
+    fn matches_displayed_terminal(&self, s: &State) -> bool {
+        !matches!(s.snapshot.connection, Connection::Online(_))
+            || self.has_live_terminal(s)
+            || (!s.snapshot.catalog_loaded
+                && s.snapshot.cached_sessions.as_deref().is_some_and(|sessions| {
+                    crate::ui::terminal_in(sessions, &self.target).is_some()
+                }))
+    }
+
     pub(super) fn matches_preview_owner(&self, s: &State) -> bool {
         s.attention_loaded
             && s.snapshot.selected.as_ref() == Some(&self.target)
             && published(s, &self.target).is_some_and(|report| report.id == self.id)
-            && (!matches!(s.snapshot.connection, Connection::Online(_))
-                || crate::ui::terminal_for(s, &self.target).is_some())
+            && self.matches_displayed_terminal(s)
     }
 
     pub(super) fn current(&self, s: &State) -> bool {
         s.hq_worker.is_some()
-            && matches!(s.snapshot.connection, Connection::Online(_))
+            && self.has_live_terminal(s)
             && self.matches_surface_owner(s)
     }
 
@@ -137,20 +228,19 @@ impl Binding {
     }
 
     fn matches_surface_owner(&self, s: &State) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if s.html.review_binding() == Some(self) {
             return self.matches_review_owner(s);
         }
         self.matches_preview_owner(s)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(super) fn matches_review_owner(&self, s: &State) -> bool {
         s.owns_review_report(self)
             && s.attention_loaded
             && published(s, &self.target).is_some_and(|report| report.id == self.id)
-            && (!matches!(s.snapshot.connection, Connection::Online(_))
-                || crate::ui::terminal_for(s, &self.target).is_some())
+            && self.matches_displayed_terminal(s)
     }
 }
 
@@ -160,7 +250,7 @@ pub(crate) struct Span {
     end: Point,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 #[derive(serde::Serialize)]
 pub(crate) struct DraftMark<'a> {
     pub span: &'a Span,
@@ -171,12 +261,12 @@ pub(crate) struct DraftMark<'a> {
 }
 
 #[derive(Clone, Debug, serde::Deserialize, Eq, PartialEq, serde::Serialize)]
-struct Point {
+pub(crate) struct Point {
     path: Vec<u32>,
     offset: u32,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 impl Span {
     pub(super) fn bounded(&self) -> bool {
         self.start.path.len() <= 32 && self.end.path.len() <= 32 && self.start != self.end
@@ -421,7 +511,7 @@ impl HunkLink {
 }
 
 impl PatchLink {
-    fn parse(fragment: &str) -> Option<Self> {
+    pub(super) fn parse(fragment: &str) -> Option<Self> {
         if fragment.len() > PATCH_LINK_LIMIT {
             return None;
         }
@@ -556,7 +646,7 @@ pub(super) enum PatchLinkError {
     UnlinkedPull,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 impl PatchLinkError {
     pub(super) fn message(self) -> &'static str {
         match self {
@@ -587,14 +677,63 @@ pub(super) fn open_patch_link(
     {
         return Err(PatchLinkError::UnlinkedPull);
     }
-    s.open_report_review(binding.clone(), link, tx);
+    s.open_report_review(binding.clone(), link, fragment, tx);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Patch, PatchLink};
+    use super::{Binding, Bookmark, Patch, PatchLink, report_section};
+    use crate::command_ui::navigation::ReportReadingPosition;
+    use collie::backend::Target;
     use collie::worktree::DiffScope;
+
+    #[test]
+    fn only_ordinary_report_heading_fragments_can_resume() {
+        assert_eq!(report_section("parser-%C3%A9"), Some("parser-%C3%A9"));
+        for rejected in [
+            "",
+            "heading%0D",
+            "heading%XZ",
+            "first#second",
+            "collie-review?file=example.rs",
+            "rune-review?file=example.rs",
+            "%63ollie-review%3Ffile=example.rs",
+        ] {
+            assert_eq!(report_section(rejected), None, "{rejected}");
+        }
+    }
+
+    #[test]
+    fn a_report_bookmark_keeps_its_subpage_and_belongs_to_one_terminal_and_report() {
+        let mut binding = Binding {
+            target: Target {
+                session: "session:notes".into(),
+                block: "block:notes".into(),
+            },
+            id: "a".repeat(48),
+        };
+        let bookmark = Bookmark {
+            target: binding.target.clone(),
+            address: format!("collie://report/{}/appendix/build%20notes.html", binding.id),
+            section: Some("findings".into()),
+            reading: Some(ReportReadingPosition {
+                revision: "revision-a".into(),
+                offset: 940,
+                width: 420,
+                point: None,
+            }),
+        };
+        assert_eq!(
+            bookmark.link_for(&binding).unwrap().page,
+            Some("appendix/build%20notes.html")
+        );
+        binding.target.block = "block:other".into();
+        assert!(bookmark.link_for(&binding).is_none());
+        binding.target = bookmark.target.clone();
+        binding.id = "b".repeat(48);
+        assert!(bookmark.link_for(&binding).is_none());
+    }
 
     #[test]
     fn a_patch_link_preserves_encoded_paths_and_line_side() {
@@ -876,5 +1015,31 @@ mod tests {
                 .is_none()
             );
         }
+    }
+}
+
+#[test]
+fn portable_report_links_require_unique_owners() {
+    let id = "b".repeat(48);
+    let report = |server: &str| Report {
+        target: Target {
+            session: collie::server_id::qualify(server, "s"),
+            block: collie::server_id::qualify(server, "b"),
+        },
+        id: collie::server_id::qualify(server, &id),
+        modified: None,
+        revision: None,
+    };
+    let reports = [report("lab"), report("")];
+    assert!(unique_report(&reports, &id).is_none());
+    let lab = unique_report(&reports[..1], &id).unwrap();
+    assert_eq!(lab.id, reports[0].id);
+    let bookmark = Bookmark {
+        target: lab.target.clone(), address: format!("collie://report/{id}"),
+        section: None, reading: None,
+    };
+    for item in &reports {
+        let binding = Binding { target: item.target.clone(), id: item.id.clone() };
+        assert_eq!(bookmark.link_for(&binding).is_some(), item == lab);
     }
 }

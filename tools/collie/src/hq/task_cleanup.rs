@@ -3,8 +3,12 @@ use std::{sync::mpsc, time::Duration};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
+use super::servers::local_id;
 use super::{Client, Worker, decode};
-use crate::backend::Target;
+use crate::{
+    backend::Target,
+    server_id::{local, qualify, server_of},
+};
 
 const ROOT: &str = "/v1/task-cleanup";
 
@@ -132,8 +136,17 @@ pub enum Status {
 pub type Pending<T> = mpsc::Receiver<std::result::Result<T, String>>;
 
 impl Worker {
-    pub fn cleanup_preview(&self, address: Address) -> Result<Pending<Plan>> {
-        request(self.client.clone(), move |client| {
+    fn cleanup_owner(&self, address: &mut Address) -> Result<Client> {
+        let client = self.client_for(server_of(&address.target.session))?;
+        address.target = client.local_target(&address.target)?;
+        if let Some(id) = &mut address.agent {
+            *id = local_id(&client.server, id)?;
+        }
+        Ok(client)
+    }
+
+    pub fn cleanup_preview(&self, mut address: Address) -> Result<Pending<Plan>> {
+        request(self.cleanup_owner(&mut address)?, move |client| {
             client.post_json_with_timeout(
                 &format!("{ROOT}/preview"),
                 Some(serde_json::to_value(address)?),
@@ -142,19 +155,26 @@ impl Worker {
         })
     }
 
-    pub fn cleanup_start(&self, confirmation: Confirmation) -> Result<Pending<Run>> {
-        request(self.client.clone(), move |client| {
-            client.post_json_with_timeout(
-                &format!("{ROOT}/start"),
-                Some(serde_json::to_value(confirmation)?),
-                Duration::from_secs(28),
-            )
-        })
+    pub fn cleanup_start(&self, mut confirmation: Confirmation) -> Result<Pending<Run>> {
+        request(
+            self.cleanup_owner(&mut confirmation.address)?,
+            move |client| {
+                let mut run: Run = client.post_json_with_timeout(
+                    &format!("{ROOT}/start"),
+                    Some(serde_json::to_value(confirmation)?),
+                    Duration::from_secs(28),
+                )?;
+                run.id = qualify(&client.server, &run.id);
+                Ok(run)
+            },
+        )
     }
 
     pub fn cleanup_progress(&self, run: String) -> Result<Pending<Progress>> {
+        let client = self.client_for(server_of(&run))?;
+        let run = local(&run).to_owned();
         identifier(&run)?;
-        request(self.client.clone(), move |client| {
+        request(client, move |client| {
             get(client, &format!("{ROOT}/runs/{run}"), 64 * 1024)
         })
     }
@@ -165,23 +185,47 @@ impl Worker {
         at: u64,
         attempt: Option<&str>,
     ) -> Result<Pending<ArchiveRecord>> {
-        identifier(&agent)?;
+        let client = self.client_for(server_of(&agent))?;
+        let agent = local(&agent);
+        identifier(agent)?;
         let mut path = format!("/v1/agents/{agent}/cleanup-result?at={at}");
         if let Some(attempt) = attempt {
-            identifier(attempt)?;
+            let attempt = local_id(&client.server, attempt)?;
+            identifier(&attempt)?;
             path.push_str(&format!("&attempt={attempt}"));
         }
-        request(self.client.clone(), move |client| {
-            get(client, &path, 256 * 1024)
+        request(client, move |client| {
+            let server = client.server.clone();
+            let mut record: ArchiveRecord = get(client, &path, 256 * 1024)?;
+            for history in record.older.iter_mut().chain(record.newer.iter_mut()) {
+                history.attempt = qualify(&server, &history.attempt);
+            }
+            Ok(record)
         })
     }
 
     pub fn hide_old_archive(&self, entries: Vec<ArchiveEntry>) -> Result<Pending<HiddenArchive>> {
-        request(self.client.clone(), move |client| {
-            client.post_json(
-                "/v1/archive/hide-old",
-                Some(serde_json::json!({ "entries": entries })),
-            )
+        let mut groups = std::collections::BTreeMap::<String, Vec<ArchiveEntry>>::new();
+        for mut entry in entries {
+            let server = server_of(&entry.id).to_owned();
+            entry.id = local(&entry.id).to_owned();
+            groups.entry(server).or_default().push(entry);
+        }
+        let groups = groups
+            .into_iter()
+            .map(|(server, entries)| Ok((self.client_for(&server)?, entries)))
+            .collect::<Result<Vec<_>>>()?;
+        request(groups, move |groups| {
+            let mut hidden = 0;
+            for (client, entries) in groups {
+                hidden += client
+                    .post_json::<HiddenArchive>(
+                        "/v1/archive/hide-old",
+                        Some(serde_json::json!({ "entries": entries })),
+                    )?
+                    .hidden;
+            }
+            Ok(HiddenArchive { hidden })
         })
     }
 }
@@ -208,9 +252,9 @@ fn get<T: serde::de::DeserializeOwned>(client: Client, path: &str, limit: u64) -
     decode(response, limit)
 }
 
-fn request<T: Send + 'static>(
-    client: Client,
-    read: impl FnOnce(Client) -> Result<T> + Send + 'static,
+fn request<C: Send + 'static, T: Send + 'static>(
+    client: C,
+    read: impl FnOnce(C) -> Result<T> + Send + 'static,
 ) -> Result<Pending<T>> {
     let (send, receive) = mpsc::channel();
     std::thread::Builder::new()

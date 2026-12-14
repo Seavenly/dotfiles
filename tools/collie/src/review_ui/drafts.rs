@@ -6,7 +6,7 @@ use collie::{
     worker::{Command, ReviewAgentRoute, ReviewQuestionDestination},
 };
 use rune::{
-    Color, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, auto_grow, col, el, row, text, text_input,
+    El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, auto_grow, col, el, row, text, text_input,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
@@ -15,7 +15,7 @@ use crate::{
     State,
     command_ui::CommandView,
     theme,
-    ui::{chrome_button, color, divider, font, label, primary_button},
+    ui::{chrome_button, color, divider, font, form_overlay, label, primary_button},
 };
 
 use super::{Detail, agent, diff};
@@ -27,10 +27,10 @@ mod library;
 mod list_view;
 mod quote;
 pub(crate) use excerpt::Excerpt;
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) use excerpt::report_selection;
 pub(super) use excerpt::{
-    code_at, code_selection, context_line, open_excerpt, selected_patch_hunks,
+    code_line, code_selection, context_line, open_excerpt, selected_patch_hunks,
 };
 use list_view::listed_notes;
 pub(super) use quote::CodeQuote;
@@ -44,6 +44,11 @@ const COPIED_SAVE_UNAVAILABLE: &str = "Copied with context. Draft storage is una
 const SAVE_BEFORE_CLOSE: &str = "Save or cancel this draft before closing Collie.";
 const INPUT: &str = "review-draft-input";
 const QUESTION_PREPARE: &str = "review-question-prepare";
+const PREPARE_SHORTCUT: &str = if cfg!(target_os = "macos") {
+    "Command-Shift-Enter"
+} else {
+    "Ctrl-Shift-Enter"
+};
 const LIST: &str = "review-draft-list";
 const FILTER: &str = "review-draft-filter";
 const SAVE_UNAVAILABLE: &str =
@@ -51,6 +56,14 @@ const SAVE_UNAVAILABLE: &str =
 
 fn draft_action(key: &str, title: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
     chrome_button(key, title, false, action).press_on_return()
+}
+
+fn touch_action(control: El, touch: bool) -> El {
+    if touch {
+        control.h(44.0).min_w(44.0)
+    } else {
+        control
+    }
 }
 
 fn save_action(title: &str, can_prepare: bool) -> El {
@@ -228,6 +241,10 @@ impl Note {
 pub(crate) struct Notes(Vec<Note>);
 
 impl Notes {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub(crate) fn set(&mut self, anchor: &Anchor, value: Option<Note>) {
         if let Some(index) = self.0.iter().position(|note| &note.anchor == anchor) {
             self.0.remove(index);
@@ -302,6 +319,14 @@ struct Editor {
     question: Option<Question>,
 }
 
+/// An interrupted editor's text, stored separately from a saved review note.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct EditorBuffer {
+    pub(crate) anchor: Anchor,
+    body: String,
+    kind: Kind,
+}
+
 impl Editor {
     fn has_edits(&self, notes: &Notes) -> bool {
         if let Some(saved) = notes.get(&self.anchor) {
@@ -334,10 +359,10 @@ pub(super) struct Panel {
 
 /// Where a comment over a report in Command opens: just below the text it quotes.
 pub(super) struct InPlace {
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(super) report: String,
     /// The quoted text's box in the window, when the page reported it.
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(super) area: Option<[f32; 4]>,
 }
 
@@ -350,14 +375,14 @@ struct Preparation {
 
 enum PasteDestination {
     Review(ReviewAgentRoute),
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     CommandReport(Box<crate::local_html::CommandReportPaste>),
 }
 
 enum Origin {
     Control(String),
     Conversation(String),
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     Report {
         id: String,
         page_epoch: u64,
@@ -376,7 +401,7 @@ impl Origin {
         {
             return Self::Conversation(owner.to_owned());
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if s.html.in_review() && agent.is_none() {
             let key = tx
                 .focused()
@@ -395,7 +420,7 @@ impl Origin {
     fn restore(self, s: &mut State, tx: &mut Tx) {
         match self {
             Self::Control(key) => tx.focus_when_shown(key, tx.by_keys()),
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             Self::Report { id, page_epoch } => {
                 if s.html
                     .shown_report()
@@ -419,7 +444,7 @@ impl Origin {
                 {
                     return;
                 }
-                #[cfg(target_os = "macos")]
+                #[cfg(collie_webview)]
                 if s.html.in_review() {
                     crate::local_html::focus_returned_report(s, tx);
                     return;
@@ -430,7 +455,7 @@ impl Origin {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) fn return_to_report_on_close(s: &mut State) {
     if let Some(binding) = s.html.shown_report()
         && let Some(panel) = &mut s.review.draft_panel
@@ -521,7 +546,7 @@ pub(super) fn report_scope(id: &str) -> String {
 /// The drafts the current view works with. A report open beside its terminal
 /// keeps to its own drafts, whatever Review last showed.
 pub(super) fn draft_scope(s: &State) -> Option<Scope<'_>> {
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if !s.review.open
         && let Some(binding) = s
             .html
@@ -538,7 +563,7 @@ fn matches_report(anchor: &Anchor, report: Option<&str>) -> bool {
 }
 
 fn selected_report(s: &State) -> Option<&str> {
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     {
         s.review
             .draft_report_id
@@ -558,14 +583,14 @@ fn selected_report(s: &State) -> Option<&str> {
                     .map(|binding| binding.id.as_str())
             })
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(collie_webview))]
     {
         let _ = s;
         None
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) fn has_report_notes(s: &State, id: &str) -> bool {
     s.command
         .review_drafts()
@@ -574,7 +599,7 @@ pub(crate) fn has_report_notes(s: &State, id: &str) -> bool {
         .any(|note| matches_report(&note.anchor, Some(id)))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 fn report_mark<'a>(
     anchor: &'a Anchor,
     report: &collie::hq::Report,
@@ -608,7 +633,7 @@ fn report_mark<'a>(
     })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 fn report_notes_at<'a>(
     s: &'a State,
     report: &collie::hq::Report,
@@ -623,7 +648,7 @@ fn report_notes_at<'a>(
     })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 /// The report comment being written or edited, whose quote its page keeps in view.
 pub(crate) fn active_report_anchor(s: &State) -> Option<&Anchor> {
     match &s.review.draft_panel.as_ref()?.page {
@@ -634,7 +659,7 @@ pub(crate) fn active_report_anchor(s: &State) -> Option<&Anchor> {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) fn report_marks<'a>(
     s: &'a State,
     report: &collie::hq::Report,
@@ -659,7 +684,7 @@ pub(crate) fn report_marks<'a>(
     marks
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) fn report_mark_anchor(
     s: &State,
     report: &collie::hq::Report,
@@ -672,7 +697,7 @@ pub(crate) fn report_mark_anchor(
         .map(|(note, _)| note.anchor.clone())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) fn edit_report_mark(s: &mut State, anchor: Anchor, tx: &mut Tx) -> bool {
     if !current_source(s, &anchor) {
         return false;
@@ -697,7 +722,7 @@ pub(crate) fn library_available(s: &State) -> bool {
 }
 
 /// Opens the comment over its report in Command, near the text it quotes.
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) fn place_over_report(
     s: &mut State,
     binding: &crate::reports::Binding,
@@ -792,7 +817,7 @@ pub(super) fn inline(draft: &Preview, old: bool, line: u32) -> El {
                     .child(
                         text(&draft.body)
                             .key(format!("diff-inline-draft/{side}/{line}"))
-                            .font(font(12.0, 500.0))
+                            .font(crate::ui::type_scale::control())
                             .color(color(theme::TEXT))
                             .wrap()
                             .max_lines(3)
@@ -836,7 +861,7 @@ pub(crate) fn list(s: &mut State, tx: &mut Tx) {
 }
 
 /// Opens a report's drafts over it in Command, rather than in Review.
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) fn list_over_report(s: &mut State, binding: &crate::reports::Binding, tx: &mut Tx) {
     if s.review.open || !s.html.shows_in_command(binding) {
         return;
@@ -924,7 +949,7 @@ pub(super) fn ask(s: &mut State, anchor: Anchor, context: String, tx: &mut Tx) {
 
 /// The conversation a report open beside its terminal belongs to, outside Review.
 fn command_report_owner(s: &State) -> Option<&str> {
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if !s.review.open
         && let Some(binding) = s.html.shown_report()
         && s.html.shows_in_command(binding)
@@ -998,8 +1023,14 @@ fn open_editor(
     if !(matches_draft(s, &anchor) || (library_open(s) && note.is_some())) {
         return;
     }
-    let value = TextEdit::new(note.map_or("", |note| &note.body));
-    let kind = if question.is_some() {
+    let buffer = s.command.review_editor_buffer(&anchor);
+    let value = TextEdit::new(buffer.map_or_else(
+        || note.map_or("", |note| note.body.as_str()),
+        |buffer| buffer.body.as_str(),
+    ));
+    let kind = if let Some(buffer) = buffer {
+        buffer.kind
+    } else if question.is_some() {
         Kind::Question
     } else {
         note.map_or(Kind::default(), |note| note.kind)
@@ -1074,6 +1105,16 @@ fn close(s: &mut State, tx: &mut Tx) {
         return;
     }
     if list_view::back_from_actions(s, tx) {
+        return;
+    }
+    if crate::system_back::in_progress() {
+        if !remember_editor_buffer(s) {
+            return;
+        }
+    } else if let Some(Panel { page: Page::Editor(editor), .. }) = &s.review.draft_panel
+        && !CommandView::write_review_editor_buffer(s, editor.anchor.clone(), None)
+    {
+        set_editor_error(s, SAVE_UNAVAILABLE);
         return;
     }
     let Some(mut panel) = s.review.draft_panel.take() else {
@@ -1161,11 +1202,14 @@ fn editor_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !tx.key_repeat() {
         let asking = matches!(&s.review.draft_panel, Some(Panel { page: Page::Editor(editor), .. })
             if editor.question.is_some());
-        let prepare = cfg!(target_os = "macos")
-            && event.mods.cmd
-            && event.mods.shift
-            && !event.mods.ctrl
-            && asking;
+        let mods = event.mods;
+        let prepare = asking
+            && mods.shift
+            && if cfg!(target_os = "macos") {
+                mods.cmd && !mods.ctrl
+            } else {
+                mods.ctrl && !mods.logo
+            };
         save_with(
             s,
             tx,
@@ -1192,6 +1236,23 @@ fn set_editor_error(s: &mut State, error: &'static str) {
     {
         editor.error = Some(error);
     }
+}
+
+fn remember_editor_buffer(s: &mut State) -> bool {
+    let Some(Panel { page: Page::Editor(editor), .. }) = &s.review.draft_panel else {
+        return true;
+    };
+    let anchor = editor.anchor.clone();
+    let buffer = editor.has_edits(s.command.review_drafts()).then(|| EditorBuffer {
+        anchor: anchor.clone(),
+        body: editor.value.text.clone(),
+        kind: editor.kind,
+    });
+    if !CommandView::write_review_editor_buffer(s, anchor, buffer) {
+        set_editor_error(s, SAVE_UNAVAILABLE);
+        return false;
+    }
+    true
 }
 
 fn save_with(s: &mut State, tx: &mut Tx, action: Save) {
@@ -1401,7 +1462,7 @@ fn prepare(
     position: Option<SourcePosition>,
     tx: &mut Tx,
 ) -> Result<(), &'static str> {
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if let Some(binding) = s.html.shown_report().cloned()
         && !s.review.open
         && s.html.shows_in_command(&binding)
@@ -1450,7 +1511,7 @@ fn queue_paste(
 ) -> Result<(), &'static str> {
     let target = match &destination {
         PasteDestination::Review(route) => ReviewQuestionDestination::Review(route.clone()),
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         PasteDestination::CommandReport(visit) => visit.destination(),
     };
     let (reply, received) = oneshot::channel();
@@ -1486,7 +1547,7 @@ fn queue_paste(
 
 /// Prepares a comment on a report open beside its terminal in that terminal, and shows the
 /// terminal with the prompt ready to send.
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 fn prepare_beside_report(
     s: &mut State,
     binding: &crate::reports::Binding,
@@ -1538,7 +1599,7 @@ pub(crate) fn poll_preparation(s: &mut State, tx: &mut Tx) -> bool {
     else {
         return false;
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if let PasteDestination::CommandReport(visit) = &destination
         && !visit.owns_page(s)
     {
@@ -1554,7 +1615,7 @@ pub(crate) fn poll_preparation(s: &mut State, tx: &mut Tx) -> bool {
     let result = result.and_then(|()| {
         let current = match &destination {
             PasteDestination::Review(route) => s.review_agent_route() == Some(route),
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             PasteDestination::CommandReport(visit) => visit.current(s),
         };
         if current {
@@ -1579,10 +1640,14 @@ pub(crate) fn poll_preparation(s: &mut State, tx: &mut Tx) -> bool {
     match destination {
         PasteDestination::Review(route) => {
             s.review.agent_follow_cursor = true;
-            tx.focus_when_shown(agent::input_key(&route), false);
+            if s.compact_layout {
+                s.focus_review_agent(tx);
+            } else {
+                tx.focus_when_shown(agent::input_key(&route), false);
+            }
             crate::command_ui::navigation::set_review_handoff(s, route, tx);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         PasteDestination::CommandReport(visit) => visit.reveal_terminal(s, tx),
     }
     true
@@ -1796,7 +1861,7 @@ pub(super) fn finish_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
 
 fn jump(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
     let position = SourcePosition::capture(s, anchor);
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if reveal_report(s, anchor, tx) {
         SourcePosition::close_panel(s, position);
         crate::local_html::focus_returned_report(s, tx);
@@ -1817,7 +1882,7 @@ fn show_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
         .and_then(Excerpt::report_id)
         .is_some()
     {
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if reveal_report(s, anchor, tx) {
             return;
         }
@@ -1833,7 +1898,7 @@ fn show_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 fn reveal_report(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
     let Some(excerpt) = &anchor.excerpt else {
         return false;
@@ -1846,7 +1911,7 @@ fn reveal_report(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
         && excerpt.reveal(s, &anchor.path)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 fn find_in_current_report(s: &mut State, anchor: &Anchor, tx: &mut Tx) -> bool {
     let Some(excerpt) = anchor.excerpt.as_ref().filter(|_| matches_draft(s, anchor)) else {
         return false;
@@ -1899,7 +1964,9 @@ fn open_conversation(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
     }
     show_source(s, anchor, tx);
     SourcePosition::close_panel(s, position);
-    if let Some(route) = s.review_agent_route() {
+    if !s.compact_layout
+        && let Some(route) = s.review_agent_route()
+    {
         tx.focus_when_shown(agent::input_key(route), true);
     } else {
         s.focus_review_agent(tx);
@@ -2094,7 +2161,7 @@ fn draft_preview(value: &str, limit: usize) -> String {
     preview
 }
 
-fn kind_picker(current: Kind) -> El {
+fn kind_picker(current: Kind, touch: bool) -> El {
     row()
         .role("group")
         .label("Draft type")
@@ -2103,61 +2170,70 @@ fn kind_picker(current: Kind) -> El {
         .children(Kind::ALL.into_iter().map(|kind| {
             let caption = kind.label();
             let key = format!("review-draft-kind/{}", caption.to_ascii_lowercase());
-            chrome_button(&key, caption, kind == current, move |s, _| {
-                if let Some(Panel {
-                    page: Page::Editor(editor),
-                    ..
-                }) = &mut s.review.draft_panel
-                {
-                    editor.kind = kind;
-                }
-            })
-            .press_on_return()
+            touch_action(
+                chrome_button(&key, caption, kind == current, move |s, _| {
+                    if let Some(Panel {
+                        page: Page::Editor(editor),
+                        ..
+                    }) = &mut s.review.draft_panel
+                    {
+                        editor.kind = kind;
+                    }
+                    remember_editor_buffer(s);
+                })
+                .role("radio")
+                .checked(kind == current)
+                .press_on_return(),
+                touch,
+            )
         }))
 }
 
 /// Where a comment over a report in Command sits: below the quoted text when there is room,
 /// otherwise above it. `left`, then `top` or `bottom`, the width and the height it may take.
-fn near_quote(
-    area: [f32; 4],
+#[derive(Debug, PartialEq)]
+struct QuotePosition {
+    left: f32,
+    top: Option<f32>,
+    bottom: Option<f32>,
     width: f32,
-    height: f32,
-) -> (f32, Option<f32>, Option<f32>, f32, f32) {
+    room: f32,
+}
+
+fn near_quote(
+    [x, y, quote_width, quote_height]: [f32; 4],
+    [window_left, window_top, width, height]: [f32; 4],
+) -> Option<QuotePosition> {
     const GAP: f32 = 10.0;
     const MARGIN: f32 = 12.0;
-    let dialog = (width - 2.0 * MARGIN).clamp(0.0, 520.0);
-    let left = area[0].clamp(MARGIN, (width - dialog - MARGIN).max(MARGIN));
-    let below = height - (area[1] + area[3]) - GAP - MARGIN;
-    let above = area[1] - GAP - MARGIN;
-    if below >= 240.0 || below >= above {
-        (
-            left,
-            Some(area[1] + area[3] + GAP),
-            None,
-            dialog,
-            below.max(0.0),
-        )
-    } else {
-        (
-            left,
-            None,
-            Some(height - area[1] + GAP),
-            dialog,
-            above.max(0.0),
-        )
+    const MIN_ROOM: f32 = 180.0;
+    let x = x - window_left;
+    let y = y - window_top;
+    if x >= width || x + quote_width <= 0.0 || y < 0.0 || y + quote_height > height {
+        return None;
     }
+    let dialog = (width - 2.0 * MARGIN).clamp(0.0, 520.0);
+    let left = x.clamp(MARGIN, (width - dialog - MARGIN).max(MARGIN));
+    let below = height - (y + quote_height) - GAP - MARGIN;
+    let above = y - GAP - MARGIN;
+    let (top, bottom, room) = if below >= 240.0 || below >= above {
+        (Some(y + quote_height + GAP), None, below)
+    } else {
+        (None, Some(height - y + GAP), above)
+    };
+    (room >= MIN_ROOM).then_some(QuotePosition { left, top, bottom, width: dialog, room })
 }
 
 fn in_place(s: &State, panel: &Panel) -> Option<Option<[f32; 4]>> {
     let place = panel.in_place.as_ref()?;
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     {
         s.html
             .shown_report()
             .filter(|binding| binding.id == place.report && s.html.shows_in_command(binding))
             .map(|_| place.area)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(collie_webview))]
     {
         let _ = (s, place);
         None
@@ -2171,7 +2247,8 @@ fn compact_editor(
     editor: &Editor,
     away_from_quote: bool,
     preparing: bool,
-    height: f32,
+    (width, height): (f32, f32),
+    touch: bool,
 ) -> (&'static str, El, El) {
     let Editor {
         anchor,
@@ -2193,10 +2270,29 @@ fn compact_editor(
     let quote = away_from_quote
         .then(|| anchor.excerpt.as_ref().map(Excerpt::text))
         .flatten();
+    let narrow = touch && height < 230.0 && width < 300.0;
+    let action = |control| touch_action(control, touch);
+    let delete = s.command.review_drafts().get(anchor).map(|_| {
+        let caption = if narrow { "Delete draft" } else { "Delete" };
+        action(draft_action("review-draft-delete", caption, delete))
+    });
+    let manage = capacity_error(*error).then(|| {
+        action(draft_action(
+            "review-draft-manage-capacity",
+            "Manage drafts",
+            manage_capacity,
+        ))
+    });
+    let (body_delete, body_manage, footer_delete, footer_manage) = if narrow {
+        (delete, manage, None, None)
+    } else {
+        (None, None, delete, manage)
+    };
     let content = col()
         .w_full()
-        .gap(6.0)
-        .padding(10.0)
+        .gap(if narrow { 4.0 } else { 6.0 })
+        .px(10.0)
+        .py(if narrow { 4.0 } else { 10.0 })
         .children(quote.map(|quote| {
             label(draft_preview(quote, 160))
                 .key("review-draft-quote")
@@ -2206,35 +2302,38 @@ fn compact_editor(
             value,
             preparing,
             &placeholder,
-            (2, if height < 550.0 { 5 } else { 8 }),
-        ));
-    let saved = s.command.review_drafts().get(anchor).is_some();
+            if narrow {
+                (2, 2)
+            } else if touch && height < 230.0 {
+                (3, 3)
+            } else {
+                (2, if height < 550.0 { 5 } else { 8 })
+            },
+        ))
+        .children(body_delete)
+        .children(body_manage);
     let actions = row()
         .items_center()
-        .gap(6.0)
-        .children(saved.then(|| draft_action("review-draft-delete", "Delete", delete)))
+        .gap(if narrow { 4.0 } else { 6.0 })
+        .children(footer_delete)
         .child(el().grow(1.0))
-        .children(capacity_error(*error).then(|| {
-            draft_action(
-                "review-draft-manage-capacity",
-                "Manage drafts",
-                manage_capacity,
-            )
-        }))
-        .child(draft_action("review-draft-cancel", "Cancel", close).shortcut_hint("Escape"))
-        .child(save_action("Save", provider.is_some()))
+        .children(footer_manage)
+        .child(action(
+            draft_action("review-draft-cancel", "Cancel", close).shortcut_hint("Escape"),
+        ))
+        .child(action(save_action("Save", provider.is_some())))
         .children(provider.map(|provider| {
-            let button = primary_button(
-                QUESTION_PREPARE,
-                &format!("Paste to {provider}"),
-                |s, tx| save_with(s, tx, Save::PrepareQuestion),
+            let label = format!("Paste to {provider}");
+            action(
+                primary_button(
+                    QUESTION_PREPARE,
+                    if narrow { "Paste" } else { &label },
+                    |s, tx| save_with(s, tx, Save::PrepareQuestion),
+                )
+                .label(label)
+                .help("Paste the comment into the agent's terminal, ready for Enter")
+                .shortcut_hint(PREPARE_SHORTCUT),
             )
-            .help("Paste the comment into the agent's terminal, ready for Enter");
-            if cfg!(target_os = "macos") {
-                button.shortcut_hint("Command-Shift-Enter")
-            } else {
-                button
-            }
         }));
     ("Comment on selection", content, actions)
 }
@@ -2268,6 +2367,7 @@ fn draft_input(value: &TextEdit, preparing: bool, placeholder: &str, rows: (usiz
                 {
                     editor.error = None;
                 }
+                remember_editor_buffer(s);
             })
             .on_submit(|s: &mut State, _| {
                 if let Some(Panel {
@@ -2279,6 +2379,7 @@ fn draft_input(value: &TextEdit, preparing: bool, placeholder: &str, rows: (usiz
                     editor.value.insert("\n");
                     editor.error = None;
                 }
+                remember_editor_buffer(s);
             })
             .on_input_key(editor_key),
         rows.0,
@@ -2289,9 +2390,10 @@ fn draft_input(value: &TextEdit, preparing: bool, placeholder: &str, rows: (usiz
     .radius(5.0)
 }
 
-pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<(El, f32)> {
     let panel = s.review.draft_panel.as_ref()?;
     let in_place = in_place(s, panel);
+    let quote_position = in_place.flatten().and_then(|area| near_quote(area, bounds));
     if !panel.library && in_place.is_none() && (!s.review.open || s.review.draft_scope().is_none())
     {
         return None;
@@ -2303,15 +2405,33 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
         _ => None,
     };
     let remove_draft = match &panel.page {
-        Page::Editor(editor) if !preparing && in_place.is_none() => s
-            .command
-            .review_drafts()
-            .get(&editor.anchor)
-            .map(|_| draft_action("review-draft-delete", "Remove draft", delete)),
+        Page::Editor(editor) if !preparing && in_place.is_none() => {
+            s.command.review_drafts().get(&editor.anchor).map(|_| {
+                touch_action(
+                    draft_action("review-draft-delete", "Remove draft", delete),
+                    touch,
+                )
+            })
+        }
         _ => None,
     };
     let short_editor = height < 440.0;
     let compact_actions = width < 440.0;
+    let inline_filter = touch && matches!(panel.page, Page::List) && panel.filter.is_some();
+    let short_touch = touch && height < 230.0;
+    let short_question = touch
+        && height <= 240.0
+        && in_place.is_none()
+        && !panel.library
+        && remove_draft.is_none()
+        && matches!(&panel.page, Page::Editor(editor) if editor.question.is_some());
+    let compact_question = short_question && height < 180.0 && width < 300.0;
+    let header_source = match &panel.page {
+        Page::Editor(editor) if short_touch && in_place.is_none() && !short_question => {
+            Some(editor.anchor.location())
+        }
+        _ => None,
+    };
     let dismiss_on_click = !preparing
         && !matches!(&panel.page, Page::Editor(editor)
         if editor.has_edits(s.command.review_drafts()));
@@ -2324,10 +2444,10 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
             } else {
                 "Review drafts"
             },
-            list_view::view(s, panel),
-            list_view::footer(s, panel),
+            list_view::view(s, panel, inline_filter),
+            list_view::footer(s, panel, touch),
         ),
-        Page::Actions(actions) => list_view::actions_page(s, panel, actions),
+        Page::Actions(actions) => list_view::actions_page(s, panel, actions, touch),
         Page::Batch(preview) => batch::view(preview),
         Page::Move(movement) => {
             let available = can_confirm_move(s, movement);
@@ -2348,7 +2468,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 content = content
                     .child(
                         text(draft_preview(&line.text, 240))
-                            .font(font(12.0, 500.0).mono())
+                            .font(crate::ui::type_scale::control().mono())
                             .color(color(theme::TEXT))
                             .wrap(),
                     )
@@ -2383,12 +2503,21 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 return None;
             }
             if in_place.is_some() {
-                compact_editor(s, editor, in_place == Some(None), preparing, height)
+                compact_editor(
+                    s,
+                    editor,
+                    quote_position.is_none(),
+                    preparing,
+                    (width, height),
+                    touch,
+                )
             } else {
                 let recipient = question
                     .as_ref()
                     .and_then(|question| question.recipient.as_ref())
                     .map(|(_, name)| name);
+                // Give the linked editor one row of actions when the keyboard takes most of the pane.
+                let tight_question = compact_question && recipient.is_some();
                 let source = anchor.location();
                 let source_line = |value: String| {
                     let line = label(&value).w_full().min_w(0.0);
@@ -2398,75 +2527,86 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                         line.wrap()
                     }
                 };
-                let content = col()
-                    .w_full()
-                    .gap(if short_editor { 6.0 } else { 8.0 })
-                    .px(14.0)
-                    .py(if short_editor { 10.0 } else { 14.0 })
-                    .child(source_line(source).key("review-draft-source"))
-                    .children(panel.library.then(|| source_line(library::context(anchor))))
-                    .children(question.is_none().then(|| kind_picker(*kind)))
-                    .children(recipient.map(|name| {
-                        let value = format!("To {name}");
-                        let text = label(&value).w_full().min_w(0.0);
-                        (if short_editor {
-                            text.truncate().help_when_truncated(&value)
-                        } else {
-                            text.wrap()
-                        })
-                        .key("review-draft-recipient")
-                    }))
-                    .children(question.as_ref().map(|question| {
-                        let code = question
-                            .context
-                            .split_once("\n\n")
-                            .map_or(question.context.as_str(), |(_, code)| code);
-                        let preview = text(draft_preview(code, 220))
-                            .key("review-draft-quote")
-                            .w_full()
-                            .font(font(12.0, 500.0).mono())
-                            .color(color(theme::MUTED))
-                            .wrap();
-                        if short_editor {
-                            preview.max_lines(2)
-                        } else {
-                            preview
-                        }
-                    }))
-                    .child(draft_input(
-                        value,
-                        preparing,
-                        if question.is_some() {
-                            "What would you like the agent to explain?"
-                        } else {
-                            "Write a note about this code"
-                        },
-                        if short_editor {
-                            (3, 5)
-                        } else {
-                            (4, if height < 550.0 { 7 } else { 11 })
-                        },
-                    ));
-                let actions = row()
-                    .items_center()
-                    .gap(7.0)
-                    .children(capacity_error(*error).then(|| {
-                        draft_action(
-                            "review-draft-manage-capacity",
-                            if compact_actions {
-                                "Manage drafts"
-                            } else {
-                                "Manage saved drafts"
-                            },
-                            manage_capacity,
-                        )
-                    }))
-                    .child(draft_action("review-draft-cancel", "Cancel", close))
-                    .child(save_action("Save draft", recipient.is_some()))
-                    .children(question.is_some().then(|| {
+                let input_first = header_source.is_some();
+                let field = draft_input(
+                    value,
+                    preparing,
+                    if question.is_some() {
+                        "What would you like the agent to explain?"
+                    } else {
+                        "Write a note about this code"
+                    },
+                    if tight_question {
+                        (2, 2)
+                    } else if short_touch {
+                        (3, 3)
+                    } else if short_editor {
+                        (3, 5)
+                    } else {
+                        (4, if height < 550.0 { 7 } else { 11 })
+                    },
+                );
+                let (first_field, last_field) = if input_first {
+                    (Some(field), None)
+                } else {
+                    (None, Some(field))
+                };
+                let (gap, padding) = if short_question || input_first {
+                    (4.0, 4.0)
+                } else if short_editor {
+                    (6.0, 10.0)
+                } else {
+                    (8.0, 14.0)
+                };
+                let source = (!input_first).then(|| source_line(source).key("review-draft-source"));
+                let recipient_label = recipient.map(|name| {
+                    let value = format!("To {name}");
+                    let text = label(&value).w_full().min_w(0.0);
+                    (if short_editor {
+                        text.truncate().help_when_truncated(&value)
+                    } else {
+                        text.wrap()
+                    })
+                    .key("review-draft-recipient")
+                });
+                let (source, recipient_label) = if tight_question {
+                    let context = row()
+                        .key("review-draft-context")
+                        .w_full()
+                        .min_w(0.0)
+                        .gap(6.0)
+                        .children(source.map(|source| source.w(0.0).grow(1.0)))
+                        .children(recipient_label.map(|recipient| recipient.w(0.0).grow(1.0)));
+                    (Some(context), None)
+                } else {
+                    (source, recipient_label)
+                };
+                let quote = question.as_ref().map(|question| {
+                    let code = question
+                        .context
+                        .split_once("\n\n")
+                        .map_or(question.context.as_str(), |(_, code)| code);
+                    let preview = text(draft_preview(code, 220))
+                        .key("review-draft-quote")
+                        .w_full()
+                        .font(crate::ui::type_scale::control().mono())
+                        .color(color(theme::MUTED))
+                        .wrap();
+                    if short_question {
+                        preview.max_lines(1)
+                    } else if short_editor {
+                        preview.max_lines(2)
+                    } else {
+                        preview
+                    }
+                });
+                let action = |control| touch_action(control, touch);
+                let short_labels = compact_actions && touch;
+                let copy = question.is_some().then(|| {
+                    action(
                         draft_action(
                             "review-question-copy",
-                            if compact_actions {
+                            if compact_actions && !tight_question {
                                 "Copy"
                             } else {
                                 "Copy with context"
@@ -2474,18 +2614,78 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                             |s, tx| save_with(s, tx, Save::CopyQuestion),
                         )
                         .label("Copy question with source context")
-                        .help("Copy the question and its source context")
-                    }))
-                    .children(recipient.is_some().then(|| {
-                        let button = primary_button(QUESTION_PREPARE, "Paste to agent", |s, tx| {
-                            save_with(s, tx, Save::PrepareQuestion)
-                        })
-                        .help("Paste the question into the linked terminal, ready for Enter");
-                        if cfg!(target_os = "macos") {
-                            button.shortcut_hint("Command-Shift-Enter")
+                        .help("Copy the question and its source context"),
+                    )
+                });
+                let (body_copy, footer_copy) = if tight_question {
+                    (copy, None)
+                } else {
+                    (None, copy)
+                };
+                let capacity = capacity_error(*error).then(|| {
+                    action(draft_action(
+                        "review-draft-manage-capacity",
+                        if compact_actions {
+                            "Manage drafts"
                         } else {
-                            button
-                        }
+                            "Manage saved drafts"
+                        },
+                        manage_capacity,
+                    ))
+                });
+                let (body_capacity, footer_capacity) = if tight_question {
+                    (capacity, None)
+                } else {
+                    (None, capacity)
+                };
+                let (before_field, after_field) = if tight_question {
+                    (None, quote)
+                } else {
+                    (quote, None)
+                };
+                let content = col()
+                    .w_full()
+                    .gap(gap)
+                    .px(if tight_question { 8.0 } else { 14.0 })
+                    .py(padding)
+                    .children(first_field)
+                    .children(source)
+                    .children(panel.library.then(|| source_line(library::context(anchor))))
+                    .children(question.is_none().then(|| kind_picker(*kind, touch)))
+                    .children(recipient_label)
+                    .children(before_field)
+                    .children(last_field)
+                    .children(after_field)
+                    .children(body_capacity)
+                    .children(body_copy);
+                let actions = row()
+                    .items_center()
+                    .gap(if tight_question { 4.0 } else { 7.0 })
+                    .children(footer_capacity)
+                    .child(action(draft_action("review-draft-cancel", "Cancel", close)))
+                    .child(action(
+                        save_action(
+                            if short_labels { "Save" } else { "Save draft" },
+                            recipient.is_some(),
+                        )
+                        .label("Save draft"),
+                    ))
+                    .children(footer_copy)
+                    .children(recipient.is_some().then(|| {
+                        action(
+                            primary_button(
+                                QUESTION_PREPARE,
+                                if short_labels {
+                                    "Paste"
+                                } else {
+                                    "Paste to agent"
+                                },
+                                |s, tx| save_with(s, tx, Save::PrepareQuestion),
+                            )
+                            .label("Paste to agent")
+                            .help("Paste the question into the linked terminal, ready for Enter")
+                            .shortcut_hint(PREPARE_SHORTCUT),
+                        )
                     }));
                 (
                     if anchor.excerpt.is_some() {
@@ -2520,7 +2720,7 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     let content = if matches!(panel.page, Page::List) {
         content
     } else {
-        col()
+        let body = col()
             .key("review-draft-body")
             .w_full()
             .min_h(0.0)
@@ -2528,55 +2728,50 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
             .scroll(ScrollSpec {
                 stick_bottom: false,
             })
-            .child(content)
-    };
-    let overlay = el()
-        .key("review-draft-overlay")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
-    let dialog = col().key("review-draft-dialog");
-    // Over a report, the page stays in view around the comment, which sits by its quote.
-    let (overlay, dialog) = match in_place {
-        Some(Some(area)) => {
-            let (left, top, bottom, width, room) = near_quote(area, width, height);
-            (
-                overlay.fill(Color::BLACK.alpha(0.2)),
-                dialog
-                    .pin(Some(left), top, None, bottom)
-                    .w(width)
-                    .max_h(room),
-            )
+            .child(content);
+        if touch && matches!(panel.page, Page::Editor(_)) {
+            body.on_layout_tx(|_: &mut State, _, tx| {
+                if tx.focused() == Some(INPUT) {
+                    tx.scroll_center_unless_visible_in_instant(
+                        "review-draft-body",
+                        "review-draft-field",
+                    );
+                }
+                tx.live_only();
+            })
+        } else {
+            body
         }
-        Some(None) => (
-            overlay.fill(Color::BLACK.alpha(0.2)).padding(12.0).center(),
+    };
+    let overlay = form_overlay("review-draft-overlay", bounds);
+    let dialog = crate::ui::controls::dialog("review-draft-dialog", title, theme::CHROME);
+    // Over a report, the page stays in view around the comment, which sits by its quote.
+    let (overlay, dialog) = if let Some(position) = quote_position {
+        (
+            overlay,
+            dialog
+                .pin(Some(position.left), position.top, None, position.bottom)
+                .w(position.width)
+                .max_h(position.room),
+        )
+    } else {
+        let max_width = if compact { 520.0 } else { 600.0 };
+        let inset = if short_touch { 6.0 } else { 12.0 };
+        (
+            overlay.padding(inset),
             dialog
                 .w_full()
-                .max_w(if matches!(panel.page, Page::Editor(_)) {
-                    520.0
-                } else {
-                    600.0
-                })
-                .max_h((height - 24.0).max(0.0)),
-        ),
-        None => (
-            overlay
-                .fill(Color::BLACK.alpha(0.56))
-                .padding(12.0)
-                .center(),
-            dialog.w_full().max_w(600.0).max_h((height - 24.0).max(0.0)),
-        ),
+                .max_w(max_width)
+                .max_h((height - 2.0 * inset).max(0.0)),
+        )
     };
-    Some(
+    Some((
         overlay.child(
             dialog
-                .min_h(0.0)
-                .role("dialog")
-                .label(title)
                 .modal_tx(dismiss_on_click, close)
-                .radius(10.0)
-                .border(1.0, color(theme::BORDER))
-                .fill(color(theme::CHROME))
-                .children((!compact).then(|| {
+                .children((!compact && !short_question).then(|| {
                     col()
+                        .key("review-draft-heading")
                         .w_full()
                         .child(
                             row()
@@ -2584,38 +2779,56 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                                 .px(14.0)
                                 .gap(6.0)
                                 .items_center()
-                                .child(
-                                    text(title)
-                                        .font(font(16.0, 650.0))
-                                        .color(color(theme::TEXT)),
-                                )
+                                .children((!inline_filter).then(|| {
+                                    if let Some(source) = &header_source {
+                                        text(source)
+                                            .key("review-draft-source")
+                                            .font(font(13.0, 550.0))
+                                            .color(color(theme::PROSE))
+                                            .grow(1.0)
+                                            .min_w(0.0)
+                                            .truncate_head()
+                                            .help_when_truncated(source)
+                                    } else {
+                                        text(title)
+                                            .key("review-draft-title")
+                                            .font(font(16.0, 650.0))
+                                            .color(color(theme::TEXT))
+                                            .min_w(0.0)
+                                            .truncate()
+                                    }
+                                }))
                                 .children(
-                                    (matches!(panel.page, Page::List) || remove_draft.is_some())
-                                        .then(|| el().grow(1.0)),
+                                    (!inline_filter
+                                        && header_source.is_none()
+                                        && (matches!(panel.page, Page::List)
+                                            || remove_draft.is_some()))
+                                    .then(|| el().key("review-draft-heading-spacer").grow(1.0)),
                                 )
-                                .children(
-                                    matches!(panel.page, Page::List)
-                                        .then(|| list_view::header(s, panel)),
-                                )
+                                .children(matches!(panel.page, Page::List).then(|| {
+                                    list_view::header(s, panel, touch)
+                                        .key("review-draft-heading-actions")
+                                }))
                                 .children(remove_draft),
                         )
                         .child(divider())
                 }))
                 .children(panel.close_notice.then(|| {
                     text(SAVE_BEFORE_CLOSE)
-                        .font(font(12.0, 500.0))
+                        .key("review-draft-close-notice")
+                        .font(crate::ui::type_scale::control())
                         .color(color(theme::WORKING))
                         .wrap()
                         .px(14.0)
                         .pt(9.0)
                 }))
                 .child(content)
-                .children((!compact).then(divider))
+                .children((!compact).then(|| divider().key("review-draft-footer-divider")))
                 .children(feedback.map(|(key, role, message, tone)| {
                     text(message)
                         .key(key)
                         .role(role)
-                        .font(font(12.0, 500.0))
+                        .font(crate::ui::type_scale::control())
                         .color(color(tone))
                         .w_full()
                         .min_w(0.0)
@@ -2625,34 +2838,87 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 }))
                 .child(if compact {
                     col()
+                        .key("review-draft-footer")
                         .w_full()
                         .px(10.0)
                         .pb(10.0)
-                        .child(actions.w_full().min_w(0.0))
+                        .child(
+                            actions
+                                .key("review-draft-footer-actions")
+                                .w_full()
+                                .min_w(0.0)
+                                .flex_wrap()
+                                .justify_end(),
+                        )
                 } else {
                     col()
+                        .key("review-draft-footer")
                         .w_full()
                         .min_h(46.0)
-                        .px(14.0)
-                        .py(7.0)
-                        .child(actions.w_full().min_w(0.0).flex_wrap().justify_end())
+                        .px(if short_question && width < 300.0 { 8.0 } else { 14.0 })
+                        .py(if compact_question {
+                            2.0
+                        } else if short_touch {
+                            4.0
+                        } else {
+                            7.0
+                        })
+                        .child(
+                            actions
+                                .key("review-draft-footer-actions")
+                                .w_full()
+                                .min_w(0.0)
+                                .flex_wrap()
+                                .justify_end(),
+                        )
                 }),
         ),
-    )
+        if in_place.is_some() { 0.2 } else { 0.56 },
+    ))
 }
 #[cfg(test)]
 mod tests {
-    use super::{Kind, Note, Notes, near_quote, terminal_prompt};
+    use super::{Kind, Note, Notes, QuotePosition, near_quote, terminal_prompt};
 
     #[test]
     fn a_comment_opens_below_its_quote_or_above_it_near_the_bottom() {
-        let below = near_quote([300.0, 200.0, 240.0, 18.0], 1360.0, 840.0);
-        assert_eq!(below, (300.0, Some(228.0), None, 520.0, 600.0));
-        let above = near_quote([300.0, 700.0, 240.0, 18.0], 1360.0, 840.0);
-        assert_eq!(above, (300.0, None, Some(150.0), 520.0, 678.0));
+        let bounds = [0.0, 0.0, 1360.0, 840.0];
+        let below = near_quote([300.0, 200.0, 240.0, 18.0], bounds);
+        assert_eq!(below, Some(QuotePosition {
+            left: 300.0, top: Some(228.0), bottom: None, width: 520.0, room: 600.0,
+        }));
+        let above = near_quote([300.0, 700.0, 240.0, 18.0], bounds);
+        assert_eq!(above, Some(QuotePosition {
+            left: 300.0, top: None, bottom: Some(150.0), width: 520.0, room: 678.0,
+        }));
         // Near the right edge the comment stays in the window.
-        let edge = near_quote([1300.0, 200.0, 40.0, 18.0], 1360.0, 840.0);
-        assert_eq!(edge.0, 1360.0 - 520.0 - 12.0);
+        let edge = near_quote([1300.0, 200.0, 40.0, 18.0], bounds).unwrap();
+        assert_eq!(edge.left, 1360.0 - 520.0 - 12.0);
+    }
+
+    #[test]
+    fn a_comment_anchors_in_its_fold_region_or_centers_when_the_keyboard_covers_the_quote() {
+        let bounds = [320.0, 20.0, 420.0, 280.0];
+        let position = near_quote([350.0, 45.0, 140.0, 18.0], bounds).unwrap();
+        assert_eq!((position.left, position.top), (12.0, Some(53.0)));
+        assert!(near_quote([50.0, 45.0, 140.0, 18.0], bounds).is_none());
+        assert!(near_quote([350.0, 280.0, 140.0, 40.0], bounds).is_none());
+        assert!(near_quote([350.0, 146.0, 140.0, 18.0], bounds).is_none());
+    }
+
+    #[test]
+    fn identical_pull_requests_keep_independent_drafts_per_primary() {
+        use crate::review_ui::{ReviewState, Selection};
+        let mut review = ReviewState {
+            selection: Some(Selection::Pull("org/project#2".into())),
+            ..ReviewState::default()
+        };
+        let original = review.draft_scope().unwrap().key.into_owned();
+        assert_eq!(original, "org/project#2");
+        review.primary = "lab".into();
+        let second = review.draft_scope().unwrap();
+        assert!(!second.contains(&original));
+        assert_eq!(collie::server_id::local(&second.key), original);
     }
 
     #[test]

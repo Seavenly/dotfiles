@@ -5,7 +5,7 @@ use rune::{El, ScrollSpec, Tx, col, row, text};
 use super::{Detail, agent, subhead};
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, font},
+    ui::{chrome_button, color, divider},
 };
 
 pub(super) const QUESTION_LIST: &str = "review-question-list";
@@ -51,7 +51,7 @@ pub(crate) fn sync_focus(s: &mut State, tx: &mut Tx) {
         return;
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.html.in_review() {
         crate::local_html::focus_returned_report(s, tx);
         return;
@@ -64,7 +64,7 @@ pub(crate) fn sync_focus(s: &mut State, tx: &mut Tx) {
     tx.focus_when_shown(fallback, tx.focus_visible());
 }
 
-pub(super) fn toggle(s: &State, compact: bool) -> Option<El> {
+pub(super) fn toggle(s: &State, compact: bool, touch: bool) -> Option<El> {
     let count = for_companion(s).count();
     if count == 0 {
         return None;
@@ -87,7 +87,8 @@ pub(super) fn toggle(s: &State, compact: bool) -> Option<El> {
             s.toggle_review_questions(tx);
         })
         .press_on_return()
-        .h(27.0)
+        .h(crate::ui::controls::target_size(touch, 27.0))
+        .min_w(crate::ui::controls::target_size(touch, 0.0))
         .label(&description)
         .help(help)
         .shortcut_hint("q in diff")
@@ -100,7 +101,9 @@ impl State {
         if for_companion(self).next().is_none() {
             return false;
         }
-        if !tx.key_repeat() {
+        if tx.key_repeat() {
+            tx.live_only();
+        } else {
             let visible = !(self.review.show_agent && self.review.questions_visible());
             self.review.set_questions_visible(visible);
             if self.review.report_files.is_none() {
@@ -150,11 +153,21 @@ fn question_pane_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool
         tx.live_only();
         return true;
     }
+    dismiss(s, tx)
+}
+
+pub(super) fn dismiss(s: &mut State, tx: &mut Tx) -> bool {
+    if !s.review.questions_visible() || for_companion(s).next().is_none() {
+        return false;
+    }
+    let keep_composer_focus = tx.focus_within("compact-composer");
     if let Some(id) = s.review.expanded_question.take()
         && has_details(s, &id)
     {
-        tx.focus_when_shown(format!("review-question-details/{id}"), true);
-    } else if s.toggle_review_questions(tx) {
+        if !keep_composer_focus {
+            tx.focus_when_shown(format!("review-question-details/{id}"), true);
+        }
+    } else if s.toggle_review_questions(tx) && !keep_composer_focus {
         if matches!(s.review.detail, Detail::Diff(_)) {
             tx.focus_when_shown(agent::QUESTIONS_TOGGLE, true);
         } else {
@@ -162,6 +175,18 @@ fn question_pane_key(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool
         }
     }
     true
+}
+
+pub(crate) fn android_back(s: &mut State, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    crate::system_back::is_back(event)
+        && s.review.open
+        && s.review.show_agent
+        && s.compact_layout
+        && s.active_compact_review_pane() == super::CompactPane::Agent
+        && !crate::command_ui::workspace_overlay_open(s)
+        && !super::drafts::open(s)
+        && !super::files::open(s)
+        && dismiss(s, tx)
 }
 
 pub(super) fn view(s: &State) -> Option<El> {
@@ -187,7 +212,7 @@ pub(super) fn view(s: &State) -> Option<El> {
             .gap(5.0)
             .child(
                 text(&question.body)
-                    .font(font(12.0, 500.0))
+                    .font(crate::ui::type_scale::control())
                     .color(color(theme::TEXT))
                     .wrap(),
             );

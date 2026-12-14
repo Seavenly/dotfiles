@@ -115,6 +115,16 @@ def prove(root, stack, binary):
     got, headers = get(location + "index.html")
     assert got == initial and headers.get_content_type() == "text/html"
     assert headers["Referrer-Policy"] == "no-referrer" and "form-action 'none'" in headers["Content-Security-Policy"]
+    assert "frame-src 'self'" in headers["Content-Security-Policy"]
+    assert "script-src" not in headers["Content-Security-Policy"]
+    report_dir = Path(cli(first, "report-dir").stdout.strip())
+    interactive = b"<output>static</output><script>document.querySelector('output').value='running'</script>"
+    (report_dir / "meter.interactive.html").write_bytes(interactive)
+    got, headers = get(location + "meter.interactive.html")
+    policy = headers["Content-Security-Policy"]
+    assert got == interactive and headers.get_content_type() == "text/html"
+    assert "sandbox allow-scripts" in policy and "allow-same-origin" not in policy
+    assert "script-src 'unsafe-inline'" in policy and "frame-src 'none'" in policy
 
     wrong = root / "wrong.txt"
     wrong.write_text("unpublished")

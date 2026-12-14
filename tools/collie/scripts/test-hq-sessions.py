@@ -211,6 +211,52 @@ def verify_attention_migration(root):
     print("PASS old DB upgrades atomically, preserves single-owner attention and links, and parks ambiguous rows")
 
 
+def verify_archived_fork_return(root, host=None):
+    """Returning from a discarded /fork can omit SessionStart on the parent."""
+    root.mkdir(parents=True)
+    host = host or Path(__file__).with_name("hq-host.py").resolve()
+    env = dict(os.environ, HOME=str(root), CODEX_HOME=str(root), COLLIE_HQ_STATE=str(root),
+               RUNE_REX_HQ_STATE=str(root), REX_SESSION=f"session:{uuid4()}", REX_BLOCK=f"block:{uuid4()}")
+    parent, fork = str(uuid4()), str(uuid4())
+
+    def emit(session, event, turn):
+        payload = dict(hook_event_name=event, session_id=session, cwd=str(root), turn_id=turn)
+        subprocess.run([sys.executable, str(host), "codex-hook"], env=env, cwd=root,
+                       input=json.dumps(payload), text=True, check=True, stdout=subprocess.DEVNULL)
+
+    def current():
+        with sqlite3.connect(root / "attention.sqlite3") as db:
+            return db.execute("""SELECT s.agent_id, a.phase FROM agent_sessions s
+                LEFT JOIN agent_activity a ON s.id = a.agent WHERE s.archived_at IS NULL""").fetchall()
+
+    emit(parent, "SessionStart", "old")
+    emit(parent, "UserPromptSubmit", "old")
+    emit(parent, "Stop", "old")
+    emit(fork, "SessionStart", "fork")
+    emit(fork, "UserPromptSubmit", "fork")
+    emit(fork, "Stop", "fork")
+    emit(parent, "UserPromptSubmit", "late")
+    assert current() == [(fork, "done")], current()
+    archive = root / "archived_sessions"
+    archive.mkdir()
+    path = archive / f"rollout-2026-12-13T08-42-29-{fork}.jsonl"
+    def archived_from(origin):
+        path.write_text(json.dumps(dict(type="session_meta", payload=dict(id=fork, forked_from_id=origin))) + "\n")
+    archived_from(str(uuid4()))
+    emit(parent, "UserPromptSubmit", "unrelated")
+    assert current() == [(fork, "done")], current()
+    archived_from(parent)
+    emit(parent, "UserPromptSubmit", "old")
+    assert current() == [(fork, "done")], current()
+    emit(parent, "UserPromptSubmit", "new")
+    assert current() == [(parent, "working")], current()
+    emit(fork, "Stop", "fork")
+    assert current() == [(parent, "working")], current()
+    emit(parent, "Stop", "new")
+    assert current() == [(parent, "done")], current()
+    print("PASS returning from an archived Codex fork restores parent completion tracking")
+
+
 def verify_early_question_ownership(root):
     from hq_notifications import alerts
 
@@ -1978,5 +2024,6 @@ if __name__ == "__main__":
         root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="collie-archive-")))
         verify_db_lifetime(root / "connection-lifetime")
         verify_attention_migration(root / "legacy-attention")
+        verify_archived_fork_return(root / "fork-return")
         verify_early_question_ownership(root / "early-questions")
         run(root, binary, stack)

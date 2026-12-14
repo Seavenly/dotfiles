@@ -17,7 +17,10 @@ use crate::{
     State,
     command_ui::{navigation, rename},
     theme,
-    ui::{chrome_button, color, font, label, relative_age, unix_time, with_availability},
+    ui::{
+        chrome_button, color, controls::target_size, font, label, relative_age, unix_time,
+        with_availability,
+    },
 };
 
 const SEARCH: &str = "archive-search";
@@ -29,6 +32,7 @@ pub(super) struct View {
     provider: Option<Provider>,
     choice: Option<(String, String)>,
     hidden: bool,
+    filters_open: bool,
     matches: RefCell<Matches>,
     scroll_y: Rc<Cell<f32>>,
 }
@@ -80,15 +84,21 @@ fn browse_from_top(s: &mut State, tx: &mut Tx) {
 
 fn change_provider(s: &mut State, tx: &mut Tx, provider: Option<Provider>) {
     s.command.inspector.archive.provider = provider;
+    s.command.inspector.archive.filters_open = false;
     browse_from_top(s, tx);
-    tx.focus(SEARCH, false);
+    if !tx.touch_tap() {
+        tx.focus(SEARCH, false);
+    }
 }
 
 fn toggle_hidden(s: &mut State, tx: &mut Tx) {
     let view = &mut s.command.inspector.archive;
     view.hidden = !view.hidden;
+    s.command.inspector.archive.filters_open = false;
     browse_from_top(s, tx);
-    tx.focus(SEARCH, false);
+    if !tx.touch_tap() {
+        tx.focus(SEARCH, false);
+    }
 }
 
 fn set_hidden(s: &mut State, tx: &mut Tx, id: &str, at: u64, hidden: bool) {
@@ -168,7 +178,7 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub(super) fn has_visible_ages(s: &State) -> bool {
-    s.command.inspector()
+    super::Pane::Inspector.visible(s)
         && s.command.inspector.panel == Panel::Archive
         && !s.review.open
         && !s.today.open
@@ -180,7 +190,7 @@ pub(super) fn has_visible_ages(s: &State) -> bool {
         })
 }
 
-fn card(s: &State, agent: &Agent, selected: bool, now: u64) -> El {
+fn card(s: &State, agent: &Agent, selected: bool, now: u64, touch: bool) -> El {
     let age = agent.archived_at.and_then(|at| relative_age(at, now));
     let mut card = col()
         .role("listitem")
@@ -192,7 +202,8 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64) -> El {
         .border(1.0, color(theme::BORDER))
         .fill(color(theme::CHROME))
         .children(selected.then(|| {
-            el().pin(Some(0.0), Some(8.0), None, Some(8.0))
+            el().key(format!("archive-selection/{}", agent.id))
+                .pin(Some(0.0), Some(8.0), None, Some(8.0))
                 .w(2.0)
                 .radius(1.0)
                 .fill(color(theme::ACCENT))
@@ -270,13 +281,13 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64) -> El {
                     },
                 )
                 .press_on_return()
-                .h(24.0),
+                .h(target_size(touch, 24.0)),
                 s.hq_worker.is_some()
                     && (history || matches!(s.snapshot.connection, Connection::Online(_))),
             )),
         );
     }
-    card = card.children(crate::task_cleanup_ui::recovery_button(s, agent));
+    card = card.children(crate::task_cleanup_ui::recovery_button(s, agent, touch));
     if agent.archive_cleaning {
         return card.child(label("Finishing cleanup…"));
     }
@@ -302,7 +313,8 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64) -> El {
             } else {
                 "Move this conversation to Hidden"
             })
-            .h(26.0),
+            .h(target_size(touch, 26.0))
+            .min_w(target_size(touch, 0.0)),
             s.hq_worker.is_some(),
         )
     };
@@ -315,6 +327,7 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64) -> El {
     card.child(
         row()
             .w_full()
+            .flex_wrap()
             .gap(6.0)
             .child(with_availability(
                 chrome_button(
@@ -324,7 +337,8 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64) -> El {
                     move |s, _| s.resume_agent(&id, archived_at),
                 )
                 .press_on_return()
-                .h(26.0)
+                .h(target_size(touch, 26.0))
+                .min_w(target_size(touch, 0.0))
                 .px(6.0),
                 online,
             ))
@@ -336,7 +350,8 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64) -> El {
                     move |s, tx| rename::agent(s, &name_id, tx),
                 )
                 .press_on_return()
-                .h(26.0)
+                .h(target_size(touch, 26.0))
+                .min_w(target_size(touch, 0.0))
                 .px(6.0),
                 online,
             ))
@@ -344,19 +359,35 @@ fn card(s: &State, agent: &Agent, selected: bool, now: u64) -> El {
     )
 }
 
-pub(super) fn view(s: &State) -> El {
+pub(super) fn view(s: &State, height: f32, touch: bool) -> El {
     let archive = &s.command.inspector.archive;
     let cards = rows(s);
     let active = active(s, &cards);
     let mut stack = col().w_full().grow(1.0).min_h(0.0);
+    let mut scroller = col()
+        .key(SCROLL)
+        .role("list")
+        .label("Archived conversations")
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .on_scroll_offset({
+            let offset = Rc::clone(&archive.scroll_y);
+            move |position| offset.set(position.offset[1])
+        });
     let mut query = text_input(&archive.query, font(12.0, 450.0))
         .key(SEARCH)
         .role("searchbox")
         .label("Search archived agent sessions")
         .controls(SCROLL)
         .single_line()
-        .w_full()
-        .h(31.0)
+        .align_y(rune::Align::Center)
+        .min_w(0.0)
+        .grow(1.0)
+        .h(target_size(touch, 31.0))
         .px(8.0)
         .radius(4.0)
         .fill(color(theme::FIELD))
@@ -368,8 +399,13 @@ pub(super) fn view(s: &State) -> El {
     if let Some(active) = active {
         query = query.active_descendant(row_key(&s.archive.agents[cards[active]].id));
     }
-    let mut controls = col().w_full().padding(10.0).gap(7.0).child(query);
-    let mut filters = row().w_full().gap(5.0).items_center();
+    let mut controls = col()
+        .key("archive-filters")
+        .w_full()
+        .px(10.0)
+        .pb(10.0)
+        .gap(7.0);
+    let mut filters = row().w_full().flex_wrap().gap(5.0).items_center();
     for (provider, key, title) in [
         (None, "archive-all", "All"),
         (Some(Provider::Claude), "archive-claude", "Claude"),
@@ -382,8 +418,10 @@ pub(super) fn view(s: &State) -> El {
             })
             .press_on_return()
             .checked(selected)
+            .preserve_focus_on_press(touch)
             .grow(1.0)
-            .h(25.0)
+            .h(target_size(touch, 25.0))
+            .min_w(target_size(touch, 0.0))
             .px(6.0),
         );
     }
@@ -392,7 +430,9 @@ pub(super) fn view(s: &State) -> El {
             chrome_button("archive-hidden", "Hidden", archive.hidden, toggle_hidden)
                 .press_on_return()
                 .checked(archive.hidden)
-                .h(25.0)
+                .preserve_focus_on_press(touch)
+                .h(target_size(touch, 25.0))
+                .min_w(target_size(touch, 0.0))
                 .px(6.0)
                 .help(if archive.hidden {
                     "Show the main archive"
@@ -412,10 +452,56 @@ pub(super) fn view(s: &State) -> El {
                     crate::archive_retention_ui::open(s, rows(s).to_vec(), tx);
                 })
                 .press_on_return()
-                .h(25.0),
+                .h(target_size(touch, 25.0))
+                .min_w(target_size(touch, 0.0)),
                 s.hq_worker.is_some(),
             )),
         );
+    }
+    // Keep room for a whole action above the IME. Let filters scroll
+    // with the cards first, then the search field on the shortest screens.
+    let short = touch && height < 380.0;
+    let search = row()
+        .key("archive-query-row")
+        .w_full()
+        .items_center()
+        .gap(5.0)
+        .px(10.0)
+        .pt(if short { 4.0 } else { 10.0 })
+        .pb(if short { 4.0 } else { 7.0 })
+        .child(query)
+        .children(short.then(|| {
+            let caption = match (archive.hidden, archive.provider) {
+                (true, _) => "Hidden",
+                (_, Some(Provider::Claude)) => "Claude",
+                (_, Some(Provider::Codex)) => "Codex",
+                _ => "Filters",
+            };
+            chrome_button(
+                "archive-toggle-filters",
+                caption,
+                archive.filters_open,
+                |s, tx| {
+                    let view = &mut s.command.inspector.archive;
+                    view.filters_open = !view.filters_open;
+                    tx.scroll_to_instant(SCROLL, 0.0, 0.0);
+                },
+            )
+            .expanded(archive.filters_open)
+            .label(format!("Archive filters and actions · {caption}"))
+            .preserve_focus_on_press(true)
+            .h(44.0)
+            .min_w(44.0)
+        }));
+    if touch && height < 244.0 {
+        scroller = scroller.child(search);
+    } else {
+        stack = stack.child(search);
+    }
+    if short {
+        scroller = scroller.children(archive.filters_open.then_some(controls));
+    } else {
+        stack = stack.child(controls);
     }
     let has_snapshot =
         s.archive_loaded.is_some() || (s.attention_loaded && s.attention.archive_version.is_none());
@@ -426,25 +512,26 @@ pub(super) fn view(s: &State) -> El {
         } else {
             label("Loading archived conversations…")
         };
-        return stack.child(controls).child(status.px(10.0).wrap());
+        return stack.child(scroller.child(status.px(10.0).wrap()));
     }
     if cards.is_empty() {
-        return stack.child(controls).child(
-            label(
-                if archive.query.text.trim().is_empty() && archive.provider.is_none() {
-                    if archive.hidden {
-                        "No hidden conversations"
+        return stack.child(
+            scroller.child(
+                label(
+                    if archive.query.text.trim().is_empty() && archive.provider.is_none() {
+                        if archive.hidden {
+                            "No hidden conversations"
+                        } else {
+                            "No archived agents"
+                        }
                     } else {
-                        "No archived agents"
-                    }
-                } else {
-                    "No matches"
-                },
-            )
-            .px(10.0),
+                        "No matches"
+                    },
+                )
+                .px(10.0),
+            ),
         );
     }
-    stack = stack.child(controls);
     let now = unix_time();
     let keys = Rc::clone(&cards);
     let entries = col()
@@ -456,7 +543,7 @@ pub(super) fn view(s: &State) -> El {
         .growth(GrowthSpec::default())
         .virtual_rows(
             cards.len(),
-            108.0,
+            if touch { 126.0 } else { 108.0 },
             move |s: &State, index| row_key(&s.archive.agents[keys[index]].id).into(),
             move |s: &State, index| {
                 card(
@@ -464,24 +551,9 @@ pub(super) fn view(s: &State) -> El {
                     &s.archive.agents[cards[index]],
                     active == Some(index),
                     now,
+                    touch,
                 )
             },
         );
-    stack.child(
-        col()
-            .key(SCROLL)
-            .role("list")
-            .label("Archived conversations")
-            .grow(1.0)
-            .min_h(0.0)
-            .w_full()
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .on_scroll_offset({
-                let offset = Rc::clone(&archive.scroll_y);
-                move |position| offset.set(position.offset[1])
-            })
-            .child(entries),
-    )
+    stack.child(scroller.child(entries))
 }

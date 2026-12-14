@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 use collie::today::{Brief, Clock, EditorSource, Format, Reference, ReferenceKind, Row, Snapshot};
-use rune::{El, Key, KeyEvent, Tx, col, el, row, text};
+use rune::{Align, El, Key, KeyEvent, ScrollSpec, Side, Tx, col, el, row, text};
 
 use super::{
     ReviewReturn, Today, brief_prose, can_open, copy, panel_heading, plain_key, prefix_key, refs,
@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     State, theme,
-    ui::{anchored_menu, chrome_button, color, font, label, menu_item},
+    ui::{anchored_menu, chrome_button, color, controls::target_size, font, label, menu_item},
 };
 
 const PANEL: &str = "today-brief";
@@ -175,7 +175,7 @@ fn document(s: &State) -> Option<(&Snapshot, &Brief)> {
     Some((snapshot, snapshot.brief.as_ref()?))
 }
 
-pub(crate) fn actions_menu(s: &State) -> Option<El> {
+pub(crate) fn actions_menu(s: &State, touch: bool, content_height: f32) -> Option<El> {
     if !s.today.open
         || !s.today.brief_actions_open
         || s.today.source.is_some()
@@ -184,8 +184,22 @@ pub(crate) fn actions_menu(s: &State) -> Option<El> {
     {
         return None;
     }
+    let menu = anchored_menu("today-brief-actions-menu", "Brief actions", ACTIONS);
+    let menu = if touch {
+        let (side, align) = if content_height <= crate::ui::SHORT_WORKSPACE_HEIGHT {
+            (Side::Left, Align::Start)
+        } else {
+            (Side::Bottom, Align::End)
+        };
+        menu.anchored_fit(ACTIONS, side, align, 4.0)
+            .anchored_in(PANEL)
+            .min_h(0.0)
+            .scroll(ScrollSpec { stick_bottom: false })
+    } else {
+        menu
+    };
     Some(
-        anchored_menu("today-brief-actions-menu", "Brief actions", ACTIONS)
+        menu
             .modal_tx(true, close_actions)
             .w(168.0)
             .children(
@@ -201,6 +215,7 @@ pub(crate) fn actions_menu(s: &State) -> Option<El> {
                         menu_item(action.key(), action.title(s), false, move |s, tx| {
                             action.run(s, tx)
                         })
+                        .h(target_size(touch, 28.0))
                         .shortcut_hint(shortcut)
                         .disabled(!action.enabled(s))
                     }),
@@ -208,16 +223,17 @@ pub(crate) fn actions_menu(s: &State) -> Option<El> {
     )
 }
 
-fn header(s: &State, displayed: Option<&Snapshot>) -> El {
-    let width = super::rail_width(s);
+fn header(s: &State, displayed: Option<&Snapshot>, width: f32, touch: bool) -> El {
     let earlier = s.today.browsing_history();
-    let compact = width < if earlier { 600.0 } else { 500.0 };
-    let mut identity = row()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(7.0)
-        .items_center()
-        .child(panel_heading(s, "Brief", crate::journal::Panel::Brief));
+    let button_height = target_size(touch, 26.0);
+    let button_min_width = target_size(touch, 0.0);
+    let compact = width < if touch || earlier { 600.0 } else { 500.0 };
+    let two_rows = touch && width < 252.0;
+    let stacked = touch && !two_rows && width < 350.0;
+    let heading = panel_heading(s, "Brief", crate::journal::Panel::Brief);
+    let title = row().gap(7.0).items_center().child(heading);
+    let mut date_label = None;
+    let mut time_label = None;
     let desired = s
         .today
         .day
@@ -246,7 +262,7 @@ fn header(s: &State, displayed: Option<&Snapshot>) -> El {
         } else {
             scope
         };
-        identity = identity.child(
+        date_label = Some(
             label(date)
                 .key("today-brief-date")
                 .color(color(if earlier {
@@ -261,12 +277,14 @@ fn header(s: &State, displayed: Option<&Snapshot>) -> El {
                 .truncate(),
         );
         if let Some(time) = generated.filter(|_| !earlier || !compact) {
-            let caption = if compact {
+            let caption = if stacked {
+                time.to_owned()
+            } else if compact {
                 format!("· {time}")
             } else {
                 format!("Generated {time}")
             };
-            identity = identity.child(
+            time_label = Some(
                 label(caption)
                     .key("today-brief-generated")
                     .font(font(10.5, 500.0).mono())
@@ -274,48 +292,86 @@ fn header(s: &State, displayed: Option<&Snapshot>) -> El {
             );
         }
     }
+    let today = |s: &mut State, tx: &mut Tx| {
+        s.today.read(None);
+        reset(tx);
+    };
+    let current = || {
+        chrome_button("today-current", "Today", false, today)
+            .label("Return to today's brief")
+            .h(button_height)
+            .px(if two_rows { 2.0 } else { 8.0 })
+            .min_w(button_min_width)
+    };
+    let identity = if stacked {
+        if let Some(day) = &s.today.day {
+            // Keep a direct return action on phones without taking space
+            // from the historical date or moving the day arrows.
+            chrome_button("today-current", "", false, today)
+                .label(format!("Viewing {day}. Return to today's brief"))
+                .h(button_height)
+                .px(0.0)
+                .justify_start()
+                .child(
+                    col()
+                        .gap(2.0)
+                        .children(date_label)
+                        .child(label("Back to today").color(color(theme::LINK))),
+                )
+        } else {
+            col()
+                .gap(2.0)
+                .child(title.children(time_label))
+                .children(date_label)
+        }
+    } else {
+        title.children(date_label).children(time_label)
+    }
+    .min_w(0.0);
     let mut navigation = row().items_center();
-    if s.today.adjacent(false).is_some() {
-        navigation = navigation.child(
-            chrome_button(
-                "today-previous",
-                if compact { "‹" } else { "Earlier" },
+    if touch && !stacked && s.today.day.is_some() {
+        navigation = navigation.child(current());
+    }
+    if two_rows {
+        navigation = navigation.w_full().child(el().grow(1.0));
+    }
+    // Keep the date arrows under the same fingers after changing dates.
+    // The first and last day still occupy their corresponding touch slot.
+    let reserve = touch
+        && s.today
+            .snapshot
+            .as_ref()
+            .is_some_and(|day| day.days.len() > 1);
+    for (forward, key, title, glyph, label, shortcut) in [
+        (
+            false,
+            "today-previous",
+            "Earlier",
+            "‹",
+            "Earlier brief",
+            "P",
+        ),
+        (true, "today-next", "Later", "›", "Later brief", "N"),
+    ] {
+        let available = s.today.adjacent(forward).is_some();
+        if available || reserve {
+            let arrow = chrome_button(
+                key,
+                if compact { glyph } else { title },
                 false,
-                |s, tx| {
-                    s.today.go(false, tx);
+                move |s, tx| {
+                    s.today.go(forward, tx);
                 },
             )
-            .press_on_return()
-            .label("Earlier brief")
-            .help("Earlier brief (P)")
-            .h(26.0),
-        );
+            .label(label)
+            .help(format!("{label} ({shortcut})"))
+            .h(button_height)
+            .min_w(button_min_width);
+            navigation = navigation.child(crate::ui::with_availability(arrow, available));
+        }
     }
-    if s.today.adjacent(true).is_some() {
-        navigation = navigation.child(
-            chrome_button(
-                "today-next",
-                if compact { "›" } else { "Later" },
-                false,
-                |s, tx| {
-                    s.today.go(true, tx);
-                },
-            )
-            .press_on_return()
-            .label("Later brief")
-            .help("Later brief (N)")
-            .h(26.0),
-        );
-    }
-    if s.today.day.is_some() {
-        navigation = navigation.child(
-            chrome_button("today-current", "Today", false, |s, tx| {
-                s.today.read(None);
-                reset(tx);
-            })
-            .press_on_return()
-            .h(26.0),
-        );
+    if !touch && s.today.day.is_some() {
+        navigation = navigation.child(current());
     }
     navigation = navigation.child(
         chrome_button(ACTIONS, "⋯", s.today.brief_actions_open, |s, tx| {
@@ -332,59 +388,65 @@ fn header(s: &State, displayed: Option<&Snapshot>) -> El {
         .label("Brief actions")
         .help("Refresh, copy, or edit the current brief")
         .expanded(s.today.brief_actions_open)
-        .h(26.0),
+        .h(button_height)
+        .min_w(button_min_width),
     );
-    row()
-        .w_full()
-        .min_h(28.0)
-        .gap(5.0)
-        .items_center()
-        .child(identity)
-        .child(navigation)
+    if two_rows {
+        col().w_full().child(identity.w_full()).child(navigation)
+    } else {
+        row()
+            .w_full()
+            .min_h(28.0)
+            .gap(5.0)
+            .items_center()
+            .child(identity.grow(1.0))
+            .child(navigation)
+    }
 }
 
-pub(super) fn view(s: &State) -> El {
+pub(super) fn view(s: &State, width: f32, touch: bool, show_hints: bool) -> El {
     if let Some(source) = &s.today.source {
-        return source_panel(s, source);
+        return source_panel(s, source, touch, width);
     }
     let displayed = displayed(&s.today);
     let mut content = col().w_full().gap(5.0).py(3.0);
     if let Some(error) = &s.today.error {
-        content = content.child(warning(error));
+        content = content.child(crate::ui::controls::Feedback::Error.row(error).key("today-brief-error"));
     }
     content = content.children(s.today.standup.feedback());
     if s.today.pending && displayed.is_none() {
-        content = content.child(label("Loading brief…"));
+        content = content.child(crate::ui::controls::Feedback::Loading.row("Loading brief…").key("today-brief-loading"));
     } else if let Some(snapshot) = displayed {
         if !snapshot.configured {
-            content = content.child(copy(
-                "Set notes_root in collie/today.json in the Rex host’s configuration directory.",
-            ));
+            content = content.child(
+                copy("Set notes_root in collie/today.json in the Rex host’s configuration directory.")
+                    .key("today-brief-configuration"),
+            );
         }
         if let Some(issue) = &snapshot.issue {
-            content = content.child(warning(issue));
+            content = content.child(warning(issue).key("today-snapshot-issue"));
         }
         if let Some(run) = &snapshot.brief_run {
-            content = content.children(standup::panel(snapshot, run));
+            content = content.children(standup::panel(snapshot, run, touch));
         }
         if let Some(brief) = &snapshot.brief {
             if let Some(issue) = &brief.issue {
-                content = content.child(warning(issue));
+                content = content.child(warning(issue).key("today-brief-issue"));
             }
             match brief.format {
                 Format::Missing => {
                     if brief.issue.is_none() && !s.today.standup.in_progress(snapshot) {
-                        content = content.child(copy("No brief for this day."));
+                        content = content.child(crate::ui::controls::Feedback::Empty.row("No brief for this day.").key("today-brief-missing"));
                     }
                 }
                 Format::Markdown => {
-                    content = content.child(markdown_view(&brief.markdown));
+                    content = content.child(markdown_view(&brief.markdown).key("today-brief-markdown"));
                 }
                 Format::Json => {
                     content = content
                         // The header already dates the brief, so the opening section
                         // goes untitled rather than restating its time window.
-                        .children(section(s, "", Area::Did, &brief.did, None, ""))
+                        .children(section(s, "", Area::Did, &brief.did, None, touch))
                         .children(section(
                             s,
                             "Meetings",
@@ -394,28 +456,31 @@ pub(super) fn view(s: &State) -> El {
                                 .clock
                                 .as_ref()
                                 .filter(|_| snapshot.day == snapshot.today),
-                            "",
+                            touch,
                         ))
-                        .children(section(s, "Next", Area::Next, &brief.next, None, ""));
+                        .children(section(s, "Next", Area::Next, &brief.next, None, touch));
                     if !brief.sources_note.is_empty() {
-                        content = content.child(label(&brief.sources_note).wrap());
+                        content = content.child(label(&brief.sources_note).key("today-brief-sources").wrap());
                     }
                     if brief.did.is_empty() && brief.meetings.is_empty() && brief.next.is_empty() {
-                        content = content.child(label("This brief has no activity or meetings."));
+                        content = content.child(
+                            crate::ui::controls::Feedback::Empty.row("This brief has no activity or meetings.").key("today-brief-empty"),
+                        );
                     }
                 }
             }
         }
     }
-    surface()
+    surface(s.compact_layout)
         .key(PANEL)
-        .gap(5.0)
+        .focus_return(PANEL)
+        .gap(if s.compact_layout { 1.0 } else { 5.0 })
         .focusable(true)
         .on_key(key)
-        .child(header(s, displayed))
+        .child(header(s, displayed, width, touch))
         .child(crate::ui::divider())
         .child(scroll(SCROLL, content))
-        .children(key_hints(s, displayed))
+        .children(show_hints.then(|| key_hints(s, displayed)).flatten())
 }
 
 fn key_hints(s: &State, snapshot: Option<&Snapshot>) -> Option<El> {
@@ -635,7 +700,7 @@ fn section(
     area: Area,
     rows: &[Row],
     clock: Option<&Clock>,
-    detail: &str,
+    touch: bool,
 ) -> Option<El> {
     if rows.is_empty() {
         return None;
@@ -647,19 +712,8 @@ fn section(
             .gap(8.0)
             .child(section_heading(title))
     });
-    if let Some(row) = head.take_if(|_| !detail.is_empty()) {
-        head = Some(
-            row.child(
-                label(detail)
-                    .font(font(10.5, 500.0).mono())
-                    .min_w(0.0)
-                    .shrink()
-                    .truncate(),
-            ),
-        );
-    }
     // Items sit apart, and each item's title, prose and links get a little air.
-    let mut panel = col().w_full().gap(8.0);
+    let mut panel = col().key(format!("today-brief-section/{}", area.name())).w_full().gap(8.0);
     let clock_width = if rows
         .iter()
         .any(|row| row.clock.as_ref().is_some_and(|label| label.len() > 5))
@@ -706,7 +760,7 @@ fn section(
         if !item.text.is_empty() {
             card = card.child(brief_prose::view(&item.text, past));
         }
-        group = group.child(card.children(refs(s, &key, &item.refs)));
+        group = group.child(card.children(refs(s, &key, &item.refs, touch)));
         if index + 1 == rows.len()
             && let Some(now) = next_clock.take()
         {

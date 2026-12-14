@@ -10,6 +10,7 @@ use crate::{
 };
 
 const INPUT: &str = "report-outline-query";
+const CLOSE: &str = "report-outline-close";
 const LIST: &str = "report-outline-sections";
 const ROW_HEIGHT: f32 = 26.0;
 const LIST_HEIGHT: f32 = 142.0;
@@ -148,20 +149,31 @@ pub(crate) fn available(s: &State) -> bool {
 }
 
 pub(crate) fn open(s: &mut State, tx: &mut Tx) {
+    show(s, tx, INPUT);
+}
+
+pub(super) fn open_from_toolbar(s: &mut State, tx: &mut Tx) {
+    let focus = if tx.by_keys() { INPUT } else { CLOSE };
+    show(s, tx, focus);
+}
+
+fn show(s: &mut State, tx: &mut Tx, focus: &str) {
     if !available(s) {
         return;
     }
+    super::keep_report_in_view(s);
     if s.html
         .outline
         .as_ref()
         .is_some_and(|outline| outline.epoch == super::page_epoch())
     {
-        tx.focus_when_shown(INPUT, true);
+        tx.focus_when_shown(focus, focus == INPUT);
         return;
     }
     if !native::request_outline() {
         return;
     }
+    s.html.tools_open = false;
     super::find::close(s);
     let epoch = super::page_epoch();
     let memory = s
@@ -180,7 +192,7 @@ pub(crate) fn open(s: &mut State, tx: &mut Tx) {
         selected: 0,
         resume_heading,
     });
-    tx.focus_when_shown(INPUT, true);
+    tx.focus_when_shown(focus, focus == INPUT);
 }
 
 pub(super) fn close(s: &mut State) -> bool {
@@ -245,7 +257,7 @@ fn jump(s: &mut State, index: u16, tx: &mut Tx) {
     super::focus_returned_report(s, tx);
 }
 
-fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx, row_height: f32) -> bool {
     if event.mods != Default::default() {
         return false;
     }
@@ -278,7 +290,7 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    let page = (LIST_HEIGHT / ROW_HEIGHT) as isize;
+    let page = (LIST_HEIGHT / row_height) as isize;
     let offset = match event.key {
         Key::Down => 1,
         Key::Up => -1,
@@ -299,7 +311,8 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(super) fn view(outline: &Outline) -> El {
+pub(super) fn view(outline: &Outline, touch: bool) -> El {
+    let row_height = if touch { 44.0 } else { ROW_HEIGHT };
     let entries: Rc<[usize]> = outline.matches().map(|(index, _)| index).collect();
     let mut query = text_input(&outline.query, font(12.0, 500.0))
         .key(INPUT)
@@ -309,7 +322,8 @@ pub(super) fn view(outline: &Outline) -> El {
         .single_line()
         .grow(1.0)
         .min_w(0.0)
-        .h(27.0)
+        .h(if touch { 44.0 } else { 27.0 })
+        .align_y(rune::Align::Center)
         .px(7.0)
         .placeholder("Find a section…", color(theme::MUTED))
         .on_edit(|s: &mut State| &mut s.html.outline.as_mut().expect("Outline is open").query)
@@ -320,25 +334,26 @@ pub(super) fn view(outline: &Outline) -> El {
                 tx.scroll_to_y(LIST, 0.0);
             }
         })
-        .on_input_key(key);
+        .on_input_key(move |s, event, tx| key(s, event, tx, row_height));
     let active = outline.selected.min(entries.len().saturating_sub(1));
     if let (Some(sections), Some(&index)) = (&outline.sections, entries.get(active)) {
         query = query.active_descendant(sections[index].heading.key());
     }
     let header = row()
-        .h(33.0)
+        .h(if touch { 48.0 } else { 33.0 })
         .px(8.0)
         .gap(6.0)
         .items_center()
         .child(query)
         .child(
-            button("report-outline-close", "×", |s, tx| {
+            button(CLOSE, "×", |s, tx| {
                 dismiss(s, tx);
             })
             .press_on_return()
             .label("Close report outline")
             .shortcut_hint("Escape")
-            .h(25.0)
+            .h(if touch { 44.0 } else { 25.0 })
+            .min_w(if touch { 44.0 } else { 0.0 })
             .px(8.0),
         );
     let list = col()
@@ -363,7 +378,7 @@ pub(super) fn view(outline: &Outline) -> El {
                 .growth(GrowthSpec::default())
                 .virtual_rows(
                     entries.len(),
-                    ROW_HEIGHT,
+                    row_height,
                     move |_: &State, row| row_keys.0[row_keys.1[row]].heading.key().into(),
                     move |_: &State, row| {
                         let section = &sections[entries[row]];
@@ -384,7 +399,7 @@ pub(super) fn view(outline: &Outline) -> El {
                         } else {
                             theme::PANEL
                         }))
-                        .h(ROW_HEIGHT)
+                        .h(row_height)
                         .w_full()
                         .min_w(0.0)
                         .px(6.0 + f32::from(heading.level - 1) * 10.0)

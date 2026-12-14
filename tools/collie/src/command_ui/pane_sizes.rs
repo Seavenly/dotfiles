@@ -6,9 +6,10 @@ use super::{CommandView, showing_shell_workspace, terminal_tools};
 use crate::{
     State,
     pane_resize::{self, DIVIDER_THICKNESS, Edge},
-    ui::chrome_button,
+    ui::{Drawer, chrome_button},
 };
 
+pub(crate) const DOCK_WIDTH: u16 = 720;
 const TERMINAL_MIN: u16 = 430;
 const TERMINAL_COLUMNS: u16 = 80;
 const MIN_FULL_WINDOW_WIDTH: u32 = 1100;
@@ -22,6 +23,26 @@ pub(crate) enum Pane {
 }
 
 impl Pane {
+    fn drawer(self, s: &State) -> Option<Drawer> {
+        (s.compact_layout && !s.today.open && !s.review.open && !s.epic.open).then_some(
+            match self {
+                Self::Sidebar => Drawer::Sessions,
+                Self::Inspector => Drawer::Details,
+            },
+        )
+    }
+
+    pub(crate) fn visible(self, s: &State) -> bool {
+        if s.compact_layout {
+            self.drawer(s).is_some_and(|drawer| s.compact_drawer == Some(drawer))
+        } else {
+            match self {
+                Self::Sidebar => s.command.sidebar_visible(),
+                Self::Inspector => s.command.inspector(),
+            }
+        }
+    }
+
     /// The narrowest and widest each panel can be dragged. The widest leaves room on a wide
     /// screen; the window still decides, since the terminal keeps its columns first.
     const fn limits(self) -> (u16, u16) {
@@ -67,6 +88,7 @@ impl Pane {
 
 pub(super) struct Sizing {
     window: u16,
+    terminal_toolbar: u16,
     preview: Option<(Pane, u16)>,
     preferred_terminal: Cell<Option<(u8, u16)>>,
     compact_inspector_open: bool,
@@ -77,6 +99,7 @@ impl Default for Sizing {
     fn default() -> Self {
         Self {
             window: 1360,
+            terminal_toolbar: 0,
             preview: None,
             preferred_terminal: Cell::default(),
             compact_inspector_open: false,
@@ -100,8 +123,12 @@ impl Sizing {
     }
 
     fn compact(&self, command: &CommandView) -> bool {
+        self.compact_at(command, self.window)
+    }
+
+    fn compact_at(&self, command: &CommandView, window: u16) -> bool {
         let window_width =
-            u32::from(self.window) * u32::from(super::ui_scale::command_percent(command)) / 100;
+            u32::from(window) * u32::from(super::ui_scale::command_percent(command)) / 100;
         if window_width < MIN_FULL_WINDOW_WIDTH {
             return true;
         }
@@ -111,7 +138,7 @@ impl Sizing {
         } else {
             0
         };
-        self.window
+        window
             < self.terminal_width(command)
                 + sidebar
                 + Pane::Inspector.limits().0
@@ -119,8 +146,12 @@ impl Sizing {
     }
 
     pub(super) fn inspector(&self, command: &CommandView) -> bool {
+        self.inspector_at(command, self.window)
+    }
+
+    fn inspector_at(&self, command: &CommandView, window: u16) -> bool {
         !self.side_panels_hidden
-            && if self.compact(command) {
+            && if self.compact_at(command, window) {
                 self.compact_inspector_open
             } else {
                 command.preferences.inspector
@@ -148,7 +179,7 @@ pub(crate) fn toggle_focus(s: &mut State, tx: &mut Tx) {
     s.command.sizing.preview = None;
     terminal_tools::reset(s);
     let show_terminal = s.snapshot.frame.is_some();
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     let show_terminal = show_terminal && !s.html.open();
     let focus = if show_terminal {
         "terminal"
@@ -170,6 +201,10 @@ pub(crate) fn restore_button() -> El {
 }
 
 pub(super) fn show(s: &mut State, pane: Pane) {
+    if let Some(drawer) = pane.drawer(s) {
+        drawer.show(s);
+        return;
+    }
     s.command.sizing.side_panels_hidden = false;
     if pane == Pane::Inspector && s.command.sizing.compact(&s.command) {
         s.command.sizing.compact_inspector_open = true;
@@ -188,6 +223,10 @@ pub(super) fn show(s: &mut State, pane: Pane) {
 }
 
 pub(super) fn toggle(s: &mut State, pane: Pane, tx: &mut Tx) {
+    if let Some(drawer) = pane.drawer(s) {
+        drawer.toggle(s, tx);
+        return;
+    }
     if side_panels_hidden(s) {
         show(s, pane);
         tx.instant();
@@ -219,7 +258,7 @@ pub(super) fn toggle(s: &mut State, pane: Pane, tx: &mut Tx) {
             s.command.sizing.preview = None;
         }
         let terminal_shown = s.snapshot.frame.is_some();
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         let terminal_shown = terminal_shown && !s.html.open();
         let next = if terminal_shown {
             "terminal"
@@ -239,6 +278,12 @@ pub(crate) fn layout(s: &mut State, [_, _, width, _]: [f32; 4], tx: &mut Tx) {
     if s.command.sizing.window == size || size == 0 {
         tx.live_only();
     } else {
+        // Moving between the cover and inner display is a new sizing
+        // visit even if Android keeps the same window and focus.
+        let previous = s.command.sizing.window;
+        if previous > 0 && (previous < DOCK_WIDTH) != (size < DOCK_WIDTH) {
+            s.foreground_fit = None;
+        }
         s.command.sizing.window = size;
         if !s.command.sizing.compact(&s.command) {
             s.command.sizing.compact_inspector_open = false;
@@ -247,29 +292,44 @@ pub(crate) fn layout(s: &mut State, [_, _, width, _]: [f32; 4], tx: &mut Tx) {
     }
 }
 
-fn usable_width(s: &State) -> u16 {
-    let dividers = u16::from(s.command.sidebar_visible()) + u16::from(s.command.inspector());
-    s.command
-        .sizing
-        .window
-        .saturating_sub(DIVIDER_THICKNESS * dividers)
+pub(crate) fn layout_terminal_toolbar(s: &mut State, [_, _, width, _]: [f32; 4], tx: &mut Tx) {
+    let width = width.round() as u16;
+    if width == 0 || s.command.sizing.terminal_toolbar == width {
+        tx.live_only();
+        return;
+    }
+    s.command.sizing.terminal_toolbar = width;
+    tx.instant();
 }
 
-fn available(s: &State) -> u16 {
+struct Widths {
+    usable: u16,
+    available: u16,
+    left: u16,
+    right: u16,
+}
+
+// Layout callbacks run after the tree has been built. Use the current content
+// bounds on the very first frame, before the terminal can resize a live PTY.
+pub(crate) fn layout_widths(s: &State, width: f32) -> (f32, f32) {
+    let panes = widths(s, width.round() as u16);
+    (f32::from(panes.left), f32::from(panes.right))
+}
+
+fn widths(s: &State, window: u16) -> Widths {
     let sizing = &s.command.sizing;
-    let terminal = if sizing.compact(&s.command) && s.command.inspector() {
+    let inspector = sizing.inspector_at(&s.command, window);
+    let dividers = u16::from(s.command.sidebar_visible()) + u16::from(inspector);
+    let usable = window.saturating_sub(DIVIDER_THICKNESS * dividers);
+    let terminal = if inspector && sizing.compact_at(&s.command, window) {
         TERMINAL_MIN
     } else {
         sizing.terminal_width(&s.command).max(TERMINAL_MIN)
     };
-    usable_width(s).saturating_sub(terminal)
-}
-
-fn widths(s: &State) -> (u16, u16) {
+    let available = usable.saturating_sub(terminal);
     let (left_min, left_max) = Pane::Sidebar.limits();
     let (right_min, right_max) = Pane::Inspector.limits();
-    let available = available(s);
-    let reserve = if s.command.inspector() { right_min } else { 0 };
+    let reserve = if inspector { right_min } else { 0 };
     let left = if s.command.sidebar_visible() {
         Pane::Sidebar
             .draft(s)
@@ -278,19 +338,29 @@ fn widths(s: &State) -> (u16, u16) {
     } else {
         0
     };
-    if !s.command.inspector() {
-        return (left, 0);
-    }
-    let right = Pane::Inspector
-        .draft(s)
-        .clamp(right_min, right_max)
-        .min(available.saturating_sub(left).max(right_min));
-    (left, right)
+    let right = if inspector {
+        Pane::Inspector
+            .draft(s)
+            .clamp(right_min, right_max)
+            .min(available.saturating_sub(left).max(right_min))
+    } else {
+        0
+    };
+    Widths { usable, available, left, right }
 }
 
 pub(super) fn work_width(s: &State) -> f32 {
-    let (left, right) = widths(s);
-    f32::from(usable_width(s).saturating_sub(left + right))
+    let panes = widths(s, s.command.sizing.window);
+    f32::from(panes.usable.saturating_sub(panes.left + panes.right))
+}
+
+pub(super) fn terminal_toolbar_width(s: &State) -> f32 {
+    let width = s.command.sizing.terminal_toolbar;
+    if width == 0 {
+        work_width(s)
+    } else {
+        f32::from(width)
+    }
 }
 
 pub(super) fn compact_tools(s: &State) -> bool {
@@ -298,10 +368,10 @@ pub(super) fn compact_tools(s: &State) -> bool {
 }
 
 pub(crate) fn width(s: &State, pane: Pane) -> f32 {
-    let (left, right) = widths(s);
+    let panes = widths(s, s.command.sizing.window);
     f32::from(match pane {
-        Pane::Sidebar => left,
-        Pane::Inspector => right,
+        Pane::Sidebar => panes.left,
+        Pane::Inspector => panes.right,
     })
 }
 
@@ -312,13 +382,13 @@ pub(super) fn reset_sidebar(s: &mut State, tx: &mut Tx) {
 }
 
 fn constrain(s: &State, pane: Pane, requested: f32) -> u16 {
-    let (left, right) = widths(s);
+    let panes = widths(s, s.command.sizing.window);
     let other = match pane {
-        Pane::Sidebar => right,
-        Pane::Inspector => left,
+        Pane::Sidebar => panes.right,
+        Pane::Inspector => panes.left,
     };
     let (min, max) = pane.limits();
-    let room = available(s).saturating_sub(other).clamp(min, max);
+    let room = panes.available.saturating_sub(other).clamp(min, max);
     (requested.round() as u16).clamp(min, room)
 }
 

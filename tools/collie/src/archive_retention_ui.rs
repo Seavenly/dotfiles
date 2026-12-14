@@ -4,12 +4,12 @@ use collie::hq::{
     Agent,
     task_cleanup::{ArchiveEntry, HiddenArchive, Pending},
 };
-use rune::{Color, El, ScrollSpec, Tx, col, el, row, text};
+use rune::{El, ScrollSpec, Tx, col, row, text};
 
 use crate::{
     State, theme,
     ui::{
-        chrome_button, color, divider, font, label, primary_button, relative_age, unix_time,
+        chrome_button, color, divider, font, form_overlay, label, primary_button, relative_age, unix_time,
         with_availability,
     },
 };
@@ -143,15 +143,17 @@ fn caption(count: usize) -> String {
     }
 }
 
-pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
+pub(super) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<El> {
     let dialog = s.archive_retention.as_ref()?;
     let busy = dialog.pending.is_some();
     let hidden = dialog.hidden;
     let count = dialog.entries.len();
     let title = "Hide older conversations";
+    let short = touch && height < 235.0;
     let heading = col()
+        .key("archive-retention-heading")
         .w_full()
-        .padding(15.0)
+        .padding(if short { 10.0 } else { 15.0 })
         .gap(5.0)
         .child(
             text(title)
@@ -217,11 +219,32 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
             );
         }
     }
+    let (heading, scroll_heading) = if short {
+        (None, Some(heading))
+    } else {
+        (Some(heading), None)
+    };
+    let content = (short || hidden.is_none()).then(|| {
+        col()
+            .key("archive-retention-list")
+            .w_full()
+            .min_h(0.0)
+            .shrink()
+            .max_h(260.0)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .children(scroll_heading)
+            .children(hidden.is_none().then_some(list.key("archive-retention-entries")))
+    });
     let actions = row()
+        .key("archive-retention-actions")
         .w_full()
         .min_w(0.0)
+        .shrink_by(0.0)
         .gap(8.0)
-        .padding(12.0)
+        .px(12.0)
+        .py(if short { 6.0 } else { 12.0 })
         .items_center()
         .child(
             col().grow(1.0).min_w(0.0).children(
@@ -238,6 +261,7 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                 false,
                 close,
             )
+            .h(if touch { 44.0 } else { 28.0 })
             .press_on_return(),
             !busy,
         ))
@@ -251,39 +275,20 @@ pub(super) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                         format!("Hide {count}")
                     },
                     hide,
-                ),
+                )
+                .h(if touch { 44.0 } else { 30.0 }),
                 !busy && s.hq_worker.is_some(),
             )
         }));
     Some(
-        el().key("archive-retention-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.55))
-            .center()
+        form_overlay("archive-retention-overlay", bounds)
             .child(
-                col()
-                    .key("archive-retention-dialog")
-                    .role("dialog")
-                    .label(title)
+                crate::ui::controls::dialog("archive-retention-dialog", title, theme::PANEL)
                     .modal_tx(!busy, close)
                     .w((width - 28.0).clamp(0.0, 520.0))
                     .max_h((height - 28.0).clamp(0.0, 400.0))
-                    .min_h(0.0)
-                    .radius(9.0)
-                    .border(1.0, color(theme::BORDER))
-                    .fill(color(theme::PANEL))
-                    .child(heading)
-                    .children(hidden.is_none().then(|| {
-                        col()
-                            .w_full()
-                            .min_h(0.0)
-                            .shrink()
-                            .max_h(260.0)
-                            .scroll(ScrollSpec {
-                                stick_bottom: false,
-                            })
-                            .child(list)
-                    }))
+                    .children(heading)
+                    .children(content)
                     .child(divider())
                     .child(actions),
             ),

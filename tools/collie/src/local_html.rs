@@ -1,21 +1,37 @@
-//! The macOS workspace's browser and task report surface.
+//! The shared workspace's browser and task report surface.
 
-use collie::{backend::Target, terminal_screen::WebLink, worker::ReviewQuestionDestination};
-use rune::{El, Key, KeyEvent, Tx, Waker, WindowHandle, col, row, text};
-use std::{collections::HashMap, path::Path};
+use collie::{
+    backend::Target,
+    report_link::ReportLink,
+    server_id::{local, qualify, server_of},
+    terminal_screen::WebLink,
+    worker::{Connection, ReviewQuestionDestination},
+};
+#[cfg(target_os = "macos")]
+use rune::WindowHandle;
+use rune::{El, Key, KeyEvent, Tx, Waker, col, row, text};
+use std::collections::HashMap;
+#[cfg(target_os = "macos")]
+use std::path::Path;
 
 use crate::{
     State,
-    reports::{self, Binding, PatchLinkError, Source},
+    command_ui::navigation::ReportReadingPosition,
+    reports::{self, Binding, PatchLinkError, PatchReturn, PatchWorkspace, Source},
     theme,
-    ui::{chrome_button, color, font, label, primary_button, with_availability},
+    ui::{chrome_button, color, font, label, menu_item, primary_button, with_availability},
 };
 
 mod find;
+#[cfg(target_os = "macos")]
+mod native;
+#[cfg(target_os = "android")]
+#[path = "local_html/android.rs"]
 mod native;
 pub(crate) mod outline;
-pub(crate) use native::ReportSelection;
+mod platform;
 use native::{Shortcut, Status};
+pub(crate) use platform::ReportSelection;
 
 pub(super) fn setup(wake: Waker) {
     native::setup(wake);
@@ -26,10 +42,14 @@ pub(super) struct View {
     mode: Mode,
     placement: Placement,
     parked_report: Option<Report>,
+    linked_patch_source: Option<PatchReturn>,
     status: Status,
     link_error: Option<PatchLinkError>,
     find: Option<find::Find>,
     outline: Option<outline::Outline>,
+    toolbar_width: f32,
+    folded_toolbar: bool,
+    tools_open: bool,
     outline_memory: Option<outline::Memory>,
     focus_request: Option<FocusRequest>,
     selection_request: Option<ReportSelectionRequest>,
@@ -40,9 +60,10 @@ pub(super) struct View {
     page_comments: usize,
     caption_epoch: Option<u64>,
     page_caption: Option<String>,
-    /// Terminals left while their report was open in Command, with the report page
-    /// showing then, so returning to one shows its report again.
-    left_reports: HashMap<Target, Option<String>>,
+    incoming_report: Option<String>,
+    link_deadline: Option<std::time::Instant>,
+    /// The report location left open on each Command terminal during this connection.
+    left_reports: HashMap<Target, reports::Bookmark>,
     /// The still of the page shown in its place while a dialog covers it.
     cover: rune::Pixels,
     cover_shown: bool,
@@ -102,6 +123,8 @@ enum Mode {
     Task(Report),
 }
 
+const FIND_IN_ACTIONS_WIDTH: f32 = 160.0;
+
 struct Report {
     binding: Binding,
     title: String,
@@ -117,6 +140,17 @@ fn load(source: &Source) {
 }
 
 impl View {
+    pub(super) fn opening_report_or_document(&self) -> bool {
+        self.open() || self.incoming_report.is_some()
+    }
+
+    #[cfg(target_os = "android")]
+    pub(super) fn reset_connection(&mut self) {
+        self.hide();
+        native::clear();
+        *self = Self::default();
+    }
+
     pub(super) fn configured() -> Self {
         let mode = if collie::legacy::var_os("COLLIE_REPORT_URL").is_some() {
             Mode::ConfiguredReport
@@ -135,6 +169,11 @@ impl View {
         !matches!(self.mode, Mode::Terminal)
     }
 
+    #[cfg(target_os = "android")]
+    pub(super) fn showing_local(&self) -> bool {
+        matches!(self.mode, Mode::Local)
+    }
+
     /// The task report the page shows, beside its terminal or in Review.
     /// The web or file page the Browser view shows, if it shows one.
     pub(crate) fn web_link(&self) -> Option<&WebLink> {
@@ -146,6 +185,13 @@ impl View {
 
     pub(crate) fn shown_report(&self) -> Option<&Binding> {
         self.task_binding()
+    }
+
+    pub(crate) fn review_report_title(&self) -> Option<&str> {
+        match &self.mode {
+            Mode::Task(report) if self.in_review() => Some(&report.title),
+            _ => None,
+        }
     }
 
     /// Whether `binding`'s report shows in Command, where a comment opens over it.
@@ -188,6 +234,7 @@ impl View {
             self.link_error = None;
             self.find = None;
             self.outline = None;
+            self.tools_open = false;
             self.outline_memory = None;
             self.focus_request = None;
             self.selection_request = None;
@@ -207,6 +254,7 @@ impl View {
                 self.parked_report = Some(report);
                 self.link_error = None;
                 self.find = None;
+                self.tools_open = false;
                 if let Some(outline) = self.outline.take() {
                     self.outline_memory = Some(outline.memory(None));
                 }
@@ -229,12 +277,25 @@ impl View {
         }
     }
 
+    pub(super) fn clear_linked_patch_source(&mut self) {
+        self.linked_patch_source = None;
+    }
+
+    pub(super) fn patch_return(&self) -> Option<&PatchReturn> {
+        self.linked_patch_source.as_ref()
+    }
+
+    pub(super) fn set_patch_return(&mut self, return_to: Option<PatchReturn>) {
+        self.linked_patch_source = return_to;
+    }
+
     pub(super) fn show_local(&mut self) {
         self.discard_parked_report();
         self.mode = Mode::Local;
         self.placement = Placement::Command;
         native::review_keys(false, false);
         self.find = None;
+        self.tools_open = false;
         self.link_error = None;
         self.focus_request = None;
         native::show_local();
@@ -244,11 +305,72 @@ impl View {
 
 pub(super) fn sync_cover(s: &State) {
     native::review_keys(s.html.in_review(), s.command.terminal_prefix_enabled());
-    native::set_covered(covered(s));
+    native::set_covered(native_cover(s));
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Cover {
+    #[default]
+    Uncovered,
+    Replaced,
+    Still,
+}
+
+impl Cover {
+    fn covered(self) -> bool {
+        self != Self::Uncovered
+    }
+}
+
+fn native_cover(s: &State) -> Cover {
+    if s.html.showing_tools() {
+        Cover::Replaced
+    } else if covered(s) {
+        Cover::Still
+    } else {
+        Cover::Uncovered
+    }
+}
+
+impl View {
+    fn compact_toolbar(&self) -> bool {
+        self.folded_toolbar
+            || (self.toolbar_width > 0.0 && self.toolbar_width < 360.0 && matches!(self.mode, Mode::Task(_)))
+    }
+
+    fn find_in_actions(&self) -> bool {
+        self.compact_toolbar() && self.toolbar_width < FIND_IN_ACTIONS_WIDTH
+    }
+
+    fn showing_tools(&self) -> bool {
+        self.open()
+            && self.compact_toolbar()
+            && self.tools_open
+            && self.find.is_none()
+            && self.outline.is_none()
+    }
+}
+
+fn close_tools(s: &mut State, tx: &mut Tx) {
+    s.html.tools_open = false;
+    tx.focus_when_shown("browser-more", tx.by_keys());
+}
+
+fn keep_report_in_view(s: &mut State) {
+    if s.compact_layout && s.html.in_review() && s.review_detail_visible() {
+        s.compact_review_pane = crate::review_ui::CompactPane::Detail;
+    }
 }
 
 fn covered(s: &State) -> bool {
-    crate::command_ui::workspace_overlay_open(s)
+    let compact_overlay = s.compact_layout
+        && (s.compact_drawer.is_some()
+            || (s.html.in_review() && !s.review_detail_visible())
+            || (s.today.open && !s.compact_today_terminal));
+    #[cfg(target_os = "android")]
+    let compact_overlay = compact_overlay || (s.android.editing && !s.html.showing_local());
+    compact_overlay
+        || crate::command_ui::workspace_overlay_open(s)
         || (s.html.in_review() && s.review_report_covered())
 }
 
@@ -256,10 +378,10 @@ pub(super) fn cover_watch(s: &State) -> Option<El> {
     s.html.open().then(|| {
         // The native web view sits above Rune even when a modal leaves the layout intact.
         rune::el()
-            .key(if covered(s) {
-                "browser-covered"
-            } else {
-                "browser-uncovered"
+            .key(match native_cover(s) {
+                Cover::Replaced => "browser-replaced",
+                Cover::Still => "browser-covered",
+                Cover::Uncovered => "browser-uncovered",
             })
             .pin(Some(0.0), None, Some(0.0), None)
             .size(0.0, 0.0)
@@ -275,25 +397,54 @@ pub(super) fn return_to_terminal(s: &mut State, tx: &mut Tx) {
         return;
     }
     s.hide_report();
+    #[cfg(target_os = "android")]
+    if s.android.editing {
+        return;
+    }
     tx.focus_when_shown("terminal", tx.by_keys());
 }
 
+fn leave_page(s: &mut State, tx: &mut Tx, history_first: bool) {
+    use crate::report_keyboard::{EscapeDestination, escape_destination};
+
+    if s.html.showing_tools() {
+        close_tools(s, tx);
+        return;
+    }
+    if outline::dismiss(s, tx) || find::dismiss(s, tx) {
+        return;
+    }
+    match escape_destination(
+        history_first,
+        can_go_back(&s.html),
+        native::showing_subpage(),
+    ) {
+        EscapeDestination::History => go_back(s, tx),
+        EscapeDestination::Overview => show_overview(s, tx),
+        EscapeDestination::Workspace => return_to_terminal(s, tx),
+    }
+}
+
 pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if !s.html.open() || crate::command_ui::workspace_overlay_open(s) {
+    if !s.html.open() || covered(s) {
         return false;
     }
-    if s.html.in_review() && s.focused_review_agent(tx).is_some() {
+    let system_back = crate::system_back::is_back(event);
+    if s.html.in_review() && !system_back && s.focused_review_agent(tx).is_some() {
         return false;
     }
     if event.key == Key::Escape && event.mods == Default::default() {
-        if !tx.key_repeat() && !outline::dismiss(s, tx) {
-            find::escape(s, tx);
+        if !tx.key_repeat() {
+            leave_page(s, tx, system_back || cfg!(target_os = "android"));
         }
         return true;
     }
     let mods = event.mods;
+    if !crate::report_keyboard::primary(mods, cfg!(target_os = "macos")) {
+        return false;
+    }
     let pressed = |key| event.is_command(key) || tx.key_base() == Some(key);
-    if s.html.task_binding().is_some() && mods.cmd && mods.shift && !mods.alt && !mods.ctrl {
+    if s.html.task_binding().is_some() && mods.shift {
         let action: Option<fn(&mut State, &mut Tx)> = if pressed('m') {
             Some(comment_selection)
         } else if pressed('d') {
@@ -310,11 +461,13 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
-    if mods.cmd && !mods.alt && !mods.ctrl && !mods.shift {
+    if !mods.shift {
         let action: Option<fn(&mut State, &mut Tx)> = if pressed('[') && s.html.in_review() {
             Some(return_to_terminal)
         } else if pressed('[') && can_go_back(&s.html) {
             Some(go_back)
+        } else if cfg!(target_os = "android") && pressed('w') {
+            Some(|s, tx| leave_page(s, tx, false))
         } else if pressed('r') {
             Some(reload)
         } else if pressed('f') {
@@ -332,6 +485,15 @@ pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     false
 }
 
+fn browser_chord(key: &str) -> String {
+    let modifier = if cfg!(target_os = "macos") {
+        "Command-"
+    } else {
+        "Ctrl-"
+    };
+    format!("{modifier}{key}")
+}
+
 fn can_go_back(view: &View) -> bool {
     matches!(
         view.mode,
@@ -345,6 +507,12 @@ fn go_back(s: &mut State, _tx: &mut Tx) {
         s.html.status = native::status();
         s.html.link_error = None;
     }
+}
+
+fn show_overview(s: &mut State, _: &mut Tx) {
+    native::show_overview();
+    s.html.status = native::status();
+    s.html.link_error = None;
 }
 
 fn can_reload(s: &State) -> bool {
@@ -410,6 +578,7 @@ fn request_comment_selection(s: &mut State, tx: &mut Tx, from_page: bool) {
         from_page,
     };
     if native::capture_selection() {
+        keep_report_in_view(s);
         s.html.selection_request = Some(request);
     } else {
         crate::command_ui::navigation::set_feedback(
@@ -485,11 +654,93 @@ fn selection_area(s: &State, rect: [f32; 4]) -> Option<[f32; 4]> {
 }
 
 fn report_page<'a>(binding: &Binding, url: &'a str) -> Option<&'a str> {
-    let prefix = format!("/reports/{}/", binding.id);
+    let prefix = format!("/reports/{}/", local(&binding.id));
     let (_, page) = url.split_once(&prefix)?;
     page.split(['?', '#'])
         .next()
         .filter(|page| !page.is_empty())
+}
+
+fn bookmarked_section(url: Option<&str>) -> Option<&str> {
+    url.and_then(|url| url.split_once('#'))
+        .and_then(|(_, fragment)| reports::report_section(fragment))
+}
+
+pub(super) fn command_bookmark(s: &State) -> Option<reports::Bookmark> {
+    let bookmark = report_bookmark(s, Placement::Command)?;
+    (s.snapshot.selected.as_ref() == Some(&bookmark.target)).then_some(bookmark)
+}
+
+pub(super) fn review_bookmark(s: &State) -> Option<reports::Bookmark> {
+    if !s.review_detail_visible() {
+        return None;
+    }
+    let report = s.html.review_binding()?;
+    if !s.displayed_review_agent_matches(&report.target) || !report.matches_review_owner(s) {
+        return None;
+    }
+    report_bookmark(s, Placement::Review)
+}
+
+fn report_bookmark(s: &State, placement: Placement) -> Option<reports::Bookmark> {
+    let Mode::Task(report) = &s.html.mode else {
+        return None;
+    };
+    let binding = &report.binding;
+    if s.html.placement != placement || !matches!(report.source, Source::Published { .. }) {
+        return None;
+    }
+    let url = native::page_url();
+    let page = url.as_deref().and_then(|url| report_page(binding, url));
+    let link = ReportLink::for_document(local(&binding.id), page)?;
+    let page = page.filter(|page| ReportLink::new(local(&binding.id), Some(page)).is_some());
+    let section = page
+        .and_then(|_| bookmarked_section(url.as_deref()))
+        .map(str::to_owned);
+    #[cfg(target_os = "android")]
+    let reading = page.and(url.as_deref()).and_then(native::reading_position);
+    #[cfg(not(target_os = "android"))]
+    let reading = None;
+    Some(reports::Bookmark {
+        target: binding.target.clone(),
+        address: link.address(),
+        section,
+        reading,
+    })
+}
+
+pub(super) fn waiting_for_command_bookmark(s: &State, target: &Target) -> bool {
+    s.snapshot.selected.as_ref() == Some(target)
+        && s.hq_expected()
+        && (!matches!(s.snapshot.connection, Connection::Online(_))
+            || !s.snapshot.catalog_loaded
+            || s.snapshot.catalog_error.is_some()
+            || s.hq_error.is_some()
+            || !s.attention_loaded)
+}
+
+pub(super) fn restore_command_bookmark(
+    s: &mut State,
+    target: &Target,
+    address: &str,
+    section: Option<&str>,
+    reading: Option<&ReportReadingPosition>,
+    tx: &mut Tx,
+) -> bool {
+    let Some(link) = ReportLink::parse(address) else {
+        return false;
+    };
+    let id = qualify(server_of(&target.session), link.id);
+    if s.snapshot.selected.as_ref() != Some(target)
+        || reports::live_report_target(s, &id) != Some(target)
+    {
+        return false;
+    }
+    let binding = Binding { target: target.clone(), id };
+    show_bound_report(s, binding.clone(), Placement::Command);
+    revisit_report_location(s, &binding, link.page, section.or(link.section), reading);
+    focus_returned_report(s, tx);
+    true
 }
 
 pub(crate) fn displayed_report_page_revision(binding: &Binding, path: &str) -> Option<String> {
@@ -510,12 +761,17 @@ pub(super) fn copy_link_title(s: &State) -> Option<&'static str> {
 pub(super) fn copy_link(s: &mut State, tx: &mut Tx) {
     match &s.html.mode {
         Mode::Task(report) if report.binding.current(s) => {
-            let current_page = native::showing_subpage().then(native::page_url).flatten();
+            let current_page = native::page_url();
             let page = current_page
                 .as_ref()
                 .and_then(|url| report_page(&report.binding, url));
-            let id = &report.binding.id;
-            if let Some(link) = collie::report_link::ReportLink::for_document(id, page) {
+            let id = local(&report.binding.id);
+            if let Some(link) = ReportLink::for_document(id, page) {
+                let link = page
+                    .filter(|page| ReportLink::new(id, Some(page)).is_some())
+                    .and_then(|_| bookmarked_section(current_page.as_deref()))
+                    .and_then(|section| link.with_section(section))
+                    .unwrap_or(link);
                 tx.copy(link.address());
             }
         }
@@ -530,6 +786,14 @@ pub(super) fn page_ready(s: &State) -> bool {
     s.html.open() && s.html.status == Status::Ready
 }
 
+pub(super) fn can_find(s: &State) -> bool {
+    s.html.open() && matches!(s.html.status, Status::Loading | Status::Ready)
+}
+
+pub(super) fn find_in_page(s: &mut State, tx: &mut Tx) {
+    find::open(s, tx);
+}
+
 pub(super) fn focus_page(s: &mut State, tx: &mut Tx) {
     if page_ready(s) && native::focus_page() {
         s.html.focus_request = None;
@@ -538,7 +802,9 @@ pub(super) fn focus_page(s: &mut State, tx: &mut Tx) {
 }
 
 pub(super) fn focus_returned_report(s: &mut State, tx: &mut Tx) {
-    let placeholder = if can_reload(s) {
+    let placeholder = if s.html.compact_toolbar() {
+        "show-terminal"
+    } else if can_reload(s) {
         "reload-html"
     } else {
         "show-terminal"
@@ -554,7 +820,7 @@ fn finish_report_focus(s: &mut State, tx: &mut Tx) {
     let Some(request) = &s.html.focus_request else {
         return;
     };
-    if !page_ready(s) || covered(s) {
+    if !page_ready(s) || covered(s) || s.html.showing_tools() {
         return;
     }
     match tx.focused() {
@@ -587,6 +853,7 @@ pub(super) fn open_external(s: &mut State, tx: &mut Tx) {
     }
 }
 
+#[cfg(target_os = "macos")]
 pub(super) fn attach(window: &WindowHandle) {
     if !native::attach(window) {
         return;
@@ -615,40 +882,47 @@ pub(super) fn leave_terminal(s: &mut State, target: &Target) {
             return;
         }
     };
-    let page = native::page_url()
-        .as_deref()
-        .and_then(|url| report_page(&binding, url))
-        .filter(|page| *page != "index.html")
-        .map(str::to_owned);
-    s.html.left_reports.insert(target.clone(), page);
+    if let Some(bookmark) = command_bookmark(s) {
+        s.html.left_reports.insert(target.clone(), bookmark);
+    } else {
+        s.html.left_reports.remove(target);
+    }
     s.html.park_report(&binding);
 }
 
 /// Shows the report a terminal was left on, once it is selected again, at the page it
 /// showed. Whether it showed.
 pub(super) fn reopen_left_report(s: &mut State, target: &Target, tx: &mut Tx) -> bool {
-    let Some(page) = s.html.left_reports.remove(target) else {
+    let Some(bookmark) = s.html.left_reports.remove(target) else {
         return false;
     };
     let Some(id) = reports::published(s, target).map(|report| report.id.clone()) else {
         return false;
     };
-    let parked = s
-        .html
-        .parked_report
-        .as_ref()
-        .is_some_and(|report| report.binding.target == *target && report.binding.id == id);
-    show_linked_report(s, target, &id);
-    let Some(binding) = s
-        .html
-        .task_binding()
-        .filter(|binding| &binding.target == target)
-        .cloned()
-    else {
+    if s.snapshot.selected.as_ref() != Some(target) {
         return false;
+    }
+    let binding = Binding {
+        target: target.clone(),
+        id,
     };
-    if !parked && let Some(page) = page {
-        visit_linked_report_page(s, &binding, &page);
+    let source = Source::current(s, target, &binding.id);
+    let parked = parked_matches(s, &binding, &source, Placement::Command);
+    show_bound_report(s, binding.clone(), Placement::Command);
+    if let Some(link) = bookmark.link_for(&binding) {
+        if !parked {
+            revisit_report_location(
+                s,
+                &binding,
+                link.page,
+                bookmark.section.as_deref(),
+                bookmark.reading.as_ref(),
+            );
+        }
+        #[cfg(target_os = "android")]
+        if parked && let Some(reading) = bookmark.reading.as_ref() {
+            native::restore_current_reading(reading);
+        }
     }
     focus_returned_report(s, tx);
     true
@@ -701,6 +975,78 @@ pub(super) fn show_linked_report(s: &mut State, target: &Target, id: &str) {
     );
 }
 
+pub(super) fn queue_report_link(s: &mut State, address: &str, tx: &mut Tx) {
+    if ReportLink::parse(address).is_some() {
+        s.html.incoming_report = Some(address.to_owned());
+        s.html.link_deadline = Some(std::time::Instant::now() + std::time::Duration::from_secs(15));
+        poll_report_link(s, tx);
+    } else {
+        tx.live_only();
+    }
+}
+
+fn poll_report_link(s: &mut State, tx: &mut Tx) -> bool {
+    if s.html.incoming_report.is_none()
+        || crate::command_ui::workspace_dialog_open(s)
+        || crate::review_ui::drafts::open(s)
+    {
+        return false;
+    }
+    #[cfg(target_os = "android")]
+    if s.android.editing {
+        return false;
+    }
+    if crate::servers::multiple(s) {
+        if !crate::servers::portable_links_ready(s) {
+            let now = std::time::Instant::now();
+            if let Some(deadline) = s.html.link_deadline.filter(|deadline| *deadline > now) {
+                tx.wake_after(deadline - now);
+                return false;
+            }
+            s.html.incoming_report = None;
+            crate::command_ui::navigation::set_feedback(s,
+                "Could not verify the report owner. Reconnect or disconnect unavailable servers, then open the link again.".into(), tx);
+            return true;
+        }
+    } else if !matches!(s.snapshot.connection, Connection::Online(_))
+        || !s.snapshot.catalog_loaded
+        || s.snapshot.catalog_error.is_some()
+        || s.hq_error.is_some()
+        || (s.hq_expected() && !s.attention_loaded)
+    {
+        return false;
+    }
+    let address = s
+        .html
+        .incoming_report
+        .take()
+        .expect("Queued report address");
+    let link = ReportLink::parse(&address).expect("Validated report address");
+    let Some(binding) = reports::resolve_link(s, link.id) else {
+        let message = if s.hq_expected() {
+            "This report is unavailable in the current connection."
+        } else {
+            "Connect Collie HQ to open report links."
+        };
+        crate::command_ui::navigation::set_feedback(s, message.into(), tx);
+        return true;
+    };
+    s.show_command(tx);
+    s.compact_drawer = None;
+    if !s.preview_terminal(&binding.target, tx) {
+        crate::command_ui::navigation::set_feedback(
+            s,
+            "Could not select this report’s Rex terminal.".into(),
+            tx,
+        );
+        return true;
+    }
+    show_linked_report(s, &binding.target, &binding.id);
+    revisit_report_location(s, &binding, link.page, link.section, None);
+    tx.focus_when_shown("show-terminal", false);
+    true
+}
+
 pub(super) fn show_review_binding(s: &mut State, binding: &Binding) -> bool {
     if !binding.matches_review_owner(s) || !can_return(s, binding) {
         return false;
@@ -709,8 +1055,116 @@ pub(super) fn show_review_binding(s: &mut State, binding: &Binding) -> bool {
     true
 }
 
+pub(super) fn back_to_patch_source(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(return_to) = s.html.patch_return().cloned() else {
+        return false;
+    };
+    let Some(binding) = s
+        .review
+        .report_origin()
+        .filter(|binding| s.retains_parked_report(binding))
+        .cloned()
+    else {
+        return false;
+    };
+    let source = Source::current(s, &binding.target, &binding.id);
+    let placement = if return_to.workspace == PatchWorkspace::Review {
+        Placement::Review
+    } else {
+        Placement::Command
+    };
+    let parked = parked_matches(s, &binding, &source, placement);
+    let landing_url = if parked {
+        native::page_url()
+    } else if let Source::Published { url, .. } = &source {
+        Some(url.clone())
+    } else {
+        None
+    };
+    let landing_page = landing_url.as_deref().and_then(|url| report_page(&binding, url));
+    let page = return_to.page.as_deref();
+    let section = return_to.section.as_deref().and_then(reports::report_section);
+    let needs_navigation = page.is_some_and(|page| landing_page != Some(page))
+        || section.is_some_and(|section| bookmarked_section(landing_url.as_deref()) != Some(section));
+    let reading = if !parked || needs_navigation {
+        return_to.reading.as_ref()
+    } else {
+        None
+    };
+    let opened = match return_to.workspace {
+        PatchWorkspace::Review => s.toggle_review_report(tx),
+        PatchWorkspace::Command | PatchWorkspace::Today => {
+            if s.snapshot.selected.as_ref() != Some(&binding.target)
+                && (reports::live_report_target(s, &binding.id) != Some(&binding.target)
+                    || !s.preview_terminal(&binding.target, tx))
+            {
+                return false;
+            }
+            if !binding.current(s) && !parked_matches(s, &binding, &source, Placement::Command) {
+                crate::command_ui::navigation::set_feedback(
+                    s,
+                    "Reconnect HQ to return to this report.".into(),
+                    tx,
+                );
+                return true;
+            }
+            if return_to.workspace == PatchWorkspace::Today {
+                s.show_today(tx);
+                s.compact_today_terminal = true;
+            } else {
+                s.show_command(tx);
+            }
+            show_bound_report(s, binding.clone(), Placement::Command);
+            focus_returned_report(s, tx);
+            true
+        }
+    };
+    if opened
+        && let Some(current) = s.html.task_binding().filter(|current| current.id == binding.id).cloned()
+    {
+        if needs_navigation || reading.is_some() {
+            revisit_report_location(s, &current, page, section, reading);
+        }
+        #[cfg(target_os = "android")]
+        if parked && !needs_navigation && let Some(reading) = return_to.reading.as_ref() {
+            native::restore_current_reading(reading);
+        }
+    }
+    opened
+}
+
 pub(crate) fn visit_linked_report_page(s: &mut State, binding: &Binding, path: &str) -> bool {
     s.html.task_binding() == Some(binding) && binding.current(s) && visit_report_page(s, path)
+}
+
+pub(super) fn revisit_report_location(
+    s: &mut State,
+    binding: &Binding,
+    page: Option<&str>,
+    section: Option<&str>,
+    reading: Option<&ReportReadingPosition>,
+) {
+    let Some(link) = ReportLink::new(local(&binding.id), page) else {
+        return;
+    };
+    let section_path = section.and_then(reports::report_section).map(|section| {
+        let page = link.page.unwrap_or("index.html");
+        format!("{page}#{section}")
+    });
+    let path = section_path.as_deref().or(link.page);
+    #[cfg(target_os = "android")]
+    if let Some(reading) = reading {
+        if s.html.task_binding() == Some(binding) && binding.current(s) {
+            let path = path.unwrap_or("index.html");
+            finish_report_visit(s, native::visit_report_reading(path, reading));
+        }
+        return;
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = reading;
+    if let Some(path) = path {
+        visit_linked_report_page(s, binding, path);
+    }
 }
 
 /// The report that drafts act on: the one in Review, or the one beside its terminal.
@@ -801,7 +1255,11 @@ pub(crate) fn visit_review_report_page(s: &mut State, path: &str) -> bool {
 }
 
 fn visit_report_page(s: &mut State, path: &str) -> bool {
-    if !native::visit_report_page(path) {
+    finish_report_visit(s, native::visit_report_page(path))
+}
+
+fn finish_report_visit(s: &mut State, dispatched: bool) -> bool {
+    if !dispatched {
         return false;
     }
     s.html.status = native::status();
@@ -869,6 +1327,7 @@ pub(crate) fn current_review_report_page(s: &State) -> Option<String> {
 }
 
 fn show_bound_report(s: &mut State, binding: Binding, placement: Placement) {
+    s.html.clear_linked_patch_source();
     let target = &binding.target;
     let source = Source::current(s, target, &binding.id);
     let title = s
@@ -947,7 +1406,9 @@ pub(super) fn can_return(s: &State, binding: &Binding) -> bool {
     };
     let live = match placement {
         Placement::Review => {
-            binding.matches_review_owner(s) && matches!(source, Source::Published { .. })
+            binding.has_live_terminal(s)
+                && binding.matches_review_owner(s)
+                && matches!(source, Source::Published { .. })
         }
         Placement::Command => binding.current(s),
     };
@@ -1073,6 +1534,27 @@ fn poll_cover(s: &mut State) -> bool {
 }
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    if poll_report_link(s, tx) {
+        return true;
+    }
+    #[cfg(target_os = "android")]
+    if !crate::command_ui::workspace_dialog_open(s)
+        && !crate::review_ui::drafts::open(s)
+        && let Some(document) = native::take_document()
+    {
+        s.show_command(tx);
+        s.compact_drawer = None;
+        s.html.hide();
+        s.html.discard_parked_report();
+        s.html.mode = Mode::Local;
+        s.html.status = Status::Loading;
+        native::open_document(&document);
+        tx.focus_when_shown("show-terminal", false);
+        return true;
+    }
+    if s.poll_review_report_bookmark(tx) {
+        return true;
+    }
     let cover = poll_cover(s);
     if s.html.parked_report.as_ref().is_some_and(|parked| {
         !parked.binding.matches_preview_owner(s) && !parked.binding.matches_review_owner(s)
@@ -1082,12 +1564,29 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if !s.html.open() {
         return cover;
     }
+    #[cfg(target_os = "android")]
+    let workspace_shortcuts = !s.android.editing;
+    #[cfg(not(target_os = "android"))]
+    let workspace_shortcuts = true;
     match native::shortcut() {
         Some(Shortcut::Close) => {
-            if !outline::dismiss(s, tx) {
-                find::escape(s, tx);
+            if !covered(s) {
+                leave_page(s, tx, false);
             }
             return true;
+        }
+        #[cfg(target_os = "android")]
+        Some(Shortcut::Escape) => {
+            if !covered(s) {
+                leave_page(s, tx, true);
+            }
+            return true;
+        }
+        #[cfg(target_os = "android")]
+        Some(Shortcut::Workspace(shortcut)) => {
+            if workspace_shortcuts && !covered(s) && shortcut.run(s, tx) {
+                return true;
+            }
         }
         Some(Shortcut::Back) => {
             go_back(s, tx);
@@ -1116,11 +1615,13 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             native::step_comments(false);
             return false;
         }
-        Some(Shortcut::Shortcuts) => {
+        Some(Shortcut::Shortcuts) if workspace_shortcuts => {
             crate::command_ui::shortcuts::toggle(s, tx);
             return true;
         }
-        Some(Shortcut::Palette) => return crate::command_ui::palette::toggle(s, tx),
+        Some(Shortcut::Palette) if workspace_shortcuts => {
+            return !covered(s) && crate::command_ui::palette::open_from_browser(s, tx);
+        }
         Some(Shortcut::Reload) => {
             reload(s, tx);
             return true;
@@ -1129,7 +1630,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             find::open(s, tx);
             return true;
         }
-        None => {}
+        Some(Shortcut::Shortcuts | Shortcut::Palette) | None => {}
     }
     let source_changed = refresh_task(s, tx);
     let status = native::status();
@@ -1143,8 +1644,31 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         && let Mode::Task(report) = &s.html.mode
     {
         let binding = report.binding.clone();
+        let workspace = if s.html.in_review() {
+            PatchWorkspace::Review
+        } else if s.today.open {
+            PatchWorkspace::Today
+        } else {
+            PatchWorkspace::Command
+        };
+        let url = native::page_url();
+        let page = url
+            .as_deref()
+            .and_then(|url| report_page(&binding, url))
+            .and_then(|page| ReportLink::new(local(&binding.id), Some(page)))
+            .and_then(|link| link.page)
+            .map(str::to_owned);
+        let section = page.as_ref()
+            .and_then(|_| bookmarked_section(url.as_deref()))
+            .map(str::to_owned);
+        #[cfg(target_os = "android")]
+        let reading = page.as_ref().and(url.as_deref()).and_then(native::reading_position);
+        #[cfg(not(target_os = "android"))]
+        let reading = None;
         if let Err(error) = reports::open_patch_link(s, &binding, &link, tx) {
             s.html.link_error = Some(error);
+        } else if s.retains_parked_report(&binding) {
+            s.html.set_patch_return(Some(PatchReturn { workspace, page, section, reading }));
         }
         return true;
     }
@@ -1173,6 +1697,10 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn close_report_label(s: &State) -> &'static str {
+    #[cfg(target_os = "android")]
+    if s.android.editing && s.html.showing_local() {
+        return "Close HTML";
+    }
     if s.html.in_review() && !s.review.report_only() {
         "Diff"
     } else {
@@ -1288,13 +1816,39 @@ fn poll_marked_draft(s: &mut State, tx: &mut Tx) -> bool {
     opened
 }
 
-fn toolbar_action(key: &str, label: &str, action: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    chrome_button(key, label, false, action).press_on_return()
+fn size_toolbar_action(action: El, touch: bool) -> El {
+    if touch {
+        action.h(44.0).min_w(44.0)
+    } else {
+        action.h(28.0)
+    }
 }
 
-pub(super) fn view(s: &State) -> El {
+pub(super) fn view(s: &State, touch: bool) -> El {
+    view_with_toolbar(s, touch, false)
+}
+
+pub(super) fn view_with_toolbar(s: &State, touch: bool, folded: bool) -> El {
     let view = &s.html;
     let placement = view.placement;
+    let compact = touch && (folded || view.compact_toolbar());
+    let find_in_actions = touch && (folded || view.find_in_actions());
+    let tight_padding = compact && view.toolbar_width < 220.0;
+    let showing_tools = compact && view.showing_tools();
+    let action = |key, label, handler: fn(&mut State, &mut Tx)| {
+        size_toolbar_action(chrome_button(key, label, false, handler), touch)
+    };
+    let secondary = |key, label, handler: fn(&mut State, &mut Tx)| {
+        if showing_tools {
+            menu_item(key, label, false, move |s, tx| {
+                close_tools(s, tx);
+                handler(s, tx);
+            })
+            .h(44.0)
+        } else {
+            action(key, label, handler)
+        }
+    };
     let (heading, updated) = match &view.mode {
         Mode::Task(report) => {
             let modified = match &report.source {
@@ -1304,7 +1858,13 @@ pub(super) fn view(s: &State) -> El {
             (
                 view.page_caption
                     .clone()
-                    .unwrap_or_else(|| format!("Task report · {}", report.title)),
+                    .unwrap_or_else(|| {
+                        if compact {
+                            report.title.clone()
+                        } else {
+                            format!("Task report · {}", report.title)
+                        }
+                    }),
                 reports::updated(modified),
             )
         }
@@ -1328,61 +1888,64 @@ pub(super) fn view(s: &State) -> El {
             ..
         }) => Some("This report isn’t available for the current task."),
         _ => match view.status {
-            Status::Empty if matches!(view.mode, Mode::Local) => {
-                Some("Choose an HTML file from this Mac.")
-            }
-            Status::Loading | Status::Empty => Some("Loading HTML…"),
+            Status::Empty if matches!(view.mode, Mode::Local) => Some("Choose a local HTML file."),
+            Status::Loading | Status::Empty => None,
             Status::Missing => Some("The HTML document is unavailable."),
             Status::Failed => Some("Couldn’t load this HTML document."),
+            #[cfg(target_os = "android")]
+            Status::TimedOut => Some("This page took too long to load."),
             Status::Ready => None,
         },
     };
+    let loading = issue.is_none() && matches!(view.status, Status::Loading | Status::Empty);
+    let page_heading = if folded && loading { "Loading page…" } else { &heading };
     let title = col()
-        .min_w(108.0)
+        .min_w(if compact { 0.0 } else { 108.0 })
         .grow(1.0)
-        .gap(2.0)
+        .gap(if folded { 0.0 } else { 2.0 })
+        .children(folded.then(|| crate::ui::workspace_title("Command")))
         .child(
-            text(&heading)
+            text(page_heading)
                 .key("browser-page-title")
                 .font(font(14.0, 650.0))
                 .color(color(theme::TEXT))
                 .truncate()
                 .help_when_truncated(&heading),
         )
-        .children(updated.map(label));
-    let mut controls = row().min_w(0.0).flex_wrap().gap(5.0).items_center();
+        .children(if loading && !folded {
+            Some(label("Loading page…").key("browser-loading").role("status"))
+        } else {
+            updated.filter(|_| !folded).map(label)
+        });
+    let mut controls = Vec::new();
     if matches!(view.mode, Mode::Local) {
-        controls = controls
-            .child(
+        controls.extend([
+            size_toolbar_action(
                 primary_button("open-html-file", "Open HTML…", |_, _| {
                     native::choose_file()
-                })
-                .h(28.0),
-            )
-            .child(toolbar_action(
-                "open-html-example",
-                "Open example",
-                |_, _| open_example(),
-            ));
+                }),
+                touch,
+            ),
+            action("open-html-example", "Open example", |_, _| open_example()),
+        ]);
     }
     if can_go_back(view) {
-        let back = toolbar_action("browser-back", "‹", go_back)
-            .label("Back")
-            .help("Go back one page")
-            .h(28.0)
-            .px(4.0)
-            .w(31.0);
-        controls = controls.child(if view.in_review() {
+        let back = if showing_tools {
+            secondary("browser-back", "Back one page", go_back)
+        } else {
+            action("browser-back", "‹", go_back)
+                .label("Back")
+                .px(4.0)
+                .w(if touch { 44.0 } else { 31.0 })
+        }
+        .help("Go back one page");
+        controls.push(if view.in_review() {
             back
         } else {
-            back.shortcut_hint("Command-[")
+            back.shortcut_hint(browser_chord("["))
         });
     } else if native::showing_subpage() {
-        controls = controls.child(toolbar_action("report-overview", "Overview", |s, _| {
-            native::show_overview();
-            s.html.status = native::status();
-            s.html.link_error = None;
-        }));
+        controls.push(secondary("report-overview", "Overview", show_overview));
     }
     let load_error = issue.is_some() && !matches!(view.status, Status::Loading | Status::Empty)
         || matches!(
@@ -1392,32 +1955,69 @@ pub(super) fn view(s: &State) -> El {
                 ..
             })
         );
+    let mut retry = None;
     if !matches!(view.mode, Mode::Local) || view.status != Status::Empty {
         let reload_button = if load_error {
-            primary_button("reload-html", "Retry", reload)
+            size_toolbar_action(primary_button("reload-html", "Retry", reload), touch)
                 .label("Retry loading page")
-                .h(28.0)
+        } else if showing_tools {
+            secondary("reload-html", "Reload page", reload)
         } else {
-            toolbar_action("reload-html", "↻", reload)
+            action("reload-html", "↻", reload)
                 .label("Reload page")
                 .help("Reload the page")
                 .px(4.0)
-                .w(31.0)
+                .w(if touch { 44.0 } else { 31.0 })
         };
-        controls = controls.child(with_availability(
-            reload_button.shortcut_hint("Command-R"),
+        let reload_button = with_availability(
+            reload_button.shortcut_hint(browser_chord("R")),
             can_reload(s),
-        ));
+        );
+        if compact && !folded && load_error {
+            retry = Some(reload_button);
+        } else {
+            controls.push(reload_button);
+        }
+    }
+    let find = || {
+        (touch && can_find(s)).then(|| {
+            chrome_button("browser-find", "", view.find.is_some(), find_in_page)
+                .label("Find in page")
+                .help("Find text in the current page")
+                .shortcut_hint(browser_chord("F"))
+                .size(44.0, 44.0)
+                .child(crate::ui::search_icon().a11y_hidden())
+        })
+    };
+    if !compact {
+        controls.extend(find());
+    } else if find_in_actions && can_find(s) {
+        controls.insert(
+            0,
+            secondary("browser-find", "Find in page", find_in_page)
+                .shortcut_hint(browser_chord("F")),
+        );
+    }
+    if touch && outline::available(s) {
+        controls.push(
+            secondary(
+                "report-outline-open",
+                "Sections",
+                outline::open_from_toolbar,
+            )
+            .label("Open report outline")
+            .help("Jump to a section in the report")
+            .shortcut_hint(browser_chord("Shift-O")),
+        );
     }
     if view
         .task_binding()
         .is_some_and(|binding| comment_destination(s, binding).is_some())
     {
-        controls = controls.child(
-            toolbar_action("report-comment", "Comment", comment_selection)
-                .shortcut_hint("Command-Shift-M")
+        controls.push(
+            secondary("report-comment", "Comment", comment_selection)
+                .shortcut_hint(browser_chord("Shift-M"))
                 .help("Comment on selected report text")
-                .h(28.0)
                 .disabled(!page_ready(s)),
         );
     }
@@ -1429,59 +2029,163 @@ pub(super) fn view(s: &State) -> El {
         }
     }) {
         if view.page_comments > 0 && page_ready(s) {
-            controls = controls.child(
-                toolbar_action(
-                    "report-next-comment",
-                    "Next comment",
-                    |_: &mut State, tx: &mut Tx| {
-                        native::step_comments(true);
-                        tx.live_only();
-                    },
-                )
-                .help("Command-Shift-Up goes to the previous comment")
-                .shortcut_hint("Command-Shift-Down")
-                .h(28.0),
+            controls.push(
+                secondary("report-next-comment", "Next comment", |_, _| {
+                    native::step_comments(true);
+                })
+                .help(format!(
+                    "{} goes to the previous comment",
+                    browser_chord("Shift-Up")
+                ))
+                .shortcut_hint(browser_chord("Shift-Down")),
             );
         }
-        controls = controls.child(
-            toolbar_action("report-notes", "Drafts", open_report_drafts)
+        controls.push(
+            secondary("report-notes", "Drafts", open_report_drafts)
                 .help("Click a marked passage to open its saved draft")
-                .shortcut_hint("Command-Shift-D")
-                .h(28.0),
+                .shortcut_hint(browser_chord("Shift-D")),
         );
     }
+    let copy = compact.then(|| copy_link_title(s)).flatten();
+    if let Some(label) = copy.filter(|_| showing_tools) {
+        controls.push(secondary("browser-copy-link", label, copy_link));
+    }
+    let return_button = action("show-terminal", close_report_label(s), return_to_terminal)
+        .shortcut_hint(if view.in_review() {
+            browser_chord(if cfg!(target_os = "android") {
+                "["
+            } else {
+                "[ or Escape"
+            })
+        } else if cfg!(target_os = "android") {
+            browser_chord("W")
+        } else {
+            "Escape".into()
+        });
+    let more = || {
+        (!controls.is_empty() || copy.is_some()).then(|| {
+            action("browser-more", "⋯", |s, tx| {
+                keep_report_in_view(s);
+                s.html.tools_open = true;
+                tx.focus_when_shown("browser-close-more", tx.by_keys());
+            })
+            .label("Page actions")
+            .help("Show more page actions")
+            .size(44.0, 44.0)
+        })
+    };
+    let (toolbar, menu) = if showing_tools {
+        (
+            row()
+                .h(44.0)
+                .items_center()
+                .child(label("Page actions").grow(1.0))
+                .child(action("browser-close-more", "Close", close_tools)),
+            Some(
+                col()
+                    .key("browser-page-actions")
+                    .role("menu")
+                    .label("Page actions")
+                    .focus_group()
+                    .w_full()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .min_h(0.0)
+                    .px(5.0)
+                    .gap(2.0)
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .children(controls),
+            ),
+        )
+    } else if folded {
+        (
+            row().h(44.0).gap(3.0).items_center()
+                .child(title)
+                .children(more())
+                .child(return_button),
+            None,
+        )
+    } else if compact {
+        (
+            col().child(title).child(
+                row()
+                    .h(44.0)
+                    .w_full()
+                    .gap(4.0)
+                    .items_center()
+                    .children(retry.or_else(|| if find_in_actions { None } else { find() }))
+                    .children(more())
+                    .child(rune::el().grow(1.0))
+                    .child(return_button),
+            ),
+            None,
+        )
+    } else {
+        (
+            row()
+                .gap(7.0)
+                .items_center()
+                .flex_wrap()
+                .child(title)
+                .child(
+                    row()
+                        .min_w(0.0)
+                        .shrink()
+                        .flex_wrap()
+                        .gap(5.0)
+                        .items_center()
+                        .children(controls)
+                        .child(return_button),
+                ),
+            None,
+        )
+    };
+    let toolbar = if folded {
+        use crate::ui::{Drawer, compact_drawer_button};
+        row().key("app-header").w_full().h(44.0).min_w(0.0)
+            .px(4.0).gap(3.0).items_center().fill(color(theme::CHROME))
+            .child(compact_drawer_button(s, Drawer::Sessions, "mobile-sessions", "Sessions", true))
+            .child(toolbar.key("browser-toolbar").grow(1.0).min_w(0.0))
+            .child(compact_drawer_button(s, Drawer::Details, "mobile-details", "Details", true))
+    } else {
+        toolbar.key("browser-toolbar").w_full().min_w(0.0).min_h(44.0)
+            .px(if compact { 5.0 } else { 10.0 })
+            .py(if tight_padding { 0.0 } else if touch { 2.0 } else { 5.0 })
+            .fill(color(theme::CHROME))
+    };
     col()
         .grow(1.0)
         .h_full()
         .min_h(0.0)
         .min_w(0.0)
-        .child(
-            row()
-                .key("browser-toolbar")
-                .w_full()
-                .min_w(0.0)
-                .min_h(44.0)
-                .px(10.0)
-                .py(5.0)
-                .gap(7.0)
-                .items_center()
-                .flex_wrap()
-                .fill(color(theme::CHROME))
-                .child(title)
-                .child(
-                    controls.child(
-                        toolbar_action("show-terminal", close_report_label(s), return_to_terminal)
-                            .shortcut_hint(if view.in_review() {
-                                "Command-[ or Escape"
-                            } else {
-                                "Escape"
-                            })
-                            .h(28.0),
-                    ),
-                ),
+        .on_layout_tx(move |s: &mut State, [_, _, width, _], tx| {
+            if !s.html.open() || s.html.placement != placement
+                || (s.html.toolbar_width == width && s.html.folded_toolbar == folded) {
+                tx.live_only();
+                return;
+            }
+            s.html.toolbar_width = width;
+            s.html.folded_toolbar = folded;
+            if !s.html.compact_toolbar() {
+                s.html.tools_open = false;
+            }
+        })
+        .children(
+            (!touch || (view.find.is_none() && view.outline.is_none())).then_some(toolbar),
         )
-        .children(view.find.as_ref().map(find::bar))
-        .children(view.outline.as_ref().map(outline::view))
+        .children(menu)
+        .children(
+            view.find
+                .as_ref()
+                .map(|find| find::bar(find, touch, view.toolbar_width)),
+        )
+        .children(
+            view.outline
+                .as_ref()
+                .map(|outline| outline::view(outline, touch)),
+        )
         .children(view.link_error.map(|error| {
             text(error.message())
                 .font(font(12.0, 500.0))
@@ -1490,7 +2194,7 @@ pub(super) fn view(s: &State) -> El {
                 .py(7.0)
                 .wrap()
         }))
-        .child(
+        .children((!showing_tools).then(|| {
             col()
                 .key("local-html-surface")
                 .grow(1.0)
@@ -1518,10 +2222,16 @@ pub(super) fn view(s: &State) -> El {
                     native::layout(bounds.map(|value| f64::from(value) * scale));
                     finish_report_focus(s, tx);
                     tx.live_only();
-                }),
-        )
+                })
+        }))
 }
 
+#[cfg(target_os = "android")]
+fn open_example() {
+    native::open_example();
+}
+
+#[cfg(not(target_os = "android"))]
 fn open_example() {
     let fallback =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/pr-overview.html");

@@ -11,14 +11,10 @@ use crate::{
 };
 
 fn return_from_epic(rt: &mut Runtime<State>) -> Result<()> {
-    if rt.find("epic-back").is_some() {
-        crate::proof::return_on(rt, "epic-back")?;
-    } else {
-        rt.update(|_, tx| tx.focus(super::FOCUS, true));
-        step(rt);
-        rt.key(Key::Escape.into());
-        step(rt);
-    }
+    rt.update(|_, tx| tx.focus(super::FOCUS, true));
+    step(rt);
+    rt.key(Key::Escape.into());
+    step(rt);
     ensure!(!rt.state.epic.open, "Return should close Epic");
     Ok(())
 }
@@ -286,7 +282,12 @@ fn prove_outside_dependency(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+mod phone;
+
 pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    if std::env::var("COLLIE_EPIC_PROOF").as_deref() == Ok("phone") {
+        return phone::run(rt, dir);
+    }
     if std::env::var("COLLIE_EPIC_PROOF").as_deref() == Ok("scale") {
         return prove_graph_scale(rt, dir);
     }
@@ -588,6 +589,196 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     }
     screenshot(rt, &dir.join("epic-graph-keyboard-heading.png"))?;
     println!("PASS Epic cycles graph, selected story, and run list with one shortcut");
+    rt.key(crate::proof::app_chord('\\'));
+    step(rt);
+    rt.set_viewport((390.0, 800.0), 1.0);
+    screenshot(rt, &dir.join("epic-refolded-story.png"))?;
+    ensure!(
+        crate::proof::focused(rt, "epic-story-scroll")
+            && rt.state.epic.selected.as_deref() == Some("EPIC-5")
+            && rt.find("epic-graph").is_none(),
+        "Refolding should keep the same story details focused"
+    );
+    tap(rt, "compact-epic-graph")?;
+    rt.update(|_, tx| tx.focus_when_shown(super::FOCUS, true));
+    step(rt);
+    let (key, next) = [
+        (Key::Right, 1, 0),
+        (Key::Down, 0, 1),
+        (Key::Left, -1, 0),
+        (Key::Up, 0, -1),
+    ]
+    .into_iter()
+    .find_map(|(key, x, y)| {
+        rt.state
+            .epic
+            .move_story(rt.state.command.epic_hide_done(), x, y)
+            .map(|story| (key, story))
+    })
+    .context("Adjacent story")?;
+    rt.key(key.into());
+    step(rt);
+    ensure!(
+        rt.state.epic.selected.as_deref() == Some(&next)
+            && crate::proof::focused(rt, super::FOCUS)
+            && rt.find("epic-story-detail").is_none(),
+        "Arrow navigation on a phone must stay in the graph"
+    );
+    let docked = (
+        rt.state.command.epic_hide_index(),
+        rt.state.command.epic_hide_story(),
+    );
+    rt.key(Key::Text("/".into()).into());
+    step(rt);
+    ensure!(crate::proof::focused(rt, "epic-index-search"));
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(crate::proof::focused(rt, super::FOCUS));
+    rt.key(Key::Text("e".into()).into());
+    step(rt);
+    ensure!(crate::proof::focused(rt, "epic-index-search"));
+    rt.paste("EPIC-1");
+    step(rt);
+    rt.key(Key::Enter.into());
+    step(rt);
+    ensure!(crate::proof::focused(rt, super::FOCUS));
+    rt.key(Key::Text("i".into()).into());
+    step(rt);
+    ensure!(crate::proof::focused(rt, "epic-story-scroll"));
+    rt.key(Key::Escape.into());
+    step(rt);
+    ensure!(crate::proof::focused(rt, super::FOCUS));
+    let story = selected_story(&rt.state).context("Selected graph story")?;
+    let (x, y) = rt
+        .find(&format!("epic-story/{}", story.key))
+        .context("Visible story after returning to the graph")?;
+    rt.touch(4, rune::TouchPhase::Started, x, y, 0.0);
+    rt.touch(4, rune::TouchPhase::Ended, x, y, 0.1);
+    step(rt);
+    ensure!(crate::proof::focused(rt, "epic-story-scroll"));
+    screenshot(rt, &dir.join("epic-phone-story-navigation.png"))?;
+    for key in ["epic-open-agent", "epic-open-older-request"] {
+        let (bounds, _) = rt.presented(key).with_context(|| format!("Story action {key}"))?;
+        ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0, "{key}: {bounds:?}");
+    }
+    ensure!(
+        rt.find("epic-panels").is_none()
+            && docked
+                == (
+                    rt.state.command.epic_hide_index(),
+                    rt.state.command.epic_hide_story()
+                ),
+        "Phone pane navigation must preserve desktop pane preferences"
+    );
+    println!("PASS phone Epic navigates the graph, run search, and Story by touch and keyboard");
+    let active_story = rt.state.epic.selected.clone();
+    rt.key(Key::Escape.into());
+    step(rt);
+    rt.key(Key::Text("/".into()).into());
+    step(rt);
+    ensure!(crate::proof::focused(rt, super::index::INPUT));
+    rt.set_viewport((680.0, 360.0), 1.0);
+    rt.set_keyboard_inset(180.0);
+    step(rt);
+    rt.ime(rune::Ime::Commit(" ".into()));
+    step(rt);
+    screenshot(rt, &dir.join("epic-landscape-search-above-keyboard.png"))?;
+    let (tabs, _) = rt.presented("compact-epic-tabs").context("Landscape Epic panes")?;
+    let (input, _) = rt.presented(super::index::INPUT).context("Landscape Epic search")?;
+    ensure!(
+        tabs[0] + tabs[2] <= input[0] && input[1] <= tabs[1] + 24.0
+            && input[1] + input[3] <= 180.5
+            && crate::proof::focused(rt, super::index::INPUT),
+        "Epic pane tabs should keep space for the focused search above the keyboard. Tabs {tabs:?}, search {input:?}"
+    );
+    crate::proof::visible_controls(rt, &[super::index::INPUT, super::GRAPH_TAB])?;
+    let controls = rt.elements();
+    ensure!(
+        controls.iter().any(|node| {
+            node.key.as_deref() == Some(super::index::INPUT)
+                && node.text.as_deref() == Some("EPIC-1 ")
+        }) && controls.iter().any(|node| {
+                node.key.as_deref().is_some_and(|key| key.starts_with("epic-entry/"))
+                    && node.visible[3] >= node.rect[3] - 1.0 && node.rect[3] > 0.0
+            }),
+        "The typed query and a matching Epic should both be visible"
+    );
+    rt.set_viewport((664.0, 800.0), 1.0);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [320.0, 0.0, 24.0, 800.0],
+        rune::DisplayFeatureOrientation::Vertical,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    rt.set_keyboard_inset(620.0);
+    screenshot(rt, &dir.join("epic-folded-search-keyboard.png"))?;
+    let folded_input = rt.presented(super::index::INPUT).context("Folded Epic search")?.0;
+    ensure!(
+        folded_input[0] + folded_input[2] <= 320.5 && folded_input[1] + folded_input[3] <= 180.5
+            && crate::proof::focused(rt, super::index::INPUT)
+            && rt.elements().iter().any(|node| {
+                node.key.as_deref().is_some_and(|key| key.starts_with("epic-entry/"))
+                    && node.visible[3] >= node.rect[3] - 1.0 && node.rect[3] > 0.0
+            }),
+        "The folded Epic search should keep its field and matching entry above the keyboard: {folded_input:?}"
+    );
+    rt.set_display_features([]);
+    rt.set_viewport((680.0, 360.0), 1.0);
+    rt.set_keyboard_inset(0.0);
+    rt.update(|_, tx| tx.focus(super::INDEX_TAB, false));
+    step(rt);
+    crate::proof::android_back(rt);
+    ensure!(
+        rt.state.epic.open
+            && rt.state.compact_epic_pane == super::CompactPane::Index
+            && rt.elements().iter().any(|node| {
+                node.key.as_deref() == Some(super::index::INPUT)
+                    && node.text.as_deref().unwrap_or_default().is_empty()
+            })
+            && rt.state.epic.selected == active_story
+            && crate::proof::focused(rt, super::INDEX_TAB),
+        "Android Back should clear the visible Epic filter without leaving the Index when focus moved to its tab"
+    );
+    rt.set_touch_controls(true);
+    for (tab, pane) in [
+        (super::STORY_TAB, super::STORY_SCROLL),
+        (super::INDEX_TAB, super::index::INPUT),
+        (super::GRAPH_TAB, super::FOCUS),
+    ] {
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        rt.update(|_, tx| tx.focus(tab, true));
+        step(rt);
+        rt.key(Key::Enter.into());
+        step(rt);
+        ensure!(crate::proof::focused(rt, tab));
+        rt.set_viewport((840.0, 720.0), 1.0);
+        step(rt);
+        if tab == super::INDEX_TAB {
+            let (bounds, _) = rt.presented(super::index::INPUT).context("Unfolded Epic search")?;
+            ensure!(bounds[3] >= 44.0, "Epic search needs a full touch target after unfolding: {bounds:?}");
+        }
+        ensure!(
+            crate::proof::focused(rt, pane)
+                && rt.state.epic.selected == active_story
+                && rt.state.snapshot.selected == previous,
+            "Unfolding from {tab} should focus {pane} and preserve the story and Rex terminal. Focus: {:?}, story: {:?}",
+            rt.elements().into_iter().find(|node| node.focused).and_then(|node| node.key),
+            rt.state.epic.selected
+        );
+        if pane == super::STORY_SCROLL {
+            screenshot(rt, &dir.join("epic-unfolded-story-focus.png"))?;
+        }
+    }
+    rt.set_touch_controls(false);
+    println!("PASS Epic hands focused phone tabs to their docked panes when unfolding");
+    rt.set_viewport((1360.0, 840.0), 1.0);
+    step(rt);
+    rt.update(|s, tx| {
+        s.epic.search = super::index::Search::default();
+        s.choose_story("EPIC-5", tx);
+    });
+    step(rt);
+    rt.frame(0.25);
     let attention_story = rt.find("epic-story/EPIC-5").expect("Attention story");
     let provider =
         std::path::PathBuf::from(std::env::var_os("EPIC_PROOF_MODE").expect("Provider fixture"));
@@ -1331,8 +1522,8 @@ pub(crate) fn run(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .as_ref()
             .is_some_and(|frame| frame.contents().contains("EPIC_FOCUS_RESTORED"))
     })?;
-    tap(rt, "show-epic")?;
-    wait(rt, |s| selected_story(s).is_some())?;
+    rt.key(crate::proof::app_chord('e'));
+    wait(rt, |s| s.epic.open && selected_story(s).is_some())?;
     tap(rt, "epic-story/EPIC-5")?;
     let question = "be".repeat(16);
     let older = "ad".repeat(16);

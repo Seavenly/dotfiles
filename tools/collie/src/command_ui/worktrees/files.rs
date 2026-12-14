@@ -6,7 +6,7 @@ use collie::{
 };
 use rune::{El, Key, KeyEvent, TextEdit, Tx, row};
 
-use super::{SCROLL, WorktreeView, file_diff, file_row_key};
+use super::{SCROLL, WorktreeView, control_size, file_diff, file_row_key};
 use crate::{
     State, theme,
     ui::{chrome_button, color, form_field, search_icon},
@@ -222,7 +222,7 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(super) fn open_button(git: &WorktreeView, repo: &Repository) -> Option<El> {
+pub(super) fn open_button(git: &WorktreeView, repo: &Repository, touch: bool) -> Option<El> {
     if repo.total < 2 || git.files.open_in(repo) {
         return None;
     }
@@ -242,13 +242,13 @@ pub(super) fn open_button(git: &WorktreeView, repo: &Repository) -> Option<El> {
         .label("Find changed files")
         .help("Filter by file path or name")
         .press_on_return()
-        .size(25.0, 25.0)
+        .size(control_size(touch, 25.0), control_size(touch, 25.0))
         .px(4.0)
         .child(search_icon().a11y_hidden()),
     )
 }
 
-pub(super) fn search_field(git: &WorktreeView, repo: &Repository) -> Option<El> {
+pub(super) fn search_field(git: &WorktreeView, repo: &Repository, touch: bool) -> Option<El> {
     git.files.open_in(repo).then(|| {
         let mut input = form_field(&git.files.input)
             .key(INPUT)
@@ -259,7 +259,7 @@ pub(super) fn search_field(git: &WorktreeView, repo: &Repository) -> Option<El> 
             .placeholder("File path or name…", color(theme::MUTED))
             .grow(1.0)
             .min_w(0.0)
-            .h(29.0)
+            .h(control_size(touch, 29.0))
             .on_edit(|s: &mut State| &mut s.command.worktree.files.input)
             .on_input_key(key);
         if git.files.message(repo, git.error.is_some()).is_none()
@@ -281,7 +281,7 @@ pub(super) fn search_field(git: &WorktreeView, repo: &Repository) -> Option<El> 
                 chrome_button("git-file-search-close", "Close", false, close)
                     .press_on_return()
                     .shortcut_hint("Escape")
-                    .h(26.0)
+                    .h(control_size(touch, 26.0))
                     .px(7.0),
             )
     })

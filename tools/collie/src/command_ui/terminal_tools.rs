@@ -1,5 +1,8 @@
-use collie::{backend::Target, worker::Connection};
-use rune::{El, Key, KeyEvent, Tx, row, text};
+use collie::{
+    backend::Target,
+    worker::{Command, Connection},
+};
+use rune::{Align, El, Key, KeyEvent, ScrollSpec, Side, Tx, row, text};
 
 use super::{companion, pane_sizes, rename, split, tabs};
 use crate::{
@@ -27,12 +30,57 @@ pub(crate) fn compact(s: &State) -> bool {
 }
 
 pub(super) fn compact_identity(s: &State) -> bool {
-    let width = if s.today.open {
+    let width = if s.compact_layout {
+        pane_sizes::terminal_toolbar_width(s)
+    } else if s.today.open {
         crate::today_ui::terminal_width(s)
     } else {
         pane_sizes::work_width(s)
     };
     width < 520.0
+}
+
+pub(crate) fn layout_in_menu(s: &State) -> bool {
+    s.compact_layout && pane_sizes::terminal_toolbar_width(s) < 550.0
+}
+
+pub(crate) fn narrow_touch_toolbar(s: &State) -> bool {
+    s.compact_layout && pane_sizes::terminal_toolbar_width(s) < 280.0
+}
+
+pub(super) fn new_in_menu(s: &State) -> bool {
+    s.compact_layout
+        && s.snapshot.selected.is_some()
+        && pane_sizes::terminal_toolbar_width(s) < 200.0
+}
+
+pub(crate) fn shared_size(s: &State) -> Option<String> {
+    let frame = s.snapshot.frame.as_ref()?;
+    (s.snapshot.terminal_owned_elsewhere && s.snapshot.selected.as_ref() == Some(&frame.target))
+        .then(|| format!("{}×{}", frame.columns, frame.height()))
+}
+
+pub(crate) fn resize_help(s: &State) -> String {
+    let current = shared_size(s).map_or(String::new(), |size| format!(" from {size}"));
+    let (columns, rows) = s.terminal_size;
+    format!("Resize the shared terminal{current} to {columns}×{rows} on all clients")
+}
+
+pub(crate) fn resize_here(s: &mut State, target: &Target, tx: &mut Tx) {
+    if s.snapshot.selected.as_ref() != Some(target) || !s.snapshot.terminal_owned_elsewhere {
+        return;
+    }
+    reset(s);
+    let (cols, rows) = s.terminal_size;
+    if s.send(Command::TakeTerminalSize {
+        target: target.clone(),
+        cols,
+        rows,
+        selection: s.snapshot.selection_ack,
+    }) {
+        s.terminal_resize = Some(crate::TerminalResize::Queued(target.clone(), cols, rows));
+    }
+    tx.focus("terminal", false);
 }
 
 pub(crate) fn reset(s: &mut State) {
@@ -61,14 +109,18 @@ fn escape(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(crate) fn trigger(s: &State) -> El {
-    chrome_button(TRIGGER, "⋯", expanded(s), |s, tx| {
+pub(crate) fn trigger(s: &State, folded: bool) -> El {
+    chrome_button(TRIGGER, "⋯", expanded(s), move |s, tx| {
         if expanded(s) {
             reset(s);
             return;
         }
         s.command.terminal_tools = s.snapshot.selected.clone();
-        let first = if split::has_controls(s) {
+        let first = if folded || new_in_menu(s) {
+            "new-terminal-from-actions"
+        } else if s.snapshot.terminal_owned_elsewhere && layout_in_menu(s) {
+            "take-control"
+        } else if split::has_controls(s) {
             "split-right"
         } else if !s.today.open && !split::visible(s) {
             "pin-terminal"
@@ -132,7 +184,7 @@ pub(super) fn wait_title(s: &State, target: &Target) -> &'static str {
     }
 }
 
-fn task_actions(s: &State, target: &Target) -> [Option<El>; 4] {
+fn task_actions(s: &State, target: &Target, height: f32) -> [Option<El>; 4] {
     if terminal_for(s, target).is_none() {
         return [None, None, None, None];
     }
@@ -158,7 +210,7 @@ fn task_actions(s: &State, target: &Target) -> [Option<El>; 4] {
                     }
                 }
             })
-            .h(26.0),
+            .h(height),
             ready,
         )
     });
@@ -176,7 +228,7 @@ fn task_actions(s: &State, target: &Target) -> [Option<El>; 4] {
                 }
             },
         )
-        .h(26.0)
+        .h(height)
     });
     let restart = s
         .active_terminal_agent(target)
@@ -205,7 +257,7 @@ fn task_actions(s: &State, target: &Target) -> [Option<El>; 4] {
                     }
                 })
                 .help(help)
-                .h(26.0),
+                .h(height),
                 s.hq_worker.is_some(),
             )
         });
@@ -218,27 +270,131 @@ fn task_actions(s: &State, target: &Target) -> [Option<El>; 4] {
                     s.edit_wait(target.clone(), tx);
                 }
             })
-            .h(26.0),
+            .h(height),
             s.hq_worker.is_some(),
         )
     });
     [rename, reference, park, restart]
 }
 
-pub(crate) fn popover(s: &State) -> Option<El> {
+fn report_action(s: &State, target: &Target, height: f32) -> Option<El> {
+    #[cfg(collie_webview)]
+    if crate::reports::published(s, target).is_some() {
+        let owner = target.clone();
+        return Some(with_availability(
+            menu_item("terminal-menu-report", "Open task report", false, move |s, tx| {
+                if expanded(s) && s.snapshot.selected.as_ref() == Some(&owner) {
+                    reset(s);
+                    crate::local_html::show_task(s, &owner);
+                    if tx.by_keys() && s.html.open() {
+                        crate::local_html::focus_returned_report(s, tx);
+                    }
+                }
+            })
+            .h(height),
+            s.hq_worker.is_some(),
+        ));
+    }
+    let _ = (s, target, height);
+    None
+}
+
+pub(crate) fn popover(s: &State, touch: bool, folded: bool) -> Option<El> {
     let target = s.snapshot.selected.as_ref()?;
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.html.open() {
         return None;
     }
     (super::showing_shell_workspace(s) && expanded(s)).then(|| {
         let close = target.clone();
         let find = target.clone();
-        anchored_menu(MENU, "Terminal actions", TRIGGER)
-            .w(230.0)
+        let resize = target.clone();
+        let create = target.clone();
+        let height = if touch { 44.0 } else { 26.0 };
+        let menu = anchored_menu(MENU, "Terminal actions", TRIGGER);
+        let menu = if touch {
+            menu.anchored_fit(TRIGGER, Side::Bottom, Align::End, 4.0)
+                .anchored_in("workspace-terminal-pane")
+                .min_h(0.0)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+        } else {
+            menu
+        };
+        let menu = menu.w(230.0)
             .on_key(escape)
+            .children((folded || new_in_menu(s)).then(|| {
+                menu_item(
+                    "new-terminal-from-actions",
+                    "New terminal",
+                    false,
+                    move |s, _| {
+                        if expanded(s) && s.snapshot.selected.as_ref() == Some(&create) {
+                            reset(s);
+                            s.new_terminal(&create.session);
+                        }
+                    },
+                )
+                .h(height)
+                .help("New terminal in this space")
+            }));
+        let menu = menu.children(folded.then(|| report_action(s, target, height)).flatten());
+        let menu = menu.children(crate::terminal::selection::touch_actions(s).into_iter().flatten());
+        let menu = menu.child(
+            menu_item("terminal-attach-file", "Attach file…", false, |s, tx| {
+                reset(s);
+                crate::terminal::file_upload::pick(s, tx);
+            }).h(height)
+        );
+        #[cfg(target_os = "android")]
+        let menu = menu.children(s.hq_worker.is_some().then(|| {
+            menu_item(
+                "terminal-attach-image",
+                "Attach image…",
+                false,
+                |s, tx| {
+                    reset(s);
+                    crate::terminal::attach_image(s, tx);
+                },
+            )
+            .h(44.0)
+        }));
+        #[cfg(all(target_os = "android", collie_webview))]
+        let menu = menu.child(
+            menu_item(
+                "terminal-scroll-trace",
+                if crate::terminal::touch_scroll::has_trace() {
+                    "Attach scroll trace"
+                } else {
+                    "Record scroll trace"
+                },
+                false,
+                |s, tx| {
+                    reset(s);
+                    crate::terminal::touch_scroll::trace_action(s, tx);
+                },
+            )
+            .h(height),
+        );
+        menu
+            .children(
+                (s.snapshot.terminal_owned_elsewhere && (folded || layout_in_menu(s))).then(|| {
+                    menu_item(
+                        "take-control",
+                        "Resize here",
+                        false,
+                        move |s, tx| {
+                            resize_here(s, &resize, tx);
+                        },
+                    )
+                    .h(height)
+                    .help(resize_help(s))
+                }),
+            )
             .children(current_directory(s).map(|directory| {
                 row()
+                    .key("terminal-action-directory-row")
                     .min_w(0.0)
                     .gap(7.0)
                     .px(8.0)
@@ -256,9 +412,15 @@ pub(crate) fn popover(s: &State) -> Option<El> {
                             .help(directory),
                     )
             }))
-            .children(split::controls(s))
+            .children(split::controls(s, height))
             .children(
-                (!s.today.open && !split::visible(s)).then(|| companion::pin_button(s).h(26.0)),
+                (folded || layout_in_menu(s))
+                    .then(|| split::layers::actions(s, height))
+                    .into_iter()
+                    .flatten(),
+            )
+            .children(
+                (!s.today.open && !split::visible(s)).then(|| companion::pin_button(s).h(height)),
             )
             .children(pane_sizes::can_toggle_focus(s).then(|| {
                 menu_item(
@@ -267,7 +429,7 @@ pub(crate) fn popover(s: &State) -> Option<El> {
                     false,
                     pane_sizes::toggle_focus,
                 )
-                .h(26.0)
+                .h(height)
             }))
             .children(tabs::scope_action(s).map(|title| {
                 menu_item("tab-scope", title, false, |s, tx| {
@@ -277,7 +439,7 @@ pub(crate) fn popover(s: &State) -> Option<El> {
                         tx.focus_when_shown(TRIGGER, tx.by_keys());
                     }
                 })
-                .h(26.0)
+                .h(height)
             }))
             .children(
                 s.snapshot
@@ -297,10 +459,10 @@ pub(crate) fn popover(s: &State) -> Option<El> {
                             },
                         )
                         .help("Search the terminal buffer")
-                        .h(26.0)
+                        .h(height)
                     }),
             )
-            .children(task_actions(s, target).into_iter().flatten())
+            .children(task_actions(s, target, height).into_iter().flatten())
             .child(
                 menu_item(CLOSE_ACTION, close_label(s, target), false, move |s, tx| {
                     if s.snapshot.selected.as_ref() == Some(&close) && expanded(s) {
@@ -308,7 +470,7 @@ pub(crate) fn popover(s: &State) -> Option<El> {
                         s.ask_terminal_close(close.clone(), tx);
                     }
                 })
-                .h(26.0),
+                .h(height),
             )
     })
 }

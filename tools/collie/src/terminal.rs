@@ -16,17 +16,23 @@ use std::{cell::RefCell, collections::HashMap};
 use tokio::sync::oneshot;
 
 pub(crate) mod clipboard_image;
+pub(crate) mod composer;
 mod context_menu;
 pub(crate) mod cursor;
+pub(crate) mod font_zoom;
+pub(crate) mod file_upload;
 mod grid_rows;
+mod palette;
 pub(crate) mod ime;
 pub(crate) mod link_hover;
 pub(crate) mod links;
 mod routes;
 mod scrollbar;
 pub(crate) mod search;
-mod selection;
+pub(crate) mod selection;
+pub(crate) mod touch_scroll;
 use grid_rows::RowCache;
+pub(crate) use routes::ReviewVisit;
 use routes::Surface;
 pub(crate) use selection::{CopyRequest, DragVisit, poll_copy};
 use selection::{command_drag as selection_drag, copy_command as copy_selection};
@@ -65,10 +71,14 @@ impl CellSize {
     }
 
     fn fit(self, width: f32, height: f32, padding: f32) -> (u16, u16) {
-        let cols = ((width - 2.0 * padding) / self.width)
+        self.fit_content(width - 2.0 * padding, height - 2.0 * padding)
+    }
+
+    fn fit_content(self, width: f32, height: f32) -> (u16, u16) {
+        let cols = (width / self.width)
             .floor()
             .clamp(20.0, 500.0) as u16;
-        let rows = ((height - 2.0 * padding) / self.height)
+        let rows = (height / self.height)
             .floor()
             .clamp(4.0, 250.0) as u16;
         (cols, rows)
@@ -132,7 +142,7 @@ pub(crate) fn font_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     let Some(delta) = font_delta(event, tx) else {
         return false;
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.html.open() {
         return false;
     }
@@ -143,15 +153,7 @@ pub(crate) fn font_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         (i16::from(current) + delta).clamp(i16::from(MIN_FONT_SIZE), i16::from(MAX_FONT_SIZE)) as u8
     };
     if requested != current && !tx.key_repeat() {
-        crate::command_ui::CommandView::save_terminal_font_size(s, requested);
-        s.scroll_points = 0.0;
-        if let Some((width, height)) = s.terminal_bounds {
-            let cells = CellSize::for_font(requested);
-            s.terminal_size = cells.fit(width, height, PADDING);
-            s.fit_terminal(tx);
-        }
-        reveal_cursor(s, tx);
-        crate::command_ui::navigation::set_feedback(s, format!("Terminal text {requested} pt"), tx);
+        font_zoom::apply_from_keyboard(s, requested, tx);
     }
     true
 }
@@ -190,8 +192,23 @@ fn terminal_color(c: RgbColor) -> Color {
     }
 }
 
-pub fn view(s: &State) -> El {
-    let size = s.command.terminal_font_size();
+pub(super) fn shared_grid_needs_fit(s: &State) -> bool {
+    s.snapshot.terminal_owned_elsewhere
+        && s.snapshot.frame.as_ref().is_some_and(|frame| {
+            s.snapshot.selected.as_ref() == Some(&frame.target)
+                && frame.columns.abs_diff(s.terminal_size.0) > 2
+        })
+}
+
+pub fn view(s: &State, short_landscape: bool, tight: bool) -> El {
+    let padding = if tight {
+        1.0
+    } else if short_landscape {
+        6.0
+    } else {
+        PADDING
+    };
+    let size = font_zoom::size(s, Surface::Command);
     let cells = CellSize::for_font(size);
     let mut surface = col()
         .key("terminal")
@@ -201,9 +218,9 @@ pub fn view(s: &State) -> El {
         .min_w(0.0)
         .fill(s.snapshot.frame.as_ref().map_or_else(
             || color(crate::theme::PANEL),
-            |frame| terminal_color(frame.background),
+            |frame| palette::background(frame),
         ))
-        .padding(PADDING)
+        .padding(padding)
         .focusable(true)
         .role("terminal")
         .label("Rex terminal")
@@ -211,14 +228,69 @@ pub fn view(s: &State) -> El {
         .on_secondary_press(|s, press, tx| context_menu::open(s, press, None, tx))
         .on_key(key)
         .on_layout_tx(move |s: &mut State, [_, _, w, h], tx| {
-            s.terminal_bounds = Some((w, h));
-            s.terminal_size = cells.fit(w, h, PADDING);
-            if !s.fit_terminal(tx) {
+            let content = (w - 2.0 * padding, h - 2.0 * padding);
+            let cells = CellSize::for_font(s.command.terminal_font_size());
+            // A keyboard or dialog can briefly leave the pane too small to draw a cell.
+            if content.0 < cells.width || content.1 < cells.height {
+                tx.live_only();
+                return;
+            }
+            let needed_fit = shared_grid_needs_fit(s);
+            s.terminal_content_bounds = Some(content);
+            s.terminal_size = cells.fit_content(content.0, content.1);
+            let focused_fit = cfg!(target_os = "android") && s.fit_on_focus(tx);
+            let resized = s.fit_terminal(tx);
+            if !focused_fit && !resized && needed_fit == shared_grid_needs_fit(s) {
                 tx.live_only();
             }
             reveal_cursor(s, tx);
         });
-    if let Some(frame) = &s.snapshot.frame {
+    if s.today.open {
+        surface = surface.focus_return("terminal");
+    }
+    // Keep the route to diagnostics in place while automatic retries cycle
+    // between Connecting and Offline. Long transport errors belong in the
+    // scrollable dialog, where they are selectable and can be copied.
+    if !matches!(s.snapshot.connection, Connection::Online(_)) {
+        use crate::ui::{button, controls::Feedback, type_scale};
+        let (title, feedback) = if !crate::connection_ui::active_enabled(s) {
+            ("Disconnected", Feedback::Empty)
+        } else if crate::connection_ui::reconnecting(s) {
+            ("Reconnecting to Rex…", Feedback::Loading)
+        } else if matches!(s.snapshot.connection, Connection::Offline(_)) {
+            ("Connection unavailable", Feedback::Error)
+        } else {
+            ("Connecting to Rex…", Feedback::Loading)
+        };
+        let button_title = "Servers";
+        surface = surface.clip_rounded(0.).child(
+            col()
+                .key("terminal-connection-error")
+                .w_full()
+                .min_h(0.)
+                .grow(1.)
+                .center()
+                .gap(10.)
+                .child(
+                    rune::row().gap(7.).items_center().role("status").label(title)
+                        .child(feedback.mark())
+                        .child(text(title).a11y_hidden().font(type_scale::section())
+                            .color(color(crate::theme::TEXT)).min_w(0.).wrap()),
+                )
+                .child(
+                    button("terminal-connection-details", button_title, |s, tx| {
+                        if !matches!(s.snapshot.connection, Connection::Online(_)) {
+                            crate::connection_ui::open(s, tx);
+                        }
+                    })
+                    .press_on_return()
+                    .focus_ring(1., 0., color(crate::theme::LINK))
+                    .h(if s.compact_layout || cfg!(target_os = "android") { 44. } else { 32. }),
+                ),
+        );
+    } else if let Some(frame) = &s.snapshot.frame {
+        surface =
+            surface.on_magnify(|s, event, tx| font_zoom::magnify(s, Surface::Command, event, tx));
         let highlight = search::highlight(s);
         let painted_cursor = cursor::visible(s, Surface::Command, frame.cursor);
         let mut content = grid(
@@ -230,10 +302,24 @@ pub fn view(s: &State) -> El {
         .key("terminal-grid")
         .w_full()
         .h_full();
+        let active_visit = TerminalVisit::capture(s, frame.target.clone());
+        let touch_visit = routes::RoutedTerminal::Main(active_visit.clone());
+        let selecting = selection::touch_active(s, &touch_visit);
+        #[cfg(collie_webview)]
+        let press_target = routes::RoutedTerminal::Main(active_visit.clone());
         let mut canvas = col()
             .w(frame.columns as f32 * cells.width)
             .h(frame.height() as f32 * cells.height)
-            .on_press_tx(focus)
+            .on_press_tx(move |s, tx| {
+                #[cfg(collie_webview)]
+                if !selection::touch_active(s, &press_target)
+                    && link_hover::open_touch_link(s, &press_target, cells, 0, tx)
+                {
+                    return;
+                }
+                focus(s, tx);
+            })
+            .on_any_press(|s: &mut State, _, _, _| s.touch_scroll.stop_coasting())
             .on_secondary_press_local({
                 let frame = frame.clone();
                 move |s: &mut State, event, tx| {
@@ -246,14 +332,25 @@ pub fn view(s: &State) -> El {
                     context_menu::open(s, event.window(), link, tx);
                 }
             })
-            .on_drag(move |s: &mut State, event, tx| selection_drag(s, event, tx, cells))
+            .on_drag(move |s: &mut State, event, tx| {
+                if event.touch() {
+                    if !selection::touch_drag(s, &touch_visit, event, tx, cells, 0)
+                        && touch_visit.current(s)
+                    {
+                        let routes::RoutedTerminal::Main(visit) = &touch_visit else { return };
+                        touch_scroll::drag(s, visit, event, tx, cells);
+                    }
+                } else {
+                    selection_drag(s, event, tx, cells);
+                }
+            })
             .on_wheel(move |s: &mut State, event, tx| wheel(s, event, tx, cells));
-        canvas = link_hover::bind(
-            s,
-            routes::RoutedTerminal::Main(TerminalVisit::capture(s, frame.target.clone())),
-            cells,
-            canvas,
-        );
+        canvas = if selecting {
+            canvas.touch_drags_at_once()
+        } else {
+            canvas.touch_drag_axis(false)
+        };
+        canvas = link_hover::bind(s, routes::RoutedTerminal::Main(active_visit), cells, canvas);
         if let Some(caret) = frame.cursor {
             content = content.grid_caret(caret.x, caret.y);
             canvas = canvas.child(ime::cursor(
@@ -283,6 +380,17 @@ pub fn view(s: &State) -> El {
                     .max_w((f32::from(frame.columns) * cells.width - x).max(cells.width))
             })
         });
+        let (before, after) = s.grids.command.scroll_buffer(&frame.scroll_buffer, size);
+        let edge = |rows: Vec<std::rc::Rc<rune::GridRow>>, above| {
+            (!rows.is_empty()).then(|| {
+                let height = rows.len() as f32 * cells.height;
+                let y = if above { -height } else { f32::from(frame.height()) * cells.height };
+                grid(frame.columns, cells.width, cells.height, rows)
+                    .a11y_hidden()
+                    .absolute(0.0, y)
+                    .size(frame.columns as f32 * cells.width, height)
+            })
+        };
         surface = surface
             .child(
                 col()
@@ -294,17 +402,24 @@ pub fn view(s: &State) -> El {
                     .scroll_xy()
                     .on_wheel(move |s: &mut State, event, tx| wheel(s, event, tx, cells))
                     .child(
-                        canvas
-                            .child(content)
-                            .children(caret_overlay)
-                            .children(marked),
+                        canvas.child(
+                            col()
+                                .w_full()
+                                .h_full()
+                                .live_offset(&s.touch_scroll.offset)
+                                .child(content)
+                                .children(edge(before, true))
+                                .children(edge(after, false))
+                                .children(caret_overlay)
+                                .children(marked),
+                        ),
                     ),
             )
             .children(
                 frame
                     .cursor
                     .is_none()
-                    .then(|| ime::hidden_cursor(s, Surface::Command, size, cells, PADDING))
+                    .then(|| ime::hidden_cursor(s, Surface::Command, size, cells, padding))
                     .flatten(),
             )
             .children(frame.scrollback.map(|history| {
@@ -312,13 +427,11 @@ pub fn view(s: &State) -> El {
                 scrollbar::view(
                     routes::RoutedTerminal::Main(visit),
                     history,
-                    PADDING,
-                    terminal_color(frame.background),
+                    padding,
+                    palette::background(frame),
                 )
             }));
-    } else if let Some(error) = &s.snapshot.terminal_error
-        && !matches!(s.snapshot.connection, Connection::Offline(_))
-    {
+    } else if let Some(error) = &s.snapshot.terminal_error {
         surface = surface
             .child(
                 text("Terminal preview disconnected")
@@ -341,7 +454,7 @@ pub fn view(s: &State) -> El {
     } else if s.snapshot.selected.is_none() {
         surface = surface.children(empty_content(s));
     }
-    surface
+    surface.children(font_zoom::confirmation(s, Surface::Command))
 }
 
 pub(crate) const EMPTY_WORKSPACE_ACTION: &str = "terminal-empty-action";
@@ -370,8 +483,7 @@ fn empty_content(s: &State) -> Option<El> {
         .first()
         .filter(|_| s.snapshot.sessions.len() == 1);
     let title = match s.snapshot.connection {
-        Connection::Offline(_) => return None,
-        Connection::Connecting => "Connecting to Rex…",
+        Connection::Offline(_) | Connection::Connecting => return None,
         Connection::Online(_) if s.snapshot.catalog_error.is_some() => "Waiting for spaces…",
         Connection::Online(_) if !s.snapshot.catalog_loaded => "Loading spaces…",
         Connection::Online(_) if starting || s.snapshot.sessions.is_empty() => "No open terminals",
@@ -443,6 +555,7 @@ pub(super) fn reveal_cursor(s: &State, tx: &mut Tx) {
 }
 
 fn follow_cursor(s: &mut State, tx: &mut Tx) -> bool {
+    s.touch_scroll.reset();
     s.follow_terminal_cursor = true;
     let revealed = cursor::restart(s, tx);
     reveal_cursor(s, tx);
@@ -590,19 +703,57 @@ pub(crate) fn passive_return_live(
     target: &Target,
 ) -> El {
     let visit = PassiveVisit::capture(s, surface, target.clone());
-    crate::ui::button(key, "Back to live", move |s, tx| {
+    let compact = s.compact_layout;
+    let title = if compact { "Live" } else { "Back to live" };
+    let action = crate::ui::button(key, title, move |s, tx| {
         if visit.current(s) && s.send(visit.clone().viewport(ViewportChange::Live)) {
             s.wheel_visit.0 = None;
             tx.focus_when_shown("terminal", tx.focus_visible());
         }
     })
     .press_on_return()
+    .label("Back to live")
     .focus_ring(1.0, -1.0, crate::ui::color(crate::theme::LINK))
-    .help("Show the latest output in this preview")
+    .help("Show the latest output in this preview");
+    if compact { action.min_w(44.0) } else { action }
 }
 
 fn wheel_has_delta(event: WheelEvent) -> bool {
     (event.dx.is_finite() && event.dx != 0.0) || (event.dy.is_finite() && event.dy != 0.0)
+}
+
+fn touch_delta(event: &mut rune::Drag) -> Option<WheelEvent> {
+    if event.phase != rune::Phase::Move {
+        return None;
+    }
+    let delta = event.dy - std::mem::replace(&mut event.data, event.dy);
+    (delta.is_finite() && delta != 0.0)
+        .then(|| WheelEvent::new(0.0, delta).at(event.x, event.y).touch(true))
+}
+
+pub(crate) fn passive_preview_gestures(
+    s: &State,
+    preview: El,
+    frame: &TerminalFrame,
+    surface: PassiveTerminal,
+    scroll: fn(&mut State, &Target, WheelEvent, &mut Tx) -> bool,
+) -> El {
+    let wheel_target = frame.target.clone();
+    let preview = preview.on_wheel(move |s, event, tx| scroll(s, &wheel_target, event, tx));
+    if frame.wheel != WheelBehavior::History {
+        return preview;
+    }
+    let visit = PassiveVisit::capture(s, surface, frame.target.clone());
+    preview.touch_drag_axis(false).on_drag(move |s, drag, tx| {
+        if drag.touch()
+            && visit.current(s)
+            && let Some(delta) = touch_delta(drag)
+            && scroll(s, &visit.target, delta, tx)
+        {
+            return;
+        }
+        tx.live_only();
+    })
 }
 
 fn wheel(s: &mut State, event: WheelEvent, tx: &mut Tx, cells: CellSize) -> bool {
@@ -654,12 +805,20 @@ fn wheel(s: &mut State, event: WheelEvent, tx: &mut Tx, cells: CellSize) -> bool
         WheelBehavior::Mouse => {
             let x = (event.x / cells.width).floor().max(0.0) as u16;
             let y = (event.y / cells.height).floor().max(0.0) as u16;
-            let wheel = json!({"type":"wheel","payload":{
-                "x": x.min(frame.columns.saturating_sub(1)),
-                "y": y.min(frame.height().saturating_sub(1)),
-                "delta_x": 0, "delta_y": lines.clamp(-24,24)
-            }});
-            Command::Input(target, wheel.into(), epoch, InputRequirement::Frame)
+            let cell = (x.min(frame.columns.saturating_sub(1)), y.min(frame.height().saturating_sub(1)));
+            if event.touch {
+                Command::Input(
+                    target,
+                    TerminalInput::TouchWheel { cell, lines },
+                    epoch,
+                    InputRequirement::Selection(s.snapshot.selection_ack),
+                )
+            } else {
+                let wheel = json!({"type":"wheel","payload":{
+                    "x": cell.0, "y": cell.1, "delta_x": 0, "delta_y": lines.clamp(-24,24)
+                }});
+                Command::Input(target, wheel.into(), epoch, InputRequirement::Frame)
+            }
         }
     };
     let steady = s.notice.is_empty();
@@ -670,7 +829,7 @@ fn wheel(s: &mut State, event: WheelEvent, tx: &mut Tx, cells: CellSize) -> bool
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ReviewTerminal {
+pub(crate) enum ReviewTerminal {
     Agent,
     Tuicr,
 }
@@ -771,7 +930,10 @@ fn preview_window(
     window: std::ops::Range<usize>,
     interactive: Option<ReviewTerminal>,
 ) -> El {
-    let size = s.command.terminal_font_size();
+    let size = interactive.map_or_else(
+        || s.command.terminal_font_size(),
+        |kind| font_zoom::size(s, Surface::Review(kind)),
+    );
     let cells = CellSize::for_font(size);
     let highlight = interactive.and_then(|kind| search::preview_highlight(s, kind));
     let match_anchor = highlight.zip(interactive).map(|(found, kind)| {
@@ -819,7 +981,7 @@ fn preview_window(
         });
     let mut viewport = col()
         .key(format!("{key}-viewport"))
-        .fill(terminal_color(frame.background))
+        .fill(palette::background(frame))
         .padding(PREVIEW_PADDING)
         .w_full()
         .grow(1.0)
@@ -846,13 +1008,15 @@ fn preview_window(
         if let Some(visit) = routes::ReviewVisit::capture(s, terminal) {
             let grid_visit = visit.clone();
             let drag_visit = visit.clone();
+            let touch_visit = routes::RoutedTerminal::Review(visit.clone());
+            let selecting = selection::touch_active(s, &touch_visit);
             let first_row = window.start;
             scrollbar = frame.scrollback.map(|history| {
                 scrollbar::view(
                     routes::RoutedTerminal::Review(visit.clone()),
                     history,
                     PREVIEW_PADDING,
-                    terminal_color(frame.background),
+                    palette::background(frame),
                 )
             });
             content = link_hover::bind(
@@ -862,13 +1026,38 @@ fn preview_window(
                 content,
             )
             .on_drag(move |s, event, tx| {
-                selection::review_drag(s, &drag_visit, event, tx, cells);
+                if event.touch() {
+                    if !selection::touch_drag(s, &touch_visit, event, tx, cells, first_row)
+                        && drag_visit.current(s)
+                        && let Some(delta) = touch_delta(event)
+                    {
+                        review_wheel(s, terminal, delta, tx, 0.0);
+                    }
+                } else {
+                    selection::review_drag(s, &drag_visit, event, tx, cells);
+                }
             })
             .on_secondary_press_local(move |s, event, tx| {
                 let x = (event.x / cells.width).floor() as u16;
                 let y = (event.y / cells.height).floor() as usize + first_row;
                 context_menu::review(s, event.window(), &grid_visit, Some((x, y)), tx);
             });
+            content = if selecting {
+                content.touch_drags_at_once()
+            } else {
+                content.touch_drag_axis(false)
+            };
+            #[cfg(collie_webview)]
+            {
+                let press_target = routes::RoutedTerminal::Review(visit.clone());
+                content = content.on_press_tx(move |s, tx| {
+                    if selection::touch_active(s, &press_target)
+                        || !link_hover::open_touch_link(s, &press_target, cells, first_row, tx)
+                    {
+                        tx.live_only();
+                    }
+                });
+            }
             viewport = viewport.on_secondary_press(move |s, press, tx| {
                 context_menu::review(s, press, &visit, None, tx);
             });
@@ -900,6 +1089,7 @@ fn preview_window(
                     })
                     .flatten(),
             )
+            .children(font_zoom::confirmation(s, Surface::Review(terminal)))
     } else {
         viewport.child(content)
     }
@@ -912,6 +1102,9 @@ pub fn tuicr(s: &State, frame: &TerminalFrame) -> El {
         .role("terminal")
         .label("tuicr terminal")
         .focusable(true)
+        .on_magnify(|s, event, tx| {
+            font_zoom::magnify(s, Surface::Review(ReviewTerminal::Tuicr), event, tx)
+        })
         .on_layout_tx(|s: &mut State, [_, _, w, h], tx| {
             let size =
                 CellSize::for_font(s.command.terminal_font_size()).fit(w, h, PREVIEW_PADDING);
@@ -924,6 +1117,9 @@ pub fn tuicr(s: &State, frame: &TerminalFrame) -> El {
             cursor::restart_for(s, Surface::Review(ReviewTerminal::Tuicr), tx);
         })
         .on_key(|s: &mut State, event, tx| {
+            if selection::touch_key(s, event, tx) {
+                return true;
+            }
             if crate::command_ui::leader::key(
                 s,
                 event,
@@ -948,7 +1144,6 @@ pub fn tuicr(s: &State, frame: &TerminalFrame) -> El {
         .min_h(0.0)
         .min_w(0.0)
         .child(terminal)
-        .children(search::preview_bar(s, ReviewTerminal::Tuicr))
 }
 
 pub fn review_agent(s: &State, frame: &TerminalFrame) -> El {
@@ -958,10 +1153,14 @@ pub fn review_agent(s: &State, frame: &TerminalFrame) -> El {
     let key = crate::review_ui::agent::input_key(visit);
     let focus_key = key.clone();
     let terminal = review_grid(s, frame, ReviewTerminal::Agent)
-        .key(key)
+        .key(key.clone())
+        .focus_return(key)
         .role("terminal")
         .label("Linked agent terminal")
         .focusable(true)
+        .on_magnify(|s, event, tx| {
+            font_zoom::magnify(s, Surface::Review(ReviewTerminal::Agent), event, tx)
+        })
         .on_layout_tx(|s: &mut State, [_, _, w, h], tx| {
             let size =
                 CellSize::for_font(s.command.terminal_font_size()).fit(w, h, PREVIEW_PADDING);
@@ -979,6 +1178,9 @@ pub fn review_agent(s: &State, frame: &TerminalFrame) -> El {
             }
         })
         .on_key(|s: &mut State, event, tx| {
+            if selection::touch_key(s, event, tx) {
+                return true;
+            }
             if crate::command_ui::leader::key(
                 s,
                 event,
@@ -1004,7 +1206,28 @@ pub fn review_agent(s: &State, frame: &TerminalFrame) -> El {
         .min_h(0.0)
         .min_w(0.0)
         .child(terminal)
-        .children(search::preview_bar(s, ReviewTerminal::Agent))
+}
+
+pub(crate) fn tuicr_touch_visit(s: &State, target: &Target) -> Option<ReviewVisit> {
+    let (active, _) = s.review_tuicr_visit_ref()?;
+    if active != target {
+        return None;
+    }
+    ReviewVisit::capture(s, ReviewTerminal::Tuicr)
+}
+
+pub(crate) fn tuicr_touch_current(s: &State, visit: &ReviewVisit) -> bool {
+    visit.current(s) && routes::visible_target(s, Surface::Review(ReviewTerminal::Tuicr)).is_some()
+}
+
+pub(crate) fn tuicr_touch_key(s: &mut State, visit: &ReviewVisit, key: Key, tx: &mut Tx) {
+    if tuicr_touch_current(s, visit) {
+        forward_review_key(s, &key.into(), tx, ReviewTerminal::Tuicr);
+    }
+}
+
+pub(crate) fn paste_tuicr_text(s: &mut State, visit: &ReviewVisit, text: &str) -> bool {
+    !text.is_empty() && tuicr_touch_current(s, visit) && visit.input(s, paste_event(text).into())
 }
 
 fn forward_review_key(
@@ -1299,12 +1522,65 @@ fn send_paste(
     }
 }
 
+pub(crate) fn compact_input(
+    s: &mut State,
+    review: bool,
+    tx: &mut Tx,
+    input: TerminalInput,
+) -> bool {
+    if review {
+        let Some(route) = s.review_agent_route().cloned() else {
+            return false;
+        };
+        let sent = s.send(Command::ReviewAgentInput(route, input));
+        if sent {
+            follow_review_agent(s, tx);
+        }
+        return sent;
+    }
+    let Some((target, requirement)) = keyboard_target(s) else {
+        return false;
+    };
+    let sent = s.send(Command::Input(
+        target,
+        input,
+        s.snapshot.connection_epoch,
+        requirement,
+    ));
+    if sent {
+        follow_cursor(s, tx);
+    }
+    sent
+}
+
+pub(crate) fn compact_key(s: &mut State, review: bool, event: KeyEvent, tx: &mut Tx) {
+    if let Some(input) = key_payload(&event, None, false)
+        && compact_input(s, review, tx, input.into())
+        && event.key == Key::Enter
+        && event.mods == Default::default()
+    {
+        if review {
+            crate::command_ui::navigation::clear_review_handoff(s);
+        } else {
+            crate::command_ui::navigation::clear_command_handoff(s);
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn attach_image(s: &mut State, tx: &mut Tx) {
+    if let Some((target, _)) = keyboard_target(s) {
+        let visit = routes::RoutedTerminal::Main(TerminalVisit::capture(s, target));
+        clipboard_image::pick(s, visit, tx);
+    }
+}
+
 fn paste_clipboard(s: &mut State, visit: TerminalVisit, tx: &mut Tx) {
     request_clipboard(s, routes::RoutedTerminal::Main(visit), None, tx);
 }
 
 pub(super) fn can_input(s: &State) -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.html.open() {
         return false;
     }
@@ -1357,6 +1633,9 @@ fn keyboard_target(s: &State) -> Option<(Target, InputRequirement)> {
 }
 
 fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if selection::touch_key(s, event, tx) {
+        return true;
+    }
     if crate::command_ui::leader::key(s, event, tx, crate::command_ui::leader::Terminal::Main) {
         return true;
     }
@@ -1439,11 +1718,15 @@ fn key_input(event: &KeyEvent, tx: &mut Tx) -> Option<Value> {
     if cfg!(target_os = "macos") && event.mods.cmd {
         return None;
     }
+    key_payload(event, tx.key_base(), tx.key_repeat())
+}
+
+fn key_payload(event: &KeyEvent, unshifted: Option<char>, repeat: bool) -> Option<Value> {
     let (physical, text, base) = match &event.key {
         Key::Text(t) => (
             "unidentified".to_string(),
             t.clone(),
-            tx.key_base()
+            unshifted
                 .or_else(|| t.chars().next())
                 .map(u32::from)
                 .unwrap_or(0),
@@ -1456,6 +1739,7 @@ fn key_input(event: &KeyEvent, tx: &mut Tx) -> Option<Value> {
         Key::Enter => ("enter".into(), "\r".into(), 13),
         Key::Backspace => ("backspace".into(), String::new(), 0),
         Key::Tab => ("tab".into(), "\t".into(), 9),
+        Key::Escape if crate::system_back::is_back(event) => return None,
         Key::Escape => ("escape".into(), String::new(), 0),
         Key::Delete => ("delete".into(), String::new(), 0),
         Key::Left => ("arrow_left".into(), String::new(), 0),
@@ -1491,6 +1775,18 @@ fn key_input(event: &KeyEvent, tx: &mut Tx) -> Option<Value> {
     .collect::<Vec<_>>()
     .join("+");
     Some(
-        json!({"type":"key","payload":{"key":physical,"mods":mods,"consumed_mods":if consumed_shift {"shift"} else {""},"text":text,"unshifted_codepoint":base,"composing":false,"action":if tx.key_repeat() {"repeat"} else {"press"}}}),
+        json!({"type":"key","payload":{"key":physical,"mods":mods,"consumed_mods":if consumed_shift {"shift"} else {""},"text":text,"unshifted_codepoint":base,"composing":false,"action":if repeat {"repeat"} else {"press"}}}),
     )
+}
+
+#[cfg(test)]
+#[test]
+fn android_back_has_no_rex_escape_payload() {
+    let escape = Key::Escape.into();
+    assert!(key_payload(&escape, None, false).is_some());
+    crate::system_back::dispatching(true);
+    let system_payload = key_payload(&escape, None, false);
+    crate::system_back::dispatching(false);
+    assert!(system_payload.is_none());
+    assert!(key_payload(&escape, None, false).is_some());
 }

@@ -1,5 +1,7 @@
 use collie::hq::ImageDestination;
+use image::{DynamicImage, ImageDecoder, ImageFormat, codecs::jpeg::JpegDecoder};
 use rune::{Tx, Waker, clipboard::ClipboardImage};
+use std::io::{Cursor, Read};
 use tokio::sync::oneshot;
 
 use super::{follow_clipboard, paste_event, routes::RoutedTerminal};
@@ -47,6 +49,100 @@ pub(super) fn stage(
         navigation::set_feedback(s, "The clipboard image is larger than 16 MiB.".into(), tx);
         return;
     }
+    let image = image.clone();
+    stage_image(s, visit, revision, tx, || Ok(image));
+}
+
+pub(super) fn pick(s: &State, visit: RoutedTerminal, tx: &mut Tx) {
+    let revision = s.terminal_interaction_revision;
+    let options =
+        rune::FileDialogOptions::new().filter("PNG or JPEG image", &["png", "jpg", "jpeg"]);
+    tx.pick_file(options, move |s: &mut State, result, tx| {
+        if !visit.current(s) || s.terminal_interaction_revision != revision {
+            return;
+        }
+        let file = match result {
+            Ok(Some(file)) => file,
+            Ok(None) => return,
+            Err(error) => {
+                navigation::set_feedback(
+                    s,
+                    format!("Could not open the image picker. {error}"),
+                    tx,
+                );
+                return;
+            }
+        };
+        tx.focus_when_shown(visit.focus(), false);
+        stage_image(s, visit, revision, tx, move || read_image(file));
+    });
+}
+
+fn read_image(file: rune::FileHandle) -> Result<ClipboardImage, String> {
+    let mut bytes = Vec::new();
+    file.reader()
+        .and_then(|reader| {
+            reader
+                .take(ImageDestination::MAX_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|error| format!("Could not read the selected image. {error}"))?;
+    if bytes.len() > ImageDestination::MAX_BYTES {
+        return Err("The selected image is larger than 16 MiB.".into());
+    }
+    match image::guess_format(&bytes) {
+        Ok(ImageFormat::Png) => {
+            ClipboardImage::from_png(bytes).ok_or_else(|| "Could not read the PNG image.".into())
+        }
+        Ok(ImageFormat::Jpeg) => convert_jpeg(bytes),
+        _ => Err("Choose a PNG or JPEG image.".into()),
+    }
+}
+
+fn convert_jpeg(bytes: Vec<u8>) -> Result<ClipboardImage, String> {
+    const MAX_DECODE_PIXELS: u64 = 16 * 1024 * 1024;
+    const FIT_SIDE: u32 = 2000;
+
+    let mut decoder = JpegDecoder::new(Cursor::new(bytes))
+        .map_err(|error| format!("Could not read the JPEG image. {error}"))?;
+    let (width, height) = decoder.dimensions();
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_DECODE_PIXELS {
+        return Err("The selected JPEG has unsupported dimensions.".into());
+    }
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut image = DynamicImage::from_decoder(decoder)
+        .map_err(|error| format!("Could not decode the JPEG image. {error}"))?;
+    image.apply_orientation(orientation);
+    let mut png = encode_png(&image)?;
+    if png.len() > ImageDestination::MAX_BYTES {
+        png = encode_png(&image.thumbnail(FIT_SIDE, FIT_SIDE))?;
+    }
+    if png.len() > ImageDestination::MAX_BYTES {
+        return Err("The converted image is larger than 16 MiB.".into());
+    }
+    ClipboardImage::from_png(png).ok_or_else(|| "Could not prepare the JPEG for upload.".into())
+}
+
+fn encode_png(image: &DynamicImage) -> Result<Vec<u8>, String> {
+    let mut buffer = Cursor::new(Vec::new());
+    image
+        .write_to(&mut buffer, ImageFormat::Png)
+        .map_err(|error| format!("Could not convert the image to PNG. {error}"))?;
+    Ok(buffer.into_inner())
+}
+
+fn stage_image(
+    s: &mut State,
+    visit: RoutedTerminal,
+    revision: u64,
+    tx: &mut Tx,
+    load: impl FnOnce() -> Result<ClipboardImage, String> + Send + 'static,
+) {
+    if s.terminal_interaction_revision != revision {
+        return;
+    }
     if s.clipboard_image.pending.is_some() {
         navigation::set_feedback(
             s,
@@ -65,15 +161,16 @@ pub(super) fn stage(
     };
     let destination = worker.image_destination();
     let wake = wake.clone();
-    let image = image.clone();
     let target = visit.target().clone();
     let (deliver, reply) = oneshot::channel();
     match std::thread::Builder::new()
         .name("rex-clipboard-image".into())
         .spawn(move || {
-            let saved = destination
-                .save(&target, image.png())
-                .map_err(|error| error.to_string());
+            let saved = load().and_then(|image| {
+                destination
+                    .save(&target, image.png())
+                    .map_err(|error| error.to_string())
+            });
             let _ = deliver.send(saved);
             wake();
         }) {

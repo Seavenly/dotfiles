@@ -301,12 +301,12 @@ fn action(s: &mut State, event: &KeyEvent, tx: &mut Tx, terminal: Terminal) -> b
             navigation::command(s, tx);
             "command"
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         b'v' if s.review.open && s.can_toggle_review_report() => {
             s.toggle_review_report(tx);
             "task_report"
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         b'r' if s.html.in_review() => {
             s.show_review_diff(tx);
             "review_patch"
@@ -569,21 +569,21 @@ fn prefix_keys(s: &State, terminal: Terminal) -> (Keys, Keys) {
     let command_view = !(s.today.open || s.review.open || s.epic.open);
     let splits = main && split::has_controls(s);
     let hq = s.hq_worker.is_some();
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     let report = s.review.open && s.can_toggle_review_report();
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     let report_close = if s.review.report_only() {
         "Return to the terminal"
     } else {
         "Return to the patch"
     };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(collie_webview))]
     let report_close = "Return to the patch";
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(collie_webview))]
     let report = false;
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     let in_report = s.html.in_review();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(collie_webview))]
     let in_report = false;
     let pick = |rows: &[(bool, &str, &'static str)]| -> Keys {
         rows.iter()
@@ -742,16 +742,14 @@ pub(crate) fn hint(s: &State, width: f32) -> Option<El> {
 
 pub(super) fn setting(s: &State) -> El {
     let enabled = s.command.preferences.terminal_leader;
-    crate::ui::chrome_button(
+    crate::ui::controls::setting_switch(
         "terminal-prefix-toggle",
-        if enabled { "Ctrl-A prefix on" } else { "Ctrl-A prefix off" },
+        "Ctrl-A prefix",
         enabled,
         move |s, _| {
             cancel(s);
             CommandView::change(s, move |prefs| prefs.terminal_leader = !enabled);
         },
     )
-    .press_on_return()
-    .checked(enabled)
     .help("Use Ctrl-A as a shortcut prefix inside a Rex terminal. Press Ctrl-A twice to send it to the terminal.")
 }

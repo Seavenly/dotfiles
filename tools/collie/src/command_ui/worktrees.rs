@@ -496,6 +496,10 @@ fn count_row(scope: &str, count: &LineCount) -> El {
 
 pub(super) const SCROLL: &str = "inspector-git-scroll";
 
+fn control_size(touch: bool, size: f32) -> f32 {
+    if touch { size.max(44.0) } else { size }
+}
+
 fn file_row_key(file: &Change) -> String {
     if file.kind == Kind::Untracked {
         format!("git-untracked/{}", file.path)
@@ -510,6 +514,7 @@ fn file_row(
     show_lines: bool,
     highlighted: bool,
     searching: bool,
+    touch: bool,
 ) -> El {
     let (activity, tone) = match file.kind {
         Kind::Conflict => ("Conflict".to_owned(), theme::ERROR_TEXT),
@@ -551,6 +556,7 @@ fn file_row(
     let mut card = row()
         .key(file_row_key(file))
         .w_full()
+        .min_h(control_size(touch, 0.0))
         .padding(7.0)
         .gap(7.0)
         .items_center()
@@ -607,17 +613,17 @@ fn file_diff(file: &Change) -> DiffScope {
     }
 }
 
-fn repository(repo: &Repository, s: &State) -> El {
+fn repository(repo: &Repository, s: &State, touch: bool) -> El {
     let git = &s.command.worktree;
     let selected = s.snapshot.selected.as_ref();
     let target = selected.filter(|_| s.review.worker.is_some());
-    let mut details = col().w_full().gap(9.0);
+    let mut details = col().key("git-repository-details").w_full().gap(9.0);
     let branch = repo.branch.as_deref().unwrap_or(if repo.detached {
         "Detached HEAD"
     } else {
         "Branch unavailable"
     });
-    let search = files::search_field(git, repo);
+    let search = files::search_field(git, repo, touch);
     if super::pane_sizes::compact_tools(s)
         && let Some(search) = search
     {
@@ -634,10 +640,11 @@ fn repository(repo: &Repository, s: &State) -> El {
                     .help_when_truncated(branch),
             )
             .child(search)
-            .child(changed_files(repo, git, target));
+            .child(changed_files(repo, git, target, touch));
     }
     details = details.child(
         col()
+            .key("git-checkout-heading")
             .w_full()
             .gap(4.0)
             .child(title(if repo.linked {
@@ -664,7 +671,7 @@ fn repository(repo: &Repository, s: &State) -> El {
         .as_deref()
         .and_then(|revision| revision.get(..10))
     {
-        details = details.child(label(short));
+        details = details.child(label(short).key("git-short-revision"));
     }
     if let Some(upstream) = &repo.upstream {
         let tracking = match (repo.ahead, repo.behind) {
@@ -672,7 +679,7 @@ fn repository(repo: &Repository, s: &State) -> El {
             (Some(ahead), Some(behind)) => format!("{upstream} · ↑{ahead} ↓{behind}"),
             _ => upstream.clone(),
         };
-        details = details.child(label(tracking).wrap());
+        details = details.child(label(tracking).key("git-upstream").wrap());
     }
     if let Some(target) = target
         && let Some(bookmark) =
@@ -683,7 +690,7 @@ fn repository(repo: &Repository, s: &State) -> El {
         let bookmark = bookmark.clone();
         let root = repo.root.clone();
         details = details.child(
-            row().child(
+            row().key("git-resume-actions").child(
                 chrome_button("git-resume-patch", "Resume patch", false, move |s, tx| {
                     let view = &s.command.worktree;
                     if view.is_current(s)
@@ -697,7 +704,7 @@ fn repository(repo: &Repository, s: &State) -> El {
                     }
                 })
                 .press_on_return()
-                .h(26.0)
+                .h(control_size(touch, 26.0))
                 .px(7.0)
                 .help(tooltip),
             ),
@@ -706,23 +713,24 @@ fn repository(repo: &Repository, s: &State) -> El {
     if let Some(target) = target
         && repo.revision.is_some()
     {
-        details = details.child(branches::view(git, target, repo));
+        details = details.child(branches::view(git, target, repo, touch).key("git-branch-controls"));
     }
     if let Some(error) = &git.branch_error {
         details = details.child(label(error).key("git-review-branch-error").wrap());
     }
     if let Some(target) = selected {
-        details = details.child(checkouts::view(s, target, repo));
+        details = details.child(checkouts::view(s, target, repo, touch).key("git-worktree-controls"));
     }
-    details = details.child(divider());
+    details = details.child(divider().key("git-local-changes-divider"));
     if repo.total == 0 {
         return details
-            .child(title("LOCAL CHANGES"))
+            .child(title("LOCAL CHANGES").key("git-local-changes-title"))
             .children(search)
-            .child(changed_files(repo, git, target));
+            .child(changed_files(repo, git, target, touch));
     }
     details = details.child(
         row()
+            .key("git-local-changes-header")
             .w_full()
             .gap(4.0)
             .items_center()
@@ -736,7 +744,7 @@ fn repository(repo: &Repository, s: &State) -> El {
                 })
                 .checked(git.show_lines)
                 .press_on_return()
-                .h(24.0)
+                .h(control_size(touch, 24.0))
                 .px(6.0),
             ),
     );
@@ -751,13 +759,13 @@ fn repository(repo: &Repository, s: &State) -> El {
                     .children((repo.unstaged > 0).then(|| count_row("Unstaged", &totals.unstaged))),
             );
         } else if let Some(error) = &repo.line_error {
-            details = details.child(label(error).wrap());
+            details = details.child(label(error).key("git-line-count-error").wrap());
         } else if repo.staged > 0 || repo.unstaged > 0 {
             details = details.child(label(if git.pending || git.next.is_none() {
                 "Reading line counts…"
             } else {
                 "Line counts unavailable"
-            }));
+            }).key("git-line-count-status"));
         }
     }
     let counts = [
@@ -778,7 +786,7 @@ fn repository(repo: &Repository, s: &State) -> El {
     .map(|(count, name)| format!("{count} {name}"))
     .collect::<Vec<_>>();
     details = details.child(label(counts.join(" · ")).key("git-change-summary").wrap());
-    let find = files::open_button(git, repo);
+    let find = files::open_button(git, repo, touch);
     let mut actions = row().w_full().items_center().gap(5.0).flex_wrap();
     let diffs = target.filter(|_| repo.staged > 0 || repo.unstaged > 0);
     if let Some(target) = diffs {
@@ -801,21 +809,21 @@ fn repository(repo: &Repository, s: &State) -> El {
                     .label(format!("Open {title} diff"))
                     .help(format!("Open the {} diff in Review", title.to_lowercase()))
                     .press_on_return()
-                    .h(26.0)
+                    .h(control_size(touch, 26.0))
                     .px(7.0),
                 );
             }
         }
     }
     if diffs.is_some() || find.is_some() {
-        details = details.child(actions.child(el().grow(1.0)).children(find));
+        details = details.child(actions.key("git-diff-actions").child(el().grow(1.0)).children(find));
     }
     details
         .children(search)
-        .child(changed_files(repo, git, target))
+        .child(changed_files(repo, git, target, touch))
 }
 
-fn changed_files(repo: &Repository, git: &WorktreeView, target: Option<&Target>) -> El {
+fn changed_files(repo: &Repository, git: &WorktreeView, target: Option<&Target>, touch: bool) -> El {
     if repo.total == 0 {
         return label("Working tree clean").key("git-clean");
     }
@@ -837,6 +845,7 @@ fn changed_files(repo: &Repository, git: &WorktreeView, target: Option<&Target>)
             git.show_lines,
             git.files.highlighted.as_deref() == Some(file.path.as_str()),
             searching,
+            touch,
         ));
     }
     let limit = repo.file_matches.unwrap_or(repo.total);
@@ -850,7 +859,7 @@ fn changed_files(repo: &Repository, git: &WorktreeView, target: Option<&Target>)
     files
 }
 
-pub(super) fn view(s: &State) -> El {
+pub(super) fn view(s: &State, touch: bool) -> El {
     let git = &s.command.worktree;
     let mut panel = col().w_full().padding(12.0).gap(10.0).child(
         row()
@@ -869,7 +878,7 @@ pub(super) fn view(s: &State) -> El {
                     },
                 )
                 .press_on_return()
-                .h(25.0)
+                .h(control_size(touch, 25.0))
                 .px(8.0),
             ),
     );
@@ -885,7 +894,7 @@ pub(super) fn view(s: &State) -> El {
     match (current, &git.value) {
         (true, Some(value)) => {
             if let Some(repo) = &value.repository {
-                panel.child(repository(repo, s))
+                panel.child(repository(repo, s, touch))
             } else if let Some(directory) = &value.directory {
                 panel
                     .child(label(directory).wrap())

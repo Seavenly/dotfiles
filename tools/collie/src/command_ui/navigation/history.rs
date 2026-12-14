@@ -178,6 +178,18 @@ pub(crate) fn observe(s: &mut State) {
         .remember(layout, target, window_id(&s.snapshot.sessions, target));
 }
 
+/// Finder labels an exact terminal, so unlike Last view it may never
+/// substitute a different pane for a closed or minimized terminal.
+pub(in crate::command_ui) fn previous_terminal(s: &State) -> Option<Target> {
+    s.command.history.views.iter().find_map(|visit| {
+        if visit.layout != Layout::Command || visit.target == s.snapshot.selected {
+            return None;
+        }
+        let live = visit.terminal(&s.snapshot.sessions)?;
+        (visit.target.as_ref() == Some(&live)).then_some(live)
+    })
+}
+
 pub(in crate::command_ui) fn previous_view(s: &mut State, tx: &mut Tx) {
     if !matches!(s.snapshot.connection, Connection::Online(_)) {
         return;
@@ -207,6 +219,7 @@ pub(in crate::command_ui) fn previous_view(s: &mut State, tx: &mut Tx) {
         return;
     };
     s.set_notification_center_open(false);
+    crate::ui::Drawer::dismiss(s);
     match (layout, target) {
         (Layout::Command, Some(target)) => s.show_task(&target, tx),
         (layout, target) => {

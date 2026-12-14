@@ -6,13 +6,16 @@ use collie::{
 };
 use rune::{
     Chord, ChordKey, ChordMod, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, row, text,
-    text_input,
 };
 
-use super::{Group, finder, leader, navigation, pane_sizes, rename, repositories, split};
+use super::{
+    Group, finder, leader,
+    navigation::{self, SearchOrigin},
+    pane_sizes, rename, repositories, split,
+};
 use crate::{
     State, theme,
-    ui::{color, divider, font, label, search_overlay, terminal_for, theme_swatches},
+    ui::{chrome_button, color, divider, label, search_overlay, terminal_for, theme_swatches},
 };
 
 const INPUT: &str = "palette-query";
@@ -34,8 +37,9 @@ const CHORD: Chord = Chord::new(ChordKey::Char(if cfg!(target_os = "macos") {
 
 pub(super) struct Palette {
     query: TextEdit,
+    pub(super) task_query: TextEdit,
     active: Option<&'static str>,
-    origin: Option<(String, bool)>,
+    origin: SearchOrigin,
     visit: Visit,
 }
 
@@ -53,9 +57,9 @@ struct Visit {
     terminal_link: Option<crate::terminal::links::Visit>,
     archive: Option<(String, u64)>,
     workspace_revision: u64,
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     report: Option<crate::reports::Binding>,
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     agent_report: Option<crate::local_html::ReviewReport>,
 }
 
@@ -70,9 +74,9 @@ impl Visit {
             archive: crate::notifications::undo_identity(s)
                 .map(|(id, archived_at)| (id.to_owned(), archived_at)),
             workspace_revision: Self::revision(s),
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             report: s.review.report_origin().cloned(),
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             agent_report: crate::local_html::review_agent_report(s),
         }
     }
@@ -107,7 +111,7 @@ impl Visit {
                 == review_agent(s)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     fn matches_report(&self, s: &State) -> bool {
         self.matches_workspace(s)
             && self
@@ -116,7 +120,7 @@ impl Visit {
                 .is_some_and(|report| s.retains_parked_report(report))
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     fn matches_agent_report(&self, s: &State) -> bool {
         self.matches_workspace(s)
             && self.agent_report.is_some()
@@ -127,7 +131,7 @@ impl Visit {
         if !self.focus.is_current(s) {
             return false;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         match command {
             BACK_TO_REPORT => return self.matches_report(s),
             OPEN_AGENT_REPORT => return self.matches_agent_report(s),
@@ -146,11 +150,11 @@ impl Visit {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 const BACK_TO_REPORT: &str = "review-back-report";
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 const OPEN_AGENT_REPORT: &str = "review-agent-report";
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 const REPORT_OUTLINE: &str = "review-report-outline";
 const FIND_IN_PATCH: &str = "review-find-patch";
 const GO_TO_PATCH_FILE: &str = "review-go-file";
@@ -201,6 +205,25 @@ fn toggle_current_pin(s: &mut State, tx: &mut Tx) {
 
 fn available(s: &State, visit: &Visit) -> Vec<Command> {
     let mut commands = workspace_commands(s, visit);
+    commands.push(command(
+        "interface-settings",
+        "Settings",
+        "interface settings about collie notifications reduce motion appearance theme text size scale panel hints keyboard shortcuts data saver mobile network traffic bandwidth usage",
+        super::shortcuts::open_settings,
+    ));
+    commands.push(command(
+        "connection",
+        "Servers",
+        "connection details server profile rex hq grid size reconnect version diagnostics",
+        crate::connection_ui::open,
+    ));
+    #[cfg(all(target_os = "android", feature = "android-client"))]
+    commands.push(command(
+        "check-updates",
+        "Check for updates",
+        "android download install upgrade version",
+        crate::connection_ui::check_updates,
+    ));
     use crate::theme::Theme;
     commands.extend(Theme::ALL.map(|theme| {
         let (id, terms) = match theme {
@@ -225,6 +248,9 @@ fn available(s: &State, visit: &Visit) -> Vec<Command> {
                 "theme-moshi",
                 "interface theme appearance colors moshi green dark",
             ),
+            Theme::Midnight => ("theme-midnight", "interface theme appearance colors midnight navy cyan dark"),
+            Theme::Ember => ("theme-ember", "interface theme appearance colors ember plum coral dark"),
+            Theme::Porcelain => ("theme-porcelain", "interface theme appearance colors porcelain cool blue light"),
             Theme::Kanagawa => (
                 "theme-kanagawa",
                 "interface theme appearance colors kanagawa wave dark",
@@ -253,6 +279,12 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
         "search live archived resume",
         finder::toggle,
     )];
+    commands.push(command(
+        "agent-usage",
+        "Agent usage",
+        "Codex Claude quota limit reset",
+        crate::usage_ui::open,
+    ));
     if s.hq_worker.is_some()
         && visit.archive.as_ref().is_some_and(|(id, archived_at)| {
             crate::notifications::undo_identity(s) == Some((id, *archived_at))
@@ -283,7 +315,19 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
             crate::terminal::links::copy,
         ));
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
+    if !s.show_notifications
+        && ((shell && !s.today.open) || (s.review.open && s.html.in_review()))
+        && crate::local_html::can_find(s)
+    {
+        commands.push(command(
+            "browser-find-page",
+            "Find in page",
+            "search web browser text report",
+            crate::local_html::find_in_page,
+        ));
+    }
+    #[cfg(collie_webview)]
     if shell && !s.today.open {
         if s.html.open() {
             commands.push(command(
@@ -489,7 +533,7 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
             ));
         }
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.review.open && !s.show_notifications {
         if s.html.in_review() {
             commands.push(command(
@@ -561,7 +605,7 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
             ));
         }
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if !s.show_notifications
         && visit.matches_workspace(s)
         && crate::local_html::outline::available(s)
@@ -901,6 +945,15 @@ fn relevance(command: Command, query: &str) -> Option<(u8, usize)> {
 }
 
 impl Palette {
+    pub(super) fn has_query(&self) -> bool {
+        !self.query.text.is_empty()
+    }
+
+    pub(super) fn search_task_query(&mut self) {
+        self.query = TextEdit::new(&self.task_query.text);
+        self.active = None;
+    }
+
     fn index(&self, options: &[Command]) -> Option<usize> {
         match self.active {
             Some(active) => options.iter().position(|command| command.id == active),
@@ -914,14 +967,32 @@ fn review_agent(s: &State) -> Option<(&Target, u64)> {
         .map(|route| (&route.target, route.serial))
 }
 
+fn tasks(s: &mut State, tx: &mut Tx) {
+    let Some(mut palette) = s.command.palette.take() else {
+        return;
+    };
+    let origin = palette.origin.clone();
+    let query = std::mem::replace(&mut palette.task_query, TextEdit::new(""));
+    finder::from_commands(s, tx, palette, origin, query);
+}
+
+pub(super) fn resume(s: &mut State, tx: &mut Tx, mut palette: Palette, query: TextEdit) {
+    palette.task_query = query;
+    s.command.palette = Some(palette);
+    tx.focus(INPUT, false);
+    tx.instant();
+}
+
 fn close(s: &mut State, tx: &mut Tx) {
     if let Some(palette) = s.command.palette.take() {
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         crate::local_html::sync_cover(s);
-        if let Some((key, ring)) = palette.origin {
+        #[cfg(collie_webview)]
+        palette.origin.restore_browser(s, tx);
+        if let SearchOrigin::Rune(Some((key, ring))) = palette.origin {
             tx.return_focus(key, ring);
         }
-        tx.instant();
+        tx.animated();
     }
 }
 
@@ -945,27 +1016,40 @@ fn blocked(s: &State) -> bool {
 pub(crate) fn toggle(s: &mut State, tx: &mut Tx) -> bool {
     if s.command.palette.is_some() {
         close(s, tx);
-    } else {
-        if blocked(s) {
-            return false;
-        }
-        s.command.palette_activation = None;
-        let origin = s
-            .take_active_menu_trigger()
-            .or_else(|| tx.focused())
-            .map(|key| (key.to_owned(), tx.focus_visible()));
-        let visit = Visit::capture(s, origin.as_ref().map(|(key, _)| key.as_str()));
-        s.command.palette = Some(Palette {
-            query: TextEdit::new(""),
-            active: None,
-            origin,
-            visit,
-        });
-        #[cfg(target_os = "macos")]
-        crate::local_html::sync_cover(s);
-        tx.focus(INPUT, false);
-        tx.instant();
+        return true;
     }
+    if blocked(s) {
+        return false;
+    }
+    let origin = s
+        .take_active_menu_trigger()
+        .or_else(|| tx.focused())
+        .map(|key| (key.to_owned(), tx.focus_visible()));
+    open(s, tx, SearchOrigin::Rune(origin))
+}
+
+#[cfg(collie_webview)]
+pub(crate) fn open_from_browser(s: &mut State, tx: &mut Tx) -> bool {
+    open(s, tx, SearchOrigin::Browser)
+}
+
+pub(super) fn open(s: &mut State, tx: &mut Tx, origin: SearchOrigin) -> bool {
+    if blocked(s) {
+        return false;
+    }
+    s.command.palette_activation = None;
+    let visit = Visit::capture(s, origin.key());
+    s.command.palette = Some(Palette {
+        query: TextEdit::new(""),
+        task_query: TextEdit::new(""),
+        active: None,
+        origin,
+        visit,
+    });
+    #[cfg(collie_webview)]
+    crate::local_html::sync_cover(s);
+    tx.focus(INPUT, false);
+    tx.instant();
     true
 }
 
@@ -979,7 +1063,7 @@ fn choose(s: &mut State, id: &'static str, tx: &mut Tx) {
     {
         // Which commands are reached through the palette, by pointer or Return.
         crate::journal::pressed(s, &format!("palette-{id}"), tx);
-        let origin = palette.origin.as_ref().map(|(key, _)| key.clone());
+        let origin = palette.origin.key().map(str::to_owned);
         s.command.palette_activation = Some(Activation {
             id,
             visit: Visit::capture(s, origin.as_deref()),
@@ -1093,9 +1177,9 @@ fn shortcut(s: &State, id: &str, origin: Option<&str>) -> Option<String> {
     let primary = |key| Some(format!("{PRIMARY}{key}"));
     let alternate = |key| Some(format!("{PRIMARY}{ALT}{key}"));
     let prefix = |key| Some(format!("Ctrl-A then {key}"));
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     let report = s.html.in_review();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(collie_webview))]
     let report = false;
     match id {
         "find" => primary("K"),
@@ -1132,10 +1216,18 @@ fn shortcut(s: &State, id: &str, origin: Option<&str>) -> Option<String> {
         } else {
             "D"
         }),
-        #[cfg(target_os = "macos")]
-        REPORT_OUTLINE => primary("⇧O"),
-        #[cfg(target_os = "macos")]
-        BACK_TO_REPORT | "review-close-report" => primary("["),
+        #[cfg(collie_webview)]
+        REPORT_OUTLINE => primary(if cfg!(target_os = "macos") {
+            "⇧O"
+        } else {
+            "O"
+        }),
+        #[cfg(collie_webview)]
+        BACK_TO_REPORT => primary("["),
+        #[cfg(collie_webview)]
+        "review-close-report" if cfg!(target_os = "android") => Some("Ctrl+[".into()),
+        #[cfg(collie_webview)]
+        "review-close-report" => primary("["),
         _ => None,
     }
 }
@@ -1144,37 +1236,22 @@ fn result(
     command: Command,
     selected: bool,
     binding: Option<String>,
-    destination: Option<&str>,
+    destination: Option<(&str, f32)>,
     current_appearance: bool,
+    height: f32,
 ) -> El {
-    let row = row()
+    let row = crate::ui::controls::search_result(selected, height)
         .key(result_key(command.id))
-        .role("option")
         .label(if current_appearance {
             format!("{}, current theme", command.title)
         } else {
             command.title.to_owned()
         })
-        .focusable(true)
-        .focus_selected(selected)
-        .w_full()
-        .min_w(0.0)
-        .h(ROW_HEIGHT)
-        .px(9.0)
-        .radius(5.0)
-        .gap(10.0)
-        .items_center()
-        .fill(color(if selected {
-            theme::SELECTED
-        } else {
-            theme::CHROME
-        }))
-        .hover(color(theme::option_hover(selected)))
-        .children(selected.then(crate::ui::selection_edge))
         .on_press_tx(move |s, tx| choose(s, command.id, tx))
         .child(
             text(command.title)
-                .font(font(13.0, 550.0))
+                .key(format!("palette-title/{}", command.id))
+                .font(crate::ui::type_scale::result_title())
                 .color(color(theme::TEXT))
                 .grow(1.0)
                 .min_w(0.0)
@@ -1186,13 +1263,13 @@ fn result(
         }))
         .children(
             destination
-                .or(current_appearance.then_some("Current"))
-                .map(|address| {
+                .or(current_appearance.then_some(("Current", 290.0)))
+                .map(|(address, max_width)| {
                     text(address)
-                        .font(font(11.0, 500.0).mono())
+                        .font(crate::ui::type_scale::metadata().mono())
                         .color(color(theme::secondary_text(selected)))
                         .min_w(0.0)
-                        .max_w(290.0)
+                        .max_w(max_width)
                         .truncate()
                         .help_when_truncated(address)
                 }),
@@ -1201,7 +1278,7 @@ fn result(
         row.shortcut_hint(&binding).child(
             text(&binding)
                 .key(format!("palette-hint/{}", command.id))
-                .font(font(11.0, 500.0))
+                .font(crate::ui::type_scale::metadata())
                 .color(color(theme::secondary_text(true)))
                 .a11y_hidden(),
         )
@@ -1210,34 +1287,41 @@ fn result(
     }
 }
 
-pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<El> {
     let palette = s.command.palette.as_ref()?;
+    let dialog_width = (width - 24.0).clamp(0.0, 610.0);
+    // A long link can give up space to the action that opens or copies it.
+    let destination_width = (dialog_width - 210.0).clamp(0.0, 290.0);
     let options = matches(s, palette);
     let active = palette.index(&options);
-    let mut query = text_input(&palette.query, font(15.0, 500.0))
-        .key(INPUT)
-        .role("searchbox")
-        .label("Search commands")
-        .controls(RESULTS)
-        .single_line()
-        .h(22.0)
-        .w_full()
-        .color(color(theme::TEXT))
-        .placeholder("Search commands…", color(theme::MUTED))
-        .on_edit(|s: &mut State| &mut s.command.palette.as_mut().expect("palette is open").query)
-        .on_input_key(input_key)
-        .on_input_change(|s: &mut State, tx| {
-            if let Some(palette) = &mut s.command.palette {
-                palette.active = None;
-            }
-            tx.scroll_to_instant(RESULTS, 0.0, 0.0);
-        });
+    let row_height = if touch { 44.0 } else { ROW_HEIGHT };
+    let mut query = crate::ui::controls::search_input(
+        &palette.query,
+        INPUT,
+        "Search commands",
+        RESULTS,
+        "Search commands…",
+    )
+    .on_edit(|s: &mut State| &mut s.command.palette.as_mut().expect("palette is open").query)
+    .on_input_key(input_key)
+    .on_input_change(|s: &mut State, tx| {
+        if let Some(palette) = &mut s.command.palette {
+            palette.active = None;
+        }
+        tx.scroll_to_instant(RESULTS, 0.0, 0.0);
+    });
     if let Some(active) = active {
         query = query.active_descendant(result_key(options[active].id));
     }
-    let search = row().w_full().h(44.0).px(14.0).items_center().child(query);
+    let search = crate::ui::controls::search_bar(
+        query,
+        chrome_button("palette-tasks", "Tasks", false, tasks),
+        chrome_button("palette-close", "Close", false, close),
+        touch,
+        dialog_width,
+    );
     let origin_changed = !palette.visit.matches_view(s);
-    let rows = ((height - if origin_changed { 224.0 } else { 188.0 }) / ROW_HEIGHT).clamp(3.0, 8.0)
+    let rows = ((height - if origin_changed { 224.0 } else { 188.0 }) / row_height).clamp(3.0, 8.0)
         as usize;
     let mut results = col().w_full().padding(6.0);
     if options.is_empty() {
@@ -1251,34 +1335,30 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
     } else {
         let current_theme = Some(s.command.interface_theme());
         results = results.children(options.iter().enumerate().map(|(index, &command)| {
-            let origin = palette.origin.as_ref().map(|(key, _)| key.as_str());
+            let origin = palette.origin.key();
             let destination = palette
                 .visit
                 .terminal_link
                 .as_ref()
                 .filter(|_| matches!(command.id, OPEN_TERMINAL_LINK | COPY_TERMINAL_LINK))
-                .map(crate::terminal::links::Visit::address);
+                .map(|link| (link.address(), destination_width));
             result(
                 command,
                 active == Some(index),
                 shortcut(s, command.id, origin),
                 destination,
                 command.appearance() == current_theme,
+                row_height,
             )
         }));
     }
     Some(
-        search_overlay("palette-overlay", height)
+        search_overlay("palette-overlay", bounds)
             .child(
-                col()
-                    .key("command-palette")
-                    .role("dialog")
-                    .label("Command palette")
+                crate::ui::controls::dialog("command-palette", "Command palette", theme::CHROME)
                     .modal_tx(true, close)
-                    .w((width - 24.0).clamp(260.0, 540.0))
-                    .radius(8.0)
-                    .border(1.0, color(theme::BORDER))
-                    .fill(color(theme::CHROME))
+                    .w(dialog_width)
+                    .shrink()
                     .child(search)
                     .child(divider())
                     .children(origin_changed.then(|| {
@@ -1299,23 +1379,32 @@ pub(crate) fn view(s: &State, width: f32, height: f32) -> Option<El> {
                             .label("Available commands")
                             .focus_group()
                             .w_full()
-                            .h((12.0 + ROW_HEIGHT * options.len().min(rows) as f32).max(48.0))
+                            .h((12.0 + row_height * options.len().min(rows) as f32).max(48.0))
+                            .min_h(0.0)
+                            .shrink()
                             .scroll(ScrollSpec {
                                 stick_bottom: false,
                             })
                             .child(results)
                     }))
-                    .child(divider())
-                    .child(
-                        row()
-                            .h(32.0)
-                            .px(14.0)
-                            .items_center()
-                            .child(label(if options.is_empty() {
-                                "Esc Close"
-                            } else {
-                                "↑ ↓ Move     Return Run     Esc Close"
-                            })),
+                    .children(
+                        (!touch)
+                            .then(|| {
+                                [
+                                    divider(),
+                                    row()
+                                        .h(32.0)
+                                        .px(14.0)
+                                        .items_center()
+                                        .child(label(if options.is_empty() {
+                                            "Esc Close"
+                                        } else {
+                                            "↑ ↓ Move     Return Run     Esc Close"
+                                        })),
+                                ]
+                            })
+                            .into_iter()
+                            .flatten(),
                     ),
             ),
     )

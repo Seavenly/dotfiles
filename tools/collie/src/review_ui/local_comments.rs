@@ -9,7 +9,7 @@ use rune::{El, Key, ScrollSpec, Tx, col, el, row, text};
 use super::{Detail, ReviewState, chip};
 use crate::{
     State, theme,
-    ui::{chrome_button, color, divider, font, label},
+    ui::{chrome_button, color, divider, label},
 };
 
 const PANEL: &str = "tuicr-comment-panel";
@@ -208,7 +208,7 @@ pub(super) fn open_highlight(s: &mut State, tx: &mut Tx) -> bool {
     false
 }
 
-pub(super) fn button(r: &ReviewState) -> Option<El> {
+pub(super) fn button(r: &ReviewState, touch_controls: bool) -> Option<El> {
     source(r)?;
     let count = notes(r).map_or(0, |notes| notes.comments.len());
     let title = if count == 0 {
@@ -226,7 +226,7 @@ pub(super) fn button(r: &ReviewState) -> Option<El> {
         })
         .press_on_return()
         .expanded(r.local_comments.open)
-        .h(25.0)
+        .h(crate::ui::controls::target_size(touch_controls, 25.0))
         .help("Read comments saved in the recorded tuicr session"),
     )
 }
@@ -324,7 +324,7 @@ fn item(note: &LocalComment) -> El {
                 .w_full()
                 .gap(8.0)
                 .items_center()
-                .child(text(title).font(font(11.0, 650.0)).color(color(tone)))
+                .child(text(title).font(crate::ui::type_scale::caption()).color(color(tone)))
                 .children((!note.author.is_empty()).then(|| label(&note.author).truncate()))
                 .child(el().grow(1.0))
                 .child(label(location(note)).min_w(0.0).truncate_head())
@@ -346,7 +346,7 @@ fn item(note: &LocalComment) -> El {
         )
         .child(
             text(&note.body)
-                .font(font(12.0, 500.0))
+                .font(crate::ui::type_scale::control())
                 .color(color(theme::TEXT))
                 .wrap()
                 .selectable(true),
@@ -367,7 +367,7 @@ pub(super) fn view(r: &ReviewState) -> Option<El> {
         .items_center()
         .child(
             text("Saved tuicr notes")
-                .font(font(12.0, 650.0))
+                .font(crate::ui::type_scale::emphasis())
                 .color(color(theme::TEXT)),
         )
         .child(el().grow(1.0));

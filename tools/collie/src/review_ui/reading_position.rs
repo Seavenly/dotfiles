@@ -20,21 +20,28 @@ pub(crate) struct Bookmark {
     pub(super) position: Option<Position>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) pinned: Option<PinnedRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) report: Option<crate::reports::Bookmark>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) report_scope: Option<super::report_scope::Bookmark>,
     #[serde(flatten)]
     pub(super) companions: Companions,
 }
 
 impl Bookmark {
-    pub(super) fn capture(review: &ReviewState) -> Option<Self> {
+    pub(super) fn capture(s: &crate::State) -> Option<Self> {
+        let review = &s.review;
         let native = matches!(review.detail, Detail::Diff(_));
         if let Some(entry) = review.worktree()
             && let Some(range) = &entry.pinned_range
         {
             return Some(Self {
-                key: entry.slug.clone(),
+                key: review.hosted_key(&entry.slug).into_owned(),
                 native,
                 position: Position::capture(review),
                 pinned: Some(range.clone()),
+                report: None,
+                report_scope: None,
                 companions: if native {
                     Companions::default()
                 } else {
@@ -43,10 +50,12 @@ impl Bookmark {
             });
         }
         Some(Self {
-            key: review.selection_key()?.to_owned(),
+            key: review.hosted_key(review.selection_key()?).into_owned(),
             native,
             position: Position::capture(review),
             pinned: None,
+            report: None,
+            report_scope: native.then(|| super::report_scope::Bookmark::capture(s)).flatten(),
             companions: Companions::capture(review),
         })
     }
@@ -112,7 +121,11 @@ pub(crate) struct GitPatch {
 }
 
 impl GitPatch {
-    pub(super) fn capture(review: &ReviewState) -> Option<Self> {
+    pub(crate) fn server(&self) -> &str {
+        crate::server_id::server_of(&self.target.session)
+    }
+
+    pub(crate) fn capture(review: &ReviewState) -> Option<Self> {
         let Selection::Local {
             target,
             root,
@@ -152,13 +165,23 @@ pub(crate) struct GitBookmark {
     #[serde(flatten)]
     pub(super) patch: GitPatch,
     pub(super) position: Position,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) report_scope: Option<super::report_scope::Bookmark>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) report: Option<crate::reports::Bookmark>,
 }
 
 impl GitBookmark {
-    pub(super) fn capture(review: &ReviewState) -> Option<Self> {
+    pub(super) fn capture(s: &crate::State) -> Option<Self> {
+        let review = &s.review;
         Some(Self {
             patch: GitPatch::capture(review)?,
             position: Position::capture(review)?,
+            report_scope: super::report_scope::Bookmark::capture(s),
+            #[cfg(collie_webview)]
+            report: crate::local_html::review_bookmark(s),
+            #[cfg(not(collie_webview))]
+            report: None,
         })
     }
 
@@ -325,20 +348,20 @@ pub(super) struct Position {
     line_digest: Option<[u8; 32]>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(super) struct ReportPatchPosition {
     patch: Position,
     context: Option<ContextPosition>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 struct ContextPosition {
     cursor: super::context_gaps::Cursor,
     revision: (u64, u64),
     selected: bool,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 impl ReportPatchPosition {
     pub(super) fn capture(r: &ReviewState) -> Option<Self> {
         let patch = Position::capture(r)?;

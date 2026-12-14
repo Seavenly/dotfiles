@@ -12,7 +12,7 @@ static NSString *resultPath;
 static NSUInteger attempts;
 typedef NS_ENUM(NSUInteger, Stage) {
     FindingAnchor, FirstReviewLink, RestoredReviewLink, OpenAppendix, RepublishedAppendix,
-    BlockForeignReport, ReboundReport, BackToFinding, OpenBrowserDetails, FindMatch,
+    BlockForeignReport, ReboundReport, BackToFinding, OpenReportSection, OpenBrowserDetails, FindMatch,
     FindNoMatch, ReloadBrowserDetails, BackToBrowserIndex, BlockForeignSite, OpenFilePage,
     BlockSiblingFile
 };
@@ -336,6 +336,17 @@ int main(void) {
                 if (![web.URL.port isEqual:newPort] || ![web.URL.fragment isEqualToString:@"finding"] ||
                     collie_html_can_go_back()) {
                     finish(@"Back lost the previous report page, anchor, or updated port", NO);
+                }
+                stage = OpenReportSection;
+                if (collie_html_visit_report_page("index.html#collie-review?line=1") ||
+                    !collie_html_visit_report_page("index.html#top")) {
+                    finish(@"A report section must resolve without turning into a Review action", NO);
+                }
+                return;
+            }
+            if (stage == OpenReportSection && [web.URL.fragment isEqualToString:@"top"]) {
+                if (!samePage(web.URL, document) || collie_html_can_go_back()) {
+                    finish(@"Opening a section changed the document or lost its fragment", NO);
                 }
                 NSURL *browser = [NSURL URLWithString:@"/browser/index.html?from=terminal" relativeToURL:web.URL].absoluteURL;
                 collie_html_hide();

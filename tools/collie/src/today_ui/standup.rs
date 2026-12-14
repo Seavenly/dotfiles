@@ -35,11 +35,15 @@ impl View {
     }
 
     pub(super) fn feedback(&self) -> impl Iterator<Item = El> + '_ {
-        self.error.as_deref().map(warning).into_iter().chain(
-            self.starting
-                .as_ref()
-                .map(|_| label("Starting the standup agent…")),
-        )
+        self.error
+            .as_deref()
+            .map(|error| crate::ui::controls::Feedback::Error.row(error).key("today-standup-error"))
+            .into_iter()
+            .chain(
+                self.starting
+                    .as_ref()
+                    .map(|_| crate::ui::controls::Feedback::Loading.row("Starting the standup agent…").key("today-standup-starting")),
+            )
     }
 
     pub(super) fn in_progress(&self, snapshot: &today::Snapshot) -> bool {
@@ -156,7 +160,7 @@ impl State {
     }
 }
 
-pub(super) fn panel(snapshot: &today::Snapshot, run: &today::BriefRun) -> Option<El> {
+pub(super) fn panel(snapshot: &today::Snapshot, run: &today::BriefRun, touch: bool) -> Option<El> {
     let writing = is_running(run);
     let has_file = snapshot
         .brief
@@ -165,19 +169,21 @@ pub(super) fn panel(snapshot: &today::Snapshot, run: &today::BriefRun) -> Option
     let mut lines: Vec<El> = Vec::new();
     if snapshot.day == snapshot.today {
         lines.extend(match run.status {
-            RunStatus::Writing => Some(label(writing_label(run.ingest))),
-            RunStatus::Blocked => Some(warning("The standup agent is waiting on you.")),
+            RunStatus::Writing => Some(label(writing_label(run.ingest)).key("today-standup-writing")),
+            RunStatus::Blocked => {
+                Some(warning("The standup agent is waiting on you.").key("today-standup-blocked"))
+            }
             _ => None,
         });
         if let Some(issue) = &run.issue
             && (run.status == RunStatus::Failed || !has_file)
         {
             lines.push(
-                if matches!(run.status, RunStatus::Failed | RunStatus::Disabled) {
+                (if matches!(run.status, RunStatus::Failed | RunStatus::Disabled) {
                     warning(issue)
                 } else {
                     label(issue).wrap()
-                },
+                }).key("today-standup-issue"),
             );
         }
     }
@@ -185,16 +191,16 @@ pub(super) fn panel(snapshot: &today::Snapshot, run: &today::BriefRun) -> Option
     // takes no room above the brief. Only a run in progress keeps a button, to its terminal.
     if writing && run.target.is_some() {
         lines.push(
-            row().child(
+            row().key("today-standup-terminal").child(
                 chrome_button("today-generate", "Show standup terminal", false, |s, tx| {
                     s.generate_brief(tx);
                 })
                 .press_on_return()
-                .h(27.0),
+                .h(crate::ui::controls::target_size(touch, 27.0)),
             ),
         );
     }
-    (!lines.is_empty()).then(|| col().w_full().gap(5.0).children(lines))
+    (!lines.is_empty()).then(|| col().key("today-standup-state").w_full().gap(5.0).children(lines))
 }
 
 /// The running brief's status line, which names the notes it ingests first.

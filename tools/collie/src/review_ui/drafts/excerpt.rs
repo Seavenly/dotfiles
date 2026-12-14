@@ -84,9 +84,9 @@ impl Excerpt {
     pub(in crate::review_ui) fn context(&self, anchor: &Anchor) -> String {
         let source = match self {
             Self::Code { .. } => {
-                pull_url(&anchor.pr).unwrap_or_else(|| "Local Git patch".to_owned())
+                pull_url(collie::server_id::local(&anchor.pr)).unwrap_or_else(|| "Local Git patch".to_owned())
             }
-            Self::Report { id, .. } => ReportLink::for_document(id, Some(&anchor.path))
+            Self::Report { id, .. } => ReportLink::for_document(collie::server_id::local(id), Some(&anchor.path))
                 .map_or_else(|| "Task report".to_owned(), ReportLink::address),
         };
         format!("{source}\n{}\n\n{}", self.location(anchor), self.text())
@@ -119,12 +119,12 @@ impl Excerpt {
             })
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(super) fn current_report(&self, s: &State, path: &str) -> bool {
         self.report_binding(s, path).is_some()
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(super) fn latest_report(&self, s: &State) -> Option<crate::reports::Binding> {
         let id = self.report_id()?;
         let binding = crate::reports::Binding {
@@ -134,7 +134,7 @@ impl Excerpt {
         (s.owns_review_report(&binding) || s.html.shows_in_command(&binding)).then_some(binding)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(super) fn report_binding(&self, s: &State, path: &str) -> Option<crate::reports::Binding> {
         let Self::Report {
             modified,
@@ -155,7 +155,7 @@ impl Excerpt {
         .then_some(binding)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(super) fn reveal(&self, s: &mut State, path: &str) -> bool {
         if let Self::Report {
             span: Some(span),
@@ -176,7 +176,7 @@ impl Excerpt {
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(collie_webview))]
     pub(super) fn current_report(&self, _: &State, _: &str) -> bool {
         false
     }
@@ -321,8 +321,8 @@ pub(in crate::review_ui) fn selected_patch_hunks<'a>(
     (!chosen.is_empty()).then(|| chosen.into_iter().map(|(_, line)| line).collect())
 }
 
-pub(in crate::review_ui) fn code_at<'a>(s: &'a State, key: &str) -> Option<&'a str> {
-    citation(s, key).map(|(_, _, line)| line.source_text())
+pub(in crate::review_ui) fn code_line<'a>(s: &'a State, key: &str) -> Option<&'a Line> {
+    CodeKey::parse(key)?.line(&s.review).map(|(_, line, _)| line)
 }
 
 pub(in crate::review_ui) fn context_line(s: &State, key: &str) -> Option<Anchor> {
@@ -453,7 +453,7 @@ pub(in crate::review_ui) fn open_excerpt(s: &mut State, anchor: Anchor, tx: &mut
     ask(s, anchor, context, tx);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(collie_webview)]
 pub(crate) fn report_selection(
     s: &mut State,
     binding: &crate::reports::Binding,

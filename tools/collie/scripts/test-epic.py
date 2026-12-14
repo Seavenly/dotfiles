@@ -648,6 +648,11 @@ host["main"]()
     if binary:
         env.update(COLLIE_HQ_URL=origin, COLLIE_HQ_TOKEN_FILE=str(token_path), COLLIE_EPIC_PROOF="1")
         proof = [str(binary), "--proof", str(artifacts)]
+        if os.environ.get("COLLIE_TEST_EPIC_PHONE"):
+            subprocess.run(proof + ["--profile", "epic-phone"],
+                           env=dict(env, COLLIE_EPIC_PROOF="phone"), check=True, timeout=35)
+            assert hashes(runs) == before
+            return
         if os.environ.get("COLLIE_TEST_EPIC_SEVERITY"):
             mode.write_text("check-failure")
             get("/v1/epics/detail?key=EPIC-1&force=1")

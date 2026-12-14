@@ -16,6 +16,7 @@ use std::{borrow::Cow, ops::Range, sync::Arc};
 
 mod search;
 mod selection;
+mod scroll_edge;
 use search::TerminalSearch;
 pub use search::{SearchUpdate, ViewportMatch};
 use selection::SelectionGesture;
@@ -38,12 +39,23 @@ pub struct TerminalFrame {
     pub target: Target,
     pub columns: u16,
     pub background: RgbColor,
+    pub themed_background: bool,
     pub rows: Arc<[Arc<FrameRow>]>,
     pub cursor: Option<FrameCursor>,
     pub reading_history: bool,
     pub scrollback: Option<Scrollback>,
+    pub(crate) scroll_buffer: ScrollBuffer,
     pub wheel: WheelBehavior,
     pub search: Option<SearchUpdate>,
+}
+
+// Enough rows for several batched fast touch samples before the next viewport frame.
+const SCROLL_BUFFER_ROWS: usize = 12;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ScrollBuffer {
+    pub before: Arc<[Arc<FrameRow>]>,
+    pub after: Arc<[Arc<FrameRow>]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +77,7 @@ pub struct FrameCursor {
     pub y: u16,
     pub width: u16,
     pub color: RgbColor,
+    pub themed: bool,
     pub style: CursorVisualStyle,
     pub blinking: bool,
 }
@@ -242,9 +255,11 @@ pub struct WebLink {
     pub authority: String,
 }
 
+const CURRENT_TERMINAL_REPORT_URL: &str = "http://collie.localhost/report";
+
 impl WebLink {
     fn parse(url: &str) -> Option<Self> {
-        if ReportLink::parse(url).is_some() {
+        if url == CURRENT_TERMINAL_REPORT_URL || ReportLink::parse(url).is_some() {
             return Some(Self {
                 url: url.to_owned(),
                 authority: "Task report".into(),
@@ -302,6 +317,11 @@ impl WebLink {
         self.report().map(|report| report.id)
     }
 
+    /// The report attached to the terminal displaying this link.
+    pub fn is_current_terminal_report(&self) -> bool {
+        self.url == CURRENT_TERMINAL_REPORT_URL
+    }
+
     /// The file a `file:` link names, decoded, as `/Users/me/a page.html`.
     pub fn file_path(&self) -> Option<std::path::PathBuf> {
         let path = percent_encoding::percent_decode_str(file_location(&self.url)?).decode_utf8();
@@ -311,13 +331,13 @@ impl WebLink {
     /// Whether the link can open outside Collie: a web page in the browser, a file in its
     /// default app. A task report stays private to Collie.
     pub fn opens_outside(&self) -> bool {
-        self.report_id().is_none()
+        self.report_id().is_none() && !self.is_current_terminal_report()
     }
 
     /// Whether a plain click opens the link inside Collie, as it does a task report or a
     /// file. A web link needs Command, so a plain click still starts a text selection.
     pub fn opens_on_click(&self) -> bool {
-        self.report_id().is_some() || self.is_file()
+        self.report_id().is_some() || self.is_current_terminal_report() || self.is_file()
     }
 
     /// Whether the link is a page on this machine: a task report, a file, or a page a
@@ -353,11 +373,43 @@ fn file_name(url: &str) -> Option<&str> {
     file_location(url)?.rsplit('/').next()
 }
 
+// Retain VT color intent alongside resolved RGB. The UI theme belongs to
+// the viewing client and may change without another byte arriving from Rex.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorRole {
+    Foreground,
+    Background,
+    Ansi(u8),
+    Explicit,
+}
+
+static STOCK_PALETTE: std::sync::OnceLock<[RgbColor; 256]> = std::sync::OnceLock::new();
+
+fn follows_theme(colors: &Colors) -> bool {
+    colors.background == DEFAULT_BACKGROUND && colors.foreground == DEFAULT_FOREGROUND
+}
+
+fn color_role(source: StyleColor, default: ColorRole, colors: &Colors) -> ColorRole {
+    if !follows_theme(colors) {
+        return ColorRole::Explicit;
+    }
+    match source {
+        StyleColor::None => default,
+        StyleColor::Palette(index) if index.0 < 16 && STOCK_PALETTE.get().is_some_and(|stock| {
+            let i = usize::from(index.0);
+            stock[i] == colors.palette[i]
+        }) => ColorRole::Ansi(index.0),
+        _ => ColorRole::Explicit,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cell {
     pub text: String,
     pub width: u8,
     pub foreground: RgbColor,
+    pub foreground_role: ColorRole,
+    pub background_role: ColorRole,
     pub background: RgbColor,
     pub bold: bool,
     pub italic: bool,
@@ -374,6 +426,8 @@ pub struct TerminalScreen {
     search: Option<TerminalSearch>,
     search_update: Option<SearchUpdate>,
     last_rows: Arc<[Arc<FrameRow>]>,
+    capture_scroll_edge: bool,
+    last_scroll_buffer: ScrollBuffer,
     last_row_ids: Vec<RowId>,
     last_top: Option<usize>,
     last_colors: Option<(RgbColor, RgbColor)>,
@@ -407,6 +461,9 @@ impl TerminalScreen {
     }
 
     fn new(mut terminal: Terminal, nonce: u64) -> Result<Self> {
+        if STOCK_PALETTE.get().is_none() {
+            let _ = STOCK_PALETTE.set(terminal.default_color_palette()?.0);
+        }
         if terminal.default_bg_color()?.is_none() {
             terminal.set_default_bg_color(Some(DEFAULT_BACKGROUND))?;
         }
@@ -423,6 +480,8 @@ impl TerminalScreen {
             search: None,
             search_update: None,
             last_rows: Arc::from([]),
+            capture_scroll_edge: false,
+            last_scroll_buffer: ScrollBuffer::default(),
             last_row_ids: Vec::new(),
             last_top: None,
             last_colors: None,
@@ -440,6 +499,10 @@ impl TerminalScreen {
 
     pub fn scroll(&mut self, delta: isize) {
         self.set_viewport(ScrollViewport::Delta(delta));
+    }
+
+    pub(crate) fn set_scroll_edge(&mut self, capture: bool) {
+        self.capture_scroll_edge = capture;
     }
 
     pub fn scroll_to_bottom(&mut self) {
@@ -571,6 +634,38 @@ impl TerminalScreen {
                 .is_some_and(|row| row.cells.len() == usize::from(columns))
             && self.last_colors == Some(defaults);
         let viewport_only = same_shape && !self.rows_may_have_changed;
+        let scroll_buffer = match (top, scrollbar.as_ref()) {
+            (Some(top), Some(bar)) if self.capture_scroll_edge && wheel == WheelBehavior::History => {
+                let current_end = top + usize::from(height);
+                if viewport_only && Some(top) == self.last_top {
+                    self.last_scroll_buffer.clone()
+                } else {
+                    let lookup = |row: usize| {
+                        if viewport_only && let Some(old_top) = self.last_top {
+                            let old_end = old_top + self.last_rows.len();
+                            if let Some(previous) = match row {
+                                row if row < old_top => old_top
+                                    .checked_sub(self.last_scroll_buffer.before.len())
+                                    .and_then(|start| row.checked_sub(start))
+                                    .and_then(|index| self.last_scroll_buffer.before.get(index)),
+                                row if row < old_end => self.last_rows.get(row - old_top),
+                                row => self.last_scroll_buffer.after.get(row - old_end),
+                            } {
+                                return Some(previous.clone());
+                            }
+                        }
+                        scroll_edge::row(&self.terminal, row, columns, &palette).ok().map(Arc::new)
+                    };
+                    let mut before: Vec<_> = (top.saturating_sub(SCROLL_BUFFER_ROWS)..top)
+                        .rev().map_while(&lookup).collect();
+                    before.reverse();
+                    let after: Vec<_> = (current_end..(current_end + SCROLL_BUFFER_ROWS).min(bar.total as usize))
+                        .map_while(lookup).collect();
+                    ScrollBuffer { before: before.into(), after: after.into() }
+                }
+            }
+            _ => ScrollBuffer::default(),
+        };
         let overlap = top.zip(self.last_top).filter(|(now, prior)| now != prior);
         let rebuild = !same_shape || top != self.last_top || snapshot.dirty()? == Dirty::Full;
         let mut iter = self.rows.update(&snapshot)?;
@@ -633,6 +728,7 @@ impl TerminalScreen {
         snapshot.clean()?;
         self.last_colors = Some(defaults);
         self.last_top = top;
+        self.last_scroll_buffer = scroll_buffer.clone();
         self.rows_may_have_changed = false;
         let cursor = caret.viewport.filter(|_| caret.visible).map(|point| {
             let x = point.x.saturating_sub(u16::from(point.at_wide_tail));
@@ -645,6 +741,7 @@ impl TerminalScreen {
                 x,
                 y: point.y,
                 width,
+                themed: palette.cursor.is_none() && follows_theme(&palette),
                 color: palette.cursor.unwrap_or(palette.foreground),
                 style: caret.visual_style,
                 blinking: caret.blinking,
@@ -663,10 +760,12 @@ impl TerminalScreen {
             target: target.clone(),
             columns,
             background: palette.background,
+            themed_background: follows_theme(&palette),
             rows: self.last_rows.clone(),
             cursor,
             reading_history: !self.terminal.is_viewport_active()?,
             scrollback,
+            scroll_buffer,
             search: self.search_update.clone(),
         })
     }
@@ -694,21 +793,7 @@ fn decode_row<'s>(
         } else {
             default_style
         };
-        let mut foreground = match style.fg_color {
-            StyleColor::None => palette.foreground,
-            StyleColor::Palette(index) => palette.palette[usize::from(index.0)],
-            StyleColor::Rgb(rgb) => rgb,
-        };
-        // Ghostty can store background-only color directly on the raw cell.
-        let mut background = cell.bg_color()?.unwrap_or(palette.background);
-        if style.inverse {
-            std::mem::swap(&mut foreground, &mut background);
-        }
-        let width = match raw_cell.wide()? {
-            CellWide::Narrow | CellWide::SpacerHead => 1,
-            CellWide::Wide => 2,
-            CellWide::SpacerTail => 0,
-        };
+        let width = cell_width(raw_cell.wide()?);
         let mut text = String::new();
         if width != 0 && !style.invisible {
             cell.graphemes_utf8(&mut text)?;
@@ -730,15 +815,7 @@ fn decode_row<'s>(
         } else {
             false
         };
-        rendered.push(Cell {
-            text,
-            width,
-            foreground,
-            background,
-            bold: style.bold,
-            italic: style.italic,
-            underline: linked || style.underline != Underline::None,
-        });
+        rendered.push(painted_cell(text, width, style, cell.bg_color()?, palette, linked));
     }
     record_text_links(&mut rendered, &mut links, wraps);
     Ok(FrameRow {
@@ -747,6 +824,49 @@ fn decode_row<'s>(
         wraps,
         links,
     })
+}
+
+fn cell_width(wide: CellWide) -> u8 {
+    match wide {
+        CellWide::Narrow | CellWide::SpacerHead => 1,
+        CellWide::Wide => 2,
+        CellWide::SpacerTail => 0,
+    }
+}
+
+fn painted_cell(
+    text: String,
+    width: u8,
+    style: Style,
+    background: Option<RgbColor>,
+    palette: &Colors,
+    linked: bool,
+) -> Cell {
+    let mut foreground = match style.fg_color {
+        StyleColor::None => palette.foreground,
+        StyleColor::Palette(index) => palette.palette[usize::from(index.0)],
+        StyleColor::Rgb(rgb) => rgb,
+    };
+    let mut foreground_role = color_role(style.fg_color, ColorRole::Foreground, palette);
+    // Erased cells can carry a fill independently of the text style.
+    let fallback = if background.is_some() { ColorRole::Explicit } else { ColorRole::Background };
+    let mut background_role = color_role(style.bg_color, fallback, palette);
+    let mut background = background.unwrap_or(palette.background);
+    if style.inverse {
+        std::mem::swap(&mut foreground, &mut background);
+        std::mem::swap(&mut foreground_role, &mut background_role);
+    }
+    Cell {
+        text,
+        width,
+        foreground,
+        background,
+        foreground_role,
+        background_role,
+        bold: style.bold,
+        italic: style.italic,
+        underline: linked || style.underline != Underline::None,
+    }
 }
 
 fn record_text_links(cells: &mut [Cell], links: &mut Vec<LinkSpan>, wraps: bool) {
@@ -1042,6 +1162,25 @@ mod tests {
     }
 
     #[test]
+    fn short_task_report_links_work_as_web_hyperlinks_and_visible_text() -> Result<()> {
+        let target = Target {
+            session: "session:test".into(),
+            block: "block:test".into(),
+        };
+        let url = CURRENT_TERMINAL_REPORT_URL;
+        let output = format!("\x1b]8;;{url}\x1b\\Icon study\x1b]8;;\x1b\\\r\n{url}");
+        let frame = TerminalScreen::from_vt(&target, 32, 3, output.as_bytes())?;
+        for row in 0..2 {
+            let link = frame.web_link_at(3, row).expect("report link under the pointer");
+            assert_eq!(link.url, url);
+            assert!(link.is_current_terminal_report() && link.is_local());
+            assert!(link.opens_on_click());
+            assert!(!link.opens_outside());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn collie_and_rune_rex_report_links_open_the_same_report() -> Result<()> {
         let target = Target {
             session: "session:scheme".into(),
@@ -1131,7 +1270,7 @@ mod tests {
         };
         let id = "b".repeat(48);
         let root = format!("collie://report/{id}");
-        let page = format!("{root}/appendix/route%20notes.html");
+        let page = format!("{root}/appendix/route%20notes.html#parser-%C3%A9");
         // The ID fits the first row exactly, making it look like a root report link.
         let frame = TerminalScreen::from_vt(&target, root.len() as u16, 4, page.as_bytes())?;
         for (column, row) in [(2, 0), (8, 1)] {
@@ -1140,6 +1279,7 @@ mod tests {
                 .expect("Report page under the pointer");
             assert_eq!(link.url, page);
             assert_eq!(link.report_id(), Some(id.as_str()));
+            assert_eq!(link.report().unwrap().section, Some("parser-%C3%A9"));
         }
         assert_eq!(frame.last_screen_link().unwrap().url, page);
         Ok(())
@@ -1246,6 +1386,9 @@ mod tests {
             (rgb(1, 2, 3), rgb(170, 187, 204))
         );
         assert!(inverse.italic);
+        assert!(!frame.themed_background);
+        assert_eq!(plain.foreground_role, ColorRole::Explicit);
+        assert_eq!(plain.background_role, ColorRole::Explicit);
         let erased = &frame.rows[1].cells[0];
         assert!(erased.text.is_empty());
         assert_eq!(erased.background, rgb(12, 13, 14));
@@ -1283,6 +1426,8 @@ mod tests {
                 b: 0x80
             }
         );
+        assert_eq!(edited.rows[0].cells[0].foreground_role, ColorRole::Ansi(1));
+        assert_eq!(recolored.rows[0].cells[0].foreground_role, ColorRole::Explicit);
         assert!(!Arc::ptr_eq(&edited.rows[0], &recolored.rows[0]));
         let still = screen.frame(&target)?;
         assert!(Arc::ptr_eq(&recolored.rows, &still.rows));

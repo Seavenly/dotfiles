@@ -72,6 +72,12 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resul
     })
     .context("Copy selection from the context menu")?;
 
+    open(rt, (x, y))?;
+    rt.resolve_popup(Some("copy-screen"))?;
+    wait(rt, |_| clipboard.text().is_some_and(|text| text.contains("Review 日本")
+        && text.contains("MENU_SOURCE_READY") && !text.contains("MENU_OTHER_READY")))
+        .context("Copy terminal screen should include Unicode and exclude other terminals")?;
+
     // The pointer is on the second cell of the wide 日 glyph.
     let link = (grid[0] + 8.3 * cell, y + 2.0 * crate::terminal::CELL_H);
     open(rt, link)?;
@@ -239,5 +245,128 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Resul
     }
     println!("PASS keyboard link actions use the focused terminal and disappear after switching");
     println!("PASS the terminal menu and keyboard paste are scoped to the selected Rex terminal");
+    tap(rt, &format!("block/{source}"))?;
+    wait(rt, |s| output(s, "MENU_SOURCE_READY"))?;
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    let grid = rt
+        .elements()
+        .into_iter()
+        .find(|item| item.key.as_deref() == Some("terminal-grid"))
+        .context("Compact terminal grid")?
+        .rect;
+    let y = grid[1] + crate::terminal::CELL_H / 2.0;
+    let x = grid[0] + 4.2 * cell;
+    rt.touch(6, rune::TouchPhase::Started, x, y, 1.0);
+    rt.frame(1.6);
+    rt.touch(6, rune::TouchPhase::Ended, x, y, 1.7);
+    rt.resolve_popup(Some("select-text"))
+        .context("Long-press should offer text selection")?;
+
+    step(rt);
+    ensure!(rt.find("terminal-touch-selection").is_some());
+    let end = grid[0] + 12.8 * cell;
+    rt.touch(7, rune::TouchPhase::Started, x, y, 2.0);
+    rt.touch(7, rune::TouchPhase::Moved, end, y, 2.05);
+    rt.touch(7, rune::TouchPhase::Ended, end, y, 2.1);
+    wait(rt, |s| {
+        s.snapshot
+            .frame
+            .as_ref()
+            .is_some_and(|frame| frame.rows.iter().any(|row| row.selected.is_some()))
+    })?;
+    screenshot(rt, &dir.join("terminal-touch-selection.png"))?;
+    let tree = rt.accessibility_json();
+    let copy = super::accessibility_node(&tree, "terminal-touch-copy").context("Copy selection")?;
+    ensure!(copy["name"] == "Copy terminal selection", "Accessible Copy action: {copy}");
+    let (x_copy, y_copy) = rt.find("terminal-touch-copy").context("Copy action")?;
+    rt.touch(8, rune::TouchPhase::Started, x_copy, y_copy, 3.0);
+    rt.touch(8, rune::TouchPhase::Ended, x_copy, y_copy, 3.05);
+    wait(rt, |_| {
+        clipboard
+            .text()
+            .is_some_and(|text| text.as_str() == "_SOURCE_R")
+    })
+    .context("Touch selection should copy the exact substring")?;
+    ensure!(rt.find("terminal-touch-selection").is_none());
+
+    rt.touch(9, rune::TouchPhase::Started, x, y, 4.0);
+    rt.frame(4.6);
+    rt.touch(9, rune::TouchPhase::Ended, x, y, 4.7);
+    rt.resolve_popup(Some("select-text"))?;
+    step(rt);
+    ensure!(rt.find("terminal-touch-selection").is_some());
+    crate::proof::android_back(rt);
+    ensure!(
+        rt.find("terminal-touch-selection").is_none()
+            && rt.find("compact-terminal-input").is_some(),
+        "Android Back should exit selection and restore the input deck"
+    );
+
+    tap(rt, "terminal-actions")?;
+    super::visible_controls(rt, &["terminal-select-text", "terminal-copy-screen"])?;
+    screenshot(rt, &dir.join("terminal-copy-actions.png"))?;
+    tap(rt, "terminal-select-text")?;
+    ensure!(rt.find("terminal-touch-selection").is_some());
+    // Horizontal selection at the terminal edge must not open a drawer.
+    let left = grid[0] + 1.0;
+    rt.touch(12, rune::TouchPhase::Started, left, y, 4.8);
+    rt.touch(12, rune::TouchPhase::Moved, left + 100.0, y, 4.85);
+    step(rt);
+    ensure!(rt.state.drawer_drag.is_none() && rt.state.compact_drawer.is_none());
+    rt.touch(12, rune::TouchPhase::Cancelled, left + 100.0, y, 4.9);
+    step(rt);
+    tap(rt, "terminal-touch-cancel")?;
+    tap(rt, "terminal-actions")?;
+    let expected = rt.state.snapshot.frame.as_ref().context("Active terminal")?.logical_contents();
+    tap(rt, "terminal-copy-screen")?;
+    ensure!(clipboard.text().as_deref().map(String::as_str) == Some(expected.trim_end_matches('\n'))
+        && expected.contains("MENU_SOURCE_READY") && !expected.contains("MENU_OTHER_READY"),
+        "Copy terminal screen should include only the selected terminal grid");
+    screenshot(rt, &dir.join("terminal-copy-confirmation.png"))?;
+    ensure!(super::focused(rt, "terminal"));
+    println!("PASS terminal actions expose selection and drag-free copy scoped to the live grid");
+    tap(rt, "terminal")?;
+    let (x, y) = rt.find("show-finder").context("Compact Search button")?;
+    rt.touch(10, rune::TouchPhase::Started, x, y, 5.0);
+    rt.touch(10, rune::TouchPhase::Ended, x, y, 5.05);
+    step(rt);
+    let (x, y) = rt
+        .find("finder-commands")
+        .context("Compact Search should offer Commands")?;
+    super::visible_controls(rt, &["finder-input", "finder-commands", "finder-close"])?;
+    screenshot(rt, &dir.join("compact-finder-commands.png"))?;
+    rt.touch(11, rune::TouchPhase::Started, x, y, 6.0);
+    rt.touch(11, rune::TouchPhase::Ended, x, y, 6.05);
+    step(rt);
+    ensure!(rt.find("finder-input").is_none() && super::focused(rt, "palette-query"));
+    clipboard.set_text("before touch link copy");
+    rt.paste("Copy last terminal link");
+    rt.set_viewport((320.0, 800.0), 1.0);
+    step(rt);
+    let title = rt
+        .elements()
+        .into_iter()
+        .find(|item| item.key.as_deref() == Some("palette-title/copy-last-terminal-link"))
+        .context("Compact palette link title")?;
+    ensure!(
+        title.visible[2] >= 150.0,
+        "The terminal URL should leave room for the command title"
+    );
+    screenshot(rt, &dir.join("compact-palette-link.png"))?;
+    let (x, y) = rt
+        .find("palette-command/copy-last-terminal-link")
+        .context("Finder should preserve the focused terminal for palette commands")?;
+    rt.touch(12, rune::TouchPhase::Started, x, y, 7.0);
+    rt.touch(12, rune::TouchPhase::Ended, x, y, 7.05);
+    wait(rt, |_| {
+        clipboard
+            .text()
+            .is_some_and(|text| text.as_str() == "https://example.com/review?q=1")
+    })?;
+    ensure!(super::focused(rt, "terminal"));
+    println!("PASS compact Search opens the palette by touch and keeps the focused Rex terminal");
+
+    println!("PASS touch selection copies exact terminal output and responds to Android Back");
     Ok(())
 }

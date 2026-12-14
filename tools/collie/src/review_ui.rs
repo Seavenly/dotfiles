@@ -14,6 +14,8 @@ pub(crate) mod detail_tools;
 mod diff;
 pub(crate) mod drafts;
 pub(crate) use diff::focus_find;
+pub(crate) use agent::picker_back as agent_picker_back;
+pub(crate) use questions::android_back as questions_back;
 pub(crate) mod files;
 mod focus;
 mod labels;
@@ -25,10 +27,12 @@ mod overview;
 mod patch_stream;
 pub(crate) mod patch_toolbar;
 pub(crate) mod progress;
+#[cfg(feature = "desktop")]
 pub(super) mod proof;
 mod questions;
 mod queue;
 mod reading_position;
+mod server_focus;
 mod report_scope;
 use report_scope::{DisplayRow, HunkFocus, PatchRows, ReportFile, ReportFiles};
 mod sizing;
@@ -98,7 +102,7 @@ enum Filter {
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 enum Selection {
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     Report(String),
     Pull(String),
     Saved {
@@ -118,7 +122,7 @@ impl Selection {
         match self {
             Self::Pull(key) | Self::Saved { key, .. } => Some(key),
             Self::Worktree(_) | Self::Local { .. } => None,
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             Self::Report(_) => None,
         }
     }
@@ -340,8 +344,11 @@ struct PreviewRequests {
 pub struct ReviewState {
     authoring: authoring::Lookup,
     pub worker: Option<Worker>,
+    primary: String,
+    server_visit: Option<server_focus::Visit>,
     pub open: bool,
     feed: Feed,
+    feed_received: bool,
     feed_interval: Option<Duration>,
     feed_version: u64,
     queue_cache: queue::QueueCache,
@@ -377,15 +384,20 @@ pub struct ReviewState {
     sent_tuicr_size: Option<(u16, u16)>,
     tuicr_resize_retry: Option<Instant>,
     taking_tuicr: bool,
+    tuicr_composer: Option<Target>,
     pub(crate) tuicr_scroll_points: f32,
     focus: Option<Anchor>,
     report_origin: Option<crate::reports::Binding>,
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     draft_report_id: Option<String>,
-    #[cfg(target_os = "macos")]
-    report_selection_request: u64,
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
+    report_selection_request: Option<u64>,
+    #[cfg(collie_webview)]
     report_patch_position: Option<reading_position::ReportPatchPosition>,
+    #[cfg(collie_webview)]
+    report_resume: Option<(crate::reports::Bookmark, u64)>,
+    #[cfg(collie_webview)]
+    report_scope_resume: Option<(report_scope::Bookmark, u64)>,
     report_files: Option<ReportFiles>,
     hunk_focus: Option<HunkFocus>,
     epic_origin: bool,
@@ -441,6 +453,7 @@ pub struct ReviewState {
     visible_patch: Option<patch_stream::Viewport>,
     pub(crate) display: PatchDisplay,
     finder: diff::Finder,
+    touch_code_selection: Option<(u64, u64)>,
     patch_options_open: bool,
     patch_options_from_patch: bool,
     patch_options_group: Option<patch_toolbar::Group>,
@@ -457,7 +470,7 @@ pub struct ReviewState {
     pub(super) show_queue: bool,
     queue_size: PaneSize,
     show_local_queue: bool,
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     show_report_queue: bool,
     pub(super) show_agent: bool,
     pub(super) show_questions: bool,
@@ -469,8 +482,11 @@ impl Default for ReviewState {
         Self {
             authoring: authoring::Lookup::default(),
             worker: None,
+            primary: String::new(),
+            server_visit: None,
             open: false,
             feed: Feed::default(),
+            feed_received: false,
             feed_interval: None,
             feed_version: 0,
             queue_cache: queue::QueueCache::default(),
@@ -506,15 +522,20 @@ impl Default for ReviewState {
             sent_tuicr_size: None,
             tuicr_resize_retry: None,
             taking_tuicr: false,
+            tuicr_composer: None,
             tuicr_scroll_points: 0.0,
             focus: None,
             report_origin: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             draft_report_id: None,
-            #[cfg(target_os = "macos")]
-            report_selection_request: 0,
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
+            report_selection_request: None,
+            #[cfg(collie_webview)]
             report_patch_position: None,
+            #[cfg(collie_webview)]
+            report_resume: None,
+            #[cfg(collie_webview)]
+            report_scope_resume: None,
             report_files: None,
             hunk_focus: None,
             epic_origin: false,
@@ -570,6 +591,7 @@ impl Default for ReviewState {
             visible_patch: None,
             display: PatchDisplay::default(),
             finder: diff::Finder::default(),
+            touch_code_selection: None,
             patch_options_open: false,
             patch_options_from_patch: false,
             patch_options_group: None,
@@ -586,7 +608,7 @@ impl Default for ReviewState {
             show_queue: true,
             queue_size: PaneSize::default(),
             show_local_queue: false,
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             show_report_queue: false,
             show_agent: true,
             show_questions: false,
@@ -643,9 +665,18 @@ impl ReviewState {
         self.syntax.poll(active)
     }
 
+    pub(crate) fn refresh_members(&mut self, hq: &collie::hq::Worker) {
+        if let Some(reader) = &self.worker {
+            reader.refresh_members(hq);
+        }
+    }
+
     pub(super) fn replace_reader(&mut self, worker: Option<Worker>) {
         local_comments::interrupted(self);
         self.gaps.interrupted();
+        if let Some(connected) = &worker {
+            self.primary = connected.primary_server().to_owned();
+        }
         self.worker = worker;
         self.feed_interval = None;
         if self.pending && self.worker.is_none() {
@@ -697,12 +728,12 @@ impl ReviewState {
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn draft_revision(&self) -> u64 {
         self.draft_revision
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn report_origin(&self) -> Option<&crate::reports::Binding> {
         self.report_origin.as_ref()
     }
@@ -1006,17 +1037,27 @@ impl ReviewState {
         self.selection.as_ref().and_then(Selection::key)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn report_only(&self) -> bool {
         matches!(self.selection, Some(Selection::Report(_)))
     }
 
+    // Keep hosted navigation and notes local to their originating Review feed.
+    // Local patches and reports already carry their terminal's qualified ID.
+    fn hosted_key<'a>(&self, key: &'a str) -> Cow<'a, str> {
+        if self.primary.is_empty() {
+            Cow::Borrowed(key)
+        } else {
+            Cow::Owned(collie::server_id::qualify(&self.primary, key))
+        }
+    }
+
     fn draft_scope(&self) -> Option<drafts::Scope<'_>> {
         if let Some(key) = self.selection_key() {
-            return Some(drafts::Scope::new(Cow::Borrowed(key), None));
+            return Some(drafts::Scope::new(self.hosted_key(key), None));
         }
         match self.selection.as_ref()? {
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             Selection::Report(id) => Some(drafts::Scope::new(
                 Cow::Owned(drafts::report_scope(id)),
                 None,
@@ -1035,10 +1076,10 @@ impl ReviewState {
             Selection::Worktree(slug) => {
                 let pinned = self.worktree()?.pinned_range.as_ref()?;
                 Some(drafts::Scope::new(
-                    Cow::Owned(format!(
+                    Cow::Owned(collie::server_id::qualify(&self.primary, &format!(
                         "review-worktree:{slug}:{}:{}",
                         pinned.base, pinned.head
-                    )),
+                    ))),
                     None,
                 ))
             }
@@ -1070,7 +1111,7 @@ impl ReviewState {
     }
 
     fn queue_visible(&self) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if self.report_only() {
             return self.show_report_queue;
         }
@@ -1100,6 +1141,47 @@ impl ReviewState {
     fn selected_pull(&self) -> Option<&Pull> {
         let key = self.selection_key()?;
         self.feed.pulls.iter().find(|pull| pull.key == key)
+    }
+
+    fn local_checkout(&self) -> Option<(&str, &DiffScope)> {
+        let Some(Selection::Local { root, scope, .. }) = self.selection.as_ref() else {
+            return None;
+        };
+        let checkout = std::path::Path::new(root)
+            .file_name()
+            .and_then(|part| part.to_str())
+            .unwrap_or(root);
+        Some((checkout, scope))
+    }
+
+    fn source_title(&self) -> Cow<'_, str> {
+        if let Some(title) = self
+            .selected_pull()
+            .map(|pull| pull.title.as_str())
+            .or_else(|| {
+                self.overview
+                    .as_ref()?
+                    .as_ref()
+                    .ok()
+                    .map(|pr| pr.title.as_str())
+            })
+            .or_else(|| self.worktree().map(|review| review.title.as_str()))
+        {
+            return Cow::Borrowed(title);
+        }
+        if let Some((checkout, scope)) = self.local_checkout() {
+            if let Some(title) = scope.comparison_title() {
+                return title.into();
+            }
+            return match scope {
+                DiffScope::Tracked { path, .. }
+                | DiffScope::CommittedFile { path, .. }
+                | DiffScope::Untracked(path)
+                | DiffScope::Conflict { path, .. } => escaped_path(path),
+                _ => escaped_path(checkout),
+            };
+        }
+        Cow::Borrowed(self.selection_key().unwrap_or("Saved review unavailable"))
     }
 
     pub(super) fn has_new_feedback(&self, key: &str) -> bool {
@@ -1147,7 +1229,7 @@ impl ReviewState {
                 .filter(|row| row.health == "current")
                 .map(|row| row.slug.as_str()),
             Selection::Local { .. } => None,
-            #[cfg(target_os = "macos")]
+            #[cfg(collie_webview)]
             Selection::Report(_) => None,
         }
     }
@@ -1211,9 +1293,30 @@ impl ReviewState {
     }
 
     fn align_file(&self, tx: &mut Tx) {
-        if self.file().is_some() {
-            tx.scroll_key_to(diff::patch_header_key(self.file), 0.0);
+        let Some(file) = self.file() else {
+            return;
+        };
+        let room_for_headers = 3.0 * diff::line_height(self) + 7.0;
+        if self.has_continuous_files()
+            && !self.show_file_rail()
+            && self.patch_scroll_height > 0.0
+            && self.patch_scroll_height < room_for_headers
+        {
+            let rows = self.patch_rows(file);
+            let first_code = (0..rows.len()).find_map(|index| {
+                let DisplayRow::Patch(row) = rows.display(index)? else {
+                    return None;
+                };
+                let line = &file.lines[file.patch_line_at(row, self.split())?];
+                (line.old.is_some() || line.new.is_some()).then_some(row)
+            });
+            if let Some(row) = first_code {
+                // The sticky path already names the file above a short keyboard.
+                tx.scroll_key_to(diff_key(self.file, row), 0.0);
+                return;
+            }
         }
+        tx.scroll_key_to(diff::patch_header_key(self.file), 0.0);
     }
 
     fn top_patch_line(&self) -> Option<usize> {
@@ -1291,6 +1394,9 @@ impl ReviewState {
         {
             if self.file != index {
                 self.clear_hunk_focus();
+            }
+            if self.touch_code_selection.take().is_some() {
+                tx.clear_text_selection();
             }
             self.file = index;
             self.file_epoch = self.file_epoch.wrapping_add(1);
@@ -1514,6 +1620,21 @@ impl ReviewState {
 }
 
 impl State {
+    pub(super) fn reset_review_connection(&mut self) {
+        self.release_review_server();
+        self.review = ReviewState {
+            syntax: std::mem::take(&mut self.review.syntax),
+            patch_revision: self.review.patch_revision.wrapping_add(1),
+            selection_revision: self.review.selection_revision.wrapping_add(1),
+            display: self.command.patch_display(),
+            sort: self.command.review_sort(),
+            show_queue: self.command.review_show_queue(),
+            show_agent: self.command.review_show_agent(),
+            show_questions: self.command.review_show_questions(),
+            ..ReviewState::default()
+        };
+    }
+
     pub(super) fn sync_review_feed(&mut self) -> bool {
         let desired = if self.show_notifications || self.epic.open || self.today.open {
             None
@@ -1556,9 +1677,13 @@ impl State {
         {
             return;
         }
-        let Some(bookmark) = self.command.last_review().cloned() else {
+        let Some(mut bookmark) = self.command.last_review().cloned() else {
             return;
         };
+        if collie::server_id::server_of(&bookmark.key) != self.review.primary {
+            return;
+        }
+        bookmark.key = collie::server_id::local(&bookmark.key).to_owned();
         if let Some(pinned) = &bookmark.pinned {
             let Some(entry) = self
                 .review
@@ -1588,6 +1713,10 @@ impl State {
                 self.review.message =
                     Some("The recorded commits changed. Open tuicr for the current range.".into());
             }
+            #[cfg(collie_webview)]
+            if same_range {
+                self.review.report_resume = bookmark.report.map(|report| (report, self.terminal_interaction_revision));
+            }
             return;
         }
         let selection = Selection::Pull(bookmark.key);
@@ -1598,10 +1727,116 @@ impl State {
         }
         self.select_review(selection);
         bookmark.companions.park(&mut self.review);
+        #[cfg(collie_webview)]
+        {
+            self.review.report_scope_resume = bookmark.report_scope
+                .filter(|_| bookmark.native)
+                .map(|scope| (scope, self.terminal_interaction_revision));
+        }
         if bookmark.native {
-            self.request_review();
+            #[cfg(collie_webview)]
+            let deferred = self.review.report_scope_resume.is_some();
+            #[cfg(not(collie_webview))]
+            let deferred = false;
+            if !deferred {
+                self.request_review();
+            }
         }
         self.sync_review_previews();
+        #[cfg(collie_webview)]
+        {
+            self.review.report_resume = bookmark.report.map(|report| (report, self.terminal_interaction_revision));
+        }
+    }
+
+    #[cfg(collie_webview)]
+    pub(super) fn poll_review_report_bookmark(&mut self, tx: &mut Tx) -> bool {
+        if self.review.report_scope_resume.is_some() {
+            return self.poll_review_report_scope();
+        }
+        let Some((_, interaction)) = self.review.report_resume.as_ref() else {
+            return false;
+        };
+        if !self.review.open
+            || self.html.opening_report_or_document()
+            || !self.review_detail_visible()
+            || self.terminal_interaction_revision != *interaction
+        {
+            self.review.report_resume = None;
+            return false;
+        }
+        if self.review.pending
+            || !self.attention_loaded
+            || self.hq_error.is_some()
+            || !self.snapshot.catalog_loaded
+            || self.snapshot.catalog_error.is_some()
+            || !matches!(self.snapshot.connection, Connection::Online(_))
+            || crate::command_ui::workspace_overlay_open(self)
+            || self.review_report_covered()
+        {
+            return false;
+        }
+        let (bookmark, _) = self.review.report_resume.take().expect("Checked pending report");
+        let Some(link) = collie::report_link::ReportLink::parse(&bookmark.address) else {
+            return false;
+        };
+        let Some(binding) = self.agent_report() else {
+            return false;
+        };
+        if binding.target != bookmark.target
+            || collie::server_id::local(&binding.id) != link.id
+            || !self.show_report_in_review(binding.clone(), tx)
+        {
+            return false;
+        }
+        crate::local_html::revisit_report_location(
+            self,
+            &binding,
+            link.page,
+            bookmark.section.as_deref().or(link.section),
+            bookmark.reading.as_ref(),
+        );
+        true
+    }
+
+    #[cfg(collie_webview)]
+    fn poll_review_report_scope(&mut self) -> bool {
+        let Some((_, interaction)) = self.review.report_scope_resume.as_ref() else {
+            return false;
+        };
+        if !self.review.open {
+            self.review.report_scope_resume = None;
+            return false;
+        }
+        let resume = self.terminal_interaction_revision == *interaction
+            && !self.html.opening_report_or_document();
+        if resume && (!self.attention_loaded
+            || self.hq_error.is_some()
+            || !self.snapshot.catalog_loaded
+            || self.snapshot.catalog_error.is_some()
+            || !matches!(self.snapshot.connection, Connection::Online(_)))
+        {
+            return false;
+        }
+        let Some((saved, _)) = self.review.report_scope_resume.take() else {
+            return false;
+        };
+        if resume
+            && let Some(key) = self.review.selection_key()
+            && crate::reports::live_report_target(self, &saved.id) == Some(&saved.target)
+            && crate::command_ui::pulls::task_has_review(self, &saved.target, key)
+        {
+            let binding = crate::reports::Binding { target: saved.target.clone(), id: saved.id.clone() };
+            let return_to = saved.return_to.clone();
+            if let Some(group) = saved.group(&crate::reports::Patch::Pull(key.to_owned()), &self.review.detail) {
+                self.html.set_patch_return(return_to);
+                self.review.report_origin = Some(binding);
+                self.review.report_files = Some(group);
+                self.review.report_selection_request = Some(self.selection_request);
+            }
+        }
+        self.request_review();
+        true
     }
 
     fn enter_review(&mut self, tx: &mut Tx) {
@@ -1625,6 +1860,70 @@ impl State {
         self.sync_review_previews();
     }
 
+    pub(super) fn back_in_review(&mut self, tx: &mut Tx) -> bool {
+        if self.review_detail_visible() && diff::dismiss_touch_code_selection(self, tx) {
+            return true;
+        }
+        if self.close_visible_patch_search(tx) {
+            return true;
+        }
+        if self.compact_layout
+            && self.active_compact_review_pane() == CompactPane::Agent
+            && self.review.selection.is_some()
+        {
+            if questions::dismiss(self, tx) {
+                return true;
+            }
+            self.compact_review_pane = CompactPane::Detail;
+            #[cfg(collie_webview)]
+            if self.html.in_review() {
+                tx.focus_when_shown("compact-review-detail", false);
+                return true;
+            }
+            let focus = if matches!(self.review.detail, Detail::Diff(_)) {
+                self.review.patch_keyboard_target()
+            } else {
+                "compact-review-detail"
+            };
+            tx.focus_when_shown(focus, false);
+            return true;
+        }
+        #[cfg(collie_webview)]
+        if self.review_detail_visible() && crate::local_html::back_to_patch_source(self, tx) {
+            return true;
+        }
+        if self.review.today_origin.is_some() {
+            self.back_to_today(tx);
+            return true;
+        }
+        if self.review.came_from_epic() {
+            self.show_epic(tx);
+            return true;
+        }
+        if self.compact_layout && self.active_compact_review_pane() != CompactPane::Queue {
+            self.compact_review_pane = CompactPane::Queue;
+            queue::focus_filter_control(self, tx, false);
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn patch_search_visible(&self) -> bool {
+        #[cfg(collie_webview)]
+        if self.html.in_review() {
+            return false;
+        }
+        self.review.open && self.review.finder.open && self.review.file().is_some() && self.review_detail_visible()
+    }
+
+    fn close_visible_patch_search(&mut self, tx: &mut Tx) -> bool {
+        if !self.patch_search_visible() {
+            return false;
+        }
+        self.review.close_find(tx, true);
+        true
+    }
+
     pub(super) fn hide_review(&mut self, tx: &mut Tx) {
         self.terminal_drag = None;
         authoring::cancel(self);
@@ -1635,7 +1934,7 @@ impl State {
         self.review.epic_story = None;
         self.review.today_origin = None;
         self.clear_review_report();
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if self.review.report_only() {
             self.review.selection = None;
             self.review.question_agent = None;
@@ -1647,6 +1946,7 @@ impl State {
         self.review.editor.reset();
         self.review.show_agent_picker = false;
         self.review.patch_options_open = false;
+        self.review.touch_code_selection = None;
         self.review.picker = None;
         self.review.tools_open = false;
         self.review.worktree_actions.dismiss();
@@ -1659,6 +1959,7 @@ impl State {
         self.review.file_picker = None;
         self.review.file_picker_request = None;
         self.sync_review_previews();
+        self.release_review_server();
         tx.focus("show-review", false);
     }
 
@@ -1765,7 +2066,69 @@ impl State {
         {
             return;
         }
-        self.reopen_git_patch(&bookmark.patch, target, Some(&bookmark.position), tx);
+        self.reopen_bookmarked_git_patch(bookmark, target, tx);
+    }
+
+    pub(crate) fn restore_git_workspace(&mut self, patch: &GitPatch, tx: &mut Tx) -> bool {
+        let Some(target) = patch.live_target(self).cloned() else {
+            return false;
+        };
+        let bookmark = self.command
+            .git_patch(&target, &patch.root, patch.owner.as_deref())
+            .filter(|saved| &saved.patch == patch)
+            .cloned();
+        if let Some(bookmark) = bookmark {
+            #[cfg(collie_webview)]
+            let report = bookmark.report.as_ref().filter(|report| report.target == target);
+            self.reopen_bookmarked_git_patch(&bookmark, target, tx);
+            #[cfg(collie_webview)]
+            {
+                self.review.report_resume = report
+                    .cloned()
+                    .map(|report| (report, self.terminal_interaction_revision));
+            }
+        } else {
+            self.reopen_git_patch(patch, target, None, tx);
+        }
+        true
+    }
+
+    fn reopen_bookmarked_git_patch(&mut self, bookmark: &GitBookmark, target: Target, tx: &mut Tx) {
+        self.reopen_git_patch(&bookmark.patch, target.clone(), Some(&bookmark.position), tx);
+        #[cfg(collie_webview)]
+        if let Some(saved) = bookmark.report_scope.as_ref() {
+            self.restore_git_report_scope(bookmark, saved, &target, tx);
+        }
+    }
+
+    #[cfg(collie_webview)]
+    fn restore_git_report_scope(
+        &mut self,
+        bookmark: &GitBookmark,
+        saved: &report_scope::Bookmark,
+        target: &Target,
+        tx: &mut Tx,
+    ) {
+        self.clear_review_report();
+        if &saved.target != target || crate::reports::live_report_target(self, &saved.id) != Some(target) {
+            return;
+        }
+        let patch = crate::reports::Patch::Worktree {
+            root: bookmark.patch.root.clone(),
+            scope: bookmark.patch.scope.clone(),
+        };
+        if let Some(group) = saved.clone().group(&patch, &self.review.detail) {
+            self.html.set_patch_return(saved.return_to.clone());
+            self.review.report_origin = Some(crate::reports::Binding {
+                target: target.clone(),
+                id: saved.id.clone(),
+            });
+            self.review.report_files = Some(group);
+            self.review.report_selection_request = Some(self.selection_request);
+            if matches!(self.review.detail, Detail::Diff(_)) {
+                bookmark.position.clone().restore(&mut self.review, tx);
+            }
+        }
     }
 
     fn reopen_git_patch(
@@ -1870,10 +2233,11 @@ impl State {
         &mut self,
         binding: crate::reports::Binding,
         link: crate::reports::PatchLink,
+        fragment: &str,
         tx: &mut Tx,
     ) {
         tx.clear_text_selection();
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         self.html.park_report(&binding);
         let anchor = Anchor::Line {
             file: link.file,
@@ -1911,20 +2275,32 @@ impl State {
                 ));
             }
         }
-        #[cfg(target_os = "macos")]
+        if let Some(group) = &mut self.review.report_files {
+            group.fragment = Some(fragment.to_owned());
+        }
+        #[cfg(collie_webview)]
         {
-            self.review.report_selection_request = self.selection_request;
+            self.review.report_selection_request = Some(self.selection_request);
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn retains_parked_report(&self, report: &crate::reports::Binding) -> bool {
         self.review.open
             && self.review.report_origin.as_ref() == Some(report)
-            && self.review.report_selection_request == self.selection_request
+            && self.review.report_selection_request == Some(self.selection_request)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
+    pub(super) fn rebase_report_selection(&mut self, next: &collie::worker::Snapshot) {
+        self.review.report_selection_request = self.review.report_origin.as_ref()
+            .filter(|binding| {
+                self.retains_parked_report(binding) && self.snapshot.selected == next.selected
+            })
+            .map(|_| next.selection_ack);
+    }
+
+    #[cfg(collie_webview)]
     pub(crate) fn agent_report(&self) -> Option<crate::reports::Binding> {
         let target = self.review_companion()?.target().clone();
         crate::ui::terminal_for(self, &target)?;
@@ -1932,15 +2308,18 @@ impl State {
         Some(crate::reports::Binding { target, id })
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
+    pub(crate) fn displayed_review_agent_matches(&self, target: &Target) -> bool {
+        self.pick_review_companion(&self.displayed_review_companions())
+            .is_some_and(|agent| agent.target() == target)
+    }
+
+    #[cfg(collie_webview)]
     pub(crate) fn owns_review_report(&self, report: &crate::reports::Binding) -> bool {
         if !self.review.open {
             return false;
         }
-        let linked = self
-            .review_companion()
-            .is_some_and(|visit| visit.target() == &report.target);
-        linked
+        self.displayed_review_agent_matches(&report.target)
             || self.review.report_origin.as_ref().is_some_and(|origin| {
                 origin.id == report.id
                     && self.retains_parked_report(origin)
@@ -1950,7 +2329,7 @@ impl State {
             })
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     fn review_report(&self) -> Option<crate::reports::Binding> {
         if !self.review.open {
             return None;
@@ -1968,21 +2347,21 @@ impl State {
         self.agent_report()
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn can_toggle_review_report(&self) -> bool {
         self.html.in_review() || self.review_report().is_some()
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn review_report_covered(&self) -> bool {
         self.review.picker.is_some()
             || self.review.tools_open
             || self.review.file_picker.is_some()
             || self.review.draft_panel.is_some()
-            || self.review.show_agent_picker
+            || agent::picker_visible(self)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn toggle_review_report(&mut self, tx: &mut Tx) -> bool {
         if self.html.in_review() {
             return self.show_review_diff(tx);
@@ -1996,7 +2375,7 @@ impl State {
         true
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn show_report_in_review(
         &mut self,
         report: crate::reports::Binding,
@@ -2008,6 +2387,7 @@ impl State {
             return false;
         }
         self.take_active_menu_trigger();
+        self.compact_review_pane = CompactPane::Detail;
         self.review.draft_report_id = Some(report.id);
         self.review.report_patch_position =
             reading_position::ReportPatchPosition::capture(&self.review);
@@ -2018,7 +2398,7 @@ impl State {
         true
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn open_report_for_comment(
         &mut self,
         report: &crate::reports::Binding,
@@ -2039,7 +2419,7 @@ impl State {
             None => Selection::Report(report.id.clone()),
         });
         self.review.report_origin = Some(report.clone());
-        self.review.report_selection_request = self.selection_request;
+        self.review.report_selection_request = Some(self.selection_request);
         self.review.show_report_queue = false;
         if let Some(owner) = owner {
             self.select_review_conversation(owner);
@@ -2047,7 +2427,7 @@ impl State {
         self.show_report_in_review(report.clone(), tx)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     pub(crate) fn show_review_diff(&mut self, tx: &mut Tx) -> bool {
         let Some(binding) = self.html.review_binding().cloned() else {
             return false;
@@ -2057,6 +2437,7 @@ impl State {
             tx.focus_when_shown("terminal", tx.by_keys());
             return true;
         }
+        self.compact_review_pane = CompactPane::Detail;
         self.html.park_report(&binding);
         if self.html.in_review() {
             self.html.hide();
@@ -2074,13 +2455,16 @@ impl State {
     }
 
     fn clear_review_report(&mut self) {
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         {
             if self.html.in_review() {
                 self.html.hide();
             }
             self.review.report_patch_position = None;
+            self.review.report_resume = None;
+            self.review.report_scope_resume = None;
             self.review.draft_report_id = None;
+            self.html.clear_linked_patch_source();
         }
         self.review.report_origin = None;
         self.review.report_files = None;
@@ -2122,6 +2506,7 @@ impl State {
     }
 
     pub(super) fn focus_diff(&mut self, anchor: Anchor, tx: &mut Tx) {
+        self.compact_review_pane = CompactPane::Detail;
         self.review.focus = Some(anchor);
         self.review.thread_preview = None;
         if matches!(self.review.detail, Detail::Diff(_)) {
@@ -2138,6 +2523,7 @@ impl State {
     }
 
     fn select_review_with_owner(&mut self, selection: Selection, draft_owner: Option<String>) {
+        self.compact_review_pane = CompactPane::Detail;
         if self.review.selection.as_ref() == Some(&selection) {
             if self.review.draft_owner != draft_owner {
                 self.review.draft_panel = None;
@@ -2161,7 +2547,7 @@ impl State {
         if self.review.recent_visits.position(&selection).is_none()
             && let Some(position) = selection
                 .key()
-                .and_then(|key| self.command.review_positions().get(key))
+                .and_then(|key| self.command.review_positions().get(&self.review.hosted_key(key)))
                 .cloned()
         {
             self.review
@@ -2278,9 +2664,13 @@ impl State {
         if self.review.pending {
             return;
         }
-        if let Some(bookmark) = GitBookmark::capture(&self.review) {
+        #[cfg(collie_webview)]
+        if self.review.report_resume.is_some() || self.review.report_scope_resume.is_some() {
+            return;
+        }
+        if let Some(bookmark) = GitBookmark::capture(self) {
             crate::command_ui::CommandView::save_git_patch(self, bookmark);
-        } else if let Some(bookmark) = Bookmark::capture(&self.review)
+        } else if let Some(bookmark) = Bookmark::capture(self)
             && (bookmark.native
                 || self.review.message.is_none()
                 || self
@@ -2288,6 +2678,11 @@ impl State {
                     .last_review()
                     .is_none_or(|previous| !previous.native || previous.key != bookmark.key))
         {
+            #[cfg(collie_webview)]
+            let bookmark = Bookmark {
+                report: crate::local_html::review_bookmark(self),
+                ..bookmark
+            };
             crate::command_ui::CommandView::save_review(self, bookmark);
         }
     }
@@ -2355,7 +2750,9 @@ impl State {
         let Some(Selection::Pull(key)) = self.review.selection.as_ref() else {
             return None;
         };
-        let agent = self.review_companion().filter(|candidate| match candidate {
+        let agent = self.review_companion()
+            .filter(|candidate| collie::server_id::server_of(&candidate.target().session) == self.review.primary)
+            .filter(|candidate| match candidate {
             agent::Companion::Tracked(agent) => self
                 .attention
                 .review_links
@@ -2378,6 +2775,7 @@ impl State {
 
     fn open_review_tuicr(&mut self, tx: &mut Tx) -> bool {
         if matches!(self.review.detail, Detail::Tuicr(_)) && self.review_tuicr_target().is_some() {
+            self.compact_review_pane = CompactPane::Detail;
             self.focus_tuicr(tx);
             return true;
         }
@@ -2393,6 +2791,7 @@ impl State {
 
     fn request_tuicr(&mut self, source: TuicrSource, tx: &mut Tx) {
         if self.start_tuicr(source) {
+            self.compact_review_pane = CompactPane::Detail;
             tx.focus_when_shown(TUICR_INPUT, false);
         }
     }
@@ -2412,6 +2811,7 @@ impl State {
         if !self.review.has_native_patch() {
             return false;
         }
+        self.compact_review_pane = CompactPane::Detail;
         if !self.review.pending && !matches!(self.review.detail, Detail::Diff(_)) {
             self.request_review();
         }
@@ -2419,6 +2819,10 @@ impl State {
     }
 
     fn request_review(&mut self) {
+        #[cfg(collie_webview)]
+        {
+            self.review.report_scope_resume = None;
+        }
         self.review.parked_tuicr = None;
         self.review.parked_tuicr_pin = None;
         let request = self.review.request.wrapping_add(1);
@@ -2623,7 +3027,8 @@ impl State {
             tx.focus("launch-name", false);
             return true;
         }
-        let (target, cwd) = match self.review_companion() {
+        let (target, cwd) = match self.review_companion()
+            .filter(|candidate| collie::server_id::server_of(&candidate.target().session) == self.review.primary) {
             Some(agent::Companion::Tracked(agent)) => {
                 (Some(agent.target.clone()), agent.cwd.clone())
             }
@@ -2637,6 +3042,7 @@ impl State {
         });
         self.launch.cwd = TextEdit::new(cwd);
         self.launch.new_session = true;
+        self.launch.server = crate::servers::primary(self).to_owned();
         self.launch.review = Some(pr);
         self.launch.review_depth = depth;
         self.launch.reuse_review = true;
@@ -2678,7 +3084,7 @@ impl State {
     }
 
     pub(super) fn review_overlay_open(&self, tx: &Tx) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if self.html.in_review() {
             return true;
         }
@@ -2694,7 +3100,7 @@ impl State {
     pub(crate) fn can_focus_review_visit(&self, visit: &PatchVisit, tx: &Tx) -> bool {
         self.review.open
             && self.review.patch_visit() == *visit
-            && !self.review.show_agent_picker
+            && !agent::picker_visible(self)
             && !self.review_overlay_open(tx)
     }
 
@@ -2717,6 +3123,9 @@ impl State {
         follow: bool,
         tx: &mut Tx,
     ) {
+        if collie::server_id::server_of(&receipt.target.session) != self.review.primary {
+            return;
+        }
         let show =
             follow && self.can_show_launched_review(&receipt.key) && !self.review_overlay_open(tx);
         let target = receipt.target.clone();
@@ -2765,7 +3174,7 @@ impl State {
         true
     }
 
-    fn linked_agents(&self) -> Vec<&Agent> {
+    fn linked_agents(&self, sessions: &[collie::backend::Session]) -> Vec<&Agent> {
         let key = self.review.selection_key();
         let checkout = self
             .review
@@ -2781,8 +3190,9 @@ impl State {
             .agents
             .iter()
             .filter(|agent| {
-                agent.archived_at.is_none()
-                    && crate::ui::terminal_for(self, &agent.target).is_some()
+                collie::server_id::server_of(&agent.id) == self.review.preview_owner()
+                    && agent.archived_at.is_none()
+                    && crate::ui::terminal_in(sessions, &agent.target).is_some()
                     && (self.review.question_agent.as_deref() == Some(agent.id.as_str())
                         || (local_target == Some(&agent.target)
                             && local_owner.is_none_or(|owner| agent.id == owner))
@@ -2830,8 +3240,14 @@ impl State {
         }
         // The notification workspace owns focus while it is visible. Keep the
         // same read-only stream there so closing it can restore agent focus.
+        // A different owner is a routing boundary, not queue backpressure.
+        // The new owner's snapshot will drive another sync after activation.
+        let active = (self.review.open && crate::servers::multiple(self))
+            .then(|| crate::servers::active(self));
+        let routed = |target: &Target| active.as_deref()
+            .is_none_or(|server| server_focus::matches(target, server));
         let wanted = if self.review.open && self.review.show_agent && online {
-            self.review_companion().map(agent::Companion::request)
+            self.review_companion().filter(|agent| routed(agent.target())).map(agent::Companion::request)
         } else {
             None
         };
@@ -2857,7 +3273,7 @@ impl State {
             self.review.preview_requests.agent_pending = true;
         }
         let tuicr = match &self.review.detail {
-            Detail::Tuicr(target) if self.review.open && online => Some(target.clone()),
+            Detail::Tuicr(target) if self.review.open && online && routed(target) => Some(target.clone()),
             _ => None,
         };
         if tuicr != self.review.requested_tuicr {
@@ -2921,6 +3337,10 @@ impl State {
     }
 
     pub(super) fn poll_review_previews(&mut self, tx: &mut Tx, refresh: bool) -> bool {
+        if self.follow_review_server() {
+            // Rex has invalidated the prior epoch and will wake us for a fresh one.
+            return true;
+        }
         if !refresh && self.review.preview_requests.retry_at.is_none() {
             return false;
         }
@@ -2995,6 +3415,7 @@ impl State {
             self.review.feed_version = self.review.feed_version.wrapping_add(1);
         }
         self.review.feed = feed;
+        self.review.feed_received = true;
         if let Some(cursor) = cursor {
             cursor.restore(self, tx);
         }
@@ -3018,6 +3439,17 @@ impl State {
     }
 
     pub(super) fn poll_review(&mut self, tx: &mut Tx) -> bool {
+        // Keep the selected compact pane aligned with the focused wide pane before
+        // resizing can unmount that pane's controls.
+        if self.review.open && !self.compact_layout {
+            if tx.focus_within("review-agent") || tx.focus_within("review-agent-questions") {
+                self.compact_review_pane = CompactPane::Agent;
+            } else if tx.focus_within("review-queue") {
+                self.compact_review_pane = CompactPane::Queue;
+            } else if tx.focus_within("review-detail") || tx.focus_within("review-report-pane") {
+                self.compact_review_pane = CompactPane::Detail;
+            }
+        }
         let updates: Vec<_> = self
             .review
             .worker
@@ -3310,7 +3742,7 @@ fn heading(value: &str) -> El {
 
 fn subhead(value: &str) -> El {
     text(value)
-        .font(font(12.0, 650.0))
+        .font(crate::ui::type_scale::emphasis())
         .color(color(theme::MUTED))
         .truncate()
 }
@@ -3328,18 +3760,7 @@ fn vertical_rule() -> El {
 }
 
 fn empty(message: &str) -> El {
-    col()
-        .grow(1.0)
-        .w_full()
-        .min_h(0.0)
-        .center()
-        .padding(18.0)
-        .child(
-            text(message)
-                .font(font(14.0, 500.0))
-                .color(color(theme::MUTED))
-                .wrap(),
-        )
+    crate::ui::controls::Feedback::Empty.panel(message)
 }
 
 fn preview_card(
@@ -3349,11 +3770,13 @@ fn preview_card(
     actions: El,
     content: El,
     compact: bool,
+    touch: bool,
 ) -> El {
+    let height = if touch { 44.0 } else if compact { 30.0 } else { 37.0 };
     let bar = row()
         .w_full()
         .min_w(0.0)
-        .h(if compact { 30.0 } else { 37.0 })
+        .h(height)
         .px(if compact { 7.0 } else { 12.0 })
         .gap(if compact { 5.0 } else { 8.0 })
         .items_center()
@@ -3382,8 +3805,8 @@ fn terminal_content(
 ) -> El {
     match result {
         Some(Ok(frame)) if &frame.target == target => draw(frame),
-        Some(Err(error)) => empty(error),
-        _ => empty("Connecting to terminal…"),
+        Some(Err(error)) => crate::ui::controls::Feedback::Error.panel(error),
+        _ => crate::ui::controls::Feedback::Loading.panel("Connecting to terminal…"),
     }
 }
 
@@ -3417,60 +3840,56 @@ fn working_copy_scopes(
     choices
 }
 
-fn detail(s: &State) -> El {
+#[derive(Default)]
+struct PatchSpace {
+    narrow_keyboard: bool,
+    hide_summary: bool,
+    options_in_tabs: bool,
+}
+
+fn detail(s: &State, touch_layout: bool, touch_controls: bool, space: PatchSpace) -> El {
+    let narrow_keyboard = space.narrow_keyboard;
     let r = &s.review;
     if r.selection.is_none() {
         return empty("Select a pull request or a saved review.");
     }
     let key = r.selection_key();
-    #[cfg(target_os = "macos")]
-    if r.report_only() && s.html.in_review() {
+    let displayed_companions = s.displayed_review_companions();
+    #[cfg(collie_webview)]
+    if (r.report_only() || touch_layout) && s.html.in_review() {
         return workspace::view(
             s,
             None,
             false,
-            r.show_agent && s.review_companion().is_some(),
+            !touch_layout && r.show_agent && s.pick_review_companion(&displayed_companions).is_some(),
+            touch_controls,
+            diff::Header::Standard,
         );
     }
-    let has_companion = !s.review_companions().is_empty();
-    let linked = r.show_agent && has_companion;
+    let has_companion = !displayed_companions.is_empty();
+    let linked = !touch_layout && r.show_agent && has_companion;
     let worktree = r.worktree();
-    let local = match r.selection.as_ref() {
-        Some(Selection::Local { root, scope, .. }) => Some((
-            std::path::Path::new(root)
-                .file_name()
-                .and_then(|part| part.to_str())
-                .unwrap_or(root),
-            scope,
-        )),
-        _ => None,
-    };
+    let local = r.local_checkout();
     let patch_loaded = matches!(r.detail, Detail::Diff(_));
     let report_patch = patch_loaded && r.report_origin.is_some();
     let compact_patch = r.compact_patch && patch_loaded;
     let pull = r.selected_pull();
     let info = r.overview.as_ref().and_then(|result| result.as_ref().ok());
-    let local_title = local.map(|(checkout, scope)| {
-        if let Some(title) = scope.comparison_title() {
-            return title.into();
-        }
-        match scope {
-            DiffScope::Tracked { path, .. }
-            | DiffScope::CommittedFile { path, .. }
-            | DiffScope::Untracked(path)
-            | DiffScope::Conflict { path, .. } => escaped_path(path),
-            _ => escaped_path(checkout),
-        }
-    });
-    let title = pull
-        .map(|pull| pull.title.as_str())
-        .or_else(|| info.map(|pr| pr.title.as_str()))
-        .or_else(|| worktree.map(|review| review.title.as_str()))
-        .or(local_title.as_deref())
-        .or(key)
-        .unwrap_or("Saved review unavailable");
+    let source_title = r.source_title();
+    let title = source_title.as_ref();
     let button_height = if compact_patch { 24.0 } else { 28.0 };
-    let local_actions = local.filter(|_| !report_patch).map(|(_, active)| {
+    let inline_local_actions = |scope: &DiffScope| {
+        !report_patch
+            && (!touch_controls || !patch_loaded || matches!(scope, DiffScope::Conflict { .. }))
+    };
+    let local_actions = local.filter(|(_, scope)| inline_local_actions(scope)).map(|(_, active)| {
+        let size_action = |control: El| {
+            if touch_controls {
+                control.h(44.0).min_w(44.0)
+            } else {
+                control.h(button_height)
+            }
+        };
         let mut actions = row().min_w(0.0).flex_wrap().items_center().gap(4.0);
         if let DiffScope::Conflict {
             path,
@@ -3484,13 +3903,12 @@ fn detail(s: &State) -> El {
                     side,
                     missing_stages: missing_stages.clone(),
                 };
-                let control = chrome_button(
+                let control = size_action(chrome_button(
                     &format!("local-conflict/{}", side.query()),
                     side.label(),
                     side == *current,
                     move |s, tx| s.change_local_scope(scope.clone(), tx),
-                )
-                .h(button_height);
+                ));
                 actions = actions.child(if missing_stages.contains(&side) {
                     control.label(side.absent()).help(side.absent())
                 } else {
@@ -3501,29 +3919,30 @@ fn detail(s: &State) -> El {
         {
             for (key, label, scope) in working_copy_scopes(r, active) {
                 actions = actions.child(
-                    chrome_button(key, label, active == &scope, move |s, tx| {
+                    size_action(chrome_button(key, label, active == &scope, move |s, tx| {
                         s.change_local_scope(scope.clone(), tx)
-                    })
-                    .h(button_height),
+                    })),
                 );
             }
         }
         if !patch_loaded {
             actions = actions.child(
-                chrome_button("local-diff-refresh", "Refresh", false, |s, _| {
+                size_action(chrome_button("local-diff-refresh", "Refresh", false, |s, _| {
                     s.reload_local_diff(s.review.local_context, false);
-                })
-                .h(button_height)
+                }))
                 .disabled(r.pending),
             );
         }
         actions
     });
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     let show_patch_tools = patch_loaded && !s.html.in_review();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(collie_webview))]
     let show_patch_tools = patch_loaded;
+    let compact_report_tools =
+        narrow_keyboard && show_patch_tools && (report_patch || r.hunk_focus.is_some());
     let mut buttons = row()
+        .key("review-detail-actions")
         .min_w(0.0)
         .flex_wrap()
         .items_center()
@@ -3540,6 +3959,29 @@ fn detail(s: &State) -> El {
                 .then(|| detail_tools::trigger(s, button_height))
                 .flatten(),
         );
+    #[cfg(collie_webview)]
+    if (touch_layout || cfg!(target_os = "android"))
+        && !s.html.in_review()
+        && let Some(report) = r
+            .report_origin
+            .as_ref()
+            .filter(|report| s.retains_parked_report(report))
+            .cloned()
+    {
+        buttons = buttons.child(
+            chrome_button("review-return-to-report", "Report", false, move |s, tx| {
+                if s.retains_parked_report(&report) && !s.html.in_review() {
+                    if !crate::local_html::back_to_patch_source(s, tx) {
+                        s.toggle_review_report(tx);
+                    }
+                } else {
+                    tx.live_only();
+                }
+            })
+            .label("Back to report")
+            .h(44.0),
+        );
+    }
     let mut meta = if let Some(pull) = pull {
         let author = if pull.author.is_empty() {
             "Unknown author".into()
@@ -3650,23 +4092,26 @@ fn detail(s: &State) -> El {
         buttons = buttons.children(worktree_actions::button(r, entry));
     }
     buttons = buttons.children(worktree_editor::view(s));
-    let mut patch_tools = show_patch_tools.then(|| patch_toolbar::view(s));
-    if local.is_none() || report_patch {
+    let mut patch_tools = show_patch_tools
+        .then(|| patch_toolbar::view(s, touch_controls, compact_report_tools));
+    if local_actions.is_none() {
         buttons = buttons.children(patch_tools.take());
+    }
+    let heading_file = diff::heading_file(r, title).filter(|_| !compact_report_tools);
+    let mut caption = heading(title).key("review-detail-title");
+    if compact_patch {
+        caption = caption.help(format!("{title} · {meta}")).grow(1.0).min_w(0.0);
+    }
+    if let Some(file) = heading_file {
+        caption = diff::file_heading(r, file, caption);
     }
     let identity = if compact_patch {
         row()
             .grow(1.0)
-            .min_w(144.0)
+            .min_w(if touch_layout { 88.0 } else { 144.0 })
             .gap(8.0)
             .items_center()
-            .child(
-                heading(title)
-                    .key("review-detail-title")
-                    .help(format!("{title} · {meta}"))
-                    .grow(1.0)
-                    .min_w(0.0),
-            )
+            .child(caption)
             .children(key.filter(|key| *key != title).map(|key| {
                 let compact_reference = r.agent_split.viewport().is_some_and(|width| width < 360);
                 let caption = if compact_reference {
@@ -3677,7 +4122,7 @@ fn detail(s: &State) -> El {
                 text(caption)
                     .key("review-detail-pr-reference")
                     .label(key)
-                    .font(font(11.0, 500.0).mono())
+                    .font(crate::ui::type_scale::metadata().mono())
                     .color(color(theme::MUTED))
                     .min_w(0.0)
                     .max_w(138.0)
@@ -3694,17 +4139,18 @@ fn detail(s: &State) -> El {
     } else {
         col()
             .grow(1.0)
-            .min_w(200.0)
+            .min_w(if touch_layout && patch_loaded { 88.0 } else { 200.0 })
             .gap(3.0)
-            .child(heading(title).key("review-detail-title"))
+            .child(caption)
             .child(
                 text(&meta)
-                    .font(font(11.0, 500.0).mono())
+                    .font(crate::ui::type_scale::metadata().mono())
                     .color(color(theme::MUTED))
                     .truncate()
                     .help_when_truncated(&meta),
             )
-    };
+    }
+    .key("review-detail-identity");
     let mut header = col()
         .key("review-detail-heading")
         .w_full()
@@ -3720,7 +4166,7 @@ fn detail(s: &State) -> El {
                 .flex_wrap()
                 .items_center()
                 .gap(8.0)
-                .child(identity)
+                .children((!compact_report_tools).then_some(identity))
                 .child(buttons),
         );
     header = if show_patch_tools && local_actions.is_some() {
@@ -3751,27 +4197,54 @@ fn detail(s: &State) -> El {
         header = header.child(
             text(message)
                 .key("review-message")
-                .font(font(12.0, 500.0))
+                .font(crate::ui::type_scale::control())
                 .color(color(theme::WORKING))
                 .wrap(),
         );
     }
-    let body = workspace::view(s, key, local.is_some(), linked);
-    col()
+    let selection_actions = narrow_keyboard
+        .then(|| diff::touch_selection_actions(s))
+        .flatten();
+    let (header, content) = match selection_actions {
+        Some(actions) => (col().key("review-detail-heading").child(actions), diff::Header::Selection),
+        // While editing on a phone, give this row to Find. At keyboard height
+        // even the file footer would otherwise cover the active match.
+        None if space.options_in_tabs || (touch_layout && s.patch_search_visible()) => (
+            col().key("review-detail-heading").h(0.0),
+            if space.hide_summary { diff::Header::Minimal } else { diff::Header::Standard },
+        ),
+        None if space.hide_summary => (header, diff::Header::Minimal),
+        None if heading_file.is_some() => (header, diff::Header::File),
+        None => (header, diff::Header::Standard),
+    };
+    let body = workspace::view(
+        s,
+        key,
+        local.is_some(),
+        linked,
+        touch_controls,
+        content,
+    );
+    let detail = col()
         .key("review-detail")
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
         .child(header)
         .child(divider())
-        .child(body)
+        .child(body);
+    if compact_report_tools {
+        detail.role("group").label(format!("{title} · {meta}"))
+    } else {
+        detail
+    }
 }
 
 fn set_queue_visible(s: &mut State, visible: bool) {
     let review = &mut s.review;
     review.queue_size.cancel();
     review.picker = None;
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if review.report_only() {
         review.show_report_queue = visible;
         return;
@@ -3881,7 +4354,93 @@ pub(super) fn has_visible_ages(s: &State) -> bool {
                 .any(|pull| pull.updated_at.is_some()))
 }
 
-pub fn view(s: &State) -> El {
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CompactPane {
+    Queue,
+    Detail,
+    Agent,
+}
+
+impl CompactPane {
+    fn resolve(self, selected: bool, has_agent: bool) -> Self {
+        match self {
+            Self::Agent if !has_agent && !selected => Self::Queue,
+            Self::Agent if !has_agent => Self::Detail,
+            Self::Detail if !selected => Self::Queue,
+            pane => pane,
+        }
+    }
+}
+
+impl State {
+    pub(crate) fn active_compact_review_pane(&self) -> CompactPane {
+        let has_agent = self.compact_review_pane == CompactPane::Agent
+            && !self.displayed_review_companions().is_empty();
+        self.compact_review_pane
+            .resolve(self.review.selection.is_some(), has_agent)
+    }
+
+    pub(crate) fn review_detail_visible(&self) -> bool {
+        !self.compact_layout || self.active_compact_review_pane() == CompactPane::Detail
+    }
+}
+
+fn compact_agent_context(s: &State) -> Option<El> {
+    let review = &s.review;
+    review.selection.as_ref()?;
+    #[cfg(collie_webview)]
+    let title = if review.report_only() {
+        Cow::Borrowed(s.html.review_report_title()?)
+    } else {
+        review.source_title()
+    };
+    #[cfg(not(collie_webview))]
+    let title = review.source_title();
+    let reference = review.selection_key().filter(|key| *key != title.as_ref());
+    Some(
+        row()
+            .key("compact-review-context")
+            .grow(1.0)
+            .min_w(0.0)
+            .items_center()
+            .gap(6.0)
+            .px(6.0)
+            .child(
+                text(title.as_ref())
+                    .key("review-detail-title")
+                    .font(font(12.0, 600.0))
+                    .color(color(theme::MUTED))
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate()
+                    .help_when_truncated(title.as_ref()),
+            )
+            .children(reference.map(|key| {
+                let caption = key.rfind('#').map_or(key, |start| &key[start..]);
+                text(caption)
+                    .key("review-detail-pr-reference")
+                    .label(key)
+                    .help(key)
+                    .font(crate::ui::type_scale::metadata().mono())
+                    .color(color(theme::MUTED))
+            })),
+    )
+}
+
+pub(super) fn mobile_sidebar(s: &State, width: f32) -> El {
+    queue::view(s, width, true, false)
+}
+
+pub fn view(
+    s: &State,
+    (width, height): (f32, f32),
+    touch_layout: bool,
+    touch_controls: bool,
+    short_landscape: bool,
+    mobile_navigation: bool,
+    tab_status: Option<El>,
+) -> El {
     let mut layout = row()
         .key("review")
         .grow(1.0)
@@ -3898,10 +4457,120 @@ pub fn view(s: &State) -> El {
                 tx.live_only();
             }
         });
+    if touch_layout {
+        let selected = s.review.selection.is_some();
+        let has_agent = !s.displayed_review_companions().is_empty();
+        let active = s.compact_review_pane.resolve(selected, has_agent);
+        let vertical_tabs =
+            short_landscape && !crate::ui::pane_tabs_replace_header(short_landscape, width);
+        // The keyboard can leave room for only two navigation rows and
+        // the code itself. Keep Options beside the tabs in that case.
+        let two_bars = mobile_navigation && !vertical_tabs;
+        let available = height - if two_bars { 88.0 } else { 44.0 };
+        let searching = s.patch_search_visible();
+        let space = PatchSpace {
+            narrow_keyboard: short_landscape && width < 400.0,
+            hide_summary: short_landscape && (searching || available < 124.0),
+            options_in_tabs: short_landscape && two_bars && available < 80.0
+                && active == CompactPane::Detail && s.review.file().is_some() && !searching,
+        };
+        let detail_caption = match s.review.detail {
+            #[cfg(collie_webview)]
+            _ if s.html.in_review() => "Report",
+            Detail::Diff(_) => "Patch",
+            Detail::Tuicr(_) => "tuicr",
+            Detail::Overview => "Details",
+        };
+        let tab = |id: &'static str, title, pane| {
+            crate::ui::controls::pane_tab(id, title, active == pane, move |s, tx| {
+                s.compact_review_pane = pane;
+                if pane != CompactPane::Agent {
+                    s.review.show_agent_picker = false;
+                } else if !s.review.show_agent {
+                    s.review.show_agent = true;
+                    s.sync_review_previews();
+                }
+                tx.instant();
+            })
+        };
+        let mut keys = if mobile_navigation { Vec::new() } else { vec!["compact-review-queue"] };
+        keys.extend(selected.then_some("compact-review-detail"));
+        keys.extend(has_agent.then_some("compact-review-agent"));
+        let controls = crate::ui::compact_pane_tabs(
+            "compact-review-tabs",
+            "Review panes",
+            keys,
+            vertical_tabs,
+        )
+            .children((!mobile_navigation).then(|| tab("compact-review-queue", "Queue", CompactPane::Queue)))
+            .children(
+                selected.then(|| tab("compact-review-detail", detail_caption, CompactPane::Detail)),
+            )
+            .children(has_agent.then(|| tab("compact-review-agent", "Agent", CompactPane::Agent)))
+            .children(tab_status)
+            .children(
+                (active == CompactPane::Agent && !short_landscape)
+                    .then(|| compact_agent_context(s))
+                    .flatten(),
+            );
+        // In a short phone window, navigation can already occupy an entire
+        // row above the tabs. Leave space for the result and Find's close button.
+        let controls = if !vertical_tabs
+            && short_landscape
+            && (mobile_navigation || height < 160.0)
+            && searching
+        {
+            el().key("compact-review-tabs").h(0.0)
+        } else if space.options_in_tabs {
+            row().w_full().items_center()
+                .child(controls.w(0.0).grow(1.0).min_w(0.0))
+                .child(patch_toolbar::options_button(s.review.patch_options_open, "Options", 44.0))
+        } else {
+            controls
+        };
+        let pane = match active {
+            CompactPane::Queue if mobile_navigation && s.compact_drawer == Some(crate::ui::Drawer::Sessions) => el(),
+            CompactPane::Queue => queue::view(
+                s,
+                if vertical_tabs { width - crate::ui::COMPACT_PANE_NAV_WIDTH } else { width },
+                true,
+                short_landscape,
+            ).w_full(),
+            CompactPane::Detail => {
+                detail(s, true, touch_controls, space)
+            }
+            CompactPane::Agent => col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(
+                    agent::view(s, Some(agent::CompactLayout {
+                        short_landscape,
+                        tight: crate::ui::tight_terminal(short_landscape, height),
+                        phone_height: (mobile_navigation || (cfg!(target_os = "android") && width >= 280.0))
+                            .then_some(height),
+                    }))
+                    .w_full(),
+                )
+                .children(questions::view(s).map(|view| view.w_full())),
+        };
+        return layout
+            .clip_rounded(0.0)
+            .child(if mobile_navigation && !selected && !has_agent {
+                pane.w_full().grow(1.0)
+            } else {
+                crate::ui::compact_pane_layout(controls, pane, vertical_tabs)
+            });
+    }
     if s.review.queue_visible() {
         layout = layout
-            .child(crate::ui::workspace_pane(queue::view(s)))
+            .child(crate::ui::workspace_pane(queue::view(
+                s,
+                sizing::width(s),
+                touch_controls,
+                false,
+            )))
             .child(sizing::handle());
     }
-    layout.child(crate::ui::workspace_pane(detail(s)))
+    layout.child(crate::ui::workspace_pane(detail(s, false, touch_controls, PatchSpace::default())))
 }

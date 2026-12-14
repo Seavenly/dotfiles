@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use collie::worker::{Command, Connection};
+use collie::{server_id::server_of, worker::Command};
 use rune::{El, Key, LiveRegion, PopupItem, PopupMenu, Tx};
 use tokio::sync::oneshot;
 
@@ -23,7 +23,7 @@ struct SpaceRow {
 impl SpaceRow {
     fn current(&self, s: &State) -> bool {
         self.epoch == s.snapshot.connection_epoch
-            && matches!(s.snapshot.connection, Connection::Online(_))
+            && crate::command_ui::tabs::actions::space_online(s, &self.session)
     }
 
     fn neighbors(&self, s: &State) -> (Option<String>, Option<String>) {
@@ -32,7 +32,10 @@ impl SpaceRow {
         let mut ids = catalog
             .spaces
             .iter()
-            .filter(|(space, tabs)| catalog.space_target(s, space, tabs).is_some())
+            .filter(|(space, tabs)| {
+                server_of(&space.session_id) == server_of(&self.session)
+                    && catalog.space_target(s, space, tabs).is_some()
+            })
             .map(|(space, _)| &space.session_id);
         while let Some(id) = ids.next() {
             if id == &self.session {
@@ -180,7 +183,12 @@ pub(in crate::command_ui) fn bind(element: El, s: &State, session: &str) -> El {
                         .enabled(ready && down.is_some()),
                 );
             let row = row.clone();
-            tx.popup_menu(menu, press, move |s: &mut State, item, tx| match item {
+            let anchor = if s.compact_layout {
+                rune::PopupAnchor::from(format!("space/{}", row.session))
+            } else {
+                press.into()
+            };
+            tx.popup_menu(menu, anchor, move |s: &mut State, item, tx| match item {
                 Some("rename-space") if row.current(s) => rename::space(s, &row.session, tx),
                 Some("move-space-up") => row.move_one(s, false, tx),
                 Some("move-space-down") => row.move_one(s, true, tx),

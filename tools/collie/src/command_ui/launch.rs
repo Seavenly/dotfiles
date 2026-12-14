@@ -2,13 +2,15 @@ use collie::{
     hq::{Provider, ReviewDepth},
     worker::Connection,
 };
-use rune::{Color, El, Key, KeyEvent, ScrollSpec, Tx, auto_grow, col, el, row, text, text_input};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, auto_grow, col, el, row, text, text_input};
 
 use super::repositories;
+use crate::ui::controls::target_size;
 use crate::{
     State, theme,
     ui::{
-        chrome_button, color, divider, font, form_field, label, primary_button, with_availability,
+        chrome_button, color, divider, font, form_field, form_overlay, label, primary_button,
+        with_availability,
     },
 };
 
@@ -50,6 +52,9 @@ pub(crate) fn reveal_error(tx: &mut Tx) {
 }
 
 pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.launch.discard_focus.is_some() {
+        return false;
+    }
     let mods = event.mods;
     if s.launch.review.is_none()
         && mods.ctrl
@@ -126,11 +131,121 @@ fn prompt_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     key(s, event, tx)
 }
 
-pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
+// A system swipe can dismiss the whole form after the IME has gone away.
+// Keep the draft in its existing owner until the user explicitly discards it.
+fn dismiss(s: &mut State, tx: &mut Tx) {
+    if crate::system_back::in_progress()
+        && !s.launch.pending
+        && (!s.launch.prompt.text.is_empty() || !s.launch.title.text.is_empty())
+    {
+        let fallback = if s.launch.shell { "launch-cwd" } else { PROMPT };
+        s.launch.discard_focus = Some(tx.focused().unwrap_or(fallback).to_owned());
+        tx.focus_when_shown("launch-keep", true);
+    } else {
+        s.cancel_launch(tx);
+    }
+}
+
+fn keep_draft(s: &mut State, tx: &mut Tx) {
+    if let Some(key) = s.launch.discard_focus.take() {
+        tx.focus_when_shown(&key, false);
+    }
+}
+
+fn discard_dialog(bounds: [f32; 4]) -> El {
+    let title = "Discard draft?";
+    form_overlay("launch-overlay", bounds).padding(6.0).child(
+        crate::ui::controls::dialog("launch-confirm", title, theme::CHROME)
+            .modal_tx(true, keep_draft)
+            .w_full()
+            .max_w(320.0)
+            .padding(8.0)
+            .gap(10.0)
+            .child(
+                text(title)
+                    .font(font(16.0, 650.0))
+                    .color(color(theme::TEXT)),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap(4.0)
+                    .child(
+                        chrome_button("launch-keep", "Keep editing", false, keep_draft)
+                            .grow(1.0)
+                            .px(4.0)
+                            .h(44.0),
+                    )
+                    .child(
+                        crate::ui::danger_button("launch-discard", "Discard", State::cancel_launch)
+                            .px(8.0)
+                            .h(44.0),
+                    ),
+            ),
+    )
+}
+
+fn choose_server(s: &mut State, id: &str, tx: &mut Tx) {
+    if s.launch.pending || s.launch.server == id || s.launch.split.is_some()
+        || s.launch.review.is_some() || s.launch.from_triage {
+        return;
+    }
+    if let Err(err) = crate::servers::activate(s, id) {
+        s.launch.show_error(err.to_string(), tx);
+        return;
+    }
+    // A directory, split or session inherited from another machine is unsafe here.
+    s.launch.server = id.to_owned();
+    s.launch.session = None;
+    s.launch.new_session = true;
+    s.launch.repo = None;
+    s.launch.cwd = rune::TextEdit::new("");
+    s.launch.error = None;
+    crate::servers::sync_readers(s);
+}
+
+fn destination(s: &State, height: f32, width: f32) -> El {
+    let draft = &s.launch;
+    let fixed = draft.split.is_some() || draft.review.is_some() || draft.from_triage;
+    let mut picker = row().items_center().flex_wrap().gap(6.0)
+        .role("group").label("Destination server").child(label("Server"));
+    for server in crate::servers::list(s) {
+        let id = server.id;
+        let selected = draft.server == id;
+        if fixed {
+            if selected { picker = picker.child(label(&server.name)); }
+            continue;
+        }
+        if !server.enabled && !selected { continue; }
+        let key = format!("launch-server/{id}");
+        picker = picker.child(chrome_button(&key, &server.name, selected, move |s,tx| choose_server(s, &id, tx))
+            .h(height).max_w(width).border(1.0, color(theme::BORDER)).checked(selected)
+            .disabled(draft.pending || !server.enabled).press_on_return());
+    }
+    picker
+}
+
+pub(crate) fn view(
+    s: &State,
+    bounds @ [_, _, width, window_height]: [f32; 4],
+    touch: bool,
+) -> Option<El> {
     let draft = &s.launch;
     if !draft.open {
         return None;
     }
+    if draft.discard_focus.is_some() {
+        return Some(discard_dialog(bounds));
+    }
+    let choice_height = target_size(touch, 28.0);
+    let field_height = target_size(touch, 34.0);
+    let short = touch && window_height < 240.0;
+    let narrow = touch && width < 300.0;
+    let inset = if short || narrow { 6.0 } else { 12.0 };
+    let header_height = if short { 32.0 } else { HEADER_HEIGHT };
+    let content_pad = if narrow { 8.0 } else { 14.0 };
+    let field_space = (window_height - header_height - ACTIONS_HEIGHT - 2.0 * inset - 4.0)
+        .max(if touch { 0.0 } else { 80.0 });
     let heading = if draft.split.is_some() {
         if draft.shell {
             "New terminal in split"
@@ -144,16 +259,15 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
     } else {
         "New task"
     };
-    let mut providers =
-        row()
-            .items_center()
-            .gap(7.0)
-            .role("group")
-            .label(if draft.review.is_some() {
-                "Agent provider"
-            } else {
-                "Terminal type"
-            });
+    let mut providers = row()
+        .items_center()
+        .gap(if narrow { 2.0 } else { 7.0 })
+        .role("group")
+        .label(if draft.review.is_some() {
+            "Agent provider"
+        } else {
+            "Terminal type"
+        });
     for (provider, key) in [
         (Provider::Claude, "choose-claude"),
         (Provider::Codex, "choose-codex"),
@@ -166,6 +280,9 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                     set_shell(s, false, tx);
                 }
             })
+            .h(choice_height)
+            .min_w(target_size(touch, 0.0))
+            .px(if narrow { 5.0 } else { 8.0 })
             .role("radio")
             .checked(selected)
             .press_on_return()
@@ -177,7 +294,10 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
             chrome_button("choose-shell", "Shell", draft.shell, |s, tx| {
                 set_shell(s, true, tx)
             })
+            .h(choice_height)
             .role("radio")
+            .min_w(target_size(touch, 0.0))
+            .px(if narrow { 5.0 } else { 8.0 })
             .checked(draft.shell)
             .press_on_return()
             .disabled(draft.pending)
@@ -215,7 +335,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
         choices = choices.child(el().grow(1.0)).child(
             chrome_button(
                 "launch-destination",
-                destination,
+                &format!("↔ {destination}"),
                 draft.new_session,
                 |s, _| {
                     if !s.launch.pending {
@@ -223,10 +343,13 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                     }
                 },
             )
+            .h(choice_height)
             .press_on_return()
+            .label(format!("Space destination, {destination}"))
+            .border(1.0, color(theme::BORDER))
             .checked(draft.new_session)
             .disabled(draft.pending)
-            .max_w(225.0)
+            .max_w((width - 2.0 * (inset + content_pad)).clamp(0.0, 225.0))
             .help("Switch between a tab in the existing space and a new space"),
         );
     } else {
@@ -235,7 +358,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
 
     let cwd = form_field(&draft.cwd)
         .key("launch-cwd")
-        .grow(1.0)
+        .h(field_height)
         .min_w(0.0)
         .label("Working directory on Rex")
         .placeholder(
@@ -257,23 +380,35 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
             })
             .on_input_key(directory_key)
     };
+    let choose = chrome_button(
+        "launch-choose-repo",
+        "Choose repo…",
+        false,
+        repositories::for_launch,
+    )
+    .h(choice_height)
+    .border(1.0, color(theme::BORDER))
+    .press_on_return()
+    .disabled(draft.pending);
     let directory = col()
         .gap(5.0)
         .child(label("Working directory on Rex"))
-        .child(
-            row().gap(8.0).items_center().child(cwd).child(
-                chrome_button(
-                    "launch-choose-repo",
-                    "Choose repo…",
-                    false,
-                    repositories::for_launch,
-                )
-                .press_on_return()
-                .disabled(draft.pending),
-            ),
-        );
+        .child(if narrow {
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(cwd.w_full())
+                .child(choose.w_full())
+        } else {
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(cwd.grow(1.0))
+                .child(choose)
+        });
     let name = form_field(&draft.title)
         .key("launch-name")
+        .h(field_height)
         .w_full()
         .label("Task name")
         .placeholder("Optional", color(theme::MUTED));
@@ -301,16 +436,28 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
             })
             .on_input_key(prompt_key)
     };
+    // Keep the inner text scroller entirely inside the outer form. Otherwise
+    // its caret can move behind the fixed action bar when the keyboard opens.
+    let show_label = !touch || field_space >= 68.0;
+    let editor = auto_grow(prompt, 4, 12);
+    let editor = if touch && field_space < 220.0 {
+        let available = (field_space - if show_label { 24.0 } else { 0.0 }).max(1.0);
+        editor.min_h(available.min(64.0)).max_h(available)
+    } else {
+        editor
+    };
     let prompt = col()
         .key(PROMPT_REGION)
         .gap(5.0)
-        .child(label(if draft.review.is_some() {
-            "Additional instructions"
-        } else {
-            "First message"
+        .children(show_label.then(|| {
+            label(if draft.review.is_some() {
+                "Additional instructions"
+            } else {
+                "First message"
+            })
         }))
         .child(
-            auto_grow(prompt, 4, 12)
+            editor
                 .key(PROMPT_SCROLL)
                 .on_layout_tx(|s: &mut State, _, tx| {
                     if tx.focused() == Some(PROMPT)
@@ -326,9 +473,15 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
         );
     let mut fields = col()
         .w_full()
-        .padding(14.0)
-        .gap(12.0)
-        .child(choices)
+        .padding(content_pad)
+        .gap(12.0);
+    if crate::servers::multiple(s) {
+        fields = fields.child(destination(s, choice_height, (width - 2.0 * (inset + content_pad)).clamp(0.0, 250.0)));
+        if !draft.shell && !s.hq_worker.as_ref().is_some_and(|h| h.has_server(&draft.server)) {
+            fields = fields.child(label("Connect HQ on this server to start agents.").wrap());
+        }
+    }
+    fields = fields.child(choices)
         .child(directory);
     if !draft.shell {
         fields = fields.child(name);
@@ -363,6 +516,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                         s.launch.review_depth = depth;
                     }
                 })
+                .h(choice_height)
                 .role("radio")
                 .checked(selected)
                 .press_on_return()
@@ -390,6 +544,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                                 }
                             },
                         )
+                        .h(choice_height)
                         .role("checkbox")
                         .checked(!draft.reuse_review)
                         .help("Start a fresh agent even when a review session already exists")
@@ -423,6 +578,7 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                             }
                         },
                     )
+                    .h(choice_height)
                     .press_on_return(),
                 ),
             );
@@ -432,8 +588,8 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
     let mut actions = row()
         .w_full()
         .h(ACTIONS_HEIGHT)
-        .px(14.0)
-        .gap(8.0)
+        .px(content_pad)
+        .gap(if narrow { 4.0 } else { 8.0 })
         .items_center()
         .child(el().grow(1.0));
     if draft.pending {
@@ -448,14 +604,15 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
         );
     } else {
         let ready = if draft.shell {
-            matches!(s.snapshot.connection, Connection::Online(_))
+            matches!(s.snapshot.connection, Connection::Online(_)) && draft.server == crate::servers::active(s)
         } else {
-            s.hq_worker.is_some()
+            s.hq_worker.as_ref().is_some_and(|h| h.has_server(&draft.server))
         };
         actions = actions
             .child(
                 chrome_button("launch-cancel", "Cancel", false, State::cancel_launch)
-                    .press_on_return(),
+                    .press_on_return()
+                    .h(choice_height),
             )
             .child(with_availability(
                 primary_button(
@@ -468,13 +625,16 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
                         "Start"
                     },
                     State::submit_launch,
-                ),
+                )
+                .min_w(if touch { 64.0 } else { 0.0 })
+                .px(if narrow { 6.0 } else { 10.0 })
+                .h(target_size(touch, 30.0)),
                 ready,
             ));
     }
 
     let title = row()
-        .h(HEADER_HEIGHT)
+        .h(header_height)
         .px(14.0)
         .gap(9.0)
         .items_center()
@@ -499,41 +659,40 @@ pub(crate) fn view(s: &State, window_height: f32) -> Option<El> {
         |review| format!("{heading} for {review}"),
     );
     Some(
-        el().key("launch-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.54))
-            .padding(12.0)
-            .center()
-            .child(
-                col()
-                    .key("launch-dialog")
-                    .w_full()
-                    .max_w(610.0)
-                    .max_h((window_height - 24.0).max(0.0))
-                    .min_w(0.0)
-                    .min_h(0.0)
-                    .role("dialog")
-                    .label(dialog_label)
-                    .modal_tx(true, State::cancel_launch)
-                    .radius(10.0)
-                    .border(1.0, color(crate::theme::BORDER))
-                    .fill(color(crate::theme::CHROME))
-                    .child(title)
-                    .child(divider())
-                    .child(
-                        fields
-                            .key(FIELDS)
-                            .min_h(0.0)
-                            .shrink()
-                            .max_h(
-                                (window_height - HEADER_HEIGHT - ACTIONS_HEIGHT - 28.0).max(80.0),
-                            )
-                            .scroll(ScrollSpec {
-                                stick_bottom: false,
-                            }),
-                    )
-                    .child(divider())
-                    .child(actions),
-            ),
+        form_overlay("launch-overlay", bounds).padding(inset).child(
+            crate::ui::controls::dialog("launch-dialog", dialog_label, crate::theme::CHROME)
+                .w_full()
+                .max_w(610.0)
+                .max_h((window_height - 2.0 * inset).max(0.0))
+                .modal_tx(true, dismiss)
+                .child(title)
+                .child(divider())
+                .child(
+                    fields
+                        .key(FIELDS)
+                        .min_h(0.0)
+                        .shrink()
+                        .max_h(field_space)
+                        .scroll(ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .on_layout_tx(move |_: &mut State, _, tx| {
+                            if touch {
+                                let focus = match tx.focused() {
+                                    Some("launch-name") => Some("launch-name"),
+                                    Some("launch-cwd") => Some("launch-cwd"),
+                                    Some(PROMPT) => Some(PROMPT_REGION),
+                                    _ => None,
+                                };
+                                if let Some(focus) = focus {
+                                    tx.scroll_center_unless_visible_in_instant(FIELDS, focus);
+                                }
+                            }
+                            tx.live_only();
+                        }),
+                )
+                .child(divider())
+                .child(actions),
+        ),
     )
 }

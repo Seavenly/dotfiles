@@ -3,7 +3,7 @@ use rune::{El, Tx, col, row};
 
 use super::super::{
     Anchor, LIST, Note, Page, Panel, batch, close, copy_review_notes, count, current_anchor,
-    current_source, draft_action, find_draft, library, move_draft, remove_saved_drafts,
+    current_source, draft_action, find_draft, library, move_draft, remove_saved_drafts, touch_action,
 };
 use super::{
     SearchKey, active_note, after_delete, copy_note, delete_listed, listed_notes, listing,
@@ -182,6 +182,7 @@ fn actions_group(
     title: &str,
     context: Option<String>,
     actions: impl IntoIterator<Item = El>,
+    touch: bool,
 ) -> El {
     col()
         .w_full()
@@ -196,13 +197,18 @@ fn actions_group(
                 .truncate()
                 .help_when_truncated(context)
         }))
-        .children(actions)
+        .children(
+            actions
+                .into_iter()
+                .map(|action| touch_action(action, touch)),
+        )
 }
 
 pub(in crate::review_ui::drafts) fn actions_page(
     s: &State,
     panel: &Panel,
     page: &ActionPage,
+    touch: bool,
 ) -> (&'static str, El, El) {
     let content = col().w_full().gap(12.0).padding(14.0);
     let footer = row().items_center().gap(6.0);
@@ -240,11 +246,15 @@ pub(in crate::review_ui::drafts) fn actions_page(
                     note.map(|note| label(note.heading()).font(font(12.0, 550.0).mono()).wrap()),
                 ),
             footer
-                .child(draft_action(KEEP, "Keep", close).shortcut_hint("Escape"))
-                .child(
+                .child(touch_action(
+                    draft_action(KEEP, "Keep", close).shortcut_hint("Escape"),
+                    touch,
+                ))
+                .child(touch_action(
                     danger_button("review-draft-delete-all-confirm", &confirm, delete_all)
                         .disabled(!available),
-                ),
+                    touch,
+                )),
         );
     }
     let library_view = panel.library;
@@ -306,6 +316,7 @@ pub(in crate::review_ui::drafts) fn actions_page(
                     "Selected draft",
                     Some(note.heading()),
                     menu_actions(s, panel, note, index),
+                    touch,
                 )
             }))
             .child(actions_group(
@@ -316,6 +327,7 @@ pub(in crate::review_ui::drafts) fn actions_page(
                 },
                 None,
                 scope,
+                touch,
             ))
     } else {
         content.child(
@@ -326,7 +338,10 @@ pub(in crate::review_ui::drafts) fn actions_page(
     (
         "Draft actions",
         content,
-        footer.child(draft_action(BACK, "Back to drafts", close).shortcut_hint("Escape")),
+        footer.child(touch_action(
+            draft_action(BACK, "Back to drafts", close).shortcut_hint("Escape"),
+            touch,
+        )),
     )
 }
 fn confirm_delete_all(s: &mut State, tx: &mut Tx) {

@@ -1,11 +1,11 @@
-use rune::{Color, El, ScrollSpec, col, el, row, text};
+use rune::{El, ScrollSpec, col, el, row, text};
 
 use crate::{
     State, command_ui, theme,
-    ui::{chrome_button, color, danger_button, divider, font, label, with_availability},
+    ui::{chrome_button, color, danger_button, divider, font, form_overlay, label, with_availability},
 };
 
-pub(super) fn dialog(s: &State, height: f32) -> Option<El> {
+pub(super) fn dialog(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<El> {
     let confirm = s.confirm_close.as_ref()?;
     let target = confirm.target.clone();
     let tracked = s.active_terminal_agent(&target);
@@ -28,7 +28,7 @@ pub(super) fn dialog(s: &State, height: f32) -> Option<El> {
         ),
         (true, None) => {
             let pane = command_ui::split::selected_in_group(s, &target);
-            let undoable = s.native_close_available();
+            let undoable = s.native_close_for(&target);
             let noun = if pane { "pane" } else { "terminal" };
             let title = if undoable {
                 format!("Close this {noun}?")
@@ -43,7 +43,10 @@ pub(super) fn dialog(s: &State, height: f32) -> Option<El> {
         }
     };
     let assessable = current && tracked.is_none_or(|agent| !agent.background_viewer);
+    let secondary_height = if touch { 44.0 } else { 28.0 };
+    let primary_height = if touch { 44.0 } else { 30.0 };
     let mut body = col()
+        .key("terminal-close-body")
         .w_full()
         .min_h(0.0)
         .shrink()
@@ -54,20 +57,22 @@ pub(super) fn dialog(s: &State, height: f32) -> Option<El> {
         })
         .child(
             text(&title)
+                .key("terminal-close-title")
                 .font(font(16.0, 650.0))
                 .color(color(theme::TEXT))
                 .wrap(),
         )
-        .children(explanation.map(|message| label(message).wrap()))
+        .children(explanation.map(|message| label(message).key("terminal-close-summary").wrap()))
         .children(
             (current && confirm.assess)
                 .then(|| command_ui::worktrees::close_checkout(s, &target))
-                .flatten(),
+                .flatten()
+                .map(|checkout| checkout.key("terminal-close-checkout")),
         );
     if assessable && s.hq_worker.is_some() {
         let expected = target.clone();
         body = body.child(
-            row().child(
+            row().key("terminal-close-cleanup-link").child(
                 chrome_button(
                     "open-task-cleanup",
                     "Close task and clean up…",
@@ -78,15 +83,15 @@ pub(super) fn dialog(s: &State, height: f32) -> Option<El> {
                         }
                     },
                 )
+                .h(secondary_height)
                 .press_on_return()
                 .label("Close task and clean up"),
             ),
         );
     }
-    let mut actions = row().w_full().padding(12.0).gap(6.0).items_center();
-    if assessable && s.hq_expected() && !confirm.assess {
+    let check_checkout = (assessable && s.hq_expected() && !confirm.assess).then(|| {
         let expected = target.clone();
-        actions = actions.child(with_availability(
+        with_availability(
             chrome_button("inspect-close", "Check checkout", false, move |s, tx| {
                 if s.close_confirmation_is_current(&expected)
                     && let Some(confirm) = &mut s.confirm_close
@@ -95,11 +100,26 @@ pub(super) fn dialog(s: &State, height: f32) -> Option<El> {
                     tx.focus_when_shown("cancel-close", tx.by_keys());
                 }
             })
+            .h(secondary_height)
             .press_on_return(),
             s.hq_worker.is_some(),
-        ));
-    }
-    let actions = actions
+        )
+    });
+    let footer_check = if touch {
+        body = body.children(check_checkout.map(|button| {
+            row().key("terminal-close-checkout-link").child(button)
+        }));
+        None
+    } else {
+        check_checkout
+    };
+    let actions = row()
+        .w_full()
+        .px(12.0)
+        .py(if touch && height < 235.0 { 6.0 } else { 12.0 })
+        .gap(6.0)
+        .items_center()
+        .children(footer_check)
         .child(el().grow(1.0))
         .child(
             chrome_button(
@@ -108,32 +128,22 @@ pub(super) fn dialog(s: &State, height: f32) -> Option<El> {
                 false,
                 State::cancel_terminal_close,
             )
+            .h(secondary_height)
             .press_on_return(),
         )
         .children(action.map(|title| {
             danger_button("confirm-close", title, move |s, _| {
                 s.confirm_terminal_close(&target);
             })
+            .h(primary_height)
         }));
     Some(
-        el().key("terminal-close-overlay")
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .fill(Color::BLACK.alpha(0.52))
-            .padding(12.0)
-            .center()
+        form_overlay("terminal-close-overlay", bounds)
             .child(
-                col()
-                    .key("terminal-close-dialog")
-                    .role("dialog")
-                    .label(title)
+                super::controls::dialog("terminal-close-dialog", title, theme::PANEL)
                     .modal_tx(true, State::cancel_terminal_close)
-                    .w_full()
-                    .max_w(495.0)
+                    .w((width - 24.0).clamp(0.0, 495.0))
                     .max_h((height - 24.0).clamp(0.0, 408.0))
-                    .min_h(0.0)
-                    .radius(9.0)
-                    .border(1.0, color(theme::BORDER))
-                    .fill(color(theme::PANEL))
                     .child(body)
                     .child(divider())
                     .child(actions),

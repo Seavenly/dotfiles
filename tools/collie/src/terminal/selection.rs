@@ -4,19 +4,217 @@ use collie::{
     terminal_screen::{SelectionEvent, SelectionPointer, WheelBehavior},
     worker::{ClipboardText, ReservedCommand, SelectionAction, TerminalInput},
 };
-use rune::{Drag, Phase, Tx};
+use rune::{Drag, El, Key, KeyEvent, Phase, Tx, row};
 use serde_json::json;
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use super::{
-    CellSize, ReviewTerminal, TerminalVisit, input_target,
-    routes::{ReviewVisit, RoutedTerminal},
+    CellSize, ReviewTerminal, Surface, TerminalVisit, input_target,
+    routes::{ReviewVisit, RoutedTerminal, visible_target},
 };
-use crate::{State, command_ui::leader};
+use crate::{State, command_ui::{leader, navigation, terminal_tools}};
 
 pub(crate) struct CopyRequest {
     visit: RoutedTerminal,
     reply: oneshot::Receiver<ClipboardText>,
+    touch: bool,
+}
+
+pub(crate) struct TouchSelection(RoutedTerminal);
+
+impl TouchSelection {
+    fn current(&self, s: &State) -> bool {
+        let terminal = &self.0;
+        let surface = terminal.preview().map_or(Surface::Command, Surface::Review);
+        (s.compact_layout || cfg!(target_os = "android"))
+            && visible_target(s, surface) == Some(terminal.target())
+            && terminal.current(s)
+    }
+}
+
+// Keep both touch actions scoped to the terminal that opened the menu.
+// Screen copy is a drag-free alternative, including for screen readers.
+pub(crate) fn touch_actions(s: &State) -> Option<[El; 2]> {
+    if !s.compact_layout && !cfg!(target_os = "android") {
+        return None;
+    }
+    let visit = RoutedTerminal::Main(TerminalVisit::capture(s, input_target(s)?));
+    let screen = visit.clone();
+    Some([
+        crate::ui::menu_item("terminal-select-text", "Select text", false, move |s, tx| {
+            terminal_tools::reset(s);
+            begin_touch(s, visit.clone(), tx);
+        }).h(44.0),
+        crate::ui::menu_item("terminal-copy-screen", "Copy terminal screen", false, move |s, tx| {
+            terminal_tools::reset(s);
+            copy_screen(s, &screen, tx);
+        }).h(44.0).help("Copy the current terminal grid without scrollback"),
+    ])
+}
+
+// Confirmation badges can shorten to “Copied”. Keep errors explicit.
+fn copy_problem(s: &mut State, message: &str, tx: &mut Tx) {
+    tx.announce(message, rune::LiveRegion::Polite);
+    navigation::set_feedback(s, message.to_owned(), tx);
+}
+
+pub(super) fn copy_screen(s: &mut State, screen: &RoutedTerminal, tx: &mut Tx) {
+    let Some(frame) = screen.frame(s) else { return };
+    let text = frame.logical_contents();
+    let text = text.trim_end_matches('\n');
+    if text.is_empty() {
+        copy_problem(s, "The terminal screen is empty", tx);
+    } else {
+        tx.copy(text.to_owned());
+        navigation::set_confirmation(s, "Copied", "Terminal screen copied", tx);
+    }
+    tx.focus_when_shown(screen.focus(), tx.by_keys());
+}
+
+pub(super) fn begin_touch(s: &mut State, terminal: RoutedTerminal, tx: &mut Tx) {
+    let touch = TouchSelection(terminal);
+    if !touch.current(s) || touch.0.frame(s).is_none() {
+        return;
+    }
+    cancel_touch(s, tx, false);
+    leader::cancel(s);
+    s.terminal_font_pinch = None;
+    s.touch_scroll.reset();
+    tx.announce("Drag to select terminal text", rune::LiveRegion::Polite);
+    s.send(
+        touch
+            .0
+            .selection(SelectionAction::Pointer(SelectionEvent::Cancel)),
+    );
+    tx.focus(touch.0.focus(), false);
+    s.terminal_touch_selection = Some(touch);
+}
+
+pub(super) fn touch_active(s: &State, terminal: &RoutedTerminal) -> bool {
+    s.terminal_touch_selection
+        .as_ref()
+        .is_some_and(|touch| &touch.0 == terminal && touch.current(s))
+}
+
+pub(super) fn touch_drag(
+    s: &mut State,
+    terminal: &RoutedTerminal,
+    event: &Drag,
+    tx: &mut Tx,
+    cells: CellSize,
+    first_row: usize,
+) -> bool {
+    if !touch_active(s, terminal) {
+        return false;
+    }
+    let repaint = !s.notice.is_empty();
+    if s.send(terminal.selection(SelectionAction::Pointer(pointer(
+        event, tx, cells, first_row,
+    )))) && !repaint
+    {
+        tx.live_only();
+    }
+    true
+}
+
+fn cancel_touch(s: &mut State, tx: &mut Tx, restore_focus: bool) -> bool {
+    let Some(TouchSelection(terminal)) = s.terminal_touch_selection.take() else {
+        return false;
+    };
+    if terminal.current(s) {
+        s.send(terminal.selection(SelectionAction::Pointer(SelectionEvent::Cancel)));
+        if restore_focus {
+            tx.focus_when_shown(terminal.focus(), false);
+        }
+    }
+    true
+}
+
+pub(crate) fn cancel_hidden_touch(s: &mut State, tx: &mut Tx) -> bool {
+    s.terminal_touch_selection
+        .as_ref()
+        .is_some_and(|touch| !touch.current(s))
+        && cancel_touch(s, tx, false)
+}
+
+pub(crate) fn touch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if !s
+        .terminal_touch_selection
+        .as_ref()
+        .is_some_and(|touch| touch.current(s))
+    {
+        return false;
+    }
+    if event.key == Key::Escape {
+        return cancel_touch(s, tx, true);
+    }
+    if super::clipboard_command(event, 'c') {
+        copy_touch(s, tx);
+        return true;
+    }
+    false
+}
+
+fn copy_touch(s: &mut State, tx: &mut Tx) {
+    let Some(touch) = s
+        .terminal_touch_selection
+        .as_ref()
+        .filter(|touch| touch.current(s))
+    else {
+        return;
+    };
+    let terminal = touch.0.clone();
+    if copy(s, terminal) {
+        cancel_touch(s, tx, true);
+    }
+}
+
+pub(crate) fn touch_bar(s: &State, preview: Option<ReviewTerminal>) -> Option<El> {
+    let touch = s.terminal_touch_selection.as_ref()?;
+    if touch.0.preview() != preview || !touch.current(s) {
+        return None;
+    }
+    let rows = touch.0.frame(s)?.rows.iter().filter(|row| row.selected.is_some()).count();
+    let hint = match rows {
+        0 => "Drag to select text".to_owned(),
+        1 => "Text selected".to_owned(),
+        n => format!("{n} rows selected"),
+    };
+    use crate::{theme, ui};
+    Some(
+        row()
+            .key("terminal-touch-selection")
+            .w_full()
+            .h(if preview == Some(ReviewTerminal::Tuicr) {
+                44.0
+            } else {
+                50.0
+            })
+            .px(6.0)
+            .gap(4.0)
+            .items_center()
+            .fill(ui::color(theme::CHROME))
+            .child(
+                ui::label(&hint)
+                    .key("terminal-selection-status")
+                    .role("status")
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
+            )
+            .child(
+                ui::chrome_button("terminal-touch-cancel", "Cancel", false, |s, tx| {
+                    cancel_touch(s, tx, true);
+                })
+                .h(44.0),
+            )
+            .child(
+                ui::primary_button("terminal-touch-copy", "Copy", copy_touch)
+                    .label("Copy terminal selection")
+                    .disabled(rows == 0)
+                    .h(44.0),
+            ),
+    )
 }
 
 pub(crate) struct DragVisit {
@@ -138,7 +336,7 @@ fn drag(s: &mut State, terminal: RoutedTerminal, event: &Drag, tx: &mut Tx, cell
                 release,
             })
         } else {
-            s.send(terminal.selection(SelectionAction::Pointer(pointer(event, tx, cells))));
+            s.send(terminal.selection(SelectionAction::Pointer(pointer(event, tx, cells, 0))));
             None
         };
         s.terminal_drag = Some(DragVisit {
@@ -194,7 +392,7 @@ fn drag(s: &mut State, terminal: RoutedTerminal, event: &Drag, tx: &mut Tx, cell
             mouse.ctrl = mods.ctrl;
         }
     } else {
-        s.send(terminal.selection(SelectionAction::Pointer(pointer(event, tx, cells))));
+        s.send(terminal.selection(SelectionAction::Pointer(pointer(event, tx, cells, 0))));
     }
     // Local pages, such as a review's report, open inside Collie; any other link goes to
     // the browser. The context menu still offers Open in Collie for those.
@@ -243,15 +441,15 @@ fn mouse_input(action: &str, (x, y): (u16, u16), ctrl: bool) -> TerminalInput {
     .into()
 }
 
-fn pointer(event: &Drag, tx: &Tx, cells: CellSize) -> SelectionEvent {
+fn pointer(event: &Drag, tx: &Tx, cells: CellSize, first_row: usize) -> SelectionEvent {
     let pointer = || SelectionPointer {
         x: event.x,
-        y: event.y,
+        y: event.y + first_row as f32 * cells.height,
         cell_width: cells.width,
         cell_height: cells.height,
         at: Instant::now(),
-        rectangle: tx.mods().alt,
-        clicks: event.clicks,
+        rectangle: !event.touch() && tx.mods().alt,
+        clicks: if event.touch() { 1 } else { event.clicks },
     };
     match event.phase {
         Phase::Down => SelectionEvent::Press(pointer()),
@@ -261,14 +459,17 @@ fn pointer(event: &Drag, tx: &Tx, cells: CellSize) -> SelectionEvent {
     }
 }
 
-fn copy(s: &mut State, visit: RoutedTerminal) {
+fn copy(s: &mut State, visit: RoutedTerminal) -> bool {
     let (reply, response) = oneshot::channel();
     if s.send(visit.selection(SelectionAction::Copy(reply))) {
         s.terminal_copy = Some(CopyRequest {
+            touch: touch_active(s, &visit),
             visit,
             reply: response,
         });
+        return true;
     }
+    false
 }
 
 pub(super) fn copy_command(s: &mut State, visit: TerminalVisit) {
@@ -291,8 +492,18 @@ pub(crate) fn poll_copy(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     }
     match copy.reply.try_recv() {
-        Ok(Ok(Some(text))) => tx.copy(text),
-        Ok(Ok(None)) | Err(TryRecvError::Closed) => return false,
+        Ok(Ok(Some(text))) => {
+            tx.copy(text);
+            if copy.touch {
+                navigation::set_confirmation(s, "Copied", "Terminal selection copied", tx);
+            }
+        }
+        Ok(Ok(None)) | Err(TryRecvError::Closed) => {
+            if !copy.touch {
+                return false;
+            }
+            copy_problem(s, "Could not copy the terminal selection", tx);
+        }
         Ok(Err(error)) => s.notice = format!("Couldn't copy terminal selection: {error}"),
         Err(TryRecvError::Empty) => {
             s.terminal_copy = Some(copy);

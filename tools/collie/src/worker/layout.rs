@@ -1,5 +1,6 @@
 use super::Wake;
 use crate::backend::{Backend, PanePlacement, SplitBoundary, Target};
+use crate::protocol::Endpoint;
 use anyhow::Result;
 use tokio::{
     sync::{mpsc, oneshot},
@@ -99,6 +100,7 @@ pub(super) enum Job {
         reply: oneshot::Sender<Result<(), String>>,
     },
     TransferTab {
+        server: String,
         source: Target,
         window: String,
         destination: String,
@@ -123,8 +125,8 @@ impl Job {
         }
     }
 
-    async fn apply(self, socket: &str, refresh_catalog: &(impl Fn() + Sync)) -> bool {
-        let mut client = match Backend::connect(socket).await {
+    async fn apply(self, endpoint: &Endpoint, refresh_catalog: &(impl Fn() + Sync)) -> bool {
+        let mut client = match Backend::connect_endpoint(endpoint).await {
             Ok(client) => client,
             Err(error) => {
                 refresh_catalog();
@@ -146,12 +148,16 @@ impl Job {
                 finish(reply, result, refresh_catalog)
             }
             Self::TransferTab {
+                server,
                 source,
                 window,
                 destination,
                 reply,
             } => {
-                let result = client.transfer_window(&source, &window, destination).await;
+                let result = client
+                    .transfer_window(&source, &window, destination)
+                    .await
+                    .map(|target| super::routing::qualify_target(&server, target));
                 finish(reply, result, refresh_catalog)
             }
         }
@@ -177,18 +183,18 @@ pub(super) struct Worker {
 
 impl Worker {
     pub fn start(
-        socket: &str,
+        endpoint: &Endpoint,
         refresh_catalog: impl Fn() + Send + Sync + 'static,
         wake: Wake,
     ) -> Self {
-        let socket = socket.to_owned();
+        let endpoint = endpoint.clone();
         let (requests, mut jobs) = mpsc::channel::<Job>(4);
         let on_result = wake.clone();
         // Apply layout changes in order without holding the PTY input
         // connection. Dropping this worker ends both the active and queued jobs.
         let task = tokio::spawn(async move {
             while let Some(job) = jobs.recv().await {
-                if !job.is_closed() && job.apply(&socket, &refresh_catalog).await {
+                if !job.is_closed() && job.apply(&endpoint, &refresh_catalog).await {
                     on_result();
                 }
             }

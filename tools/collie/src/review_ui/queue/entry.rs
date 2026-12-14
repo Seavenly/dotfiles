@@ -243,31 +243,33 @@ impl Entry {
                 if compact {
                     break;
                 }
-                status = status.child(text("·").font(font(11.0, 500.0)).color(color(theme::QUIET)));
+                status = status.child(text("·").font(crate::ui::type_scale::metadata()).color(color(theme::QUIET)));
             }
             status = status.child(
                 text(caption)
                     .key(format!("review-status/{}/{index}", self.key))
-                    .font(font(11.0, 500.0))
+                    .font(crate::ui::type_scale::metadata())
                     .color(color(tone))
                     .min_w(0.0)
                     .truncate(),
             );
         }
-        row()
-            .focusable(true)
-            .focus_ring(1.0, 0.0, color(theme::LINK))
+        crate::ui::controls::list_item(row(), chosen, theme::PANEL)
             .role("button")
             .label(&description)
             .help(description)
             .on_press_tx(crate::journal::press(
                 "review-queue-pr",
-                move |s: &mut State, _| {
+                move |s: &mut State, tx| {
                     s.review.query_open = false;
                     s.select_review(click_selection.clone());
+                    if crate::ui::Drawer::dismiss_sidebar(s) {
+                        tx.focus_when_shown("compact-review-detail", tx.by_keys());
+                    }
                 },
             ))
             .on_double_press_tx(move |s: &mut State, tx| {
+                crate::ui::Drawer::dismiss_sidebar(s);
                 s.select_review(double_click_selection.clone());
                 s.activate_review_row(tx);
             })
@@ -314,6 +316,7 @@ impl Entry {
                         return true;
                     }
                     s.select_review(selection.clone());
+                    crate::ui::Drawer::dismiss_sidebar(s);
                     return action(s, tx);
                 }
                 move_focus(s, event, tx, false)
@@ -323,13 +326,6 @@ impl Entry {
             .h(if gate.is_some() { 66.0 } else { 48.0 })
             .items_center()
             .gap(8.0)
-            .radius(4.0)
-            .fill(color(if chosen { theme::CHROME } else { theme::PANEL }))
-            .hover(color(if chosen {
-                theme::SELECTED
-            } else {
-                theme::CHROME
-            }))
             .child(el().w(2.0).h(32.0).radius(1.0).fill(color(if chosen {
                 theme::ACCENT
             } else {
@@ -412,7 +408,7 @@ impl Entry {
     fn reference(&self, max_width: f32, tone: theme::Role) -> El {
         let styled = |value: &str| {
             text(value)
-                .font(font(11.0, 500.0).mono())
+                .font(crate::ui::type_scale::metadata().mono())
                 .color(color(tone))
         };
         if let Some(full) = self.selection.key()
@@ -459,7 +455,7 @@ impl Entry {
             .attention
             .review_links
             .iter()
-            .filter(|link| link.key == key)
+            .filter(|link| link.key == key && collie::server_id::server_of(&link.agent) == s.review.primary)
             .filter_map(|link| {
                 s.attention
                     .agents
@@ -472,7 +468,7 @@ impl Entry {
                     .map(|agent| agent.provider)
             })
             .chain(s.attention.review_launches.iter().filter_map(|launch| {
-                (launch.key == key && terminal_for(s, &launch.target).is_some())
+                (launch.key == key && collie::server_id::server_of(&launch.target.session) == s.review.primary && terminal_for(s, &launch.target).is_some())
                     .then_some(launch.provider)
             }));
         let first = agents.next()?;

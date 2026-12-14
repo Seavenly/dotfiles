@@ -53,12 +53,12 @@ impl Item {
         }
     }
 
-    pub(super) fn row(&self, key: &str, title: &str) -> El {
+    pub(super) fn row(&self, key: &str, title: &str, row_height: f32) -> El {
         let action = self.action.clone();
         let mut button = menu_control(key, title, self.selected, move |s, tx| action(s, tx))
             .w_full()
             .min_w(0.0)
-            .h(24.0)
+            .h(row_height)
             .px(7.0)
             .gap(6.0)
             .disabled(self.disabled);
@@ -75,7 +75,7 @@ impl Item {
         button
     }
 
-    fn radio(&self) -> El {
+    fn radio(&self, row_height: f32) -> El {
         let action = self.action.clone();
         let button = chrome_button(self.key, &self.title, self.selected, move |s, tx| {
             action(s, tx)
@@ -83,7 +83,7 @@ impl Item {
         .role("menuitemradio")
         .checked(self.selected)
         .focus_selected(self.selected)
-        .h(24.0)
+        .h(row_height)
         .w(0.0)
         .min_w(0.0)
         .grow(1.0)
@@ -112,10 +112,10 @@ pub(super) fn option(mut item: Item, shortcut: Option<&str>) -> Control {
 }
 
 impl Control {
-    pub(super) fn view(&self) -> El {
+    pub(super) fn view(&self, row_height: f32) -> El {
         match self {
-            Self::Row(item) => item.row(item.key, &item.title),
-            Self::Choices(title, items) => choice_row(title, items),
+            Self::Row(item) => item.row(item.key, &item.title, row_height),
+            Self::Choices(title, items) => choice_row(title, items, row_height),
         }
     }
 
@@ -141,7 +141,7 @@ pub(super) fn section(title: &'static str, controls: impl IntoIterator<Item = Co
 }
 
 impl Section {
-    pub(super) fn view(&self) -> El {
+    pub(super) fn view(&self, row_height: f32) -> El {
         col()
             .w_full()
             .min_w(0.0)
@@ -154,11 +154,11 @@ impl Section {
                         .grow(1.0),
                 ),
             )
-            .children(self.controls.iter().map(Control::view))
+            .children(self.controls.iter().map(|control| control.view(row_height)))
     }
 }
 
-fn choice_row(title: &str, items: &[Item; 3]) -> El {
+fn choice_row(title: &str, items: &[Item; 3], row_height: f32) -> El {
     let keys = items.each_ref().map(|item| item.key);
     col()
         .role("group")
@@ -196,6 +196,6 @@ fn choice_row(title: &str, items: &[Item; 3]) -> El {
                 .w_full()
                 .min_w(0.0)
                 .gap(3.0)
-                .children(items.iter().map(Item::radio)),
+                .children(items.iter().map(|item| item.radio(row_height))),
         )
 }

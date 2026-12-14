@@ -332,37 +332,39 @@ impl Worker {
                     for latest in receive.try_iter() {
                         read = latest;
                     }
-                    let request = client
-                        .agent
-                        .get(format!("{}/v1/worktree", client.origin))
-                        .header("Authorization", &client.authorization)
-                        .query("session", &read.target.session)
-                        .query("block", &read.target.block)
-                        .query("branches", if read.listing.branches { "1" } else { "0" })
-                        .query("checkouts", if read.listing.checkouts { "1" } else { "0" })
-                        .query("lines", if read.listing.lines { "1" } else { "0" })
-                        .query(
-                            "assess_close",
-                            if read.listing.assess_close { "1" } else { "0" },
-                        );
-                    let request = if let Some(find) = &read.find {
-                        request.query("find", find)
-                    } else {
+                    let response = client.local_target(&read.target).and_then(|target| {
+                        let request = client
+                            .agent
+                            .get(format!("{}/v1/worktree", client.origin))
+                            .header("Authorization", &client.authorization)
+                            .query("session", &target.session)
+                            .query("block", &target.block)
+                            .query("branches", if read.listing.branches { "1" } else { "0" })
+                            .query("checkouts", if read.listing.checkouts { "1" } else { "0" })
+                            .query("lines", if read.listing.lines { "1" } else { "0" })
+                            .query(
+                                "assess_close",
+                                if read.listing.assess_close { "1" } else { "0" },
+                            );
+                        let request = if let Some(find) = &read.find {
+                            request.query("find", find)
+                        } else {
+                            request
+                        };
                         request
-                    };
-                    let response = request
-                        .config()
-                        .http_status_as_error(false)
-                        .timeout_global(Some(Duration::from_secs(
-                            9 + u64::from(read.listing.branches) * 4
-                                + u64::from(read.listing.checkouts) * 4
-                                + u64::from(read.listing.lines) * 7
-                                + u64::from(read.listing.assess_close) * 12,
-                        )))
-                        .build()
-                        .call()
-                        .context("Could not inspect Git on the Rex host")
-                        .and_then(|response| decode(response, 4 * 1024 * 1024));
+                            .config()
+                            .http_status_as_error(false)
+                            .timeout_global(Some(Duration::from_secs(
+                                9 + u64::from(read.listing.branches) * 4
+                                    + u64::from(read.listing.checkouts) * 4
+                                    + u64::from(read.listing.lines) * 7
+                                    + u64::from(read.listing.assess_close) * 12,
+                            )))
+                            .build()
+                            .call()
+                            .context("Could not inspect Git on the Rex host")
+                            .and_then(|response| decode(response, 4 * 1024 * 1024))
+                    });
                     if send
                         .send(Update {
                             serial: read.serial,

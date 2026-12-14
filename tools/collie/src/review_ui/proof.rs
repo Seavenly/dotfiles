@@ -3,6 +3,7 @@ use super::{Detail, Layout, TUICR_INPUT, diff_key, file_key};
 
 mod draft_library;
 mod patch_lanes;
+mod patch_reading;
 mod report;
 use crate::{
     State,
@@ -82,7 +83,7 @@ pub(crate) fn expand_context(rt: &mut Runtime<State>, dir: &Path, key: &str) -> 
     let elements = rt.elements();
     ensure!(
         elements.iter().any(|node| {
-            node.text.as_deref() == Some("Add repositories to review.json to see pull requests.")
+            node.text.as_deref() == Some("Add repositories to review.json on the Collie HQ host.")
         }) && !elements.iter().any(|node| {
             matches!(
                 node.text.as_deref(),
@@ -1260,6 +1261,243 @@ pub fn local_bookmark(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Res
                 .as_ref()
                 .is_some_and(|range| Some(&range.head) == head.as_ref())
     };
+    if mode.starts_with("workspace-") || mode.starts_with("draft-workspace-") {
+        use crate::command_ui::{CommandView, navigation};
+
+        let saving = mode.ends_with("-save");
+        let draft = mode.starts_with("draft-");
+        if !saving {
+            rt.set_viewport((390.0, 800.0), 1.0);
+        }
+        let mut saved_terminal = None;
+        let mut deferred = false;
+        rt.update(|s, tx| {
+            saved_terminal = CommandView::restore_connection_state(s, "git-workspace".into(), false);
+            navigation::prepare_workspace_restore(s, !saving);
+            if let Some(target) = &saved_terminal {
+                s.open_terminal(target, tx);
+            }
+            if mode == "workspace-reopen" {
+                let connection = std::mem::replace(
+                    &mut s.snapshot.connection,
+                    collie::worker::Connection::Connecting,
+                );
+                deferred = !navigation::sync_workspace(s, tx) && !s.review.open;
+                s.snapshot.connection = connection;
+            }
+        });
+        if saving {
+            select(rt, &source)?;
+            wait_key(rt, "git-change/unstaged.txt")?;
+            tap(rt, "git-change/unstaged.txt")?;
+            wait(rt, |s| s.review.file().is_some())?;
+            tap_patch_option(rt, "diff-find")?;
+            rt.paste("modified");
+            rt.key(Key::Enter.into());
+            wait(rt, |s| highlighted(s, 50))?;
+            rt.set_viewport((390.0, 800.0), 1.0);
+            step(rt);
+            rt.update(|s, tx| {
+                s.save_review_bookmark();
+                navigation::sync_workspace(s, tx);
+            });
+        } else {
+            ensure!(saved_terminal.as_ref() == Some(&source));
+            if !draft {
+                ensure!(deferred, "Workspace restore ran before the Rex catalog was usable");
+            }
+            wait(rt, |s| {
+                s.review.open
+                    && s.compact_review_pane == super::CompactPane::Detail
+                    && s.review.is_local_diff()
+                    && matches!(&s.review.selection, Some(super::Selection::Local { target, .. }) if target == &source)
+                    && highlighted(s, if draft { 50 } else { 51 })
+            })
+            .context("A fresh compact workspace should reopen the exact working-copy patch and highlighted line")?;
+            if !draft {
+                screenshot(rt, &dir.join("restored-phone-working-copy-patch.png"))?;
+                println!("PASS a fresh phone workspace restores its exact working-copy patch and moved line");
+                ensure!(
+                    rt.find("local-diff-staged").is_none()
+                        && rt.find("local-diff-unstaged").is_none()
+                        && rt.find("review-detail-patch-actions-row").is_none(),
+                    "The compact working-copy patch repeats its scope controls in the header"
+                );
+                let (options, _) = rt.presented("diff-options").context("Compact Patch options")?;
+                ensure!(options[3] >= 44.0, "Patch options needs a full touch target");
+                rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+                step(rt);
+                rt.key(Key::Text("o".into()).into());
+                step(rt);
+                tap(rt, "patch-options-compare")?;
+                crate::proof::visible_controls(rt, &["local-diff-staged", "local-diff-unstaged"])?;
+                let (unstaged, _) = rt.presented("local-diff-unstaged").context("Compare scope")?;
+                ensure!(unstaged[3] >= 44.0, "Compare scopes need full touch targets");
+                screenshot(rt, &dir.join("phone-working-copy-compare.png"))?;
+                rt.set_touch_controls(true);
+                rt.set_viewport((1060.0, 760.0), 1.0);
+                screenshot(rt, &dir.join("unfolded-working-copy-compare.png"))?;
+                let elements = rt.elements();
+                let menu = elements.iter()
+                    .find(|node| node.key.as_deref() == Some("diff-option-controls"))
+                    .context("Compare menu after widening")?;
+                ensure!(elements.iter().any(|item| {
+                    item.key.as_deref() == Some("local-diff-unstaged") && item.path.starts_with(&menu.path)
+                }), "Widening the window dropped the open Compare actions");
+                let (options, _) = rt.presented("diff-options").context("Unfolded patch options")?;
+                ensure!(
+                    options[3] >= 44.0,
+                    "Patch options needs a full touch target after unfolding: {options:?}"
+                );
+                ensure!(elements.iter().any(|item| {
+                    item.key.as_deref() == Some("local-diff-unstaged")
+                        && item.path.starts_with(&menu.path) && item.rect[3] >= 44.0
+                }), "Unfolding shrank the open Compare menu's touch targets");
+                ensure!(
+                    rt.find("review-detail-patch-actions-row").is_none(),
+                    "The unfolded touch layout repeats the comparison controls outside the menu"
+                );
+                rt.set_touch_controls(false);
+                step(rt);
+                let (options, _) = rt.presented("diff-options").context("Desktop patch options")?;
+                ensure!(
+                    options[3] < 44.0 && rt.find("review-detail-patch-actions-row").is_some(),
+                    "Desktop should keep its inline actions and compact Patch options"
+                );
+                rt.set_viewport((390.0, 800.0), 1.0);
+                step(rt);
+                rt.update(|_, tx| tx.focus(super::diff::SCROLL, false));
+                step(rt);
+                ensure!(crate::proof::focused(rt, super::diff::SCROLL), "Expected focus outside the open menu");
+                crate::proof::android_back(rt);
+                ensure!(
+                    rt.state.compact_review_pane == super::CompactPane::Detail
+                        && rt.find("patch-options-compare").is_some()
+                        && rt.find("patch-options-back").is_none(),
+                    "Android Back left the patch instead of closing the open Compare submenu"
+                );
+                rt.update(|_, tx| tx.blur());
+                step(rt);
+                crate::proof::android_back(rt);
+                ensure!(rt.find("diff-option-controls").is_none() && highlighted(&rt.state, 51));
+                tap_patch_option(rt, "local-diff-unstaged")?;
+                wait(rt, |s| {
+                    !s.review.pending && matches!(
+                        &s.review.selection,
+                        Some(super::Selection::Local { scope: collie::worktree::DiffScope::Unstaged, .. })
+                    )
+                })?;
+                println!("PASS compact Git comparison keeps scope changes reachable through Patch options");
+                tap_patch_option(rt, "diff-file-picker")?;
+                rt.ime(rune::Ime::Commit("unstaged".into()));
+                step(rt);
+                rt.set_touch_controls(true);
+                rt.set_viewport((1060.0, 760.0), 1.0);
+                screenshot(rt, &dir.join("unfolded-working-copy-file-picker.png"))?;
+                let actions = ["diff-file-query", "diff-file-picker-close"];
+                crate::proof::visible_controls(rt, &actions)?;
+                for key in actions {
+                    let (bounds, _) = rt.presented(key).context("Unfolded file picker control")?;
+                    ensure!(bounds[3] >= 44.0, "{key} needs a full touch target: {bounds:?}");
+                }
+                let elements = rt.elements();
+                let result = elements.iter().find(|item| {
+                    item.key.as_deref().is_some_and(|key| key.starts_with("diff-file-pick/"))
+                        && item.visible[3] > 0.0
+                }).context("Unfolded file picker search result")?;
+                ensure!(result.rect[3] >= 44.0 && result.visible[3] >= result.rect[3] - 1.0);
+                ensure!(crate::proof::focused(rt, "diff-file-query"));
+                crate::proof::android_back(rt);
+                ensure!(rt.find("diff-file-picker-dialog").is_none() && rt.state.review.is_local_diff());
+                rt.set_viewport((320.0, 680.0), 1.0);
+                step(rt);
+                tap_patch_option(rt, "diff-find")?;
+                rt.ime(rune::Ime::Commit("modified".into()));
+                rt.key(Key::Enter.into());
+                wait(rt, |s| highlighted(s, 51))?;
+                screenshot(rt, &dir.join("phone-working-copy-find.png"))?;
+                let search_controls = [
+                    super::diff::FIND,
+                    "diff-find-scope",
+                    "diff-find-previous",
+                    "diff-find-next",
+                ];
+                crate::proof::visible_controls(rt, &search_controls)?;
+                let targets = search_controls.map(|key| rt.presented(key).map(|(bounds, _)| bounds));
+                rt.update(|_, tx| tx.focus(super::diff::SCROLL, false));
+                step(rt);
+                ensure!(crate::proof::focused(rt, super::diff::SCROLL));
+                crate::proof::android_back(rt);
+                ensure!(
+                    rt.find(super::diff::FIND).is_none()
+                        && rt.state.compact_review_pane == super::CompactPane::Detail
+                        && highlighted(&rt.state, 51),
+                    "Android Back should close the patch search and keep the highlighted line when focus moved to the diff"
+                );
+                for (key, bounds) in search_controls.into_iter().zip(targets) {
+                    let bounds = bounds.with_context(|| format!("Missing patch search control {key}"))?;
+                    ensure!(
+                        bounds[2] >= 44.0 && bounds[3] >= 44.0,
+                        "{key} needs a full touch target: {bounds:?}"
+                    );
+                }
+                tap_patch_option(rt, "diff-find")?;
+                rt.update(|_, tx| tx.blur());
+                step(rt);
+                crate::proof::android_back(rt);
+                ensure!(rt.find(super::diff::FIND).is_none() && highlighted(&rt.state, 51));
+            }
+        }
+        if draft {
+            const TEXT: &str = "Unfinished question about this working-copy line";
+            const SAVED: &str = "Explicitly saved question about this line";
+            let open_editor = |rt: &mut Runtime<State>| -> Result<()> {
+                rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+                step(rt);
+                rt.key(Key::Text("a".into()).into());
+                step(rt);
+                ensure!(rt.find("review-draft-input").is_some(), "The patch question should open");
+                Ok(())
+            };
+            let text_present = |rt: &Runtime<State>, expected: &str| {
+                rt.elements().iter().any(|element| element.text.as_deref() == Some(expected))
+            };
+            open_editor(rt)?;
+            if saving {
+                rt.ime(rune::Ime::Commit(TEXT.into()));
+                step(rt);
+                ensure!(text_present(rt, TEXT), "The typed question did not reach its editor");
+                ensure!(super::drafts::count(&rt.state) == 0, "Typing saved the question");
+                rt.update(|s, _| s.command.close_settings());
+            } else if mode == "draft-workspace-reopen" {
+                ensure!(text_present(rt, TEXT), "Reopening the same patch question lost its unfinished text");
+                ensure!(super::drafts::count(&rt.state) == 0, "Recovery promoted the text to a saved draft");
+                screenshot(rt, &dir.join("restored-phone-uncaptured-question.png"))?;
+                crate::proof::android_back(rt);
+                ensure!(
+                    rt.find("review-draft-input").is_none() && highlighted(&rt.state, 50),
+                    "Android Back should return to the same highlighted patch line"
+                );
+                open_editor(rt)?;
+                ensure!(text_present(rt, TEXT), "Android Back discarded the unfinished question");
+                println!("PASS Android Back returns to the highlighted line and keeps unfinished text");
+                tap(rt, "review-draft-cancel")?;
+                rt.update(|s, _| s.command.close_settings());
+            } else if mode == "draft-workspace-discarded" {
+                ensure!(!text_present(rt, TEXT), "Cancel resurrected the discarded question");
+                rt.paste(SAVED);
+                step(rt);
+                tap(rt, "review-draft-save")?;
+                ensure!(super::drafts::count(&rt.state) == 1, "Explicit Save should create one note");
+                rt.update(|s, _| s.command.close_settings());
+            } else {
+                ensure!(text_present(rt, SAVED) && super::drafts::count(&rt.state) == 1);
+                ensure!(!text_present(rt, TEXT));
+                println!("PASS unfinished questions recover at the same line, Cancel discards edits, and Save creates one note");
+            }
+        }
+        return Ok(());
+    }
     if mode == "head-save" {
         select(rt, &source)?;
         wait_key(rt, "git-compare")?;
@@ -1867,6 +2105,9 @@ pub fn large_queue(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             Theme::Rex,
             Theme::Moshi,
             Theme::Kanagawa,
+            Theme::Midnight,
+            Theme::Ember,
+            Theme::Porcelain,
             Theme::Paper,
         ] {
             change_theme(rt, theme.key(), theme)?;
@@ -2023,6 +2264,8 @@ fn prove_paper_layout(rt: &mut Runtime<State>, pr: &str, dir: &Path) -> Result<(
     ensure!(rt.find("review-description").is_some());
     screenshot(rt, &dir.join("theme-paper-overview-125.png"))?;
     crate::proof::return_on(rt, "connection-details")?;
+    crate::proof::return_on(rt, "server-settings/")?;
+    crate::proof::return_on(rt, "server-diagnostics")?;
     crate::proof::visible_controls(
         rt,
         &[
@@ -2031,10 +2274,12 @@ fn prove_paper_layout(rt: &mut Runtime<State>, pr: &str, dir: &Path) -> Result<(
             "connection-close",
         ],
     )?;
-    ensure!(crate::proof::focused(rt, "connection-close"));
+    ensure!(crate::proof::focused(rt, "server-back"));
     screenshot(rt, &dir.join("theme-paper-dialog-125.png"))?;
-    rt.key(Key::Escape.into());
-    step(rt);
+    for _ in 0..3 {
+        rt.key(Key::Escape.into());
+        step(rt);
+    }
     ensure!(crate::proof::focused(rt, "connection-details"));
     crate::proof::laptop_scale(rt, false);
     rt.set_viewport(viewport, 1.0);
@@ -3626,6 +3871,8 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     let unconfirmed = format!("REJECTED_PREPARATION_{}", fixture.provider);
     rt.paste(&unconfirmed);
+    step(rt);
+    let (x, y) = rt.find("review-question-prepare").context("Prepare the edited question")?;
     // The UI still has the last live frame. Queue a route removal ahead of the
     // paste so the worker rejects it after the button's local send succeeds.
     rt.state
@@ -3636,7 +3883,10 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             rt.state.snapshot.connection_epoch,
             Command::ReviewAgent(None),
         )?;
-    tap(rt, "review-question-prepare")?;
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    // Dispatch the tap against the last rendered snapshot before polling the worker again.
+    rt.frame(1.0 / 60.0);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         step(rt);
@@ -3646,10 +3896,19 @@ fn prove_question_owner(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         }) {
             break;
         }
-        ensure!(
-            std::time::Instant::now() < deadline,
-            "A refused paste should stay in the editor with an error"
-        );
+        if std::time::Instant::now() >= deadline {
+            screenshot(rt, &dir.join("review-paste-refusal-unexpected.png"))?;
+            let error = rt.elements().into_iter().find(|node| {
+                node.key.as_deref() == Some("review-draft-error")
+            }).and_then(|node| node.text);
+            anyhow::bail!(
+                "A refused paste should stay in the editor with an error. Error {error:?}; editor open {}; route unchanged {}; question ready {}; target echoed {}",
+                super::drafts::open(&rt.state),
+                rt.state.review_agent_route() == Some(&stale),
+                crate::command_ui::navigation::review_handoff_pending(&rt.state),
+                preview_contains(&rt.state.snapshot.review.agent, &unconfirmed),
+            );
+        }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     ensure!(rt.find("review-question-copy").is_some() && rt.find("review-draft-delete").is_some());
@@ -4376,6 +4635,9 @@ fn reopen_local_question(
 }
 
 pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
+    if let Some(phase) = mode.strip_prefix("workspace-resume:") {
+        return prove_workspace_resume(rt, dir, phase);
+    }
     wait(rt, |s| {
         s.hq_worker.is_some() && s.attention_loaded && s.snapshot.frame.is_some()
     })?;
@@ -4699,8 +4961,14 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
     if mode == "scrollbar" {
         return prove_review_scrollbar(rt, dir);
     }
+    if mode == "patch-scroll" {
+        return prove_patch_scroll(rt, dir);
+    }
+    if mode == "tuicr-touch" {
+        return prove_tuicr_touch(rt, dir);
+    }
     if mode == "clipboard-image" {
-        return prove_review_clipboard_image(rt);
+        return prove_review_clipboard_image(rt, dir);
     }
     if mode == "agent-context" {
         return prove_agent_context(rt, dir);
@@ -4771,6 +5039,7 @@ pub fn reopen(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
             "Closing diff search moved away from the matched line"
         );
         prove_queue_width(rt)?;
+        ensure!(marked(&rt.state), "Resizing the queue changed the highlighted Git line");
         prove_companion_height(rt)?;
         ensure!(
             marked(&rt.state),
@@ -5364,7 +5633,7 @@ fn prove_hidden_command_output(
         "Background PTY output rebuilt or displaced the active Review"
     );
     screenshot(rt, &dir.join("review-while-command-is-streaming.png"))?;
-    tap(rt, "connection-details")?;
+    crate::proof::open_diagnostics(rt)?;
     let frame = rt.state.snapshot.frame.as_ref().context("Command grid")?;
     let columns = frame.columns + 1;
     let rows = frame.height();
@@ -6009,11 +6278,12 @@ fn prove_agent_caret(rt: &mut Runtime<State>, dir: &Path, question: &str) -> Res
     Ok(())
 }
 
-fn prove_review_clipboard_image(rt: &mut Runtime<State>) -> Result<()> {
+fn prove_review_clipboard_image(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    use image::ImageEncoder;
     use rune::clipboard::{ClipboardContent, ClipboardImage};
     let root = std::path::PathBuf::from(std::env::var("REVIEW_FIXTURE")?);
-    let image = ClipboardImage::from_png(std::fs::read(root.join("clipboard-fixture.png"))?)
-        .context("Review clipboard image")?;
+    let png = std::fs::read(root.join("clipboard-fixture.png"))?;
+    let image = ClipboardImage::from_png(png.clone()).context("Review clipboard image")?;
     let clipboard = rune::clipboard::memory();
     rt.use_clipboard(&clipboard);
     clipboard.set_content(ClipboardContent::default().with_image(image));
@@ -6049,11 +6319,410 @@ fn prove_review_clipboard_image(rt: &mut Runtime<State>) -> Result<()> {
     rt.key(app_chord('v'));
     wait(rt, |s| has_path(s.snapshot.review.tuicr.as_ref()))
         .with_context(|| format!("Image path for tuicr. Status: {}", rt.state.notice))?;
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    tap(rt, "compact-review-agent")?;
+    wait(rt, |s| {
+        preview_contains(&s.snapshot.review.agent, "CLAUDE_REVIEW_AGENT")
+    })?;
+    let route = rt
+        .state
+        .review_agent_route()
+        .context("Linked phone agent")?;
+    let (x, y) = rt
+        .find(&super::agent::input_key(route))
+        .context("Phone agent terminal")?;
+    let mut jpeg = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut jpeg);
+    // A 2×1 source whose EXIF orientation displays it rotated clockwise.
+    encoder.set_exif_metadata(
+        b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0".to_vec(),
+    )?;
+    encoder.encode(
+        &[200, 40, 10, 40, 80, 220],
+        2,
+        1,
+        image::ExtendedColorType::Rgb8,
+    )?;
+    for (index, (name, bytes)) in [("Screenshot.png", png), ("Photo.jpeg", jpeg)]
+        .into_iter()
+        .enumerate()
+    {
+        let time = index as f64;
+        rt.touch(3, rune::TouchPhase::Started, x, y, time);
+        rt.frame(time + 0.6);
+        rt.touch(3, rune::TouchPhase::Ended, x, y, time + 0.7);
+        rt.resolve_popup(Some("attach-image"))
+            .context("Holding the phone agent terminal should offer Attach image")?;
+        let (kind, options) = rt.file_dialog().context("Open the image picker")?;
+        ensure!(
+            kind == rune::FileDialogKind::Open
+                && rt.file_dialog_handles()
+                && options.filters
+                    == [(
+                        "PNG or JPEG image".into(),
+                        vec!["png".into(), "jpg".into(), "jpeg".into()]
+                    )]
+        );
+        rt.resolve_file_dialog_handle(Some(rune::FileHandle::from_bytes(name, bytes)))?;
+        wait(rt, |s| {
+            s.snapshot.review.agent.as_ref().is_some_and(|frame| {
+                frame.as_ref().is_ok_and(|frame| {
+                    frame
+                        .contents()
+                        .replace('\n', "")
+                        .matches("collie-image-")
+                        .count()
+                        == index + 2
+                })
+            })
+        })
+        .with_context(|| {
+            format!("The picker should paste {name} into the linked agent terminal")
+        })?;
+    }
+    screenshot(rt, &dir.join("review-phone-image-attached.png"))?;
     ensure!(
         rt.state.snapshot.selected == selected,
         "Image paste moved the Command terminal"
     );
-    println!("PASS Review pastes exact host image paths into Claude, Codex, and tuicr");
+    println!(
+        "PASS Review pastes host image paths from clipboard and the phone terminal's PNG and JPEG picker"
+    );
+    Ok(())
+}
+
+fn prove_workspace_resume(rt: &mut Runtime<State>, dir: &Path, phase: &str) -> Result<()> {
+    use crate::command_ui::{CommandView, navigation::prepare_workspace_restore};
+
+    let connections: [Target; 2] =
+        serde_json::from_str(&std::env::var("COLLIE_PHONE_REX_TARGETS")?)?;
+    let [claude, codex] = connections;
+    let connect = |rt: &mut Runtime<State>, scope: &str, cold_start| {
+        let mut remembered = None;
+        rt.update(|s, tx| {
+            s.show_command(tx);
+            remembered = CommandView::restore_connection_state(s, scope.to_owned(), cold_start);
+            prepare_workspace_restore(s, true);
+            if let Some(target) = &remembered {
+                s.open_terminal(target, tx);
+            }
+        });
+        step(rt);
+        remembered
+    };
+    let wait_terminal = |rt: &mut Runtime<State>, target: &Target| {
+        wait(rt, |s| {
+            s.snapshot.frame.as_ref().is_some_and(|frame| frame.target == *target)
+        })
+    };
+    let wait_pin = |rt: &mut Runtime<State>, target: &Target| {
+        wait(rt, |s| {
+            s.snapshot.companion.as_ref().is_some_and(|preview| {
+                preview.target == *target && preview.output.is_ok()
+            })
+        })
+    };
+    const DAY: &str = "2026-01-28";
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    if phase == "save" {
+        ensure!(connect(rt, "today-fixture", true).as_ref() == Some(&claude));
+        wait_terminal(rt, &claude)?;
+        wait_pin(rt, &codex)?;
+        tap(rt, "compact-terminal-input")?;
+        rt.ime(rune::Ime::Commit("Unsent Claude note".into()));
+        step(rt);
+        tap(rt, "show-today")?;
+        rt.update(|s, _| s.today.read(Some(DAY.to_owned())));
+        rt.set_viewport((390.0, 400.0), 1.0);
+        step(rt);
+        tap(rt, "compact-today-triage")?;
+        ensure!(rt.find("today-triage").is_some() && rt.find("today-brief").is_none());
+        tap(rt, "compact-today-terminal")?;
+        step(rt);
+        ensure!(rt.state.today.open && rt.state.compact_today_terminal);
+        ensure!(
+            connect(rt, "review-fixture", false).is_none(),
+            "A new Rex endpoint inherited the other endpoint's last terminal"
+        );
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        ensure!(
+            rt.find("pinned-terminal").is_none(),
+            "A new Rex connection showed another connection's pinned terminal"
+        );
+        crate::proof::tap_terminal_action(rt, "pin-terminal")?;
+        rt.update(|s, tx| s.open_terminal(&codex, tx));
+        wait_terminal(rt, &codex)?;
+        wait_pin(rt, &claude)?;
+        ensure!(rt.state.compact_drafts.get(&codex).is_none_or(|draft| draft.text.is_empty()));
+        tap(rt, "show-review")?;
+        wait(rt, |s| !s.review.feed().pulls.is_empty())?;
+        select_scope(rt, "review-filter/team")?;
+        tap(rt, TEAM)?;
+        tap_review_tool(rt, "review-native")?;
+        wait(rt, |s| {
+            s.command
+                .last_review()
+                .is_some_and(|bookmark| bookmark.native)
+        })?;
+    } else {
+        ensure!(connect(rt, "upgrade-fixture", true).as_ref() == Some(&codex));
+        ensure!(rt.state.command.last_epic() == Some("upgrade-epic"));
+        rt.update(|s, tx| s.open_terminal(&claude, tx));
+        wait_terminal(rt, &claude)?;
+        ensure!(
+            rt.find("pinned-terminal").is_none(),
+            "An old pin shared by multiple connections should not be assigned to one"
+        );
+        ensure!(connect(rt, "unrelated-fixture", false).is_none());
+        ensure!(
+            !rt.state.today.open && !rt.state.review.open && rt.state.command.last_epic().is_none()
+        );
+        ensure!(connect(rt, "legacy-today-fixture", false).is_none());
+        rt.set_viewport((390.0, 400.0), 1.0);
+        wait(rt, |s| s.today.open && !s.compact_today_terminal)?;
+        ensure!(
+            rt.find("today-brief").is_some() && rt.find("today-triage").is_none(),
+            "A saved Today workspace without a reading pane should open Brief"
+        );
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        ensure!(connect(rt, "today-fixture", false).as_ref() == Some(&claude));
+        wait_terminal(rt, &claude)?;
+        ensure!(rt.state.compact_drafts.get(&claude).is_some_and(|draft| draft.text == "Unsent Claude note"));
+        ensure!(
+            rt.state.today.open
+                && rt.state.today.day.as_deref() == Some(DAY)
+                && rt.state.compact_today_terminal
+                && rt.state.command.last_epic() == Some("legacy-epic"),
+            "Today reopened with open={}, day={:?}, terminal={}, saved epic={:?}",
+            rt.state.today.open,
+            rt.state.today.day,
+            rt.state.compact_today_terminal,
+            rt.state.command.last_epic()
+        );
+        screenshot(rt, &dir.join("restored-phone-today-terminal.png"))?;
+        rt.set_viewport((390.0, 400.0), 1.0);
+        step(rt);
+        crate::proof::android_back(rt);
+        ensure!(
+            rt.state.today.open
+                && !rt.state.compact_today_terminal
+                && rt.state.today.day.as_deref() == Some(DAY)
+                && rt.find("today-triage").is_some()
+                && rt.find("today-brief").is_none(),
+            "Backing out of Today's restored terminal should return to its last Triage pane"
+        );
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        tap(rt, "today-command")?;
+        wait_pin(rt, &codex)?;
+        screenshot(rt, &dir.join("restored-phone-pinned-terminal.png"))?;
+        ensure!(connect(rt, "review-fixture", false).as_ref() == Some(&codex));
+        wait_terminal(rt, &codex)?;
+        wait(rt, |s| {
+            s.review.open
+                && s.review.selection_key() == Some("sample/alpha#1")
+                && matches!(s.review.detail, Detail::Diff(_))
+        })?;
+        ensure!(
+            rt.state.compact_review_pane == super::CompactPane::Detail
+                && rt.state.command.last_epic().is_none()
+        );
+        screenshot(rt, &dir.join("restored-phone-review-patch.png"))?;
+        tap(rt, "review-back")?;
+        wait_pin(rt, &claude)?;
+        println!(
+            "PASS a fresh process restores exact Rex terminals, composer drafts, Today, and Review by connection"
+        );
+    }
+    Ok(())
+}
+
+fn prove_patch_scroll(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    tap(rt, "show-review")?;
+    wait(rt, |s| !s.review.feed().pulls.is_empty()).context("Populate the Review fixture")?;
+    select_scope(rt, "review-filter/team")?;
+    tap(rt, TEAM)?;
+    tap_review_tool(rt, "review-native")?;
+    wait(rt, |s| s.review.file().is_some()).context("Load the native Review patch")?;
+    let Detail::Diff(diff) = &rt.state.review.detail else {
+        anyhow::bail!("Expected the native patch");
+    };
+    let large = diff
+        .files
+        .iter()
+        .position(|file| file.path == "src/large.txt")
+        .context("Large fixture file")?;
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    tap(rt, "compact-review-detail")?;
+    rt.update(|s, tx| {
+        s.review.set_file(large, tx);
+        tx.focus(super::diff::SCROLL, false);
+    });
+    for _ in 0..24 {
+        step(rt);
+    }
+    wait(rt, |s| {
+        s.review.file == large && !s.review.visible_rows.is_empty()
+    })
+    .context("Align the large file in the phone patch viewport")?;
+    let ([left, top, width, height], _) = rt
+        .presented(super::diff::SCROLL)
+        .context("Patch viewport")?;
+    ensure!(height > 260.0);
+    let x = left + width / 2.0;
+    let y = top + height * 0.8;
+    let before = rt.state.review.visible_rows.start;
+    rt.check_live_only(false);
+    let stats = rt.stats;
+    rt.touch(88, rune::TouchPhase::Started, x, y, 0.0);
+    rt.frame(1.0 / 60.0);
+    for frame in 1..=18 {
+        rt.touch(
+            88,
+            rune::TouchPhase::Moved,
+            x,
+            y - 12.0 * frame as f32,
+            frame as f64 / 60.0,
+        );
+        rt.frame(1.0 / 60.0);
+    }
+    rt.touch(88, rune::TouchPhase::Ended, x, y - 216.0, 19.0 / 60.0);
+    rt.frame(1.0 / 60.0);
+    let rebuilds = rt.stats.rebuilds - stats.rebuilds;
+    let remounts = rt.stats.remounts - stats.remounts;
+    let after = rt.state.review.visible_rows.start;
+    println!(
+        "Patch drag advanced from row {before} to {after}, with {rebuilds} view rebuilds and {remounts} virtual remounts"
+    );
+    ensure!(
+        rt.state.review.file == large && after >= before + 4,
+        "Touch must move the visible patch rows"
+    );
+    ensure!(
+        rebuilds == 0,
+        "A steady touch scroll inside one file should reuse the view"
+    );
+    screenshot(rt, &dir.join("review-compact-scroll.png"))?;
+    rt.update(|_, tx| tx.focus(super::diff::SCROLL, true));
+    for _ in 0..4 {
+        rt.frame(0.0);
+    }
+    ensure!(crate::proof::focused(rt, super::diff::SCROLL));
+    let before = rt.stats.rebuilds;
+    let wrap = rt.state.review.display.wrap_lines;
+    let questions = rt.state.review.questions_visible();
+    for key in ['w', 's', 'g', 'q'] {
+        for _ in 0..5 {
+            rt.repeat_key(Key::Text(key.to_string()).into());
+            rt.frame(0.0);
+        }
+    }
+    let repeated = rt.stats.rebuilds - before;
+    println!("Ignored patch shortcut repeats caused {repeated} view rebuilds");
+    ensure!(
+        repeated == 0
+            && rt.state.review.display.wrap_lines == wrap
+            && rt.state.review.questions_visible() == questions,
+        "Repeated patch commands must keep the current view and question panel"
+    );
+    rt.key(Key::Down.into());
+    step(rt);
+    let first_line = rt.state.review.highlight.context("First keyboard line")?;
+    rt.repeat_key(Key::Down.into());
+    step(rt);
+    ensure!(
+        rt.state.review.file == large && rt.state.review.highlight == Some(first_line + 1),
+        "Holding an arrow key should still move the line selection"
+    );
+    rt.key(Key::Text("w".into()).into());
+    step(rt);
+    ensure!(
+        rt.state.review.display.wrap_lines != wrap,
+        "A fresh press should still toggle wrapping"
+    );
+    let questions_shown = |s: &State| s.review.show_agent && s.review.questions_visible();
+    let shown = questions_shown(&rt.state);
+    rt.key(Key::Text("q".into()).into());
+    step(rt);
+    ensure!(
+        questions_shown(&rt.state) != shown,
+        "A fresh press should still toggle the question panel"
+    );
+    Ok(())
+}
+
+fn prove_tuicr_touch(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    tap(rt, "show-review")?;
+    wait(rt, |s| !s.review.feed().pulls.is_empty())?;
+    select_scope(rt, "review-filter/team")?;
+    tap(rt, TEAM)?;
+    tap_review_tool(rt, "review-tuicr")?;
+    wait(rt, |s| {
+        preview_contains(&s.snapshot.review.tuicr, "TUICR_TOUCH_READY")
+    })?;
+    let command = rt.state.snapshot.selected.clone();
+    let target = rt.state.review_tuicr_target().context("Ready tuicr")?;
+    let trace = Path::new(&std::env::var("REVIEW_FIXTURE")?).join("tuicr-touch-bytes-1");
+    let bytes = || std::fs::read(&trace).unwrap_or_default();
+
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    tap(rt, "compact-review-detail")?;
+    let touch = |rt: &mut Runtime<State>, key: &str, time: f64| -> Result<()> {
+        let (x, y) = rt
+            .find(key)
+            .with_context(|| format!("Touch control {key}"))?;
+        rt.touch(91, rune::TouchPhase::Started, x, y, time);
+        rt.touch(91, rune::TouchPhase::Ended, x, y, time + 0.02);
+        step(rt);
+        Ok(())
+    };
+    touch(rt, "tuicr-key/up", 0.0)?;
+    let up = b"\x1b[A";
+    wait(rt, |_| bytes() == up).context("Touch Up should go to tuicr")?;
+    touch(rt, "review-tuicr-compose", 0.1)?;
+    touch(rt, "review-tuicr-draft", 0.2)?;
+    rt.set_keyboard_inset(240.0);
+    step(rt);
+    rt.ime(rune::Ime::Commit("レビュー ".into()));
+    step(rt);
+    ensure!(
+        bytes() == up,
+        "Composing should leave text on the phone until Paste"
+    );
+    tap(rt, "compact-review-agent")?;
+    tap(rt, "compact-review-detail")?;
+    touch(rt, "review-tuicr-draft", 0.3)?;
+    rt.ime(rune::Ime::Preedit("続き".into(), None, Vec::new()));
+    step(rt);
+    crate::proof::visible_controls(
+        rt,
+        &[
+            "review-tuicr-draft",
+            "review-tuicr-paste",
+            "tuicr-key/enter",
+        ],
+    )?;
+    screenshot(rt, &dir.join("review-phone-tuicr-compose.png"))?;
+    touch(rt, "review-tuicr-paste", 0.4)?;
+    let mut expected = up.to_vec();
+    expected.extend_from_slice("レビュー 続き".as_bytes());
+    wait(rt, |_| bytes() == expected).context("Paste should send composed text with no Return")?;
+    touch(rt, "tuicr-key/enter", 0.5)?;
+    expected.push(b'\r');
+    wait(rt, |_| bytes() == expected).context("Only the dedicated Enter key should submit")?;
+    ensure!(
+        rt.state.snapshot.selected == command && rt.state.review_tuicr_target() == Some(target),
+        "Touch input must keep the Command and tuicr routes separate"
+    );
+    println!(
+        "PASS phone tuicr keeps its own draft, pastes composed text, and sends Return separately"
+    );
     Ok(())
 }
 
@@ -9271,7 +9940,7 @@ fn reopen_tuicr(rt: &mut Runtime<State>, dir: &Path, mode: &str) -> Result<()> {
         tap(rt, TEAM)?;
         let companion = rt
             .state
-            .linked_agents()
+            .linked_agents(&rt.state.snapshot.sessions)
             .into_iter()
             .find(|agent| agent.title == "Claude fixture")
             .context("Missing the original linked Claude terminal")?;
@@ -10088,6 +10757,685 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         |s| matches!(&s.review.detail, Detail::Diff(diff) if diff.files.len() == 5),
     )
     .context("Shift-D should open the selected PR's native diff from the queue")?;
+    if std::env::var_os("COLLIE_TEST_REVIEW_READING").is_some() {
+        return patch_reading::run(rt, dir);
+    }
+    if std::env::var_os("COLLIE_TEST_REVIEW_COMPACT").is_some() {
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        rt.update(super::focus_queue);
+        step(rt);
+        screenshot(rt, &dir.join("review-phone-queue.png"))?;
+        rt.key(Key::Right.into());
+        step(rt);
+        ensure!(rt.state.review.selection_key() == Some("sample/alpha#2"));
+        ensure!(rt.find("review-detail").is_none());
+        rt.key(Key::Text("h".into()).into());
+        step(rt);
+        ensure!(rt.state.review.selection_key() == Some("sample/alpha#1"));
+        rt.key(Key::Text("D".into()).into());
+        wait(rt, |s| matches!(&s.review.detail, Detail::Diff(_)))?;
+        screenshot(rt, &dir.join("review-phone-diff.png"))?;
+        ensure!(rt.find("diff-options").is_some());
+        ensure!(rt.find("review-list").is_none());
+        tap(rt, "diff-options")?;
+        let (options, _) = rt
+            .presented("diff-option-controls")
+            .context("Patch options on the phone")?;
+        let (detail, _) = rt.presented("review-detail").context("Review detail")?;
+        screenshot(rt, &dir.join("review-phone-patch-options.png"))?;
+        ensure!(
+            options[2] >= 300.0
+                && options[0] >= detail[0]
+                && options[0] + options[2] <= detail[0] + detail[2],
+            "Use the phone's patch pane for options. Options {options:?}; detail {detail:?}"
+        );
+        for key in ["diff-options", "patch-options-filter", "diff-file-picker"] {
+            let (bounds, _) = rt.presented(key).with_context(|| format!("Touch target {key}"))?;
+            ensure!(bounds[3] >= 44.0, "Touch target {key} is only {bounds:?}");
+        }
+        tap(rt, "patch-options-filter")?;
+        rt.set_viewport((680.0, 390.0), 1.0);
+        rt.set_keyboard_inset(210.0);
+        step(rt);
+        rt.ime(rune::Ime::Commit("Wrap lines".into()));
+        step(rt);
+        screenshot(rt, &dir.join("review-landscape-patch-options-keyboard.png"))?;
+        crate::proof::visible_controls(rt, &["patch-options-query", "patch-options-result/diff-wrap"])?;
+        let (options, _) = rt
+            .presented("diff-option-controls")
+            .context("Patch options above the keyboard")?;
+        let (detail, _) = rt.presented("review-detail").context("Landscape Review detail")?;
+        ensure!(
+            options[0] >= detail[0] && options[1] + options[3] <= 180.5,
+            "Patch options overlap the pane switcher or keyboard: {options:?}, detail {detail:?}"
+        );
+        let wrapped = rt.state.review.display.wrap_lines;
+        rt.key(Key::Enter.into());
+        step(rt);
+        ensure!(rt.state.review.display.wrap_lines != wrapped);
+        rt.key(Key::Enter.into());
+        step(rt);
+        ensure!(rt.state.review.display.wrap_lines == wrapped);
+        let original_file = rt.state.review.file().map(|file| file.path.clone());
+        rt.set_viewport((664.0, 800.0), 1.0);
+        rt.set_display_features([rune::DisplayFeature::hinge(
+            [320.0, 0.0, 24.0, 800.0],
+            rune::DisplayFeatureOrientation::Vertical,
+            rune::DisplayFeatureState::Flat,
+        )]);
+        rt.set_keyboard_inset(620.0);
+        screenshot(rt, &dir.join("review-folded-patch-options-keyboard.png"))?;
+        for key in ["patch-options-query", "patch-options-result/diff-wrap"] {
+            let ([x, y, width, height], _) = rt.presented(key)
+                .with_context(|| format!("Folded Patch options control {key}"))?;
+            ensure!(
+                width >= 44.0 && height >= 44.0 && x >= 0.0 && x + width <= 320.5
+                    && y >= 0.0 && y + height <= 180.5,
+                "{key} crosses the fold or keyboard: [{x}, {y}, {width}, {height}]"
+            );
+        }
+        ensure!(crate::proof::focused(rt, "patch-options-query"));
+        crate::proof::android_back(rt);
+        ensure!(
+            rt.state.review.patch_options_filter.is_none()
+                && rt.state.review.selection_key() == Some("sample/alpha#1")
+                && rt.state.review.file().map(|file| file.path.clone()) == original_file,
+            "Android Back should keep the selected patch and file after closing search. Filter open {}, patch {:?}, file {:?}; original {original_file:?}",
+            rt.state.review.patch_options_filter.is_some(),
+            rt.state.review.selection_key(),
+            rt.state.review.file().map(|file| file.path.as_str())
+        );
+        if rt.state.review.patch_options_open {
+            crate::proof::android_back(rt);
+        }
+        ensure!(!rt.state.review.patch_options_open, "Android Back should dismiss Patch options");
+        rt.set_display_features([]);
+        rt.set_keyboard_inset(0.0);
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        let (x, y) = rt.find("diff-current-path").context("Current file in the patch footer")?;
+        rt.touch(8, rune::TouchPhase::Started, x, y, 0.0);
+        rt.touch(8, rune::TouchPhase::Ended, x, y, 0.1);
+        step(rt);
+        ensure!(
+            crate::review_ui::files::open(&rt.state),
+            "Tapping the current file in compact Review should open the file picker"
+        );
+        for key in ["diff-file-query", "diff-file-pick/0", "diff-file-pick/1"] {
+            let (bounds, _) = rt.presented(key).with_context(|| format!("Touch target {key}"))?;
+            ensure!(bounds[3] >= 44.0, "Touch target {key} is only {bounds:?}");
+        }
+        screenshot(rt, &dir.join("review-phone-file-picker.png"))?;
+        tap(rt, "diff-file-query")?;
+        rt.set_viewport((664.0, 800.0), 1.0);
+        rt.set_display_features([rune::DisplayFeature::hinge(
+            [320.0, 0.0, 24.0, 800.0],
+            rune::DisplayFeatureOrientation::Vertical,
+            rune::DisplayFeatureState::Flat,
+        )]);
+        rt.set_keyboard_inset(620.0);
+        step(rt);
+        ensure!(crate::proof::focused(rt, "diff-file-query"));
+        rt.ime(rune::Ime::Commit("large.txt".into()));
+        step(rt);
+        screenshot(rt, &dir.join("review-folded-file-picker-keyboard.png"))?;
+        let file_key = rt
+            .elements()
+            .into_iter()
+            .find_map(|node| node.key.filter(|key| key.starts_with("diff-file-pick/")))
+            .context("One file matches the folded search")?;
+        crate::proof::visible_controls(
+            rt,
+            &["diff-file-query", &file_key, "diff-file-picker-close"],
+        )?;
+        let ([x, y, width, height], _) = rt
+            .presented(&file_key)
+            .context("Matching file above the keyboard")?;
+        ensure!(x + width <= 320.5 && y + height <= 180.5 && height >= 44.0);
+        tap(rt, &file_key)?;
+        ensure!(
+            rt.state.review.file().is_some_and(|file| file.path == "src/large.txt")
+                && !crate::review_ui::files::open(&rt.state),
+            "The folded file search should open its exact matching file"
+        );
+        wait(rt, |s| s.review_agent_route().is_some())?;
+        let copy_target = rt
+            .state
+            .review_agent_route()
+            .context("Linked session to copy from the folded patch")?
+            .target
+            .clone();
+        rt.update(|s, tx| crate::command_ui::session_ref::copy(s, &copy_target, tx));
+        step(rt);
+        let (header, _) = rt.presented("app-header").context("Folded app header")?;
+        let (feedback, _) = rt
+            .presented("navigation-feedback")
+            .context("Session reference copy feedback")?;
+        screenshot(rt, &dir.join("review-folded-file-selected-keyboard.png"))?;
+        ensure!(
+            feedback[1] >= header[1] && feedback[1] + feedback[3] <= header[1] + header[3],
+            "Copy feedback covers the folded patch: {feedback:?}, header {header:?}"
+        );
+        let patch = rt
+            .elements()
+            .into_iter()
+            .find(|node| node.key.as_deref() == Some("diff-scroll"))
+            .context("Patch viewport after choosing a file")?;
+        ensure!(
+            patch.visible[3] >= 22.0,
+            "Keep at least one code row above the keyboard after choosing a file: {:?}",
+            patch.visible
+        );
+        ensure!(
+            rt.elements().into_iter().any(|node| {
+                node.key.as_deref().is_some_and(|key| key.starts_with("diff-new-line/"))
+                    && node.visible[2] > 0.0
+                    && node.rect[3] >= 16.0
+                    && node.visible[3] >= node.rect[3] - 1.0
+            }),
+            "Opening a file in a short patch should show source, including after its headers"
+        );
+        let (next, _) = rt
+            .presented("diff-next-unviewed")
+            .context("Next unviewed file beside the folded patch path")?;
+        ensure!(
+            next[2] >= 44.0 && next[3] >= 44.0 && next[1] + next[3] <= 180.5,
+            "Give Next unviewed a reachable touch target: {next:?}"
+        );
+        let file = rt.state.review.file;
+        let (x, y) = (next[0] + next[2] / 2.0, next[1] + next[3] / 2.0);
+        rt.touch(12, rune::TouchPhase::Started, x, y, 0.3);
+        rt.touch(12, rune::TouchPhase::Ended, x, y, 0.4);
+        step(rt);
+        ensure!(rt.state.review.file != file && !crate::review_ui::files::open(&rt.state));
+        rt.set_display_features([]);
+        rt.set_keyboard_inset(0.0);
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        tap(rt, "diff-current-path")?;
+        tap(rt, "diff-file-picker-close")?;
+        tap(rt, "diff-current-path")?;
+        tap(rt, "diff-file-pick/1")?;
+        ensure!(rt.state.review.file == 1 && !crate::review_ui::files::open(&rt.state));
+        tap(rt, "diff-current-path")?;
+        tap(rt, "diff-file-pick/0")?;
+        ensure!(rt.state.review.file == 0);
+        wait(rt, |s| s.review_agent_route().is_some())?;
+        let composer_draft = "A separate unsent draft";
+        let route = rt
+            .state
+            .review_agent_route()
+            .context("Linked agent")?
+            .clone();
+        rt.update(|s, _| {
+            s.compact_review_drafts
+                .insert(route.target.clone(), rune::TextEdit::new(composer_draft));
+        });
+        crate::proof::laptop_scale(rt, true);
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        ensure!((rt.zoom() - 1.25).abs() < 0.01, "Review proof needs the 125% interface setting");
+        let line = rt
+            .elements()
+            .into_iter()
+            .find(|node| {
+                node.key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("diff-new-line/"))
+                    && node.visible[2] >= node.rect[2] - 1.0
+                    && node.visible[3] >= node.rect[3] - 1.0
+            })
+            .context("Visible new-side patch line")?;
+        let [x, y, width, height] = line.rect;
+        let (x, y) = (x + width / 2.0, y + height / 2.0);
+        rt.touch(7, rune::TouchPhase::Started, x, y, 0.0);
+        rt.frame(0.6);
+        rt.touch(7, rune::TouchPhase::Ended, x, y, 0.7);
+        rt.resolve_popup(Some("ask"))
+            .context("Hold a line to ask its agent")?;
+        step(rt);
+        ensure!(rt.find("review-draft-input").is_some());
+        rt.set_keyboard_inset(425.0);
+        step(rt);
+        let [x, y, width, height] = rt
+            .presented("review-draft-dialog")
+            .context("Phone comment editor")?
+            .0.map(|value| value * rt.zoom());
+        ensure!(
+            x >= 0.0 && y >= 0.0 && x + width <= 390.5 && y + height <= 375.5,
+            "The comment editor must fit above the keyboard, got [{x}, {y}, {width}, {height}]"
+        );
+        crate::proof::visible_controls(rt, &[
+            "review-draft-input",
+            "review-draft-source",
+            "review-draft-recipient",
+            "review-question-prepare",
+        ])?;
+        let question = "Can you explain this line?";
+        rt.ime(rune::Ime::Commit(question.into()));
+        step(rt);
+        screenshot(rt, &dir.join("review-phone-line-question.png"))?;
+        rt.set_viewport((740.0, 800.0), 1.0);
+        rt.set_display_features([rune::DisplayFeature::hinge(
+            [300.0, 0.0, 20.0, 800.0],
+            rune::DisplayFeatureOrientation::Vertical,
+            rune::DisplayFeatureState::Flat,
+        )]);
+        step(rt);
+        let [x, y, width, height] = rt
+            .presented("review-draft-dialog")
+            .context("Folded comment editor")?
+            .0.map(|value| value * rt.zoom());
+        ensure!(
+            x >= 320.0 && y >= 0.0 && x + width <= 740.5 && y + height <= 375.5,
+            "The comment editor must stay on one side of the hinge above the keyboard"
+        );
+        screenshot(rt, &dir.join("review-folded-line-question.png"))?;
+        rt.set_viewport((664.0, 800.0), 1.0);
+        rt.set_display_features([rune::DisplayFeature::hinge(
+            [320.0, 0.0, 24.0, 800.0],
+            rune::DisplayFeatureOrientation::Vertical,
+            rune::DisplayFeatureState::Flat,
+        )]);
+        rt.set_keyboard_inset(620.0);
+        step(rt);
+        screenshot(rt, &dir.join("review-folded-line-question-short-keyboard.png"))?;
+        crate::proof::visible_controls(
+            rt,
+            &[
+                "review-draft-source",
+                "review-draft-recipient",
+                "review-draft-cancel",
+                "review-question-prepare",
+            ],
+        )?;
+        for key in ["review-draft-input", "review-question-prepare"] {
+            let [x, y, width, height] = rt
+                .presented(key)
+                .with_context(|| format!("Folded question control {key}"))?
+                .0.map(|value| value * rt.zoom());
+            ensure!(
+                x >= 0.0 && x + width <= 320.5 && y >= 0.0 && y + height <= 180.5,
+                "{key} crosses the hinge or keyboard: [{x}, {y}, {width}, {height}]"
+            );
+        }
+        rt.set_viewport((536.0, 800.0), 1.0);
+        rt.set_display_features([rune::DisplayFeature::hinge(
+            [256.0, 0.0, 24.0, 800.0],
+            rune::DisplayFeatureOrientation::Vertical,
+            rune::DisplayFeatureState::Flat,
+        )]);
+        step(rt);
+        screenshot(rt, &dir.join("review-folded-question-125.png"))?;
+        crate::proof::visible_controls(rt, &["review-draft-source", "review-draft-recipient"])?;
+        for (key, minimum_height) in [
+            ("review-draft-input", 26.0),
+            ("review-draft-cancel", 44.0),
+            ("review-draft-save", 44.0),
+            ("review-question-prepare", 44.0),
+        ] {
+            let element = rt.elements().into_iter()
+                .find(|element| element.key.as_deref() == Some(key))
+                .with_context(|| format!("Folded question control {key}"))?;
+            ensure!(
+                element.visible[2] >= 44.0 && element.visible[3] >= minimum_height - 0.1,
+                "The shortest 125% question needs usable editing and delivery controls: {key} {:?}",
+                element.visible
+            );
+        }
+        ensure!(crate::proof::focused(rt, "review-draft-input"));
+        let (x, y) = rt.find("review-question-prepare").context("Touch Paste to agent above the keyboard")?;
+        rt.touch(11, rune::TouchPhase::Started, x, y, 0.8);
+        rt.touch(11, rune::TouchPhase::Ended, x, y, 0.85);
+        let prepared = wait(rt, |s| {
+            crate::command_ui::navigation::review_handoff_pending(s)
+        });
+        if let Err(error) = prepared {
+            screenshot(rt, &dir.join("review-phone-question-handoff-failed.png"))?;
+            return Err(error).context("Wait for Rex to acknowledge the phone review paste");
+        }
+        rt.set_display_features([]);
+        rt.set_keyboard_inset(0.0);
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        screenshot(rt, &dir.join("review-phone-question-ready.png"))?;
+        ensure!(
+            rt.state.compact_review_pane == super::CompactPane::Agent
+                && rt.state.review_agent_route() == Some(&route)
+                && crate::proof::focused(rt, &super::agent::input_key(&route))
+                && rt.find("review-agent-handoff-ready").is_some()
+                && rt.find("compact-question-ready").is_some(),
+            "Ready question changed pane or focus. Agent pane {}, exact route {}, terminal focus {}, header cue {}, composer cue {}",
+            rt.state.compact_review_pane == super::CompactPane::Agent,
+            rt.state.review_agent_route() == Some(&route),
+            crate::proof::focused(rt, &super::agent::input_key(&route)),
+            rt.find("review-agent-handoff-ready").is_some(),
+            rt.find("compact-question-ready").is_some(),
+        );
+        ensure!(
+            !preview_contains(&rt.state.snapshot.review.agent, question),
+            "Preparing should leave the question unsent"
+        );
+        let (x, y) = rt
+            .find("compact-terminal-send")
+            .context("Send question button")?;
+        rt.touch(8, rune::TouchPhase::Started, x, y, 1.0);
+        rt.touch(8, rune::TouchPhase::Ended, x, y, 1.1);
+        wait(rt, |s| preview_contains(&s.snapshot.review.agent, question))
+            .context("Send should submit the prepared question to the active agent")?;
+        ensure!(
+            !crate::command_ui::navigation::review_handoff_pending(&rt.state)
+                && rt
+                    .state
+                    .compact_review_drafts
+                    .get(&route.target)
+                    .is_some_and(|draft| draft.text == composer_draft)
+                && !preview_contains(&rt.state.snapshot.review.agent, composer_draft),
+            "Send should dismiss the cue and preserve any separate composer draft"
+        );
+        crate::proof::laptop_scale(rt, false);
+        tap(rt, "compact-review-agent")?;
+        wait(rt, |s| s.review_agent_route().is_some())?;
+        screenshot(rt, &dir.join("review-phone-agent.png"))?;
+        ensure!(rt.find("compact-terminal-input").is_some());
+        ensure!(rt.find("review-detail").is_none());
+        let mut live = None;
+        rt.update(|s, _| {
+            live = Some(s.snapshot.clone());
+            s.snapshot.cached_sessions = Some(std::mem::take(&mut s.snapshot.sessions));
+            s.snapshot.connection = collie::worker::Connection::Connecting;
+            s.snapshot.catalog_loaded = false;
+            s.snapshot.review = Default::default();
+        });
+        rt.frame(1.0 / 60.0);
+        crate::proof::capture_presented(rt, &dir.join("review-agent-catalog-reconnecting.png"))?;
+        ensure!(
+            rt.find("compact-review-agent").is_some()
+                && rt.find("compact-terminal-input").is_some()
+                && rt.find("review-detail").is_none(),
+            "A temporary Rex catalog gap switched away from the linked agent and its draft"
+        );
+        let (x, y) = rt.find("compact-terminal-input").context("Cached Review composer")?;
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        let mut select = app_chord('a');
+        select.mods.shift = false;
+        rt.key(select);
+        rt.frame(1.0 / 60.0);
+        let edited = "Draft edited beside the patch during reconnect";
+        rt.ime(rune::Ime::Commit(edited.into()));
+        rt.frame(1.0 / 60.0);
+        let draft_matches = |s: &State| {
+            s.compact_review_drafts
+                .get(&route.target)
+                .is_some_and(|draft| draft.text == edited)
+        };
+        ensure!(draft_matches(&rt.state));
+        rt.update(|s, _| {
+            s.snapshot.connection = collie::worker::Connection::Online("fixture".into());
+        });
+        rt.frame(1.0 / 60.0);
+        let tree = rt.accessibility_json();
+        let send = crate::proof::accessibility_node(&tree, "compact-terminal-send")
+            .context("Send while the Review catalog is still loading")?;
+        ensure!(
+            send["states"].as_array().is_some_and(|states| states.contains(&serde_json::json!("disabled"))),
+            "Send became available before the exact linked Rex route returned"
+        );
+        rt.update(|s, _| {
+            s.snapshot = live.take().expect("Saved live Rex state");
+            s.sync_review_previews();
+        });
+        wait(rt, |s| {
+            s.review_agent_route()
+                .is_some_and(|current| current.target == route.target)
+        })
+        .context("Catalog recovery should return to the same linked Rex target")?;
+        ensure!(
+            draft_matches(&rt.state) && crate::proof::focused(rt, "compact-terminal-input"),
+            "Catalog recovery should preserve the linked terminal's edited draft and focus"
+        );
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        let prefix = "CLAUDE_REVIEW_AGENT";
+        let terminal_row = || {
+            let frame = rt.state.snapshot.review.agent.as_ref()?.as_ref().ok()?;
+            frame
+                .contents()
+                .lines()
+                .position(|line| line.starts_with(prefix))
+        };
+        let terminal_row = terminal_row().context("Visible agent output")?;
+        let grid = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("review-agent-grid-content"))
+            .context("Review agent grid")?
+            .rect;
+        let cell = rune::text::measure("M", &[], crate::ui::mono(), None).0;
+        let start = grid[0] + 0.2 * cell;
+        let end = grid[0] + (prefix.len() as f32 - 0.2) * cell;
+        let y = grid[1] + (terminal_row as f32 + 0.5) * crate::terminal::CELL_H;
+        rt.touch(9, rune::TouchPhase::Started, start, y, 2.0);
+        rt.frame(2.6);
+        rt.touch(9, rune::TouchPhase::Ended, start, y, 2.7);
+        rt.resolve_popup(Some("select-text"))
+            .context("Select linked agent output")?;
+        step(rt);
+        rt.touch(10, rune::TouchPhase::Started, start, y, 3.0);
+        rt.touch(10, rune::TouchPhase::Moved, end, y, 3.05);
+        rt.touch(10, rune::TouchPhase::Ended, end, y, 3.1);
+        wait(rt, |s| {
+            s.snapshot
+                .review
+                .agent
+                .as_ref()
+                .and_then(|frame| frame.as_ref().ok())
+                .is_some_and(|frame| frame.rows.iter().any(|row| row.selected.is_some()))
+        })?;
+        screenshot(rt, &dir.join("review-phone-touch-selection.png"))?;
+        let (x, y) = rt
+            .find("terminal-touch-copy")
+            .context("Agent clipboard action")?;
+        rt.touch(11, rune::TouchPhase::Started, x, y, 4.0);
+        rt.touch(11, rune::TouchPhase::Ended, x, y, 4.05);
+        wait(rt, |_| {
+            clipboard.text().is_some_and(|text| text.as_str() == prefix)
+        })
+        .context("Copy the exact linked agent selection")?;
+        ensure!(rt.find("terminal-touch-selection").is_none());
+
+        rt.key(crate::proof::palette_chord());
+        step(rt);
+        rt.paste("Find in patch");
+        step(rt);
+        tap(rt, "palette-command/review-find-patch")?;
+        wait(rt, |s| s.review.finder.open).with_context(|| {
+            format!(
+                "Find in patch did not open (compact={}, palette={}, agent={})",
+                rt.state.compact_layout,
+                rt.find("palette-query").is_some(),
+                rt.state.compact_review_pane == super::CompactPane::Agent
+            )
+        })?;
+        ensure!(
+            rt.state.compact_review_pane == super::CompactPane::Detail
+                && rt.find("diff-find-input").is_some()
+                && crate::proof::focused(rt, "diff-find-input"),
+            "Find in patch should reveal and focus the compact patch (compact={}, detail={}, input={}, focused={})",
+            rt.state.compact_layout,
+            rt.state.compact_review_pane == super::CompactPane::Detail,
+            rt.find("diff-find-input").is_some(),
+            crate::proof::focused(rt, "diff-find-input")
+        );
+        screenshot(rt, &dir.join("review-phone-find-from-agent.png"))?;
+        rt.key(Key::Escape.into());
+        step(rt);
+        tap(rt, "compact-review-agent")?;
+        rt.key(crate::proof::palette_chord());
+        step(rt);
+        rt.paste("Go to file");
+        step(rt);
+        tap(rt, "palette-command/review-go-file")?;
+        wait(rt, crate::review_ui::files::open)?;
+        ensure!(
+            rt.state.compact_review_pane == super::CompactPane::Detail
+                && rt.find("diff-file-query").is_some(),
+            "Go to file should reveal the compact patch behind its picker"
+        );
+        rt.key(Key::Escape.into());
+        step(rt);
+        tap(rt, "compact-review-detail")?;
+        let selection = rt
+            .state
+            .review
+            .selection_key()
+            .context("Selected review")?
+            .to_owned();
+        rt.set_viewport((840.0, 420.0), 1.0);
+        screenshot(rt, &dir.join("review-landscape-patch-agent.png"))?;
+        let input = super::agent::input_key(rt.state.review_agent_route().context("Wide agent")?);
+        ensure!(rt.find("review-detail").is_some() && rt.find(&input).is_some());
+        tap(rt, &input)?;
+        ensure!(crate::proof::focused(rt, &input));
+        rt.set_viewport((390.0, 800.0), 1.0);
+        screenshot(rt, &dir.join("review-refolded-agent.png"))?;
+        ensure!(
+            rt.state.compact_review_pane == super::CompactPane::Agent
+                && crate::proof::focused(rt, &input)
+                && rt.state.review.selection_key() == Some(&selection),
+            "Refolding should keep the same review and the linked agent's keyboard focus"
+        );
+        rt.set_viewport((1040.0, 720.0), 1.0);
+        screenshot(rt, &dir.join("review-unfolded-agent.png"))?;
+        ensure!(rt.find("review-detail").is_some() && crate::proof::focused(rt, &input));
+        rt.set_display_features([rune::DisplayFeature::hinge(
+            [510.0, 0.0, 20.0, 720.0],
+            rune::DisplayFeatureOrientation::Vertical,
+            rune::DisplayFeatureState::Flat,
+        )]);
+        screenshot(rt, &dir.join("review-with-hinge.png"))?;
+        let ([x, _, width, _], _) = rt.presented(&input).context("Agent beside the hinge")?;
+        ensure!(x + width <= 510.5 && crate::proof::focused(rt, &input));
+        let after_fold = "AGENT_INPUT_AFTER_FOLD";
+        rt.key(Key::Text(after_fold.into()).into());
+        rt.key(Key::Enter.into());
+        wait(rt, |s| {
+            preview_contains(&s.snapshot.review.agent, after_fold)
+        })
+        .context("Hardware keyboard should keep sending to the linked terminal after resizing")?;
+        rt.set_display_features([]);
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        rt.update(super::focus_queue);
+        step(rt);
+        rt.key(Key::Text("a".into()).into());
+        step(rt);
+        ensure!(rt.state.compact_review_pane == super::CompactPane::Agent);
+        tap(rt, "compact-review-detail")?;
+        rt.update(|s, tx| {
+            s.review.set_file(0, tx);
+            tx.scroll_to_instant(super::diff::SCROLL, 0.0, 0.0);
+        });
+        step(rt);
+        let code = rt.elements().into_iter().find(|node| {
+            node.key.as_deref().is_some_and(|key| key.starts_with("diff-code/"))
+                && node.text.as_deref().is_some_and(|text| text.contains("fn example()"))
+                && node.visible[3] >= node.rect[3] - 0.5
+        }).context("A code line to select in the compact patch")?;
+        let [x, y, width, height] = code.visible;
+        let (x, y) = (x + width.min(88.0) / 2.0, y + height / 2.0);
+        let select_code = |rt: &mut Runtime<State>, time| -> Result<()> {
+            rt.touch(80, rune::TouchPhase::Started, x, y, time);
+            rt.frame(0.6);
+            rt.touch(80, rune::TouchPhase::Ended, x, y, time + 0.7);
+            rt.resolve_popup(Some("select-code-text"))
+                .context("Select code text from its long-press menu")?;
+            for _ in 0..3 {
+                step(rt);
+            }
+            ensure!(
+                rt.selected_text().is_some_and(|quote| quote.contains("fn example()")),
+                "The long-press action did not select the code"
+            );
+            crate::proof::visible_controls(rt, &["review-selection-comment", "review-selection-cancel"])
+                .with_context(|| format!(
+                    "Selected code needs actions (compact={}, pending={}, selection={:?})",
+                    rt.state.compact_layout,
+                    rt.state.review.pending,
+                    rt.state.review.touch_code_selection,
+                ))?;
+            Ok(())
+        };
+        select_code(rt, 8.0)?;
+        screenshot(rt, &dir.join("review-phone-selected-code-actions.png"))?;
+        crate::proof::android_back(rt);
+        for _ in 0..2 {
+            step(rt);
+        }
+        ensure!(
+            rt.state.compact_review_pane == super::CompactPane::Detail
+                && rt.find("review-selection-actions").is_none()
+                && rt.selected_text().is_none_or(|text| text.is_empty()),
+            "Android Back should leave the patch in view and clear the selection. Patch shown {}, actions shown {}, selection {:?}",
+            rt.find("review-detail").is_some(),
+            rt.find("review-selection-actions").is_some(),
+            rt.selected_text(),
+        );
+        select_code(rt, 9.0)?;
+        let quote = rt.selected_text().context("Selected lines")?;
+        rt.set_viewport((536.0, 800.0), 1.0);
+        rt.set_display_features([rune::DisplayFeature::hinge(
+            [256.0, 0.0, 24.0, 800.0],
+            rune::DisplayFeatureOrientation::Vertical,
+            rune::DisplayFeatureState::Flat,
+        )]);
+        rt.set_keyboard_inset(620.0);
+        step(rt);
+        ensure!(
+            rt.selected_text().as_deref() == Some(quote.as_str()),
+            "Replacing the app header with the pane tabs should keep the exact code selection"
+        );
+        crate::proof::visible_controls(rt, &["review-selection-comment", "review-selection-cancel"])?;
+        let (x, y) = rt.find("review-selection-comment").context("Comment on selected code")?;
+        rt.touch(81, rune::TouchPhase::Started, x, y, 10.0);
+        rt.touch(81, rune::TouchPhase::Ended, x, y, 10.1);
+        step(rt);
+        let quote_visible = rt.elements().into_iter().any(|node| {
+            node.text.as_deref() == Some(quote.trim()) && node.visible[3] > 0.0
+        });
+        ensure!(
+            rt.find("review-draft-input").is_some()
+                && quote_visible
+                && rt.find("review-selection-actions").is_none(),
+            "A single tap on Comment should open a draft with the exact quote"
+        );
+        screenshot(rt, &dir.join("review-phone-selected-code-comment.png"))?;
+        let saved = super::drafts::count(&rt.state);
+        rt.ime(rune::Ime::Commit("Why is this change needed?".into()));
+        step(rt);
+        tap(rt, "review-draft-save")?;
+        ensure!(
+            !super::drafts::open(&rt.state) && super::drafts::count(&rt.state) == saved + 1,
+            "Saving a selected-code comment should keep one local note"
+        );
+        wait(rt, |s| crate::command_ui::navigation::feedback(s, false).is_some())?;
+        let feedback = rt.elements().into_iter().find(|element| {
+            element.key.as_deref() == Some("navigation-feedback")
+                && element.text.as_deref() == Some("Draft saved")
+        }).context("Local save confirmation beside the folded pane tabs")?;
+        ensure!(
+            feedback.visible[2] >= 44.0 && feedback.visible[3] >= 12.0,
+            "The folded patch should show the save confirmation"
+        );
+        screenshot(rt, &dir.join("review-folded-selected-code-saved.png"))?;
+        println!(
+            "PASS compact Review keeps its linked terminal through fold transitions and sends long-press questions after confirmation"
+        );
+        return Ok(());
+    }
     ensure!(
         rt.find("review-agent-questions").is_none(),
         "A new Review profile should leave the questions pane collapsed until requested",
@@ -11447,7 +12795,7 @@ pub fn run(rt: &mut Runtime<State>, dir: &Path, questions: &str) -> Result<()> {
         rt.state.review.requested_tuicr.as_ref() == Some(&local),
         "local review moved when returning to Review"
     );
-    tap(rt, "connection-details")?;
+    crate::proof::open_diagnostics(rt)?;
     let revision = rt.state.revision;
     let (x, y) = rt
         .find("connection-reconnect")
@@ -13267,6 +14615,40 @@ fn prove_question_pane(rt: &mut Runtime<State>, dir: &Path, question: &str) -> R
     rt.update(|s, tx| s.update_attention(attention, tx));
     step(rt);
     crate::proof::return_on(rt, super::agent::QUESTIONS_TOGGLE)?;
+    crate::proof::laptop_scale(rt, false);
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    tap(rt, "compact-review-agent")?;
+    if rt.find("review-agent-questions").is_none() {
+        tap(rt, super::agent::QUESTIONS_TOGGLE)?;
+    }
+    ensure!(rt.find("review-agent-questions").is_some(), "The phone agent must show the seeded questions");
+    tap(rt, &details)?;
+    ensure!(rt.state.review.expanded_question.as_deref() == Some(question));
+    rt.update(|_, tx| tx.focus_when_shown("compact-terminal-input", false));
+    step(rt);
+    ensure!(
+        crate::proof::focused(rt, "compact-terminal-input"),
+        "The composer must be focused before Android Back"
+    );
+    crate::proof::android_back(rt);
+    ensure!(
+        rt.state.review.expanded_question.is_none()
+            && rt.find("review-agent-questions").is_some()
+            && crate::proof::focused(rt, "compact-terminal-input"),
+        "Android Back should collapse question details and keep composer focus. Expanded {:?}, questions visible {}, composer focused {}",
+        rt.state.review.expanded_question,
+        rt.find("review-agent-questions").is_some(),
+        crate::proof::focused(rt, "compact-terminal-input")
+    );
+    crate::proof::android_back(rt);
+    ensure!(
+        rt.find("review-agent-questions").is_none()
+            && crate::proof::focused(rt, "compact-terminal-input")
+            && rt.state.review_agent_route() == Some(&route)
+            && (rt.state.review.file, rt.state.review.highlight) == reading,
+        "Android Back should dismiss the questions without leaving the linked agent or patch"
+    );
     println!(
         "PASS Review questions keep keyboard paging, focus cycling and disappearance in the exact patch and linked agent"
     );
@@ -14089,6 +15471,232 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     wait(rt, |s| {
         preview_contains(&s.snapshot.review.agent, "CLAUDE_REVIEW_AGENT")
     })?;
+    if std::env::var_os("COLLIE_TEST_REVIEW_COMPOSER_DRAFTS").is_some() {
+        rt.update(|s, _| {
+            crate::command_ui::CommandView::restore_connection_state(s, "phone-review-test".into(), false);
+        });
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        rt.update(|s, tx| {
+            s.focus_review_agent(tx);
+        });
+        step(rt);
+        let switch = |rt: &mut Runtime<State>, choice: &str, target: &Target| -> Result<()> {
+            tap(rt, "review-switch-agent")?;
+            tap(rt, choice)?;
+            wait(rt, |s| {
+                s.review_agent_route()
+                    .is_some_and(|route| &route.target == target)
+            })
+        };
+        let enter = |rt: &mut Runtime<State>, text: &str| -> Result<()> {
+            tap(rt, "compact-terminal-input")?;
+            rt.ime(rune::Ime::Commit(text.into()));
+            step(rt);
+            Ok(())
+        };
+        let draft = |s: &State, target: &Target| {
+            s.compact_review_drafts
+                .get(target)
+                .map(|edit| edit.text.clone())
+        };
+        let claude_draft = "Draft for the Claude review";
+        enter(rt, claude_draft)?;
+        ensure!(draft(&rt.state, &claude.target).as_deref() == Some(claude_draft));
+        tap(rt, "review-switch-agent")?;
+        screenshot(rt, &dir.join("review-phone-linked-agents.png"))?;
+        let controls = [
+            "review-switch-agent",
+            "review-open-agent",
+            claude_key.as_str(),
+            codex_key.as_str(),
+        ];
+        crate::proof::visible_controls(rt, &controls)?;
+        let outcomes = controls.map(|key| rt.presented(key).map(|(bounds, _)| bounds));
+        rt.update(|_, tx| tx.focus_when_shown("compact-terminal-input", false));
+        step(rt);
+        ensure!(focused(rt, "compact-terminal-input") && rt.find("review-agent-choices").is_some());
+        crate::proof::android_back(rt);
+        ensure!(
+            rt.state.compact_review_pane == super::CompactPane::Agent
+                && rt.find("review-agent-choices").is_none()
+                && focused(rt, "compact-terminal-input")
+                && rt.state.review_agent_route().is_some_and(|route| route.target == claude.target)
+                && draft(&rt.state, &claude.target).as_deref() == Some(claude_draft),
+            "Android Back should dismiss the linked-agent picker and keep the active terminal and draft"
+        );
+        for (key, bounds) in controls.into_iter().zip(outcomes) {
+            let bounds = bounds.with_context(|| format!("Missing linked-agent action {key}"))?;
+            ensure!(
+                bounds[2] >= 44.0 && bounds[3] >= 44.0,
+                "{key} needs a full touch target: {bounds:?}"
+            );
+        }
+        rt.set_viewport((680.0, 360.0), 1.0);
+        rt.set_keyboard_inset(180.0);
+        step(rt);
+        tap(rt, "compact-terminal-keys")?;
+        screenshot(rt, &dir.join("review-landscape-agent-keyboard.png"))?;
+        crate::proof::visible_controls(rt, &[
+            "compact-review-queue",
+            "compact-review-detail",
+            "compact-review-agent",
+            "compact-terminal-input-viewport",
+            "compact-terminal-send",
+            "compact-special-key/c",
+            "review-detail-title",
+        ])?;
+        let ([_, _, _, height], _) = rt.presented("review-agent-grid-viewport")
+            .context("Landscape linked agent terminal above the keyboard")?;
+        ensure!(
+            height >= 2.0 * crate::terminal::CELL_H,
+            "The linked terminal has only {height} points for output in landscape"
+        );
+        let ([_, _, width, _], _) = rt.presented("compact-terminal-input-viewport")
+            .context("Landscape linked agent composer")?;
+        ensure!(
+            width >= 150.0,
+            "The linked agent composer has only {width} points for the draft with Keys open"
+        );
+        ensure!(focused(rt, "compact-terminal-input") && draft(&rt.state, &claude.target).as_deref() == Some(claude_draft));
+        rt.set_viewport((840.0, 360.0), 1.0);
+        step(rt);
+        crate::proof::visible_controls(rt, &["compact-review-agent", "compact-terminal-send"])?;
+        ensure!(
+            focused(rt, "compact-terminal-input")
+                && draft(&rt.state, &claude.target).as_deref() == Some(claude_draft)
+                && rt.state.review_agent_route().is_some_and(|route| route.target == claude.target)
+        );
+        screenshot(rt, &dir.join("review-unfolded-landscape-keyboard.png"))?;
+        for pane_width in [390.0, 320.0] {
+            rt.set_viewport((2.0 * pane_width + 24.0, 800.0), 1.0);
+            rt.set_display_features([rune::DisplayFeature::hinge(
+                [pane_width, 0.0, 24.0, 800.0],
+                rune::DisplayFeatureOrientation::Vertical,
+                rune::DisplayFeatureState::Flat,
+            )]);
+            rt.set_keyboard_inset(620.0);
+            step(rt);
+            let controls = [
+                "compact-review-agent", "compact-terminal-input-viewport",
+                "compact-terminal-send", "compact-keys-scroll",
+            ];
+            for key in controls {
+                let ([x, y, width, height], _) = rt.presented(key)
+                    .with_context(|| format!("Missing folded Review control {key}"))?;
+                ensure!(
+                    width >= 44.0 && x >= 0.0 && x + width <= pane_width + 0.5
+                        && y >= 0.0 && y + height <= 180.5,
+                    "{key} clips in the {pane_width}-point Review pane: [{x}, {y}, {width}, {height}]"
+                );
+            }
+            ensure!(
+                focused(rt, "compact-terminal-input")
+                    && draft(&rt.state, &claude.target).as_deref() == Some(claude_draft)
+                    && rt.state.review_agent_route().is_some_and(|route| route.target == claude.target),
+                "Folding above the keyboard should keep the exact Review terminal and its draft"
+            );
+            screenshot(rt, &dir.join(format!("review-agent-fold-keyboard-{pane_width}.png")))?;
+        }
+        rt.set_display_features([]);
+        rt.set_viewport((390.0, 800.0), 1.0);
+        rt.set_keyboard_inset(0.0);
+        step(rt);
+        tap(rt, "compact-terminal-keys")?;
+        crate::proof::laptop_scale(rt, true);
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        tap(rt, "compact-terminal-input")?;
+        rt.set_viewport((256.0, 360.0), 1.0);
+        rt.set_keyboard_inset(180.0);
+        screenshot(rt, &dir.join("review-agent-fold-keyboard-125.png"))?;
+        let input = rt.presented("compact-terminal-input-viewport")
+            .context("Folded Review composer at 125%")?.0;
+        ensure!(
+            input[2] >= 72.0 && (input[0] + input[2]) * rt.zoom() <= 256.5
+                && (input[1] + input[3]) * rt.zoom() <= 180.5
+                && focused(rt, "compact-terminal-input")
+                && draft(&rt.state, &claude.target).as_deref() == Some(claude_draft)
+                && rt.state.review_agent_route().is_some_and(|route| route.target == claude.target),
+            "The folded, scaled Review composer should fit and retain its linked draft: {input:?}"
+        );
+        rt.set_keyboard_inset(0.0);
+        crate::proof::laptop_scale(rt, false);
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        tap(rt, "compact-terminal-keys")?;
+        wait(rt, |s| s.review.agent_size.is_some_and(|(_, rows)| rows > 4))
+            .context("A usable grid in the tall linked terminal")?;
+        let visible_size = rt.state.review.agent_size.context("Visible linked terminal grid")?;
+        rt.set_keyboard_inset(710.0);
+        step(rt);
+        let ([_, _, _, hidden_height], _) = rt.presented("review-agent-grid-viewport")
+            .context("Obscured linked terminal grid")?;
+        ensure!(
+            hidden_height < crate::terminal::CELL_H,
+            "The fixture must obscure the linked terminal, but it has {hidden_height} points"
+        );
+        ensure!(
+            rt.state.review.agent_size == Some(visible_size),
+            "Obscuring the linked terminal changed its usable grid from {visible_size:?} to {:?}",
+            rt.state.review.agent_size
+        );
+        rt.set_viewport((840.0, 360.0), 1.0);
+        rt.set_keyboard_inset(180.0);
+        step(rt);
+        tap(rt, "compact-terminal-keys")?;
+        tap(rt, "compact-review-queue")?;
+        crate::proof::visible_controls(rt, &["review-queue-heading"])?;
+        rt.update(|_, tx| tx.focus("compact-review-queue", true));
+        step(rt);
+        rt.key(Key::Down.into());
+        step(rt);
+        ensure!(focused(rt, "compact-review-detail"));
+        rt.key(Key::Enter.into());
+        step(rt);
+        ensure!(rt.find("review-detail").is_some());
+        tap(rt, "compact-review-agent")?;
+        wait(rt, |s| preview_contains(&s.snapshot.review.agent, "CLAUDE_REVIEW_AGENT"))?;
+        ensure!(draft(&rt.state, &claude.target).as_deref() == Some(claude_draft));
+        rt.set_keyboard_inset(0.0);
+        rt.set_viewport((390.0, 800.0), 1.0);
+        step(rt);
+        let original_font = rt.state.command.terminal_font_size();
+        let route = rt.state.review_agent_route().context("Claude's review terminal")?;
+        let (x, y) = rt.find(&super::agent::input_key(route)).context("Pinch location")?;
+        for (phase, delta) in [
+            (rune::GesturePhase::Began, 0.0),
+            (rune::GesturePhase::Moved, 0.3),
+            (rune::GesturePhase::Ended, 0.0),
+        ] {
+            rt.magnify_event(rune::MagnifyEvent::new(delta).at(x, y).phase(phase));
+            step(rt);
+        }
+        ensure!(rt.state.command.terminal_font_size() > original_font);
+        crate::proof::visible_controls(rt, &["terminal-font-confirmation"])?;
+        screenshot(rt, &dir.join("review-compact-agent-font-confirmation.png"))?;
+        switch(rt, &codex_key, &codex.target)?;
+        wait(rt, |s| preview_contains(&s.snapshot.review.agent, "CODEX_REVIEW_AGENT"))?;
+        ensure!(
+            rt.elements().iter().all(|node| node.key.as_deref() != Some("terminal-font-confirmation")),
+            "The Claude terminal's font confirmation carried over to Codex"
+        );
+        rt.update(|s, _| crate::command_ui::CommandView::save_terminal_font_size(s, original_font));
+        step(rt);
+        let codex_draft = "Draft for the Codex review\n\nPlease explain the error check.";
+        enter(rt, codex_draft)?;
+        ensure!(draft(&rt.state, &codex.target).as_deref() == Some(codex_draft));
+        switch(rt, &claude_key, &claude.target)?;
+        ensure!(draft(&rt.state, &claude.target).as_deref() == Some(claude_draft));
+        ensure!(
+            !preview_contains(&rt.state.snapshot.review.agent, claude_draft)
+                && !preview_contains(&rt.state.snapshot.review.agent, codex_draft),
+            "Switching review agents must keep both drafts unsent"
+        );
+        screenshot(rt, &dir.join("review-compact-agent-draft-restored.png"))?;
+        println!("PASS each linked Review agent keeps its own unsent composer draft");
+        return Ok(());
+    }
     if std::env::var_os("COLLIE_TEST_REVIEW_COMPACT_AGENT_BAR").is_some() {
         tap_review_tool(rt, "review-native")?;
         wait(rt, |s| s.review.file().is_some())?;
@@ -14118,18 +15726,36 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         };
         header(rt, "Claude fixture", "Claude fixture")?;
         crate::proof::visible_controls(rt, &[super::agent::QUESTIONS_TOGGLE])?;
+        screenshot(rt, &dir.join("review-compact-agent-bar-125.png"))?;
         ensure!(
             rt.elements().iter().any(|node| {
-                node.key.as_deref() == Some("review-detail-title") && node.visible[2] > 116.0
+                node.key.as_deref() == Some("review-detail-title")
+                    && node.text.as_deref()
+                        == rt
+                            .state
+                            .review
+                            .selected_pull()
+                            .map(|pull| pull.title.as_str())
+                    && node.visible[2] > 116.0
+            }) && rt.elements().iter().any(|node| {
+                node.key.as_deref() == Some("review-detail-pr-reference")
+                    && node.text.as_deref() == Some("#1")
+                    && node.label.as_deref() == Some(pr)
             }),
-            "The compact layout should leave room for a recognizable pull request title"
+            "The compact Agent pane should keep the selected pull request title and reference visible"
         );
-        screenshot(rt, &dir.join("review-compact-agent-bar-125.png"))?;
         let reading = (rt.state.review.file, rt.state.review.highlight);
         crate::proof::return_on(rt, super::agent::QUESTIONS_TOGGLE)?;
         screenshot(rt, &dir.join("review-compact-questions-125.png"))?;
-        header(rt, "Claude fixture", "Claude")?;
-        crate::proof::visible_controls(rt, &[super::agent::QUESTIONS_TOGGLE])?;
+        header(rt, "Claude fixture", "Claude fixture")?;
+        crate::proof::visible_controls(
+            rt,
+            &[
+                super::agent::QUESTIONS_TOGGLE,
+                "review-detail-title",
+                "review-detail-pr-reference",
+            ],
+        )?;
         crate::proof::return_on(rt, "review-switch-agent")?;
         screenshot(rt, &dir.join("review-compact-agent-picker-125.png"))?;
         ensure!(focused(rt, &codex_key));
@@ -14147,7 +15773,22 @@ fn prove_switch_agents(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 && rt.find("review-agent-questions").is_none(),
             "Switching the compact companion should keep the patch and only show that agent's questions"
         );
+        rt.set_viewport((390.0, 780.0), 1.0);
+        step(rt);
+        crate::proof::visible_controls(
+            rt,
+            &[
+                "compact-review-detail",
+                "compact-review-agent",
+                "review-detail-title",
+                "review-detail-pr-reference",
+            ],
+        )?;
+        screenshot(rt, &dir.join("review-phone-agent-pr-context-125.png"))?;
         println!("PASS the compact review names the exact companion before and after switching");
+        println!(
+            "PASS the Agent pane keeps the selected pull request beside the pane tabs at phone widths"
+        );
         return Ok(());
     }
     if !matches!(rt.state.review.detail, Detail::Tuicr(_)) {

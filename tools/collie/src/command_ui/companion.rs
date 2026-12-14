@@ -29,13 +29,13 @@ pub(crate) fn toggle(s: &mut State, _: &mut Tx) {
     else {
         return;
     };
-    let pin = (s.command.preferences.pinned_terminal.as_ref() != Some(&target)).then_some(target);
-    CommandView::change(s, move |prefs| prefs.pinned_terminal = pin.clone());
+    let pin = (s.command.navigation().pinned_terminal.as_ref() != Some(&target)).then_some(target);
+    CommandView::change_navigation(s, move |navigation| navigation.pinned_terminal = pin.clone());
     super::terminal_tools::reset(s);
 }
 
 fn unpin(s: &mut State, tx: &mut Tx) {
-    CommandView::change(s, |prefs| prefs.pinned_terminal = None);
+    CommandView::change_navigation(s, |navigation| navigation.pinned_terminal = None);
     tx.focus("terminal", false);
 }
 
@@ -43,11 +43,11 @@ fn visible(s: &State) -> Option<&Target> {
     if s.epic.open || s.today.open || s.review.open || super::split::visible(s) {
         return None;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.html.open() {
         return None;
     }
-    let pinned = s.command.preferences.pinned_terminal.as_ref()?;
+    let pinned = s.command.navigation().pinned_terminal.as_ref()?;
     if s.snapshot.selected.as_ref() == Some(pinned) || terminal_for(s, pinned).is_none() {
         return None;
     }
@@ -73,9 +73,15 @@ pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
     false
 }
 
+#[cfg(all(target_os = "android", feature = "android-client"))]
+pub(crate) fn reset_reader(s: &mut State) {
+    s.command.companion.requested = None;
+    s.command.companion.wheel = 0.0;
+}
+
 pub(crate) fn pin_button(s: &State) -> El {
     let current = s.snapshot.selected.is_some()
-        && s.command.preferences.pinned_terminal == s.snapshot.selected;
+        && s.command.navigation().pinned_terminal == s.snapshot.selected;
     menu_item(
         "pin-terminal",
         if current {
@@ -89,15 +95,17 @@ pub(crate) fn pin_button(s: &State) -> El {
 }
 
 fn activate(s: &mut State, target: &Target, tx: &mut Tx) {
-    if terminal_for(s, target).is_none() {
+    if visible(s) != Some(target) {
         return;
     }
     let previous = s.snapshot.selected.clone();
-    CommandView::change(s, move |prefs| prefs.pinned_terminal = previous.clone());
+    CommandView::change_navigation(s, move |navigation| {
+        navigation.pinned_terminal = previous.clone();
+    });
     s.open_terminal(target, tx);
 }
 
-fn scroll(s: &mut State, event: WheelEvent, tx: &mut Tx) -> bool {
+fn scroll(s: &mut State, target: &Target, event: WheelEvent, tx: &mut Tx) -> bool {
     if event.mods.alt || event.dx.abs() > event.dy.abs() || !event.dy.is_finite() || event.dy == 0.0
     {
         return false;
@@ -110,11 +118,10 @@ fn scroll(s: &mut State, event: WheelEvent, tx: &mut Tx) -> bool {
     else {
         return false;
     };
-    if frame.wheel != WheelBehavior::History || visible(s) != Some(&frame.target) {
+    if frame.wheel != WheelBehavior::History || &frame.target != target || visible(s) != Some(target) {
         return false;
     }
-    let target = frame.target.clone();
-    if !terminal::passive_wheel_matches(s, event, PassiveTerminal::Companion, &target) {
+    if !terminal::passive_wheel_matches(s, event, PassiveTerminal::Companion, target) {
         tx.live_only();
         return true;
     }
@@ -128,23 +135,20 @@ fn scroll(s: &mut State, event: WheelEvent, tx: &mut Tx) -> bool {
     }
     *wheel -= lines as f32 * cell_h;
     let steady = s.notice.is_empty();
-    if terminal::passive_scroll(s, PassiveTerminal::Companion, target, lines) && steady {
+    if terminal::passive_scroll(s, PassiveTerminal::Companion, target.clone(), lines) && steady {
         tx.live_only();
     }
     true
 }
 
 fn output(s: &State, frame: &TerminalFrame) -> El {
-    terminal::companion(
-        s,
-        frame,
-        terminal::preview_rows(s, s.command.companion.height),
-    )
-    .on_wheel(scroll)
-    .on_layout_tx(|s: &mut State, [_, _, _, height], tx| {
-        let row_height = terminal::cell_height(s);
-        terminal::measure_preview(&mut s.command.companion.height, height, row_height, tx);
-    })
+    let rows = terminal::preview_rows(s, s.command.companion.height);
+    let preview = terminal::companion(s, frame, rows);
+    terminal::passive_preview_gestures(s, preview, frame, PassiveTerminal::Companion, scroll)
+        .on_layout_tx(|s: &mut State, [_, _, _, height], tx| {
+            let row_height = terminal::cell_height(s);
+            terminal::measure_preview(&mut s.command.companion.height, height, row_height, tx);
+        })
 }
 
 fn pane(s: &State, target: &Target) -> El {
@@ -168,8 +172,10 @@ fn pane(s: &State, target: &Target) -> El {
             .as_ref()
             .is_ok_and(|frame| frame.reading_history)
     });
+    let compact = s.compact_layout;
+    let button_height = if compact { 44.0 } else { 27.0 };
     let title = row()
-        .h(36.0)
+        .h(if compact { 44.0 } else { 36.0 })
         .w_full()
         .px(8.0)
         .items_center()
@@ -191,23 +197,27 @@ fn pane(s: &State, target: &Target) -> El {
                 PassiveTerminal::Companion,
                 target,
             )
-            .h(27.0)
+            .h(button_height)
             .px(8.0)
         }))
         .child(
-            chrome_button("activate-companion", "Make active", false, move |s, tx| {
-                activate(s, &open, tx)
-            })
+            chrome_button(
+                "activate-companion",
+                if compact { "Activate" } else { "Make active" },
+                false,
+                move |s, tx| activate(s, &open, tx),
+            )
+            .label("Make active")
             .press_on_return()
             .focus_ring(1.0, -1.0, color(theme::LINK))
-            .h(27.0)
+            .h(button_height)
             .px(8.0),
         )
         .child(
             chrome_button("unpin-companion", "Unpin", false, unpin)
                 .press_on_return()
                 .focus_ring(1.0, -1.0, color(theme::LINK))
-                .h(27.0)
+                .h(button_height)
                 .px(8.0),
         );
     let body = match preview.map(|preview| &preview.output) {

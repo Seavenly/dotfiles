@@ -1,7 +1,28 @@
-use std::{env, path::PathBuf, process::Command};
+use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+    let target = env::var("CARGO_CFG_TARGET_OS");
+    println!("cargo:rerun-if-changed=build.rs");
+    if target.as_deref() == Ok("android") {
+        const MANIFEST: &str = "android/AndroidManifest.xml";
+        println!("cargo:rerun-if-changed={MANIFEST}");
+        let manifest = fs::read_to_string(MANIFEST).expect("Read the Android manifest");
+        let version = manifest
+            .split_once("android:versionName=\"")
+            .and_then(|(_, tail)| tail.split_once('"'))
+            .map(|(version, _)| version)
+            .filter(|version| !version.is_empty() && !version.contains(char::is_whitespace))
+            .expect("Android manifest must declare a literal versionName");
+        println!("cargo:rustc-env=COLLIE_ANDROID_VERSION={version}");
+    }
+    println!("cargo:rustc-check-cfg=cfg(collie_webview)");
+    if target.as_deref() == Ok("macos")
+        || (target.as_deref() == Ok("android")
+            && env::var_os("CARGO_FEATURE_ANDROID_CLIENT").is_some())
+    {
+        println!("cargo:rustc-cfg=collie_webview");
+    }
+    if target.as_deref() != Ok("macos") {
         return;
     }
     println!("cargo:rerun-if-changed=native/report_paths.h");
@@ -11,6 +32,7 @@ fn main() {
         Ok("x86_64") => "x86_64",
         _ => panic!("Unsupported macOS architecture"),
     };
+    let mut objects = Vec::new();
     for bridge in ["local_html", "microphone", "notifications"] {
         let source = format!("native/{bridge}.m");
         println!("cargo:rerun-if-changed={source}");
@@ -30,8 +52,21 @@ fn main() {
             .status()
             .expect("Run the macOS clang compiler");
         assert!(status.success(), "Compile the {bridge} bridge");
-        println!("cargo:rustc-link-arg-bin=collie={}", object.display());
+        objects.push(object);
     }
+    let archive = out.join("libcollie_native.a");
+    let status = Command::new("xcrun")
+        .args(["libtool", "-static", "-o"])
+        .arg(&archive)
+        .args(objects)
+        .status()
+        .expect("Run macOS libtool");
+    assert!(
+        status.success(),
+        "Archive Collie's native platform adapters"
+    );
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=collie_native");
     for framework in [
         "AppKit",
         "AVFoundation",

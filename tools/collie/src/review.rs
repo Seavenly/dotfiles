@@ -3,6 +3,7 @@ use crate::{
     backend::Target,
     hq::Client,
     review_diff::Diff,
+    server_id::{local, qualify, server_of},
     worktree::{DiffScope, ReportPatch},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -628,7 +629,26 @@ pub struct WorktreeLine {
     pub text: String,
 }
 
+// Hosted reviews use the primary. Worktree operations follow their terminal,
+// and a context ticket follows the server that issued the diff.
+#[derive(Clone)]
+struct Owners(Arc<Mutex<Vec<Client>>>);
+impl Owners {
+    fn for_id(&self, id: &str) -> Result<Client> {
+        // Never hold the membership lock during a network request.
+        self.0
+            .lock()
+            .expect("Review owners lock")
+            .iter()
+            .find(|c| c.server == server_of(id))
+            .cloned()
+            .context("This server has no connected HQ service")
+    }
+}
+
 pub struct Worker {
+    primary: String,
+    owners: Owners,
     feed: mpsc::SyncSender<Action>,
     patch: ReadRequests<Action>,
     context: ReadRequests<(u64, ContextRequest)>,
@@ -690,7 +710,23 @@ impl<T: Send + 'static> ReadRequests<T> {
 }
 
 impl Worker {
-    pub(crate) fn start(client: Client, wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
+    pub(crate) fn refresh_members(&self, hq: &crate::hq::Worker) {
+        if self.primary == hq.primary_server() {
+            *self.owners.0.lock().expect("Review owners lock") = hq.review_members();
+        }
+    }
+
+    pub fn primary_server(&self) -> &str {
+        &self.primary
+    }
+
+    pub(crate) fn start(
+        client: Client,
+        members: Vec<Client>,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self> {
+        let primary = client.server.clone();
+        let owners = Owners(Arc::new(Mutex::new(members)));
         let (deliver, results) = mpsc::channel();
         let wake = Arc::new(wake);
         let (feed, feed_actions) = mpsc::sync_channel(8);
@@ -702,14 +738,19 @@ impl Worker {
             .spawn(move || {
                 let mut interval = None;
                 let mut previous = None;
+                let mut validator = crate::hq::SnapshotValidator::default();
                 loop {
                     let action = if let Some(interval) = interval {
-                        feed_actions.recv_timeout(interval)
+                        let delay = crate::polling::current().workspace(interval);
+                        crate::hq::passive_read(&feed_actions, delay, None)
                     } else {
                         feed_actions
                             .recv()
                             .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
                     };
+                    if action.is_ok() {
+                        validator.reset();
+                    }
                     let result = match action {
                         Ok(Action::Watch(value)) => {
                             interval = value;
@@ -717,19 +758,19 @@ impl Worker {
                                 previous = None;
                                 continue;
                             }
-                            fetch_feed(&feed_client, false)
+                            poll_feed(&feed_client, &mut validator)
                         }
-                        Ok(Action::Refresh) => fetch_feed(&feed_client, true),
+                        Ok(Action::Refresh) => refresh_feed(&feed_client).map(Some),
                         Ok(Action::Snooze { key, duration }) => mutate_feed(
                             &feed_client,
                             "snooze",
                             serde_json::json!({"key": key, "duration": duration}),
-                        ),
+                        ).map(Some),
                         Ok(Action::MarkSeen { key, clear }) => mutate_feed(
                             &feed_client,
                             "seen",
                             serde_json::json!({"key": key, "clear": clear}),
-                        ),
+                        ).map(Some),
                         Ok(Action::AgentReview {
                             slug,
                             revision,
@@ -750,10 +791,11 @@ impl Worker {
                             feed_wake();
                             continue;
                         }
-                        Err(mpsc::RecvTimeoutError::Timeout) => fetch_feed(&feed_client, false),
+                        Err(mpsc::RecvTimeoutError::Timeout) => poll_feed(&feed_client, &mut validator),
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Ok(_) => continue,
                     };
+                    let Some(result) = result.transpose() else { continue; };
                     let result = result.map_err(message);
                     if previous.as_ref() != Some(&result) {
                         previous = Some(result.clone());
@@ -797,24 +839,29 @@ impl Worker {
                 }
             })?;
         let patch_client = client.clone();
+        let patch_owners = owners.clone();
         let patch = ReadRequests::start(
             "review-patch-client",
             deliver.clone(),
             wake.clone(),
-            move |action| fetch_patch(&patch_client, action),
+            move |action| fetch_patch(&patch_client, &patch_owners, action),
         )?;
-        let context_client = client.clone();
+        let context_clients = owners.clone();
         let context = ReadRequests::start(
             "review-context-client",
             deliver.clone(),
             wake.clone(),
-            move |(request, context)| {
+            move |(request, context): (u64, ContextRequest)| {
                 Update::Context(
                     request,
-                    fetch_context(&context_client, &context).map_err(message),
+                    context_clients
+                        .for_id(&context.ticket)
+                        .and_then(|c| fetch_context(&c, &context))
+                        .map_err(message),
                 )
             },
         )?;
+        let launch_clients = owners.clone();
         let (launch, launch_actions) = mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("review-launch-client".into())
@@ -823,7 +870,10 @@ impl Worker {
                     let result = match action {
                         Action::WorktreeEditor(request, line) => Update::WorktreeEditor(
                             request,
-                            open_worktree_editor(&client, line).map_err(message),
+                            launch_clients
+                                .for_id(&line.target.session)
+                                .and_then(|c| open_worktree_editor(&c, line))
+                                .map_err(message),
                         ),
                         Action::OpenTuicr { request, source } => {
                             Update::Tuicr(request, open_tuicr(&client, source).map_err(message))
@@ -837,6 +887,8 @@ impl Worker {
                 }
             })?;
         Ok(Self {
+            primary,
+            owners,
             feed,
             patch,
             context,
@@ -883,7 +935,7 @@ impl Worker {
     }
 }
 
-fn fetch_patch(client: &Client, action: Action) -> Update {
+fn fetch_patch(client: &Client, owners: &Owners, action: Action) -> Update {
     let (request, result) = match action {
         Action::Diff { request, key } => (request, fetch_diff(client, &key)),
         Action::PinnedDiff {
@@ -900,7 +952,9 @@ fn fetch_patch(client: &Client, action: Action) -> Update {
             range,
         } => (
             request,
-            fetch_local_diff(client, &target, &root, &scope, context, range.as_ref()),
+            owners.for_id(&target.session).and_then(|c| {
+                fetch_local_diff(&c, &target, &root, &scope, context, range.as_ref())
+            }),
         ),
         _ => unreachable!("Only read-only patch requests enter the patch queue"),
     };
@@ -932,36 +986,42 @@ fn checked(mut response: Response<ureq::Body>) -> Result<Response<ureq::Body>> {
     Ok(response)
 }
 
-fn fetch_feed(client: &Client, refresh: bool) -> Result<Feed> {
-    let response = if refresh {
-        client
-            .agent
-            .post(format!("{}/v1/review/refresh", client.origin))
-            .config()
-            .http_status_as_error(false)
-            .build()
-            .header("Authorization", &client.authorization)
-            .send_empty()
-    } else {
-        client
-            .agent
-            .get(format!("{}/v1/review", client.origin))
-            .config()
-            .http_status_as_error(false)
-            .build()
-            .header("Authorization", &client.authorization)
-            .call()
-    }
-    .context("Could not reach HQ Review")?;
-    read_feed(response)
+fn poll_feed(
+    client: &Client,
+    validator: &mut crate::hq::SnapshotValidator,
+) -> Result<Option<Feed>> {
+    validator.read(client.workspace_request("/v1/review"), |response| {
+        read_feed(client, response)
+    })
 }
 
-fn read_feed(response: Response<ureq::Body>) -> Result<Feed> {
-    Ok(checked(response)?
+fn refresh_feed(client: &Client) -> Result<Feed> {
+    let response = client
+        .agent
+        .post(format!("{}/v1/review/refresh", client.origin))
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .header("Authorization", &client.authorization)
+        .send_empty()
+        .context("Could not reach HQ Review")?;
+    read_feed(client, response)
+}
+
+fn read_feed(client: &Client, response: Response<ureq::Body>) -> Result<Feed> {
+    let mut feed: Feed = checked(response)?
         .body_mut()
         .with_config()
         .limit(8 * 1024 * 1024)
-        .read_json()?)
+        .read_json()?;
+    for target in feed
+        .review_terminals
+        .iter_mut()
+        .chain(feed.open_diffs.iter_mut().map(|d| &mut d.target))
+    {
+        *target = client.qualify_target(target.clone());
+    }
+    Ok(feed)
 }
 
 fn mutate_feed(client: &Client, action: &str, body: serde_json::Value) -> Result<Feed> {
@@ -975,7 +1035,7 @@ fn mutate_feed(client: &Client, action: &str, body: serde_json::Value) -> Result
         .header("Authorization", &client.authorization)
         .send_json(body)
         .context("Could not update the Review queue")?;
-    read_feed(response)
+    read_feed(client, response)
 }
 
 fn query_key(key: &str) -> Result<String> {
@@ -1029,12 +1089,12 @@ fn fetch_diff(client: &Client, key: &str) -> Result<LoadedPatch> {
         .header("Authorization", &client.authorization)
         .call()
         .context("Could not fetch the pull request diff")?;
-    read_patch(response).context("Could not read the pull request patch")
+    read_patch(client, response).context("Could not read the pull request patch")
 }
 
 fn fetch_context(client: &Client, request: &ContextRequest) -> Result<ContextLines> {
     let mut query = vec![
-        ("ticket", request.ticket.as_str()),
+        ("ticket", local(&request.ticket)),
         ("path", request.path.as_str()),
         ("side", if request.old { "old" } else { "new" }),
         (
@@ -1111,7 +1171,7 @@ fn fetch_pinned_diff(client: &Client, slug: &str, range: &PinnedRange) -> Result
         .header("Authorization", &client.authorization)
         .call()
         .context("Could not fetch the pinned worktree diff")?;
-    read_patch(response).context("Could not read the pinned worktree patch")
+    read_patch(client, response).context("Could not read the pinned worktree patch")
 }
 
 fn fetch_pinned_comments(client: &Client, scope: &CommentScope) -> Result<PinnedComments> {
@@ -1148,6 +1208,7 @@ fn fetch_local_diff(
     context: Option<u8>,
     range: Option<&PinnedRange>,
 ) -> Result<LoadedPatch> {
+    let target = client.local_target(target)?;
     let mut request = client
         .agent
         .get(format!("{}/v1/worktree/diff", client.origin))
@@ -1207,7 +1268,7 @@ fn fetch_local_diff(
         .header("Authorization", &client.authorization)
         .call()
         .context("Could not fetch local changes")?;
-    let mut patch = read_patch(response).context("Could not open the local patch")?;
+    let mut patch = read_patch(client, response).context("Could not open the local patch")?;
     if matches!(scope, DiffScope::BranchPair { .. }) {
         ensure!(
             patch.local_range.is_some(),
@@ -1242,7 +1303,7 @@ fn fetch_local_diff(
     Ok(patch)
 }
 
-fn read_patch(response: Response<ureq::Body>) -> Result<LoadedPatch> {
+fn read_patch(client: &Client, response: Response<ureq::Body>) -> Result<LoadedPatch> {
     let mut response = checked(response)?;
     // HQ hosts from before the rename to Collie send only the X-Rune names.
     let header = |name: &str| {
@@ -1278,7 +1339,7 @@ fn read_patch(response: Response<ureq::Body>) -> Result<LoadedPatch> {
         .map(|ticket| (ticket, false))
         .or_else(|| context_header("x-collie-diff-old-context").map(|ticket| (ticket, true)))
         .map(|(ticket, old)| DiffContextSource {
-            ticket,
+            ticket: qualify(&client.server, &ticket),
             old,
             revision: context_header("x-collie-diff-context-revision"),
         });
@@ -1294,7 +1355,8 @@ fn read_patch(response: Response<ureq::Body>) -> Result<LoadedPatch> {
     })
 }
 
-fn open_worktree_editor(client: &Client, line: WorktreeLine) -> Result<Target> {
+fn open_worktree_editor(client: &Client, mut line: WorktreeLine) -> Result<Target> {
+    line.target = client.local_target(&line.target)?;
     let response = client
         .agent
         .post(format!("{}/v1/worktree/editor", client.origin))
@@ -1305,10 +1367,18 @@ fn open_worktree_editor(client: &Client, line: WorktreeLine) -> Result<Target> {
         .header("Authorization", &client.authorization)
         .send_json(&line)
         .context("Could not open the working-copy editor")?;
-    Ok(checked(response)?.body_mut().read_json()?)
+    Ok(client.qualify_target(checked(response)?.body_mut().read_json()?))
 }
 
-fn open_tuicr(client: &Client, source: TuicrSource) -> Result<Target> {
+fn open_tuicr(client: &Client, mut source: TuicrSource) -> Result<Target> {
+    match &mut source {
+        TuicrSource::RestorePinned { expected, .. }
+        | TuicrSource::Pull {
+            agent: Some(expected),
+            ..
+        } => *expected = client.local_target(expected)?,
+        _ => {}
+    }
     let path = match source {
         TuicrSource::RestorePinned { .. } => "/v1/review/tuicr-restore",
         TuicrSource::Pinned { .. } => "/v1/review/tuicr-pinned",
@@ -1341,7 +1411,7 @@ fn open_tuicr(client: &Client, source: TuicrSource) -> Result<Target> {
         {
             bail!("The saved tuicr terminal has changed.")
         }
-        return Ok(opened.target);
+        return Ok(client.qualify_target(opened.target));
     }
-    Ok(response.body_mut().read_json()?)
+    Ok(client.qualify_target(response.body_mut().read_json()?))
 }

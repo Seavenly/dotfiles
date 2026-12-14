@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     State, theme,
-    ui::{color, divider, font, label},
+    ui::{chrome_button, color, divider, font, label, primary_button},
 };
 use collie::review::ContextTake;
 use collie::review_diff::{Diff, FileDiff, Kind, Line, SplitRow, Status, escaped_path};
@@ -16,7 +16,7 @@ use rune::{
     Color, El, GrowthSpec, Key, KeyEvent, PopupItem, PopupMenu, ScrollSpec, Span, TextHighlight,
     Tx, col, el, row, text,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
 mod clipboard;
 mod find;
@@ -26,8 +26,10 @@ pub(super) use clipboard::{
     copy_highlight_hunk, copy_highlight_report_link, copy_linked_changes, has_editor_line,
     highlight_report_href, line_context, open_highlight_editor, question_context,
 };
+pub(super) use find::Finder;
+#[cfg(feature = "desktop")]
+pub(super) use find::MATCH_MARK;
 pub(crate) use find::focus_find;
-pub(super) use find::{Finder, MATCH_MARK};
 
 pub(super) const FIND: &str = "diff-find-input";
 pub(super) const SCROLL: &str = "diff-scroll";
@@ -37,8 +39,10 @@ pub(super) const FILE_SCROLL: &str = "diff-file-scroll";
 pub(super) const REPORT_FILE_PICKER: &str = "report-patch-file-picker";
 const LINE_NUMBER_WIDTH: f32 = 49.0;
 const LINE_SIGN_WIDTH: f32 = 18.0;
+const COMPACT_SIGN_WIDTH: f32 = 14.0;
 const LINE_PADDING: f32 = 8.0;
 const LINE_RENDER_LIMIT: usize = 8192;
+const COMPACT_SUMMARY_WIDTH: f32 = 280.0;
 
 pub(super) fn minimum_reading_width(split: bool) -> f32 {
     // A 13-point monospace glyph fits in an 8-point cell on our UI font stack.
@@ -67,19 +71,27 @@ pub(super) fn line_height(review: &ReviewState) -> f32 {
     }
 }
 
-fn line_number(number: Option<u32>, address: LineAddress, height: f32) -> El {
-    let gutter = row().w(LINE_NUMBER_WIDTH).h(height - 4.0).radius(3.0);
-    let Some(number) = number else {
-        return gutter;
-    };
-    address.bind(
-        number,
-        gutter.hover(color(theme::SELECTED)).child(
+fn number_cell(number: Option<u32>, height: f32, compact: bool) -> El {
+    let width = if compact { 44.0 } else { LINE_NUMBER_WIDTH };
+    row()
+        .w(width)
+        .h(height - 4.0)
+        .radius(3.0)
+        .center()
+        .children(number.map(|number| {
             text(number.to_string())
-                .font(crate::ui::mono())
-                .color(color(theme::PROSE)),
-        ),
-    )
+                .font(crate::ui::type_scale::control().mono())
+                .color(color(theme::MUTED))
+        }))
+}
+
+fn line_number(number: Option<u32>, address: LineAddress, height: f32, compact: bool) -> El {
+    let gutter = number_cell(number, height, compact);
+    if let Some(number) = number {
+        address.bind(number, gutter.hover(color(theme::SELECTED)))
+    } else {
+        gutter
+    }
 }
 
 /// How a line's text meets the edge of its row.
@@ -195,6 +207,7 @@ fn code_cell(
     let end = line.text.floor_char_boundary(LINE_RENDER_LIMIT);
     let (width, height) = rune::text::measure(&line.text[..end], &[], crate::ui::mono(), None);
     col()
+        .key("diff-code-pan")
         .w(0.0)
         .grow(1.0)
         .min_w(0.0)
@@ -206,7 +219,7 @@ fn code_cell(
 fn code_menu(element: El, key: String, gap: Option<(usize, usize)>) -> El {
     element
         .key(&key)
-        .on_secondary_press(move |s: &mut State, press, tx| {
+        .on_secondary_press_local(move |s: &mut State, press, tx| {
             let report_link = tx
                 .text_selection()
                 .and_then(|selection| clipboard::selection_report_href(s, selection));
@@ -216,6 +229,7 @@ fn code_menu(element: El, key: String, gap: Option<(usize, usize)>) -> El {
                     selection.text().to_owned(),
                 ))
             });
+            let mut touch_selection = None;
             let (mut menu, anchor, copied) = if let Some((anchor, copied)) = selection {
                 (
                     PopupMenu::new()
@@ -225,14 +239,20 @@ fn code_menu(element: El, key: String, gap: Option<(usize, usize)>) -> El {
                     copied,
                 )
             } else {
-                let Some(line) = drafts::code_at(s, &key).map(str::to_owned) else {
+                let Some(line) = drafts::code_line(s, &key) else {
                     return;
                 };
-                (
-                    PopupMenu::new().item(PopupItem::new("copy-line", "Copy line text")),
-                    None,
-                    line,
-                )
+                let mut menu = PopupMenu::new();
+                if press.touch() {
+                    let text = &line.text[..line.text.floor_char_boundary(LINE_RENDER_LIMIT)];
+                    let start = text.len() - text.trim_start().len();
+                    let end = text.trim_end().len();
+                    if start < end {
+                        touch_selection = Some((key.clone(), start..end));
+                        menu = menu.item(PopupItem::new("select-code-text", "Select text"));
+                    }
+                }
+                (menu.item(PopupItem::new("copy-line", "Copy line text")), None, line.source_text().to_owned())
             };
             if report_link.is_some() {
                 menu = menu.item(PopupItem::new(
@@ -248,7 +268,17 @@ fn code_menu(element: El, key: String, gap: Option<(usize, usize)>) -> El {
             }
             let revision = s.review.patch_revision;
             let visit = s.review.selection_revision;
-            tx.popup_menu(menu, press, move |s: &mut State, item, tx| match item {
+            tx.popup_menu(menu, press.window(), move |s: &mut State, item, tx| match item {
+                Some("select-code-text")
+                    if s.review.open
+                        && s.review.patch_revision == revision
+                        && s.review.selection_revision == visit
+                        && !s.review.pending =>
+                {
+                    if let Some((key, range)) = touch_selection {
+                        tx.select_text(key, range);
+                    }
+                }
                 Some("comment-selection") if s.review.patch_revision == revision => {
                     if let Some(anchor) = anchor {
                         drafts::open_excerpt(s, anchor, tx);
@@ -294,12 +324,17 @@ fn line_focus_indicator() -> El {
         .fill(color(theme::LINK))
 }
 
-fn sign(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Added => "+",
-        Kind::Removed => "−",
-        _ => "",
-    }
+fn sign(kind: Kind, compact: bool) -> El {
+    let (glyph, ink) = match kind {
+        Kind::Added => ("+", theme::SYNTAX_STRING),
+        Kind::Removed => ("−", theme::ERROR_TEXT),
+        _ => ("", theme::PROSE),
+    };
+    text(glyph)
+        .key("diff-line-sign")
+        .font(crate::ui::mono())
+        .color(color(ink))
+        .w(if compact { COMPACT_SIGN_WIDTH } else { LINE_SIGN_WIDTH })
 }
 
 fn split_cell(
@@ -341,13 +376,9 @@ fn split_cell(
             old_new(line, old),
             address.line(index, old),
             line_height(r),
+            false,
         ))
-        .child(
-            text(sign(line.kind))
-                .font(crate::ui::mono())
-                .color(color(theme::PROSE))
-                .w(LINE_SIGN_WIDTH),
-        )
+        .child(sign(line.kind, false))
         .child(code_cell(
             line,
             fit(r),
@@ -470,9 +501,9 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
             .min_h(line_height(r))
             .w_full()
             .items_stretch()
-            .child(left)
-            .child(vertical_rule())
-            .child(right);
+            .child(left.key("diff-split-old"))
+            .child(vertical_rule().key("diff-split-divider"))
+            .child(right.key("diff-split-new"));
     }
     let i = if r.split() {
         match file.split[index] {
@@ -523,19 +554,17 @@ fn line_row(s: &State, file_index: usize, index: usize, decorations: &Decoration
             }),
         )
     } else {
+        // New and deleted files have only one side. On a phone the empty
+        // column would consume a quarter of the available code width.
+        let compact = s.compact_layout;
         let code = base
-            .child(line_number(line.old, address.line(i, true), line_height(r)))
-            .child(line_number(
-                line.new,
-                address.line(i, false),
-                line_height(r),
-            ))
-            .child(
-                text(sign(line.kind))
-                    .font(crate::ui::mono())
-                    .color(color(theme::PROSE))
-                    .w(LINE_SIGN_WIDTH),
-            )
+            .children((!compact || file.status != Status::Added).then(|| {
+                line_number(line.old, address.line(i, true), line_height(r), compact)
+            }))
+            .children((!compact || file.status != Status::Deleted).then(|| {
+                line_number(line.new, address.line(i, false), line_height(r), compact)
+            }))
+            .child(sign(line.kind, compact))
             .child(code_cell(
                 line,
                 fit(r),
@@ -785,12 +814,8 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &De
     } else {
         theme::FIELD
     });
-    let gutter = |number: Option<u32>| {
-        text(number.map_or_else(String::new, |line| line.to_string()))
-            .font(crate::ui::mono())
-            .color(color(theme::PROSE))
-            .w(LINE_NUMBER_WIDTH)
-    };
+    let compact = s.compact_layout && !r.split();
+    let gutter = |number| number_cell(number, line_height(r), compact);
     let cell = |split: bool| {
         let cell = row()
             .min_h(line_height(r))
@@ -833,7 +858,7 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &De
                 "✎",
                 false,
                 move |s, tx| {
-                    if drafts::code_at(s, &key).is_some() {
+                    if drafts::code_line(s, &key).is_some() {
                         drafts::edit(s, anchor.clone(), false, tx);
                     }
                 },
@@ -844,7 +869,7 @@ fn context_row(s: &State, file: usize, gap: usize, line: &Line, decorations: &De
             .label(format!("Edit draft for unchanged {side} line {number}")),
         )
     };
-    let sign = || el().w(LINE_SIGN_WIDTH);
+    let sign = || el().w(if compact { COMPACT_SIGN_WIDTH } else { LINE_SIGN_WIDTH });
     if r.split() {
         row()
             .w_full()
@@ -998,7 +1023,7 @@ fn file_row(s: &State, index: usize, position: usize, threads: usize, show_count
         )
         .child(
             text(path.as_ref())
-                .font(font(12.0, 500.0))
+                .font(crate::ui::type_scale::control())
                 .color(color(theme::TEXT))
                 .spans(
                     parent_path_span(&path, 0, metadata)
@@ -1052,37 +1077,54 @@ pub(super) fn copy_path(s: &mut State, tx: &mut Tx) {
     }
 }
 
-fn file_progress(s: &State, diff: &Diff) -> Option<El> {
+fn file_progress(s: &State, diff: &Diff, touch: bool) -> Option<El> {
     s.review.selection_key()?;
     let count = progress::file_count(s, diff);
     if count == 1 && s.review.patch_file_scope().is_some() {
         return None;
     }
     let viewed = progress::viewed_count(s, diff);
+    let compact = touch && s.review.patch_width() < COMPACT_SUMMARY_WIDTH;
+    let caption = || {
+        label(if compact {
+            format!("{viewed}/{count}")
+        } else {
+            format!("{viewed}/{count} viewed")
+        })
+        .key("diff-viewed-count")
+        .truncate()
+    };
+    let next = |caption| {
+        chip("diff-next-unviewed", caption, false, |s, tx| {
+            super::progress::next_unviewed(s, tx);
+        })
+        .press_on_return()
+        .label("Next unviewed file")
+        .help("Next unviewed file (U)")
+        .disabled(viewed == count || s.review.pending)
+    };
+    if touch && count > 1 {
+        return Some(
+            next("")
+                .h(44.0)
+                .min_w(44.0)
+                .px(if compact { 4.0 } else { 6.0 })
+                .gap(if compact { 3.0 } else { 5.0 })
+                .label(format!("Next unviewed file, {viewed} of {count} viewed"))
+                .child(caption().a11y_hidden())
+                .child(label("›").a11y_hidden()),
+        );
+    }
     Some(
         row()
             .items_center()
             .gap(6.0)
-            .child(
-                label(format!("{viewed}/{count} viewed"))
-                    .key("diff-viewed-count")
-                    .truncate(),
-            )
-            .children((count > 1).then(|| {
-                chip("diff-next-unviewed", "›", false, |s, tx| {
-                    super::progress::next_unviewed(s, tx);
-                })
-                .press_on_return()
-                .h(23.0)
-                .px(6.0)
-                .label("Next unviewed file")
-                .help("Next unviewed file (U)")
-                .disabled(viewed == count || s.review.pending)
-            })),
+            .child(caption())
+            .children((count > 1).then(|| next("›").h(23.0).px(6.0))),
     )
 }
 
-fn linked_file_picker(r: &ReviewState) -> Option<El> {
+fn linked_file_picker(r: &ReviewState, touch: bool) -> Option<El> {
     if r.hunk_focus.is_some() {
         return None;
     }
@@ -1091,18 +1133,16 @@ fn linked_file_picker(r: &ReviewState) -> Option<El> {
     if count == 1 && group.missing.is_empty() {
         return None;
     }
+    let title = format!("Linked files · {count}");
+    let caption = if touch { format!("Linked · {count}") } else { title.clone() };
     Some(
-        chip(
-            "diff-report-files",
-            &format!("Linked files · {count}"),
-            false,
-            |s, tx| {
-                super::files::toggle(s, tx);
-            },
-        )
+        chip("diff-report-files", &caption, false, |s, tx| {
+            super::files::toggle(s, tx);
+        })
         .press_on_return()
+        .label(title)
         .px(7.0)
-        .h(if r.compact_patch { 23.0 } else { 25.0 }),
+        .h(if touch { 44.0 } else if r.compact_patch { 23.0 } else { 25.0 }),
     )
 }
 
@@ -1128,7 +1168,7 @@ fn diff_files(s: &State, diff: &Diff) -> El {
         format!("{count} files")
     };
     let linked_picker = (!s.review.unviewed_only && s.review.scoped_file_rail().is_some())
-        .then(|| linked_file_picker(&s.review))
+        .then(|| linked_file_picker(&s.review, false))
         .flatten();
     let heading = linked_picker.map_or_else(
         || subhead(&title).grow(1.0).min_w(0.0).truncate(),
@@ -1174,7 +1214,7 @@ fn diff_files(s: &State, diff: &Diff) -> El {
                 .gap(6.0)
                 .items_center()
                 .child(heading)
-                .children(file_progress(s, diff)),
+                .children(file_progress(s, diff, false)),
         )
         .child(
             col()
@@ -1201,34 +1241,53 @@ fn diff_files(s: &State, diff: &Diff) -> El {
         )
 }
 
-fn path_caption(file: &FileDiff) -> El {
-    let current_name = escaped_path(&file.path);
-    let (name, offset) = if let Some(old) = &file.old_path {
+fn path_caption(file: &FileDiff, basename_only: bool) -> El {
+    let path = escaped_path(&file.path);
+    let current_name = if basename_only {
+        path.rsplit_once('/').map_or(path.as_ref(), |(_, name)| name)
+    } else {
+        path.as_ref()
+    };
+    let (name, offset) = if !basename_only && let Some(old) = &file.old_path {
         let prefix = format!("{} → ", escaped_path(old));
         let offset = prefix.len();
         (format!("{prefix}{current_name}").into(), offset)
     } else {
-        (current_name.clone(), 0)
+        (Cow::Borrowed(current_name), 0)
     };
     text(name.as_ref())
         .color(color(theme::TEXT))
-        .font(crate::ui::mono())
+        .font(if basename_only {
+            font(12.0, 400.0).mono()
+        } else {
+            crate::ui::mono()
+        })
         .spans(
             (offset > 0)
                 .then(|| Span::new(0, offset).color(color(theme::MUTED)))
                 .into_iter()
-                .chain(parent_path_span(&current_name, offset, theme::MUTED))
+                .chain(parent_path_span(current_name, offset, theme::MUTED))
                 .collect::<Vec<_>>(),
         )
         .grow(1.0)
         .min_w(0.0)
-        .help_when_truncated(name.as_ref())
+        .help_when_truncated(if basename_only {
+            path.as_ref()
+        } else {
+            name.as_ref()
+        })
         .truncate_head()
 }
 
-fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff) -> El {
+fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff, touch: bool) -> El {
     let viewed = progress::current(s).is_some_and(|files| files.contains(&file.signature));
     let control = key.to_owned();
+    let box_size = if touch { 17.0 } else { 13.0 };
+    let width = crate::ui::controls::target_size(touch, 24.0);
+    let height = crate::ui::controls::target_size(
+        touch,
+        if s.review.compact_patch { 21.0 } else { 23.0 },
+    );
     row()
         .key(key)
         .role("checkbox")
@@ -1238,7 +1297,7 @@ fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff) -> El {
         .press_on_return()
         .focus_ring(1.0, 0.0, color(theme::LINK))
         .preserve_focus_on_press(true)
-        .size(24.0, if s.review.compact_patch { 21.0 } else { 23.0 })
+        .size(width, height)
         .center()
         .radius(4.0)
         .hover(color(theme::SELECTED))
@@ -1255,7 +1314,7 @@ fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff) -> El {
         })
         .child(
             row()
-                .size(13.0, 13.0)
+                .size(box_size, box_size)
                 .center()
                 .radius(3.0)
                 .border(1.0, color(if viewed { theme::DONE } else { theme::MUTED }))
@@ -1266,6 +1325,31 @@ fn viewed_button(s: &State, key: &str, index: usize, file: &FileDiff) -> El {
                         .a11y_hidden()
                 })),
         )
+}
+
+// A local patch often already names the only file in the detail heading.
+// Keep the secondary strip when it carries rename, scope, or picker information.
+pub(super) fn heading_file<'a>(r: &'a ReviewState, title: &str) -> Option<&'a FileDiff> {
+    let Detail::Diff(diff) = &r.detail else { return None };
+    let [file] = diff.files.as_slice() else { return None };
+    (r.is_local_diff()
+        && file.old_path.is_none()
+        && r.hunk_focus.is_none()
+        && r.scoped_report_files().is_none_or(|group| {
+            !group.has_missing_links() && !group.narrows(diff)
+        })
+        && escaped_path(&file.path) == title)
+        .then_some(file)
+}
+
+pub(super) fn file_heading(r: &ReviewState, file: &FileDiff, heading: El) -> El {
+    let title = row().min_w(0.0);
+    let title = if r.compact_patch { title.grow(1.0) } else { title.w_full() };
+    title
+        .gap(8.0)
+        .items_center()
+        .child(FileAddress::current(r).bind_caption(heading.truncate_head().grow(1.0).min_w(0.0)))
+        .children(line_counts(file).map(|counts| counts.key("review-detail-counts")))
 }
 
 pub(super) fn line_counts(file: &FileDiff) -> Option<El> {
@@ -1280,7 +1364,7 @@ pub(super) fn line_counts(file: &FileDiff) -> Option<El> {
     Some(label(counts).color(color(theme::PROSE)))
 }
 
-fn file_header(s: &State, index: usize) -> El {
+fn file_header(s: &State, index: usize, touch: bool) -> El {
     let r = &s.review;
     let file = r.patch_file(index).expect("stream header has a diff");
     if !r.has_continuous_files() {
@@ -1304,16 +1388,16 @@ fn file_header(s: &State, index: usize) -> El {
         .gap(8.0)
         .items_center()
         .fill(color(theme::PANEL))
-        .child(FileAddress::for_file(r, index).bind_caption(path_caption(file)))
+        .child(FileAddress::for_file(r, index).bind_caption(path_caption(file, false)))
         .children(metadata.map(label))
         .children(line_counts(file))
         .children(
             r.selection_key()
-                .map(|_| viewed_button(s, &format!("diff-file-viewed/{index}"), index, file)),
+                .map(|_| viewed_button(s, &format!("diff-file-viewed/{index}"), index, file, touch)),
         )
 }
 
-fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
+fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>, touch: bool) -> El {
     let r = &s.review;
     let revision = r.patch_revision;
     let gaps_revision = r.gaps.revision();
@@ -1349,7 +1433,20 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
             .scroll_margin(8.0)
             .selection_group(true)
             .on_selection_change(|s: &mut State, change, tx| {
-                if !change.started() || !s.review.code_quote.reset() {
+                let quote_cleared = change.started() && s.review.code_quote.reset();
+                let actions_changed = if change.dragging() {
+                    false
+                } else {
+                    let selection = (touch_code_controls(s)
+                        && change
+                            .selection()
+                            .is_some_and(|selection| drafts::code_selection(s, selection).is_some()))
+                    .then_some((s.review.selection_revision, s.review.patch_revision));
+                    let changed = s.review.touch_code_selection != selection;
+                    s.review.touch_code_selection = selection;
+                    changed
+                };
+                if !quote_cleared && !actions_changed {
                     tx.live_only();
                 }
             })
@@ -1357,16 +1454,26 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
             .grow(1.0)
             .w_full()
             .min_h(0.0)
+            .on_mount(|s: &mut State, tx| {
+                // A different workspace layout can mount a new scroll viewport.
+                // Place it before its first rows can take ownership of the current file.
+                s.review.keep_patch_position(s.review.top_patch_line(), tx);
+                tx.live_only();
+            })
             .on_layout_tx(|s: &mut State, [_, _, _, height], tx| {
                 let previous = s.review.patch_scroll_height;
                 if height <= 0.0 || (previous - height).abs() < 1.0 {
                     tx.live_only();
                 } else {
                     s.review.patch_scroll_height = height;
-                    if !s.review.has_continuous_files() {
+                    if s.review.finder.open && tx.focused() == Some(FIND) {
+                        // Keyboard and hinge changes can hide the selected match
+                        // without changing its row or the expanded patch scope.
+                        s.review.reveal(tx);
+                    } else if !s.review.has_continuous_files() {
                         tx.live_only();
-                    } else if previous == 0.0 {
-                        // A jump near the end may have been clamped before the tail was sized.
+                    } else if previous == 0.0 || s.review.file_picker.is_some() {
+                        // A short viewport can clamp the current file while the picker has focus.
                         let top = s.review.top_patch_line();
                         s.review.keep_patch_position(top, tx);
                     }
@@ -1416,7 +1523,7 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
                         let marks = || &stored.as_ref().expect("row decorations").1;
                         let mut line_chars = 0;
                         let element = match row {
-                            None => file_header(s, file),
+                            None => file_header(s, file, touch),
                             Some(DisplayRow::Patch(index)) => {
                                 if sideways {
                                     line_chars =
@@ -1450,6 +1557,7 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
                     if r.patch_revision != revision
                         || r.gaps.revision() != gaps_revision
                         || r.patch_scroll_height == 0.0
+                        || r.file_picker.is_some()
                         || r.split() != split
                     {
                         return false;
@@ -1485,13 +1593,82 @@ fn patch_stream_view(s: &State, stream: Rc<patch_stream::Stream>) -> El {
     )
 }
 
+fn touch_code_controls(s: &State) -> bool {
+    cfg!(target_os = "android") || s.compact_layout
+}
+
+fn has_touch_code_selection(s: &State) -> bool {
+    let r = &s.review;
+    touch_code_controls(s)
+        && r.open
+        && !r.pending
+        && r.touch_code_selection == Some((r.selection_revision, r.patch_revision))
+}
+
+pub(super) fn dismiss_touch_code_selection(s: &mut State, tx: &mut Tx) -> bool {
+    if !has_touch_code_selection(s) {
+        return false;
+    }
+    s.review.touch_code_selection = None;
+    tx.clear_text_selection();
+    tx.focus_when_shown(SCROLL, tx.by_keys());
+    true
+}
+
+pub(super) fn touch_selection_actions(s: &State) -> Option<El> {
+    has_touch_code_selection(s).then(|| {
+        row()
+            .key("review-selection-actions")
+            .role("group")
+            .label("Selected code")
+            .w_full()
+            .h(44.0)
+            .px(8.0)
+            .gap(6.0)
+            .items_center()
+            .justify_end()
+            .fill(color(theme::PANEL))
+            .keeps_text_selection()
+            .child(
+                chrome_button("review-selection-cancel", "Cancel", false, |s, tx| {
+                    dismiss_touch_code_selection(s, tx);
+                })
+                .h(44.0),
+            )
+            .child(
+                primary_button("review-selection-comment", "Comment", |s, tx| {
+                    let anchor = tx
+                        .text_selection()
+                        .and_then(|selection| drafts::code_selection(s, selection));
+                    if dismiss_touch_code_selection(s, tx) && let Some(anchor) = anchor {
+                        drafts::open_excerpt(s, anchor, tx);
+                    }
+                })
+                .h(44.0),
+            )
+    })
+}
+
+fn first_patch_press(tx: &mut Tx) -> bool {
+    if tx.key_repeat() {
+        tx.live_only();
+        return false;
+    }
+    true
+}
+
 fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if find::repeat_key(s, event, tx) {
         return true;
     }
+    if event.key == Key::Escape
+        && event.mods == Default::default()
+        && dismiss_touch_code_selection(s, tx)
+    {
+        return true;
+    }
     if event.is_command('c') && event.mods.shift && !event.mods.alt {
-        if tx.key_repeat() {
-            tx.live_only();
+        if !first_patch_press(tx) {
             return true;
         }
         let link = match tx.text_selection() {
@@ -1510,9 +1687,7 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         && let Some(selection) = tx.text_selection()
         && let Some(anchor) = drafts::code_selection(s, selection)
     {
-        if tx.key_repeat() {
-            tx.live_only();
-        } else {
+        if first_patch_press(tx) {
             drafts::open_excerpt(s, anchor, tx);
         }
         return true;
@@ -1525,7 +1700,7 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         && matches!(&event.key, Key::Text(key) if key.eq_ignore_ascii_case("c"))
         && can_copy_linked_changes(&s.review)
     {
-        return tx.key_repeat() || copy_linked_changes(s, tx);
+        return !first_patch_press(tx) || copy_linked_changes(s, tx);
     }
 
     if matches!(&event.key, Key::Text(key) if key == "!" || key == "?")
@@ -1536,7 +1711,7 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     {
         let hunk = matches!(&event.key, Key::Text(key) if key == "!");
         if hunk || s.review.can_copy_line_context() {
-            if !tx.key_repeat() {
+            if first_patch_press(tx) {
                 if hunk {
                     copy_highlight_hunk(s, tx);
                 } else if let Some(anchor) =
@@ -1562,10 +1737,11 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     match &event.key {
         Key::Escape if s.review.thread_preview.is_some() => thread_marks::close(s, tx),
         Key::Escape if s.review.local_comments.open => local_comments::close(s, tx),
+        Key::Escape if crate::system_back::is_back(event) && s.close_visible_patch_search(tx) => {
+            return true;
+        }
         Key::Escape if s.review.hunk_focus.is_some() => {
-            if tx.key_repeat() {
-                tx.live_only();
-            } else {
+            if first_patch_press(tx) {
                 s.review.toggle_hunk_focus(tx);
             }
         }
@@ -1589,14 +1765,12 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 }
             }
             "l" if s.review.linked_patch_expanded().is_some() => {
-                if !tx.key_repeat() {
+                if first_patch_press(tx) {
                     s.review.toggle_report_scope(tx);
                 }
             }
             "h" if s.review.can_toggle_hunk_focus() => {
-                if tx.key_repeat() {
-                    tx.live_only();
-                } else {
+                if first_patch_press(tx) {
                     s.review.toggle_hunk_focus(tx);
                 }
             }
@@ -1609,18 +1783,26 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 }
             }
             "q" => return s.toggle_review_questions(tx),
-            "s" if !tx.key_repeat() => super::patch_toolbar::cycle_layout(s, tx),
-            "w" if !tx.key_repeat() => super::patch_toolbar::toggle_wrap(s, tx),
-            "s" | "w" => (),
+            "s" => {
+                if first_patch_press(tx) {
+                    super::patch_toolbar::cycle_layout(s, tx);
+                }
+            }
+            "w" => {
+                if first_patch_press(tx) {
+                    super::patch_toolbar::toggle_wrap(s, tx);
+                }
+            }
             "o" => {
-                if tx.key_repeat() {
-                    tx.live_only();
-                } else {
+                if first_patch_press(tx) {
                     super::patch_toolbar::toggle_options(s, tx, true);
                 }
             }
             "x" if !tx.key_repeat() && focus_context_gap(s, tx) => {}
             "y" => {
+                if !first_patch_press(tx) {
+                    return true;
+                }
                 if let Some(cursor) = s.review.context_cursor()
                     && let Some(file) = s.review.file()
                 {
@@ -1630,13 +1812,13 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                     clipboard::copy_highlight(s, tx);
                 }
             }
-            "g" => return tx.key_repeat() || s.refresh_patch(),
-            "u" => return tx.key_repeat() || super::progress::next_unviewed(s, tx),
+            "g" => return !first_patch_press(tx) || s.refresh_patch(),
+            "u" => return !first_patch_press(tx) || super::progress::next_unviewed(s, tx),
             "v" => {
-                return tx.key_repeat() || super::progress::toggle(s, s.review.file);
+                return !first_patch_press(tx) || super::progress::toggle(s, s.review.file);
             }
             "e" if s.review.worktree_editor_target().is_some() => {
-                if !tx.key_repeat()
+                if first_patch_press(tx)
                     && !s.review.editor.opening()
                     && !clipboard::open_highlight_editor(s)
                     && s.review.message.is_none()
@@ -1648,7 +1830,7 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             "a" | "c"
                 if s.review.context_cursor().is_some() && s.review.draft_scope().is_some() =>
             {
-                if !tx.key_repeat()
+                if first_patch_press(tx)
                     && let Some(anchor) =
                         focused_context_key(&s.review).and_then(|key| drafts::context_line(s, &key))
                 {
@@ -1656,12 +1838,12 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 }
             }
             "a" if s.review.draft_scope().is_some() => {
-                if !tx.key_repeat() {
+                if first_patch_press(tx) {
                     ask_highlight(s, tx);
                 }
             }
             "d" if s.review.draft_scope().is_some() => {
-                if !tx.key_repeat() {
+                if first_patch_press(tx) {
                     drafts::list(s, tx);
                 }
             }
@@ -1669,7 +1851,7 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 if s.review.draft_scope().is_none() {
                     return false;
                 }
-                if !tx.key_repeat() {
+                if first_patch_press(tx) {
                     let address = FileAddress::current(&s.review);
                     if !s.review.highlight.is_some_and(|line| {
                         address.line(line, false).edit_draft(s, tx)
@@ -1688,11 +1870,19 @@ fn patch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-pub(super) fn view(s: &State, diff: &Diff) -> El {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Header {
+    Standard,
+    File,
+    Selection,
+    Minimal,
+}
+
+pub(super) fn view(s: &State, diff: &Diff, touch_controls: bool, header: Header) -> El {
     let r = &s.review;
     let Some(file) = r.file() else {
         if r.pending {
-            return empty("Refreshing patch…")
+            return crate::ui::controls::Feedback::Loading.panel("Refreshing patch…")
                 .key("diff-refresh-status")
                 .role("status");
         }
@@ -1712,7 +1902,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
                             text(message)
                                 .key("review-message")
                                 .role("status")
-                                .font(font(13.0, 500.0))
+                                .font(crate::ui::type_scale::body())
                                 .color(color(theme::WORKING))
                                 .wrap()
                         }))
@@ -1769,7 +1959,10 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
             .radius(4.0)
             .fill(color(theme::PANEL))
     });
-    let picker = (!picker_in_rail).then(|| linked_file_picker(r)).flatten();
+    let picker = (!picker_in_rail)
+        .then(|| linked_file_picker(r, touch_controls))
+        .flatten();
+    let touch_linked_picker = touch_controls && picker.is_some();
     let hunks = selection
         .filter(|_| r.hunk_focus.is_none())
         .filter(|selection| !selection.hunks.is_empty() && selection.hunks.len() < file.hunks.len())
@@ -1793,7 +1986,10 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
                 .help("A linked hunk could not be matched to this patch.")
                 .color(color(theme::WORKING))
         });
-    let progress = (!show_file_rail).then(|| file_progress(s, diff)).flatten();
+    let progress = (!show_file_rail)
+        .then(|| file_progress(s, diff, touch_controls))
+        .flatten();
+    let touch_progress = touch_controls && r.selection_key().is_some();
     let linked = (continuous
         && r.scoped_report_files().is_some()
         && picker.is_none()
@@ -1801,23 +1997,31 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
         && missing.is_none())
     .then(|| label("Linked changes"));
     let focused = r.hunk_focus.is_some().then(|| label("Focused hunk"));
-    let status = [picker, hunks, missing, linked, focused];
-    let summary = (!continuous || sticky_file || status.iter().any(Option::is_some)).then(|| {
+    let touch_file_picker = s.compact_layout && sticky_file && picker.is_none();
+    let touch_linked_path = s.compact_layout && picker.is_some() && (!continuous || sticky_file);
+    let compact_summary = touch_controls && r.patch_width() < COMPACT_SUMMARY_WIDTH;
+    let status = [picker.filter(|_| !touch_linked_path), hunks, missing, linked, focused];
+    let selection_in_header = header == Header::Selection;
+    let show_summary = header == Header::Standard
+        && (!continuous || sticky_file || status.iter().any(Option::is_some));
+    let summary = show_summary.then(|| {
         row()
             .key(if sticky_file {
                 "diff-patch-position"
             } else {
                 "diff-patch-summary"
             })
-            .h(if r.compact_patch {
+            .h(if touch_file_picker || touch_progress || touch_linked_picker {
+                44.0
+            } else if r.compact_patch {
                 26.0
             } else if sticky_file {
                 29.0
             } else {
                 34.0
             })
-            .px(12.0)
-            .gap(8.0)
+            .px(if compact_summary { 8.0 } else { 12.0 })
+            .gap(if compact_summary { 6.0 } else { 8.0 })
             .items_center()
             .fill(color(if sticky_file {
                 theme::PANEL
@@ -1825,7 +2029,31 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
                 theme::FIELD
             }))
             .children((!continuous || sticky_file).then(|| {
-                FileAddress::current(r).bind_caption(path_caption(file).key("diff-current-path"))
+                let caption = path_caption(file, compact_summary);
+                let caption = if touch_file_picker || touch_linked_path {
+                    let (key, action) = if touch_linked_path {
+                        ("diff-report-files", "Choose a linked file")
+                    } else {
+                        ("diff-current-path", "Choose a file")
+                    };
+                    chrome_button(key, "", false, |s, tx| {
+                        super::files::toggle(s, tx);
+                    })
+                    .label(format!("{action}. Current file: {}", escaped_path(&file.path)))
+                    .press_on_return()
+                    .h(44.0)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .px(0.0)
+                    .gap(5.0)
+                    .justify_start()
+                    .items_center()
+                    .child(caption.key("diff-summary-filename").a11y_hidden())
+                    .child(label("▾").a11y_hidden())
+                } else {
+                    caption.key("diff-current-path")
+                };
+                FileAddress::current(r).bind_caption(caption)
             }))
             .children(status.into_iter().flatten())
             .children(
@@ -1835,7 +2063,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
             )
             .children(
                 (!continuous && r.hunk_focus.is_none() && r.selection_key().is_some())
-                    .then(|| viewed_button(s, "diff-mark-viewed", r.file, file)),
+                    .then(|| viewed_button(s, "diff-mark-viewed", r.file, file, touch_controls)),
             )
             .children(progress)
     });
@@ -1882,9 +2110,9 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
                 .on_key(patch_key),
         );
     } else {
-        detail = detail.child(divider()).child(patch_stream_view(s, stream));
+        detail = detail.child(divider()).child(patch_stream_view(s, stream, touch_controls));
     }
-    if let Some(footer) = footer {
+    if !selection_in_header && let Some(footer) = touch_selection_actions(s).or(footer) {
         detail = detail.child(divider()).child(footer);
     }
     let detail = detail.children(refresh);
@@ -1893,9 +2121,11 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
         .min_h(0.0)
         .min_w(0.0)
         .grow(1.0)
-        .on_layout_tx(|s: &mut State, [_, _, width, _], tx| {
+        .on_layout_tx(move |s: &mut State, [_, _, width, _], tx| {
             let rail_before = s.review.show_file_rail();
             let split_before = s.review.split();
+            let compact_before = s.review.patch_width() < COMPACT_SUMMARY_WIDTH;
+            let actions_before = super::patch_toolbar::reading_actions(s, touch_controls);
             let top = s.review.top_patch_line();
             let files_before = sizing::file_rail_width(&s.review);
             if !s.review.file_rail_size.layout(width) {
@@ -1926,7 +2156,9 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
                 } else {
                     s.review.reveal(tx);
                 }
-            } else {
+            } else if actions_before == super::patch_toolbar::reading_actions(s, touch_controls)
+                && (!touch_controls || compact_before == (s.review.patch_width() < COMPACT_SUMMARY_WIDTH))
+            {
                 tx.live_only();
             }
         });
@@ -1937,7 +2169,7 @@ pub(super) fn view(s: &State, diff: &Diff) -> El {
     }
     let mut surface = col().grow(1.0).min_h(0.0).w_full();
     if r.finder.open {
-        surface = surface.child(find::search_panel(r)).child(divider());
+        surface = surface.child(find::search_panel(r, touch_controls)).child(divider());
     }
     surface
         .padding(1.0)

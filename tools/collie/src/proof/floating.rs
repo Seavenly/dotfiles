@@ -360,9 +360,37 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
             rt.find(&hidden_layer).is_none(),
             "A minimized layer stayed on screen"
         );
-        tap(rt, "terminal-floating-panes")?;
+        let wide = rt.window_viewport();
+        rt.set_viewport((256.0, 360.0), 1.0);
+        rt.set_keyboard_inset(180.0);
+        wait(rt, crate::command_ui::terminal_tools::layout_in_menu)?;
+        step(rt);
+        ensure!(rt.find("terminal-floating-panes").is_none());
+        tap(rt, "terminal-actions")?;
+        rt.key(rune::Key::Home.into());
+        for _ in 0..12 {
+            if super::focused(rt, &restore) {
+                break;
+            }
+            rt.key(rune::Key::Down.into());
+            step(rt);
+        }
+        ensure!(
+            super::focused(rt, &restore),
+            "Reach Restore pane from Terminal actions"
+        );
+        let [x, y, w, h] = bounds(rt, &restore)?.map(|dimension| dimension * rt.zoom());
+        ensure!(
+            x >= 0.0 && y >= 0.0 && x + w <= 256.5 && y + h <= 180.5,
+            "Restore pane crosses the folded display: [{x}, {y}, {w}, {h}]"
+        );
+        screenshot(rt, &dir.join("floating-pane-restore-folded.png"))?;
         tap(rt, &restore)?;
         wait(rt, |s| live(s, &hidden, "RESTORED_FLOATING_INPUT"))?;
+        ensure!(rt.find("terminal-action-strip").is_none());
+        rt.set_keyboard_inset(0.0);
+        rt.set_viewport(wide, 1.0);
+        step(rt);
         println!(
             "PASS Return opens Actions and Panes, zooms, restores and minimizes the exact live layer"
         );

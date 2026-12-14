@@ -5,7 +5,7 @@ use collie::{
     terminal_screen::WheelBehavior,
     worker::{Command, Connection, MAX_PASSIVE_PANES, PassiveTerminal, ShellPlace},
 };
-use rune::{Color, El, Key, KeyEvent, Tx, WheelEvent, col, row, text};
+use rune::{El, Key, KeyEvent, Tx, WheelEvent, col, row, text};
 
 use super::{Catalog, Tab, tab_name};
 use crate::{
@@ -67,7 +67,7 @@ fn workspace_visible(s: &State) -> bool {
     if s.epic.open || s.review.open {
         return false;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.html.open() {
         return false;
     }
@@ -261,24 +261,27 @@ pub(crate) fn restore_control(s: &State) -> Option<El> {
     })
 }
 
-fn split_button(key: &str, title: &str, axis: Axis) -> El {
-    menu_item(key, title, false, move |s, _| create(s, axis)).h(26.0)
+fn split_button(key: &str, title: &str, axis: Axis, height: f32) -> El {
+    menu_item(key, title, false, move |s, _| create(s, axis)).h(height)
 }
 
-pub(super) fn controls(s: &State) -> Option<El> {
+pub(super) fn controls(s: &State, height: f32) -> Option<El> {
     if !has_controls(s) {
         return None;
     }
     let zoomed = zoomed(s);
     Some(
         col()
+            .key("terminal-split-options")
             .w_full()
             .gap(2.0)
-            .child(split_button("split-right", "Split right", Axis::Horizontal))
-            .child(split_button("split-down", "Split down", Axis::Vertical))
+            .child(split_button("split-right", "Split right", Axis::Horizontal, height))
+            .child(split_button("split-down", "Split down", Axis::Vertical, height))
             .children(
-                (visible(s) && !zoomed)
-                    .then(|| menu_item("pane-zoom", "Zoom pane", false, zoom).h(26.0)),
+                (visible(s) && (!zoomed || super::terminal_tools::layout_in_menu(s))).then(|| {
+                    let caption = if zoomed { "Show panes" } else { "Zoom pane" };
+                    menu_item("pane-zoom", caption, false, zoom).h(height)
+                }),
             ),
     )
 }
@@ -482,9 +485,10 @@ fn pane(
             .truncate()
     });
     let key = format!("split-pane/{block}");
+    let heading_height = if s.compact_layout { 44.0 } else { 24.0 };
     let mut heading = row()
         .w_full()
-        .h(24.0)
+        .h(heading_height)
         .px(7.0)
         .gap(5.0)
         .items_center()
@@ -504,7 +508,8 @@ fn pane(
                 .grow(1.0)
                 .font(font(11.0, 600.0))
                 .color(color(theme::TEXT))
-                .truncate(),
+                .truncate()
+                .help_when_truncated(name),
         )
         .children(attention)
         .children(drag.filter(|_| is_active).map(drag::grip));
@@ -537,7 +542,7 @@ fn pane(
                         PassiveTerminal::Split,
                         &target,
                     )
-                    .h(20.0)
+                    .h(if s.compact_layout { heading_height } else { 20.0 })
                     .px(6.0)
                 });
                 let height = s
@@ -548,13 +553,12 @@ fn pane(
                     .map_or(0.0, |surface| surface.height);
                 let rows = terminal::preview_rows(s, height);
                 let open = target.clone();
-                let wheel = target.clone();
-                terminal::pane_preview(s, frame, rows, &format!("split-output/{block}"))
+                let preview = terminal::pane_preview(s, frame, rows, &format!("split-output/{block}"));
+                terminal::passive_preview_gestures(s, preview, frame, PassiveTerminal::Split, scroll)
                     .on_press_tx(crate::journal::press(
                         "split-pane",
                         move |s: &mut State, tx| s.open_terminal(&open, tx),
                     ))
-                    .on_wheel(move |s, event, tx| scroll(s, &wheel, event, tx))
                     .on_layout_tx(move |s: &mut State, [_, _, _, height], tx| {
                         let row_height = terminal::cell_height(s);
                         let surface = s.command.split.surfaces.entry(target.clone()).or_default();
@@ -566,6 +570,7 @@ fn pane(
                     .and_then(|frame| frame.as_ref().err())
                     .map_or("Focus pane to open terminal", String::as_str);
                 col()
+                    .key("split-pane-placeholder")
                     .w_full()
                     .grow(1.0)
                     .padding(8.0)
@@ -582,13 +587,14 @@ fn pane(
     } else {
         row()
             .w_full()
-            .h(24.0)
+            .h(heading_height)
             .pr(4.0)
             .items_center()
             .fill(color(theme::CHROME))
             .child(heading.w(0.0).min_w(0.0).grow(1.0))
             .children(return_live)
-    };
+    }
+    .key("split-pane-heading");
     let pane = col()
         .key(key)
         .min_w(0.0)
@@ -604,11 +610,13 @@ fn pane(
             }),
         )
         .child(heading)
-        .child(rune::el().w_full().h(1.0).fill(color(if is_active {
-            theme::ACCENT
-        } else {
-            theme::BORDER
-        })))
+        .child(
+            rune::el()
+                .key("split-pane-divider")
+                .w_full()
+                .h(1.0)
+                .fill(color(if is_active { theme::ACCENT } else { theme::BORDER })),
+        )
         .child(body);
     if let Some(drag) = drag {
         drag.bind(s, block, pane)
@@ -721,7 +729,7 @@ fn place_floating(s: &State, id: &str, bounds: [f32; 4], focused: bool, content:
                         } else {
                             theme::SELECTED
                         }))
-                        .shadow(4.0, 14.0, Color::BLACK.alpha(0.45))
+                        .shadow(4.0, 14.0, color(theme::SCRIM).alpha(0.45))
                         .child(content.clip_rounded(4.0))
                         .children(
                             layers::geometry::controls(s, id, bounds)

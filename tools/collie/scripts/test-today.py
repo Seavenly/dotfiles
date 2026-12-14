@@ -964,9 +964,40 @@ def verify_conversations(http, reject, rex, socket, env, root, fixture, targets,
     print("PASS Today reuses the exact live Rex process, refuses an outside duplicate, and resumes both local providers once")
 
 
+def fixture_host(repo, root):
+    """Give both the disposable HQ and its resume-ticket child the same provider fixtures."""
+    source = repo / "hq-host.py"
+    if not sys.platform.startswith("linux"):
+        return source
+    # The real host correctly fences unreadable Codex and Claude processes,
+    # including the editor running this test under the same account. Only our
+    # scripts represent providers in the fixture. Keep live, outside-Rex and
+    # unidentified fixture processes in the real duplicate detection path.
+    wrapper = root / "hq-host.py"
+    wrapper.write_text(f"""
+import os, sys
+from pathlib import Path
+sys.path.insert(0, {str(repo)!r})
+import hq_conversations
+
+provider_process = hq_conversations.provider_process
+def fixture_provider(process, provider):
+    if not provider_process(process, provider):
+        return False
+    expected = os.fsencode(Path(__file__).parent / "bin" / provider)
+    arguments = hq_conversations.process_arguments(process)
+    return arguments is not None and expected in arguments[:2]
+
+hq_conversations.provider_process = fixture_provider
+source = Path({str(source)!r})
+exec(compile(source.read_bytes(), str(source), "exec"))
+""")
+    return wrapper
+
+
 def run(root, binary, artifacts, stack):
     repo = Path(__file__).resolve().parent
-    host = [sys.executable, str(repo / "hq-host.py")]
+    host = [sys.executable, str(fixture_host(repo, root))]
     notes = root / "notes"
     notes.mkdir()
     config = root / "config"
@@ -985,7 +1016,8 @@ def run(root, binary, artifacts, stack):
     codex.chmod(0o700)
     env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", REX_SERVER=str(socket),
                XDG_CONFIG_HOME=str(config), XDG_STATE_HOME=str(root / "state"),
-               XDG_DATA_HOME=str(root / "data"), COLLIE_HQ_STATE=str(root / "hq"))
+               XDG_DATA_HOME=str(root / "data"), COLLIE_HQ_STATE=str(root / "hq"),
+               CODEX_HOME=str(root / "codex-config"), CLAUDE_CONFIG_DIR=str(root / "claude-config"))
     fixture_login.keep_path(env, Path(root) / "login-profile")
     env.pop("COLLIE_NOTES_DIR", None)
     conversation_test = os.environ.get("COLLIE_TEST_TODAY_CONVERSATIONS") and sys.platform.startswith("linux")
@@ -1320,6 +1352,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             proof_env["HOME"] = str(root / "app-home")
         seconds = int(env.get("COLLIE_TODAY_SOAK_SECONDS", "0"))
         app = [str(binary), "--profile", "fixture-today", "--proof", str(artifacts)]
+        subprocess.run(app, env=dict(proof_env, COLLIE_TODAY_PROOF="phone"), check=True, timeout=30)
         subprocess.run(app, env=proof_env, check=True, timeout=55 + seconds)
         observed = http()
         if seconds and observed["today"] != str(day):

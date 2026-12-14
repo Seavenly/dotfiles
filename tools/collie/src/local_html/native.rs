@@ -1,6 +1,8 @@
 //! The AppKit and WebKit bridge. Callers stay on Rune's window thread.
 #![allow(unsafe_code)]
 
+use super::platform::ReportSelection;
+pub(super) use super::platform::{FindStatus, MarkedDraft, Shortcut, Status};
 use rune::{Waker, WindowHandle, raw_window_handle::RawWindowHandle};
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
@@ -89,16 +91,6 @@ pub(super) fn attach(window: &WindowHandle) -> bool {
         .unwrap_or(false)
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum Status {
-    #[default]
-    Empty,
-    Loading,
-    Ready,
-    Failed,
-    Missing,
-}
-
 pub(super) fn status() -> Status {
     match unsafe { collie_html_status() } {
         0 => Status::Empty,
@@ -107,22 +99,6 @@ pub(super) fn status() -> Status {
         4 => Status::Missing,
         _ => Status::Failed,
     }
-}
-
-pub(super) enum Shortcut {
-    Close,
-    Back,
-    Palette,
-    Reload,
-    Find,
-    ReviewDiff,
-    ReviewComment,
-    ReviewFile,
-    Shortcuts,
-    ReportDrafts,
-    ReportOutline,
-    NextComment,
-    PreviousComment,
 }
 
 pub(super) fn shortcut() -> Option<Shortcut> {
@@ -203,8 +179,8 @@ pub(super) fn layout([x, y, width, height]: [f64; 4]) {
     unsafe { collie_html_layout(x, y, width, height) };
 }
 
-pub(super) fn set_covered(covered: bool) {
-    unsafe { collie_html_set_covered(c_int::from(covered)) };
+pub(super) fn set_covered(mode: super::Cover) {
+    unsafe { collie_html_set_covered(c_int::from(mode.covered())) };
 }
 
 /// The still of the page taken as a dialog covered it: its width, height and RGBA rows.
@@ -221,15 +197,6 @@ pub(super) fn take_cover() -> Option<(u32, u32, Vec<u8>)> {
 pub(super) fn review_keys(active: bool, prefix: bool) {
     let flags = c_int::from(active) | (c_int::from(active && prefix) << 1);
     unsafe { collie_html_review_keys(flags) };
-}
-
-#[derive(serde::Deserialize)]
-pub(crate) struct ReportSelection {
-    pub(crate) text: String,
-    pub(crate) span: Option<crate::reports::Span>,
-    /// The selection's box on the page: left, top, width and height in the page's points.
-    #[serde(default)]
-    pub(crate) rect: Option<[f32; 4]>,
 }
 
 fn selection_script() -> &'static CStr {
@@ -294,11 +261,6 @@ pub(super) fn reveal_selection(span: &crate::reports::Span, quote: &str) {
             collie_html_reveal_selection(selection_script().as_ptr(), span.as_ptr(), quote.as_ptr())
         };
     }
-}
-
-pub(super) enum MarkedDraft {
-    One(usize),
-    Overlap,
 }
 
 /// Brings the next saved comment on the page into view, or the previous one.
@@ -379,22 +341,12 @@ pub(super) fn go_back() {
     unsafe { collie_html_go_back() };
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum FindStatus {
-    #[default]
-    Idle,
-    Searching,
-    Found,
-    Missing,
-    Unavailable,
-}
-
 impl FindStatus {
     fn from_raw(status: c_int) -> Self {
         match status {
             0 => Self::Idle,
             1 => Self::Searching,
-            2 => Self::Found,
+            2 => Self::Found(None),
             3 => Self::Missing,
             _ => Self::Unavailable,
         }

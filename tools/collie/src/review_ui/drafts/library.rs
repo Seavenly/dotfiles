@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use rune::Tx;
+use collie::server_id::{local, server_of};
 
 use super::{
     Anchor, Excerpt, LIST, Note, Page, SourcePosition, current_source, finish_source, jump,
@@ -35,11 +36,11 @@ pub(super) fn context(anchor: &Anchor) -> String {
             |name| format!("Working tree · {name}"),
         );
     }
-    if let Some((slug, base, head)) = pinned_fields(&anchor.pr) {
+    if let Some((slug, base, head)) = pinned_fields(local(&anchor.pr)) {
         let range = |sha: &str| sha.chars().take(8).collect::<String>();
         return format!("Review worktree · {slug} · {}…{}", range(base), range(head));
     }
-    anchor.pr.clone()
+    local(&anchor.pr).to_owned()
 }
 
 pub(super) fn export(note: &Note) -> String {
@@ -53,7 +54,7 @@ pub(super) fn export(note: &Note) -> String {
         "Task report".to_owned()
     } else {
         let context = context(anchor);
-        collie::review::pull_url(&anchor.pr)
+        collie::review::pull_url(local(&anchor.pr))
             .map_or_else(|| context.clone(), |url| format!("{context} · {url}"))
     };
     format!(
@@ -106,10 +107,13 @@ fn pinned_fields(scope: &str) -> Option<(&str, &str, &str)> {
 }
 
 fn hosted_source(s: &State, anchor: &Anchor) -> Option<Selection> {
-    if collie::review::pull_url(&anchor.pr).is_some() {
-        return Some(Selection::Pull(anchor.pr.clone()));
+    if server_of(&anchor.pr) != s.review.primary {
+        return None;
     }
-    let (slug, base, head) = pinned_fields(&anchor.pr)?;
+    if collie::review::pull_url(local(&anchor.pr)).is_some() {
+        return Some(Selection::Pull(local(&anchor.pr).to_owned()));
+    }
+    let (slug, base, head) = pinned_fields(local(&anchor.pr))?;
     s.review
         .feed
         .agent_reviews
@@ -140,7 +144,7 @@ pub(super) fn source_action(s: &State, anchor: &Anchor) -> Option<&'static str> 
     if s.review.open && matches_draft(s, anchor) && current_source(s, anchor) {
         return Some("Go to source");
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if anchor
         .excerpt
         .as_ref()
@@ -164,7 +168,7 @@ pub(super) fn open_source(s: &mut State, anchor: &Anchor, tx: &mut Tx) {
         return;
     }
     let position = SourcePosition::capture(s, anchor);
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if let Some(excerpt) = &anchor.excerpt
         && let Some(id) = excerpt.report_id()
         && let Some(target) = crate::reports::live_report_target(s, id).cloned()

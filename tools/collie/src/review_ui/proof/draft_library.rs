@@ -37,6 +37,68 @@ pub(super) fn prove(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.key(Key::Enter.into());
     wait(rt, crate::review_ui::drafts::library_open)?;
     ensure!(!rt.state.review.open && showing(rt, "All review drafts"));
+    if std::env::var_os("COLLIE_TEST_DRAFT_LIBRARY_TOUCH").is_some() {
+        rt.set_viewport((390.0, 760.0), 1.0);
+        step(rt);
+        let button = "review-draft-filter-toggle";
+        let (bounds, _) = rt.presented(button).context("Review drafts filter button")?;
+        ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0,
+            "The draft filter button needs a full touch target: {bounds:?}");
+        tap(rt, button)?;
+        rt.ime(rune::Ime::Commit("departed".into()));
+        step(rt);
+        rt.set_keyboard_inset(575.0);
+        crate::proof::capture(rt, &dir.join("draft-library-short-touch.png"))?;
+        visible_controls(rt, &[
+            "review-draft-filter", "review-draft-row/0", "review-draft-more", "review-draft-close",
+        ])?;
+        ensure!(crate::proof::focused(rt, "review-draft-filter"));
+        ensure!(showing(rt, "A draft for a departed review.") && rt.find("review-draft-row/1").is_none());
+        rt.set_keyboard_inset(0.0);
+        rt.set_viewport((840.0, 720.0), 1.0);
+        rt.set_touch_controls(true);
+        step(rt);
+        ensure!(crate::proof::focused(rt, "review-draft-filter"));
+        for key in ["review-draft-filter", "review-draft-more", "review-draft-close"] {
+            let (bounds, _) = rt.presented(key).context("Unfolded Review drafts control")?;
+            ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0,
+                "The unfolded control {key} needs a full touch target: {bounds:?}");
+        }
+        rt.set_viewport((390.0, 760.0), 1.0);
+        step(rt);
+        tap(rt, "review-draft-edit/0")?;
+        rt.set_keyboard_inset(575.0);
+        crate::proof::capture(rt, &dir.join("draft-editor-short-keyboard.png"))?;
+        let input = rt.elements().into_iter()
+            .find(|node| node.key.as_deref() == Some("review-draft-input"))
+            .context("Short Review draft editor input")?;
+        ensure!(input.focused && input.visible[3] >= 32.0,
+            "The keyboard must keep the focused draft editable: {:?}", input.visible);
+        visible_controls(
+            rt,
+            &["review-draft-source", "review-draft-field", "review-draft-save", "review-draft-cancel"],
+        )?;
+        let (field, _) = rt.presented("review-draft-field").context("Draft editor touch target")?;
+        ensure!(field[3] >= 44.0, "The draft field needs a full touch target: {field:?}");
+        rt.set_keyboard_inset(0.0);
+        rt.set_viewport((840.0, 720.0), 1.0);
+        rt.set_touch_controls(true);
+        step(rt);
+        for key in ["review-draft-kind/note", "review-draft-save", "review-draft-cancel"] {
+            let (bounds, _) = rt.presented(key).context("Unfolded draft editor control")?;
+            ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0, "{key} needs a full touch target: {bounds:?}");
+        }
+        step(rt);
+        tap(rt, "review-draft-cancel")?;
+        ensure!(rt.find("review-draft-filter").is_some() && rt.find("review-draft-row/1").is_none());
+        tap(rt, "review-draft-filter")?;
+        rt.key(Key::Escape.into());
+        step(rt);
+        ensure!(rt.find("review-draft-filter").is_none() && crate::review_ui::drafts::library_open(&rt.state));
+        rt.set_touch_controls(false);
+        rt.set_viewport((1360.0, 840.0), 1.0);
+        step(rt);
+    }
     if std::env::var_os("COLLIE_TEST_DRAFT_FILTER_STRESS").is_some() {
         let mounted = rt
             .elements()

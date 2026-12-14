@@ -1,4 +1,4 @@
-use crate::protocol::{Control, request_status, target_missing};
+use crate::protocol::{API_REVISION, Control, Endpoint, request_status, target_missing};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::{Instant, timeout_at};
 
+pub mod catalog;
 mod window;
 pub use window::{Axis, Layout, Split, SplitBoundary, Window};
 
@@ -146,25 +147,32 @@ impl Frame {
 
 pub struct Backend {
     pub control: Control,
-    path: String,
+    endpoint: Endpoint,
     attached: HashSet<String>,
     owned: Option<Target>,
 }
 
 impl Backend {
     pub async fn connect(path: &str) -> Result<Self> {
-        Ok(Self::with_control(path, Control::connect(path).await?))
+        Self::connect_endpoint(&Endpoint::Unix(path.to_owned())).await
     }
 
-    pub(crate) async fn connect_for_shell_creation(path: &str) -> Result<Self> {
-        let control = Control::connect_through(path, KEYED_CREATION_REVISION).await?;
-        Ok(Self::with_control(path, control))
+    pub(crate) async fn connect_endpoint(endpoint: &Endpoint) -> Result<Self> {
+        Ok(Self::with_control(
+            endpoint,
+            Control::connect_endpoint(endpoint, API_REVISION).await?,
+        ))
     }
 
-    fn with_control(path: &str, control: Control) -> Self {
+    pub(crate) async fn connect_for_shell_creation(endpoint: &Endpoint) -> Result<Self> {
+        let control = Control::connect_endpoint(endpoint, KEYED_CREATION_REVISION).await?;
+        Ok(Self::with_control(endpoint, control))
+    }
+
+    fn with_control(endpoint: &Endpoint, control: Control) -> Self {
         Self {
             control,
-            path: path.to_owned(),
+            endpoint: endpoint.clone(),
             attached: HashSet::new(),
             owned: None,
         }
@@ -217,7 +225,7 @@ impl Backend {
         // A dead connection can mean Rex already created the layout. Only replay a fresh
         // request on the same server instance, where its key is still meaningful.
         let reconnect = timeout_at(deadline, async {
-            let mut backend = Self::connect_for_shell_creation(&self.path).await?;
+            let mut backend = Self::connect_for_shell_creation(&self.endpoint).await?;
             ensure!(
                 backend.control.api_revision >= KEYED_CREATION_REVISION
                     && backend.server_instance().await? == instance,
@@ -247,10 +255,32 @@ impl Backend {
     }
 
     pub async fn catalog(&mut self) -> Result<Vec<Session>> {
-        let reply = self.control.call("session.list", json!({})).await?;
+        self.read_catalog(true).await
+    }
+
+    /// The Android alert service needs status and display names only. The
+    /// resulting sessions have no window layout or working-directory data.
+    pub async fn alert_catalog(&mut self) -> Result<Vec<Session>> {
+        self.read_catalog(false).await
+    }
+
+    async fn read_catalog(&mut self, include_workspace: bool) -> Result<Vec<Session>> {
+        let listed = self.list_sessions().await?;
+        self.read_listed(listed, include_workspace).await
+    }
+
+    async fn list_sessions(&mut self) -> Result<Vec<Session>> {
+        let mut reply = self.control.call("session.list", json!({})).await?;
         let listed: Option<Vec<Session>> =
-            serde_json::from_value(reply["sessions"].clone()).context("Invalid session list")?;
-        let listed = listed.unwrap_or_default();
+            serde_json::from_value(reply["sessions"].take()).context("Invalid session list")?;
+        Ok(listed.unwrap_or_default())
+    }
+
+    async fn read_listed(
+        &mut self,
+        listed: Vec<Session>,
+        include_workspace: bool,
+    ) -> Result<Vec<Session>> {
         let visible: HashSet<_> = listed
             .iter()
             .map(|session| session.session_id.as_str())
@@ -263,7 +293,7 @@ impl Backend {
             .collect();
         let replies = self
             .control
-            .catalog_batch(
+            .independent_batch(
                 new.iter()
                     .map(|id| ("session.attach", json!({"session_id":id})))
                     .collect(),
@@ -282,17 +312,23 @@ impl Backend {
             .into_iter()
             .filter(|session| self.attached.contains(&session.session_id))
             .collect();
+        self.read_details(listed, include_workspace).await
+    }
+
+    async fn read_details(
+        &mut self,
+        listed: Vec<Session>,
+        include_workspace: bool,
+    ) -> Result<Vec<Session>> {
         let replies = self
             .control
-            .catalog_batch(
+            .independent_batch(
                 listed
                     .iter()
                     .flat_map(|session| {
                         let address = json!({"session_id":session.session_id});
-                        [
-                            ("session.list_blocks", address.clone()),
-                            ("session.view", address),
-                        ]
+                        std::iter::once(("session.list_blocks", address.clone()))
+                            .chain(include_workspace.then_some(("session.view", address)))
                     })
                     .collect(),
             )
@@ -301,7 +337,7 @@ impl Backend {
         let mut replies = replies.into_iter();
         for mut session in listed {
             let blocks = replies.next().expect("Rex session blocks reply");
-            let view = replies.next().expect("Rex session layout reply");
+            let view = include_workspace.then(|| replies.next().expect("Rex session layout reply"));
             let reply = match blocks {
                 Ok(reply) => reply,
                 Err(error) if target_missing(&error) => {
@@ -314,23 +350,29 @@ impl Backend {
                 serde_json::from_value(reply["blocks"].clone()).context("Invalid block list")?;
             session.blocks = blocks.unwrap_or_default();
             match view {
-                Ok(mut layout) => {
+                None => {}
+                Some(Ok(mut layout)) => {
                     session.layout_revision = layout["revision"].as_u64().unwrap_or_default();
                     session.windows = window_layout(&mut layout)?;
                 }
-                Err(error) if target_missing(&error) => {
+                Some(Err(error)) if target_missing(&error) => {
                     self.attached.remove(&session.session_id);
                     continue;
                 }
-                Err(error) => return Err(error),
+                Some(Err(error)) => return Err(error),
             }
             sessions.push(session);
         }
-        self.read_terminal_metadata(&mut sessions).await?;
+        self.read_terminal_metadata(&mut sessions, include_workspace)
+            .await?;
         Ok(sessions)
     }
 
-    async fn read_terminal_metadata(&mut self, sessions: &mut [Session]) -> Result<()> {
+    async fn read_terminal_metadata(
+        &mut self,
+        sessions: &mut [Session],
+        include_workspace: bool,
+    ) -> Result<()> {
         let terminals: Vec<_> = sessions
             .iter_mut()
             .flat_map(|session| {
@@ -344,7 +386,7 @@ impl Backend {
             .collect();
         let mut replies = self
             .control
-            .catalog_batch(
+            .independent_batch(
                 terminals
                     .iter()
                     .flat_map(|(session, block)| {
@@ -352,8 +394,11 @@ impl Backend {
                         [
                             ("com.superlogical.terminal.program_status", payload.clone()),
                             ("com.superlogical.terminal.title", payload.clone()),
-                            ("com.superlogical.terminal.pwd", payload),
                         ]
+                        .into_iter()
+                        .chain(
+                            include_workspace.then_some(("com.superlogical.terminal.pwd", payload)),
+                        )
                     })
                     .collect(),
             )
@@ -363,23 +408,28 @@ impl Backend {
         for (session, block) in terminals {
             let status = replies.next().expect("Terminal status reply");
             let title = replies.next().expect("Terminal title reply");
-            let pwd = replies.next().expect("Terminal directory reply");
+            let pwd = include_workspace.then(|| replies.next().expect("Terminal directory reply"));
             let result: Result<()> = (|| {
                 block.statuses = serde_json::from_value(status?["records"].take())?;
                 block.title = title?["title"].as_str().unwrap_or_default().to_owned();
-                block.cwd = pwd?["pwd"].as_str().unwrap_or_default().to_owned();
+                if let Some(pwd) = pwd {
+                    block.cwd = pwd?["pwd"].as_str().unwrap_or_default().to_owned();
+                }
                 Ok(())
             })();
             if let Err(error) = result {
                 block.warning = error.to_string();
             }
-            if block.cwd.is_empty() {
+            if include_workspace && block.cwd.is_empty() {
                 missing_paths.push((session, block));
             }
         }
+        if missing_paths.is_empty() {
+            return Ok(());
+        }
         let processes = self
             .control
-            .catalog_batch(
+            .independent_batch(
                 missing_paths
                     .iter()
                     .map(|(session, block)| {
@@ -468,6 +518,31 @@ impl Backend {
                 json!({"session_id":target.session, "block_id":target.block, "event":event}),
             )
             .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn touch_wheel(
+        &mut self,
+        target: &Target,
+        cell: (u16, u16),
+        lines: isize,
+    ) -> Result<()> {
+        self.attach(&target.session).await?;
+        let payload = json!({
+            "session_id": target.session,
+            "block_id": target.block,
+            "event": {"type": "wheel", "payload": {
+                "x": cell.0, "y": cell.1, "delta_x": 0, "delta_y": lines.signum(),
+            }},
+        });
+        // Rex reports one mouse wheel notch to the program per event. These
+        // events are identical, so their replies can share one transport round trip.
+        let events = (0..lines.unsigned_abs().min(24))
+            .map(|_| ("block.event", payload.clone()))
+            .collect();
+        for result in self.control.independent_batch(events).await? {
+            result?;
+        }
         Ok(())
     }
 

@@ -69,6 +69,9 @@ pub(super) fn toggle_options(s: &mut State, tx: &mut Tx, from_patch: bool) {
     s.review.patch_options_group = None;
     s.review.patch_options_filter = None;
     if s.review.patch_options_open {
+        if s.compact_layout && s.patch_search_visible() {
+            s.review.close_find(tx, false);
+        }
         s.review.patch_options_from_patch = from_patch;
         tx.focus_when_shown("diff-file-picker", from_patch || tx.by_keys());
     } else {
@@ -108,6 +111,26 @@ fn dismiss_options(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
+fn options_active(s: &State) -> bool {
+    s.review.open
+        && s.review.patch_options_open
+        && matches!(s.review.detail, Detail::Diff(_))
+        && !s.show_notifications
+        && !s.epic.open
+        && !s.today.open
+}
+
+pub(crate) fn android_back(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    crate::system_back::is_back(event)
+        && options_active(s)
+        && s.review_detail_visible()
+        && s.compact_drawer.is_none()
+        && !crate::command_ui::workspace_overlay_open(s)
+        && !super::drafts::open(s)
+        && !files::open(s)
+        && dismiss_options(s, event, tx)
+}
+
 pub(crate) fn navigation_available(s: &State) -> bool {
     s.review.open && matches!(s.review.detail, Detail::Diff(_))
 }
@@ -119,35 +142,54 @@ pub(crate) fn go_to_file(s: &mut State, tx: &mut Tx) {
     }
 }
 
+pub(super) fn reveal_patch(s: &mut State, _tx: &mut Tx) -> bool {
+    #[cfg(collie_webview)]
+    if s.show_review_diff(_tx) {
+        return true;
+    }
+    let revealed = !s.review_detail_visible();
+    if s.compact_layout {
+        s.compact_review_pane = super::CompactPane::Detail;
+    }
+    revealed
+}
+
 pub(crate) fn find_in_patch(s: &mut State, tx: &mut Tx) {
-    if navigation_available(s) {
-        #[cfg(target_os = "macos")]
-        let returned_to_patch = s.show_review_diff(tx);
-        #[cfg(not(target_os = "macos"))]
-        let returned_to_patch = false;
-        let origin = if s.review.patch_options_open {
-            Some(options_origin(&s.review))
-        } else {
-            (tx.focused() == Some(OPTIONS)).then_some(OPTIONS)
-        };
-        s.review.patch_options_open = false;
-        if s.review.finder.open && !returned_to_patch {
-            s.review.close_find(tx, false);
-        } else {
-            s.review.open_find(tx, origin);
-        }
+    if !navigation_available(s) {
+        return;
+    }
+    let revealed = reveal_patch(s, tx);
+    let origin = if revealed {
+        None
+    } else if s.review.patch_options_open {
+        Some(options_origin(&s.review))
+    } else {
+        (tx.focused() == Some(OPTIONS)).then_some(OPTIONS)
+    };
+    s.review.patch_options_open = false;
+    if s.review.finder.open && !revealed {
+        s.review.close_find(tx, false);
+    } else {
+        s.review.open_find(tx, origin);
     }
 }
 
-pub(super) fn view(s: &State) -> El {
+// Always leave enough room for the title and the options trigger. Linked
+// reports and focused hunks have dedicated scope controls in the same space.
+pub(super) fn reading_actions(s: &State, touch: bool) -> (bool, bool) {
     let r = &s.review;
-    let options = r.patch_options_open;
-    let height = if r.compact_patch { 24.0 } else { 28.0 };
-    let caption = if r.compact_patch {
-        "Options"
+    if r.file().is_none() || r.report_origin.is_some() || r.hunk_focus.is_some() || r.is_local_diff() {
+        return (false, false);
+    }
+    let width = r.patch_width();
+    if touch {
+        (width >= 285.0, width >= 372.0)
     } else {
-        "Patch options"
-    };
+        (width >= 480.0, width >= 560.0)
+    }
+}
+
+pub(super) fn options_button(options: bool, caption: &str, height: f32) -> El {
     let trigger = chrome_button(OPTIONS, caption, options, |s, tx| {
         toggle_options(s, tx, false);
     })
@@ -164,22 +206,61 @@ pub(super) fn view(s: &State) -> El {
     .shortcut_hint("o in diff")
     .expanded(options)
     .on_key(dismiss_options);
-    let trigger = if options {
+    if options {
         trigger
     } else {
         trigger.help("Navigate the patch, change the display, or switch views")
+    }
+}
+
+pub(super) fn view(s: &State, touch_controls: bool, compact_report_tools: bool) -> El {
+    let r = &s.review;
+    let options = r.patch_options_open;
+    let height = if touch_controls {
+        TOUCH_ROW_HEIGHT
+    } else if r.compact_patch {
+        24.0
+    } else {
+        28.0
     };
+    let (show_find, show_wrap) = reading_actions(s, touch_controls);
+    let caption = if r.compact_patch || (touch_controls && show_find) {
+        "Options"
+    } else {
+        "Patch options"
+    };
+    let trigger = options_button(options, caption, height);
     row()
         .key("review-patch-toolbar")
         .min_w(0.0)
         .items_center()
         .gap(4.0)
-        .children(local_comments::button(r))
-        .children(report_scope_button(r, height))
+        .children(local_comments::button(r, touch_controls))
+        .children(report_scope_button(r, height, compact_report_tools))
+        .children(show_wrap.then(|| {
+            chrome_button("diff-wrap-toggle", "Wrap", r.display.wrap_lines, toggle_wrap)
+                .h(height)
+                .min_w(height)
+                .checked(r.display.wrap_lines)
+                .label("Wrap lines")
+                .help("Wrap long lines")
+                .shortcut_hint("w in diff")
+                .preserve_focus_on_press(true)
+        }))
+        .children(show_find.then(|| {
+            chrome_button("diff-find-toggle", "", r.finder.open, find_in_patch)
+                .size(height, height)
+                .px(0.0)
+                .label("Find in patch")
+                .help("Find in patch")
+                .shortcut_hint(format!("{}F", crate::command_ui::navigation::PRIMARY))
+                .expanded(r.finder.open)
+                .child(crate::ui::search_icon())
+        }))
         .child(trigger)
 }
 
-fn report_scope_button(r: &super::ReviewState, height: f32) -> Option<El> {
+fn report_scope_button(r: &super::ReviewState, height: f32, compact: bool) -> Option<El> {
     if r.hunk_focus.is_some() {
         return Some(
             chrome_button("diff-hunk-focus-exit", "Exit focus", false, |s, tx| {
@@ -191,18 +272,20 @@ fn report_scope_button(r: &super::ReviewState, height: f32) -> Option<El> {
             .shortcut_hint("h or Escape"),
         );
     }
-    let title = if r.linked_patch_expanded()? {
-        "Show linked changes"
+    let (title, short) = if r.linked_patch_expanded()? {
+        ("Show linked changes", "Linked")
     } else if r.is_local_diff() {
-        "Show all hunks"
+        ("Show all hunks", "All hunks")
     } else {
-        "Show full patch"
+        ("Show full patch", "Full patch")
     };
     Some(
-        chrome_button("diff-scope-linked", title, false, |s, tx| {
+        chrome_button("diff-scope-linked", if compact { short } else { title }, false, |s, tx| {
             s.review.toggle_report_scope(tx)
         })
         .h(height)
+        .min_w(if compact { 44.0 } else { 0.0 })
+        .label(title)
         .press_on_return()
         .shortcut_hint("l in diff"),
     )
@@ -626,7 +709,8 @@ fn working_copy(s: &State) -> Option<Section> {
     let Some(Selection::Local { scope, .. }) = r.selection.as_ref() else {
         return None;
     };
-    if r.report_origin.is_none()
+    let comparing = r.patch_options_open && r.patch_options_group == Some(Group::Compare);
+    if (r.report_origin.is_none() && !s.compact_layout && !comparing)
         || !matches!(
             scope,
             DiffScope::Tracked { .. }
@@ -778,6 +862,7 @@ fn menu(s: &State) -> Menu {
     }
 }
 
+const TOUCH_ROW_HEIGHT: f32 = 44.0;
 const MENU: &str = "diff-option-controls";
 const BACK: &str = "patch-options-back";
 
@@ -792,14 +877,14 @@ fn leave_group(s: &mut State, tx: &mut Tx) {
     }
 }
 
-fn group_trigger(group: Group) -> El {
+fn group_trigger(group: Group, row_height: f32) -> El {
     menu_item(group.key(), group.title(), false, move |s, tx| {
         s.review.patch_options_group = Some(group);
         tx.scroll_to_y(MENU, 0.0);
         tx.focus_when_shown(BACK, tx.by_keys());
     })
     .press_on_return()
-    .h(24.0)
+    .h(row_height)
     .px(7.0)
     .gap(5.0)
     .child(
@@ -810,7 +895,7 @@ fn group_trigger(group: Group) -> El {
     )
 }
 
-fn menu_body(menu: &Menu, group: Option<Group>) -> El {
+fn menu_body(menu: &Menu, group: Option<Group>, row_height: f32) -> El {
     let header = row()
         .w_full()
         .items_center()
@@ -820,64 +905,96 @@ fn menu_body(menu: &Menu, group: Option<Group>) -> El {
                 .label(format!("Back from {}", group.title()))
                 .shortcut_hint("Escape")
                 .press_on_return()
-                .h(24.0)
+                .h(row_height)
         }))
         .child(rune::el().grow(1.0))
-        .child(filter::trigger());
+        .child(filter::trigger(row_height));
     if let Some(group) = group {
         return col()
             .w_full()
             .gap(5.0)
             .child(header)
             .child(divider())
-            .children(menu.primary_actions(group).map(Control::view))
-            .children(menu.sections(group)[1].map(Section::view));
+            .children(
+                menu.primary_actions(group)
+                    .map(|control| control.view(row_height)),
+            )
+            .children(menu.sections(group)[1].map(|section| section.view(row_height)));
     }
     col()
         .w_full()
         .gap(4.0)
         .child(header)
-        .children(menu.navigation.controls.iter().take(2).map(Control::view))
+        .children(
+            menu.navigation
+                .controls
+                .iter()
+                .take(2)
+                .map(|control| control.view(row_height)),
+        )
         .child(divider())
         .children(
             Group::ALL
                 .into_iter()
                 .filter(|&group| menu.group_actions(group).next().is_some())
-                .map(group_trigger),
+                .map(|group| group_trigger(group, row_height)),
         )
-        .children(menu.refresh.as_ref().map(Control::view))
+        .children(
+            menu.refresh
+                .as_ref()
+                .map(|control| control.view(row_height)),
+        )
 }
 
-pub(crate) fn popover(s: &State) -> Option<El> {
+pub(crate) fn popover(
+    s: &State,
+    cx: &rune::Cx<State>,
+    [_, top, _, viewport_height]: [f32; 4],
+    touch_controls: bool,
+) -> Option<El> {
     let r = &s.review;
-    if !r.open
-        || !r.patch_options_open
-        || !matches!(r.detail, Detail::Diff(_))
-        || s.show_notifications
-        || s.epic.open
-        || s.today.open
-    {
+    if !options_active(s) {
         return None;
     }
-    let preferred: f32 = 312.0;
-    let width = r.queue_size.viewport().map_or(preferred, |viewport| {
-        let queue = if r.queue_visible() {
-            sizing::width(s) + f32::from(crate::pane_resize::DIVIDER_THICKNESS)
-        } else {
-            0.0
-        };
-        preferred.min((f32::from(viewport) - queue - 12.0).max(0.0))
-    });
-    let height = r.companion_size.viewport().map_or(285.0, |viewport| {
-        (f32::from(viewport) - 12.0).clamp(150.0, 285.0)
-    });
+    let (row_height, height) = if touch_controls {
+        (TOUCH_ROW_HEIGHT, 440.0)
+    } else {
+        let height = r.companion_size.viewport().map_or(285.0, |viewport| {
+            (f32::from(viewport) - 12.0).clamp(150.0, 285.0)
+        });
+        (24.0, height)
+    };
+    // The keyboard can leave room for the search field and results only if the
+    // filter uses the full height of the active display area.
+    let filter_bounds = if s.compact_layout && r.patch_options_filter.is_some() {
+        cx.layout("review-detail")
+            .filter(|[_, _, _, height]| *height < 180.0)
+            .map(|[x, y, pane_width, _]| {
+                let width = (pane_width - 16.0).clamp(0.0, 312.0);
+                let bottom = top + viewport_height - 8.0;
+                let room_for_result = row_height * 2.0 + 24.0;
+                let y = (y + 8.0).min(bottom - room_for_result).max(top + 8.0);
+                [x + (pane_width - width) / 2.0, y, width, (bottom - y).clamp(0.0, height)]
+            })
+    } else {
+        None
+    };
+    let height = filter_bounds.map_or(height, |bounds| bounds[3]);
     let menu = menu(s);
     let body = r.patch_options_filter.as_ref().map_or_else(
-        || menu_body(&menu, r.patch_options_group),
-        |search| filter::view(search, &menu, height),
+        || menu_body(&menu, r.patch_options_group, row_height),
+        |search| filter::view(search, &menu, height, row_height),
     );
-    Some(
+    let popover = if let Some([x, y, width, _]) = filter_bounds {
+        col().pin(Some(x), Some(y), None, None).w(width)
+    } else {
         col()
+            .anchored_fit(OPTIONS, Side::Bottom, Align::End, 5.0)
+            .anchored_in("review-detail")
+            .w(312.0)
+    };
+    Some(
+        popover
             .key(MENU)
             .role(if r.patch_options_filter.is_some() {
                 "dialog"
@@ -886,9 +1003,7 @@ pub(crate) fn popover(s: &State) -> Option<El> {
             })
             .focus_group()
             .label("Patch options")
-            .anchored(OPTIONS, Side::Bottom, Align::End, 5.0)
             .focus_return(options_origin(r))
-            .w(width)
             .max_h(height)
             .min_w(0.0)
             .padding(8.0)

@@ -85,7 +85,7 @@ fn checkout_row(target: &Target, root: &str, checkout: &Checkout, opening: bool)
         }))
 }
 
-pub(super) fn view(s: &State, target: &Target, repo: &Repository) -> El {
+pub(super) fn view(s: &State, target: &Target, repo: &Repository, touch: bool) -> El {
     let view = &s.command.worktree;
     let expanded = view.listing_root() == Some(&repo.root);
     let root = repo.root.clone();
@@ -118,15 +118,16 @@ pub(super) fn view(s: &State, target: &Target, repo: &Repository) -> El {
             }
         },
     )
-    .h(24.0)
+    .h(super::control_size(touch, 24.0))
     .px(5.0)
     .expanded(expanded);
+    let heading = row().key("git-worktree-toggle-row").child(toggle);
+    let mut panel = col().w_full().gap(5.0).child(heading);
     if !expanded {
-        return row().child(toggle);
+        return panel;
     }
-    let mut panel = col().w_full().gap(5.0).child(row().child(toggle));
     if let Some(error) = &repo.checkout_error {
-        return panel.child(label(error).wrap());
+        return panel.child(label(error).key("git-worktree-error").wrap());
     }
     let Some(checkouts) = &repo.checkouts else {
         return panel.child(
@@ -135,15 +136,16 @@ pub(super) fn view(s: &State, target: &Target, repo: &Repository) -> El {
             } else {
                 "Worktree listing unavailable"
             })
+            .key("git-worktree-status")
             .wrap(),
         );
     };
     if checkouts.options.is_empty() {
-        return panel.child(label("No other worktrees"));
+        return panel.child(label("No other worktrees").key("git-no-worktrees"));
     }
     let opening = repositories::opening_workspace(s);
     if opening {
-        panel = panel.child(label("Opening workspace…"));
+        panel = panel.child(label("Opening workspace…").key("git-worktree-opening"));
     }
     let mut list = col().w_full().gap(4.0);
     for checkout in &checkouts.options {
@@ -154,6 +156,7 @@ pub(super) fn view(s: &State, target: &Target, repo: &Repository) -> El {
     }
     panel.child(
         col()
+            .key("git-worktree-list")
             .w_full()
             .max_h(182.0)
             .scroll(ScrollSpec {

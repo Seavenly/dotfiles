@@ -5,6 +5,7 @@ import json
 import fcntl
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -17,7 +18,7 @@ from terminal_mouse_fixture import write_receiver
 
 FLOATING_PROOFS = {"floating", "floating-controls", "floating-move", "floating-geometry", "floating-navigation"}
 CAPTURE_PROOFS = FLOATING_PROOFS | {
-    "search", "wheel", "wheel-momentum", "cursor", "split", "split-wheel-momentum", "font", "palette", "panels", "profiles",
+    "unfold", "search", "wheel", "wheel-momentum", "touch-latency", "touch-history-flick", "cursor", "split", "split-wheel-momentum", "font", "palette", "panels", "profiles",
     "tab-scope", "leader", "shift-enter", "menu", "ime", "ui-scale", "workspace", "shared", "menu-overlays",
     "empty", "first-space",
 }
@@ -150,6 +151,16 @@ with open(trace, "ab", buffering=0) as output:
                         "geometry": mode == "floating-geometry",
                         "navigation": mode == "floating-navigation", "cursor_proof": True,
                     })
+            elif mode == "agent-context-rename":
+                rpc("session.create", {"label": "Rename fixture", "initial_windows": [{
+                    "window_label": "Original tab label",
+                    "layout": {"block": {"flavor": "com.superlogical.terminal.shell",
+                        "label": "Original agent name", "options": {"shell": "none", "command": [
+                            "/bin/sh", "-c",
+                            'printf "\\033]7501;app=codex:state=working:kind=task\\007"; exec /bin/cat',
+                        ]}}},
+                }]})
+                env["COLLIE_REX_AGENT_CONTEXT_RENAME_PROOF"] = "1"
             elif mode in ("panels", "profiles", "prefs-lock", "ui-scale", "journal"):
                 terminal("Panel layout fixture", 'echo PANEL_LAYOUT_READY; stty raw -echo; exec /bin/cat')
                 if mode == "ui-scale":
@@ -243,7 +254,8 @@ with open(trace, "ab", buffering=0) as output:
                     windows.append({"window_label": title, "layout": {"block": {
                         "flavor": "com.superlogical.terminal.shell", "label": title,
                         "options": {"shell": "none", "command": ["/bin/sh", "-c",
-                            r'''stty raw -echo; printf 'IME_FIXTURE_READY\r\n\033[%s' "$2"; exec tee "$1"''',
+                            # Capture raw input so navigation keys leave the readiness marker in place.
+                            r'''stty raw -echo; printf 'IME_FIXTURE_READY\r\n\033[%s' "$2"; exec tee "$1" >/dev/null''',
                             "fixture", str(filename), cursor]},
                     }}})
                 session = rpc("session.create", {"label": "Composition fixture", "initial_windows": windows})
@@ -268,7 +280,44 @@ with open(trace, "ab", buffering=0) as output:
                     [sys.executable, str(program), str(trace), "TERMINAL_INPUT_READY"]))
                 env.update(COLLIE_TERMINAL_INPUT_PROOF=mode, COLLIE_MOUSE_TRACE=str(trace),
                            COLLIE_MOUSE_OTHER=other, COLLIE_MOUSE_ACTIVE=active)
-            elif mode in ("wheel", "wheel-momentum", "focus", "shared", "full-screen", "mouse-tracking", "copy", "render-cost", "paced-echo", "pan", "search", "cursor", "font", "palette", "menu-overlays"):
+            elif mode in ("touch-mouse", "touch-flick", "touch-flick-reverse", "touch-transcript-flick"):
+                receiver = r"""
+import os
+import re
+import select
+import sys
+import tty
+tty.setraw(0)
+os.write(1, b"\x1b[?1049h\x1b[?1000h\x1b[?1006hTERMINAL_INPUT_READY")
+data = os.read(0, 4096)
+while select.select([0], [], [], 0.15)[0]:
+    data += os.read(0, 4096)
+events = re.findall(rb"\x1b\[<(64|65);\d+;(\d+)M", data)
+expected = sys.argv[1].encode()
+last_transcript_row = int(sys.argv[2])
+count = sum(int(row) <= last_transcript_row for _, row in events)
+if any(direction != expected for direction, _ in events):
+    count = 0
+os.write(1, f"\r\nTOUCH_WHEEL_EVENTS:{count}\r\n".encode())
+os.read(0, 4096)
+"""
+                direction = "65" if mode == "touch-flick-reverse" else "64"
+                last_transcript_row = "20" if mode == "touch-transcript-flick" else "250"
+                terminal("Touch wheel fixture", shlex.join(
+                    [sys.executable, "-c", receiver, direction, last_transcript_row]))
+                env["COLLIE_TERMINAL_INPUT_PROOF"] = mode
+            elif mode == "file-upload":
+                picked = root / "Fold recording.mp4"
+                picked.write_bytes(bytes(range(256)) * 700)
+                receipt = root / "upload-receipt"
+                terminal("Upload fixture", shlex.join([
+                    "/bin/sh", "-c",
+                    'printf "TERMINAL_INPUT_READY\\n"; IFS= read -r path; printf "%s" "$path" > "$1"; exec /bin/cat',
+                    "sh", str(receipt),
+                ]))
+                env.update(COLLIE_TERMINAL_INPUT_PROOF=mode, COLLIE_UPLOAD_FIXTURE=str(picked),
+                           COLLIE_UPLOAD_RECEIPT=str(receipt))
+            elif mode in ("wheel", "wheel-momentum", "touch-latency", "touch-history-flick", "focus", "shared", "full-screen", "mouse-tracking", "copy", "render-cost", "paced-echo", "pan", "unfold", "search", "cursor", "font", "palette", "menu-overlays"):
                 if mode in ("full-screen", "mouse-tracking"):
                     flags = "\\033[?1000h\\033[?1006h" if mode == "mouse-tracking" else "\\033[?1007h"
                     terminal("Input fixture", f'stty raw -echo; printf "\\033[?1049h{flags}TERMINAL_INPUT_READY"; '
@@ -280,6 +329,23 @@ with open(trace, "ab", buffering=0) as output:
                              'geometry=$(stty size); columns=${geometry#* }; '
                              'printf "%0*dwrapped\\n" "$columns" 0; '
                              'exec /bin/cat')
+                elif mode == "unfold":
+                    program = r"""import os, signal
+def draw(*args):
+    cols, rows = os.get_terminal_size()
+    with open("grid.log", "a") as log:
+        print(cols, rows, file=log)
+    ruler = "-" * (cols - 1) + "|"
+    print(f"\033[2J\033[HTERMINAL_INPUT_READY\r\n{cols} x {rows}\r\n{ruler}\033[{rows};1H{ruler}\033[H", end="", flush=True)
+signal.signal(signal.SIGWINCH, draw)
+draw()
+while True:
+    signal.pause()
+"""
+                    workspace = root / "Workspace"
+                    workspace.mkdir()
+                    terminal("Grid", f"cd {shlex.quote(str(workspace))} && stty raw -echo && exec " +
+                             shlex.join([sys.executable, "-c", program]))
                 elif mode == "pan":
                     terminal("Input fixture", 'stty raw -echo; printf "\\033[?1049h\\033[2JTERMINAL_INPUT_READY"; '
                              'od -An -t x1 -N1 >/dev/null; printf "\\033[53;145HLIVE_EDGE"; '
@@ -318,7 +384,7 @@ while key := os.read(0, 1):
                     terminal("Menu focus fixture", 'echo MENU_FOCUS_READY; stty raw -echo; exec /bin/cat')
                 elif mode == "palette":
                     terminal("Palette fixture",
-                             'stty raw -echo; printf "DEFAULT_COLORS\r\n\033[48;2;0;0;0mEXPLICIT_BLACK\033[0m"; '
+                             'stty raw -echo; printf "DEFAULT_COLORS\r\n\033[48;2;0;0;0mEXPLICIT_BLACK\033[0m\r\n\033[32mDone\033[0m  \033[34mAgent\033[0m  \033[31mError\033[0m  \033[7mSelected\033[0m"; '
                              'od -An -t x1 -N1 >/dev/null; printf "\033]11;rgb:16/23/29\007\r\nPROGRAM_BACKGROUND"; '
                              'od -An -t x1 -N1 >/dev/null; printf "\033]111\007\r\nRESET_COLORS"; exec /bin/cat')
                 elif mode == "wheel-momentum":
@@ -385,11 +451,74 @@ while key := os.read(0, 1):
                 assert json.loads((settings / "command.json").read_text())["inspector"] is False
                 print("PASS settings persist after a competing writer releases the lock")
                 return
-            result = subprocess.run([str(binary), "--proof", str(proof)], env=env, timeout=35)
+            proof_command = [str(binary), "--proof", str(proof)]
+            if mode == "ime":
+                proof_command[1:1] = ["--profile", "phone-ime-fixture"]
+                path = settings / "profiles" / "phone-ime-fixture" / "command.json"
+                ready = root / "terminal-drafts-ready"
+                with subprocess.Popen(proof_command, env=dict(env, COLLIE_TERMINAL_DRAFT_CRASH_READY=str(ready))) as ui:
+                    try:
+                        deadline = time.monotonic() + 15
+                        while not ready.is_file() and ui.poll() is None and time.monotonic() < deadline:
+                            time.sleep(.02)
+                        assert ready.is_file(), "Collie did not finish editing the drafts"
+                        while ui.poll() is None and time.monotonic() < deadline:
+                            if path.is_file():
+                                saved = json.loads(path.read_text())
+                                drafts = saved.get("terminal_drafts", {}).get("phone-rex-test", [])
+                                if {entry["text"] for entry in drafts} == {
+                                    "Keep this with the first terminal", "次の質問について"
+                                }:
+                                    break
+                            time.sleep(.02)
+                        else:
+                            raise AssertionError("Unsent drafts did not reach disk before process death")
+                        assert ui.poll() is None, "Collie exited before the fixture could stop it"
+                    finally:
+                        if ui.poll() is None:
+                            ui.kill()
+                        ui.wait(timeout=5)
+                subprocess.run(proof_command, env=dict(env, COLLIE_REOPEN_TERMINAL_DRAFTS="1"),
+                               timeout=15, check=True)
+                return
+            if mode == "search":
+                # Exercise the Android sheet and system Back with the same live scrollback.
+                subprocess.run([str(binary), "--profile", "phone-find", "--proof", str(proof / "android")],
+                               env=dict(env, COLLIE_TERMINAL_INPUT_PROOF="search-phone"),
+                               timeout=30, check=True)
+            result = subprocess.run(proof_command, env=env, timeout=35,
+                                    stdout=subprocess.PIPE if mode == "unfold" else None, text=True)
+            if result.stdout:
+                print(result.stdout, end="")
             if result.returncode:
                 rpc("server.version", {})
                 print("The disposable Rex control API remains available after the UI failure.", flush=True)
             result.check_returncode()
+            if mode == "unfold":
+                # A settled screenshot misses an intermediate SIGWINCH that
+                # reflows the live shell with the previous display's sidebar.
+                # Opening the keyboard can also change rows without a reflow.
+                def changes(columns):
+                    result = []
+                    for value in columns:
+                        if not result or value != result[-1]:
+                            result.append(value)
+                    return result
+
+                settled = changes(re.findall(r"^\S+ grid \((\d+),", result.stdout, re.MULTILINE))
+                sizes = (workspace / "grid.log").read_text().splitlines()
+                received = changes(size.split()[0] for size in sizes)
+                # Ignore the initial shell and the previous owner's preview.
+                assert settled and settled[0] in received, (received, settled)
+                actual = received[received.index(settled[0]):]
+                assert actual == settled, f"Unexpected live terminal reflow: {actual}, expected {settled}"
+                print("PASS live terminal columns", " → ".join(actual))
+            if mode == "file-upload":
+                args = shlex.split(receipt.read_text())
+                assert len(args) == 1, args
+                uploaded = Path(args[0])
+                assert uploaded.is_absolute() and uploaded.read_bytes() == picked.read_bytes()
+                print("PASS terminal upload preserves the exact binary recording")
             if mode == "journal":
                 summary = Path(__file__).with_name("journal-summary.py")
                 exported = subprocess.check_output([sys.executable, str(summary), "--json"],

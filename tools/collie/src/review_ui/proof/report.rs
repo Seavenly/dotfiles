@@ -119,6 +119,14 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     };
     let report = binding(claude)?;
     let foreign = binding(codex)?;
+    #[cfg(collie_webview)]
+    if std::env::var_os("COLLIE_LOCAL_REPORT_REOPEN_PROOF").is_some() {
+        for report in [&report, &foreign] {
+            prove_local_report_reopen(rt, dir, report, fragment("unstaged-group")?)?;
+            prove_folded_report_comment(rt, dir, report)?;
+        }
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     if let Some(receipt) = std::env::var_os("COLLIE_REPORT_BRIDGE_FIXTURE") {
         prove_report_browser_chain(
@@ -429,6 +437,105 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             .is_some_and(|file| file.path == "src/removed.txt"),
         "Next file should skip unrelated files in a report's patch"
     );
+    let before_narrow = rt.window_viewport();
+    for (width, time) in [(320.0, 0.0), (256.0, 0.2)] {
+        rt.set_viewport((width * 2.0 + 24.0, 800.0), 1.0);
+        rt.set_display_features([rune::DisplayFeature::hinge(
+            [width, 0.0, 24.0, 800.0],
+            rune::DisplayFeatureOrientation::Vertical,
+            rune::DisplayFeatureState::Flat,
+        )]);
+        rt.set_keyboard_inset(620.0);
+        step(rt);
+        rt.update(|s, tx| {
+            crate::command_ui::navigation::set_confirmation(
+                s,
+                "Linked changes copied",
+                "Copied linked changes",
+                tx,
+            );
+        });
+        step(rt);
+        screenshot(
+            rt,
+            &dir.join(if width == 320.0 {
+                "report-linked-patch-narrow-keyboard.png"
+            } else {
+                "report-linked-patch-256-keyboard.png"
+            }),
+        )?;
+        ensure!(
+            rt.find("navigation-feedback-overlay").is_none(),
+            "Copy feedback should leave patch controls clear at {width} points"
+        );
+        crate::proof::visible_controls(rt, &["navigation-feedback", "diff-next-unviewed"])?;
+        let (patch, _) = rt.presented("diff-scroll").context("Narrow linked patch")?;
+        ensure!(
+            patch[3] >= 21.0 && patch[1] + patch[3] <= 180.5,
+            "Keep code visible above the keyboard in a {width}-point report-linked patch: {patch:?}"
+        );
+        let (linked, _) = rt
+            .presented("diff-report-files")
+            .context("Linked files control in the narrow patch")?;
+        ensure!(
+            linked[2] >= 100.0 && linked[3] >= 44.0
+                && linked[0] + linked[2] <= width + 0.5 && linked[1] + linked[3] <= 180.5,
+            "The linked file path should have room to read and tap above the keyboard: {linked:?}"
+        );
+        if width < 300.0 {
+            let filename = rt
+                .elements()
+                .into_iter()
+                .find(|item| item.key.as_deref() == Some("diff-summary-filename"))
+                .context("Missing compact filename")?;
+            let text_width = rune::text::measure(
+                "removed.txt",
+                &[],
+                crate::ui::font(12.0, 400.0).mono(),
+                None,
+            ).0;
+            ensure!(
+                filename.text.as_deref() == Some("removed.txt") && filename.visible[2] >= text_width - 0.5,
+                "The narrow patch should show the complete filename in {:.1}pt with {:.1}pt available",
+                text_width, filename.visible[2]
+            );
+        }
+        let patch_file = rt.state.review.file;
+        let (x, y) = (linked[0] + linked[2] / 2.0, linked[1] + linked[3] / 2.0);
+        rt.touch(120, rune::TouchPhase::Started, x, y, time);
+        rt.touch(120, rune::TouchPhase::Ended, x, y, time + 0.05);
+        step(rt);
+        ensure!(
+            !crate::proof::focused(rt, "diff-file-query"),
+            "A touch should open the file picker without taking space for the keyboard"
+        );
+        crate::proof::visible_controls(rt, &[
+            "diff-file-query",
+            "diff-pick-report",
+            "diff-pick-files",
+            "diff-pick-hunks",
+            "diff-file-picker-close",
+        ])?;
+        screenshot(
+            rt,
+            &dir.join(if width == 320.0 {
+                "report-linked-files-narrow-keyboard.png"
+            } else {
+                "report-linked-files-256-keyboard.png"
+            }),
+        )?;
+        tap(rt, "diff-file-query")?;
+        ensure!(
+            crate::proof::focused(rt, "diff-file-query"),
+            "Tapping the search field should enable typing in the file picker"
+        );
+        crate::proof::android_back(rt);
+        ensure!(rt.state.review.file == patch_file && rt.state.review.scoped_file_rail().is_some());
+    }
+    rt.set_display_features([]);
+    rt.set_keyboard_inset(0.0);
+    rt.set_viewport(before_narrow, 1.0);
+    step(rt);
     crate::proof::return_on(rt, "diff-report-files")?;
     ensure!(
         crate::proof::focused(rt, "diff-file-query"),
@@ -449,8 +556,87 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         rt.find("report-missing-related").is_some(),
         "Report file lists should account for missing requested files"
     );
+    ensure!(rt.find("diff-file-picker-heading").is_some());
     screenshot(rt, &dir.join("report-patch-linked-files.png"))?;
     let before = rt.window_viewport();
+    rt.set_viewport((740.0, 800.0), 1.0);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [300.0, 0.0, 20.0, 800.0],
+        rune::DisplayFeatureOrientation::Vertical,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    rt.set_keyboard_inset(620.0);
+    for _ in 0..4 {
+        step(rt);
+    }
+    let within_pane = |rt: &Runtime<State>| -> Result<()> {
+        let ([x, y, width, height], _) = rt
+            .presented("diff-file-picker-dialog")
+            .context("Review picker on the folded display")?;
+        ensure!(
+            x >= 320.0 && x + width <= 740.5 && y >= 0.0 && y + height <= 180.5,
+            "Review picker crosses the hinge or keyboard: [{x}, {y}, {width}, {height}]"
+        );
+        ensure!(
+            rt.find("diff-file-picker-heading").is_none(),
+            "The compact header should use the scope tabs without a second title"
+        );
+        let controls = [
+            "diff-pick-report",
+            "diff-pick-files",
+            "diff-pick-hunks",
+            "diff-file-picker-close",
+        ];
+        crate::proof::visible_controls(rt, &["diff-file-query"])?;
+        crate::proof::visible_controls(rt, &controls)?;
+        for key in controls {
+            let ([_, _, width, height], _) = rt.presented(key).with_context(|| key.to_owned())?;
+            ensure!(
+                width >= 44.0 && height >= 44.0,
+                "{key} touch target is too small"
+            );
+        }
+        Ok(())
+    };
+    within_pane(rt)?;
+    let (patch_viewport, _) = rt.presented("diff-scroll").context("Folded patch viewport")?;
+    ensure!(
+        patch_viewport[3] >= 18.0 && patch_viewport[1] + patch_viewport[3] <= 180.5,
+        "Review should keep a code line within its short display area: {patch_viewport:?}"
+    );
+    ensure!(
+        rt.state
+            .review
+            .file()
+            .is_some_and(|file| file.path == "src/removed.txt"),
+        "Showing the keyboard must preserve the picker’s source file"
+    );
+    rt.ime(rune::Ime::Commit("removed".into()));
+    step(rt);
+    ensure!(highlight(rt)?.as_deref() == Some(selected.as_str()));
+    crate::proof::visible_controls(rt, &[selected.as_str()])?;
+    let (pixels, image_width) =
+        crate::proof::capture(rt, &dir.join("report-patch-files-fold-keyboard.png"))?;
+    let below_keyboard = 205;
+    let row_start = below_keyboard * image_width as usize * 4;
+    let canvas = &pixels[row_start..row_start + 4];
+    let under_patch = &pixels[row_start + 325 * 4..row_start + 735 * 4];
+    ensure!(
+        under_patch.as_chunks::<4>().0.iter().all(|pixel| pixel.as_slice() == canvas),
+        "The Review path footer paints below the usable display area"
+    );
+    let (x, y) = rt.find("diff-pick-hunks").context("Hunks scope")?;
+    rt.touch(121, rune::TouchPhase::Started, x, y, 0.0);
+    rt.touch(121, rune::TouchPhase::Ended, x, y, 0.05);
+    step(rt);
+    within_pane(rt)?;
+    ensure!(crate::proof::focused(rt, "diff-file-query"));
+    crate::proof::visible_controls(rt, &["diff-hunk-pick/0"])?;
+    screenshot(rt, &dir.join("report-patch-hunks-fold-keyboard.png"))?;
+    crate::proof::return_on(rt, "diff-pick-report")?;
+    ensure!(highlight(rt)?.as_deref() == Some(selected.as_str()));
+    rt.set_display_features([]);
+    rt.set_keyboard_inset(0.0);
     crate::proof::laptop_scale(rt, true);
     rt.set_viewport((510.0, 430.0), 1.0);
     for _ in 0..4 {
@@ -1096,7 +1282,7 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             );
             rt.set_viewport((560.0, 620.0), 1.0);
             step(rt);
-            tap(rt, "connection-details")?;
+            crate::proof::open_diagnostics(rt)?;
             let dialog = rt
                 .elements()
                 .into_iter()
@@ -1119,10 +1305,10 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 ],
             )?;
             screenshot(rt, &dir.join("connection-dialog-narrow-125.png"))?;
-            rt.key(Key::Escape.into());
-            step(rt);
+            tap(rt, "connection-close")?;
             ensure!(!rt.state.connection_details.open && rt.state.review.highlight == line);
-            tap(rt, "show-shortcuts")?;
+            rt.key(crate::proof::app_chord('/'));
+            step(rt);
             for key in [
                 "shortcuts-dialog",
                 "shortcut-filter",
@@ -1182,6 +1368,11 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
             ensure!(
                 rt.find("local-diff-file-other").is_none(),
                 "Report patch scope controls should stay in Patch options"
+            );
+            crate::proof::visible_controls(rt, &["review-detail-title", "review-detail-counts", "review-message"])?;
+            ensure!(
+                rt.find("diff-patch-summary").is_none(),
+                "A single-file heading should keep counts and the moved-line warning without repeating the path"
             );
             screenshot(rt, &dir.join("report-worktree-agent-laptop-125.png"))?;
             tap(rt, "diff-options")?;
@@ -1268,10 +1459,10 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                     "show-epic",
                     "connection-details",
                     "show-finder",
-                    "show-shortcuts",
                     "show-notifications",
-                    "review-queue-toggle",
-                    "review-agent-toggle",
+                    "compact-review-queue",
+                    "compact-review-detail",
+                    "compact-review-agent",
                 ],
             )?;
             ensure!(
@@ -1312,21 +1503,44 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
                 "The Ask actions must fit inside the narrow dialog"
             );
             screenshot(rt, &dir.join("review-ask-narrow-125.png"))?;
+            rt.set_viewport((430.0, 700.0), 1.0);
+            rt.set_keyboard_inset(400.0);
+            for _ in 0..4 {
+                step(rt);
+            }
+            screenshot(rt, &dir.join("review-ask-phone-keyboard.png"))?;
+            let actions = [
+                "review-draft-cancel",
+                "review-draft-save",
+                "review-question-copy",
+                "review-question-prepare",
+            ];
+            crate::proof::visible_controls(rt, &actions)?;
+            for key in actions {
+                let ([_, y, width, height], _) =
+                    rt.presented(key).with_context(|| key.to_owned())?;
+                ensure!(
+                    width >= 44.0 && height >= 44.0 && y + height <= 300.5,
+                    "{key} touch target does not fit above the keyboard: {width}×{height} at y={y}"
+                );
+            }
+            ensure!(crate::proof::focused(rt, "review-draft-input"));
+            rt.set_keyboard_inset(0.0);
             rt.set_viewport((1040.0, 640.0), 1.0);
             step(rt);
         }
         let paste_gate = (provider == "CODEX")
             .then(|| std::env::var_os("COLLIE_REPORT_PASTE_GATE"))
             .flatten();
+        let mut shortcut = crate::proof::app_chord(' ');
+        shortcut.key = Key::Enter;
+        shortcut.mods.shift = true;
         if let Some(gate) = paste_gate {
             prove_rejected_paste(rt, dir, Path::new(&gate))?;
-        } else if cfg!(target_os = "macos") && provider == "CODEX" {
-            let mut shortcut: rune::KeyEvent = Key::Enter.into();
-            shortcut.mods.cmd = true;
-            shortcut.mods.shift = true;
+        } else if provider == "CODEX" {
             rt.key(shortcut.clone());
             step(rt);
-            rt.repeat_key(shortcut);
+            rt.repeat_key(shortcut.clone());
             step(rt);
         } else {
             tap(rt, "review-question-prepare")?;
@@ -1354,12 +1568,15 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         if provider == "CODEX" {
             screenshot(rt, &dir.join("review-paste-ready-125.png"))?;
         }
+        rt.update(|s, tx| crate::command_ui::navigation::set_confirmation(s, "Copied", "Path copied", tx));
+        step(rt);
+        ensure!(
+            rt.find("review-agent-handoff-ready").is_some(),
+            "An unrelated confirmation must not hide the unsent prompt"
+        );
         let interaction = rt.state.terminal_interaction_revision;
         rt.repeat_key(Key::Enter.into());
-        let mut prepare_shortcut: rune::KeyEvent = Key::Enter.into();
-        prepare_shortcut.mods.cmd = true;
-        prepare_shortcut.mods.shift = true;
-        rt.repeat_key(prepare_shortcut);
+        rt.repeat_key(shortcut);
         step(rt);
         ensure!(
             rt.state.terminal_interaction_revision == interaction
@@ -1586,6 +1803,164 @@ pub(super) fn proof(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     if let Ok(fixture) = std::env::var("COLLIE_REPORT_RELOCATION") {
         prove_report_relocation(rt, &report, fragment("new")?, &fixture)?;
     }
+    Ok(())
+}
+
+#[cfg(collie_webview)]
+fn prove_local_report_reopen(
+    rt: &mut Runtime<State>,
+    dir: &Path,
+    report: &crate::reports::Binding,
+    fragment: &str,
+) -> Result<()> {
+    use crate::local_html as browser;
+
+    rt.set_viewport((390.0, 760.0), 1.0);
+    rt.update(|s, tx| s.show_task(&report.target, tx));
+    wait(rt, |s| s.snapshot.selected.as_ref() == Some(&report.target))?;
+    rt.update(|s, tx| crate::reports::open_patch_link(s, report, fragment, tx).unwrap());
+    wait(rt, |s| {
+        !s.review.pending && s.review.report_files.is_some() && s.review.file().is_some()
+    })?;
+    let Some(review_ui::Selection::Local { root, .. }) = rt.state.review.selection.as_ref() else {
+        bail!("Expected a working-copy patch");
+    };
+    let root = root.clone();
+    let owner = rt
+        .state
+        .git_bookmark_owner(&report.target)
+        .map(str::to_owned);
+    let file = rt
+        .state
+        .review
+        .file()
+        .context("Linked local file")?
+        .path
+        .clone();
+    rt.update(|s, tx| assert!(s.toggle_review_report(tx)));
+    wait(rt, |s| {
+        s.html.review_binding() == Some(report) && browser::page_ready(s)
+    })?;
+    let appendix = "appendix/route%20notes.html";
+    rt.update(|s, _| assert!(browser::visit_review_report_page(s, appendix)));
+    wait(rt, |s| {
+        browser::current_review_report_page(s).as_deref() == Some(appendix)
+    })?;
+    rt.update(|s, _| s.save_review_bookmark());
+    let saved = rt
+        .state
+        .command
+        .git_patch(&report.target, &root, owner.as_deref())
+        .context("Missing working-copy bookmark")?;
+    let saved: review_ui::GitBookmark = serde_json::from_value(serde_json::to_value(saved)?)?;
+    ensure!(
+        saved.report.is_some(),
+        "The bookmark dropped the active report"
+    );
+    rt.update(|s, tx| {
+        s.hide_review(tx);
+        s.html.discard_parked_report();
+        assert!(s.restore_git_workspace(&saved.patch, tx));
+    });
+    wait(rt, |s| {
+        s.html.review_binding() == Some(report)
+            && browser::page_ready(s)
+            && browser::current_review_report_page(s).as_deref() == Some(appendix)
+    })?;
+    screenshot(
+        rt,
+        &dir.join(format!("local-report-{}-restored.png", report.id)),
+    )?;
+    crate::proof::android_back(rt);
+    ensure!(
+        !rt.state.html.in_review()
+            && rt.state.review.report_files.is_some()
+            && rt.state.review.file().is_some_and(|item| item.path == file),
+        "Back should restore the original file and patch scope"
+    );
+    rt.update(|s, tx| {
+        s.hide_review(tx);
+        s.resume_git_patch(&saved, &root, tx);
+    });
+    wait(rt, |s| {
+        s.review.open && !s.review.pending && s.review.file().is_some()
+    })?;
+    ensure!(
+        !rt.state.html.in_review(),
+        "Resume diff should open the patch"
+    );
+    rt.update(State::hide_review);
+    println!(
+        "PASS working-copy Review restores the exact report and local patch for {}",
+        report.id
+    );
+    Ok(())
+}
+
+#[cfg(collie_webview)]
+fn prove_folded_report_comment(
+    rt: &mut Runtime<State>,
+    dir: &Path,
+    report: &crate::reports::Binding,
+) -> Result<()> {
+    use crate::local_html as browser;
+
+    crate::proof::laptop_scale(rt, true);
+    rt.set_viewport((390.0, 760.0), 1.0);
+    rt.update(|s, tx| s.show_task(&report.target, tx));
+    wait(rt, |s| s.snapshot.selected.as_ref() == Some(&report.target))?;
+    let page = format!("collie://report/{}/appendix/route%20notes.html", report.id);
+    rt.update(|s, tx| browser::queue_report_link(s, &page, tx));
+    wait(rt, |s| s.html.shows_in_command(report) && browser::page_ready(s))?;
+    let quote = "The new route keeps the café parser deterministic.";
+    rt.update(|s, tx| {
+        assert!(review_ui::drafts::report_selection(
+            s,
+            report,
+            "appendix/route%20notes.html",
+            browser::ReportSelection { text: quote.into(), span: None, rect: None },
+            None,
+            Some([65.0, 265.0, 212.0, 30.0]),
+            tx,
+        ));
+        review_ui::drafts::return_to_report_on_close(s);
+    });
+    step(rt);
+    rt.ime(rune::Ime::Commit("Why does the report call this deterministic?".into()));
+    step(rt);
+    rt.set_viewport((536.0, 800.0), 1.0);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        [256.0, 0.0, 24.0, 800.0],
+        rune::DisplayFeatureOrientation::Vertical,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    rt.set_keyboard_inset(620.0);
+    screenshot(rt, &dir.join(format!("folded-report-comment-{}.png", report.id)))?;
+    let input = rt.elements().into_iter().find(|node| {
+        node.key.as_deref() == Some("review-draft-input")
+    }).context("Report note field")?;
+    ensure!(
+        (rt.zoom() - 1.25).abs() < 0.01 && input.focused && input.visible[3] >= 29.0,
+        "A folded report needs room to keep its note editable: {:?}",
+        input.visible,
+    );
+    crate::proof::visible_controls(
+        rt,
+        &["review-draft-cancel", "review-draft-save", "review-question-prepare"],
+    )?;
+    let saved = review_ui::drafts::count(&rt.state);
+    tap(rt, "review-draft-save")?;
+    ensure!(
+        !review_ui::drafts::open(&rt.state)
+            && review_ui::drafts::count(&rt.state) == saved + 1
+            && rt.state.html.shows_in_command(report),
+        "Save should keep one note on the original report without switching to its terminal"
+    );
+    rt.update(|s, _| s.hide_report());
+    rt.set_display_features([]);
+    rt.set_keyboard_inset(0.0);
+    crate::proof::laptop_scale(rt, false);
+    println!("PASS the report editor keeps its note and actions visible above the folded keyboard");
     Ok(())
 }
 
@@ -1994,6 +2369,46 @@ fn prove_selection_report_link(
             "The copy shortcut should link the highlighted hunk or line without a text selection"
         );
     }
+    rt.set_viewport((390.0, 720.0), 1.0);
+    step(rt);
+    rt.update(|s, tx| s.review.reveal(tx));
+    step(rt);
+    let held_code = review_ui::diff::code_text_key(&rt.state.review, first, from, false);
+    let ([x, y, _, height], _) = rt.presented(&held_code).context("Touchable patch text")?;
+    let hold = |rt: &mut Runtime<State>, id, time| {
+        rt.touch(id, rune::TouchPhase::Started, x + 20.0, y + height / 2.0, time);
+        rt.frame(0.65);
+        rt.touch(id, rune::TouchPhase::Ended, x + 20.0, y + height / 2.0, time + 0.65);
+        step(rt);
+    };
+    hold(rt, 51, 10.0);
+    rt.resolve_popup(Some("select-code-text"))
+        .context("Holding patch code should offer text selection")?;
+    step(rt);
+    ensure!(rt.selected_text().as_deref() == Some("42"), "The held line should select its code");
+    screenshot(rt, &dir.join("review-touch-code-selection.png"))?;
+    let handles = rt.touch_selection_snapshot().context("Native selection handles")?;
+    let end = handles.end.context("The trailing selection handle")?;
+    ensure!(handles.start.visible && end.visible);
+    let y = (end.top + end.bottom) / 2.0;
+    ensure!(rt.touch_handle_grab(rune::TouchSelectionHandle::End, end.x, y));
+    ensure!(rt.touch_handle_drag((handles.start.x + end.x) / 2.0, y));
+    rt.touch_handle_release();
+    step(rt);
+    ensure!(rt.selected_text().as_deref() == Some("4"), "The trailing handle should narrow the excerpt");
+    hold(rt, 52, 11.0);
+    rt.resolve_popup(Some("comment-selection"))
+        .context("Holding selected patch code should offer a comment on that excerpt")?;
+    step(rt);
+    ensure!(
+        rt.find("review-draft-input").is_some()
+            && rt.elements().iter().any(|node| node.text.as_deref() == Some("4")),
+        "The comment should retain the selected excerpt"
+    );
+    screenshot(rt, &dir.join("review-touch-code-comment.png"))?;
+    tap(rt, "review-draft-cancel")?;
+    rt.update(|_, tx| tx.clear_text_selection());
+    println!("PASS touch selects patch text, adjusts its range, and opens a comment with the exact excerpt");
     let profile = rt.state.profile.replace("laptop-review-proof".into());
     rt.set_viewport((1040.0, 640.0), 1.0);
     crate::proof::laptop_scale(rt, true);
@@ -2317,6 +2732,10 @@ fn prove_report_focus(
         step(rt);
         ensure!(shown && rt.state.html.in_review() && !crate::local_html::page_ready(&rt.state));
         ensure!(
+            rt.find("browser-loading").is_some(),
+            "A pending report should show its loading status above the Browser surface"
+        );
+        ensure!(
             !page_focus.exists(),
             "WebKit must wait for the page to load"
         );
@@ -2331,6 +2750,7 @@ fn prove_report_focus(
         }
         std::fs::remove_file(&loading)?;
         wait(rt, crate::local_html::page_ready)?;
+        ensure!(rt.find("browser-loading").is_none());
         if agent_takes_focus {
             step(rt);
             let mut stays_with_agent = false;
@@ -2429,6 +2849,12 @@ fn prove_command_report_handoff(
     ensure!(
         !echoed(&rt.state),
         "Preparing a comment should wait for Return"
+    );
+    rt.update(|s, tx| crate::command_ui::navigation::set_confirmation(s, "Copied", "Path copied", tx));
+    step(rt);
+    ensure!(
+        rt.find("command-handoff-ready").is_some(),
+        "An unrelated confirmation must not hide the unsent prompt"
     );
     rt.key(Key::Enter.into());
     wait(rt, echoed)?;
@@ -2647,6 +3073,54 @@ fn prove_report_browser_chain(
         .context("A Browser bridge link should open the exact native patch location")
     };
     open_patch(rt)?;
+    crate::proof::android_back(rt);
+    ensure!(
+        !rt.state.review.open
+            && rt.state.html.shows_in_command(report)
+            && rt.state.snapshot.selected.as_ref() == Some(&report.target),
+        "Android Back should restore the Command report and its original terminal"
+    );
+    crate::proof::android_back(rt);
+    ensure!(
+        !rt.state.html.open() && rt.state.snapshot.selected.as_ref() == Some(&report.target),
+        "Another Back should close the Command report without changing the terminal"
+    );
+    rt.update(|s, _| crate::local_html::show_linked_report(s, &report.target, &report.id));
+    wait(rt, crate::local_html::page_ready)?;
+    let command_size = rt.window_viewport();
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    let appendix = "appendix/route%20notes.html";
+    rt.update(|s, _| assert!(crate::local_html::visit_linked_report_page(s, report, appendix)));
+    wait(rt, |s| {
+        crate::local_html::page_ready(s)
+            && crate::local_html::current_review_report_page(s).as_deref() == Some(appendix)
+    })?;
+    let appendix_epoch = crate::local_html::page_epoch();
+    open_patch(rt)?;
+    tap(rt, "review-return-to-report")?;
+    ensure!(
+        !rt.state.review.open
+            && rt.state.html.shows_in_command(report)
+            && rt.state.snapshot.selected.as_ref() == Some(&report.target)
+            && crate::local_html::current_review_report_page(&rt.state).as_deref() == Some(appendix)
+            && crate::local_html::page_epoch() == appendix_epoch,
+        "The patch's Report button should return to the same loaded Command appendix"
+    );
+    println!("PASS the phone patch button returns to the exact source report page in Command");
+    open_patch(rt)?;
+    rt.update(|s, _| s.html.discard_parked_report());
+    crate::proof::android_back(rt);
+    wait(rt, |s| {
+        s.html.shows_in_command(report)
+            && crate::local_html::page_ready(s)
+            && crate::local_html::current_review_report_page(s).as_deref() == Some(appendix)
+    })
+    .context("Back should recover the source appendix even after the parked renderer is discarded")?;
+    rt.set_viewport(command_size, 1.0);
+    rt.update(|s, _| assert!(crate::local_html::visit_linked_report_page(s, report, "index.html")));
+    wait(rt, crate::local_html::page_ready)?;
+    open_patch(rt)?;
     #[cfg(target_os = "macos")]
     {
         let mut retained = false;
@@ -2688,6 +3162,71 @@ fn prove_report_browser_chain(
         "Command-[ should swap the report into Review and preserve its Rex task"
     );
     let original = rt.window_viewport();
+    tap(rt, "review-tools")?;
+    ensure!(rt.find("review-tool-menu").is_some());
+    rt.set_viewport((390.0, 800.0), 1.0);
+    wait(rt, |s| s.compact_layout && !s.review_report_covered())?;
+    step(rt);
+    ensure!(
+        rt.find("review-tool-menu").is_none()
+            && rt.find("review-detail-heading").is_none()
+            && rt.find("local-html-surface").is_some(),
+        "A folded report should use the reading area and dismiss the wide Review menu"
+    );
+    open_patch(rt)?;
+    let agent = rt.state.review_agent_route().cloned();
+    crate::proof::android_back(rt);
+    ensure!(
+        rt.state.html.review_binding() == Some(report)
+            && rt.state.review_agent_route() == agent.as_ref(),
+        "Android Back should return to a source report opened in Review"
+    );
+    open_patch(rt)?;
+    tap(rt, "review-return-to-report")?;
+    ensure!(
+        rt.state.html.review_binding() == Some(report)
+            && rt.state.review_agent_route() == agent.as_ref()
+            && rt.find("review-report-pane").is_some()
+            && rt.find("review-return-to-report").is_none(),
+        "The phone patch header should restore its linked report without changing the agent"
+    );
+    screenshot(rt, &dir.join("report-return-from-phone-patch.png"))?;
+    tap(rt, "compact-review-agent")?;
+    crate::proof::android_back(rt);
+    ensure!(
+        rt.state.html.review_binding() == Some(report)
+            && crate::proof::focused(rt, "compact-review-detail"),
+        "Back from the agent should focus the visible Report tab"
+    );
+    tap(rt, "compact-review-agent")?;
+    let mut agents = Vec::new();
+    let mut launches = Vec::new();
+    let mut launch_receipt = None;
+    rt.update(|s, _| {
+        agents = std::mem::take(&mut s.attention.agents);
+        launches = std::mem::take(&mut s.attention.review_launches);
+        launch_receipt = s.review.launch_receipt.take();
+    });
+    // Render the missing companion before the next live HQ poll can replace the fixture snapshot.
+    rt.frame(1.0 / 60.0);
+    ensure!(
+        rt.find("compact-review-agent").is_none()
+            && rt.find("local-html-surface").is_some()
+            && rt.find("browser-uncovered").is_some(),
+        "The report should remain uncovered when its Agent tab disappears"
+    );
+    rt.update(|s, tx| {
+        crate::local_html::find_in_page(s, tx);
+        s.attention.agents = agents;
+        s.attention.review_launches = launches;
+        s.review.launch_receipt = launch_receipt;
+    });
+    step(rt);
+    ensure!(
+        rt.find("browser-find-input").is_some() && rt.find("browser-uncovered").is_some(),
+        "The returning Agent should leave the active report search visible"
+    );
+    crate::proof::android_back(rt);
     for (width, height) in [(1460.0, 870.0), (1050.0, 650.0)] {
         rt.set_viewport((width, height), 1.0);
         step(rt);
@@ -2705,6 +3244,24 @@ fn prove_report_browser_chain(
         );
     }
     screenshot(rt, &dir.join("report-in-review.png"))?;
+    wait(rt, |s| s.review_agent_route().is_some())?;
+    let linked = rt
+        .state
+        .review_agent_route()
+        .cloned()
+        .context("Linked terminal beside the report")?;
+    tap(rt, "review-agent-input")?;
+    ensure!(crate::proof::focused(rt, &review_ui::agent::input_key(&linked)));
+    crate::proof::android_back(rt);
+    ensure!(
+        rt.state.review.open && rt.state.review_agent_route() == Some(&linked),
+        "Android Back beside the focused agent should stay inside the same Review"
+    );
+    if !rt.state.html.in_review() {
+        rt.update(|s, tx| { s.toggle_review_report(tx); });
+        step(rt);
+    }
+    ensure!(rt.state.html.review_binding() == Some(report));
     rt.set_viewport(original, 1.0);
     step(rt);
     #[cfg(target_os = "macos")]

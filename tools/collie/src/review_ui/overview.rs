@@ -27,7 +27,7 @@ pub(super) fn view(r: &ReviewState, key: &str, launch_available: bool) -> El {
         .min_w(0.0)
         .gap(14.0)
         .padding(16.0)
-        .children(overview_actions(r, key, launch_available));
+        .children(overview_actions(r, key, launch_available).map(|bar| bar.key("review-overview-actions")));
     match r.overview.as_ref() {
         Some(Ok(data)) => {
             content = content.child(review_summary(data, r.selected_pull()));
@@ -37,24 +37,25 @@ pub(super) fn view(r: &ReviewState, key: &str, launch_available: bool) -> El {
                     DiscussionPane::Review(r.discussion_exposure),
                     r.selected_pull(),
                     r.overview_columns,
-                ));
+                ).key("review-overview-discussion"));
             } else if let Some(error) = &data.discussion_error {
                 content = content
-                    .child(label(error).wrap())
-                    .child(row().child(retry("review-discussion-retry")));
+                    .child(label(error).key("review-overview-discussion-error").wrap())
+                    .child(row().key("review-discussion-error-actions").child(retry("review-discussion-retry")));
             }
         }
         Some(Err(error)) => {
             content = content
                 .child(
                     text(error)
-                        .font(font(12.0, 500.0))
+                        .key("review-overview-error")
+                        .font(crate::ui::type_scale::control())
                         .color(color(theme::WORKING))
                         .wrap(),
                 )
-                .child(row().child(retry("review-overview-retry")));
+                .child(row().key("review-overview-error-actions").child(retry("review-overview-retry")));
         }
-        None => content = content.child(label("Reading GitHub details…")),
+        None => content = content.child(label("Reading GitHub details…").key("review-overview-loading")),
     }
     col()
         .key("review-overview")
@@ -643,7 +644,7 @@ fn note_view(note: &Note, location: Option<El>, header_action: Option<El>, unsee
         };
         heading = heading.child(
             text(badge)
-                .font(font(11.0, 650.0))
+                .font(crate::ui::type_scale::caption())
                 .color(color(theme::WORKING)),
         );
     }
@@ -687,7 +688,7 @@ fn review_summary(pr: &Overview, pull: Option<&Pull>) -> El {
     let (state, decision, tone) = review_state(pr, pull);
     let mut summary = action_row()
         .key("review-overview-summary")
-        .child(text(decision).font(font(13.0, 650.0)).color(color(tone)))
+        .child(text(decision).font(crate::ui::type_scale::section()).color(color(tone)))
         .child(label(format!("· {state}")))
         .child(label(format!(
             "· +{} −{} across {} files",
@@ -696,7 +697,7 @@ fn review_summary(pr: &Overview, pull: Option<&Pull>) -> El {
     if pr.mergeable == "CONFLICTING" {
         summary = summary.child(
             text("Conflicts with the base branch")
-                .font(font(12.0, 500.0))
+                .font(crate::ui::type_scale::control())
                 .color(color(theme::BLOCKED))
                 .wrap(),
         );
@@ -779,7 +780,7 @@ fn fact(name: &str, value: &str) -> El {
         .child(label(name).w(FACT_LABEL_WIDTH))
         .child(
             text(value)
-                .font(font(13.0, 500.0))
+                .font(crate::ui::type_scale::body())
                 .color(color(theme::TEXT))
                 .grow(1.0)
                 .min_w(0.0)
@@ -808,7 +809,7 @@ fn check_status(checks: &Checks) -> El {
     if !checks.failures.is_empty() {
         checks_view = checks_view.child(
             text(checks.failures.join(", "))
-                .font(font(12.0, 500.0))
+                .font(crate::ui::type_scale::control())
                 .color(color(theme::BLOCKED))
                 .pl(FACT_LABEL_WIDTH + FACT_GAP)
                 .wrap(),

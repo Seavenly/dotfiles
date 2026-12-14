@@ -247,7 +247,7 @@ fn reveal_on_resize(s: &mut State, [_, _, width, _]: [f32; 4], tx: &mut Tx) {
     }
 }
 
-fn item(s: &State, tab: WindowTab<'_>, key: &str, index: usize, all_shells: bool) -> El {
+fn item(s: &State, tab: WindowTab<'_>, key: &str, index: usize, all_shells: bool, touch: bool) -> El {
     let current = tab.target.is_current(s);
     let zoomed = current && super::split::zoomed(s);
     let name = if zoomed {
@@ -256,12 +256,14 @@ fn item(s: &State, tab: WindowTab<'_>, key: &str, index: usize, all_shells: bool
         tab.title.to_owned()
     };
     let target = tab.target.id();
+    let server = crate::servers::label(s, &target);
     let space = tab.target.space;
     let title = if all_shells {
         format!("{} · {}", tab.title, space.label)
     } else {
         tab.title.to_owned()
     };
+    let title = super::task_row::with_server(&title, server);
     let directory = tab.target.folder();
     let tooltip = if directory.is_empty() {
         title.clone()
@@ -277,7 +279,7 @@ fn item(s: &State, tab: WindowTab<'_>, key: &str, index: usize, all_shells: bool
     let mut element = row()
         .key(key)
         .role("tab")
-        .label(name)
+        .label(super::task_row::with_server(&name, server))
         .help(tooltip)
         .focusable(true)
         .focus_selected(current)
@@ -287,7 +289,7 @@ fn item(s: &State, tab: WindowTab<'_>, key: &str, index: usize, all_shells: bool
             "terminal-tab",
             move |s: &mut State, tx| s.open_terminal(&target, tx),
         ))
-        .h(27.0)
+        .h(if touch { 44.0 } else { 27.0 })
         .min_w(76.0)
         .max_w(176.0)
         .px(8.0)
@@ -313,6 +315,7 @@ fn item(s: &State, tab: WindowTab<'_>, key: &str, index: usize, all_shells: bool
                 .min_w(0.0)
                 .truncate(),
         )
+        .children(server.filter(|_| all_shells).map(|name| super::task_row::server_badge(name, true)))
         .children(zoomed.then(|| {
             text("Z")
                 .key("shell-tab-zoom")
@@ -336,14 +339,28 @@ pub(crate) fn view(
     s: &State,
     space: Option<&Session>,
     catalog: &Catalog<'_>,
+    show_strip: bool,
+    touch: bool,
+    touch_toolbar: bool,
 ) -> (Option<El>, Option<El>) {
     let current = space.map(|space| space.session_id.as_str());
+    let tall = touch_toolbar || (show_strip && touch);
+    let narrow = !show_strip && touch && super::terminal_tools::narrow_touch_toolbar(s);
+    let tools = current.map(|session| new_terminal(session, tall, narrow));
+    if !show_strip {
+        let inline = if super::terminal_tools::new_in_menu(s) {
+            None
+        } else {
+            tools
+        };
+        return (None, inline);
+    }
     let all_shells = s.command.preferences.shell_tabs_all_spaces;
     let tabs = visible_tabs(s, catalog, current);
-    let tools = current.map(new_terminal);
     if tabs.is_empty() {
         return (None, tools);
     }
+    let agent_active = !tabs.iter().any(|tab| tab.target.is_current(s));
     let keys: Vec<_> = tabs.iter().map(WindowTab::key).collect();
     let geometry = drag::Strip::new(s, &tabs);
     let mut items = row().h_full().px(7.0).gap(3.0).items_center();
@@ -355,7 +372,7 @@ pub(crate) fn view(
         }
         previous = Some(session);
         items = items.child(drag::bind(
-            item(s, tab, &keys[index], index, all_shells),
+            item(s, tab, &keys[index], index, all_shells, touch),
             s,
             &geometry,
             index,
@@ -369,10 +386,17 @@ pub(crate) fn view(
     };
     let focus_scroll = scroll.clone();
     let mut strip = row()
-        .h(37.0)
+        .h(if touch { 48.0 } else { 37.0 })
         .w_full()
         .min_w(0.0)
         .fill(color(theme::CHROME))
+        .children(agent_active.then(|| {
+            row()
+                .h_full()
+                .items_center()
+                .px(9.0)
+                .child(crate::ui::label("Shells"))
+        }))
         .child(
             row()
                 .key(scroll)
@@ -402,19 +426,24 @@ pub(crate) fn view(
     )
 }
 
-fn new_terminal(session: &str) -> El {
+fn new_terminal(session: &str, tall: bool, narrow: bool) -> El {
     let session = session.to_owned();
-    row().px(5.0).h_full().items_center().child(
-        chrome_button("new-terminal", "+", false, move |s, _| {
-            s.new_terminal(&session)
-        })
-        .press_on_return()
-        .h(26.0)
-        .w(26.0)
-        .center()
-        .label("New terminal in this space")
-        .help("New terminal in this space"),
-    )
+    let width = if tall || narrow { 44.0 } else { 26.0 };
+    let height = if tall { 44.0 } else { 26.0 };
+    row()
+        .px(if narrow { 0.0 } else { 5.0 })
+        .h_full()
+        .items_center()
+        .child(
+            chrome_button("new-terminal", "+", false, move |s, _| {
+                s.new_terminal(&session)
+            })
+            .press_on_return()
+            .size(width, height)
+            .center()
+            .label("New terminal in this space")
+            .help("New terminal in this space"),
+        )
 }
 
 pub(super) fn numbered_target(s: &State, index: usize) -> Option<Target> {

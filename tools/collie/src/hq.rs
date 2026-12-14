@@ -1,5 +1,10 @@
 pub mod archive;
+mod servers;
+use crate::server_id::{local, server_of};
+#[cfg(test)]
+mod attention_tests;
 pub mod task_cleanup;
+pub mod usage;
 pub mod wait_clock;
 
 use crate::backend::Target;
@@ -16,6 +21,81 @@ use std::{
 };
 use tokio::sync::oneshot;
 use ureq::http::Uri;
+
+/// Only defer timer-driven reads. Explicit refreshes, actions and shutdown
+/// must always wake their worker, even with the Activity stopped.
+pub(crate) fn passive_read<T>(
+    requests: &mpsc::Receiver<T>,
+    interval: Duration,
+    background_limit: Option<Duration>,
+) -> Result<T, mpsc::RecvTimeoutError> {
+    #[cfg(all(target_os = "android", collie_webview))]
+    {
+        wait_for_read(
+            requests,
+            interval,
+            background_limit,
+            crate::android_host::interest,
+        )
+    }
+    #[cfg(not(all(target_os = "android", collie_webview)))]
+    {
+        let _ = background_limit;
+        requests.recv_timeout(interval)
+    }
+}
+
+#[cfg(any(all(target_os = "android", collie_webview), test))]
+fn wait_for_read<T>(
+    requests: &mpsc::Receiver<T>,
+    interval: Duration,
+    background_limit: Option<Duration>,
+    interest: impl Fn() -> crate::polling::Interest,
+) -> Result<T, mpsc::RecvTimeoutError> {
+    let start = std::time::Instant::now();
+    let mut wait = interval;
+    loop {
+        match requests.recv_timeout(wait) {
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let interest = interest();
+                if interest.visible
+                    || (interest.alerts
+                        && background_limit.is_some_and(|limit| start.elapsed() >= limit))
+                {
+                    return Err(mpsc::RecvTimeoutError::Timeout);
+                }
+                wait = Duration::from_secs(1);
+            }
+            result => return result,
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn background_reads_preserve_alerts_explicit_requests_and_shutdown() {
+    use mpsc::RecvTimeoutError::{Disconnected, Timeout};
+    let (tx, rx) = mpsc::channel();
+    use crate::polling::Interest;
+    let wait = |limit, visible, alerts| {
+        wait_for_read(&rx, Duration::ZERO, limit, || Interest { visible, alerts })
+    };
+    assert_eq!(wait(Some(Duration::ZERO), false, true), Err(Timeout));
+    tx.send(42).unwrap();
+    assert_eq!(wait(None, false, false), Ok(42));
+    assert_eq!(wait(None, true, false), Err(Timeout));
+    // Simulate an action arriving after the regular interval. Even an expired
+    // alert deadline must not cause a background read if alerts are off.
+    assert_eq!(
+        wait_for_read(&rx, Duration::ZERO, Some(Duration::ZERO), || {
+            tx.send(7).unwrap();
+            Interest::default()
+        }),
+        Ok(7)
+    );
+    drop(tx);
+    assert_eq!(wait(None, false, true), Err(Disconnected));
+}
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct Attention {
@@ -152,10 +232,20 @@ pub struct Agent {
     pub review_pr: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Delegation {
     pub started: u32,
     pub returned: u32,
+    /// Older hosts report totals only.
+    #[serde(default)]
+    pub children: Vec<DelegatedChild>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct DelegatedChild {
+    pub id: String,
+    /// SQLite stores the return flag as 0 or 1.
+    pub returned: u8,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -527,6 +617,7 @@ enum BranchLookup {
         reply: oneshot::Sender<Result<BranchPulls, String>>,
     },
     Authoring {
+        server: String,
         key: String,
         reply: oneshot::Sender<Result<Vec<AuthoringAgent>, String>>,
     },
@@ -544,10 +635,19 @@ impl WaitUntil {
     }
 }
 
+#[derive(Clone)]
 pub struct Worker {
-    origin: String,
-    commands: mpsc::SyncSender<Action>,
-    update: Arc<Mutex<Option<Update>>>,
+    members: Arc<[Member]>,
+    primary: String,
+    combined: Arc<Mutex<servers::Combined>>,
+}
+
+#[derive(Clone)]
+struct Member {
+    #[cfg(any(all(target_os = "android", collie_webview), test))]
+    refresh: mpsc::SyncSender<()>,
+    commands: mpsc::SyncSender<(String, Action)>,
+    update: Arc<Mutex<servers::Latest>>,
     archive: Arc<Mutex<Option<archive::Update>>>,
     action_error: Arc<Mutex<Option<String>>>,
     opened: Arc<Mutex<Vec<LaunchResult>>>,
@@ -558,6 +658,15 @@ pub struct Worker {
 }
 
 impl Worker {
+    #[cfg(all(target_os = "android", collie_webview))]
+    pub(crate) fn register_push(&self, registration: serde_json::Value) -> Result<bool> {
+        let response: serde_json::Value = self.client_for("")?.post_json(
+            "/v1/push/register",
+            Some(registration),
+        )?;
+        Ok(response["registered"] == true)
+    }
+
     pub fn from_environment(wake: impl Fn() + Send + Sync + 'static) -> Result<Option<Self>> {
         let Some(origin) = crate::legacy::var_os("COLLIE_HQ_URL") else {
             return Ok(None);
@@ -574,10 +683,27 @@ impl Worker {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self> {
         let client = Client::new(origin, token_file)?;
-        let origin = client.origin.clone();
-        let (commands, receiver) = mpsc::sync_channel(16);
+        Self::with_client(client, wake, |_| {})
+    }
+
+    #[cfg(all(target_os = "android", feature = "android-client"))]
+    pub(crate) fn start_with_token(
+        origin: &str,
+        token: &str,
+        wake: impl Fn() + Send + Sync + 'static,
+        observe: impl FnMut(&Attention) + Send + 'static,
+    ) -> Result<Self> {
+        Self::with_client(Client::with_token(origin, token)?, wake, observe)
+    }
+
+    fn with_client(
+        client: Client,
+        wake: impl Fn() + Send + Sync + 'static,
+        mut observe: impl FnMut(&Attention) + Send + 'static,
+    ) -> Result<Self> {
+        let (commands, receiver) = mpsc::sync_channel::<(String, Action)>(16);
         let (branch_lookups, lookups) = mpsc::sync_channel::<BranchLookup>(1);
-        let update = Arc::new(Mutex::new(None));
+        let update = Arc::new(Mutex::new(servers::Latest::default()));
         let shared = Arc::clone(&update);
         let action_error = Arc::new(Mutex::new(None));
         let failed_action = Arc::clone(&action_error);
@@ -593,6 +719,8 @@ impl Worker {
         let archive_wake = wake.clone();
         let (refresh_archive, archive) = archive::start(client.clone(), move || archive_wake())?;
         let (refresh_attention, attention_requests) = mpsc::sync_channel(1);
+        #[cfg(any(all(target_os = "android", collie_webview), test))]
+        let refresh = refresh_attention.clone();
         let branch_wake = wake.clone();
         let branch_client = client.clone();
         std::thread::Builder::new()
@@ -607,13 +735,26 @@ impl Worker {
                                     .map_err(|error| error.to_string()),
                             )
                             .is_ok(),
-                        BranchLookup::Authoring { key, reply } if !reply.is_closed() => reply
-                            .send(
-                                branch_client
-                                    .authoring_agents(&key)
-                                    .map_err(|error| error.to_string()),
-                            )
-                            .is_ok(),
+                        BranchLookup::Authoring { key, reply, server } if !reply.is_closed() => {
+                            reply
+                                .send(
+                                    branch_client
+                                        .authoring_agents(&key)
+                                        .map(|mut agents| {
+                                            for agent in &mut agents {
+                                                agent.id =
+                                                    crate::server_id::qualify(&server, &agent.id);
+                                                agent.target = servers::qualified_target(
+                                                    &server,
+                                                    agent.target.clone(),
+                                                );
+                                            }
+                                            agents
+                                        })
+                                        .map_err(|error| error.to_string()),
+                                )
+                                .is_ok()
+                        }
                         _ => false,
                     };
                     if delivered {
@@ -625,15 +766,12 @@ impl Worker {
             .name("hq-attention".into())
             .spawn(move || {
                 let mut previous = None;
+                let mut validator = SnapshotValidator::default();
                 let mut missed_read = false;
                 loop {
                     let result = attention_client
-                        .attention()
+                        .poll_attention(Duration::from_secs(3), &mut validator)
                         .map_err(|error| error.to_string());
-                    let archive_version = result
-                        .as_ref()
-                        .ok()
-                        .and_then(|attention| attention.archive_version.clone());
                     let healthy = result.is_ok();
                     if healthy {
                         let now = SystemTime::now()
@@ -645,16 +783,32 @@ impl Worker {
                     // Once HQ is ready, a single missed read can clear on the next poll.
                     let visible = healthy || missed_read || !matches!(previous, Some(Ok(_)));
                     missed_read = !healthy;
-                    if visible && previous.as_ref() != Some(&result) {
+                    if visible
+                        && let Some(result) = result.transpose()
+                        && previous.as_ref() != Some(&result)
+                    {
+                        if let Ok(attention) = &result {
+                            observe(attention);
+                        }
                         previous = Some(result.clone());
-                        *shared.lock().expect("HQ update lock") = Some(result);
+                        shared.lock().expect("HQ update lock").publish(result);
                         attention_wake();
                     }
-                    if let Some(version) = archive_version {
-                        let _ = refresh_archive.try_send(version);
+                    // A 304 is a successful heartbeat. Retry an unfinished archive
+                    // even when no UI update or alert observation is needed.
+                    if healthy
+                        && let Some(Ok(attention)) = &previous
+                        && let Some(version) = &attention.archive_version
+                    {
+                        let _ = refresh_archive.try_send(version.clone());
                     }
+                    let polling = crate::polling::current();
                     if matches!(
-                        attention_requests.recv_timeout(Duration::from_secs(1)),
+                        passive_read(
+                            &attention_requests,
+                            polling.attention(),
+                            Some(polling.background_attention()),
+                        ),
                         Err(mpsc::RecvTimeoutError::Disconnected)
                     ) {
                         break;
@@ -665,7 +819,7 @@ impl Worker {
         std::thread::Builder::new()
             .name("hq-actions".into())
             .spawn(move || {
-                while let Ok(action) = receiver.recv() {
+                while let Ok((server, action)) = receiver.recv() {
                     let launched = matches!(action, Action::Launch(_));
                     let writing_wait = matches!(
                         action,
@@ -683,7 +837,7 @@ impl Worker {
                             | Action::LinkReview { reply: Some(_), .. }
                             | Action::TaskLink { .. }
                     );
-                    let result = action_client.apply(action);
+                    let result = action_client.apply(action, &server);
                     if launched {
                         let result = result
                             .and_then(|target| target.context("HQ omitted the terminal"))
@@ -704,78 +858,95 @@ impl Worker {
                     let _ = refresh_attention.try_send(());
                 }
             })?;
-        Ok(Self {
-            origin,
-            commands,
-            update,
-            archive,
-            action_error,
-            opened,
-            wait_result,
-            branch_lookups,
-            client,
-            last_read,
-        })
+        Ok(Self::group(
+            vec![Member {
+                #[cfg(any(all(target_os = "android", collie_webview), test))]
+                refresh,
+                commands,
+                update,
+                archive,
+                action_error,
+                opened,
+                wait_result,
+                branch_lookups,
+                client,
+                last_read,
+            }],
+            "",
+        ))
+    }
+
+    // Reuse the bounded action refresh queue and the reader's HTTP validator.
+    // Activity transitions must never queue multiple reads behind a slow one.
+    #[cfg(any(all(target_os = "android", collie_webview), test))]
+    pub(crate) fn resume_attention(&self) {
+        for member in self.members.iter() {
+            let _ = member.refresh.try_send(());
+        }
     }
 
     pub fn review(&self, wake: impl Fn() + Send + Sync + 'static) -> Result<crate::review::Worker> {
-        crate::review::Worker::start(self.client.clone(), wake)
+        crate::review::Worker::start(self.client_for(&self.primary)?, self.review_members(), wake)
     }
 
     pub fn epic(&self, wake: impl Fn() + Send + Sync + 'static) -> Result<crate::epic::Worker> {
-        crate::epic::Worker::start(self.client.clone(), wake)
+        crate::epic::Worker::start(self.client_for(&self.primary)?, wake)
     }
 
     pub fn repos(&self, wake: impl Fn() + Send + 'static) -> Result<crate::repos::Worker> {
-        crate::repos::Worker::start(self.client.clone(), wake)
+        crate::repos::Worker::start(self.client_for(&self.primary)?, wake)
     }
 
     pub fn folder_check(&self) -> FolderCheck {
-        FolderCheck(self.client.clone())
+        FolderCheck(self.client_for(&self.primary).ok())
     }
 
     pub fn image_destination(&self) -> ImageDestination {
-        ImageDestination(self.client.clone())
+        ImageDestination(self.members.iter().map(|m| m.client.clone()).collect())
     }
 
     pub fn wait_clock(&self, wake: impl Fn() + Send + 'static) -> Result<wait_clock::Worker> {
-        wait_clock::Worker::start(self.client.clone(), wake)
+        wait_clock::Worker::start(self.client_for(&self.primary)?, wake)
     }
 
     pub fn worktree(&self, wake: impl Fn() + Send + 'static) -> Result<crate::worktree::Worker> {
-        crate::worktree::Worker::start(self.client.clone(), wake)
+        crate::worktree::Worker::start(self.client_for(&self.primary)?, wake)
     }
 
     pub fn today(&self, wake: impl Fn() + Send + Sync + 'static) -> Result<crate::today::Worker> {
-        crate::today::Worker::start(self.client.clone(), wake)
+        crate::today::Worker::start(
+            self.client_for(&self.primary)?,
+            wake,
+            Duration::from_secs(15),
+        )
     }
 
-    pub fn take_update(&self) -> Option<Update> {
-        self.update.lock().expect("HQ update lock").take()
+    pub fn folder_check_for(&self, server: &str) -> Option<FolderCheck> {
+        Some(FolderCheck(Some(self.client_for(server).ok()?)))
     }
 
-    pub fn take_archive(&self) -> Option<archive::Update> {
-        self.archive.lock().expect("HQ archive update lock").take()
+    pub fn repos_for(
+        &self,
+        server: &str,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<crate::repos::Worker> {
+        crate::repos::Worker::start(self.client_for(server)?, wake)
     }
 
-    pub fn take_action_error(&self) -> Option<String> {
-        self.action_error
-            .lock()
-            .expect("HQ action error lock")
-            .take()
+    pub fn wait_clock_for(
+        &self,
+        server: &str,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<wait_clock::Worker> {
+        wait_clock::Worker::start(self.client_for(server)?, wake)
     }
 
-    pub fn last_read(&self) -> Option<u64> {
-        let at = self.last_read.load(Ordering::Relaxed);
-        (at != 0).then_some(at)
-    }
-
-    pub fn take_opened(&self) -> Vec<LaunchResult> {
-        std::mem::take(&mut *self.opened.lock().expect("HQ open lock"))
-    }
-
-    pub fn take_wait_result(&self) -> Option<WaitResult> {
-        self.wait_result.lock().expect("HQ wait lock").take()
+    pub fn worktree_for(
+        &self,
+        server: &str,
+        wake: impl Fn() + Send + 'static,
+    ) -> Result<crate::worktree::Worker> {
+        crate::worktree::Worker::start(self.client_for(server)?, wake)
     }
 
     pub fn resume(
@@ -783,28 +954,26 @@ impl Worker {
         id: &str,
         archived_at: u64,
     ) -> Result<oneshot::Receiver<Result<Target, String>>> {
-        ensure!(token_valid(id, 32), "Invalid archived session ID");
+        ensure!(token_valid(local(id), 32), "Invalid archived session ID");
         let (reply, result) = oneshot::channel();
-        self.commands
-            .try_send(Action::Resume {
-                id: id.into(),
-                archived_at,
-                reply,
-            })
-            .context("Could not request session resume")?;
+        self.submit(Action::Resume {
+            id: id.into(),
+            archived_at,
+            reply,
+        })
+        .context("Could not request session resume")?;
         Ok(result)
     }
 
     /// Starts a live session again in a new terminal where it was, with HQ's current hooks.
     pub fn restart(&self, id: &str) -> Result<oneshot::Receiver<Result<Target, String>>> {
-        ensure!(token_valid(id, 32), "Invalid session ID");
+        ensure!(token_valid(local(id), 32), "Invalid session ID");
         let (reply, result) = oneshot::channel();
-        self.commands
-            .try_send(Action::Restart {
-                id: id.into(),
-                reply,
-            })
-            .context("Could not request the restart")?;
+        self.submit(Action::Restart {
+            id: id.into(),
+            reply,
+        })
+        .context("Could not request the restart")?;
         Ok(result)
     }
 
@@ -815,15 +984,14 @@ impl Worker {
         verify_only: bool,
     ) -> Result<oneshot::Receiver<Result<(), String>>> {
         let (reply, received) = oneshot::channel();
-        self.commands
-            .try_send(Action::CloseTerminal {
-                target: target.clone(),
-                agent: owner.map(|agent| agent.id.clone()),
-                background_viewer: owner.is_some_and(|agent| agent.background_viewer),
-                verify_only,
-                reply,
-            })
-            .context("Could not request the terminal close")?;
+        self.submit(Action::CloseTerminal {
+            target: target.clone(),
+            agent: owner.map(|agent| agent.id.clone()),
+            background_viewer: owner.is_some_and(|agent| agent.background_viewer),
+            verify_only,
+            reply,
+        })
+        .context("Could not request the terminal close")?;
         Ok(received)
     }
 
@@ -834,36 +1002,33 @@ impl Worker {
         anchor: Option<Target>,
     ) -> Result<oneshot::Receiver<Result<Target, String>>> {
         let (reply, received) = oneshot::channel();
-        self.commands
-            .try_send(Action::OpenConversation {
-                conversation,
-                label,
-                anchor,
-                reply,
-            })
-            .context("Could not request the brief conversation")?;
+        self.submit(Action::OpenConversation {
+            conversation,
+            label,
+            anchor,
+            reply,
+        })
+        .context("Could not request the brief conversation")?;
         Ok(received)
     }
 
     pub fn agent_seen(&self, id: &str, revision: u64) -> Result<()> {
         ensure!(
-            token_valid(id, 32) && revision != 0,
+            token_valid(local(id), 32) && revision != 0,
             "Invalid agent activity revision"
         );
-        self.commands
-            .try_send(Action::AgentSeen(id.into(), revision))
+        self.submit(Action::AgentSeen(id.into(), revision))
             .context("Could not acknowledge the agent update")
     }
 
     pub fn set_archive_visibility(&self, id: &str, hidden: bool, archived_at: u64) -> Result<()> {
-        ensure!(token_valid(id, 32), "Invalid agent task ID");
-        self.commands
-            .try_send(Action::SetArchiveVisibility {
-                id: id.into(),
-                hidden,
-                archived_at,
-            })
-            .context("Could not change archive visibility")
+        ensure!(token_valid(local(id), 32), "Invalid agent task ID");
+        self.submit(Action::SetArchiveVisibility {
+            id: id.into(),
+            hidden,
+            archived_at,
+        })
+        .context("Could not change archive visibility")
     }
 
     pub fn rename_agent(
@@ -872,19 +1037,17 @@ impl Worker {
         name: &str,
         reply: tokio::sync::oneshot::Sender<Result<(), String>>,
     ) -> Result<()> {
-        ensure!(token_valid(id, 32), "Invalid agent task ID");
-        self.commands
-            .try_send(Action::RenameAgent {
-                id: id.into(),
-                name: name.into(),
-                reply,
-            })
-            .context("Could not save the agent task name")
+        ensure!(token_valid(local(id), 32), "Invalid agent task ID");
+        self.submit(Action::RenameAgent {
+            id: id.into(),
+            name: name.into(),
+            reply,
+        })
+        .context("Could not save the agent task name")
     }
 
     pub fn launch(&self, launch: Launch) -> Result<()> {
-        self.commands
-            .try_send(Action::Launch(launch))
+        self.submit(Action::Launch(launch))
             .context("Could not request agent launch")
     }
 
@@ -893,8 +1056,7 @@ impl Worker {
         review: crate::worktree::BranchReview,
         reply: tokio::sync::oneshot::Sender<Result<Target, String>>,
     ) -> Result<()> {
-        self.commands
-            .try_send(Action::ReviewBranch { review, reply })
+        self.submit(Action::ReviewBranch { review, reply })
             .context("Could not request a local branch review")
     }
 
@@ -903,15 +1065,13 @@ impl Worker {
         anchor: Target,
         reply: oneshot::Sender<Result<Target, String>>,
     ) -> Result<()> {
-        self.commands
-            .try_send(Action::OpenLazygit { anchor, reply })
+        self.submit(Action::OpenLazygit { anchor, reply })
             .context("Could not request lazygit")
     }
 
     pub fn resolve(&self, id: &str) -> Result<()> {
-        ensure!(token_valid(id, 32), "Invalid HQ question ID");
-        self.commands
-            .try_send(Action::Resolve(id.into()))
+        ensure!(token_valid(local(id), 32), "Invalid HQ question ID");
+        self.submit(Action::Resolve(id.into()))
             .context("Could not send question resolution")
     }
 
@@ -935,19 +1095,18 @@ impl Worker {
         remove: bool,
         reply: Option<oneshot::Sender<Result<(), String>>>,
     ) -> Result<()> {
-        ensure!(token_valid(id, 32), "Invalid agent session ID");
+        ensure!(token_valid(local(id), 32), "Invalid agent session ID");
         ensure!(
             !pr.is_empty() && pr.len() <= 1024,
             "Enter a pull request URL or owner/repository#number."
         );
-        self.commands
-            .try_send(Action::LinkReview {
-                id: id.into(),
-                pr,
-                remove,
-                reply,
-            })
-            .context("Could not update the agent's pull request link")
+        self.submit(Action::LinkReview {
+            id: id.into(),
+            pr,
+            remove,
+            reply,
+        })
+        .context("Could not update the agent's pull request link")
     }
 
     /// Keeps a link with the conversation, or removes one, answering on `reply`.
@@ -957,20 +1116,19 @@ impl Worker {
         change: TaskLinkChange,
         reply: oneshot::Sender<Result<(), String>>,
     ) -> Result<()> {
-        ensure!(token_valid(id, 32), "Invalid agent session ID");
+        ensure!(token_valid(local(id), 32), "Invalid agent session ID");
         if let TaskLinkChange::Add { url, label } = &change {
             ensure!(
                 !url.trim().is_empty() && url.len() <= 2048 && label.len() <= 200,
                 "Enter a link of up to 2,048 characters and a label of up to 200."
             );
         }
-        self.commands
-            .try_send(Action::TaskLink {
-                id: id.into(),
-                change,
-                reply,
-            })
-            .context("Could not update the task's links")
+        self.submit(Action::TaskLink {
+            id: id.into(),
+            change,
+            reply,
+        })
+        .context("Could not update the task's links")
     }
 
     pub fn find_branch_pulls(
@@ -978,10 +1136,11 @@ impl Worker {
         id: &str,
         reply: oneshot::Sender<Result<BranchPulls, String>>,
     ) -> Result<()> {
-        ensure!(token_valid(id, 32), "Invalid agent session ID");
-        self.branch_lookups
+        ensure!(token_valid(local(id), 32), "Invalid agent session ID");
+        self.member(server_of(id))?
+            .branch_lookups
             .try_send(BranchLookup::Pulls {
-                id: id.into(),
+                id: local(id).into(),
                 reply,
             })
             .context("A branch lookup is already queued. Try again shortly.")
@@ -996,8 +1155,10 @@ impl Worker {
             crate::review::pull_url(key).is_some(),
             "Invalid pull request"
         );
-        self.branch_lookups
+        self.member(&self.primary)?
+            .branch_lookups
             .try_send(BranchLookup::Authoring {
+                server: self.primary.clone(),
                 key: key.into(),
                 reply,
             })
@@ -1042,16 +1203,15 @@ impl Worker {
         baseline: WaitBaseline,
         link: Option<String>,
     ) -> Result<()> {
-        self.commands
-            .try_send(Action::SaveWait {
-                target,
-                agent,
-                baseline,
-                note,
-                until,
-                link,
-            })
-            .context("Could not send the wait")
+        self.submit(Action::SaveWait {
+            target,
+            agent,
+            baseline,
+            note,
+            until,
+            link,
+        })
+        .context("Could not send the wait")
     }
 
     pub fn clear_wait(&self, id: &str) -> Result<()> {
@@ -1063,40 +1223,86 @@ impl Worker {
     }
 
     fn queue_clear_wait(&self, id: &str, report: bool) -> Result<()> {
-        ensure!(token_valid(id, 32), "Invalid wait ID");
-        self.commands
-            .try_send(Action::ClearWait {
-                id: id.into(),
-                report,
-            })
-            .context("Could not clear the wait")
+        ensure!(token_valid(local(id), 32), "Invalid wait ID");
+        self.submit(Action::ClearWait {
+            id: id.into(),
+            report,
+        })
+        .context("Could not clear the wait")
     }
 
     pub fn dismiss(&self, id: Option<&str>) -> Result<()> {
         ensure!(
-            id.is_none_or(|id| token_valid(id, 32)),
+            id.is_none_or(|id| token_valid(local(id), 32)),
             "Invalid notification ID"
         );
-        self.commands
-            .try_send(Action::Dismiss(id.map(str::to_owned)))
+        self.submit(Action::Dismiss(id.map(str::to_owned)))
             .context("Could not dismiss the notification")
     }
 
     pub fn report_url(&self, report: &Report) -> Option<String> {
-        token_valid(&report.id, 48)
-            .then(|| format!("{}/reports/{}/index.html", self.origin, report.id))
+        let member = self.member(server_of(&report.id)).ok()?;
+        member.client.local_target(&report.target).ok()?;
+        let id = local(&report.id);
+        token_valid(id, 48).then(|| format!("{}/reports/{id}/index.html", member.client.origin))
     }
 }
 
 #[derive(Clone)]
 pub(crate) struct Client {
+    pub(crate) server: String,
     pub(crate) origin: String,
     pub(crate) authorization: String,
     pub(crate) agent: ureq::Agent,
 }
 
-pub struct FolderCheck(Client);
-pub struct ImageDestination(Client);
+/// One validator per authenticated reader. Only a decoded response may
+/// satisfy a later timer tick. The caller owns the last delivered value.
+/// Reset on an explicit action so a previous GET cannot mask its outcome.
+#[derive(Default)]
+pub(crate) struct SnapshotValidator {
+    last: Option<(Uri, ureq::http::HeaderValue)>,
+}
+
+impl SnapshotValidator {
+    pub(crate) fn reset(&mut self) {
+        self.last = None;
+    }
+
+    pub(crate) fn read<T>(
+        &mut self,
+        mut request: ureq::RequestBuilder<ureq::typestate::WithoutBody>,
+        decode: impl FnOnce(ureq::http::Response<ureq::Body>) -> Result<T>,
+    ) -> Result<Option<T>> {
+        // Consume before the request so a failure forces a full retry.
+        let last = self.last.take();
+        let url = request.uri_ref().context("Invalid HQ request")?.clone();
+        let sent = last.filter(|(previous, _)| *previous == url);
+        if let Some((_, tag)) = &sent {
+            request = request.header("If-None-Match", tag);
+        }
+        let response = request.call().context("Could not reach the HQ service")?;
+        let tag = response.headers().get("ETag").cloned();
+        if response.status() == 304 {
+            ensure!(
+                sent.as_ref()
+                    .is_some_and(|(_, value)| Some(value) == tag.as_ref()),
+                "HQ returned an unmatched snapshot validator"
+            );
+            self.last = sent;
+            return Ok(None);
+        }
+        let ok = response.status() == 200;
+        let data = decode(response)?;
+        if ok {
+            self.last = tag.map(|tag| (url, tag));
+        }
+        Ok(Some(data))
+    }
+}
+
+pub struct FolderCheck(Option<Client>);
+pub struct ImageDestination(Vec<Client>);
 
 impl ImageDestination {
     pub const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -1110,17 +1316,22 @@ impl ImageDestination {
             png.len() <= Self::MAX_BYTES,
             "The clipboard image is larger than 16 MiB."
         );
-        let response = self
+        let client = self
             .0
+            .iter()
+            .find(|c| c.server == server_of(&target.session))
+            .context("This server has no connected HQ service")?;
+        let target = client.local_target(target)?;
+        let response = client
             .agent
-            .post(format!("{}/v1/terminals/clipboard-image", self.0.origin))
+            .post(format!("{}/v1/terminals/clipboard-image", client.origin))
             .config()
             .timeout_global(Some(Duration::from_secs(9)))
             .http_status_as_error(false)
             .build()
             .query("session", target.session.as_str())
             .query("block", target.block.as_str())
-            .header("Authorization", &self.0.authorization)
+            .header("Authorization", &client.authorization)
             .header("Content-Type", "image/png")
             .send(png)
             .context("Could not save the clipboard image on the Rex host")?;
@@ -1160,6 +1371,7 @@ impl FolderCheck {
     pub(crate) async fn verify(self, cwd: String) -> Result<()> {
         tokio::task::spawn_blocking(move || {
             self.0
+                .context("This server has no connected HQ service")?
                 .post_json_with_timeout::<serde_json::Value>(
                     "/v1/repos/verify-folder",
                     Some(serde_json::json!({ "cwd": cwd })),
@@ -1205,8 +1417,19 @@ pub fn check_attention(origin: &str, token_file: &std::path::Path) -> Result<Att
     Client::new(origin, token_file)?.attention()
 }
 
+#[cfg(all(feature = "android-client", any(target_os = "android", test)))]
+pub(crate) fn check_forwarded_attention(origin: &str, token: &str) -> Result<()> {
+    Client::with_token(origin, token)?.read_attention(Duration::from_secs(15))?;
+    Ok(())
+}
+
 impl Client {
     fn new(origin: &str, token_file: &std::path::Path) -> Result<Self> {
+        let token = std::fs::read_to_string(token_file).context("Cannot read HQ token file")?;
+        Self::with_token(origin, token.trim())
+    }
+
+    fn with_token(origin: &str, token: &str) -> Result<Self> {
         let uri: Uri = origin.parse().context("Invalid HQ URL")?;
         ensure!(
             uri.scheme_str() == Some("http")
@@ -1217,10 +1440,9 @@ impl Client {
                 && !origin.contains('@'),
             "HQ URL must point to a forwarded port on 127.0.0.1"
         );
-        let token = std::fs::read_to_string(token_file).context("Cannot read HQ token file")?;
-        let token = token.trim();
         ensure!(token_valid(token, 64), "Invalid HQ token");
         Ok(Self {
+            server: String::new(),
             origin: origin.trim_end_matches('/').to_owned(),
             authorization: format!("Bearer {token}"),
             agent: ureq::Agent::config_builder()
@@ -1262,16 +1484,51 @@ impl Client {
     }
 
     fn attention(&self) -> Result<Attention> {
-        let mut response = self
-            .agent
-            .get(format!("{}/v1/attention?scope=live", self.origin))
-            .header("Authorization", &self.authorization)
-            .call()
-            .context("Could not reach the HQ service")?;
-        Ok(response.body_mut().read_json()?)
+        self.read_attention(Duration::from_secs(3))
     }
 
-    fn apply(&self, action: Action) -> Result<Option<OpenedTarget>> {
+    fn read_attention(&self, timeout: Duration) -> Result<Attention> {
+        self.poll_attention(timeout, &mut SnapshotValidator::default())?
+            .context("HQ omitted the requested snapshot")
+    }
+
+    // Workspace endpoints return actionable JSON details for failed requests.
+    pub(crate) fn workspace_request(
+        &self,
+        path: &str,
+    ) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
+        self.agent
+            .get(format!("{}{path}", self.origin))
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .header("Authorization", &self.authorization)
+    }
+
+    fn poll_attention(
+        &self,
+        timeout: Duration,
+        validator: &mut SnapshotValidator,
+    ) -> Result<Option<Attention>> {
+        // Connection setup needs the original HTTP status on a rejected token.
+        let request = self
+            .agent
+            .get(format!("{}/v1/attention?scope=live", self.origin))
+            .config()
+            .timeout_global(Some(timeout))
+            .build()
+            .header("Authorization", &self.authorization);
+        validator.read(request, |mut response| {
+            ensure!(
+                response.status() == 200,
+                "Unexpected HQ attention status {}",
+                response.status()
+            );
+            Ok(response.body_mut().read_json()?)
+        })
+    }
+
+    fn apply(&self, action: Action, server: &str) -> Result<Option<OpenedTarget>> {
         let (path, error) = match action {
             Action::Resolve(id) => (
                 format!("/v1/questions/{id}/resolve"),
@@ -1320,7 +1577,7 @@ impl Client {
                         Some(serde_json::json!({ "archived_at": archived_at })),
                     )
                     .map_err(|error| error.to_string());
-                let _ = reply.send(resumed);
+                let _ = reply.send(resumed.map(|target| servers::qualified_target(server, target)));
                 return Ok(None);
             }
             Action::Restart { id, reply } => {
@@ -1332,7 +1589,8 @@ impl Client {
                         Duration::from_secs(30),
                     )
                     .map_err(|error| error.to_string());
-                let _ = reply.send(restarted);
+                let _ =
+                    reply.send(restarted.map(|target| servers::qualified_target(server, target)));
                 return Ok(None);
             }
             Action::CloseTerminal {
@@ -1371,7 +1629,8 @@ impl Client {
                         "/v1/today/conversation",
                         Some(serde_json::json!({"conversation": conversation, "label": label, "anchor": anchor})),
                     ).map_err(|error| error.to_string());
-                    let _ = reply.send(result);
+                    let _ =
+                        reply.send(result.map(|target| servers::qualified_target(server, target)));
                 }
                 return Ok(None);
             }
@@ -1421,14 +1680,16 @@ impl Client {
                         "This HQ service does not support split launches. Update HQ on the Rex host."
                     );
                 }
-                return decode(response, 64 * 1024).map(Some);
+                let mut opened: OpenedTarget = decode(response, 64 * 1024)?;
+                opened.target = servers::qualified_target(server, opened.target);
+                return Ok(Some(opened));
             }
             Action::ReviewBranch { review, reply } => {
                 let result = serde_json::to_value(review)
                     .context("Invalid branch review")
                     .and_then(|body| self.post_json("/v1/worktree/tuicr", Some(body)))
                     .map_err(|error| error.to_string());
-                let _ = reply.send(result);
+                let _ = reply.send(result.map(|target| servers::qualified_target(server, target)));
                 return Ok(None);
             }
             Action::OpenLazygit { anchor, reply } => {
@@ -1445,7 +1706,7 @@ impl Client {
                     decode(response, 64 * 1024)
                 })()
                 .map_err(|error| error.to_string());
-                let _ = reply.send(result);
+                let _ = reply.send(result.map(|target| servers::qualified_target(server, target)));
                 return Ok(None);
             }
             Action::TaskLink { id, change, reply } => {

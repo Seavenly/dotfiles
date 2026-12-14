@@ -33,6 +33,13 @@ impl Controls {
 }
 
 fn change(s: &mut State, operation: AgentReviewAction) {
+    let primary = crate::servers::primary(s);
+    if s.review.worker.as_ref().is_none_or(|worker| worker.primary_server() != primary)
+        || s.hq_worker.as_ref().is_none_or(|worker| !worker.has_server(primary) || worker.error_for(primary).is_some())
+    {
+        s.review.message = Some("Reconnect the primary HQ server before changing this review.".into());
+        return;
+    }
     let r = &mut s.review;
     if r.worktree_actions.changing.is_some() {
         return;
@@ -83,6 +90,13 @@ fn toggle_approval(s: &mut State, _: &mut Tx) {
 }
 
 fn prepare_remove(s: &mut State) {
+    let primary = crate::servers::primary(s);
+    if s.review.worker.as_ref().is_none_or(|worker| worker.primary_server() != primary)
+        || s.hq_worker.as_ref().is_none_or(|worker| !worker.has_server(primary) || worker.error_for(primary).is_some())
+    {
+        s.review.message = Some("Reconnect the primary HQ server before changing this review.".into());
+        return;
+    }
     let r = &mut s.review;
     if r.worktree_actions.changing.is_some() {
         return;

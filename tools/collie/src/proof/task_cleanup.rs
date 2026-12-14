@@ -106,6 +106,14 @@ struct Fixture {
 fn controls_fit_window(rt: &Runtime<State>, keys: &[&str]) -> Result<()> {
     let (width, height) = rt.window_viewport();
     let (width, height) = (width / rt.zoom(), height / rt.zoom());
+    controls_fit_rect(rt, keys, [0.0, 0.0, width, height])
+}
+
+fn controls_fit_rect(
+    rt: &Runtime<State>,
+    keys: &[&str],
+    [left, top, right, bottom]: [f32; 4],
+) -> Result<()> {
     let elements = rt.elements();
     for key in keys {
         let rect = elements
@@ -114,14 +122,30 @@ fn controls_fit_window(rt: &Runtime<State>, keys: &[&str]) -> Result<()> {
             .with_context(|| format!("Missing compact control {key}"))?
             .rect;
         ensure!(
-            rect[0] >= 0.0
-                && rect[1] >= 0.0
-                && rect[0] + rect[2] <= width
-                && rect[1] + rect[3] <= height,
-            "{key} is clipped: {rect:?} outside {width}×{height}"
+            rect[0] >= left
+                && rect[1] >= top
+                && rect[0] + rect[2] <= right
+                && rect[1] + rect[3] <= bottom,
+            "{key} is clipped: {rect:?} outside [{left}, {top}, {right}, {bottom}]"
         );
     }
     visible_controls(rt, keys)
+}
+
+fn fold_in_landscape(rt: &mut Runtime<State>) -> [f32; 4] {
+    let zoom = rt.zoom();
+    rt.set_viewport((680.0 * zoom, 300.0 * zoom), 1.0);
+    rt.set_display_features([rune::DisplayFeature::hinge(
+        // The hinge and window use the same unzoomed window points.
+        // Keep the right pane at 380 layout points at every UI scale.
+        [280.0, 0.0, 20.0, 300.0].map(|point| point * zoom),
+        rune::DisplayFeatureOrientation::Vertical,
+        rune::DisplayFeatureState::Flat,
+    )]);
+    for _ in 0..4 {
+        step(rt);
+    }
+    [300.0, 0.0, 680.0, 300.0]
 }
 
 pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<()> {
@@ -192,6 +216,30 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
     rt.key(Key::Escape.into());
     step(rt);
     ensure!(rt.find("cleanup-dialog").is_none());
+
+    tap_terminal_action(rt, "close-terminal")?;
+    let full = rt.window_viewport();
+    let pane = fold_in_landscape(rt);
+    controls_fit_rect(
+        rt,
+        &["terminal-close-dialog", "cancel-close", "confirm-close"],
+        pane,
+    )?;
+    for key in ["cancel-close", "confirm-close", "open-task-cleanup"] {
+        let (bounds, _) = rt.presented(key).with_context(|| format!("Close control {key}"))?;
+        ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0, "{key} needs a full touch target: {bounds:?}");
+    }
+    ensure!(focused(rt, "cancel-close"));
+    screenshot(rt, &dir.join("terminal-close-fold-landscape.png"))?;
+    return_on(rt, "open-task-cleanup")?;
+    wait(rt, crate::task_cleanup_ui::review_ready)?;
+    controls_fit_rect(rt, &["cleanup-dialog", "cleanup-cancel", "cleanup-confirm"], pane)?;
+    screenshot(rt, &dir.join("cleanup-fold-landscape.png"))?;
+    tap(rt, "cleanup-cancel")?;
+    ensure!(ui::terminal_for(&rt.state, &target).is_some());
+    rt.set_display_features([]);
+    rt.set_viewport(full, 1.0);
+    step(rt);
 
     let open = |rt: &mut Runtime<State>| -> Result<()> {
         tap_terminal_action(rt, "close-terminal")?;
@@ -284,6 +332,69 @@ pub(super) fn run(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> Result<
                 && node.visible[3] > 0.0
         })
     };
+    let index = *confirmations.first().context("Fixture needs a worktree step to confirm")?;
+    let row = format!("cleanup-step/{index}");
+    let full = rt.window_viewport();
+    let pane = fold_in_landscape(rt);
+    let touch = |rt: &mut Runtime<State>, id: u64, key: &str| -> Result<()> {
+        let (x, y) = rt.find(key).with_context(|| format!("Touch control {key}"))?;
+        rt.touch(id, rune::TouchPhase::Started, x, y, 0.0);
+        rt.touch(id, rune::TouchPhase::Ended, x, y, 0.05);
+        step(rt);
+        Ok(())
+    };
+    rt.update(|_, tx| tx.scroll_into_view_in("cleanup-steps", &row));
+    step(rt);
+    touch(rt, 201, &row)?;
+    let decisions = ["cleanup-step-keep", "cleanup-step-include"];
+    controls_fit_rect(rt, &decisions, pane)?;
+    for key in decisions {
+        let (bounds, _) = rt.presented(key).with_context(|| format!("Step decision {key}"))?;
+        ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0, "{key} needs a full touch target: {bounds:?}");
+    }
+    screenshot(rt, &dir.join("cleanup-confirm-step-touch.png"))?;
+    rt.set_display_features([]);
+    let scale = rt.zoom();
+    for (width, height) in [(320.0, 260.0), (256.0, 212.0)] {
+        rt.set_viewport((width * scale, height * scale), 1.0);
+        for _ in 0..5 {
+            step(rt);
+        }
+        screenshot(rt, &dir.join(format!("cleanup-confirm-{width}.png")))?;
+        controls_fit_window(rt, &decisions)?;
+        visible_controls(rt, &["cleanup-decision-scroll"])?;
+        let (steps, _) = rt.presented("cleanup-decision-scroll").context("Cleanup preview")?;
+        let title = rt.presented("cleanup-decision-title").context("Worktree name")?.0;
+        ensure!(title[0] >= steps[0] && title[0] + title[2] <= steps[0] + steps[2] + 0.5);
+        ensure!(rt.find("cleanup-confirm").is_none(), "The final action must wait for a decision");
+        ensure!(steps[3] >= 44.0, "Worktree cannot be reviewed at {width}: {steps:?}");
+    }
+    rt.update(|_, tx| tx.scroll_into_view_in("cleanup-decision-scroll", "cleanup-decision-warning"));
+    step(rt);
+    visible_controls(rt, &["cleanup-decision-warning"])?;
+    rt.update(|_, tx| tx.scroll_into_view_in("cleanup-decision-scroll", "cleanup-decision-detail"));
+    step(rt);
+    visible_controls(rt, &["cleanup-decision-detail"])?;
+    screenshot(rt, &dir.join("cleanup-confirm-warning.png"))?;
+    fold_in_landscape(rt);
+    touch(rt, 202, "cleanup-step-keep")?;
+    ensure!(rt.find("cleanup-step-include").is_none() && !has_label(rt, "Confirmed"));
+    touch(rt, 203, &row)?;
+    crate::proof::android_back(rt);
+    ensure!(rt.find("cleanup-step-include").is_none() && !has_label(rt, "Confirmed"));
+    touch(rt, 204, &row)?;
+    touch(rt, 205, "cleanup-step-include")?;
+    ensure!(
+        has_label(rt, "Confirmed")
+            && crate::task_cleanup_ui::review_ready(&rt.state)
+            && ui::terminal_for(&rt.state, &target).is_some()
+            && ui::terminal_for(&rt.state, &other).is_some(),
+        "Touch inclusion should confirm only the selected worktree step"
+    );
+    touch(rt, 206, &row)?;
+    rt.set_display_features([]);
+    rt.set_viewport(full, 1.0);
+    step(rt);
     for index in confirmations {
         let row = format!("cleanup-step/{index}");
         rt.update(|_, tx| tx.scroll_into_view_in("cleanup-steps", &row));
@@ -407,6 +518,33 @@ pub(super) fn retention(rt: &mut Runtime<State>, dir: &Path, fixture: &str) -> R
     );
     screenshot(rt, &dir.join("archive-older-preview.png"))?;
     let full = rt.window_viewport();
+    let pane = fold_in_landscape(rt);
+    controls_fit_rect(
+        rt,
+        &[controls[1], "archive-retention-close", "archive-retention-confirm"],
+        pane,
+    )?;
+    for key in ["archive-retention-close", "archive-retention-confirm"] {
+        let (bounds, _) = rt.presented(key).with_context(|| format!("Archive action {key}"))?;
+        ensure!(bounds[2] >= 44.0 && bounds[3] >= 44.0, "{key} needs a full touch target: {bounds:?}");
+    }
+    screenshot(rt, &dir.join("archive-older-fold-landscape.png"))?;
+    rt.set_keyboard_inset(120.0 * rt.zoom());
+    step(rt);
+    controls_fit_rect(
+        rt,
+        &[controls[1], "archive-retention-close", "archive-retention-confirm"],
+        [pane[0], pane[1], pane[2], 180.0],
+    )?;
+    let ([x, y, width, height], _) = rt.presented(controls[1]).context("Short Archive dialog")?;
+    controls_fit_rect(
+        rt,
+        &["archive-retention-close", "archive-retention-confirm"],
+        [x, y, x + width, y + height],
+    )?;
+    screenshot(rt, &dir.join("archive-older-fold-keyboard.png"))?;
+    rt.set_keyboard_inset(0.0);
+    rt.set_display_features([]);
     rt.set_viewport((510.0, 430.0), 1.0);
     for _ in 0..4 {
         step(rt);

@@ -1,4 +1,4 @@
-use rune::{Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
+use rune::{El, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, el, row, text, text_input};
 
 use super::navigation::{ALT, PRIMARY};
 use crate::{
@@ -20,6 +20,7 @@ pub(super) struct Dialog {
     origin: Option<(String, bool)>,
     query: TextEdit,
     displayed_query: String,
+    standalone: bool,
     settings_open: bool,
     theme_open: bool,
 }
@@ -27,7 +28,7 @@ pub(super) struct Dialog {
 pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
     if let Some(dialog) = s.command.shortcuts.take() {
         crate::journal::close_overlay(s, crate::journal::Overlay::Shortcuts, false);
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if dialog.origin.is_none() && s.html.open() {
             crate::local_html::sync_cover(s);
             crate::local_html::focus_page(s, tx);
@@ -36,30 +37,45 @@ pub(crate) fn toggle(s: &mut State, tx: &mut Tx) {
             tx.focus(origin, ring);
         }
     } else {
-        let focused = || tx.focused().map(|key| (key.to_owned(), tx.focus_visible()));
-        let origin = if let Some(trigger) = s.take_active_menu_trigger() {
-            Some((trigger.to_owned(), tx.focus_visible()))
-        } else if tx.focused() == Some(TRIGGER) {
-            s.command.shortcut_origin.clone().or_else(focused)
-        } else {
-            focused()
-        };
-        crate::journal::open_overlay(
-            s,
-            crate::journal::Overlay::Shortcuts,
-            origin.as_ref().map(|(key, _)| key.as_str()),
-        );
-        s.command.shortcuts = Some(Dialog {
-            origin,
-            query: TextEdit::new(""),
-            displayed_query: String::new(),
-            settings_open: false,
-            theme_open: false,
-        });
-        tx.focus(INPUT, false);
-        tx.scroll_to_instant(RESULTS, 0.0, 0.0);
+        open_dialog(s, tx, false);
     }
-    tx.instant();
+    tx.animated();
+}
+
+pub(crate) fn open_settings(s: &mut State, tx: &mut Tx) {
+    if s.command.shortcuts.is_none() {
+        open_dialog(s, tx, true);
+        tx.instant();
+    }
+}
+
+fn open_dialog(s: &mut State, tx: &mut Tx, settings_open: bool) {
+    let focused = || tx.focused().map(|key| (key.to_owned(), tx.focus_visible()));
+    let origin = if let Some(trigger) = s.take_active_menu_trigger() {
+        Some((trigger.to_owned(), tx.focus_visible()))
+    } else if tx.focused() == Some(TRIGGER) {
+        s.command.shortcut_origin.clone().or_else(focused)
+    } else {
+        focused()
+    };
+    crate::journal::open_overlay(
+        s,
+        crate::journal::Overlay::Shortcuts,
+        origin.as_ref().map(|(key, _)| key.as_str()),
+    );
+    if settings_open {
+        s.command.traffic.refresh();
+    }
+    s.command.shortcuts = Some(Dialog {
+        origin,
+        query: TextEdit::new(""),
+        displayed_query: String::new(),
+        standalone: settings_open,
+        settings_open,
+        theme_open: false,
+    });
+    tx.focus(if settings_open { SETTINGS } else { INPUT }, false);
+    tx.scroll_to_instant(RESULTS, 0.0, 0.0);
 }
 
 pub(super) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -248,6 +264,7 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
         return (
             "Notifications",
             vec![
+                shortcut("Search notifications", "/"),
                 shortcut("Move through notifications", "↑ ↓ or J K"),
                 shortcut("Open the notification", "Return"),
                 shortcut("Dismiss the notification", "D or Delete"),
@@ -264,8 +281,22 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
                 shortcut("Move across stories", "Arrow keys or H J K L"),
                 shortcut("Previous or next epic", "[ or ]"),
                 shortcut("Show or hide completed stories", "D"),
-                shortcut("Show or hide story details", "I"),
-                shortcut("Show or hide the epic list", "E"),
+                shortcut(
+                    if s.compact_layout {
+                        "Open story details"
+                    } else {
+                        "Show or hide story details"
+                    },
+                    "I",
+                ),
+                shortcut(
+                    if s.compact_layout {
+                        "Open the epic list"
+                    } else {
+                        "Show or hide the epic list"
+                    },
+                    "E",
+                ),
                 shortcut("Go to the driving agent", "A"),
                 shortcut("Open the story’s pull request or tracker page", "Return"),
                 shortcut("Open the story in the tracker", "O"),
@@ -391,7 +422,7 @@ fn context(s: &State, origin: Option<&str>) -> (&'static str, Vec<Shortcut>) {
             }
             return ("Review · Terminal", rows);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(collie_webview)]
         if s.html.in_review() {
             return (
                 "Report in Review",
@@ -764,6 +795,9 @@ fn page(_: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 fn toggle_settings(s: &mut State, tx: &mut Tx) {
     if let Some(dialog) = &mut s.command.shortcuts {
         dialog.settings_open = !dialog.settings_open;
+        if dialog.settings_open {
+            s.command.traffic.refresh();
+        }
         dialog.theme_open = false;
         tx.focus_when_shown(SETTINGS, tx.by_keys());
     }
@@ -772,7 +806,7 @@ fn toggle_settings(s: &mut State, tx: &mut Tx) {
 fn dismiss(s: &mut State, tx: &mut Tx) {
     match s.command.shortcuts.as_ref() {
         Some(dialog) if dialog.theme_open => close_theme(s, tx),
-        Some(dialog) if dialog.settings_open => toggle_settings(s, tx),
+        Some(dialog) if dialog.settings_open && !dialog.standalone => toggle_settings(s, tx),
         _ => toggle(s, tx),
     }
 }
@@ -792,11 +826,13 @@ fn open_theme(s: &mut State, tx: &mut Tx) {
     let current = s.command.interface_theme();
     if let Some(dialog) = &mut s.command.shortcuts {
         dialog.theme_open = true;
-        tx.focus_when_shown(theme_option(current), tx.by_keys());
+        let option = theme_option(current);
+        tx.focus_when_shown(&option, tx.by_keys());
+        tx.scroll_into_view_in(THEME_MENU, option);
     }
 }
 
-fn theme_control(s: &State, open: bool) -> El {
+fn theme_control(s: &State, open: bool, touch: bool) -> El {
     let current = s.command.interface_theme();
     chrome_button(
         THEME,
@@ -812,11 +848,18 @@ fn theme_control(s: &State, open: bool) -> El {
     .controls(THEME_MENU)
     .expanded(open)
     .press_on_return()
+    .h(if touch { 44.0 } else { 28.0 })
 }
 
-fn theme_menu(current: theme::Theme) -> El {
-    anchored_menu(THEME_MENU, "Interface theme", THEME)
-        .anchored_in("shortcuts-dialog")
+fn theme_menu(current: theme::Theme, touch: bool) -> El {
+    let menu = anchored_menu(THEME_MENU, "Interface theme", THEME)
+        .anchored_fit(THEME, rune::Side::Bottom, rune::Align::End, 4.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec { stick_bottom: false });
+    let menu = if touch { menu.gap(0.).padding(4.) } else { menu };
+    // The card is shorter than the list at larger zoom levels. Use the
+    // full safe pane, which still excludes hinges and the keyboard.
+    menu.anchored_in("shortcuts-overlay")
         .modal_tx(true, close_theme)
         .w(196.0)
         .children(theme::Theme::ALL.map(|theme| {
@@ -831,6 +874,7 @@ fn theme_menu(current: theme::Theme) -> El {
                 },
             )
             .role("menuitemradio")
+            .h(if touch { 44.0 } else { 28.0 })
             .checked(selected)
             .focus_selected(selected)
             .press_on_return()
@@ -845,14 +889,38 @@ fn theme_menu(current: theme::Theme) -> El {
         }))
 }
 
-fn settings(s: &State, dialog: &Dialog) -> El {
+fn data_settings(s: &State) -> El {
+    let enabled = s.command.data_saver();
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(divider())
+        .child(label("Data usage"))
+        .child(
+            row().child(
+                crate::ui::controls::setting_switch("data-saver", "Data saver", enabled, |s, _| {
+                    let next = !s.command.data_saver();
+                    super::CommandView::change(s, move |prefs| prefs.data_saver = next);
+                    #[cfg(all(target_os = "android", collie_webview))]
+                    crate::polling::set_saver(next);
+                })
+                .h(44.0)
+                .help("Poll less often on all networks. Terminal output stays live."),
+            ),
+        )
+        .child(label("Refresh less often on all networks. Terminal output stays live.").wrap())
+        .children(s.command.traffic.view())
+}
+
+fn settings(s: &State, dialog: &Dialog, touch: bool) -> El {
+    let control_height = crate::ui::controls::target_size(touch, 28.0);
     let switches = row()
         .gap(6.0)
         .items_center()
         .flex_wrap()
-        .child(super::leader::setting(s))
+        .child(super::leader::setting(s).h(control_height))
         .child(
-            chrome_button(
+            crate::ui::controls::setting_switch(
                 "panel-key-hints",
                 "Panel hints",
                 s.command.panel_hints(),
@@ -861,33 +929,89 @@ fn settings(s: &State, dialog: &Dialog) -> El {
                     super::CommandView::change(s, move |prefs| prefs.panel_hints = visible);
                 },
             )
-            .press_on_return()
-            .checked(s.command.panel_hints())
+            .h(control_height)
             .help("Show shortcut hints at the bottom of workspace panes"),
         )
-        .children((!s.demo).then(|| crate::journal::setting(s)));
+        .children((!s.demo).then(|| crate::journal::setting(s).h(control_height)));
+    let link = |key: &str, title: &str, detail: String, about: bool| {
+        crate::ui::controls::settings_link(key, title, &detail, control_height, move |s, tx| {
+            crate::connection_ui::from_settings(s, tx, about)
+        })
+    };
+    let servers = crate::servers::counts(s).map_or_else(
+        || crate::servers::name(s, "").unwrap_or_default().into(),
+        |(online, total)| format!("{online}/{total} online"),
+    );
+    #[cfg(collie_webview)]
+    let alerts = crate::notifications::system::controls(s).map(|control| {
+        col()
+            .w_full()
+            .gap(4.)
+            .child(divider())
+            .child(label("Notifications"))
+            .child(row().child(control.key("settings-alerts")))
+    });
+    #[cfg(not(collie_webview))]
+    let alerts: Option<El> = None;
     col()
-        .gap(4.0)
+        .gap(6.0)
+        .child(label("Appearance"))
         .child(
             row()
                 .gap(12.0)
                 .items_center()
                 .flex_wrap()
-                .child(super::ui_scale::controls(s))
-                .child(theme_control(s, dialog.theme_open)),
+                .child(super::ui_scale::controls(s, touch))
+                .child(theme_control(s, dialog.theme_open, touch)),
         )
+        .child(
+            row().child(
+                crate::ui::controls::setting_switch(
+                    "reduce-motion",
+                    "Reduce motion",
+                    s.command.reduce_motion(),
+                    |s, _| {
+                        super::CommandView::change(s, |prefs| {
+                            prefs.reduce_motion = !prefs.reduce_motion
+                        });
+                    },
+                )
+                .h(control_height),
+            ),
+        )
+        .children(alerts)
+        .child(divider())
+        .child(link("settings-servers", "Servers", servers, false))
+        .child(link(
+            "settings-about",
+            "About Collie",
+            crate::CLIENT_VERSION.into(),
+            true,
+        ))
+        .child(divider())
+        .child(label("This profile"))
         .child(switches)
+        .children((!s.demo).then(|| {
+            label("The local journal records workspace focus, agent waits and shortcut use.").wrap()
+        }))
+        .children((cfg!(target_os = "android") || (s.demo && touch)).then(|| data_settings(s)))
         .key("shortcut-settings-controls")
         .role("group")
-        .label("Shortcut and interface settings")
+        .label("Settings")
         .w_full()
         .min_h(42.0)
         .px(13.0)
         .py(6.0)
 }
 
-pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
+pub(crate) fn view(s: &State, bounds @ [_, _, width, height]: [f32; 4], touch: bool) -> Option<El> {
     let dialog = s.command.shortcuts.as_ref()?;
+    let settings_only = dialog.settings_open;
+    let title = if settings_only {
+        "Settings"
+    } else {
+        "Keyboard shortcuts"
+    };
     let query = normalized(&dialog.query.text);
     let chord = dialog.query.text.contains('+')
         || query
@@ -903,9 +1027,7 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
     .flatten()
     .collect();
     let matches: usize = sections.iter().map(|(_, count)| count).sum();
-    let height = cx.layout_with("root", |rect| rect[3]).unwrap_or(640.0);
-    let settings_room = if dialog.settings_open { 84.0 } else { 0.0 };
-    let max_results = (height - 184.0 - settings_room).clamp(72.0, 464.0);
+    let max_results = (height - 184.0).clamp(72.0, 464.0);
     let results_height = (30 * matches + 36 * sections.len() + 24) as f32;
     let contents = if sections.is_empty() {
         col()
@@ -931,7 +1053,8 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
                 .role("searchbox")
                 .label("Find a shortcut")
                 .single_line()
-                .h(32.0)
+                .align_y(rune::Align::Center)
+                .h(crate::ui::controls::target_size(touch, 32.0))
                 .px(9.0)
                 .grow(1.0)
                 .min_w(0.0)
@@ -958,68 +1081,127 @@ pub(crate) fn view(s: &State, cx: &Cx<State>) -> Option<El> {
                     tx.focus(INPUT, false);
                 }
             })
-            .press_on_return(),
+            .h(crate::ui::controls::target_size(touch, 28.0)),
         );
     }
-    let title = text("Keyboard shortcuts")
-        .font(font(15.0, 650.0))
-        .color(color(theme::TEXT))
-        .grow(1.0)
-        .min_w(0.0)
-        .truncate();
-    let close = chrome_button("close-shortcuts", "Close", false, toggle).press_on_return();
+    let heading_label = text(match (width < 320.0, settings_only) {
+        (true, true) => "Settings",
+        (true, false) => "Shortcuts",
+        _ => title,
+    })
+    .font(font(15.0, 650.0))
+    .color(color(theme::TEXT))
+    .grow(1.0)
+    .min_w(0.0)
+    .truncate();
+    let header_control_height = crate::ui::controls::target_size(touch, 28.0);
+    let close = chrome_button(
+        "close-shortcuts",
+        if width < 285. { "×" } else { "Close" },
+        false,
+        toggle,
+    )
+    .label("Close")
+    .min_w(44.)
+    .h(header_control_height)
+    .press_on_return();
     let heading = row()
         .h(45.0)
         .px(13.0)
         .gap(6.0)
         .items_center()
-        .child(title)
+        .child(heading_label)
         .child(
-            chrome_button(SETTINGS, "Settings", dialog.settings_open, toggle_settings)
-                .label("Shortcut and interface settings")
-                .expanded(dialog.settings_open)
-                .controls("shortcut-settings-controls")
-                .press_on_return(),
+            chrome_button(
+                SETTINGS,
+                if settings_only {
+                    "Shortcuts"
+                } else {
+                    "Settings"
+                },
+                false,
+                toggle_settings,
+            )
+            .h(header_control_height)
+            .label(if settings_only {
+                "Return to keyboard shortcuts"
+            } else {
+                "Settings"
+            })
+            .controls("shortcuts-dialog")
+            .press_on_return(),
         )
         .child(close);
+    let standalone = settings_only && dialog.standalone;
+    let overlay = if standalone {
+        crate::ui::form_overlay("shortcuts-overlay", bounds).py(if height < 270. {
+            4.
+        } else {
+            12.
+        })
+    } else {
+        search_overlay("shortcuts-overlay", bounds)
+    };
     Some(
-        search_overlay("shortcuts-overlay", height).px(12.0).child(
-            col()
-                .key("shortcuts-dialog")
+        overlay
+            .px(if standalone && width < 285. { 4. } else { 12. })
+            .child(
+                crate::ui::controls::dialog(
+                    "shortcuts-dialog",
+                    title,
+                    if standalone {
+                        theme::PANEL
+                    } else {
+                        theme::CHROME
+                    },
+                )
                 .w_full()
-                .max_w(568.0)
-                .role("dialog")
-                .label("Keyboard shortcuts")
+                .max_w(if standalone { 470. } else { 568. })
+                .shrink()
                 .modal_tx(true, dismiss)
-                .radius(8.0)
-                .border(1.0, color(theme::BORDER))
-                .fill(color(theme::CHROME))
                 .child(heading)
                 .children(
                     dialog
                         .settings_open
-                        .then(|| [divider(), settings(s, dialog)])
+                        .then(|| {
+                            [
+                                divider(),
+                                settings(s, dialog, touch)
+                                    .shrink()
+                                    .min_h(0.0)
+                                    .scroll(ScrollSpec::default()),
+                            ]
+                        })
                         .into_iter()
                         .flatten(),
                 )
-                .child(divider())
-                .child(filter_row)
-                .child(divider())
-                .child(
-                    col()
-                        .key(RESULTS)
-                        .w_full()
-                        .h(results_height.clamp(72.0, max_results))
-                        .scroll(ScrollSpec {
-                            stick_bottom: false,
+                .children(
+                    (!settings_only)
+                        .then(|| {
+                            [
+                                divider(),
+                                filter_row,
+                                divider(),
+                                col()
+                                    .key(RESULTS)
+                                    .w_full()
+                                    .h(results_height.clamp(72.0, max_results))
+                                    .min_h(0.0)
+                                    .shrink()
+                                    .scroll(ScrollSpec {
+                                        stick_bottom: false,
+                                    })
+                                    .child(contents),
+                            ]
                         })
-                        .child(contents),
+                        .into_iter()
+                        .flatten(),
                 )
                 .children(
                     dialog
                         .theme_open
-                        .then(|| theme_menu(s.command.interface_theme())),
+                        .then(|| theme_menu(s.command.interface_theme(), touch)),
                 ),
-        ),
+            ),
     )
 }

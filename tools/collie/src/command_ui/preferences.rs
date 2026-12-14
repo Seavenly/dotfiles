@@ -17,7 +17,7 @@ use std::{
 use collie::{backend::Target, hq::Provider};
 use serde::{Deserialize, Serialize};
 
-use crate::review_ui::GitBookmark;
+use crate::{command_ui::navigation::WorkspaceResume, review_ui::GitBookmark};
 
 const GIT_PATCH_LIMIT: usize = 32;
 
@@ -174,38 +174,34 @@ pub(super) struct Preferences {
     pub sidebar_width: u16,
     pub inspector_width: u16,
     pub terminal_font_size: u8,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sheet_key_order: Vec<String>,
     pub by_space: bool,
     pub fold_settled: bool,
     pub sidebar_archive_open: bool,
     pub spaces_collapsed: bool,
+    pub agents_collapsed: bool,
     pub folded_spaces: BTreeSet<String>,
     pub task_order: Vec<String>,
     /// Agent tasks kept in Pinned at the top of Agents, by the ids `task_order` uses.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pinned_tasks: Vec<String>,
-    pub last_target: Option<Target>,
-    pub pinned_terminal: Option<Target>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub terminal_drafts: BTreeMap<String, Vec<TerminalDraft>>,
     pub repo_sessions: BTreeMap<String, String>,
     pub pinned_repositories: Vec<String>,
     pub recent_repositories: Vec<String>,
-    pub last_epic: Option<String>,
-    pub epic_stories: BTreeMap<String, String>,
+    #[serde(flatten)]
+    navigation: Navigation,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    connections: BTreeMap<String, Navigation>,
     pub epic_hide_done: bool,
     pub epic_hide_story: bool,
     pub epic_hide_index: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub epic_index_width: Option<u16>,
-    pub last_review: Option<crate::review_ui::Bookmark>,
-    #[serde(skip_serializing_if = "crate::review_ui::ReviewPositions::is_empty")]
-    pub review_positions: crate::review_ui::ReviewPositions,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_git_patch: Option<GitBookmark>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub git_patches: Vec<GitBookmark>,
     pub patch_display: crate::review_ui::PatchDisplay,
     pub review_sort: crate::review_ui::Sort,
-    pub viewed_review_files: crate::review_ui::progress::Viewed,
-    pub review_drafts: crate::review_ui::drafts::Notes,
     pub review_queue_width: u16,
     pub review_show_queue: bool,
     pub review_show_agent: bool,
@@ -226,6 +222,8 @@ pub(super) struct Preferences {
     pub interface_theme: crate::theme::Theme,
     pub usage_journal: bool,
     pub desktop_alerts: bool,
+    pub data_saver: bool,
+    pub reduce_motion: bool,
 }
 
 impl Default for Preferences {
@@ -240,32 +238,27 @@ impl Default for Preferences {
             sidebar_width: super::pane_sizes::SIDEBAR_DEFAULT,
             inspector_width: super::pane_sizes::INSPECTOR_DEFAULT,
             terminal_font_size: crate::terminal::DEFAULT_FONT_SIZE,
+            sheet_key_order: Vec::new(),
             by_space: false,
             fold_settled: false,
             sidebar_archive_open: false,
             spaces_collapsed: false,
+            agents_collapsed: false,
             folded_spaces: BTreeSet::new(),
             task_order: Vec::new(),
             pinned_tasks: Vec::new(),
-            last_target: None,
-            pinned_terminal: None,
+            terminal_drafts: BTreeMap::new(),
             repo_sessions: BTreeMap::new(),
             pinned_repositories: Vec::new(),
             recent_repositories: Vec::new(),
-            last_epic: None,
-            epic_stories: BTreeMap::new(),
+            navigation: Navigation::default(),
+            connections: BTreeMap::new(),
             epic_hide_done: false,
             epic_hide_story: false,
             epic_hide_index: false,
             epic_index_width: None,
-            last_review: None,
-            review_positions: crate::review_ui::ReviewPositions::default(),
-            last_git_patch: None,
-            git_patches: Vec::new(),
             patch_display: crate::review_ui::PatchDisplay::default(),
             review_sort: crate::review_ui::Sort::default(),
-            viewed_review_files: crate::review_ui::progress::Viewed::default(),
-            review_drafts: crate::review_ui::drafts::Notes::default(),
             review_queue_width: crate::review_ui::DEFAULT_QUEUE_WIDTH,
             review_show_queue: true,
             review_show_agent: true,
@@ -284,8 +277,43 @@ impl Default for Preferences {
             interface_theme: crate::theme::Theme::default(),
             usage_journal: false,
             desktop_alerts: false,
+            data_saver: false,
+            reduce_motion: false,
         }
     }
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
+pub(super) struct Navigation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_target: Option<Target>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pinned_terminal: Option<Target>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<WorkspaceResume>,
+    pub last_epic: Option<String>,
+    pub epic_stories: BTreeMap<String, String>,
+    pub last_review: Option<crate::review_ui::Bookmark>,
+    #[serde(skip_serializing_if = "crate::review_ui::ReviewPositions::is_empty")]
+    pub review_positions: crate::review_ui::ReviewPositions,
+    #[serde(flatten)]
+    pub review_records: ReviewRecords,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
+pub(super) struct ReviewRecords {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_git_patch: Option<GitBookmark>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub git_patches: Vec<GitBookmark>,
+    #[serde(skip_serializing_if = "crate::review_ui::progress::Viewed::is_empty")]
+    pub viewed_review_files: crate::review_ui::progress::Viewed,
+    #[serde(skip_serializing_if = "crate::review_ui::drafts::Notes::is_empty")]
+    pub review_drafts: crate::review_ui::drafts::Notes,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub review_editor_buffers: Vec<crate::review_ui::drafts::EditorBuffer>,
 }
 
 pub(super) fn path(profile: Option<&str>) -> Option<PathBuf> {
@@ -297,7 +325,123 @@ pub(super) fn path(profile: Option<&str>) -> Option<PathBuf> {
     Some(config.join("command.json"))
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct TerminalDraft {
+    pub target: Target,
+    pub review: bool,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub send_unconfirmed: bool,
+}
+
+impl TerminalDraft {
+    fn matches(&self, other: &Self) -> bool {
+        self.target == other.target && self.review == other.review
+    }
+}
+
 impl Preferences {
+    pub(super) fn navigation(&self, scope: Option<&str>) -> &Navigation {
+        static EMPTY: std::sync::LazyLock<Navigation> =
+            std::sync::LazyLock::new(Navigation::default);
+        match scope {
+            Some(scope) => self.connections.get(scope).unwrap_or(&EMPTY),
+            None => &self.navigation,
+        }
+    }
+
+    pub(super) fn navigation_mut(&mut self, scope: Option<&str>) -> &mut Navigation {
+        match scope {
+            Some(scope) => self.connections.entry(scope.to_owned()).or_default(),
+            None => &mut self.navigation,
+        }
+    }
+
+    pub(super) fn migrate_navigation(&mut self, scope: &str) {
+        if self.connections.is_empty() {
+            let navigation = std::mem::take(&mut self.navigation);
+            self.connections.insert(scope.to_owned(), navigation);
+            return;
+        }
+        // The last terminal belonged to the saved connection. Old pins survived
+        // switches, so only a single known endpoint can claim a legacy pin.
+        let target = self.navigation.last_target.take();
+        let pin = self.navigation.pinned_terminal.take()
+            .filter(|_| self.connections.len() == 1 && self.connections.contains_key(scope));
+        // Legacy Review records lacked an endpoint. Only move them when
+        // there is one known owner and it has no scoped Review records yet.
+        let review = self.legacy_review_has_owner(scope)
+            .then(|| std::mem::take(&mut self.navigation.review_records));
+        if target.is_none() && pin.is_none() && review.is_none() {
+            return;
+        }
+        let navigation = self.connections.entry(scope.to_owned()).or_default();
+        if navigation.last_target.is_none() {
+            navigation.last_target = target;
+        }
+        if navigation.pinned_terminal.is_none() {
+            navigation.pinned_terminal = pin;
+        }
+        if let Some(review) = review {
+            navigation.review_records = review;
+        }
+    }
+
+    fn legacy_review_has_owner(&self, scope: &str) -> bool {
+        !self.navigation.review_records.is_empty()
+            && self.connections.len() == 1
+            && self.connections.get(scope).is_some_and(|nav| nav.review_records.is_empty())
+    }
+
+    pub(super) fn needs_navigation_migration(&self, scope: &str) -> bool {
+        self.connections.is_empty()
+            || self.navigation.last_target.is_some()
+            || self.navigation.pinned_terminal.is_some()
+            || self.legacy_review_has_owner(scope)
+    }
+
+    pub(super) fn set_terminal_draft(&mut self, scope: &str, draft: &TerminalDraft) {
+        if !draft.text.is_empty() {
+            let entries = self.terminal_drafts.entry(scope.to_owned()).or_default();
+            if let Some(entry) = entries.iter_mut().find(|entry| entry.matches(draft)) {
+                entry.clone_from(draft);
+            } else {
+                entries.push(draft.clone());
+            }
+        } else if let Some(entries) = self.terminal_drafts.get_mut(scope) {
+            entries.retain(|entry| !entry.matches(draft));
+            if entries.is_empty() {
+                self.terminal_drafts.remove(scope);
+            }
+        }
+    }
+
+    pub(super) fn mark_terminal_send_unconfirmed(&mut self, scope: &str, draft: &TerminalDraft) {
+        if let Some(saved) = self.terminal_drafts.get_mut(scope).and_then(|entries| {
+            entries
+                .iter_mut()
+                .find(|entry| entry.matches(draft) && entry.text == draft.text)
+        }) {
+            saved.send_unconfirmed = true;
+        }
+    }
+
+    pub(super) fn record_repository(&mut self, path: &str) {
+        self.recent_repositories.retain(|saved| saved != path);
+        self.recent_repositories.insert(0, path.to_owned());
+        self.recent_repositories.truncate(12);
+    }
+}
+
+impl ReviewRecords {
+    fn is_empty(&self) -> bool {
+        self.last_git_patch.is_none()
+            && self.git_patches.is_empty()
+            && self.viewed_review_files.is_empty()
+            && self.review_drafts.is_empty()
+            && self.review_editor_buffers.is_empty()
+    }
+
     pub(super) fn git_patch(
         &self,
         target: &Target,
@@ -320,12 +464,9 @@ impl Preferences {
         self.git_patches.truncate(GIT_PATCH_LIMIT);
     }
 
-    pub(super) fn record_repository(&mut self, path: &str) {
-        self.recent_repositories.retain(|saved| saved != path);
-        self.recent_repositories.insert(0, path.to_owned());
-        self.recent_repositories.truncate(12);
-    }
+}
 
+impl Preferences {
     pub fn read(path: &Path) -> io::Result<Self> {
         Ok(serde_json::from_slice(&fs::read(path)?)?)
     }
@@ -404,6 +545,81 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn report_workspaces_read_old_bookmarks_and_persist_exact_reading_positions() {
+        let legacy = json!({
+            "kind": "command_report",
+            "target": target("block:report"),
+            "link": "collie://report/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/notes.html",
+            "section": "summary"
+        });
+        let old: WorkspaceResume = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(serde_json::to_value(old).unwrap(), legacy);
+
+        let mut current = legacy;
+        current["reading"] = json!({"revision": "fixture-revision", "offset": 984, "width": 420});
+        let saved: WorkspaceResume = serde_json::from_value(current.clone()).unwrap();
+        assert_eq!(serde_json::to_value(saved).unwrap(), current);
+    }
+
+    #[test]
+    fn legacy_pins_only_migrate_to_the_one_known_connection() {
+        let target = Target {
+            session: "session".into(),
+            block: "block".into(),
+        };
+        for (connections, expected) in [
+            (json!({"current": {}}), Some(&target)),
+            (json!({"current": {}, "previous": {}}), None),
+            (json!({"previous": {}}), None),
+        ] {
+            let mut settings: Preferences = serde_json::from_value(json!({
+                "connections": connections,
+                "pinned_terminal": target,
+            }))
+            .unwrap();
+            settings.migrate_navigation("current");
+            assert_eq!(settings.navigation(Some("current")).pinned_terminal.as_ref(), expected);
+            assert!(settings.navigation(None).pinned_terminal.is_none());
+        }
+    }
+
+    #[test]
+    fn review_records_survive_endpoint_switches_and_keep_ambiguous_legacy_data() {
+        let anchor = json!({"pr": "owner/repo#1", "signature": "fixture",
+            "path": "src/main.rs", "left": false, "line": 12});
+        let draft = |body| json!({"anchor": anchor, "body": body});
+        let target = target("block:shell");
+        for (connections, migrate) in [(json!({"one": {}}), true),
+                                       (json!({"one": {}, "two": {}}), false)] {
+            let mut prefs: Preferences = serde_json::from_value(json!({
+                "connections": connections, "review_drafts": [draft("Legacy")],
+                "last_git_patch": patch(&target.block, "/checkout", None, "legacy.rs"),
+            })).unwrap();
+            assert_eq!(prefs.needs_navigation_migration("one"), migrate);
+            prefs.migrate_navigation("one");
+            assert_eq!(prefs.navigation(Some("one")).review_records.review_drafts.is_empty(), !migrate);
+            assert_eq!(prefs.navigation(None).review_records.review_drafts.is_empty(), migrate);
+            assert!(prefs.navigation(Some("two")).review_records.is_empty());
+            for scope in ["one", "two"] {
+                let records = &mut prefs.navigation_mut(Some(scope)).review_records;
+                records.review_drafts.set(&serde_json::from_value(anchor.clone()).unwrap(),
+                    Some(serde_json::from_value(draft(scope)).unwrap()));
+                records.remember_git_patch(patch(&target.block, "/checkout", None, scope));
+                records.viewed_review_files.set("owner/repo#1", scope, true);
+            }
+            let prefs: Preferences = serde_json::from_value(serde_json::to_value(prefs).unwrap()).unwrap();
+            for scope in ["one", "two"] {
+                let records = &prefs.navigation(Some(scope)).review_records;
+                assert_eq!(serde_json::to_value(&records.review_drafts).unwrap()[0]["body"], scope);
+                assert_eq!(records.git_patch(&target, "/checkout", None).unwrap().caption(),
+                    format!("Unstaged · {scope}"));
+                assert!(records.viewed_review_files.files("owner/repo#1").unwrap()
+                    .iter().map(String::as_str).eq([scope]));
+            }
+        }
+    }
+
+    #[test]
     fn old_and_unknown_theme_preferences_keep_the_rest_of_the_profile() {
         for value in [
             json!({}),
@@ -443,7 +659,7 @@ mod tests {
             serde_json::from_value(json!({"anchor": anchor, "body": "Check the new branch."}))
                 .unwrap();
         assert!(writer.enqueue(
-            move |prefs| prefs.review_drafts.set(&anchor, Some(note.clone())),
+            move |prefs| prefs.navigation.review_records.review_drafts.set(&anchor, Some(note.clone())),
             EditKind::SaveDraft,
         ));
         wake.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -465,7 +681,7 @@ mod tests {
         assert_eq!(saved.terminal_font_size, 19);
         assert!(!saved.inspector);
         assert_eq!(
-            serde_json::to_value(saved.review_drafts).unwrap()[0]["body"],
+            serde_json::to_value(saved).unwrap()["review_drafts"][0]["body"],
             "Check the new branch."
         );
     }
@@ -493,9 +709,9 @@ mod tests {
     fn a_git_bookmark_follows_its_owner_and_keeps_earlier_checkouts() {
         let old = target("block:old");
         let moved = target("block:moved");
-        let mut prefs = Preferences {
+        let mut prefs = ReviewRecords {
             last_git_patch: Some(patch("block:shell", "/plain", None, "shell.rs")),
-            ..Preferences::default()
+            ..ReviewRecords::default()
         };
         assert_eq!(
             prefs

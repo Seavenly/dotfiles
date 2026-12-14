@@ -1,7 +1,7 @@
 # Collie
 
 A native workspace for managing Rex terminals, responding to agents, and
-reading task reports. The interface and terminal grid execute on the Mac. Rex keeps the
+reading task reports. The interface and terminal grid run on the client. Rex keeps the
 sessions and processes on the server. Collie draws its interface with the
 [Rune](https://github.com/anomalyco/rune) UI framework.
 
@@ -13,6 +13,58 @@ their Collie paths and leaves links at the old ones. Rerunning
 `scripts/install-hq-mac.sh` replaces the `local.rune-rex.hq` agent and points
 `~/.local/bin/rune-hq` at `collie-hq`. Reports with `rune-review` links still
 open, and `--from-app` repackages a Rune Rex bundle with its settings.
+
+## Run on Android
+
+Build the same Collie client for Android and connect over SSH through NetBird.
+Follow [Android setup and build instructions](android/README.md).
+For a new app version, [publish the Android update](android/README.md#publish-an-android-update)
+with `./scripts/build-android.sh --publish` on the VM. A local build alone
+leaves **Check for updates** unchanged.
+
+## Connect several Rex servers
+
+Open **Settings** in the Command sidebar and choose **Servers**, then **Add server**.
+The connection indicator also opens **Servers** directly.
+On a phone the indicator is in **Details**. Give each server a short name.
+Once you save a second server the indicator shows how many are online.
+Choose a server to inspect connection details, disconnect, rename or remove it.
+Opening its controls keeps the current task in place. Choose **Open workspace**
+to switch to a connected server.
+The original connection stays available and can be disconnected.
+
+- On desktop, enter an SSH destination or OpenSSH alias and the absolute Rex
+  socket path on that machine. Check that SSH works without a password prompt
+  and that the host key is already trusted. Leave the SSH host empty to use a
+  local Unix socket.
+- For agent features, add the matching HQ service. For SSH use its remote
+  loopback port. For local connections use an origin such as
+  `http://127.0.0.1:8765`. Specify the absolute path to the token file on
+  the client. Both HQ fields can stay blank for terminal access.
+- Android uses the phone's SSH key and the host's fingerprint. Follow
+  [Android setup](android/README.md#connect-another-server).
+
+Collie keeps one list of agents, spaces, pinned tasks, alerts and archived
+conversations. Look for the server name beside a task or type the name in
+Finder. Selecting a task switches the live terminal. Other servers continue
+to supply catalog and alert updates. **New** defaults to the current server.
+Choosing a different server clears the inherited directory and destination
+space. A split stays with its original terminal. Running processes stay
+on the server that created them.
+
+Use **Make primary** in the server's settings to choose the
+primary HQ. Today, Review and Epic use that source. Disconnecting it leaves
+those feeds unavailable until you reconnect or choose another primary.
+Usage is shown separately per server so a shared subscription is counted once.
+
+The original socket, SSH bundle or Android profile and existing task keys stay
+in place. Collie remembers enabled connections and the selected terminal on
+this device. A network outage triggers retries. **Disconnect** stops retries
+until you explicitly reconnect and leaves the remote processes running.
+Desktop stores the extra server settings in `servers.json` under the Collie
+configuration folder for the current profile. It records token file paths only.
+To change a server's endpoint or host key, remove it and add it again. The new
+connection gets its own identity and cannot inherit the old host's drafts.
 
 ## Run on your MacBook
 
@@ -303,7 +355,12 @@ the connection indicator. Repeated failures show **HQ recovering**.
    match and Return to open it or resume the same archived conversation.
    Matches show their provider, workspace or archived checkout, and any wait
    note. Archived matches also show when the conversation was closed.
-   Finder also accepts short subsequences of task, space, or folder names.
+   With the search empty and **All** selected, the most recent other live
+   terminal comes first, marked **Previous**. Open Finder and press Return
+   to switch back. Typing a query or choosing a filter restores the usual
+   ranking. Finder also accepts short subsequences of task, space, or folder names.
+   Choose **Commands** to search actions and **Tasks** to return to Finder.
+   Both searches keep their own text until you leave search.
    On Mac, **Command-K** opens Finder, **Command-1** through **Command-9** select
    tabs in the current space, and **Command-I** toggles the inspector. On
    Linux use **Control-Shift** in place of **Command**.
@@ -324,14 +381,19 @@ the connection indicator. Repeated failures show **HQ recovering**.
    Type an action or key combination to filter the list, and press **Escape**
    to return to the pane you were using.
    Open **Settings** in Shortcuts to toggle **Panel hints** for this profile.
+   Choose **Shortcuts** to return to your filtered list.
    Use **Size** there or **Command-Option-Minus**, **Command-Option-Equals**,
    and **Command-Option-0** to adjust or reset the interface size for this profile.
    Open **Theme** in Shortcuts Settings or search **Interface theme** in the
    command palette. Choose **Rosé Pine Moon** (the default), **Graphite**,
-   **Warm Charcoal**, **Paper**, **Rex Dark**, **Moshi Dark**, or **Kanagawa Wave**
-   for this profile.
-   Collie applies the theme immediately. Terminal programs and authored reports
-   retain their own colors.
+   **Warm Charcoal**, **Paper**, **Rex Dark**, **Moshi Dark**, **Kanagawa Wave**,
+   **Midnight** (navy and cyan), **Ember** (plum and coral), or **Porcelain**
+   (cool white and teal). The choice is saved per profile.
+   Collie immediately repaints open terminals, including scrollback, using the
+   theme's background, text, cursor, selection and standard ANSI colors. The
+   theme also covers space icons, status indicators, code syntax and diffs.
+   Collie adjusts low-contrast text on themed surfaces. Programs that set
+   their own terminal defaults keep them. Authored reports keep their own colors.
    Turn on **Journal** under **Settings** to keep a local record of workspace focus,
    agent waiting times, Ctrl-A shortcuts and consumed unbound keys. It records
    outcomes for Finder, Shortcuts, launch forms, Repos and Park task, and each
@@ -589,9 +651,11 @@ the connection indicator. Repeated failures show **HQ recovering**.
    Collie uses the cursor shape and blink mode set by the terminal program. Only
    the focused terminal in the active window blinks.
    Choose **Find output** from terminal **Actions** or press **Command-F** on
-   Mac to search the active terminal's scrollback. Reopening Find in the same terminal restores its last query for
-   this app session. **Return** steps to the next older match, **Shift-Return** steps to
-   the next newer match, and **Escape** returns focus to the terminal.
+   Mac to search the active terminal's scrollback. Reopening Find in the
+   same terminal restores its last query for this app session. Use **↑** or
+   **Return** for older matches and **↓** or **Shift-Return** for newer ones.
+   **Escape** returns focus to the terminal. On touch screens the search
+   field takes the composer’s place. **Done** brings back your unsent draft.
    Click the connection status in the toolbar to see the Rex host, HQ status,
    and the IDs of the selected session and terminal.
    Drag to select output or double-click a word. Copy with **Command-C** on
@@ -793,6 +857,18 @@ For an end-to-end example to give Claude Code or Codex, see the
 
 For a report with relative assets, use `collie-hq report-dir` and put the assets
 beside `index.html`. `publish-report` replaces the page while keeping its URL.
+
+Published reports support interactive widgets on Android and on macOS with
+an updated HQ host. Put the widget's HTML and inline JavaScript in a sibling
+file ending in `.interactive.html` and embed it in the report.
+
+```html
+<iframe sandbox="allow-scripts" src="meter.interactive.html" title="Usage meter"></iframe>
+```
+
+The frame has its own document and can update its own UI. Use the outer
+report for Collie Review links, selections, and comments.
+
 On the Mac, click the **Open task report in Collie** link printed by
 `publish-report`, or choose **Open task report** in the task's terminal.
 If a terminal app captures clicks, hold **Command** while clicking.
@@ -816,7 +892,8 @@ the page. A task you returned to its terminal opens on the terminal.
 Use **Copy report link** in the command palette to copy a portable address for
 the page you are reading. Nested HTML pages use
 `collie://report/<report-id>/<encoded-relative-path>`.
-Open the address from the linked conversation to return to that page.
+Open the address from the linked conversation or from another app on
+macOS or Android to return to that page.
 Close **Alerts** or **Rex connection** to resume the same report page.
 The native WKWebView displays HTML, CSS, and images within the report's origin
 and path with JavaScript disabled. Use **Open local HTML** in the command
@@ -1173,6 +1250,9 @@ COLLIE_DEMO=1 ./target/debug/collie --proof artifacts
 # Real UI-to-Rex integration, using a local or SSH-forwarded socket.
 COLLIE_SOCKET=/absolute/path/server.sock ./target/debug/collie --proof artifacts
 
+# Permission completion in sh, bash and zsh, including terminals without a session ID.
+python3 scripts/test-permission-guard.py
+
 # Disposable Rex server with both provider launch contracts and the Collie UI.
 python3 scripts/test-hq-sessions.py ./target/debug/collie
 
@@ -1211,6 +1291,9 @@ COLLIE_TEST_INBOX_COMMITS=1 python3 scripts/test-today.py ./target/debug/collie
 
 # Notes editor scopes, inbox line anchors, and live Rex splits.
 COLLIE_TEST_TODAY_EDITOR=1 python3 scripts/test-today.py ./target/debug/collie
+
+# Two disposable Rex servers, overlapping HQ IDs, routing and cold restarts.
+python3 scripts/test-multi-server.py target/debug/collie /tmp/collie-multi
 
 # A process exit in the selected terminal, followed by input in a surviving terminal.
 python3 scripts/test-terminal-exit.py ./target/debug/collie
@@ -1256,6 +1339,67 @@ References: [Rune](https://github.com/anomalyco/rune),
 [Rex API](https://www.superlogical.com/rex/docs/reference/api),
 [program status protocol](https://www.superlogical.com/rex/docs/build/program-status),
 and [rex-attach](https://github.com/nivox/rex-attach) as a protocol reference.
+
+## Transfer benchmarks
+
+Run from `tools/collie` on Linux with Rex on PATH and the desktop build
+prerequisites installed. These commands use disposable servers and synthetic
+data. The catalog benchmark also runs a typing and reconnect check.
+
+```sh
+cargo build --locked --no-default-features --bin rex-latency
+python3 scripts/test-rex-catalog.py "${CARGO_TARGET_DIR:-target}/debug/rex-latency" --typing --limit 1500
+cargo test --locked --features android-client --lib repeated_feed -- --nocapture
+cargo test --locked --features android-client --lib backend::catalog::live -- --ignored
+```
+
+The catalog probe counts both directions of a warmed Rex connection before
+SSH. It compares 48 sessions and 56 blocks, checking that the reduced service
+read preserves display names and status records. It reports separate costs
+for full reads, background alert reads and unchanged checks of each. The
+live catalog test starts a private Rex server to check that changes to
+agent status, terminal ownership and the session list invalidate the saved
+result. The SSH fixture counts
+encrypted downstream bytes over TCP for ten nearly identical snapshots.
+It verifies the round trip with and without delayed compression. These two
+metrics describe different layers and should not be added together. Neither
+measures radio traffic or real-world usage. See [Android data behavior](android/README.md#mobile-data).
+
+## Repeatable client measurements
+
+Use the same build profile, host, viewport set and background load for comparisons.
+Run from `tools/collie` with a desktop binary. The device sampler requires
+`adb` and an already running Collie app. Replace SERIAL with the test device ID.
+
+```sh
+python3 scripts/measure-client.py --layouts "${CARGO_TARGET_DIR:-target}/debug/collie" --rounds 500 --runs 3 --output layouts.json
+cargo test --locked --lib large_patch_round_trip -- --ignored --nocapture
+python3 scripts/measure-client.py --feeds --output feeds.json
+python3 scripts/measure-client.py --android --serial SERIAL --seconds 600 --output device.json
+```
+
+Each fresh process measures its first shared layout, then switches among four
+workspaces at three sizes. Compare median and p95 CPU layout times, frames
+over one 60 Hz frame budget and sampled Linux resident memory after warmup. Display, GPU,
+network and application launch time are outside this measurement. The patch
+test processes 64,000 lines and checks its result on each pass.
+
+The feed fixture compares unconditional and conditional reads of stable HQ
+responses on loopback. It counts HTTP request and response bytes, including
+headers, and reports JSON payload sizes separately. The check counts match
+one minute at normal foreground intervals for each feed measured separately.
+These savings depend on an updated HQ host and exclude SSH overhead. Older
+hosts continue to serve full responses. Data saver can reduce the number of
+checks with either host.
+
+Repeat Android sampling with the same brightness, radio, terminal output,
+notification settings and duration for standard and Data saver modes.
+Record idle foreground, background and active typing separately. Android
+View counters can omit native surface frames. Compare process IDs to catch
+restarts. Battery charge is whole-device usage and can be unavailable on
+short runs, plugged-in devices or emulators. Record app traffic deltas in
+Settings and check cellular totals separately in Android Settings.
+Use [the mobile checklist](android/PARITY.md) for hands-on coverage.
 
 ## Typing latency regression check
 

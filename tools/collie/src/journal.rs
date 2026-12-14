@@ -47,7 +47,7 @@ pub(crate) enum Panel {
     Patch,
     Graph,
     Story,
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     Report,
     Dialog,
     Toolbar,
@@ -423,7 +423,7 @@ pub(crate) fn current_panel(s: &State, key: &str) -> Panel {
     {
         return Panel::Dialog;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(collie_webview)]
     if s.html.open() {
         return Panel::Report;
     }
@@ -694,11 +694,9 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 
 pub(crate) fn setting(s: &State) -> rune::El {
     let enabled = s.command.usage_journal();
-    crate::ui::chrome_button("usage-journal", "Journal", enabled, move |s, _| {
+    crate::ui::controls::setting_switch("usage-journal", "Journal", enabled, move |s, _| {
         CommandView::save_usage_journal(s, !enabled);
     })
-    .press_on_return()
-    .checked(enabled)
     .help("Record workspace focus, agent waits, and shortcut usage in this profile's local journal")
 }
 

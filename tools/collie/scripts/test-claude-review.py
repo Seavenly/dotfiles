@@ -43,7 +43,7 @@ class Messages(BaseHTTPRequestHandler):
             content = json.dumps(messages)
             Messages.received_prompt |= PROMPT in content
             returned = {
-                item.get("tool_use_id")
+                item.get("tool_use_id"): item.get("content")
                 for message in messages if isinstance(message.get("content"), list)
                 for item in message["content"] if item.get("type") == "tool_result"
             }
@@ -52,7 +52,10 @@ class Messages(BaseHTTPRequestHandler):
             awaiting_answer = INTERACTIVE in content and not answered
             awaiting_permission = PERMISSION in content and not approved
             Messages.received_answer |= INTERACTIVE in content and answered
-            Messages.received_permission_result |= PERMISSION in content and approved
+            Messages.received_permission_result |= (
+                PERMISSION in content and approved
+                and "COLLIE_PERMISSION_FIXTURE_OK" in json.dumps(returned["toolu_collie_permission"])
+            )
             message = {
                 "id": "msg_collie_fixture", "type": "message", "role": "assistant",
                 "model": payload["model"], "content": [], "stop_reason": None,
@@ -175,6 +178,7 @@ def until(check, timeout=20):
 
 
 def accept_onboarding(screen, keys, accepted):
+    now = time.monotonic()
     prompts = (
         ("theme", ("choose the text style",), ("enter",)),
         ("key", ("do you want to use this api key?",), ("enter",)),
@@ -182,18 +186,30 @@ def accept_onboarding(screen, keys, accepted):
         ("trust", ("trust this folder", "trust the files"), ("enter",)),
     )
     for stage, phrases, answer in prompts:
-        if stage in accepted or not any(phrase in screen for phrase in phrases):
+        if not any(phrase in screen for phrase in phrases):
+            accepted.pop(stage, None)
+            continue
+        if now - accepted.get(stage, 0) < 1:
             continue
         if stage == "key":
             if "collie-synthetic-key" not in screen:
                 raise RuntimeError("The custom API key was not the fixture credential.")
-            if "❯ 1. yes" not in screen:
-                if "❯ 2. no" in screen and "key-up" not in accepted:
+            if not any(selected in screen for selected in ("❯ 1. yes", "❯ yes")):
+                if now - accepted.get("key-up", 0) >= 1 and any(
+                    selected in screen for selected in ("❯ 2. no", "❯ no")
+                ):
                     keys("up")
-                    accepted.add("key-up")
+                    accepted["key-up"] = now
+                return None
+        if stage == "trust":
+            if "❯ no, exit" in screen:
+                if "yes, i trust this folder" not in screen:
+                    return None
+                answer = ("down",)
+            elif not any(selected in screen for selected in ("❯ 1. yes", "❯ yes")):
                 return None
         keys(*answer)
-        accepted.add(stage)
+        accepted[stage] = now
         break
 
 
@@ -249,7 +265,7 @@ def interactive(root, work, env, command):
                 accept_onboarding(screen, keys, accepted)
                 return None
 
-            accepted = set()
+            accepted = {}
             try:
                 assert until(lambda: wait_prompt(lambda screen: QUESTION.lower() in screen
                                                 and "1. keep" in screen)) == (QUESTION, None)
@@ -276,8 +292,17 @@ def interactive(root, work, env, command):
                     assert len(event) == 1 and event[0][0] == "approval"
                     assert "COLLIE_PERMISSION_FIXTURE_OK" not in repr(event)
                 keys("enter")
-                until(lambda: question() and question()[1] is not None and Messages.received_permission_result)
-                assert "COLLIE_PERMISSION_FIXTURE_OK" in terminal()
+
+                def approval_completed():
+                    entry = question()
+                    return (
+                        entry is not None
+                        and entry[1] is not None
+                        and Messages.received_permission_result
+                        and REPLY in terminal()
+                    )
+
+                until(approval_completed)
                 print("PASS installed Claude surfaced an exact Bash approval and cleared it after the user approved")
             except RuntimeError:
                 print("Disposable Claude terminal tail:", terminal()[-1400:])

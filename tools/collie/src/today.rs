@@ -289,7 +289,11 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub(crate) fn start(client: Client, wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
+    pub(crate) fn start(
+        client: Client,
+        wake: impl Fn() + Send + Sync + 'static,
+        interval: Duration,
+    ) -> Result<Self> {
         let (sender, actions) = mpsc::sync_channel(8);
         let (deliver, updates) = mpsc::channel();
         let (deliver_source, sources) = mpsc::channel();
@@ -319,25 +323,30 @@ impl Worker {
         std::thread::Builder::new()
             .name("today-connection".into())
             .spawn(move || {
+                let mut validator = crate::hq::SnapshotValidator::default();
                 let mut watching = false;
                 let mut day = None;
                 let mut request = 0;
                 let mut previous = None;
                 loop {
                     let action = if watching {
-                        actions.recv_timeout(Duration::from_secs(15))
+                        let delay = crate::polling::current().workspace(interval);
+                        crate::hq::passive_read(&actions, delay, None)
                     } else {
                         actions
                             .recv()
                             .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
                     };
+                    if action.is_ok() {
+                        validator.reset();
+                    }
                     let mut decision = None;
                     let result = match action {
                         Ok(Action::Read(id, date)) => {
                             request = id;
                             day = date;
                             watching = true;
-                            client.today(day.as_deref(), None)
+                            client.today(day.as_deref(), None, &mut validator)
                         }
                         Ok(Action::Change(id, change)) => {
                             request = id;
@@ -346,7 +355,7 @@ impl Worker {
                                 action: change.action,
                                 item: change.item.clone(),
                             });
-                            client.today(day.as_deref(), Some(change))
+                            client.today(day.as_deref(), Some(change), &mut validator)
                         }
                         Ok(Action::Source(request, item, scope, kind)) => {
                             let result = client
@@ -393,10 +402,18 @@ impl Worker {
                             continue;
                         }
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                        Err(mpsc::RecvTimeoutError::Timeout) => client.today(day.as_deref(), None),
-                    }
-                    .map_err(|error| error.to_string());
-                    if previous.as_ref() != Some(&(request, result.clone())) {
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            client.today(day.as_deref(), None, &mut validator)
+                        }
+                    };
+                    let Some(result) = result.transpose() else {
+                        continue;
+                    };
+                    let result = result.map_err(|error| error.to_string());
+                    if previous
+                        .as_ref()
+                        .is_none_or(|(id, value)| *id != request || *value != result)
+                    {
                         previous = Some((request, result.clone()));
                         if deliver
                             .send(Update {
@@ -479,7 +496,10 @@ impl Worker {
 }
 
 impl Client {
-    fn open_notes_editor(&self, choice: EditorRequest) -> Result<Target> {
+    fn open_notes_editor(&self, mut choice: EditorRequest) -> Result<Target> {
+        if let Some(target) = &mut choice.anchor {
+            *target = self.local_target(target)?;
+        }
         let response = self
             .agent
             .post(format!("{}/v1/today/editor", self.origin))
@@ -490,10 +510,15 @@ impl Client {
             .header("Authorization", &self.authorization)
             .send_json(choice)
             .context("Could not open the notes editor on the Rex host")?;
-        decode(response, 64 * 1024)
+        decode(response, 64 * 1024).map(|target| self.qualify_target(target))
     }
 
-    fn today(&self, day: Option<&str>, change: Option<Choice>) -> Result<Snapshot> {
+    fn today(
+        &self,
+        day: Option<&str>,
+        change: Option<Choice>,
+        validator: &mut crate::hq::SnapshotValidator,
+    ) -> Result<Option<Snapshot>> {
         if let Some(day) = day {
             ensure!(
                 day.len() == 10
@@ -503,27 +528,30 @@ impl Client {
                 "Invalid brief date"
             );
         }
-        let url = format!("{}/v1/today", self.origin);
-        let response = if let Some(change) = change {
-            self.agent
-                .post(url)
+        let decode_snapshot = |response| {
+            let mut snapshot: Snapshot = decode(response, 4 * 1024 * 1024)?;
+            if let Some(run) = &mut snapshot.brief_run {
+                run.target = run.target.take().map(|t| self.qualify_target(t));
+            }
+            Ok(snapshot)
+        };
+        if let Some(change) = change {
+            let response = self
+                .agent
+                .post(format!("{}/v1/today", self.origin))
                 .config()
                 .http_status_as_error(false)
                 .build()
                 .header("Authorization", &self.authorization)
                 .send_json(change)
-        } else {
-            let url = day.map_or(url.clone(), |date| format!("{url}?date={date}"));
-            self.agent
-                .get(url)
-                .config()
-                .http_status_as_error(false)
-                .build()
-                .header("Authorization", &self.authorization)
-                .call()
+                .context("Could not reach the HQ service")?;
+            return decode_snapshot(response).map(Some);
         }
-        .context("Could not reach the HQ service")?;
-        decode(response, 4 * 1024 * 1024)
+        let path = day.map_or_else(
+            || "/v1/today".to_owned(),
+            |date| format!("/v1/today?date={date}"),
+        );
+        validator.read(self.workspace_request(&path), decode_snapshot)
     }
 
     fn generate_brief(&self, scope: &str) -> Result<Option<Target>> {
@@ -541,7 +569,9 @@ impl Client {
             .header("Authorization", &self.authorization)
             .send_json(serde_json::json!({ "scope": scope }))
             .context("Could not reach the HQ brief producer")?;
-        Ok(decode::<Launched>(response, 64 * 1024)?.target)
+        Ok(decode::<Launched>(response, 64 * 1024)?
+            .target
+            .map(|target| self.qualify_target(target)))
     }
 
     fn today_source(&self, item: &str, scope: &str, kind: SourceKind) -> Result<SourceNote> {

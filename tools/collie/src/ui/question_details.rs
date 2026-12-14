@@ -103,7 +103,11 @@ pub(crate) fn view(details: &QuestionDetails, id: &str, expanded: bool) -> El {
             && group
                 .options
                 .iter()
-                .all(|option| option.text.chars().count() <= INLINE_OPTION);
+                .all(|option| {
+                    let suffix = if option.recommended { " recommended" } else { "" };
+                    option.label.chars().count() + 1 + option.text.chars().count() + suffix.len()
+                        <= INLINE_OPTION
+                });
         let mut options = if inline {
             row().w_full().min_w(0.0).flex_wrap().gap(10.0)
         } else {
@@ -140,7 +144,11 @@ pub(crate) fn view(details: &QuestionDetails, id: &str, expanded: bool) -> El {
                             .color(color(theme::MUTED)),
                     )
                     .children(words)
-                    .children(option.recommended.then(|| label("recommended"))),
+                    .children(option.recommended.then(|| {
+                        label("recommended")
+                            .key(format!("question-advice/{id}/{group_index}/{option_index}"))
+                            .color(color(theme::PROSE))
+                    })),
             );
         }
         content = content.child(options);

@@ -1,9 +1,6 @@
 use std::rc::Rc;
 
-use collie::{
-    backend::{Session, Target},
-    worker::Connection,
-};
+use collie::backend::{Session, Target};
 use rune::{Drag, El, Live, Phase, Tx, el};
 
 use super::{WindowTab, actions::queue_move};
@@ -26,8 +23,9 @@ struct Slot {
 
 impl Strip {
     pub(super) fn new(s: &State, tabs: &[WindowTab<'_>]) -> Rc<Self> {
-        let enabled = matches!(s.snapshot.connection, Connection::Online(_));
         Rc::new(Self {
+            enabled: crate::servers::multiple(s)
+                || matches!(s.snapshot.connection, collie::worker::Connection::Online(_)),
             slots: tabs
                 .iter()
                 .map(|tab| {
@@ -40,7 +38,6 @@ impl Strip {
                 })
                 .collect(),
             viewport: Live::new([0.0; 4]),
-            enabled,
         })
     }
 
@@ -90,7 +87,7 @@ impl DraggingTab {
             || self.all_shells != s.command.preferences.shell_tabs_all_spaces
             || self.selected != s.snapshot.selected
             || !showing_shell_workspace(s)
-            || !matches!(s.snapshot.connection, Connection::Online(_))
+            || !super::actions::space_online(s, &self.session)
         {
             return None;
         }
@@ -136,6 +133,7 @@ fn handle(s: &mut State, strip: &Strip, index: usize, event: &Drag, tx: &mut Tx)
     match event.phase {
         Phase::Down => {
             if s.command.tab_move.is_none()
+                && super::actions::space_online(s, &slot.session)
                 && let Some(space) = s
                     .snapshot
                     .sessions

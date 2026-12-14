@@ -628,6 +628,25 @@ else:
             assert not any("command-agents-scroll" in line and "is 0 pt tall" in line
                            for line in completed.stderr.splitlines()), "Command collapsed its Agents viewport"
 
+        workspace_resume = os.environ.get("COLLIE_TEST_GIT_WORKSPACE_RESUME")
+        if workspace_resume:
+            proof = [str(binary), "--proof", str(output / "workspace"), "--profile", "git-workspace"]
+            modes = (
+                ("draft-workspace-save", "draft-workspace-reopen",
+                 "draft-workspace-discarded", "draft-workspace-saved")
+                if workspace_resume == "draft" else ("workspace-save", "workspace-reopen")
+            )
+            for mode in modes:
+                if mode == "workspace-reopen":
+                    source = checkout / "unstaged.txt"
+                    contents = source.read_bytes()
+                    assert contents.count(b"modified\n") == 1
+                    source.write_bytes(contents.replace(b"modified\n", b"Inserted after closing Collie\nmodified\n"))
+                subprocess.run(proof, check=True, timeout=30, env=dict(
+                    desktop, COLLIE_GIT_BOOKMARK_PROOF=json.dumps(dict(mode=mode, source=main, other=second)),
+                ))
+            return
+
         inspect(desktop, 45)
         only_terminal = dict(desktop, COLLIE_TEST_INSPECTOR_REOPEN="terminal-only")
         only_terminal.pop("COLLIE_HQ_URL")
