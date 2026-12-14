@@ -521,7 +521,7 @@ impl Backend {
         Ok(())
     }
 
-    pub(crate) async fn touch_wheel(
+    pub(crate) async fn wheel_notches(
         &mut self,
         target: &Target,
         cell: (u16, u16),

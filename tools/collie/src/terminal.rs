@@ -806,19 +806,12 @@ fn wheel(s: &mut State, event: WheelEvent, tx: &mut Tx, cells: CellSize) -> bool
             let x = (event.x / cells.width).floor().max(0.0) as u16;
             let y = (event.y / cells.height).floor().max(0.0) as u16;
             let cell = (x.min(frame.columns.saturating_sub(1)), y.min(frame.height().saturating_sub(1)));
-            if event.touch {
-                Command::Input(
-                    target,
-                    TerminalInput::TouchWheel { cell, lines },
-                    epoch,
-                    InputRequirement::Selection(s.snapshot.selection_ack),
-                )
+            let requirement = if event.touch {
+                InputRequirement::Selection(s.snapshot.selection_ack)
             } else {
-                let wheel = json!({"type":"wheel","payload":{
-                    "x": cell.0, "y": cell.1, "delta_x": 0, "delta_y": lines.clamp(-24,24)
-                }});
-                Command::Input(target, wheel.into(), epoch, InputRequirement::Frame)
-            }
+                InputRequirement::Frame
+            };
+            Command::Input(target, TerminalInput::WheelNotches { cell, lines }, epoch, requirement)
         }
     };
     let steady = s.notice.is_empty();
@@ -1307,14 +1300,10 @@ fn review_scroll(
         WheelBehavior::Mouse => {
             let x = ((event.x - padding).max(0.0) / cells.width) as u16;
             let y = ((event.y - padding).max(0.0) / cells.height) as u16;
-            ReviewScroll::Program(
-                json!({"type":"wheel","payload":{
-                    "x": x.min(frame.columns.saturating_sub(1)),
-                    "y": y.min(frame.height().saturating_sub(1)),
-                    "delta_x": 0, "delta_y": lines.clamp(-24,24)
-                }})
-                .into(),
-            )
+            ReviewScroll::Program(TerminalInput::WheelNotches {
+                cell: (x.min(frame.columns.saturating_sub(1)), y.min(frame.height().saturating_sub(1))),
+                lines,
+            })
         }
     }
 }

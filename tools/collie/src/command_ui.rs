@@ -1211,8 +1211,6 @@ impl<'a> Catalog<'a> {
                         "Input requested"
                     };
                     (Some(Group::NeedsYou), reason)
-                } else if wait.is_some_and(|wait| wait.ready) {
-                    (Some(Group::Done), READY)
                 } else if agent.is_some_and(|agent| agent.starting) || pending_review.is_some() {
                     (Some(Group::Working), "Starting")
                 } else if background == Some(hq::BackgroundPhase::Working) {
@@ -1227,6 +1225,11 @@ impl<'a> Catalog<'a> {
                                 .any(|status| status.state == "working" && status.kind == "shell")))
                 {
                     (Some(Group::Working), "")
+                } else if wait.is_some_and(|wait| wait.ready) {
+                    // A wait that came due says to return to the task. Once someone has and the
+                    // agent works again, that work is what the row shows (above); the note
+                    // comes back if the turn ends with the wait still set.
+                    (Some(Group::Done), READY)
                 } else if let Some(wait) = wait {
                     let reason = if wait.watch_error.is_some() {
                         "PR check unavailable"

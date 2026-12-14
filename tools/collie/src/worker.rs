@@ -23,7 +23,7 @@ mod routing;
 mod selection;
 mod servers;
 pub use servers::{ServerStatus, Worker};
-mod touch_wheel;
+mod wheel_notches;
 #[cfg(feature = "client")]
 mod upload;
 pub use layout::Change as LayoutChange;
@@ -309,7 +309,9 @@ pub enum TerminalInput {
     Event(Value),
     Submit(String, oneshot::Sender<bool>),
     Clipboard(oneshot::Receiver<serde_json::Value>),
-    TouchWheel {
+    /// Wheel lines for a program that tracks the mouse. Rex reports one notch to the program
+    /// per wheel event, whatever its delta, so each line is sent as its own event.
+    WheelNotches {
         cell: (u16, u16),
         lines: isize,
     },
@@ -612,7 +614,7 @@ async fn connected(
                 }
             } => {
                 let Some(mut command) = command else { return Ok(false) };
-                queued = touch_wheel::coalesce(&mut command, rx);
+                queued = wheel_notches::coalesce(&mut command, rx);
                 let Envelope { epoch, command } = command;
                 let command = match command {
                     Command::QueuedResize(target, pending) => {
@@ -767,7 +769,7 @@ async fn connected(
                     }
                     Command::Input(target, input, epoch, requirement)
                         if state.connection_epoch == epoch && state.selected.as_ref() == Some(&target)
-                            && (!matches!(input, TerminalInput::TouchWheel { .. })
+                            && (!matches!(input, TerminalInput::WheelNotches { .. })
                                 || state.frame.as_ref().is_some_and(|frame| frame.target == target
                                     && frame.wheel == crate::terminal_screen::WheelBehavior::Mouse))
                             && match requirement {
@@ -1210,11 +1212,11 @@ async fn deliver_input(
             };
             backend.event(target, event).await.map(|_| true)
         }
-        TerminalInput::TouchWheel { cell, lines } => {
+        TerminalInput::WheelNotches { cell, lines } => {
             if lines == 0 {
                 return Ok(false);
             }
-            backend.touch_wheel(target, cell, lines).await.map(|_| true)
+            backend.wheel_notches(target, cell, lines).await.map(|_| true)
         }
         TerminalInput::ScrollKeys {
             lines,

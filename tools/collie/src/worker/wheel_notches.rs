@@ -1,4 +1,4 @@
-//! Collate touch wheel samples already waiting behind a Rex control round trip.
+//! Collate wheel lines (touch drags and mouse wheels) already waiting behind a Rex control round trip.
 use super::{Command, Envelope, TerminalInput};
 use tokio::sync::mpsc;
 
@@ -6,20 +6,20 @@ pub(super) fn coalesce(
     first: &mut Envelope,
     rx: &mut mpsc::Receiver<Envelope>,
 ) -> Option<Envelope> {
-    let Command::Input(target, TerminalInput::TouchWheel { cell, lines }, epoch, requirement) =
+    let Command::Input(target, TerminalInput::WheelNotches { cell, lines }, epoch, requirement) =
         &mut first.command
     else {
         return None;
     };
 
-    // A drag can deliver Android's historical samples in one burst. Accumulate only
-    // adjacent samples for this visit. Keys and selection changes remain in order.
+    // A drag can deliver Android's historical samples in one burst, and a fast wheel spin
+    // outpaces the round trip. Accumulate only adjacent samples for this visit. Keys and selection changes remain in order.
     for _ in 1..super::COMMAND_CAPACITY {
         let Ok(next) = rx.try_recv() else { break };
         match &next.command {
             Command::Input(
                 next_target,
-                TerminalInput::TouchWheel {
+                TerminalInput::WheelNotches {
                     cell: next_cell,
                     lines: next_lines,
                 },
@@ -52,7 +52,7 @@ mod tests {
                     session: "s".into(),
                     block: "b".into(),
                 },
-                TerminalInput::TouchWheel {
+                TerminalInput::WheelNotches {
                     cell: (2, y),
                     lines,
                 },
@@ -80,7 +80,7 @@ mod tests {
             first.command,
             Command::Input(
                 _,
-                TerminalInput::TouchWheel {
+                TerminalInput::WheelNotches {
                     cell: (2, 12),
                     lines: -1
                 },
@@ -91,7 +91,7 @@ mod tests {
         assert!(matches!(next.command, Command::Reconnect));
         assert!(matches!(
             rx.try_recv().unwrap().command,
-            Command::Input(_, TerminalInput::TouchWheel { lines: 7, .. }, _, _)
+            Command::Input(_, TerminalInput::WheelNotches { lines: 7, .. }, _, _)
         ));
     }
 }
