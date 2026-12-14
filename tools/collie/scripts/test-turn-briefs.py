@@ -6,6 +6,7 @@ import runpy
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -247,9 +248,105 @@ def verify_codex_source():
     print("PASS opt-in Codex Stop events generate one brief for the exact completed reply, with either writer")
 
 
+def stamp(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def turn(*records, at=1797266000):
+    """A transcript tail whose records are one second apart from `at`."""
+    lines = ["partial line cut off by the tail"]
+    for index, (kind, fields) in enumerate(records):
+        lines.append(record(kind, timestamp=stamp(at + index), **fields))
+    return "\n".join(lines)
+
+
+PROMPT = ("user", {"message": {"content": "Write the integration plan."}})
+WORKING = ("assistant", {"message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]}})
+RESULT = ("user", {"message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}})
+REPLY = ("assistant", {"message": {"content": [{"type": "text", "text": "The plan is ready. Should I publish it?"}],
+                                   "stop_reason": "end_turn"}})
+STOPPED = ("system", {"subtype": "stop_hook_summary", "hookCount": 1})
+DURATION = ("system", {"subtype": "turn_duration"})
+INTERRUPT = ("user", {"message": {"content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}]}})
+
+
+def verify_turn_end():
+    at = 1797266000
+    assert briefs.turn_end(turn(PROMPT, WORKING, RESULT, REPLY, STOPPED, DURATION, at=at)) == (
+        "done", "The plan is ready. Should I publish it?", at + 5)
+    # Notes after the end, and subagents' records, leave it ended.
+    note = ("user", {"isMeta": True, "message": {"content": "<local-command-stdout>ok</local-command-stdout>"}})
+    side = ("assistant", {"isSidechain": True, "message": {"content": [{"type": "text", "text": "x"}]}})
+    assert briefs.turn_end(turn(PROMPT, REPLY, STOPPED, note, side, at=at))[:2] == ("done", "The plan is ready. Should I publish it?")
+    for running in ((PROMPT,), (PROMPT, WORKING), (PROMPT, WORKING, RESULT),
+                    # A Stop hook that blocks keeps the turn going.
+                    (PROMPT, REPLY, STOPPED, WORKING),
+                    # The next prompt began a new turn.
+                    (PROMPT, REPLY, STOPPED, DURATION, PROMPT),
+                    # A duration alone, without the Stop hooks' summary or an interrupt, says too little.
+                    (PROMPT, REPLY, DURATION)):
+        assert briefs.turn_end(turn(*running)) is None, running
+    assert briefs.turn_end(turn(PROMPT, WORKING, RESULT, INTERRUPT, DURATION, at=at)) == ("interrupted", None, at + 4)
+    assert briefs.turn_end(turn(PROMPT, WORKING, INTERRUPT)) is None, "the turn's end isn't recorded yet"
+    print("PASS a transcript tail tells a finished, interrupted and running Claude turn apart")
+
+
+def verify_stalled_turns():
+    host = runpy.run_path(str(Path(__file__).with_name("hq-host.py")), run_name="hq_host")
+    began = 1797266000
+    cases = {
+        # name: (records, when the turn began, the phase it should end in)
+        "finished": ((PROMPT, WORKING, RESULT, REPLY, STOPPED, DURATION), began, "done"),
+        "interrupted": ((PROMPT, WORKING, RESULT, INTERRUPT, DURATION), began, "idle"),
+        "running": ((PROMPT, WORKING), began, "working"),
+        # The end on record is the previous turn's: this one began later.
+        "earlier": ((PROMPT, REPLY, STOPPED), began + 100, "working"),
+    }
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        paths, agents = {}, {}
+        with host["open_db"](root) as db:
+            for index, (name, (records, started, _)) in enumerate(cases.items()):
+                conversation = f"00000000-0000-4000-8000-00000000000{index}"
+                agents[name] = (f"{index}" * 32, conversation)
+                path = root / f"{conversation}.jsonl"
+                path.write_text(turn(*records, at=began + 1) + "\n")
+                os.utime(path, (began + 10, began + 10))
+                paths[conversation] = str(path)
+                db.execute("""
+                    INSERT INTO agent_sessions (id, provider, agent_id, session, block, cwd, title)
+                    VALUES (?, 'claude', ?, ?, ?, '/work', ?)
+                """, (agents[name][0], conversation, f"session:{name}", f"block:{name}", name))
+                db.execute("INSERT INTO agent_activity (agent, phase, revision, changed_at) VALUES (?, 'working', 4, ?)",
+                           (agents[name][0], started))
+
+        def phases():
+            with host["open_db"](root) as db:
+                return {name: db.execute("SELECT phase FROM agent_activity WHERE agent = ?", (agent,)).fetchone()[0]
+                        for name, (agent, _) in agents.items()}
+
+        with patch.object(briefs, "locate", side_effect=lambda _path, conversation: paths[conversation]):
+            # Within the grace period the turn's own Stop hook may still report it.
+            with host["open_db"](root) as db:
+                host["recover_stalled_turns"](db, now=began + 20)
+            assert set(phases().values()) == {"working"}, phases()
+            with host["open_db"](root) as db:
+                host["recover_stalled_turns"](db, now=began + 60)
+            assert phases() == {name: expected for name, (_, _, expected) in cases.items()}, phases()
+        finished = agents["finished"][0]
+        with host["open_db"](root) as db:
+            assert db.execute("SELECT summary FROM agent_last_reply WHERE agent = ?", (finished,)).fetchone()[0]
+            asked = [row[0] for row in db.execute("SELECT body FROM questions WHERE agent = ?", (finished,))]
+            assert asked == ["Should I publish it?"], asked
+            assert db.execute("SELECT count(*) FROM turn_brief_jobs WHERE agent = ?", (finished,)).fetchone()[0] == 1
+    print("PASS a Claude turn whose Stop hook never reported ends from its transcript, as the hook would end it")
+
+
 if __name__ == "__main__":
     verify_read_turn()
     verify_parse_and_cards()
     verify_schema_order()
     verify_replaced_jobs()
     verify_codex_source()
+    verify_turn_end()
+    verify_stalled_turns()

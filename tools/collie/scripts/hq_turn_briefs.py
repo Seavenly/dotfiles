@@ -26,6 +26,7 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import hq_legacy
@@ -42,6 +43,9 @@ POLL_SECONDS = 2
 RECENT_MAX = 120
 ENTRY_MAX = 6000
 EXCERPT_MAX = 40000
+# Records Claude Code writes when a turn ends, and the notice an interrupt leaves.
+TURN_ENDS = ("stop_hook_summary", "turn_duration")
+INTERRUPTED = "[Request interrupted by user"
 TAIL_BYTES = 4 * 1024 * 1024
 ASKS_MAX = 6
 OPTIONS_MAX = 8
@@ -296,6 +300,67 @@ def read_turn(text):
                 block.get("type") == "text" and (block.get("text") or "").strip() for block in blocks):
             final = message.get("id") or record.get("uuid")
     return final, recent[-RECENT_MAX:]
+
+
+def turn_end(text):
+    """How the last turn in a transcript tail ended: ("done", reply, at), ("interrupted", None, at),
+    or None while it may still be running. `at` is when Claude recorded the end, in epoch seconds.
+
+    Claude Code writes a turn's end into the transcript itself (its Stop hooks' summary and the
+    turn's duration), so the end is known even when a hook never reported it. An interrupted
+    turn runs no Stop hook; it ends with the interrupt notice and, usually, its duration.
+    """
+    ended_at = None
+    completed = interrupted = False
+    reply = None
+    for line in text.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict) or record.get("isSidechain"):
+            continue
+        kind = record.get("type")
+        if kind == "system" and record.get("subtype") in TURN_ENDS:
+            completed = completed or record.get("subtype") == "stop_hook_summary"
+            ended_at = _epoch(record.get("timestamp"))
+        elif kind == "user":
+            content = (record.get("message") or {}).get("content")
+            texts = [content] if isinstance(content, str) else [
+                block.get("text") or "" for block in content or ()
+                if isinstance(block, dict) and block.get("type") == "text"]
+            if any(text.lstrip().startswith(INTERRUPTED) for text in texts):
+                interrupted, ended_at = True, None
+            elif _prompt(record) is not None:
+                completed = interrupted = False
+                reply = ended_at = None
+            elif isinstance(content, list) and any(
+                    isinstance(block, dict) and block.get("type") == "tool_result" for block in content):
+                completed, ended_at = False, None
+        elif kind == "assistant":
+            blocks = (record.get("message") or {}).get("content") or []
+            said = "\n".join(block.get("text") or "" for block in blocks
+                             if isinstance(block, dict) and block.get("type") == "text").strip()
+            if said:
+                reply = said
+            completed = interrupted = False
+            ended_at = None
+    if ended_at is None:
+        return None
+    if completed:
+        return "done", reply, ended_at
+    if interrupted:
+        return "interrupted", None, ended_at
+    return None
+
+
+def _epoch(stamp):
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, ValueError):
+        return None
 
 
 def excerpt(recent, limit=EXCERPT_MAX):

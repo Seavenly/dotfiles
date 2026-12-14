@@ -606,6 +606,44 @@ def finish_agent_turn(db, provider, conversation, address, *, interrupted, turn=
                      hook_owner=(provider, conversation), address=address)
 
 
+# A Stop hook Claude cancels (a stalled machine can outlast its timeout) never reports the end of
+# its turn, and an interrupted turn runs none, so the session would show as working until its next
+# prompt. Claude Code writes both ends into the transcript, so a turn still working once its
+# transcript has been quiet this long is read there.
+STALLED_TURN_SECONDS = 15
+
+
+def recover_stalled_turns(db, now=None):
+    now = time.time() if now is None else now
+    rows = db.execute("""
+        SELECT a.agent_id, a.session, a.block, p.changed_at FROM agent_sessions a
+        JOIN agent_activity p ON p.agent = a.id
+        WHERE a.archived_at IS NULL AND a.provider = 'claude' AND a.background_viewer = 0
+          AND p.phase = 'working' AND p.changed_at < ?
+    """, (now - STALLED_TURN_SECONDS,)).fetchall()
+    for row in rows:
+        transcript = hq_turn_briefs.locate("", row["agent_id"])
+        try:
+            # A transcript written since then belongs to a turn that may still be running.
+            if transcript is None or os.stat(transcript).st_mtime > now - STALLED_TURN_SECONDS:
+                continue
+            ending = hq_turn_briefs.turn_end(hq_turn_briefs.transcript_tail(transcript))
+        except OSError:
+            continue
+        # Only an end recorded after this turn began, and one its own hook has had time to report.
+        if ending is None or not row["changed_at"] - 1 <= ending[2] <= now - STALLED_TURN_SECONDS:
+            continue
+        kind, reply, _ = ending
+        address = (row["session"], row["block"])
+        with db:
+            if not hq_task_attention.provider_event(db, address, "claude", row["agent_id"]):
+                continue
+            finish_agent_turn(db, "claude", row["agent_id"], address, interrupted=kind == "interrupted",
+                              reply=reply, transcript=transcript)
+        logging.warning("Read the end of a Claude turn its hook didn't report from the transcript (%s)",
+                        row["agent_id"])
+
+
 def land_turn_brief(db, job, brief):
     """Enrich the turn's questions while preserving their IDs and dispositions."""
     hq_task_attention.lock(db)
@@ -702,7 +740,11 @@ def claude_hook(db):
 def claude_settings():
     command = hook_command("claude")
     hook = {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": command}]}
-    activity = {"hooks": [{"type": "command", "command": command, "timeout": 2}]}
+
+    # An approval waits on the person, so its hook stays short. The others take about 0.1 s,
+    # but one Claude cancels loses the turn's start or end, so they get room for a busy machine.
+    def activity(seconds):
+        return {"hooks": [{"type": "command", "command": command, "timeout": seconds}]}
     guarded = {"hooks": [{"type": "command", "command": hq_claude_permissions.guarded(command, workspace()),
                            "timeout": 2}]}
     pulls = {"matcher": "Bash", "hooks": [{"type": "command", "command": hq_created_pulls.guard(command),
@@ -712,12 +754,12 @@ def claude_settings():
     return {"hooks": {
         "SessionStart": [session_hook("claude")],
         "PreToolUse": [hook],
-        "PermissionRequest": [activity],
+        "PermissionRequest": [activity(2)],
         "PostToolUse": [hook, guarded, pulls, pages],
         "PostToolUseFailure": [hook, guarded, pulls],
-        "UserPromptSubmit": [activity],
-        "Stop": [activity],
-        "SessionEnd": [activity],
+        "UserPromptSubmit": [activity(5)],
+        "Stop": [activity(10)],
+        "SessionEnd": [activity(10)],
     }}
 
 
@@ -3468,11 +3510,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             self.server.next_reconcile = time.monotonic() + 4
-            reconcile_agents(self.server.root, db)
-            recover_task_cleanups(self.server.root, db)
-        except ValueError:
-            # An incomplete catalog must not classify any terminal as closed.
-            pass
+            try:
+                reconcile_agents(self.server.root, db)
+                recover_task_cleanups(self.server.root, db)
+            except ValueError:
+                # An incomplete catalog must not classify any terminal as closed.
+                pass
+            try:
+                recover_stalled_turns(db)
+            except (OSError, ValueError, sqlite3.Error):
+                logging.exception("Could not check stalled turns")
         finally:
             self.server.reconcile_lock.release()
 
