@@ -98,12 +98,11 @@ export DOTFILES_RECORDER="$recorder"
 export DOTFILES_FORCE="$force"
 
 if [[ "$os" == Darwin ]]; then
-  case "$dry_run:$recorder" in
-    1:1) "$ROOT/internal/bootstrap/macos-casks" --dry-run --recorder ;;
-    1:0) "$ROOT/internal/bootstrap/macos-casks" --dry-run ;;
-    0:1) "$ROOT/internal/bootstrap/macos-casks" --recorder ;;
-    0:0) "$ROOT/internal/bootstrap/macos-casks" ;;
-  esac
+  if ((dry_run)); then
+    "$ROOT/internal/bootstrap/macos-casks" --dry-run
+  else
+    "$ROOT/internal/bootstrap/macos-casks"
+  fi
 fi
 
 args=(bootstrap -C "$ROOT" -E "$env_name" --locked)

@@ -6,17 +6,17 @@ The recorder is an optional, macOS-only stack. Install it with:
 ./dotfiles install --recorder
 ```
 
-This installs `ffmpeg`, BlackHole 2ch, and a locked uv environment outside the
-repository at `~/.local/share/dotfiles/recorder-venv`.
+This installs `ffmpeg` and a locked uv environment outside the repository at
+`~/.local/share/dotfiles/recorder-venv`, and builds `calltap`, the call
+recorder, into `~/.local/share/dotfiles/recorder/calltap` from `calltap.m` (it
+needs macOS 14.2 or later and the Command Line Tools; `rec` rebuilds it when
+the source changes).
 
 Manual setup is still required:
 
-1. In Audio MIDI Setup, create a Multi-Output Device containing both your
-   normal speakers/headphones and BlackHole 2ch.
-2. Select that Multi-Output Device for system output when recording.
-3. Accept the Hugging Face license for
+1. Accept the Hugging Face license for
    `pyannote/speaker-diarization-community-1`.
-4. Run `rec auth`. This delegates to the Hugging Face CLI inside the recorder's
+2. Run `rec auth`. This delegates to the Hugging Face CLI inside the recorder's
    isolated environment; no project dependency is exposed as a global command.
 
 `rec` toggles basic recording. `rec auth` authenticates with Hugging Face.
@@ -38,11 +38,26 @@ has something to say).
 
 The mic is the input the Mac is set to use (System Settings > Sound > Input),
 since meeting apps and webcams add inputs of their own. `rec` names it when
-the recording starts. The call is recorded only when the Mac's sound goes
-through BlackHole: when the output plays straight to speakers or headphones,
-`rec` notes at the start that only the mic is recorded, and names the
-Multi-Output Device to choose for a remote meeting. Switching the output
-during a meeting isn't noticed.
+the recording starts.
+
+The call is what call apps play: Zoom, the common browsers, Slack, Teams,
+FaceTime and Webex. `calltap` takes their sound through a Core Audio process
+tap, before it reaches any output, so the output you choose, its volume and
+mute don't matter, and you can change them during a meeting. Other apps'
+sound (music, notifications from apps not on the list) is left out. An app
+that opens or quits during the meeting joins or leaves the recording.
+`REC_CALL_APPS` replaces the list with comma-separated bundle IDs; each also
+covers its helpers, so `com.google.Chrome` takes in `com.google.Chrome.helper`.
+
+The call track starts at the mic's first sample and is silent wherever no
+call app played, so the two tracks stay lined up for cleaning and
+transcription.
+
+Recording the call needs macOS's System Audio Recording permission, which,
+like the microphone's, belongs to the app that started `rec`. The first
+recording from an app asks for it. When it's refused, `rec` records only the
+mic and says so with a notification; allow the app in System Settings >
+Privacy & Security > Screen & System Audio Recording.
 
 Each recorder writes its audio away from the audio device's thread, and a
 recorder whose device stops sending audio (a Bluetooth mic that went away) or
@@ -67,7 +82,8 @@ folder, such as `2026-01-05_1030-2`.
 ## Cleaning
 
 `rec clean [path]` (and the start of `rec full`'s processing) subtracts the
-call's echo from the mic. The speaker-to-mic delay is read from the clearest of
+call's echo from the mic. A recording without a call track keeps its mic as
+it is. The speaker-to-mic delay is read from the clearest of
 several stretches of the call, since a meeting often starts before anyone on
 the call talks; when none is clear, cleaning assumes no delay and says so. A
 system track that stopped early is treated as silence for the rest of the

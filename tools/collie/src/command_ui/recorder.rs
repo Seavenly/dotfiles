@@ -315,8 +315,8 @@ mod tests {
 
     #[test]
     fn a_failure_reads_the_recorders_error_line() {
-        let output = "Error: BlackHole 2ch not found.\nInstall it: ./install --recorder\n";
-        assert_eq!(failure(output), "Recorder: BlackHole 2ch not found.");
+        let output = "Error: Couldn't build the call recorder.\nInstall the Command Line Tools: xcode-select --install\n";
+        assert_eq!(failure(output), "Recorder: Couldn't build the call recorder.");
         assert_eq!(failure("\nNo microphone\n\n"), "Recorder: No microphone");
         assert_eq!(failure(""), "The recorder failed");
     }

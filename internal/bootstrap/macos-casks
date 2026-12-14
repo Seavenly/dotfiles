@@ -6,14 +6,10 @@ readonly HOMEBREW_INSTALL_SHA256="99287f194a8b3c9e6b0203a11a5fa54518be57209343e6
 
 root="${DOTFILES_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 dry_run=0
-recorder=0
-recorder_only=0
 
 while (($#)); do
   case "$1" in
     --dry-run) dry_run=1 ;;
-    --recorder) recorder=1 ;;
-    --recorder-only) recorder=1; recorder_only=1 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -24,9 +20,7 @@ done
   exit 1
 }
 
-brewfiles=()
-((recorder_only)) || brewfiles+=("$root/Brewfile.macos")
-((recorder)) && brewfiles+=("$root/Brewfile.recorder")
+brewfiles=("$root/Brewfile.macos")
 
 if ((dry_run)); then
   if ! command -v brew >/dev/null 2>&1 && [[ ! -x /opt/homebrew/bin/brew ]]; then

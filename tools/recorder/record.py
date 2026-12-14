@@ -14,6 +14,7 @@ import queue
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 import sounddevice as sd
@@ -35,6 +36,11 @@ def parse_args(argv):
         help="File to create once any sample isn't exactly zero. A microphone always picks "
         "up some noise, so a stream of exact zeros means macOS is withholding it.",
     )
+    parser.add_argument(
+        "--started",
+        help="File to write, once the first block arrives, with the Unix time of the "
+        "recording's first sample. The call recorder starts its track at that moment.",
+    )
     parser.add_argument("--label", default="recorder", help="What to call this track in a notification")
     return parser.parse_args(argv)
 
@@ -49,6 +55,20 @@ def alert(title, body):
         pass
 
 
+def first_sample_time(time_info, now):
+    """The Unix time of a callback's first sample: now, less how long ago the device took it."""
+    latency = time_info.currentTime - time_info.inputBufferAdcTime
+    return now - latency if time_info.inputBufferAdcTime > 0 and 0 <= latency < 1 else now
+
+
+def write_started(path, stamp):
+    """Writes the start time whole, so a reader never sees half of it."""
+    folder = os.path.dirname(os.path.abspath(path))
+    with tempfile.NamedTemporaryFile("w", dir=folder, delete=False) as file:
+        file.write(f"{stamp:.6f}\n")
+    os.replace(file.name, path)
+
+
 def record(file, args, blocks, stopping, clock=time.monotonic):
     """Write blocks until asked to stop. Returns the reason recording ended early, or None.
 
@@ -61,11 +81,13 @@ def record(file, args, blocks, stopping, clock=time.monotonic):
     try:
         while not stopping():
             try:
-                data, status = blocks.get(timeout=POLL_SECONDS)
+                data, status, started = blocks.get(timeout=POLL_SECONDS)
             except queue.Empty:
                 if last is not None and clock() - last > STALL_SECONDS:
                     return f"the device stopped sending audio for {STALL_SECONDS:.0f} s"
                 continue
+            if last is None and args.started:
+                write_started(args.started, started)
             last = clock()
             if status:
                 text = str(status)
@@ -97,7 +119,7 @@ def main(argv=None):
     stop = []
 
     def callback(indata, frames, time_info, status):
-        blocks.put((indata.copy(), status))
+        blocks.put((indata.copy(), status, first_sample_time(time_info, time.time())))
 
     def on_signal(sig, frame):
         stop.append(sig)

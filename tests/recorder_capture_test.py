@@ -39,8 +39,8 @@ class Clock:
         return self.now
 
 
-def args(heard=None):
-    return SimpleNamespace(heard=heard)
+def args(heard=None, started=None):
+    return SimpleNamespace(heard=heard, started=started)
 
 
 def block(value=0.0):
@@ -48,10 +48,10 @@ def block(value=0.0):
 
 
 class CaptureTest(unittest.TestCase):
-    def run_record(self, blocks, file, stop_after=None, heard=None):
+    def run_record(self, blocks, file, stop_after=None, heard=None, started=None):
         feed = queue.Queue()
-        for item in blocks:
-            feed.put((item, None))
+        for index, item in enumerate(blocks):
+            feed.put((item, None, 1000.0 + index))
         reads = []
 
         def stopping():
@@ -59,7 +59,7 @@ class CaptureTest(unittest.TestCase):
             return stop_after is not None and len(reads) > stop_after
 
         with unittest.mock.patch.object(record, "POLL_SECONDS", 0):
-            return record.record(file, args(heard), feed, stopping, clock=Clock())
+            return record.record(file, args(heard, started), feed, stopping, clock=Clock())
 
     def test_blocks_are_written_and_the_first_sound_is_marked(self):
         file = FakeFile()
@@ -69,6 +69,19 @@ class CaptureTest(unittest.TestCase):
             self.assertTrue(heard.exists())
         self.assertIsNone(reason)
         self.assertEqual(len(file.blocks), 3)
+
+    def test_the_first_samples_time_is_written_for_the_call_recorder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            started = Path(folder) / "started"
+            self.run_record([block(), block()], FakeFile(), stop_after=2, started=str(started))
+            self.assertEqual(started.read_text(), "1000.000000\n")
+            self.assertEqual(sorted(path.name for path in Path(folder).iterdir()), ["started"])
+
+    def test_a_first_sample_is_dated_back_by_the_devices_latency(self):
+        stamp = record.first_sample_time(SimpleNamespace(currentTime=5.25, inputBufferAdcTime=5.0), 100.0)
+        self.assertEqual(stamp, 99.75)
+        # A device that gives no capture time is dated by the callback.
+        self.assertEqual(record.first_sample_time(SimpleNamespace(currentTime=5.0, inputBufferAdcTime=0), 100.0), 100.0)
 
     def test_a_device_that_stops_sending_ends_the_recording(self):
         reason = self.run_record([block(0.1)], FakeFile())
@@ -119,17 +132,8 @@ class DeviceTest(unittest.TestCase):
     def test_the_mic_is_the_input_the_mac_uses(self):
         self.assertEqual(self.choose(3), "3 1 48000 USB Microphone")
 
-    def test_blackhole_as_the_default_input_falls_back_to_another(self):
+    def test_a_loopback_default_input_falls_back_to_another(self):
         self.assertEqual(self.choose(0), "1 1 48000 Virtual Meeting Input")
-
-    def test_the_call_reaches_blackhole_through_a_multi_output_device(self):
-        audio = devices.CoreAudio.__new__(devices.CoreAudio)
-        names = {10: "Multi-Output Device", 11: "BlackHole 2ch", 12: "Speakers", 13: "Headphones"}
-        audio.name = names.get
-        audio.ids = lambda device, selector: [11, 12] if device == 10 else []
-
-        self.assertTrue(audio.reaches(10, devices.BLACKHOLE))
-        self.assertFalse(audio.reaches(13, devices.BLACKHOLE))
 
 
 if __name__ == "__main__":

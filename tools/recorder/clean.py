@@ -430,8 +430,11 @@ def main():
         print(f"Error: {mic_path} not found")
         sys.exit(1)
     if not os.path.exists(system_path):
-        print(f"Error: {system_path} not found")
-        sys.exit(1)
+        # Recorded without System Audio Recording: there is no call to subtract.
+        mic, rate = load_mono(mic_path)
+        print("No call track; copying mic unchanged.")
+        write_wav(output_path, mic, rate)
+        return
 
     clean_mic(mic_path, system_path, output_path)
 

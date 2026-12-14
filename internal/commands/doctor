@@ -37,9 +37,6 @@ done
 if [[ "$DOTFILES_OS" == Darwin ]]; then
   if command -v brew >/dev/null 2>&1; then
     HOMEBREW_NO_AUTO_UPDATE=1 brew bundle check --file "$root/Brewfile.macos" >/dev/null 2>&1 || bad "managed macOS casks are missing or outdated"
-    if [[ -x "$HOME/.local/bin/rec" ]]; then
-      HOMEBREW_NO_AUTO_UPDATE=1 brew bundle check --file "$root/Brewfile.recorder" >/dev/null 2>&1 || bad "managed recorder cask is missing or outdated"
-    fi
   else
     bad "missing required command: brew"
   fi

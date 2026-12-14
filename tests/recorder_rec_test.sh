@@ -30,15 +30,7 @@ cat >"$venv/bin/python" <<'PYTHON'
 import os, signal, sys, time
 script = os.path.basename(sys.argv[1])
 if script == "devices.py":
-    command = sys.argv[2]
-    if command == "blackhole":
-        sys.exit(1 if os.environ.get("FAKE_NO_BLACKHOLE") else print("1 2 48000 BlackHole 2ch"))
-    if command == "mic":
-        sys.exit(1 if os.environ.get("FAKE_NO_MIC") else print("0 1 48000 Test Microphone"))
-    if os.environ.get("FAKE_CALL") == "missing":
-        print("Test Speakers\nTest Multi-Output")
-        sys.exit(1)
-    sys.exit(0)
+    sys.exit(1 if os.environ.get("FAKE_NO_MIC") else print("0 1 48000 Test Microphone"))
 if script == "clean.py":
     sys.exit(1 if os.environ.get("FAKE_CLEAN") == "fail" else 0)
 if script == "transcribe.py":
@@ -53,7 +45,10 @@ for flag in ("--device", "--channels", "--samplerate"):
         print(f"record.py: error: argument {flag}: invalid int value", file=sys.stderr)
         sys.exit(2)
 output = args[-1]
-mode = os.environ.get("FAKE_MIC" if output.endswith("mic.wav") else "FAKE_SYS", "ok")
+mode = os.environ.get("FAKE_MIC", "ok")
+if "--started" in args:
+    with open(args[args.index("--started") + 1], "w") as started:
+        started.write("1000.0\n")
 if mode == "crash":
     print("PortAudioError: Device unavailable [Error -9985]", file=sys.stderr)
     sys.exit(1)
@@ -72,6 +67,32 @@ while True:
     time.sleep(0.1)
 PYTHON
 chmod +x "$venv/bin/python"
+
+# The call recorder answers macOS's permission from FAKE_ACCESS and FAKE_REQUEST,
+# logs what it was asked, and records like the mic stand-in.
+mkdir -p "$tmp/calltap-bin"
+cat >"$tmp/calltap-bin/calltap" <<'PYTHON'
+#!/usr/bin/env python3
+import os, signal, sys, time
+with open(os.environ["CALLTAP_LOG"], "a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\n")
+command = sys.argv[1]
+if command == "access":
+    state = os.environ.get("FAKE_ACCESS", "granted")
+    print(state)
+    sys.exit({"granted": 0, "denied": 1}.get(state, 2))
+if command == "request":
+    sys.exit(0 if os.environ.get("FAKE_REQUEST", "grant") == "grant" else 1)
+if os.environ.get("FAKE_SYS") == "crash":
+    print("couldn't tap the call apps (Core Audio error -1)", file=sys.stderr)
+    sys.exit(1)
+open(sys.argv[2], "w").close()
+signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+while True:
+    time.sleep(0.1)
+PYTHON
+chmod +x "$tmp/calltap-bin/calltap"
+export REC_CALLTAP="$tmp/calltap-bin/calltap" CALLTAP_LOG="$tmp/calltap.log"
 
 # Notifications are recorded rather than shown.
 mkdir -p "$tmp/fake-bin"
@@ -98,14 +119,17 @@ recordings() { find "$notes/raw/meetings" -mindepth 1 -maxdepth 1 -type d | wc -
 output="$(run_rec)" || { echo "not ok - rec didn't start: $output"; exit 1; }
 assert_contains "$output" "Recording started"
 assert_contains "$output" "Mic: Test Microphone (device 0, 48000Hz)"
+assert_contains "$output" "Call: what call apps play"
 assert_not_contains "$output" "Note:"
 test -f "$tmp/run/rec.pid"
+folder="$(find "$notes/raw/meetings" -mindepth 1 -maxdepth 1 -type d)"
+assert_contains "$(cat "$CALLTAP_LOG")" "record $folder/system.wav --align $folder/.mic-started"
 output="$(run_rec)"
 assert_contains "$output" "Recording stopped"
 test ! -e "$tmp/run/rec.pid"
-folder="$(find "$notes/raw/meetings" -mindepth 1 -maxdepth 1 -type d)"
-test -e "$folder/mic.wav" && test ! -e "$folder/mic.log"
-echo "ok - rec starts and stops a recording, keeping no empty recorder logs"
+test -e "$folder/mic.wav" && test -e "$folder/system.wav" && test ! -e "$folder/mic.log"
+test ! -e "$folder/.mic-started"
+echo "ok - rec starts and stops a recording of the mic and the call apps, keeping no empty logs"
 
 # A second recording in the same minute gets its own folder.
 marker="$folder/keep"
@@ -126,10 +150,9 @@ expect_failure() {
   test "$(recordings)" -eq 0
 }
 expect_failure "The microphone recorder stopped: PortAudioError: Device unavailable" FAKE_MIC=crash
-expect_failure "The call recorder (BlackHole) stopped: PortAudioError: Device unavailable" FAKE_SYS=crash
+expect_failure "The call recorder stopped: couldn't tap the call apps (Core Audio error -1)" FAKE_SYS=crash
 expect_failure "The microphone is sending only silence" FAKE_MIC=silent
 expect_failure "No microphone was found." FAKE_NO_MIC=1
-expect_failure "BlackHole 2ch, which records the call, isn't installed." FAKE_NO_BLACKHOLE=1
 echo "ok - rec says why a recording didn't start, and leaves nothing behind"
 
 # While another rec holds the lock, a press is refused; a dead holder's lock is taken over.
@@ -204,10 +227,26 @@ assert_contains "$output" "Warning: the mic track stopped early: the device stop
 rm -rf "$notes/raw/meetings"/*
 echo "ok - rec reports a track that stopped early"
 
+# macOS is asked once for System Audio Recording; without it only the mic is recorded.
+: >"$CALLTAP_LOG"
+run_rec FAKE_ACCESS=unknown >/dev/null
+assert_contains "$(cat "$CALLTAP_LOG")" "request"
+assert_contains "$(cat "$CALLTAP_LOG")" "record "
+run_rec >/dev/null
+: >"$CALLTAP_LOG"
+output="$(run_rec FAKE_ACCESS=unknown FAKE_REQUEST=deny)"
+assert_contains "$output" "Note: The app that started rec isn't allowed to record system audio, so only the mic is recorded."
+assert_not_contains "$(cat "$CALLTAP_LOG")" "record "
+output="$(run_rec)"
+assert_contains "$output" "Recording stopped"
+assert_not_contains "$output" "Warning"
+rm -rf "$notes/raw/meetings"/*
+echo "ok - rec asks once to record the call, and records only the mic when it may not"
+
 if [ "$(uname -s)" = Darwin ]; then
-  alerting FAKE_CALL=missing "$root/bin/rec" >"$tmp/started"
-  assert_contains "$(cat "$tmp/started")" "Note: Sound plays through Test Speakers, not BlackHole, so only the mic is recorded. For a remote meeting, choose Test Multi-Output as the output."
-  assert_contains "$(cat "$ALERTS")" "Recording without call audio | Sound plays through Test Speakers"
+  alerting FAKE_ACCESS=denied "$root/bin/rec" >"$tmp/started"
+  assert_contains "$(cat "$tmp/started")" "Allow it in System Settings > Privacy & Security > Screen & System Audio Recording."
+  assert_contains "$(cat "$ALERTS")" "Recording without call audio | The app that started rec isn't allowed"
   run_rec >/dev/null
   alerting "$root/bin/rec" __alert "Recording stopped early" "The mic recorder stopped"
   assert_contains "$(cat "$ALERTS")" "Recording stopped early | The mic recorder stopped | Basso"

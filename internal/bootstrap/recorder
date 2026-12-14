@@ -12,12 +12,13 @@ dotfiles_load_paths
 
 export UV_PROJECT_ENVIRONMENT="$DOTFILES_DATA_DIR/recorder-venv"
 uv sync --project "$root/tools/recorder" --frozen
+"$root/tools/recorder/rec" __build
 mkdir -p "$NOTES_DIR/raw/meetings"
 
 cat <<'EOF'
 Recorder installed. Manual prerequisites remain:
-  1. Create a Multi-Output Device containing your speakers and BlackHole 2ch.
-  2. Accept the pyannote speaker-diarization-community-1 license.
-  3. Run: rec auth
+  1. Accept the pyannote speaker-diarization-community-1 license.
+  2. Run: rec auth
+macOS asks once, at the first recording, to allow System Audio Recording.
 See tools/recorder/README.md for details.
 EOF

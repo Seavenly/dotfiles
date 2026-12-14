@@ -213,7 +213,7 @@ with open(trace, "ab", buffering=0) as output:
             elif mode == "leader":
                 if sys.platform == "darwin":
                     # A stand-in for the dotfiles recorder: it toggles the real `rec.pid`
-                    # and logs each run, and fails as `rec` does without BlackHole.
+                    # and logs each run, and fails as `rec` does when it can't build its call recorder.
                     recorder_tmp = root / "recorder-tmp"
                     recorder_tmp.mkdir()
                     env["TMPDIR"] = str(recorder_tmp)
@@ -221,8 +221,8 @@ with open(trace, "ab", buffering=0) as output:
                     rec.parent.mkdir(parents=True)
                     rec.write_text('#!/bin/sh\n'
                                    'printf "%s\\n" "$*" >> "$TMPDIR/rec-runs.log"\n'
-                                   'if [ -f "$TMPDIR/rec-fail" ]; then echo "Error: BlackHole 2ch not found."; '
-                                   'echo "Install it: ./install --recorder"; exit 1; fi\n'
+                                   'if [ -f "$TMPDIR/rec-fail" ]; then echo "Error: Couldn\'t build the call recorder."; '
+                                   'echo "Install the Command Line Tools: xcode-select --install"; exit 1; fi\n'
                                    'if [ -f "$TMPDIR/rec.pid" ]; then rm "$TMPDIR/rec.pid"; '
                                    'echo "Recording stopped: fixture"; else printf "1\\n" > "$TMPDIR/rec.pid"; '
                                    'echo "Recording started"; fi\n')

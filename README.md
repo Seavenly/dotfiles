@@ -91,7 +91,6 @@ Homebrew is retained for genuine macOS system packages and applications:
 
 - Mise's native package bootstrap owns `eza` and SketchyBar.
 - `Brewfile.macos` owns Ghostty, Obsidian, Hex, and workstation fonts.
-- `Brewfile.recorder` owns BlackHole when the recorder is enabled.
 - Unrelated applications installed by the user remain unmanaged.
 
 Homebrew Bundle is used for casks because mise's native DMG extraction can
@@ -368,8 +367,8 @@ The recorder's uv environment lives at
 `.venv`. Recordings and transcripts are written beneath
 `$NOTES_DIR/raw/meetings`.
 
-BlackHole audio routing, the pyannote model license, and Hugging Face
-authentication require manual setup. See
+The pyannote model license and Hugging Face authentication require manual
+setup. See
 [`tools/recorder/README.md`](tools/recorder/README.md) for the complete process.
 
 ## Personal attention hub

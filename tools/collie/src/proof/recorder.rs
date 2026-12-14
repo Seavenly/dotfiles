@@ -80,7 +80,7 @@ pub(super) fn prove(rt: &mut Runtime<State>, ctrl_a: &KeyEvent) -> Result<()> {
         step(rt);
         rt.elements()
             .iter()
-            .any(|element| element.text.as_deref() == Some("Recorder: BlackHole 2ch not found."))
+            .any(|element| element.text.as_deref() == Some("Recorder: Couldn't build the call recorder."))
     };
     ensure!(
         card(rt),

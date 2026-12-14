@@ -13,6 +13,10 @@ PIDFILE="${TMPDIR:-/tmp}/rec.pid"
 REC_BASE="$NOTES_DIR/raw/meetings"
 VENV="${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles/recorder-venv"
 PYTHON="$VENV/bin/python"
+# The call recorder, built from calltap.m on first use and again after it changes.
+CALLTAP_SOURCE="$SCRIPT_DIR/calltap.m"
+CALLTAP_BUILT="${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles/recorder/calltap"
+CALLTAP="${REC_CALLTAP:-$CALLTAP_BUILT}"
 
 check_venv() {
     if [ ! -d "$VENV" ]; then
@@ -26,6 +30,25 @@ devices() {
     "$PYTHON" "$SCRIPT_DIR/devices.py" "$@"
 }
 
+# Builds calltap when it is missing or older than its source. Prints why it failed.
+build_calltap() {
+    [ -z "${REC_CALLTAP:-}" ] || return 0
+    [ -x "$CALLTAP_BUILT" ] && [ "$CALLTAP_BUILT" -nt "$CALLTAP_SOURCE" ] && return 0
+    command -v xcrun >/dev/null 2>&1 || {
+        echo "Install the Command Line Tools: xcode-select --install"
+        return 1
+    }
+    mkdir -p "$(dirname "$CALLTAP_BUILT")"
+    local partial="$CALLTAP_BUILT.$$" errors
+    if ! errors="$(xcrun clang -fobjc-arc -O2 -mmacosx-version-min=14.2 \
+        -framework CoreAudio -framework Foundation "$CALLTAP_SOURCE" -o "$partial" 2>&1)"; then
+        rm -f "$partial"
+        printf '%s\n' "$errors" | grep -m 1 'error' || printf '%s\n' "$errors" | tail -n 1
+        return 1
+    fi
+    mv -f "$partial" "$CALLTAP_BUILT"
+}
+
 notify_sketchybar() {
     command -v sketchybar >/dev/null 2>&1 && sketchybar --trigger rec_status_change >/dev/null 2>&1 || true
 }
@@ -33,7 +56,7 @@ notify_sketchybar() {
 # Whether a PID is still one of rec's recorders, not a process that reused the number.
 is_recorder() {
     [ -n "$1" ] && kill -0 "$1" 2>/dev/null &&
-        ps -o command= -p "$1" 2>/dev/null | grep -q "record\.py"
+        ps -o command= -p "$1" 2>/dev/null | grep -Eq "record\.py|calltap record"
 }
 
 cleanup_stale_pid() {
@@ -103,9 +126,9 @@ last_words() {
 }
 
 # Waits for the mic recorder's first sound. macOS gives an app without microphone
-# access a stream of exact zeros rather than an error, and BlackHole the same, so a
-# recording started from such an app records only silence. A real mic always picks up
-# some noise, even in a quiet room, so exact zeros past the grace period mean no access.
+# access a stream of exact zeros rather than an error, so a recording started from
+# such an app records only silence. A real mic always picks up some noise, even in
+# a quiet room, so exact zeros past the grace period mean no access.
 # Returns 0 once it hears sound, 1 for silence, and 2 when the recorder died.
 wait_for_mic() {
     local heard="$1" mic_pid="$2" tries=$(( ${REC_MIC_GRACE_SECONDS:-5} * 10 ))
@@ -122,8 +145,9 @@ wait_for_mic() {
 # Stops a recording that never heard anything and removes what it wrote.
 abandon_recording() {
     local mic_pid="$1" sys_pid="$2" rec_dir="$3"
-    stop_recorders 3 "$mic_pid" "$sys_pid" || true
-    rm -f "$rec_dir/mic.wav" "$rec_dir/system.wav" "$rec_dir/.mic-heard" \
+    # shellcheck disable=SC2086 # an empty call recorder PID drops out
+    stop_recorders 3 $mic_pid $sys_pid || true
+    rm -f "$rec_dir/mic.wav" "$rec_dir/system.wav" "$rec_dir/.mic-heard" "$rec_dir/.mic-started" \
         "$rec_dir/mic.log" "$rec_dir/system.log"
     rmdir "$rec_dir" 2>/dev/null || true
     rm -f "$PIDFILE"
@@ -159,21 +183,23 @@ start_recording() {
     local mode="${1:-record}"
 
     check_venv
+    local problem
+    problem="$(build_calltap)" || fail "Couldn't build the call recorder." "$problem"
 
-    # Find BlackHole device
-    local bh_info
-    bh_info="$(devices blackhole)" ||
-        fail "BlackHole 2ch, which records the call, isn't installed." \
-            "Install it: $DOTFILES_ROOT/install --recorder" \
-            "Then set up a Multi-Output Device in Audio MIDI Setup."
-    local bh_index bh_channels bh_rate
-    read -r bh_index bh_channels bh_rate _ <<< "$bh_info"
-
-    # The input the Mac is set to use, as long as it isn't BlackHole.
+    # The input the Mac is set to use, as long as it isn't a loopback device.
     local mic_info
     mic_info="$(devices mic)" || fail "No microphone was found."
     local mic_index mic_rate mic_name
     read -r mic_index _ mic_rate mic_name <<< "$mic_info"
+
+    # macOS lets the app that started rec record the call once it's allowed System
+    # Audio Recording, and asks the first time; the answer is kept.
+    local call=1
+    case "$("$CALLTAP" access 2>/dev/null || true)" in
+        granted) ;;
+        denied) call=0 ;;
+        *) "$CALLTAP" request >/dev/null 2>&1 || call=0 ;;
+    esac
 
     # A recording never takes over another's folder: a second one in the same minute
     # gets a suffix.
@@ -186,26 +212,31 @@ start_recording() {
         suffix="-$take"
     done
 
-    # Record mic (mono). It marks the first sound it hears; see wait_for_mic.
-    local heard="$rec_dir/.mic-heard"
+    # Record mic (mono). It marks the first sound it hears (see wait_for_mic), and
+    # writes when its first sample was taken.
+    local heard="$rec_dir/.mic-heard" started="$rec_dir/.mic-started"
     "$PYTHON" "$SCRIPT_DIR/record.py" \
         --device "$mic_index" --channels 1 --samplerate "$mic_rate" --heard "$heard" \
-        --label "mic recorder" "$rec_dir/mic.wav" >"$rec_dir/mic.log" 2>&1 </dev/null &
+        --started "$started" --label "mic recorder" "$rec_dir/mic.wav" \
+        >"$rec_dir/mic.log" 2>&1 </dev/null &
     local mic_pid=$!
     disown "$mic_pid" 2>/dev/null || true
 
-    # Record system audio (stereo from BlackHole 2ch)
-    "$PYTHON" "$SCRIPT_DIR/record.py" \
-        --device "$bh_index" --channels "$bh_channels" --samplerate "$bh_rate" \
-        --label "call recorder" "$rec_dir/system.wav" >"$rec_dir/system.log" 2>&1 </dev/null &
-    local sys_pid=$!
-    disown "$sys_pid" 2>/dev/null || true
+    # Record the call apps' sound (stereo), from the mic's first sample on, so the
+    # tracks line up however quickly each recorder started.
+    local sys_pid=""
+    if [ "$call" -eq 1 ]; then
+        "$CALLTAP" record "$rec_dir/system.wav" --align "$started" \
+            >"$rec_dir/system.log" 2>&1 </dev/null &
+        sys_pid=$!
+        disown "$sys_pid" 2>/dev/null || true
+    fi
 
     printf '%s\n' "$mic_pid" "$sys_pid" "$rec_dir" "$mode" > "$PIDFILE"
 
     local status=0 reason cause
     wait_for_mic "$heard" "$mic_pid" || status=$?
-    if [ "$status" -eq 0 ] && ! kill -0 "$sys_pid" 2>/dev/null; then
+    if [ "$status" -eq 0 ] && [ -n "$sys_pid" ] && ! kill -0 "$sys_pid" 2>/dev/null; then
         status=3
     fi
     if [ "$status" -ne 0 ]; then
@@ -221,7 +252,7 @@ start_recording() {
                 ;;
             3)
                 cause="$(last_words "$rec_dir/system.log")"
-                reason="The call recorder (BlackHole) stopped: ${cause:-it gave no reason}."
+                reason="The call recorder stopped: ${cause:-it gave no reason}."
                 ;;
         esac
         abandon_recording "$mic_pid" "$sys_pid" "$rec_dir"
@@ -233,22 +264,20 @@ start_recording() {
     echo "Recording started"
     echo "  Directory: $rec_dir"
     echo "  Mic: $mic_name (device $mic_index, ${mic_rate}Hz) PID: $mic_pid"
-    echo "  System (BlackHole, device $bh_index, ${bh_rate}Hz) PID: $sys_pid"
-    warn_without_call
+    if [ -n "$sys_pid" ]; then
+        echo "  Call: what call apps play (Zoom, browsers, Slack, Teams, FaceTime) PID: $sys_pid"
+    else
+        warn_without_call
+    fi
     echo "  Run 'rec' again to stop."
 }
 
-# A call is only recorded when the Mac's sound goes through BlackHole. If it plays
-# straight to speakers or headphones, a remote meeting would keep only the mic, so
-# say so now rather than in a transcript missing everyone else. (An in-person
-# meeting needs no call audio; the note costs it nothing.)
+# Without System Audio Recording a remote meeting would keep only the mic, so say
+# so now rather than in a transcript missing everyone else. (An in-person meeting
+# needs no call audio; the note costs it nothing.)
 warn_without_call() {
-    local status=0 found output better
-    found="$(devices call 2>/dev/null)" || status=$?
-    [ "$status" -eq 1 ] || return 0
-    { read -r output; read -r better; } <<< "$found"
-    local body="Sound plays through ${output:-another output}, not BlackHole, so only the mic is recorded."
-    [ -z "$better" ] || body+=" For a remote meeting, choose $better as the output."
+    local body="The app that started rec isn't allowed to record system audio, so only the mic is recorded."
+    body+=" Allow it in System Settings > Privacy & Security > Screen & System Audio Recording."
     echo "  Note: $body"
     alert "Recording without call audio" "$body" Funk
 }
@@ -266,11 +295,12 @@ stop_recording() {
 
     # Closing a long WAV takes a moment; a recorder that hangs past this is killed,
     # and its file stays readable up to the last block it wrote.
-    if ! stop_recorders "${REC_STOP_SECONDS:-10}" "$mic_pid" "$sys_pid"; then
+    # shellcheck disable=SC2086 # an empty call recorder PID drops out
+    if ! stop_recorders "${REC_STOP_SECONDS:-10}" $mic_pid $sys_pid; then
         echo "Warning: a recorder didn't stop on its own and was killed." >&2
     fi
 
-    rm -f "$PIDFILE"
+    rm -f "$PIDFILE" "$rec_dir/.mic-started"
     notify_sketchybar
     # Keep a recorder's log only when it has something to say, and pass on a
     # recorder that ended early (it notified at the time).
@@ -418,6 +448,10 @@ case "${1:-}" in
     voice)
         shift
         do_voice "$@"
+        ;;
+    __build)
+        # For the installer, so the first recording needn't wait for it.
+        build_calltap || exit 1
         ;;
     __alert)
         # For record.py, which reports a recording that ends on its own.

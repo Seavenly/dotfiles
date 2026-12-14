@@ -38,10 +38,10 @@ upgrade_shell() {
 upgrade_nvim() { nvim --headless '+lua vim.pack.update()' '+qa'; }
 upgrade_recorder() {
   [[ "$DOTFILES_OS" == Darwin ]] || { echo "Recorder is macOS-only." >&2; return 1; }
-  "$root/internal/bootstrap/macos-casks" --recorder-only
   export UV_PROJECT_ENVIRONMENT="$DOTFILES_DATA_DIR/recorder-venv"
   uv lock --project "$root/tools/recorder" --upgrade
   uv sync --project "$root/tools/recorder" --frozen
+  "$root/tools/recorder/rec" __build
 }
 upgrade_mise() {
   "$root/internal/upgrade-mise"
