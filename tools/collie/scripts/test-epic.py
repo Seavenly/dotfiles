@@ -110,6 +110,25 @@ def pure_model():
         assert (story["status"], story["words"], story["evidence_problem"]) == ("pr", words, problem)
     assert {"source": "EPIC-3", "target": "EPIC-4", "stacked": True} in model["edges"]
     assert model["outside"] == [{"key": "OTHER-1", "title": "Outside blocker", "status": "", "done": True}]
+    # A merged PR finishes a story only when the tracker agrees: a story reopened for its
+    # live checks stays open, and the story it blocks keeps waiting.
+    reopened = {"stories": {"EPIC-12": {"label": "human-gate", "state": "integrated", "pr": {"number": 12}},
+                            "EPIC-13": {"pr": {"number": 13}},
+                            "EPIC-14": {"blockedBy": ["EPIC-12"]}}}
+    merged = {"example/repo#12": {"number": 12, "state": "MERGED"},
+              "example/repo#13": {"number": 13, "state": "MERGED"}}
+    open_tracker = {"EPIC-12": {"status": "In Progress", "category": "indeterminate", "labels": ["human-gate"]},
+                    "EPIC-13": {"status": "In Review", "category": "indeterminate"},
+                    "EPIC-14": {"status": "To Do", "category": "new"}}
+    result = derive(reopened, "example/repo", {}, merged, {}, open_tracker)["stories"]
+    assert (result["EPIC-12"]["status"], result["EPIC-12"]["words"]) == ("you", "Merged #12 · In Progress in tracker")
+    assert (result["EPIC-13"]["status"], result["EPIC-13"]["words"]) == ("jira", "Merged #13 · In Review in tracker")
+    assert (result["EPIC-14"]["status"], result["EPIC-14"]["words"]) == ("blocked", "Waits on EPIC-12 (needs you)")
+    closed = derive(reopened, "example/repo", {}, merged, {},
+                    {**open_tracker, "EPIC-12": {"status": "Done", "category": "done"}})["stories"]
+    assert (closed["EPIC-12"]["status"], closed["EPIC-12"]["words"]) == ("done", "Merged #12")
+    unknown = derive(reopened, "example/repo", {}, merged, {})["stories"]
+    assert unknown["EPIC-13"]["status"] == "done", "without tracker evidence a merge still finishes a story"
     cyclic = {"stories": {"EPIC-2": {"blockedBy": ["EPIC-3"]}, "EPIC-3": {"blockedBy": ["EPIC-2"]}}}
     result = derive(cyclic, None, {}, {}, {})
     assert result["cycle"] and result["counts"]["blocked"] == 2

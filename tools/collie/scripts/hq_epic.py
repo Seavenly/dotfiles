@@ -206,9 +206,15 @@ def status_for(story, blockers):
     approved = story["approved"]
     waits = ", ".join(f"{key} ({STATUS_NAMES.get(status, status)})"
                       for key, status in blockers if status != "done")
-    if story["category"] == "done" or pull.get("state") == "MERGED":
-        words = f'Merged #{pull["number"]}' if pull.get("state") == "MERGED" else "Done in tracker"
+    merged = pull.get("state") == "MERGED"
+    # The tracker decides when a story is done. A merge settles it only when the tracker
+    # hasn't said; a story reopened after its merge, say for live checks, stays open.
+    if story["category"] == "done" or (merged and story["category"] is None):
+        words = f'Merged #{pull["number"]}' if merged else "Done in tracker"
         return "done", words, False
+    if merged:
+        words = f'Merged #{pull["number"]} · {story["tracker_status"] or "Open"} in tracker'
+        return ("you" if human else "jira"), words, False
     if pull.get("state") == "OPEN":
         words, problem = pr_words(pull)
         number = pull["number"]
