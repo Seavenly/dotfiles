@@ -306,7 +306,19 @@ async fn preview(
 ) -> Result<()> {
     let mut backend = Backend::connect_endpoint(endpoint).await?;
     let mut stream = TerminalStream::connect_endpoint(endpoint, &mut backend, target).await?;
-    let mut screen = TerminalScreen::restore(stream.initial_snapshot().await?, stream.nonce)?;
+    // session.attach keeps delivering events on the preview control socket.
+    // A full russh channel can block every channel on this SSH connection.
+    let snapshot = {
+        let pending = stream.initial_snapshot();
+        tokio::pin!(pending);
+        loop {
+            tokio::select! {
+                result = &mut pending => break result?,
+                event = backend.control.service_idle() => event?,
+            }
+        }
+    };
+    let mut screen = TerminalScreen::restore(snapshot, stream.nonce)?;
     screen.set_scroll_edge(scroll_edge);
     let mut last_request = initial.clone();
     let mut frame = screen.frame(target)?;
@@ -315,6 +327,7 @@ async fn preview(
     let mut dirty = false;
     loop {
         tokio::select! {
+            event = backend.control.service_idle() => event?,
             bytes = stream.read() => {
                 screen.feed(&bytes?)?;
                 dirty = true;

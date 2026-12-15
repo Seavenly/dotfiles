@@ -143,16 +143,19 @@ for **Check for updates**. On versions through 0.2.210, use the connection
 indicator in the top bar or the server icon in **Details** instead.
 Collie fetches releases from the VM’s
 loopback preview service over its saved SSH connection through NetBird.
-Starting with 0.2.216, choose **Download**. Collie verifies the package ID,
-version, SHA-256 and signing certificate before opening the Android file
-picker. Save the APK to **Downloads** on your device. To install, open the
-saved APK in **Files** and follow Android’s prompts. Stop if Play Protect
-blocks it. Collie no longer requests permission to install packages.
-When upgrading from an earlier version, the older updater still controls
-that one download.
+Starting with 0.2.219, choose **Download and install**. If prompted, allow
+Collie as an install source in Android Settings and return to the app.
+Collie checks the package ID, version, SHA-256 and signing certificate,
+then opens the Android installer for your approval. Stop if Play Protect
+blocks the installation.
+
+If your installed version is 0.2.216 through 0.2.218, choose **Download**,
+save the APK to **Downloads** and open it in **Files** for this upgrade.
+The new installer flow takes effect on the following update.
+
 Starting with 0.2.206, Collie shows the transfer size before you approve
 a download. It uses the smaller compressed file when the feed offers one.
-Cancel or press Back to stop a download or dismiss the file picker.
+Cancel or press Back to stop a download. You can also decline the Android installation prompt.
 A pending network read can take until the next chunk or timeout to stop.
 Older clients and browser downloads use the original APK, including when
 upgrading from 0.2.205 to 0.2.206.
@@ -1150,7 +1153,8 @@ through both supported download paths. The publisher keeps the original
 APK for browsers and older apps. It also creates an `.apk.gz` file and adds
 `gzipBytes` to the manifest when that file is smaller. The app decompresses
 the stream under the APK size limit and checks the original length, SHA-256,
-package, version and signer before offering to save it.
+package, version and signer before asking Android to install it.
+The publisher checks that the app declares `REQUEST_INSTALL_PACKAGES` for this flow.
 Local builds, including `--release` and `--install`, leave the feed unchanged.
 
 A still image can miss a jump during a transition or a stale terminal grid.
@@ -1203,6 +1207,13 @@ Confirm that **Check for updates** offers the new version in
 **Settings** → **About Collie** on both displays and through **Commands**.
 
 ## Build
+
+Both Android builds use the adaptive launcher icon in
+`android/res/mipmap-anydpi-v26/collie.xml`. Keep the mint background opaque
+and extend the terminal strip beyond the launcher mask. Check both round and
+rounded-square masks at small sizes. The desktop PNG includes padding that
+causes a second frame on Android. Keep it out of the launcher resources.
+The notification silhouette lives separately in `android/res/drawable/collie_status.xml`.
 
 Use Rust 1.99.1, Zig 0.17, Android SDK platform 35, build-tools 35.0.0,
 Android NDK r28c, Java 21, Kotlin 2.0.21, Python 3.11 or newer, and pkg-config.

@@ -198,6 +198,7 @@ pub(super) fn localize(server: &str, command: &mut Command) -> Result<()> {
     let target = |value: &mut Target| strip_target(server, value);
     let id = |value: &mut String| strip(server, value);
     match command {
+        QueuedMotion(_) => anyhow::bail!("Motion samples must be routed before queuing"),
         Reconnect
         | UndoClose(_)
         | CreateShell {
@@ -213,7 +214,6 @@ pub(super) fn localize(server: &str, command: &mut Command) -> Result<()> {
         | Close(t)
         | CloseWithUndo(t)
         | Resize(t, ..)
-        | QueuedResize(t, ..)
         | TakeTerminalSize { target: t, .. }
         | RequestTerminalSize(t, ..)
         | CreateShell {

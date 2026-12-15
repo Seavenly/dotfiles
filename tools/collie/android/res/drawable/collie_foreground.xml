@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher masks the middle 100 units. Let the terminal extend past both edges. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="150" android:viewportHeight="150">
+    <path android:fillColor="#101112" android:pathData="M28,100 Q32,83 41,78 Q35,80 30,86 Q31,71 44,64 Q38,65 34,69 Q37,57 51,54 L43,54 Q46,50 51,49 C46,42 60,33 65,30 Q70,27 71,34 L74,42 L80,43 Q91,34 96,38 L106,44 C112,47 108,62 103,56 L99,52 Q96,56 101,69 L98,67 L99,74 L96,71 L101,89 Q102,95 95,96 L99,100 Z"/>
+    <path android:fillColor="#FFF6E8" android:pathData="M57,52 Q54,46 66,34 L69,45 Q64,44 61,46 L64,46 Q59,48 57,52 Z M85,48 Q91,39 95,45 L102,55 Q93,43 91,45 Z M73,46 Q91,53 83,68 L84,75 Q79,70 75,69 C67,66 68,58 53,64 L58,65 Q46,70 43,82 Q48,76 56,76 Q48,82 49,99 Q51,91 56,89 Q53,95 55,100 L61,100 L64,94 L64,100 L80,100 Q74,94 73,89 L71,94 Q68,84 76,85 Q67,79 66,74 C78,83 82,99 95,95 Q88,87 100,89 C86,66 100,49 73,46 Z M69,59 Q76,54 81,64 Q77,62 69,59 Z M94,66 Q95,63 97,63 Q96,66 94,66 Z M76,66 a1.65,1.65 0,1 0,3.3 0 a1.65,1.65 0,1 0,-3.3 0"/>
+    <path android:fillColor="#02251C" android:pathData="M0,99 H150 V150 H0 Z"/>
+    <path android:strokeColor="#ACF9D1" android:strokeWidth="2.8" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M47,104 L52,109 L47,114"/>
+    <group android:translateX="57" android:translateY="103">
+        <path android:fillColor="#FFF6E8" android:pathData="M1,6 Q0,2 4,2 Q5,-1 7,1 Q10,-1 11,2 C17,1 17,8 12,6 Q12,9 10,10 V12 H8 V10 H5 V12 H3 V10 Q0,9 1,6 Z"/>
+    </group>
+    <group android:translateX="74" android:translateY="103">
+        <path android:fillColor="#FFF6E8" android:pathData="M1,6 Q0,2 4,2 Q5,-1 7,1 Q10,-1 11,2 C17,1 17,8 12,6 Q12,9 10,10 V12 H8 V10 H5 V12 H3 V10 Q0,9 1,6 Z"/>
+    </group>
+    <group android:translateX="91" android:translateY="103">
+        <path android:fillColor="#FFF6E8" android:pathData="M1,6 Q0,2 4,2 Q5,-1 7,1 Q10,-1 11,2 C17,1 17,8 12,6 Q12,9 10,10 V12 H8 V10 H5 V12 H3 V10 Q0,9 1,6 Z"/>
+    </group>
+</vector>

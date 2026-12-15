@@ -23,7 +23,7 @@ mod routing;
 mod selection;
 mod servers;
 pub use servers::{ServerStatus, Worker};
-mod wheel_notches;
+mod motion;
 #[cfg(feature = "client")]
 mod upload;
 pub use layout::Change as LayoutChange;
@@ -224,7 +224,7 @@ pub enum Command {
     Input(Target, TerminalInput, u64, InputRequirement),
     Resize(Target, u16, u16),
     #[doc(hidden)]
-    QueuedResize(Target, Arc<Mutex<Option<(u16, u16)>>>),
+    QueuedMotion(Arc<Mutex<Option<Command>>>),
     Layout(LayoutChange, oneshot::Sender<Result<u64, String>>),
     TerminalViewport {
         target: Target,
@@ -591,7 +591,6 @@ async fn connected(
     let mut closed_active = None;
     let mut shell_commands = JoinSet::<(_, Result<Target, String>)>::new();
     let mut uploads = JoinSet::<()>::new();
-    let mut queued = None;
     loop {
         let mut change = Change::Full;
         tokio::select! {
@@ -607,19 +606,12 @@ async fn connected(
                 }
             }
             _ = uploads.join_next(), if !uploads.is_empty() => {}
-            command = async {
-                match queued.take() {
-                    Some(command) => Some(command),
-                    None => rx.recv().await,
-                }
-            } => {
-                let Some(mut command) = command else { return Ok(false) };
-                queued = wheel_notches::coalesce(&mut command, rx);
-                let Envelope { epoch, command } = command;
+            command = rx.recv() => {
+                let Some(Envelope { epoch, command }) = command else { return Ok(false) };
                 let command = match command {
-                    Command::QueuedResize(target, pending) => {
-                        let Some((cols, rows)) = pending.lock().unwrap().take() else { continue };
-                        Command::Resize(target, cols, rows)
+                    Command::QueuedMotion(slot) => {
+                        let Some(sample) = slot.lock().unwrap().take() else { continue };
+                        sample
                     }
                     command => command,
                 };

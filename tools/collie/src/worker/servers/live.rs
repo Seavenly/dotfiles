@@ -415,6 +415,17 @@ async fn foreground_resize_burst() -> Result<()> {
         Some(target.clone()),
         || {},
     );
+    for _ in 0..160 {
+        worker.send(Command::Input(
+            target.clone(),
+            TerminalInput::WheelNotches {
+                cell: (2, 4),
+                lines: 1,
+            },
+            1,
+            InputRequirement::Frame,
+        ))?;
+    }
     for cols in 80..240 {
         worker.send(Command::Resize(target.clone(), cols, 30))?;
     }
@@ -454,4 +465,82 @@ async fn foreground_size_handoff() -> Result<()> {
         Ok(())
     })
     .await?
+}
+
+#[tokio::test]
+#[ignore = "requires Rex and /bin/sh"]
+async fn foreground_preview_drains_attached_control() -> Result<()> {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
+        net::{UnixListener, UnixStream},
+    };
+    let (rex, _client, target) = Fixture::start("PREVIEW").await?;
+    let proxy = rex._dir.path().join("preview.sock");
+    let listener = UnixListener::bind(&proxy)?;
+    let endpoint = crate::protocol::Endpoint::Unix(proxy.to_string_lossy().into_owned());
+    let local = tokio::task::LocalSet::new();
+    timeout(Duration::from_secs(6), local.run_until(async {
+        let mut reader = PreviewReader::start(&endpoint, Arc::new(|| {}));
+        reader.select(Some(target));
+        // The preview opens its control first, then exchanges a ticket for data.
+        let (mut control, _) = listener.accept().await?;
+        let mut upstream = UnixStream::connect(&rex.socket).await?;
+        tokio::select! {
+            result = copy_bidirectional(&mut control, &mut upstream) => anyhow::bail!("preview control exited: {result:?}"),
+            ready = async {
+                let (mut data, _) = listener.accept().await?;
+                let mut server = UnixStream::connect(&rex.socket).await?;
+                tokio::task::spawn_local(async move {
+                    let _ = copy_bidirectional(&mut data, &mut server).await;
+                });
+                reader.frames.changed().await?;
+                ensure!(matches!(&*reader.frames.borrow(), Some((_, Ok(_)))));
+                Ok::<_, anyhow::Error>(())
+            } => ready?,
+        }
+        // Beyond russh's default 100-message channel buffer, every ping must
+        // still receive a masked WebSocket pong while the terminal is idle.
+        for _ in 0..128 {
+            control.write_all(&[0x89, 0]).await?;
+            let mut pong = [0; 6];
+            control.read_exact(&mut pong).await?;
+            assert_eq!(&pong[..2], &[0x8a, 0x80]);
+        }
+        Ok(())
+    })).await?
+}
+
+#[test]
+fn foreground_scroll_respects_visit_and_reversal_boundaries() {
+    let mut tail = motion::Tail::default();
+    let scroll = |selection, lines| Command::TerminalViewport {
+        target: Target {
+            session: "session".into(),
+            block: "block".into(),
+        },
+        connection: 8,
+        selection,
+        change: ViewportChange::Scroll(lines),
+    };
+    let Some(Command::QueuedMotion(first)) = tail.enqueue(8, scroll(1, 2)) else {
+        panic!()
+    };
+    for _ in 0..160 {
+        assert!(tail.enqueue(8, scroll(1, 1)).is_none());
+    }
+    let reverse = tail.enqueue(8, scroll(1, -1)).unwrap();
+    let other = tail.enqueue(8, scroll(2, -1)).unwrap();
+    assert!(matches!(
+        first.lock().unwrap().take(),
+        Some(Command::TerminalViewport {
+            change: ViewportChange::Scroll(162),
+            ..
+        })
+    ));
+    let Command::QueuedMotion(slot) = other else {
+        panic!()
+    };
+    assert!(slot.lock().unwrap().take().is_some());
+    assert!(tail.enqueue(8, scroll(2, -1)).is_some());
+    drop(reverse);
 }

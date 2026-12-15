@@ -483,6 +483,9 @@ pub fn run(dir: &Path, profile: Option<String>) -> Result<()> {
     cpu_boot::attach_text(&mut rt.text.atlas);
     rt.set_srgb_blend(true);
     if demo {
+        if std::env::var_os("COLLIE_ENGINEERING_PROOF").is_some() {
+            return crate::today_ui::proof::engineering(&mut rt, dir);
+        }
         if std::env::var_os("COLLIE_PERFORMANCE_PROOF").is_some() {
             return performance::run(&mut rt, dir, started);
         }
@@ -2845,6 +2848,27 @@ fn prove_responsive_layout(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     rt.set_touch_controls(true);
     rt.update(|s, _| s.last_hq_read = Some(0));
     capture(rt, &dir.join("command-unfolded-touch.png"))?;
+    // An idle shell must not consume a row above an agent on the inner display.
+    let original = rt.state.snapshot.clone();
+    rt.update(|s, _| {
+        Arc::make_mut(&mut s.snapshot.sessions)[0].blocks.push(collie::backend::Block {
+            block_id: "block:idle-shell".into(),
+            creator_name: "com.superlogical.terminal".into(),
+            label: "shell".into(),
+            ..Default::default()
+        });
+    });
+    capture(rt, &dir.join("command-unfolded-agent-with-shell.png"))?;
+    let strip = "terminal-tab-scroll/all-shells";
+    ensure!(rt.find(strip).is_none(), "Idle shells consumed a row above the agent");
+    visible_controls(rt, &["new-terminal", "terminal-actions"])?;
+    rt.update(|s, _| {
+        s.snapshot.selected.as_mut().unwrap().block = "block:idle-shell".into();
+    });
+    step(rt);
+    visible_controls(rt, &[strip, "terminal-tab/block:idle-shell"])?;
+    rt.update(|s, _| s.snapshot = original);
+    step(rt);
     let actions = [
         "workspace-command",
         "show-today",

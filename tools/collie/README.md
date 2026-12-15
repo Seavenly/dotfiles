@@ -622,6 +622,8 @@ the connection indicator. Repeated failures show **HQ recovering**.
    When shells are available in other Rex spaces, the tab strip defaults to
    all spaces. Use **Command-Option-T**, terminal **Actions**, or the command
    palette to switch between the current space and all spaces.
+   On touch screens, selecting an agent hides the shell row. Expand a space
+   in **Sessions** and select a shell to see its tabs again.
    When that view has no shell tabs, **+ Terminal** moves into the active
    header. You can still show shells from other spaces when they exist.
    Agent-only tabs are available in the **Agents** list.
@@ -1913,6 +1915,60 @@ tuicr's usual behavior. Native patches are limited to 8 MiB, 3,000 files,
 and 200,000 lines.
 
 ## Today on the Rex host
+
+### Engineering brief
+
+Open **Today → Brief → Morning ▾ → Engineering brief**. At very narrow
+widths the selector says **Brief ▾**. You can also search for **Engineering
+brief** in the command palette while Today is open. Select **Generate brief**
+when you want to spend Codex usage on a fresh web search. There is no schedule.
+Opening Today, changing devices, reading an edition or saving an idea never
+starts research. You can leave the app and check Collie’s notification center
+when you return.
+
+Each edition offers up to six stories and a short theme. It covers AI model
+releases and general AI news, coding tools, product design, engineering practice
+and career development. **Read**, **Watch** and **Listen** open the original
+source. Media stays on the source site. **Details** shows a takeaway and an
+experiment to try. Save a story or its idea separately, adjust a topic's
+priority with **More like this** or **Less like this**, or use **Discuss** to
+prepare an editable agent prompt. Review it before starting the agent.
+
+Install the matching HQ scripts on the primary host, including
+`hq_engineering.py`, and restart HQ. The host needs a signed-in Codex CLI
+with live search and JSON search results. No notes checkout is needed.
+The provider runs in an empty temporary directory with read-only access,
+shell tools disabled, user configuration ignored and a 15-minute time limit.
+The prompt includes public interests, topic scores and up to 180 recent
+story titles and event identifiers. It does not include terminal output,
+private notes or repository files. Keep optional interests and sources public.
+
+To customize the defaults, create
+`${XDG_CONFIG_HOME:-$HOME/.config}/collie/engineering.json` on the primary host.
+All fields are optional. Add a `model` string to pin an available Codex model.
+
+```json
+{
+  "sources": "Include the Rust blog and GitHub Engineering.",
+  "interests": "Remote agents, mobile terminal design and engineering leadership."
+}
+```
+
+The first search covers the past week. Later requests look back to the
+last edition, up to 30 days. HQ stores editions, saves and feedback in
+its SQLite database and rejects repeated source URLs, headlines and event
+identifiers. Different coverage of the same news can still slip through
+when the model assigns different identifiers. A source must appear in live
+search results. Summaries are model-generated, so follow the link for
+details. If no stories qualify, the last edition stays available.
+Use **Earlier** and **Later** to browse editions including multiple editions
+on the same day. Older clients retain their existing morning brief behavior.
+
+Run `python3 scripts/test-engineering.py` for offline provider and database
+checks. Add a desktop binary and an output directory as arguments to exercise
+the native reader against an isolated HQ server with simulated news.
+
+### Morning brief and triage
 
 Choose **Today** to read a morning brief and triage your inbox with the active
 Rex terminals beside them. Its terminal tabs and splits share the space scope

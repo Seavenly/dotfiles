@@ -21,14 +21,8 @@ pub struct ServerStatus {
     pub native_window_ops: bool,
 }
 
-struct ResizeTail {
-    epoch: u64,
-    target: Target,
-    size: std::sync::Weak<Mutex<Option<(u16, u16)>>>,
-}
-
 struct Server {
-    resize: Mutex<Option<ResizeTail>>,
+    motion: Mutex<motion::Tail>,
     id: String,
     tx: mpsc::Sender<Envelope>,
     shared: Arc<Mutex<Published>>,
@@ -80,7 +74,7 @@ impl Server {
         Self {
             id: id.into(),
             tx,
-            resize: Mutex::default(),
+            motion: Mutex::default(),
             shared,
             focus,
             _shutdown: shutdown,
@@ -119,30 +113,9 @@ impl Server {
     }
 
     fn send(&self, epoch: u64, command: Command) -> Result<()> {
-        // Collapse adjacent layout samples before they consume command slots.
-        // Taking the value under the same lock seals it when the worker starts.
-        let mut tail = self.resize.lock().unwrap();
-        let previous = tail.take();
-        let command = if let Command::Resize(target, cols, rows) = command {
-            if let Some(last) = &previous
-                && last.epoch == epoch
-                && last.target == target
-                && let Some(size) = last.size.upgrade()
-                && let Some(value) = size.lock().unwrap().as_mut()
-            {
-                *value = (cols, rows);
-                *tail = previous;
-                return Ok(());
-            }
-            let size = Arc::new(Mutex::new(Some((cols, rows))));
-            *tail = Some(ResizeTail {
-                epoch,
-                target: target.clone(),
-                size: Arc::downgrade(&size),
-            });
-            Command::QueuedResize(target, size)
-        } else {
-            command
+        let mut tail = self.motion.lock().unwrap();
+        let Some(command) = tail.enqueue(epoch, command) else {
+            return Ok(());
         };
         self.tx
             .try_send(Envelope { epoch, command })
@@ -478,6 +451,7 @@ impl Worker {
             return None;
         }
         let slot = server.tx.clone().try_reserve_owned().ok()?;
+        *server.motion.lock().unwrap() = motion::Tail::default();
         Some(ReservedCommand {
             epoch,
             slot,

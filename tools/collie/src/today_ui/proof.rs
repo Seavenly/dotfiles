@@ -728,9 +728,9 @@ fn prove_panel_focus(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         );
         step(rt);
         let (active, other) = if key == "today-triage" {
-            (triage, "Brief")
+            (triage, "Morning")
         } else {
-            ("Brief", triage)
+            ("Morning", triage)
         };
         ensure!(
             crate::proof::heading_tone(rt, active, true)
@@ -760,7 +760,7 @@ fn prove_panel_focus(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
     );
     step(rt);
     ensure!(
-        crate::proof::heading_tone(rt, "Brief", false)
+        crate::proof::heading_tone(rt, "Morning", false)
             && crate::proof::heading_tone(rt, triage, false)
             && rt.find("today-key-hints").is_none()
             && rt.find("today-brief-key-hints").is_none()
@@ -3929,4 +3929,73 @@ fn prove_phone(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
         "PASS folded Today switches reading panes in one tap, preserves the selected item and opens its terminal"
     );
     Ok(())
+}
+
+pub(crate) fn engineering(rt: &mut Runtime<State>, dir: &Path) -> Result<()> {
+    let hq = collie::hq::Worker::from_environment(|| {})?.context("Fixture HQ")?;
+    let worker = hq.today(|| {})?;
+    rt.update(|s, _| {
+        s.today.worker = Some(worker);
+        s.hq_worker = Some(hq);
+        s.today.open = true;
+        s.today.reading_pane = super::ReadingPane::Brief;
+    });
+    rt.set_touch_controls(true);
+    rt.set_viewport((390.0, 800.0), 1.0);
+    step(rt);
+    tap(rt, "engineering/switch")?;
+    screenshot(rt, &dir.join("engineering-chooser.png"))?;
+    tap(rt, "engineering/choose")?;
+    let loaded = |s: &State| s.today.engineering.page.is_some();
+    wait(rt, loaded)?;
+    screenshot(rt, &dir.join("engineering-empty.png"))?;
+    for width in [205., 256., 320., 390.] {
+        rt.set_viewport((width, 800.), 1.0);
+        step(rt);
+        crate::proof::visible_controls(rt, &[
+            "engineering/back", "engineering/edition", "engineering/saved",
+            "engineering/ideas", "engineering/generate",
+        ])?;
+    }
+    tap(rt, "engineering/generate")?;
+    wait(rt, |s| s.today.engineering.page.as_ref().is_some_and(|page| page.running))?;
+    tap(rt, "engineering/back")?;
+    step(rt);
+    tap(rt, "engineering/switch")?;
+    tap(rt, "engineering/choose")?;
+    wait_for_edition(rt)?;
+    screenshot(rt, &dir.join("engineering-phone.png"))?;
+    tap(rt, "engineering/1/expand")?;
+    screenshot(rt, &dir.join("engineering-expanded.png"))?;
+    tap(rt, "engineering/1/Save")?;
+    wait(rt, |s| s.today.engineering.page.as_ref().is_some_and(|p| p.stories[0].saved))?;
+    tap(rt, "engineering/1/Save idea")?;
+    wait(rt, |s| s.today.engineering.page.as_ref().is_some_and(|p| p.stories[0].idea_saved))?;
+    tap(rt, "engineering/1/More like this")?;
+    wait(rt, |s| s.today.engineering.page.as_ref().is_some_and(|p| p.stories[0].rating == 1))?;
+    tap(rt, "engineering/ideas")?;
+    wait_for_edition(rt)?;
+    screenshot(rt, &dir.join("engineering-ideas.png"))?;
+    tap(rt, "engineering/saved")?;
+    wait_for_edition(rt)?;
+    rt.set_viewport((1440.0, 900.0), 1.0);
+    rt.set_touch_controls(false);
+    step(rt);
+    screenshot(rt, &dir.join("engineering-saved-desktop.png"))?;
+    tap(rt, "engineering/back")?;
+    ensure!(rt.find("engineering/switch").is_some());
+    tap(rt, "engineering/switch")?;
+    tap(rt, "engineering/choose")?;
+    wait_for_edition(rt)?;
+    tap(rt, "engineering/1/expand")?;
+    tap(rt, "engineering/1/discuss")?;
+    ensure!(rt.state.launch.open && !rt.state.launch.pending
+        && rt.state.launch.prompt.text.contains("https://example.org/releases/1"),
+        "Discuss must prepare an editable prompt with the source");
+    println!("PASS manual generation, return, saved stories, ideas, feedback and discussion draft");
+    Ok(())
+}
+
+fn wait_for_edition(rt: &mut Runtime<State>) -> Result<()> {
+    wait(rt, |s| s.today.engineering.page.as_ref().is_some_and(|p| !p.stories.is_empty()))
 }

@@ -344,6 +344,10 @@ pub(crate) fn view(
     touch_toolbar: bool,
 ) -> (Option<El>, Option<El>) {
     let current = space.map(|space| space.session_id.as_str());
+    // On touch, Sessions already lists shells. Check the focused pane because
+    // a split window can contain both an agent and a shell.
+    let show_strip = show_strip
+        && !(touch && catalog.all().any(|tab| tab.is_current(s) && tab.provider.is_some()));
     let tall = touch_toolbar || (show_strip && touch);
     let narrow = !show_strip && touch && super::terminal_tools::narrow_touch_toolbar(s);
     let tools = current.map(|session| new_terminal(session, tall, narrow));

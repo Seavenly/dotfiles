@@ -107,7 +107,7 @@ OUT="${COLLIE_ANDROID_OUTPUT_DIR:-$DEFAULT_OUT}"
 mkdir -p "$OUT"
 STAGE="$(mktemp -d "$OUT/package.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
-mkdir -p "$STAGE/dex" "$STAGE/res/mipmap-nodpi" "$STAGE/res/drawable"
+mkdir -p "$STAGE/dex"
 
 SO="$STAGE/libcollie.so"
 PROFILE_OUTPUT="$PROFILE"
@@ -144,9 +144,7 @@ python3 scripts/prepare-android-webkit.py "$CARGO_TARGET_DIR/android-webkit" "$S
 "$SDK_BUILD/d8" --lib "$ANDROID_JAR" --min-api 26 --output "$STAGE/dex" \
   "$STAGE/classes.jar" "$KOTLIN_LIB/kotlin-stdlib.jar" "$STAGE/webkit/"*.jar
 
-cp assets/icon.png "$STAGE/res/mipmap-nodpi/collie.png"
-cp android/res/drawable/collie_status.xml "$STAGE/res/drawable/"
-cp -R android/res/xml "$STAGE/res/"
+cp -R android/res "$STAGE/res"
 "$SDK_BUILD/aapt2" compile --dir "$STAGE/res" -o "$STAGE/resources.zip"
 manifest=android/AndroidManifest.xml
 if [[ "$APP_ID" == dev.collie.prototype ]]; then

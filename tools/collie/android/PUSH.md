@@ -18,9 +18,9 @@ completion and the new update feed have all been checked on the phone.
    `COLLIE_FIREBASE_CONFIG=/private/path/google-services.json scripts/build-android.sh --release`.
    Verify the application ID and signing certificate with aapt2 and apksigner.
 4. After installing the bridge, open **Collie Classic** and use **Check for
-   updates** again. Choose **Download**, save the APK to Downloads and open
-   it in Files to install alongside Classic. Older bridges use **Download and
-   install**. Stop if Play Protect blocks the app. Open **Collie**. On first launch the bridge checks
+   updates** again. Choose **Download and install** and confirm in Android.
+   If the bridge only offers **Download**, save the APK to Downloads and open
+   it in Files to install alongside Classic. Stop if Play Protect blocks the app. Open **Collie**. On first launch the bridge checks
    the requesting UID, package and signature. The new app checks the provider
    and signer before importing. Only the SSH key, two server profile files
    and command preferences are eligible. The new app re-encrypts the protected

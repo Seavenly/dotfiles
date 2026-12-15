@@ -261,6 +261,9 @@ time.sleep(60)
     env = dict(os.environ, PATH=f"{fake_bin}:{os.environ['PATH']}", REX_SERVER=str(socket),
                COLLIE_SOCKET=str(socket), COLLIE_HQ_STATE=str(state), XDG_CONFIG_HOME=str(config),
                XDG_STATE_HOME=str(root / "state"), BRIEF_HOST=str(HOST), BRIEF_FIXTURE=str(root))
+    # HQ prefers mise shims to PATH. Keep both provider launches and their
+    # configuration inside the disposable fixture, even on a configured host.
+    env.update(HOME=str(root), MISE_DATA_DIR=str(root / "mise"), ZDOTDIR=str(root / "login-profile"))
     fixture_login.keep_path(env, Path(root) / "login-profile")
     rex_process = subprocess.Popen([rex, "server", "run", "--listen", f"unix://{socket}",
                                     "--state-dir", str(root / "rex"), "--config", str(rex_config),

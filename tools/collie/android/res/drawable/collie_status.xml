@@ -1,12 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
-    android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="1.65" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M4.2 20.4Q4.1 18.1 4.8 16.1L2.5 16.9Q3.4 12.2 6.1 9.6L5.9 8.5Q4.8 9 3 7.8Q2.1 7.2 1.8 7.5Q2.4 4.5 5.8 3Q7.4 2.2 8.1 3.7L9.5 6.4Q12 5.5 14.5 6.4L15.9 3.7Q16.6 2.2 18.2 3Q21.6 4.5 22.2 7.5Q21.9 7.2 21 7.8Q19.2 9 18.1 8.5L17.9 9.6Q20.6 12.2 21.5 16.9L19.2 16.1Q19.9 18.1 19.8 20.4"/>
-    <path android:fillColor="#FFFFFFFF"
-        android:pathData="M7.55 11.5 a.95 .95 0 1 0 1.9 0 a.95 .95 0 1 0 -1.9 0 Z
-            M14.55 11.5 a.95 .95 0 1 0 1.9 0 a.95 .95 0 1 0 -1.9 0 Z"/>
-    <path android:fillColor="#FFFFFFFF" android:pathData="M10.1 16.95 C10.1 16.25 10.85 15.98 12 15.98 S13.9 16.25 13.9 16.95 C13.9 17.7 12.86 18.9 12 18.9 S10.1 17.7 10.1 16.95Z"/>
+    android:viewportWidth="440" android:viewportHeight="440">
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M123,141 Q95,91 174,31 Q206,6 212,41 L226,94 L255,99
+            Q300,59 320,73 L366,100 Q390,111 376,151 Q365,182 318,108
+            Q305,89 278,123 L228,112 Q271,132 274,190
+            C258,152 209,161 202,198 Q125,217 119,297
+            C199,216 265,346 302,335 C350,324 241,213 335,137
+            Q314,158 341,221 L325,207 C302,255 373,305 368,334
+            C346,396 261,335 219,316 Q234,340 253,353 Q178,351 147,416
+            Q113,378 138,329 Q104,345 91,375 Q63,324 96,271 Q67,283 53,310
+            Q48,248 99,202 Q75,208 55,226 Q66,169 123,141 Z
+            M149,144 Q137,101 185,46 Q196,33 197,57 L204,105 Q168,99 149,144 Z
+            M324,330 C324,309 368,312 362,333 Q344,365 324,330 Z"/>
+    <path android:fillColor="#FFFFFFFF" android:pathData="M233,211 a12,12 0,1 0,24 0 a12,12 0,1 0,-24 0 Z"/>
 </vector>

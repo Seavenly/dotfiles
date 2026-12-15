@@ -40,6 +40,7 @@ import hq_activity
 import hq_archive
 import hq_legacy
 import hq_brief
+import hq_engineering
 import hq_brief_document
 import hq_clipboard
 import hq_claude_permissions
@@ -213,6 +214,7 @@ def initialize_db(connection):
         """)
         hq_today.migrate(connection)
         hq_brief.migrate(connection)
+        hq_engineering.migrate(connection)
         hq_turn_briefs.migrate(connection)
         hq_conversations.migrate(connection)
         hq_activity.migrate(connection)
@@ -3263,6 +3265,12 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.send_json(value, status=status)
             return
+        elif path == "/v1/today/engineering":
+            try:
+                self.send_json(self.server.engineering.request(self.read_object()))
+            except (OSError, ValueError, sqlite3.Error) as error:
+                self.send_json({"message": str(error)}, status=409)
+            return
         elif path == "/v1/today/brief":
             try:
                 target = self.server.briefs.request(self.read_object().get("scope"))
@@ -3760,6 +3768,10 @@ def serve(root, port):
         )
         server.waits = hq_wait.Monitor(lambda: open_db(root), executable)
         server.waits.start()
+        server.engineering = hq_engineering.Service(
+            lambda: open_db(root),
+            lambda *args: hq_engineering.research(*args, codex=executable("codex")),
+        )
         server.briefs = hq_brief.Service(lambda: open_db(root), lambda data: launch_agent(root, data), rex_call)
         server.briefs.start()
         server.turn_briefs = hq_turn_briefs.Service(lambda: open_db(root), land_turn_brief)

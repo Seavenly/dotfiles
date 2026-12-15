@@ -184,6 +184,7 @@ enum Destination {
     Pull(String, Option<Target>),
     Review,
     Today(Option<String>),
+    Engineering,
 }
 
 impl Destination {
@@ -203,6 +204,7 @@ impl Destination {
             Self::Wait(..) => ("notification-agent", "Open wait"),
             Self::Pull(..) => ("notification-pr", "View PR"),
             Self::Review => ("notification-review", "Open Review"),
+            Self::Engineering => ("notification-today", "Open Engineering brief"),
             Self::Today(_) => ("notification-today", "Open Today"),
         }
     }
@@ -259,6 +261,9 @@ fn destination(s: &State, event: &Notification, route: Route) -> Option<Destinat
             if s.today.worker.is_some() && event.source == "today" && event.target.is_none() =>
         {
             Some(Destination::Today(event.day.clone()))
+        }
+        Route::Today if event.source == "engineering" && s.today.worker.is_some() => {
+            Some(Destination::Engineering)
         }
         Route::Today => None,
     }
@@ -420,6 +425,11 @@ fn follow_destination(
         Destination::Review => {
             s.close_notifications(tx);
             s.show_review(tx);
+        }
+        Destination::Engineering => {
+            s.close_notifications(tx);
+            s.show_today(tx);
+            crate::today_ui::open_engineering(s, tx);
         }
         Destination::Today(day) => {
             s.close_notifications(tx);
@@ -647,6 +657,7 @@ fn event_row(s: &State, event: &Notification, now: u64, control_height: f32) -> 
         "review" => "Review",
         "wait" => "Task wait",
         "agent" => "Agent",
+        "engineering" => "Engineering",
         "today" => "Today",
         _ => "HQ",
     };

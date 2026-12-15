@@ -163,7 +163,7 @@ def alerts(db):
             LEFT JOIN agent_sessions a ON a.id = n.agent
         WHERE q.pending_owner IS NULL
         UNION ALL
-        SELECT id, session, block, NULL, title, body, level, at, dismissed, NULL, NULL, 'today', position, NULL, day,
+        SELECT id, session, block, NULL, title, body, level, at, dismissed, NULL, NULL, publication, position, NULL, day,
             NULL
         FROM recent_briefs
         ORDER BY at DESC, position DESC, source, id

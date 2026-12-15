@@ -141,8 +141,8 @@ def publish(apk, directory, tools, certificate, *, live=False, app=False):
     )
     if not package or "native-code: 'arm64-v8a'" not in badging:
         raise ValueError("Expected a Collie Android ARM64 APK")
-    if "android.permission.REQUEST_INSTALL_PACKAGES" in badging:
-        raise ValueError("Collie updates must not request package installation privileges")
+    if app and "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'" not in badging:
+        raise ValueError("Missing REQUEST_INSTALL_PACKAGES for the Android update prompt")
     code, version = int(package[1]), package[2]
     if not 0 < code <= 2**31 - 1 or not 0 < apk.stat().st_size <= MAX_BYTES:
         raise ValueError("Invalid release version code or size")

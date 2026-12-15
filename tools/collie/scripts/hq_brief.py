@@ -72,6 +72,8 @@ def migrate(db):
             body TEXT NOT NULL, level TEXT NOT NULL, at INTEGER NOT NULL, dismissed INTEGER, day TEXT
         );
     """)
+    if "publication" not in {row["name"] for row in db.execute("PRAGMA table_info(brief_events)")}:
+        db.execute("ALTER TABLE brief_events ADD COLUMN publication TEXT NOT NULL DEFAULT 'today'")
     if "ingest" not in {row["name"] for row in db.execute("PRAGMA table_info(brief_runs)")}:
         db.execute("ALTER TABLE brief_runs ADD COLUMN ingest INTEGER")
 
@@ -216,11 +218,11 @@ Rows and items have a refs array, empty when no evidence link is available. A se
 Write a private temporary file outside the notes repository. Run `collie-hq check-brief --date {day} FILE` and fix any errors. Then run `collie-hq publish-brief --run {identifier} FILE` once to save it atomically to {brief}. Do not change any other notes files{beyond}, commit the brief, or send it anywhere. After publication, say it is saved."""
 
 
-def event(db, now, title, body, *, target=None, level="info", day=None):
+def event(db, now, title, body, *, target=None, level="info", day=None, publication="today"):
     db.execute("""
-        INSERT INTO brief_events (id, session, block, title, body, level, at, day)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """, (uuid4().hex, target and target["session"], target and target["block"], title, body, level, now, day))
+        INSERT INTO brief_events (id, session, block, title, body, level, at, day, publication)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (uuid4().hex, target and target["session"], target and target["block"], title, body, level, now, day, publication))
     db.execute("""
         DELETE FROM brief_events WHERE id IN (
             SELECT id FROM brief_events ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET 100

@@ -90,7 +90,7 @@ On touch layouts, increase the bell, toast dismissal and notification controls t
 
 ## Command and terminals
 
-On desktop, mark the shell strip when the active agent is outside it. Show the current task and status together in the terminal header. Preserve the active tab, shell ordering, and selection through resizing.
+On touch screens, hide the shell strip while an agent is active. Keep shells available under Spaces in Sessions. On desktop, mark the shell strip when the active agent is outside it. Show the current task and status together in the terminal header. Preserve the active tab, shell ordering, and selection through resizing.
 
 Folding changes the workspace layout while retaining the same composer,
 key controls, editing mode and draft. On wide touch displays, label the

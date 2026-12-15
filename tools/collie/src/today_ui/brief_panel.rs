@@ -4,7 +4,7 @@ use collie::today::{Brief, Clock, EditorSource, Format, Reference, ReferenceKind
 use rune::{Align, El, Key, KeyEvent, ScrollSpec, Side, Tx, col, el, row, text};
 
 use super::{
-    ReviewReturn, Today, brief_prose, can_open, copy, panel_heading, plain_key, prefix_key, refs,
+    ReviewReturn, Today, brief_prose, can_open, copy, plain_key, prefix_key, refs,
     scroll, section_heading, source_panel, standup, surface, warning,
 };
 use crate::{
@@ -89,21 +89,24 @@ fn can_edit(snapshot: &Snapshot, brief: &Brief) -> bool {
 
 fn close_actions(s: &mut State, tx: &mut Tx) {
     s.today.brief_actions_open = false;
-    tx.focus_when_shown(ACTIONS, tx.by_keys());
+    let trigger = if std::mem::take(&mut s.today.choosing_brief) { "engineering/switch" } else { ACTIONS };
+    tx.focus_when_shown(trigger, tx.by_keys());
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum BriefAction {
+    Engineering,
     Refresh,
     Copy,
     Edit,
 }
 
 impl BriefAction {
-    const ALL: [Self; 3] = [Self::Refresh, Self::Copy, Self::Edit];
+    const ALL: [Self; 4] = [Self::Refresh, Self::Copy, Self::Edit, Self::Engineering];
 
     pub(crate) fn key(self) -> &'static str {
         match self {
+            Self::Engineering => "engineering/open",
             Self::Refresh => "today-refresh",
             Self::Copy => "today-copy",
             Self::Edit => "today-edit-brief",
@@ -112,6 +115,7 @@ impl BriefAction {
 
     fn title(self, s: &State) -> &'static str {
         match self {
+            Self::Engineering => "Engineering brief",
             Self::Refresh => "Refresh brief",
             Self::Copy => "Copy brief",
             Self::Edit if s.today.editing.is_some() => "Opening editor…",
@@ -120,7 +124,9 @@ impl BriefAction {
     }
 
     fn visible(self, s: &State) -> bool {
+        if s.today.engineering.open { return false; }
         match self {
+            Self::Engineering => true,
             Self::Refresh => true,
             Self::Copy => document(s).is_some_and(|(_, brief)| brief.format != Format::Missing),
             Self::Edit => document(s).is_some_and(|(snapshot, brief)| can_edit(snapshot, brief)),
@@ -129,6 +135,7 @@ impl BriefAction {
 
     fn enabled(self, s: &State) -> bool {
         match self {
+            Self::Engineering => true,
             Self::Refresh => !s.today.pending,
             Self::Copy => true,
             Self::Edit => s.today.editing.is_none() && s.today.worker.is_some(),
@@ -153,6 +160,7 @@ impl BriefAction {
             return;
         }
         match self {
+            Self::Engineering => super::engineering::open(s, tx),
             Self::Refresh => s.today.read(s.today.day.clone()),
             Self::Copy => {
                 if let Some((snapshot, brief)) = document(s) {
@@ -177,12 +185,23 @@ fn document(s: &State) -> Option<(&Snapshot, &Brief)> {
 
 pub(crate) fn actions_menu(s: &State, touch: bool, content_height: f32) -> Option<El> {
     if !s.today.open
-        || !s.today.brief_actions_open
+        || !(s.today.brief_actions_open || s.today.choosing_brief)
         || s.today.source.is_some()
         || s.epic.open
         || s.show_notifications
     {
         return None;
+    }
+    if s.today.choosing_brief {
+        let anchor = "engineering/switch";
+        return Some(anchored_menu("engineering/chooser", "Choose brief", anchor)
+            .modal_tx(true, close_actions)
+            .anchored_fit(anchor, Side::Bottom, Align::Start, 4.0)
+            .w(164.0)
+            .child(menu_item("engineering/morning", "Morning brief", true, close_actions)
+                .h(target_size(touch, 28.0)))
+            .child(menu_item("engineering/choose", "Engineering brief", false, super::engineering::open)
+                .h(target_size(touch, 28.0))));
     }
     let menu = anchored_menu("today-brief-actions-menu", "Brief actions", ACTIONS);
     let menu = if touch {
@@ -205,9 +224,10 @@ pub(crate) fn actions_menu(s: &State, touch: bool, content_height: f32) -> Optio
             .children(
                 BriefAction::ALL
                     .into_iter()
-                    .filter(|action| action.visible(s))
+                    .filter(|action| !matches!(action, BriefAction::Engineering) && action.visible(s))
                     .map(|action| {
                         let shortcut = match action {
+                            BriefAction::Engineering => "",
                             BriefAction::Refresh => "r in Brief",
                             BriefAction::Copy => "c in Brief",
                             BriefAction::Edit => "e in Brief",
@@ -230,8 +250,19 @@ fn header(s: &State, displayed: Option<&Snapshot>, width: f32, touch: bool) -> E
     let compact = width < if touch || earlier { 600.0 } else { 500.0 };
     let two_rows = touch && width < 252.0;
     let stacked = touch && !two_rows && width < 350.0;
-    let heading = panel_heading(s, "Brief", crate::journal::Panel::Brief);
-    let title = row().gap(7.0).items_center().child(heading);
+    let choose = |title: &str| {
+        chrome_button("engineering/switch", title, s.today.choosing_brief, |s, tx| {
+            s.today.choosing_brief = true;
+            if tx.by_keys() {
+                tx.focus_when_shown("engineering/choose", true);
+            }
+        })
+        .expanded(s.today.choosing_brief)
+        .px(3.0)
+        .h(button_height)
+        .label("Choose brief")
+        .help("Choose Morning or Engineering brief")
+    };
     let mut date_label = None;
     let mut time_label = None;
     let desired = s
@@ -319,16 +350,29 @@ fn header(s: &State, displayed: Option<&Snapshot>, width: f32, touch: bool) -> E
                         .child(label("Back to today").color(color(theme::LINK))),
                 )
         } else {
-            col()
-                .gap(2.0)
-                .child(title.children(time_label))
-                .children(date_label)
+            // Keep the whole two-line identity inside the same touch target as Back to today.
+            let caption = if width < 285.0 { "Brief ▾" } else { "Morning ▾" };
+            choose("").px(0.0).justify_start().child(
+                col().gap(2.0)
+                    .child(row().gap(4.0).items_center()
+                        .child(label(caption).color(color(theme::TEXT)))
+                        .children(time_label))
+                    .children(date_label),
+            )
         }
     } else {
-        title.children(date_label).children(time_label)
+        let selector = if touch {
+            choose("Morning ▾")
+        } else {
+            choose("").gap(3.0)
+                .child(super::panel_heading(s, "Morning", crate::journal::Panel::Brief))
+                .child(label("▾").a11y_hidden())
+        };
+        row().gap(7.0).items_center().child(selector)
+            .children(date_label).children(time_label)
     }
     .min_w(0.0);
-    let mut navigation = row().items_center();
+    let mut navigation = row().key("today-brief-nav").items_center();
     if touch && !stacked && s.today.day.is_some() {
         navigation = navigation.child(current());
     }
@@ -407,6 +451,9 @@ fn header(s: &State, displayed: Option<&Snapshot>, width: f32, touch: bool) -> E
 pub(super) fn view(s: &State, width: f32, touch: bool, show_hints: bool) -> El {
     if let Some(source) = &s.today.source {
         return source_panel(s, source, touch, width);
+    }
+    if s.today.engineering.open {
+        return super::engineering::view(s, width, touch);
     }
     let displayed = displayed(&s.today);
     let mut content = col().w_full().gap(5.0).py(3.0);

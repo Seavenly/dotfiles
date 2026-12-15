@@ -19,12 +19,11 @@ spec.loader.exec_module(publisher)
 
 
 class FeedTest(unittest.TestCase):
-    def test_installer_permission_stops_publication(self):
+    def test_missing_installer_permission_stops_app_publication(self):
         badging = ("package: name='io.github.seavenly.collie' versionCode='218' "
-                   "versionName='0.2.216'\nnative-code: 'arm64-v8a'\n"
-                   "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'")
+                   "versionName='0.2.216'\nnative-code: 'arm64-v8a'")
         with patch.object(publisher.subprocess, "check_output", return_value=badging):
-            with self.assertRaisesRegex(ValueError, "installation privileges"):
+            with self.assertRaisesRegex(ValueError, "REQUEST_INSTALL_PACKAGES"):
                 publisher.publish(Path("unused.apk"), Path("."), Path("."), "abc", app=True)
 
     def test_new_package_never_replaces_legacy_feed(self):
@@ -35,7 +34,8 @@ class FeedTest(unittest.TestCase):
             manifest = root / publisher.MANIFEST
             manifest.write_bytes(b"previous release")
             badging = ("package: name='io.github.seavenly.collie' versionCode='214' "
-                       "versionName='0.2.212'\nnative-code: 'arm64-v8a'")
+                       "versionName='0.2.212'\nnative-code: 'arm64-v8a'\n"
+                       "uses-permission: name='android.permission.REQUEST_INSTALL_PACKAGES'")
             with (patch.object(publisher.subprocess, "check_output",
                                side_effect=[badging, badging, "certificate SHA-256 digest: abc"]),
                   patch.object(publisher.subprocess, "run")):

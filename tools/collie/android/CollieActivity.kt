@@ -110,11 +110,13 @@ class CollieActivity : RuneActivity() {
         setReducedMotion(!ValueAnimator.areAnimatorsEnabled())
         super.onResume()
         alerts.resume()
+        updates.resume()
     }
 
     override fun onPause() {
         scrollGesture.reset()
         alerts.pause()
+        updates.pause()
         super.onPause()
     }
 
@@ -174,9 +176,7 @@ class CollieActivity : RuneActivity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == CollieUpdates.SAVE_APK) {
-            updates.saveResult(if (resultCode == RESULT_OK) data?.data else null)
-        } else if (requestCode == HTML_FILE && resultCode == RESULT_OK) {
+        if (requestCode == HTML_FILE && resultCode == RESULT_OK) {
             openHtmlDocument(data?.data)
         }
     }

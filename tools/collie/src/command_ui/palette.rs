@@ -680,7 +680,10 @@ fn workspace_commands(s: &State, visit: &Visit) -> Vec<Command> {
     }
     if terminal_commands && s.today.open && !s.show_notifications {
         use crate::today_ui::BriefAction;
-        let actions: [(BriefAction, &str, Handler); 3] = [
+        let actions: [(BriefAction, &str, Handler); 4] = [
+            (BriefAction::Engineering, "today industry AI models news tools", |s, tx| {
+                BriefAction::Engineering.run(s, tx)
+            }),
             (BriefAction::Refresh, "today reload notes date", |s, tx| {
                 BriefAction::Refresh.run(s, tx)
             }),

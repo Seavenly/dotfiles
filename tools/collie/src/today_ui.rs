@@ -80,7 +80,9 @@ pub(super) struct Today {
     pub(crate) day_revision: u64,
     pub error: Option<String>,
     pub pending: bool,
+    engineering: engineering::Reader,
     brief_actions_open: bool,
+    choosing_brief: bool,
     pending_decision: Option<PendingDecision>,
     decision_error: Option<String>,
     rail: PaneSize,
@@ -170,7 +172,8 @@ pub(crate) fn triage_focus(key: &str) -> bool {
 }
 
 pub(crate) fn brief_focus(key: &str) -> bool {
-    key.starts_with("brief/")
+    key.starts_with("engineering/")
+        || key.starts_with("brief/")
         || key.starts_with("today-source-")
         || matches!(
             key,
@@ -303,14 +306,20 @@ impl State {
             self.today.close_source(tx, self.compact_layout);
             return true;
         }
+        if self.today.engineering.open && self.today.reading_pane == ReadingPane::Brief {
+            engineering::close(self, tx);
+            return true;
+        }
         self.today.close_more(tx)
     }
 
     pub(super) fn hide_today(&mut self) {
         self.terminal_drag = None;
         self.today.open = false;
+        self.today.engineering = Default::default();
         self.today.more_open = None;
         self.today.brief_actions_open = false;
+        self.today.choosing_brief = false;
         self.today.rail.cancel();
         self.today.triage_size.cancel();
         self.today.source = None;
@@ -331,7 +340,7 @@ impl State {
                 self.compact_today_terminal = false;
             }
         }
-        let mut changed = decision_toast::expire(self, tx);
+        let mut changed = decision_toast::expire(self, tx) | engineering::poll(self, tx);
         if self.today.open && self.compact_layout {
             let keyboard = tx.focus_visible();
             changed |= std::mem::replace(&mut self.today.keyboard_driven, keyboard) != keyboard;
@@ -798,6 +807,7 @@ impl Today {
         if self.editing.take().is_some() {
             self.error = Some("The connection to the notes editor was interrupted.".into());
         }
+        self.engineering = Default::default();
         self.worker = worker;
     }
 
@@ -1018,6 +1028,7 @@ impl Today {
     pub(crate) fn set_day(&mut self, day: Option<String>) {
         if self.day != day {
             self.brief_actions_open = false;
+            self.choosing_brief = false;
             self.day = day;
             self.day_revision = self.day_revision.wrapping_add(1);
         }
@@ -1644,12 +1655,12 @@ pub(super) fn view(
             }
         });
     let gap = f32::from(pane_resize::DIVIDER_THICKNESS);
-    let sideways = touch_layout && !mobile_navigation
+    let sideways = touch_layout && !mobile_navigation && !s.today.engineering.open
         && !short_landscape
         && width >= 2.0 * LANDSCAPE_PANE_MIN_WIDTH + gap
         && height <= LANDSCAPE_MAX_HEIGHT;
     let single_reading = touch_layout && !sideways
-        && (mobile_navigation || height < COMPACT_SPLIT_MIN_HEIGHT);
+        && (s.today.engineering.open || mobile_navigation || height < COMPACT_SPLIT_MIN_HEIGHT);
     let rail_width = if short_landscape {
         width - crate::ui::COMPACT_PANE_NAV_WIDTH
     } else if touch_layout {
@@ -1778,9 +1789,14 @@ mod triage_panel;
 pub(crate) use brief_panel::{BriefAction, actions_menu as brief_actions_menu};
 
 pub(crate) fn take_menu_focus_trigger(s: &mut State) -> Option<&'static str> {
+    if std::mem::take(&mut s.today.choosing_brief) {
+        return Some("engineering/switch");
+    }
     std::mem::take(&mut s.today.brief_actions_open).then_some(brief_panel::ACTIONS)
 }
 
 mod brief_prose;
+mod engineering;
+pub(crate) use engineering::open as open_engineering;
 mod decision_toast;
 pub(crate) use decision_toast::{card as undo_toast, dismiss as dismiss_undo_toast};

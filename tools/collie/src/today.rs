@@ -245,7 +245,42 @@ pub struct EditorRequest {
     pub anchor: Option<Target>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct EngineeringPage {
+    pub run: String,
+    pub running: bool,
+    pub message: String,
+    pub edition: u64,
+    pub caption: String,
+    pub theme: String,
+    pub intro: String,
+    pub stories: Vec<Story>,
+    pub older: u64,
+    pub newer: u64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Story {
+    pub id: u64,
+    pub topic: String,
+    pub title: String,
+    pub summary: String,
+    pub detail: String,
+    pub idea: String,
+    pub author: String,
+    pub published: String,
+    pub medium: String,
+    pub duration: String,
+    pub url: String,
+    pub saved: bool,
+    pub idea_saved: bool,
+    pub rating: i8,
+}
+
+pub type EngineeringResult = std::result::Result<EngineeringPage, String>;
+
 enum Action {
+    Engineering(serde_json::Value, tokio::sync::oneshot::Sender<EngineeringResult>),
     Read(u64, Option<String>),
     Change(u64, Choice),
     Source(u64, String, String, SourceKind),
@@ -396,6 +431,12 @@ impl Worker {
                             }
                             continue;
                         }
+                        Ok(Action::Engineering(data, reply)) => {
+                            let result = client.engineering(data).map_err(|error| error.to_string());
+                            let _ = reply.send(result);
+                            wake();
+                            continue;
+                        }
                         Ok(Action::Hide) => {
                             watching = false;
                             previous = None;
@@ -448,6 +489,13 @@ impl Worker {
         self.sender
             .try_send(Action::Change(request, choice))
             .context("Today is busy. Try again shortly.")
+    }
+
+    pub fn engineering(&self, data: serde_json::Value) -> Result<tokio::sync::oneshot::Receiver<EngineeringResult>> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        self.sender.try_send(Action::Engineering(data, send))
+            .context("Today is busy. Try again shortly.")?;
+        Ok(receive)
     }
 
     pub fn hide(&self) {
@@ -572,6 +620,16 @@ impl Client {
         Ok(decode::<Launched>(response, 64 * 1024)?
             .target
             .map(|target| self.qualify_target(target)))
+    }
+
+    fn engineering(&self, data: serde_json::Value) -> Result<EngineeringPage> {
+        let response = self.agent.post(format!("{}/v1/today/engineering", self.origin))
+            .config().http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(12)))
+            .build().header("Authorization", &self.authorization)
+            .send_json(data).context("Could not reach HQ for Engineering Brief")?;
+        ensure!(response.status().as_u16() != 404, "Update Collie HQ to enable Engineering Brief.");
+        decode(response, 128 * 1024)
     }
 
     fn today_source(&self, item: &str, scope: &str, kind: SourceKind) -> Result<SourceNote> {

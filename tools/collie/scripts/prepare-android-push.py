@@ -35,9 +35,6 @@ def prepare(root, stage, config, package, library, abi):
             if file.name != "NoPush.kt":
                 shutil.copy(file, src)
     shutil.copytree(android / "res", app / "res")
-    icon = app / "res/mipmap-nodpi"
-    icon.mkdir(exist_ok=True)
-    shutil.copy(root / "assets/icon.png", icon / "collie.png")
     strings = ET.Element("resources")
     for name, value in values.items():
         if not value:
